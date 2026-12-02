@@ -50,6 +50,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         Contract.ReviewCapabilities.GitMaterialization,
         Contract.ReviewCapabilities.SemanticReview,
         Contract.ReviewCapabilities.LibraryStepV1,
+        Contract.ReviewCapabilities.ToolStepDependencies,
         Contract.CapabilityProtocol.CliExecution(CliTypes.Codex),
         Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Codex),
     ];

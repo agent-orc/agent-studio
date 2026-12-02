@@ -112,7 +112,7 @@
     </p>
     <ul class="review-aspects">
       @for (aspect of attempt.aspects; track $index) {
-        <li><strong>{{ aspect.aspect }} · {{ aspect.status }}</strong> @if (aspect.summary) { <p>{{ aspect.summary }}</p> }</li>
+        <li><strong>{{ aspect.aspect }} · {{ aspect.status }} @if (aspect.reviewer) { · {{ aspect.reviewer }} }</strong> @if (aspect.summary) { <p>{{ aspect.summary }}</p> }</li>
       }
     </ul>
   </div>

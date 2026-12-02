@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Projects;
@@ -1323,7 +1324,7 @@ public class ProjectSettingsService
                 .Select(id => id.Trim()).Distinct(StringComparer.Ordinal).ToList();
             var normalizedCondition = NormalizeCondition(setting?.Condition);
             var isEmpty = setting is null
-                || (setting.Enabled is null && setting.EconomyModel is null && setting.MaxIterations is null && normalizedMode is null && normalizedCliType is null && normalizedModel is null && normalizedThinkingLevel is null && normalizedPrompt is null && normalizedCondition is null && blockIds is not { Count: > 0 });
+                || (setting.Enabled is null && setting.NonBlockingReviewer is null && setting.EconomyModel is null && setting.MaxIterations is null && normalizedMode is null && normalizedCliType is null && normalizedModel is null && normalizedThinkingLevel is null && normalizedPrompt is null && normalizedCondition is null && blockIds is not { Count: > 0 });
 
             if (isEmpty)
             {
@@ -1335,6 +1336,7 @@ public class ProjectSettingsService
                 {
                     Enabled = setting!.Enabled,
                     EconomyModel = setting.EconomyModel,
+                    NonBlockingReviewer = setting.NonBlockingReviewer,
                     EnrichmentBlockIds = blockIds is { Count: > 0 } ? blockIds : null,
                     MaxIterations = setting.MaxIterations,
                     Mode = normalizedMode,
@@ -1368,7 +1370,8 @@ public class ProjectSettingsService
         string pipelineType,
         string stepId,
         PipelineStepSetting? setting,
-        bool synchronizeModelRoute = false)
+        bool synchronizeModelRoute = false,
+        bool preserveNonBlockingReviewer = false)
     {
         if (string.IsNullOrWhiteSpace(stepId)) return;
         var type = PipelineTypes.Normalize(pipelineType);
@@ -1382,6 +1385,13 @@ public class ProjectSettingsService
             var map = byType.TryGetValue(type, out var existing)
                 ? new Dictionary<string, PipelineStepSetting>(existing, StringComparer.OrdinalIgnoreCase)
                 : new Dictionary<string, PipelineStepSetting>(StringComparer.OrdinalIgnoreCase);
+
+            if (preserveNonBlockingReviewer && setting is not null)
+                setting = setting with
+                {
+                    NonBlockingReviewer = PipelineTypeSettings.ForType(current, type)?.PipelineSteps?
+                        .GetValueOrDefault(stepId)?.NonBlockingReviewer,
+                };
 
             var normalized = NormalizePipelineStepSetting(setting);
             if (normalized is null)
@@ -1513,6 +1523,7 @@ public class ProjectSettingsService
         var isEmpty = setting is null
             || (setting.Enabled is null
                 && setting.EconomyModel is null
+                && setting.NonBlockingReviewer is null
                 && setting.MaxIterations is null
                 && normalizedMode is null
                 && normalizedCliType is null
@@ -1526,6 +1537,7 @@ public class ProjectSettingsService
         {
             Enabled = setting!.Enabled,
             EconomyModel = setting.EconomyModel,
+            NonBlockingReviewer = setting.NonBlockingReviewer,
             EnrichmentBlockIds = blockIds is { Count: > 0 } ? blockIds : null,
             MaxIterations = setting.MaxIterations,
             Mode = normalizedMode,

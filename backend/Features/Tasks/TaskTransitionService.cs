@@ -211,10 +211,13 @@ public sealed class TaskTransitionService
         AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
         string? operationId = null,
         bool requireCoveringPublicationProof = false,
+        bool requireVerifiedPublication = false,
         Func<TaskInfo, IDisposable?>? acquireMoveGuard = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
+        if (!AgentStudio.Runner.MonolithTransitionAdapter.AssignmentAllowsLane(info.CreationSource, targetState))
+            return new MoveJobOutcome(MoveJobStatus.Failure, AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal);
         if (ActiveBatchMemberRefusal(info, targetState, cause, batchWithdrawalId) is { } batchRefusal)
             return batchRefusal;
         if (reissueInstructions is not null
@@ -334,7 +337,8 @@ public sealed class TaskTransitionService
             && targetState == TaskStates.Completed;
         var admission = AdmitTransition(info, jobId, watchPath, targetState, settings, integrationRequired,
             acceptsIntegratedDelivery, operatorOverride, reason, cause, preview: false, ct,
-            requireCoveringPublicationProof: requireCoveringPublicationProof);
+            requireCoveringPublicationProof: requireCoveringPublicationProof,
+            requireVerifiedPublication: requireVerifiedPublication);
         if (admission.Refusal is not null) return admission.Refusal;
         info = admission.Info;
         var projectName = info.ProjectName;
@@ -1809,6 +1813,7 @@ public sealed class TaskTransitionService
         bool preview,
         CancellationToken ct,
         bool requireCoveringPublicationProof = false,
+        bool requireVerifiedPublication = false,
         bool previewQueuedRound = false)
     {
         var fromState = info.State;
@@ -1873,7 +1878,8 @@ public sealed class TaskTransitionService
         // branch. This check retains current-attempt lineage validation and
         // refuses a stale, failed, or pending delivery without invoking Git.
         if (acceptsIntegratedDelivery
-            && ValidateIntegratedAcceptance(info, settings, operatorOverride, acceptanceLineage, preview, requireCoveringPublicationProof) is { } integrationRefusal)
+            && ValidateIntegratedAcceptance(info, settings, operatorOverride, acceptanceLineage, preview, requireCoveringPublicationProof,
+                requireVerifiedPublication) is { } integrationRefusal)
             return Refuse(acceptanceLineage?.Admission == AcceptanceLineageAdmission.Refuse
                     ? CompletionAdmissionStages.Lineage : CompletionAdmissionStages.IntegrationMissing,
                 integrationRefusal);
@@ -2031,7 +2037,7 @@ public sealed class TaskTransitionService
         bool operatorOverride,
         AcceptanceLineageDecision? lineage,
         bool preview,
-        bool requireCoveringPublicationProof)
+        bool requireCoveringPublicationProof, bool requireVerifiedPublication)
     {
         // A lineage refusal is a decision about this card, never a server
         // fault: it answers 409 with the reason.
@@ -2053,7 +2059,7 @@ public sealed class TaskTransitionService
             if ((!operatorOverride || requireCoveringPublicationProof) && verification?.UncoveredPublication is { } uncovered)
                 return new MoveJobOutcome(MoveJobStatus.IntegrationFailed, verification.Reason, reviewed.FolderPath)
                 { UncoveredPublication = uncovered };
-            if (operatorOverride || IntegrationVerificationStates.PermitsCompletion(verification))
+            if (operatorOverride && !requireVerifiedPublication || IntegrationVerificationStates.PermitsCompletion(verification))
                 return null;
             return new MoveJobOutcome(
                 MoveJobStatus.IntegrationFailed,

@@ -1,0 +1,61 @@
+using System.Text.Json;
+using AgentStudio.Operator;
+
+namespace AgentStudio.Security;
+
+internal sealed record OperatorFamilyDefinition(
+    string Id, string CaseFamily, string OperationId, bool Delegable, bool NeedsHost,
+    Func<JsonElement, object?> Normalize)
+{
+    internal OperatorOperation Operation => OperatorOperationCatalog.Find(OperationId)
+        ?? throw new InvalidOperationException("The operator family has no IAM operation.");
+}
+
+// Each family names an existing receiving authority or a typed request for a
+// later adapter. A registration alone cannot expand this list.
+internal static class OperatorFamilyCatalog
+{
+    internal const string Continuation = "diagnostic-continuation";
+    internal const string ArtifactRetry = "artifact-retry";
+    internal const string Restart = "service-restart";
+    internal const string Testing = "testing-strategy";
+
+    internal static readonly IReadOnlyList<OperatorFamilyDefinition> Families =
+    [
+        new(Continuation, "fleet.recovery", OperatorOperationIds.CardSteer, true, false,
+            Read<ContinuationArguments>(args => Identity(args.Card) && Identity(args.EvidenceRevision))),
+        new(ArtifactRetry, "fleet.deploy", OperatorOperationIds.OperatorArtifactRetry, true, true,
+            Read<ArtifactRetryArguments>(args => Identity(args.Host) && Identity(args.Artifact) &&
+                args.Commit is { Length: 40 } && args.Commit.All(Uri.IsHexDigit) &&
+                Identity(args.Manifest) && Identity(args.Version))),
+        new(Restart, "fleet.gates", OperatorOperationIds.ServiceRestart, false, true,
+            Read<RestartArguments>(args => Identity(args.Host) && Identity(args.Service))),
+        new(Testing, "fleet.dispatch", OperatorOperationIds.ProjectTestingSet, false, false,
+            Read<TestingArguments>(args => Identity(args.Strategy) &&
+                (args.PerCard is null || Identity(args.PerCard)) && (args.Mode is null || Identity(args.Mode)))),
+    ];
+
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
+    {
+        PropertyNameCaseInsensitive = false,
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+    };
+
+    internal static OperatorFamilyDefinition? Find(string id) => Families.SingleOrDefault(family => family.Id == id);
+
+    internal static bool Identity(string? text) => text is { Length: > 0 and <= 200 }
+        && text.All(character => char.IsAsciiLetterOrDigit(character) || "_.:/@+-".Contains(character))
+        && OperatorCoordinationStore.Redact(text) == text;
+
+    private static Func<JsonElement, object?> Read<T>(Func<T, bool> valid) where T : class => element =>
+    {
+        if (element.ValueKind != JsonValueKind.Object) return null;
+        try { return element.Deserialize<T>(Json) is { } args && valid(args) ? args : null; }
+        catch (JsonException) { return null; } // A malformed or unmapped variant has no authority.
+    };
+
+    internal sealed record ContinuationArguments(string Card, string EvidenceRevision);
+    internal sealed record ArtifactRetryArguments(string Host, string Artifact, string Commit, string Manifest, string Version);
+    internal sealed record RestartArguments(string Host, string Service);
+    internal sealed record TestingArguments(string Strategy, string? PerCard, string? Mode);
+}

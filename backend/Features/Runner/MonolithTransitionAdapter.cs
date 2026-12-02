@@ -10,6 +10,12 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static bool IsInstallationAssignment(string creationSource)
+        => AssignmentCardPolicy.IsAssignment(creationSource);
+
+    internal static bool AssignmentAllowsLane(string creationSource, string targetState)
+        => AssignmentCardPolicy.AllowsLane(creationSource, targetState);
+
     internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
         => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
 
@@ -81,6 +87,8 @@ public static class MonolithTransitionAdapter
 
     public static IntegrationConflictAction IntegrationConflictRound(string outcome, int used, int maximum)
         => IntegrationConflictPolicy.Round(outcome, used, maximum);
+    public static QueuedConflictPrecheckAction QueuedConflictPrecheck(QueuedConflictPrecheckFacts facts)
+        => IntegrationConflictPolicy.Precheck(facts);
     public static bool IntegrationConflictRetry(bool deliveryChanged, bool targetChanged, bool pathsChanged)
         => IntegrationConflictPolicy.MayRetry(deliveryChanged, targetChanged, pathsChanged);
     public static IEnumerable<IntegrationRecoveryReservation> IntegrationConflictBlockers(string card, string target, DateTimeOffset at,
@@ -89,6 +97,11 @@ public static class MonolithTransitionAdapter
     public static DateTimeOffset IntegrationConflictOrder(string card, string target, DateTimeOffset at,
         IReadOnlyList<IntegrationRecoveryReservation> reservations)
         => IntegrationConflictPolicy.OrderAt(card, target, at, reservations);
+    public static IntegrationQueuePlacement IntegrationQueuePlace(string card, bool holdsConflictReservation,
+        IntegrationRedDevelopFacts redDevelop)
+        => IntegrationQueuePriorityPolicy.Place(card, holdsConflictReservation, redDevelop);
+    public static int IntegrationQueueRank(IntegrationQueueClass placement, bool redRepairWaiting)
+        => IntegrationQueuePriorityPolicy.Rank(placement, redRepairWaiting);
 
     public static int DispatchWaveOrder(int requested, int allocated, string? wave)
         => DispatchWavePolicy.InitialOrder(requested, allocated, wave);
@@ -539,6 +552,12 @@ public static class MonolithTransitionAdapter
 
     /// <summary>The AI Operator decision while the <c>OperatorDecision</c> switch selects Monolith.</summary>
     public static AiOperatorDecision Operator(AiOperatorDecisionPayload payload) => AiOperatorDecisionPolicy.Decide(payload);
+
+    internal static OperatorAdmissionDecision OperatorAdmission(OperatorAdmissionFacts facts)
+        => OperatorAdmissionPolicy.Decide(facts);
+
+    internal static OperatorReviewScore OperatorFamilyReview(IReadOnlyList<OperatorReviewCase> cases, DateTimeOffset now)
+        => OperatorAdmissionPolicy.Review(cases, now);
 
     /// <summary>A measured loop boundary, without selecting a terminal action.</summary>
     public static LoopExhaustionSignalV1? LoopSignal(string id, int count, int limit,

@@ -40,6 +40,8 @@ public record ExternalCompletionRequest
 {
     /// <summary>Result summary that replaces the stale <c>status.md</c> text. Required.</summary>
     public string? Summary { get; init; }
+    /// <summary>Externally produced HTML report for an installation assignment.</summary>
+    public string? AssignmentReportHtml { get; init; }
     /// <summary>What was delivered and where (repo paths + commits, or URLs).</summary>
     public List<ExternalDeliverable>? Deliverables { get; init; }
     /// <summary>Who or which channel did the work (operator name, agent id, "chat", ...).</summary>
@@ -812,6 +814,8 @@ public record SetPipelineStepRequest
     public string? Model { get; init; }
     public string? ThinkingLevel { get; init; }
     public string PinMode { get; init; } = "preference";
+    public NonBlockingReviewerSetting? NonBlockingReviewer { get; init; }
+    public bool ClearNonBlockingReviewer { get; init; }
 
     /// <summary>Per-step prompt override (pipeline-admin: editable tool/LLM step
     /// prompts). Null leaves the step's built-in prompt. Added to match the
@@ -844,6 +848,7 @@ public record OrchestratorOverrideRequest
 public record SetJobModelRequest
 {
     public string? Model { get; init; }
+    public string? ThinkingLevel { get; init; }
     public string PinMode { get; init; } = "preference";
 }
 

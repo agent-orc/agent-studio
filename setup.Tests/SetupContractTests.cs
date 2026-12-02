@@ -282,12 +282,13 @@ public sealed class SetupContractTests
                 "/usr/bin/codex",
                 null,
                 null,
-                4),
+                4, HostId: "target-host-01"),
             "/etc/agent-runner/runner.token",
             "/var/lib/agent-runner/work",
             "/var/lib/agent-runner/state");
 
         Assert.Contains("RUNNER_CLI_TYPE=codex", environment, StringComparison.Ordinal);
+        Assert.Contains("RUNNER_HOSTNAME=target-host-01", environment, StringComparison.Ordinal);
         Assert.Contains("RUNNER_CLAUDE_CLI_BIN=/usr/bin/claude", environment, StringComparison.Ordinal);
         Assert.Contains("RUNNER_CODEX_CLI_BIN=/usr/bin/codex", environment, StringComparison.Ordinal);
         // AGT-2373: the runner refuses to start when these removed settings are present.

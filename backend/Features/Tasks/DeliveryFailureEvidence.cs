@@ -77,7 +77,7 @@ internal static class DeliveryFailureEvidence
     internal static string? Read(string folder)
     {
         var path = Path.Combine(folder, RelativePath);
-        try { return File.Exists(path) ? File.ReadAllText(path) : null; }
+        try { return TaskIndexWork.Exists(path) ? TaskIndexWork.ReadText(path) : null; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             SilentCatch.Note(ex, "DeliveryFailureEvidence: input unavailable");

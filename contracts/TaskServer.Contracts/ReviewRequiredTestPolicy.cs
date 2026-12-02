@@ -11,6 +11,9 @@ public static partial class ReviewRequiredTestPolicy
         => arguments is ["-lc", var shell] && TestFilter().Match(shell) is { Success: true } match
             ? match.Groups[1].Value : null;
 
+    /// <summary>Every <c>--filter "..."</c> in a shell command; group 1 is the filter text.</summary>
+    public static MatchCollection FilterMatches(string shell) => TestFilter().Matches(shell);
+
     public static string? Missing(ReviewTestSelectionDto selection, ReviewTestRunEvidenceDto? run,
         int? exitCode, string? signal)
     {

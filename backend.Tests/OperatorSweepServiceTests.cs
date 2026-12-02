@@ -199,6 +199,39 @@ public sealed class OperatorSweepServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Fix_sweep_holds_the_product_failure_that_spent_the_delivered_review_budget()
+    {
+        const string id = "AGT-9103";
+        var stack = Build();
+        var folder = SeedCard(stack, id, Sha('d'));
+        SettleReview(stack, id, Sha('d'), ReviewTerminalOutcome.ProductFailure);
+        var review = stack.Authority.GetTaskProjection(TaskKey(stack, id)).CurrentReviewAttempt!;
+        var payload = new StagePayload(
+            ReviewOutcome: "ProductFailure", ReviewAttemptId: review.AttemptId,
+            Verdicts: [new("code-quality", "block", "quality:concerns", "The retry drops the error.")],
+            DeliveredRounds: new([new("prior-review", ["documentation-impact"], [])]),
+            MaximumDeliveredRounds: 2);
+        var decision = StageDecisionPolicy.Review(id, 0, payload).Transition!;
+        Assert.Equal(TransitionAction.DegradeWithFollowUp, decision.Action);
+        Assert.True(stack.Timeline.Append(folder, TimelineEventKinds.ReviewFollowUpRouted,
+            TimelineActors.System, "Review findings routed to a follow-up.", details: new()
+            {
+                ["reviewAttemptId"] = review.AttemptId,
+                ["orchestrationRunId"] = "engine-run",
+                ["reason"] = decision.Reason,
+            }));
+
+        var tick = await stack.Service.RunOnceAsync();
+
+        Assert.Equal(1, tick.WaitingForPerson);
+        Assert.Empty(stack.Actions.FixRounds);
+        Assert.Empty(Receipts(stack, id));
+        var waiting = Assert.Single(stack.Service.Project(Project).WaitingForPerson);
+        Assert.Equal(OperatorSweepReasons.BudgetExhausted, waiting.Reason);
+        Assert.Equal(decision.Reason, waiting.Detail);
+    }
+
+    [Fact]
     public async Task PausedSweep_StaysPausedAcrossARestart()
     {
         var stack = Build();

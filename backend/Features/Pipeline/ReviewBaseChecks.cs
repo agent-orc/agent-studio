@@ -94,6 +94,17 @@ internal static class ReviewBaseChecks
         if (declared.Source != VerifyPlan.SourceProjectDefinition)
         {
             if (heldInventory is not null) throw new ReviewPlanInputUnconfirmedException();
+            if (File.Exists(Path.Combine(repositoryPath, InventoryPath)))
+            {
+                var unreadable = new Warning(RepositoryReaderWarning.Describe(InventoryPath,
+                    "Fixed check set unreadable. Fixed checks require a valid project definition."), true);
+                diagnostics?.Add(unreadable);
+                selection = PruneClassSelections(repositoryPath, selection);
+                return DeterministicTestScope.WithDigest(selection with
+                {
+                    Audit = selection.Audit with { Reasons = [.. selection.Audit.Reasons, unreadable.Message] },
+                });
+            }
             return PruneClassSelections(repositoryPath, selection);
         }
         var warnings = new List<Warning>();
