@@ -902,7 +902,8 @@ public sealed partial class TaskServerStore
         string runnerId,
         string hostId,
         IReadOnlyList<string>? requested,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool healthyOnly = false)
     {
         var host = await ReadHostAdmissionAsync(connection, transaction, hostId, ct);
         if (host.AutomaticDrainAt is not null)
@@ -955,6 +956,9 @@ public sealed partial class TaskServerStore
                 return CapabilityAdmission.Blocked(
                     HostAdmissionReasons.ForCapability(key, HostAdmissionReasons.CapabilityUnavailable),
                     CapabilityMismatchMessage(key, capability));
+            if (healthyOnly && capability.HealthState != CapabilityHealthStates.Healthy)
+                return CapabilityAdmission.Blocked(HostAdmissionReasons.CapabilityDraining,
+                    $"Required capability '{key}' is not healthy.");
             if (capability.HealthState == CapabilityHealthStates.Draining)
             {
                 if (capability.CooldownUntil is null || capability.CooldownUntil > UtcNow)

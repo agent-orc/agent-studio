@@ -97,6 +97,11 @@ public sealed class AcceptanceReadinessService(
             admission.Content?.ReviewAttemptId, admission.Content?.ReviewedAtUtc, admission.Content?.ReportRef);
     }
 
+    internal static AcceptanceEvidenceRequest CandidateVerificationRequest(string publication)
+        => new("candidate-verification", "human-operator",
+            $"Attest a full suite on published tree {publication}, or wait for covering post-merge green.",
+            "covering-post-merge-green");
+
     internal static bool SelectCandidate(TaskInfo card)
         => card.State == TaskStates.HumanReview || card.State == TaskStates.Ready && card.PendingIntent is not null;
 
@@ -129,10 +134,7 @@ public sealed class AcceptanceReadinessService(
             var owner = ResolveOwner(card, ready && verified);
             var evidenceRequest = verdict.Readiness switch
             {
-                AcceptanceReadinessClasses.IntegratedUnverified when publication is not null => new AcceptanceEvidenceRequest(
-                    "candidate-verification", "human-operator",
-                    $"Attest a full suite on published tree {publication}, or wait for covering post-merge green.",
-                    "covering-post-merge-green"),
+                AcceptanceReadinessClasses.IntegratedUnverified when publication is not null => CandidateVerificationRequest(publication),
                 AcceptanceReadinessClasses.NoContentVerdict or AcceptanceReadinessClasses.VerdictStale
                     => new("current-content-verdict", "human-operator",
                         $"Obtain a current {preview.Content?.RequiredAspect ?? "content"} verdict for brief {subject.BriefVersion}."),

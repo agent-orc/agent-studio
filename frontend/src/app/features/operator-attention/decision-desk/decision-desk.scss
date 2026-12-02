@@ -198,11 +198,12 @@ select {
 .sheet-section > h3 { margin-block-end: var(--studio-spacing-2); }
 
 .wait-facts {
-  display: grid;
   grid-template-columns: 2fr 1.4fr 1fr;
   gap: var(--studio-spacing-3);
   margin-block-start: var(--studio-spacing-2);
 }
+
+.wait-facts:not([hidden]) { display: grid; }
 
 .wait-facts dt { font-size: var(--studio-font-size-sm); }
 

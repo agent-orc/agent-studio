@@ -32,7 +32,7 @@ public sealed class GitPushProbeTests : IDisposable
         var deadlines = new RunnerGitDeadlines(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(5),
             TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1));
         var probes = new PendingGitProbeCleanup(_root, "origin", "refs/heads/probe-", deadlines,
-            (args, _) =>
+            (args, _, _) =>
             {
                 commands.Add(args[0]);
                 return Task.FromResult(new ProcessResult(args[0] == "push" ? 1 : 2, "", ""));
@@ -66,24 +66,22 @@ public sealed class GitPushProbeTests : IDisposable
             Assert.Null(await probes.RepairAsync(deadline.Token));
             await Task.Delay(10, deadline.Token);
         }
-        // The stopped publisher was never answered, so absence is not yet proof.
-        var marker = Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
-        File.SetLastWriteTimeUtc(marker, DateTime.UtcNow - deadlines.Network);
-        Assert.Null(await probes.RepairAsync(deadline.Token));
-        Assert.Empty(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
-        Assert.Equal(new[] { "push", "ls-remote", "push", "ls-remote" }, commands);
+        Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+        Assert.Equal(new[] { "ls-remote" }, commands);
     }
 
-    [Fact]
-    public async Task Timed_out_publish_keeps_the_record_while_the_remote_can_still_create_the_ref()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task Timed_out_publish_keeps_the_record_while_the_remote_can_still_create_the_ref(int absentDeleteExit)
     {
         Directory.CreateDirectory(_root);
         var deadlines = new RunnerGitDeadlines(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(5),
             TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1));
         var refExists = false;
         var probes = new PendingGitProbeCleanup(_root, "origin", "refs/heads/probe-", deadlines,
-            (args, _) => Task.FromResult(args[0] == "push"
-                ? new ProcessResult(refExists ? 0 : 1, "", "")
+            (args, _, _) => Task.FromResult(args[0] == "push"
+                ? new ProcessResult(refExists ? 0 : absentDeleteExit, "", "")
                 : new ProcessResult(refExists ? 0 : 2, "", "")));
 
         // Local Git exited after its push deadline without an answer from the remote.
@@ -92,8 +90,10 @@ public sealed class GitPushProbeTests : IDisposable
             var cleanup = await probes.DeleteAsync(publisher);
             Assert.False(cleanup.Success);
         }
+        var marker = Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+        File.SetLastWriteTimeUtc(marker, DateTime.UnixEpoch);
         Assert.Null(await probes.RepairAsync(CancellationToken.None));
-        Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+        Assert.True(File.Exists(marker));
 
         // The remote finishes the abandoned publication; the record still repairs it.
         refExists = true;
@@ -101,21 +101,59 @@ public sealed class GitPushProbeTests : IDisposable
         Assert.Empty(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
     }
 
-    [Fact]
-    public async Task Answered_publish_rejection_releases_the_record_when_the_ref_is_absent()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Repair_keeps_abandoned_legacy_records_until_the_ref_appears(bool absenceWasRecorded)
+    {
+        Directory.CreateDirectory(_root);
+        var deadlines = new RunnerGitDeadlines(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1));
+        var refExists = false;
+        var probes = new PendingGitProbeCleanup(_root, "origin", "refs/heads/probe-", deadlines,
+            (args, _, _) => Task.FromResult(args[0] == "push"
+                ? new ProcessResult(refExists ? 0 : 1, "", "")
+                : new ProcessResult(refExists ? 0 : 2, "", "")));
+
+        probes.Track().Dispose();
+        var marker = Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+        if (absenceWasRecorded)
+            await File.WriteAllBytesAsync(marker, new byte[] { 1 });
+        File.SetLastWriteTimeUtc(marker, DateTime.UnixEpoch);
+
+        Assert.Null(await probes.RepairAsync(CancellationToken.None));
+        Assert.True(File.Exists(marker));
+
+        refExists = true;
+        Assert.Null(await probes.RepairAsync(CancellationToken.None));
+        Assert.Empty(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+    }
+
+    [Theory]
+    [InlineData("[remote rejected] (pre-receive hook declined)", true)]
+    [InlineData("[remote failure] (remote failed to report status)", false)]
+    public async Task Repair_uses_the_persisted_publish_outcome_when_the_ref_is_absent(
+        string pushStatus, bool answered)
     {
         Directory.CreateDirectory(_root);
         var deadlines = new RunnerGitDeadlines(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(5),
             TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1));
         var probes = new PendingGitProbeCleanup(_root, "origin", "refs/heads/probe-", deadlines,
-            (args, _) => Task.FromResult(new ProcessResult(args[0] == "push" ? 1 : 2, "", "")));
+            (args, _, _) =>
+            {
+                if (args[0] == "ls-remote") return Task.FromResult(new ProcessResult(2, "", ""));
+                var output = args.Contains("--porcelain") ? $"!\t{args[^1]}\t{pushStatus}\n" : "";
+                return Task.FromResult(new ProcessResult(1, output, ""));
+            });
 
         using (var publisher = probes.Track())
         {
-            publisher.RecordPublishAnswered();
-            Assert.True((await probes.DeleteAsync(publisher)).Success);
+            Assert.False((await probes.PublishAsync(publisher, "HEAD", CancellationToken.None)).Success);
         }
-        Assert.Empty(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+
+        var marker = Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+        Assert.Null(await probes.RepairAsync(CancellationToken.None));
+        Assert.Equal(!answered, File.Exists(marker));
     }
 
     [Fact]

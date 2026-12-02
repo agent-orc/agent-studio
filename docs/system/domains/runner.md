@@ -210,7 +210,13 @@ persona item store, then the Agent Message Bus as `Persona` messages. The
 importance service owns factor scoring, confidence caps, floors and urgency
 history. Admission refusals publish an immutable stub report with coverage,
 budget use and open items plus typed fact floors without a model call. The
-persona instance id and role id remain separate in the lease,
+stub keeps its own report ID and rating when a later sweep admits the same
+occurrence. A valid completion records its usage on that occurrence and
+publishes a separate report with its own findings, sources and rating. Pending
+publication resumes on the Watcher sweep or a repeat delivery of the same
+lease. Team Reports shows both records. Only completed reports count toward
+punctuality, and the weekly issue keeps refusal notices in the colophon.
+The persona instance id and role id remain separate in the lease,
 receipt, item and bus participant.
 Weekly investigation leases require thoroughness 4 or 5, one in-scope local
 repository checkout and a 15-minute cap. The runner clones into a fresh
@@ -3103,6 +3109,11 @@ epoch-scoped count sees it as well. A requeue, a `/continue`, or a sweep never
 refills the budget. Every orchestrator path that starts a new reissue checks
 this lifetime budget at its common Ready move, including deterministic gates.
 Remote Review checks it before settling a finding or concern continuation.
+The fix-round sweep honors an engine `DegradeWithFollowUp` decision for the
+same settled review attempt, including when a review limit is reached before
+the card-wide cap. It displays the engine's reason with the used and allowed
+rounds for the limit that was reached. A later review attempt has its own
+disposition.
 At exhaustion, non-test findings move to one linked follow-up and test or
 evidence blocks move to Escalated with a timeline receipt that names used and
 allowed rounds and the open aspects. The local aspect path uses the same

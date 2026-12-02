@@ -187,13 +187,15 @@ internal sealed class StructureExecutionHistory
     {
         var report = registration.Report;
         var registered = new StructureStamp(report.RegisteredAt, "runner registration", report.LastSeenAt + HeartbeatLifetime);
-        var advertised = registration.Cgroup is { SlotLimit: { } max } reading && Cgroup(reading, now) is { } stamp
-            ? new ExecutionSlotCount(max, stamp)
+        var reading = registration.Cgroup;
+        var cgroupStamp = reading is null ? null : Cgroup(reading, now);
+        var advertised = cgroupStamp is not null && reading?.SlotLimit is { } max
+            ? new ExecutionSlotCount(max, cgroupStamp)
             : new ExecutionSlotCount(report.RoleMaxParallelism, registered);
         var occupied = registration.Heartbeat is { } telemetry && Heartbeat(report, telemetry, now) is { } heartbeat
             ? new ExecutionSlotCount(telemetry.ActiveSlots, heartbeat) : null;
         var point = new ExecutionRoleSlots(location, report.RunnerId, report.InstanceId, report.Name,
-            ObservedStructureProjection.RoleOf(report, registration.Cgroup), advertised, occupied);
+            ObservedStructureProjection.RoleOf(report, cgroupStamp is not null ? reading : null), advertised, occupied);
         if (_slotSamples.TryGetValue(report.RunnerId, out var previous)
             && previous.InstanceId == point.InstanceId
             && previous.Location.KernelId == point.Location.KernelId
