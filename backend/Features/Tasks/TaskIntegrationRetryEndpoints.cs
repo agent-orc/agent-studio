@@ -96,6 +96,8 @@ public static class TaskIntegrationRetryEndpoints
                     status = "not-applicable",
                     code = result.Code,
                     state = job.State,
+                    repairTaskKey = result.RepairTaskKey,
+                    repairTaskState = result.RepairTaskState,
                     comparedDeliverySha = result.ComparedDeliverySha,
                     latestAttempt = result.LatestAttempt,
                     admissionReceipt = result.AdmissionReceipt,

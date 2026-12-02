@@ -43,7 +43,7 @@ public static class GateEnvironmentRetryReasons
     /// Operator-facing sentence for a reason the policy refused a retry on.
     /// The slug travels next to it on the wire; this is what the card shows.
     /// </summary>
-    public static string Explain(string reason) => reason switch
+    public static string Explain(string reason, string? repairTaskKey = null, string? repairTaskState = null) => reason switch
     {
         Disabled => "Gate-environment integration retries are disabled for this server.",
         OutsideLanes =>
@@ -53,6 +53,9 @@ public static class GateEnvironmentRetryReasons
             "An acceptance integration for this task is already running; wait for it to settle before retrying.",
         NotAGateEnvironmentFailure => "This task has no integration failure that can be replayed for the same delivery.",
         NoPassedReview => "The current delivery has no settled passed review to reuse.",
+        HostQuarantined => repairTaskKey is null
+            ? "The gate host is quarantined. No repair card is recorded."
+            : $"The gate host is quarantined. Repair card {repairTaskKey} is in state {repairTaskState ?? "unknown"}.",
         ReplayChanged => "The delivery, admission or retry budget changed before replay.",
         ReplayReceiptUnavailable => "The retry receipt could not be recorded before replay.",
         _ => "This task is not in a gate-environment retry state.",
@@ -176,13 +179,14 @@ public static class GateEnvironmentRetryPolicy
             return new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostReplayReserved,
                 spent, maximum, TimeSpan.Zero, facts.Now);
 
+        if (facts.HostRepairSucceeded && !facts.HostRecoverySpent)
+            return new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostRecovered,
+                spent, maximum, TimeSpan.Zero, facts.Now);
+
         if (facts.HostQuarantined)
-            return facts.HostRepairSucceeded && !facts.HostRecoverySpent
-                ? new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostRecovered,
+            return facts.HostRelocationAvailable && !facts.HostRelocationSpent
+                ? new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostRelocation,
                     spent, maximum, TimeSpan.Zero, facts.Now)
-                : facts.HostRelocationAvailable && !facts.HostRelocationSpent
-                    ? new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostRelocation,
-                        spent, maximum, TimeSpan.Zero, facts.Now)
                 : new(GateEnvironmentRetryAction.Park, GateEnvironmentRetryReasons.HostQuarantined,
                     spent, maximum, TimeSpan.Zero, DueAt: null);
 
