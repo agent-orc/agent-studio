@@ -808,12 +808,37 @@ public sealed partial class PipelineHealthService
                 JobId = alert.JobId,
             });
         }
-        _logger.LogWarning(
+        PublishAlarm(_logger, project, alert);
+    }
+
+    internal static void PublishServiceCpuIncident(ILogger logger, TaskServerCpuStatus status,
+        DateTimeOffset at, bool recovered)
+    {
+        const string kind = "task-server-cpu";
+        using var scope = logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["host_id"] = status.HostId,
+            ["service"] = status.Service,
+            ["opened_at"] = status.Incident?.OpenedAt,
+        });
+        if (recovered)
+        {
+            logger.LogInformation("pipeline_health_alarm_cleared kind={Kind} host={Host} service={Service} at={At:O}",
+                kind, status.HostId, status.Service, at);
+            return;
+        }
+
+        var detail = FormattableString.Invariant(
+            $"Host {status.HostId}. Two-minute mean {status.MeanCores:0.00} cores, latest {status.CoresUsed:0.00} cores, host capacity {status.HostCores?.ToString() ?? "unknown"} cores.");
+        PublishAlarm(logger, "installation", new(kind, "warning", "Task Server sustained CPU is high", detail, at.UtcDateTime));
+    }
+
+    private static void PublishAlarm(ILogger logger, string project, PipelineHealthAlert alert)
+        => logger.LogWarning(
             "pipeline_health_alarm kind={Kind} project={Project} job_id={JobId} summary={Summary} detail={Detail}",
             alert.Kind,
             project,
             alert.JobId ?? "n/a",
             alert.Summary,
             alert.Detail);
-    }
 }

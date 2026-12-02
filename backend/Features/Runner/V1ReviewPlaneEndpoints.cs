@@ -310,14 +310,16 @@ public static class V1ReviewPlaneEndpoints
                 // the coding runner already adopts its central capacity.
                 // AGT-2848: the recommendation is clamped to this executor's own
                 // registered RUNNER_MAX_PARALLELISM bootstrap (already carried by
-                // `snapshot.RoleMaxParallelism` from registration) - the advisor is
-                // one global number shared by every review host, and a host's
+                // `snapshot.RoleMaxParallelism` from registration) - a host's
                 // bootstrap is the operator's declared safe ceiling for that
                 // specific machine, so a recommendation must never advertise more
                 // capacity than the host itself claims to have.
-                if (registry.TryGetReviewExecutor(runnerId, request.InstanceId, out _))
+                // AGT-4653: the recommendation is this executor's own, evaluated
+                // from its host snapshot, no longer one fleet-wide number.
+                if (registry.TryGetReviewExecutor(runnerId, request.InstanceId, out _)
+                    && reviewParallelism.RecommendationFor(runnerId) is { } own)
                 {
-                    var recommended = reviewParallelism.Refresh().RecommendedParallelism;
+                    var recommended = own.RecommendedParallelism;
                     var bootstrap = snapshot.RoleMaxParallelism ?? recommended;
                     snapshot = snapshot with
                     {
@@ -1065,6 +1067,7 @@ public static class V1ReviewPlaneEndpoints
             TimeProvider time,
             IConfiguration configuration,
             ILoggerFactory loggerFactory,
+            RemoteReviewChangeSizeMeter changeSizes,
             CancellationToken ct) =>
         {
             var reportStopwatch = Stopwatch.StartNew();
@@ -1244,7 +1247,8 @@ public static class V1ReviewPlaneEndpoints
                 if (!TryOutcome(request.Outcome, out var engineOutcome))
                     return Results.BadRequest(new Contract.ApiError("invalid-review-outcome", "Review outcome is invalid."));
                 if (!acceptedReplay)
-                    request = RecordFindingRound(request, reviewTask, currentReview, authority, engineOutcome);
+                    request = RecordFindingRound(request, reviewTask, currentReview, authority, engineOutcome)
+                        .WithMeasuredCost(context.RequestServices.GetRequiredService<ITokenPricing>());
                 var engineReportHash = RemoteReviewSettlementJournal.Hash(request);
                 var engineSettleRequest = new SettleReviewAttemptRequest(
                     new AttemptWriteReference(attemptId, request.Fence, request.AuthorityEpoch,
@@ -1308,6 +1312,7 @@ public static class V1ReviewPlaneEndpoints
                                 SubmittedReportSha256 = submittedReportHash,
                                 Report = request,
                                 ReceivedAtUtc = DateTime.UtcNow,
+                                ChangeSize = changeSizes.Measure(reviewTask, request, currentReview),
                             },
                             () => authority.GetReview(attemptId)?.Reports
                                 .LastOrDefault(report => report.AuthorityStatus == AttemptWriteStatus.Accepted)
@@ -1438,7 +1443,8 @@ public static class V1ReviewPlaneEndpoints
                 return Results.Json(new Contract.ApiError("task-not-found", "Review task was not found in the monolith store."),
                     statusCode: StatusCodes.Status404NotFound);
             if (!acceptedReplay)
-                request = RecordFindingRound(request, preparedTask, currentReview, authority, outcome);
+                request = RecordFindingRound(request, preparedTask, currentReview, authority, outcome)
+                    .WithMeasuredCost(context.RequestServices.GetRequiredService<ITokenPricing>());
             request = request with { Verdicts = MonolithTransitionAdapter.MergeReviewVerdicts(request.Verdicts) };
             var originalVerdicts = request.Verdicts;
             var previousRounds = projections.Read(preparedTask).Attempts
@@ -1626,6 +1632,7 @@ public static class V1ReviewPlaneEndpoints
                                 ? cardBudget : null,
                             Continuation = continuation,
                             ReceivedAtUtc = DateTime.UtcNow,
+                            ChangeSize = changeSizes.Measure(preparedTask, request, currentReview),
                         },
                         () => authority.GetReview(attemptId)?.Reports
                             .LastOrDefault(report => report.AuthorityStatus == AttemptWriteStatus.Accepted)
@@ -3397,9 +3404,22 @@ public static class V1ReviewPlaneEndpoints
                     .ToArray(),
                 CoveredByDependencyScopes: command.CoveredByDependencyScopes))
             .ToArray();
-        var commands = verify.Commands
-            .Select((command, index) =>
+        const string toolsContractCommand = "node tools/studio-op/tools-contract.mjs";
+        var toolsContract = declared.Commands.FirstOrDefault(command => command.Kind == VerifyCommandKind.Test
+            && command.Command == toolsContractCommand);
+        var reviewCommands = verify.Commands.Where(command => command.Command != toolsContractCommand)
+            .Select((command, index) => (Command: command, Index: index));
+        if (toolsContract is not null && (changedFiles is null || changedFiles.Select(path => path.Replace('\\', '/')).Any(path =>
+                Contract.ProjectTestSelectionPolicy.Matches(path, "tools/studio-op/")
+                || path is ".nvmrc" or ".agent-studio/project.yml"
+                    or "frontend/package.json" or "frontend/package-lock.json"
+                    or "contracts/TaskServer.Contracts/TaskStates.cs"
+                    or "scripts/release/promotion-full-gate.sh" or ".github/workflows/release.yml")))
+            reviewCommands = reviewCommands.Prepend((toolsContract, 0));
+        var commands = reviewCommands
+            .Select(entry =>
             {
+                var (command, index) = entry;
                 // AGT-2446 root cause: the contract default of 1800s starved
                 // dotnet build/test on the review host once several attempts ran
                 // in parallel - the killed process surfaced as
@@ -3415,7 +3435,8 @@ public static class V1ReviewPlaneEndpoints
                 // blocks the card.
                 // Branch-health observations use the step ID across deliveries.
                 // Required selections keep their identity when surrounding steps change.
-                var stepId = command.RequiredTests is null ? $"verify-{index + 1}"
+                var isToolsContract = command == toolsContract;
+                var stepId = isToolsContract ? "tools-contract" : command.RequiredTests is null ? $"verify-{index + 1}"
                     : "verify-required-" + HashId(command.WorkingSubdir + "\n" + command.Command);
                 return new Contract.ReviewCommandDto(
                     stepId,
@@ -3423,7 +3444,7 @@ public static class V1ReviewPlaneEndpoints
                     "sh",
                     ["-lc", command.Command],
                     TimeoutSeconds: 7200,
-                    CompareToBaseline: true,
+                    CompareToBaseline: !isToolsContract,
                     BaselineMode: command.Kind == VerifyCommandKind.Test
                         ? Contract.ReviewBaselineModes.TestFailures
                         : Contract.ReviewBaselineModes.ExitStatus,
@@ -3451,7 +3472,7 @@ public static class V1ReviewPlaneEndpoints
         if (commands.Count == 0)
             commands.Add(CompletionOnlyCommand());
         var suiteAudit = shared?.Audit;
-        if (suiteAudit is not null && fixedChecks)
+        if (suiteAudit is not null && (fixedChecks || toolsContract is not null))
             suiteAudit = suiteAudit with
             {
                 SelectedSuites = suiteAudit.SuiteCommands.Where(suite => commands.Any(command => command.Arguments.Contains(suite.Value)))
@@ -3459,7 +3480,8 @@ public static class V1ReviewPlaneEndpoints
                 OmittedSuites = suiteAudit.SuiteCommands.Where(suite => !commands.Any(command => command.Arguments.Contains(suite.Value)))
                     .Select(suite => suite.Key).ToArray(),
                 Reasons = [.. suiteAudit.Reasons, .. dotNetReviewReasons ?? [],
-                    "Fast review runs fixed checks; narrowed checks do not complete routine suites."],
+                    .. (fixedChecks ? ["Fast review runs fixed checks; narrowed checks do not complete routine suites."]
+                        : Array.Empty<string>())],
             };
         else if (suiteAudit is not null && dotNetReviewReasons is { Count: > 0 })
             suiteAudit = suiteAudit with { Reasons = [.. suiteAudit.Reasons, .. dotNetReviewReasons] };
@@ -4855,8 +4877,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 occurredAt,
                 cooldownUntil,
                 consecutive,
-                wholeHost,
-                previous?.ScopedToCapability == true);
+                wholeHost);
 
             var response = new Contract.CapabilityFailureResponse(
                 "accepted",
@@ -4864,9 +4885,12 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 state,
                 cooldownUntil,
                 wholeHost,
-                state == Contract.CapabilityHealthStates.Draining && previous?.ScopedToCapability != true
-                    ? "Claims for this runner are paused until the cooldown expires or it "
-                      + "registers again."
+                state == Contract.CapabilityHealthStates.Draining
+                    ? PausesWholeExecutor(capabilityKey)
+                        ? "Claims for this runner are paused until the cooldown expires or it "
+                          + "registers again."
+                        : "Only attempts that need this capability are held until the cooldown "
+                          + "expires or the runner registers again."
                     : null);
             _capabilityFailureDeliveries[deliveryKey] = new CapabilityFailureDelivery(
                 payloadHash, response, now);
@@ -4878,8 +4902,11 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
     /// <summary>
     /// True while a drained capability holds this runner's claims. The pause is
     /// self-healing but not free: it lifts when the cooldown expires, or when the
-    /// runner re-registers with a new instance. The stagnation watchdog can also
-    /// scope a checkout-read pause to the failed capability.
+    /// runner re-registers with a new instance. AGT-4653: only a capability that
+    /// every review attempt needs pauses the whole executor. A drained model or
+    /// aspect capability (<see cref="IsAttemptScopedCapability"/>) is removed from
+    /// <see cref="AdmittedReviewCapabilities"/> instead, so only attempts that need
+    /// it wait and the executor keeps claiming the rest.
     /// </summary>
     public bool TryGetCapabilityPause(string runnerId, out CapabilityPause pause)
     {
@@ -4889,9 +4916,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             if (_capabilityFailures.TryGetValue(runnerId, out var failures))
             {
                 var drained = failures.Values
-                    .Where(state => state.CooldownUntil > now
-                        && !state.ScopedToCapability
-                        && !state.Key.StartsWith("provider-auth:", StringComparison.Ordinal))
+                    .Where(state => state.CooldownUntil > now && PausesWholeExecutor(state.Key))
                     .OrderByDescending(state => state.CooldownUntil)
                     .FirstOrDefault();
                 if (drained is not null)
@@ -4933,35 +4958,23 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 .ToArray();
     }
 
-    internal void ScopeReviewCheckoutPauses(IReadOnlyList<ReviewClaimEmptyObservation> answers,
-        Action<IReadOnlyList<string>> recordRepair)
-    {
-        lock (_gate)
-        {
-            var key = Contract.ReviewCapabilities.CodexCheckoutRead;
-            var repairs = new List<string>();
-            foreach (var answer in answers)
-            {
-                if (_lastEmptyReviewClaims.TryGetValue(answer.ExecutorId, out var current)
-                    && current.InstanceId == answer.InstanceId && current.ObservedAt >= answer.ObservedAt
-                    && current.Reason == Contract.ReviewClaimEmptyReasons.ExecutorPaused && current.AdmissionReason == key
-                    && _capabilityFailures.TryGetValue(answer.ExecutorId, out var failures)
-                    && failures.TryGetValue(key, out var failure)
-                    && !failure.ScopedToCapability
-                    && failure.Classification == Contract.ReviewCheckoutReadPolicy.FailureClassification
-                    && failure.LastFailureAt <= current.ObservedAt)
-                    repairs.Add(answer.ExecutorId);
-            }
+    /// <summary>
+    /// AGT-4653: capabilities that only some review attempts need: a model
+    /// route (<c>cli-execution:*</c>, <c>provider-auth:*</c>,
+    /// <c>model-acceptance:*</c>) or an aspect feature (vision, Codex checkout
+    /// reads). A drained one holds only the attempts that need it. Semantic
+    /// review stays executor-wide: the runner reports any <c>ToolUnavailable</c>
+    /// against it, which can be a missing tool every review needs.
+    /// </summary>
+    internal static bool IsAttemptScopedCapability(string key)
+        => key.StartsWith("cli-execution:", StringComparison.Ordinal)
+           || key.StartsWith("provider-auth:", StringComparison.Ordinal)
+           || key.StartsWith("model-acceptance:", StringComparison.Ordinal)
+           || key is Contract.ReviewCapabilities.CodexCheckoutRead
+               or Contract.ReviewCapabilities.VisionReview;
 
-            if (repairs.Count == 0) return;
-            recordRepair(repairs);
-            foreach (var executorId in repairs)
-            {
-                var failures = _capabilityFailures[executorId];
-                failures[key] = failures[key] with { ScopedToCapability = true };
-            }
-        }
-    }
+    private static bool PausesWholeExecutor(string key)
+        => WholeHostCapabilities.Contains(key) || !IsAttemptScopedCapability(key);
 
     /// <summary>
     /// Accepts one runner outbox snapshot for diagnosis. Sanity and monotonicity
@@ -5096,11 +5109,11 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
     }
 
     /// <summary>
-    /// The host snapshot carrying the freshest review-role cgroup budget, so
-    /// the advisor reads plane budget, load and memory from one observation.
-    /// The advisor is global today, so multiple review identities are combined
-    /// fail-safe by selecting the smallest CPU plane; ties prefer the newest
-    /// observation.
+    /// The host snapshot carrying the freshest review-role cgroup budget, for
+    /// readers that want one fleet-wide host view (live status, stranding).
+    /// Multiple review identities are combined fail-safe by selecting the
+    /// smallest CPU plane; ties prefer the newest observation. The parallelism
+    /// advisor reads <see cref="ReviewHostCapacityReadings"/> instead (AGT-4653).
     /// </summary>
     public Contract.HostTelemetrySnapshotDto? LatestReviewHostTelemetry(DateTime nowUtc)
     {
@@ -5111,12 +5124,63 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
                 .Select(entry => _capabilityStates.GetValueOrDefault(entry.Key)?.Telemetry)
                 .Where(telemetry => telemetry?.ReviewPlane is { } budget
                                     && nowUtc.ToUniversalTime() - budget.ObservedAt.ToUniversalTime()
-                                    <= TimeSpan.FromMinutes(3))
+                                    <= ReviewHostTelemetryFreshFor)
                 .OrderBy(telemetry => telemetry!.ReviewPlane!.PlaneCpuCores)
                 .ThenByDescending(telemetry => telemetry!.ReviewPlane!.ObservedAt)
                 .FirstOrDefault();
         }
     }
+
+    /// <summary>
+    /// AGT-4653: every registered review executor with its own host snapshot,
+    /// so the advisor evaluates each host from its own telemetry instead of one
+    /// global number read from the smallest plane. <c>Telemetry</c> is null when
+    /// the executor has no review plane budget fresher than three minutes.
+    /// <c>MachineKey</c> joins executors that share one kernel (containers on one
+    /// VM); <c>GateColocated</c> is true when a gate executor reports from the
+    /// same machine, so review raises there keep a reserve for merge checks.
+    /// </summary>
+    public IReadOnlyList<ReviewHostCapacityReading> ReviewHostCapacityReadings(DateTime nowUtc)
+    {
+        var now = nowUtc.ToUniversalTime();
+        lock (_gate)
+        {
+            var gateMachines = _registrations
+                .Where(entry => entry.Value.Capabilities.Contains(Contract.GateCapabilities.Executor))
+                .Select(entry => (RunnerId: entry.Key,
+                    Telemetry: _capabilityStates.GetValueOrDefault(entry.Key)?.Telemetry))
+                .Where(item => item.Telemetry is { } telemetry
+                    && now - telemetry.ObservedAt.ToUniversalTime() <= ReviewHostTelemetryFreshFor)
+                .Select(item => MachineKey(item.RunnerId, item.Telemetry))
+                .ToHashSet(StringComparer.Ordinal);
+            return _registrations
+                .Where(entry => entry.Value.Capabilities.Contains(Contract.ReviewCapabilities.ReviewExecutor))
+                .OrderBy(entry => entry.Key, StringComparer.Ordinal)
+                .Select(entry =>
+                {
+                    var telemetry = _capabilityStates.GetValueOrDefault(entry.Key)?.Telemetry;
+                    var machine = MachineKey(entry.Key, telemetry);
+                    var fresh = telemetry?.ReviewPlane is { } budget
+                                && now - budget.ObservedAt.ToUniversalTime() <= ReviewHostTelemetryFreshFor
+                        ? telemetry
+                        : null;
+                    return new ReviewHostCapacityReading(entry.Key, entry.Value.HostId, machine, fresh,
+                        gateMachines.Contains(machine));
+                })
+                .ToArray();
+        }
+    }
+
+    private static readonly TimeSpan ReviewHostTelemetryFreshFor = TimeSpan.FromMinutes(3);
+
+    /// <summary>
+    /// Only a reported placement joins executors: without one each executor is
+    /// its own machine, so no share is assumed that the host never reported.
+    /// </summary>
+    private static string MachineKey(string runnerId, Contract.HostTelemetrySnapshotDto? telemetry)
+        => telemetry?.Placement?.KernelId is { Length: > 0 } kernel ? "kernel:" + kernel
+            : telemetry?.Placement?.ParentMachineId is { Length: > 0 } parent ? "machine:" + parent
+            : "runner:" + runnerId;
 
     public bool TryGetReviewExecutor(string runnerId, string instanceId, out ReviewExecutor executor)
     {
@@ -5186,6 +5250,12 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             var admitted = registration.Capabilities.ToHashSet(StringComparer.Ordinal);
             foreach (var hold in CapabilityHoldsLocked(runnerId, registration, now))
                 admitted.Remove(hold.Key);
+            // AGT-4653: a drained attempt-scoped capability holds only the
+            // attempts whose plan needs it; claim selection skips those.
+            if (_capabilityFailures.TryGetValue(runnerId, out var drained))
+                foreach (var failure in drained.Values.Where(failure =>
+                             failure.CooldownUntil > now && IsAttemptScopedCapability(failure.Key)))
+                    admitted.Remove(failure.Key);
             admitted.Remove(Contract.ReviewCapabilities.CodexCheckoutRead);
             if (_capabilityStates.TryGetValue(runnerId, out var state) && state.InstanceId == instanceId
                 && state.Capabilities.Any(item => item.Key == Contract.ReviewCapabilities.CodexCheckoutRead
@@ -5555,6 +5625,10 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
             if (_capacityModels.TryGetValue($"{registration.HostId}|{key}", out var capacityUntil)
                 && capacityUntil > _time.GetUtcNow().UtcDateTime)
                 return Contract.ModelAcceptanceAdmission.Unavailable;
+            if (_capabilityFailures.TryGetValue(runnerId, out var failures)
+                && failures.TryGetValue(key, out var failure)
+                && failure.CooldownUntil > _time.GetUtcNow().UtcDateTime)
+                return Contract.ModelAcceptanceAdmission.Unavailable;
             _capabilityStates.TryGetValue(runnerId, out var state);
             var capabilities = state?.InstanceId == instanceId ? state.Capabilities : [];
             var now = _time.GetUtcNow().UtcDateTime;
@@ -5855,8 +5929,7 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
         DateTime LastFailureAt,
         DateTime? CooldownUntil,
         int ConsecutiveFailures,
-        bool WholeHost,
-        bool ScopedToCapability);
+        bool WholeHost);
 
     private sealed record CapabilityFailureDelivery(
         string PayloadHash,
@@ -5866,6 +5939,13 @@ public sealed class V1ReviewExecutorRegistry : IGateExecutorDirectory
     private sealed record OutboxStatusEntry(
         Contract.RunnerOutboxStatusDto Status,
         DateTime ReceivedAt);
+
+    public sealed record ReviewHostCapacityReading(
+        string RunnerId,
+        string HostId,
+        string MachineKey,
+        Contract.HostTelemetrySnapshotDto? Telemetry,
+        bool GateColocated);
 
     public sealed record CapabilityPause(
         string CapabilityKey,

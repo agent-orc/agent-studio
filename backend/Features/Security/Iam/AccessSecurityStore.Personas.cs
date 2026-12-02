@@ -27,13 +27,16 @@ public sealed partial class AccessSecurityStore
     /// last five minutes and consumes that step-up; otherwise refuses with
     /// <c>403 owner-required</c> or <c>403 step-up-required</c>.
     /// </summary>
-    public void ConsumePersonaActivationStepUp(HumanPrincipal owner)
+    public void ConsumePersonaActivationStepUp(HumanPrincipal owner) =>
+        ConsumeOwnerStepUp(owner, "Verify a second factor before activating a persona.");
+
+    internal void ConsumeOwnerStepUp(HumanPrincipal owner, string message)
     {
         lock (_gate)
         {
             var next = Copy(StateLocked());
             RequireActivePersonaOwnerLocked(next, owner.User.Id);
-            ConsumeStepUpLocked(next, owner, "Verify a second factor before activating a persona.");
+            ConsumeStepUpLocked(next, owner, message);
             SaveLocked(next);
         }
     }

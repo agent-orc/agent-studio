@@ -1452,11 +1452,14 @@ export class TaskService {
    * checks the named decider, writes the wiki record, and moves the card to
    * the completed lane, which unblocks its dependants. Rationale is optional.
    */
-  decideCard(jobId: string, optionId: string, rationale: string, watchPath?: string) {
+  decideCard(jobId: string, optionId: string, rationale: string, watchPath?: string,
+    fence?: { project: string; revision: string },
+  ) {
     return this.http.post<DecisionActionResponse>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/decision`,
       { optionId, rationale },
-      this.withWatchPath(watchPath),
+      fence ? { params: { project: fence.project }, headers: { 'If-Match': fence.revision } }
+        : this.withWatchPath(watchPath),
     );
   }
 
@@ -2685,6 +2688,8 @@ export class TaskService {
       enabled?: boolean | null;
       economyModel?: boolean | null;
       maxIterations?: number | null;
+      nonBlockingReviewer?: PipelineStepSetting['nonBlockingReviewer'];
+      clearNonBlockingReviewer?: boolean;
       mode?: string | null;
       cliType?: string | null;
       model?: string | null;

@@ -18,7 +18,8 @@ public sealed record OperatorAdmissionFacts(
     bool Mapped, bool Restart, bool HumanRequired, bool HandlerAvailable, bool CaseMatches,
     bool FactsAvailable, bool RevisionsMatch, bool LeaseCurrent, bool AttentionCurrent,
     bool BatchIsolating, OperatorQueueWait QueueWait, bool RecoveryOwned, bool WithinPlatformBound,
-    bool FamilyCurrent, bool GrantCurrent, bool Expired, bool TargetBusy, bool CaseAlreadyActed, int EffectsReservedToday);
+    bool FamilyCurrent, bool GrantCurrent, bool Expired, bool TargetBusy, bool CaseAlreadyActed, int EffectsReservedToday,
+    string? PlatformRefusal = null);
 
 public sealed record OperatorExactChangeFacts(bool RevisionMatches,
     bool WindowMatches, bool EvidenceCurrent, bool EvidenceMatches, bool Expired, bool OverlapsActiveChange);
@@ -57,6 +58,7 @@ public static class OperatorAdmissionPolicy
         if (!facts.Mapped) return Refuse("operation-not-catalogued");
         if (!facts.CaseMatches) return Refuse("case-revision-changed");
         if (facts.Restart && facts.QueueWait != OperatorQueueWait.Explained) return Refuse("restart-wait-unproven");
+        if (facts.PlatformRefusal is { } refusal) return Refuse(refusal);
         if (facts.HumanRequired) return new(OperatorAdmissionOutcome.HumanRequired, "exact-human-confirmation-required");
         if (!facts.HandlerAvailable) return Refuse("operation-handler-unavailable");
         if (facts.Expired) return Refuse("permit-expired");

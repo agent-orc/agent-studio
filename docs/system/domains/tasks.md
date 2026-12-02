@@ -521,22 +521,51 @@ option A; this slice does not launch containers. The new
 advertisement per physical host, bound to a registered runner instance. It
 describes roles, OS, architecture, executor, toolchain digests, provider
 bindings, tested project repository access, and warm mirrors. The default
-`TaskServer:DynamicPlacementMode` is `shadow`; `canary` applies only to hosts
-named in `TaskServer:DynamicPlacementCanaryHostIds`. An empty host list keeps
-admissions unchanged. `TaskServer:DynamicPlacementWarmPreferenceSeconds` defaults
-to 30 and is clamped to five minutes.
+`TaskServer:DynamicPlacementMode` defaults to `shadow`. H10 (AGT-4406)
+implements D6 A for one project and exactly two distinct coding host IDs.
+Set `TaskServer:DynamicPlacementCanaryProjectId` to the project ID and
+`TaskServer:DynamicPlacementCanaryHostIds` to the two enrolled host IDs. An
+incomplete pair leaves the canary inactive. The project needs a placement
+record and the Task Server needs installation model routing. Existing project
+pins and concurrency settings apply, including the default of one. Use the
+existing host project policies to limit which hosts can serve the project.
+The scope covers Task Server coding claims and host-permit acceptances.
 
-The coding claim transaction computes typed eligibility against the existing
-project capability requirements and the current runtime capacity version.
-It records matched and rejected requirements, actual versus shadow status,
-host, allocation version, provisional two half-core grant, lease, fence and
-per-item authority epoch in `placement_shadow_receipts`. The shadow read at
-`GET /api/v1/hosts/placement-shadow` reports differences. A current warm host
-gets a short preference; an eligible cold host can claim once the oldest
-ready task passes that window. Canary refuses stale allocation acknowledgement
-only for new claims; existing leases continue through their normal renewal
-and fenced result path. This slice does not replace the AGT-3019 allocator or
-the platform-owned Git path.
+Placement uses the role's current registration instance. The advertisement
+is fresh for two minutes from the Task Server's versioned write. A warm peer
+also needs a positive coding poll or accepted host report younger than 15
+seconds. A claim consumes one advertised free slot. Permit reports deduct
+queued work. Freshness expires at the boundary. Refresh advertisements via
+the existing versioned route using measured host facts. A host that stops
+refreshing ceases to be eligible for new canary claims.
+
+Cohort requirements accept `os`, `arch`, `executor`, `role`, `platform`,
+`toolchain`, `repository`, `provider-auth`, `cli-execution`,
+`model-acceptance`, the defined Git/host/Task Server capability keys, and
+`attempt-containment`. OS, architecture, process/container executor, role,
+provider, SHA-256 toolchain and repository-ID requirements are checked against
+the advertisement. The existing runner admission checks all configured
+capabilities for fresh proof. Unrecognized or malformed cohort requirements
+are refused. Repository proofs, draining, physical capacity and launch
+limits, model acceptance, and the bound account's quota window still apply.
+
+`TaskServer:DynamicPlacementWarmPreferenceSeconds` defaults to 30 and accepts
+an effective range of 0 to 30. The Task Server starts the clock on entry into
+Ready. Edits and repeated reports preserve that time. A legacy Ready card
+without a recorded entry can be claimed without a locality hold. An enrolled
+warm peer earns the preference only while it can admit the same card.
+Zero slots, stale evidence, a full grant, a pin, or a routing/account wait
+release the preference immediately.
+
+Start with the configured pair in `shadow`. The existing
+`GET /api/v1/hosts/placement-shadow` compares `actualStatus` and
+`shadowStatus`. Cohort receipts include Ready entry, preference reason,
+enforcement mode, and the peer's verdict. Successful claims carry the lease,
+fence, allocation version and grant. After the Owner authorizes the role
+identities, repository and provider access, and provider budget, switch only
+this pair and project to `canary`. Switch back to `shadow` to stop enforcement.
+Existing attempts keep their original lease and fence through either switch.
+Git publication remains with the platform.
 
 Runtime-capacity acknowledgment now compares the host's reported version with
 `allocationVersion`, the version used by placement admission. Upgrading an
@@ -1936,6 +1965,39 @@ The answer also carries `overrideAllowed`, derived from admission facts. It is
 false for a batch-gate refusal and for a missing required research report;
 neither can be admitted by a written operator override. Acceptance next steps
 and the task toolbar offer the round for those refusals.
+
+A named OP-03 opportunity can be passed to
+`POST /api/operator/attention/acceptance-disposition` with `project`, `card`
+and `opportunityId`. This read returns a rail referral, a verification
+request, an override draft, or a wait. With a current content concern, provide
+`reason`, `residualGap` and `followUp` to prepare a draft. The response
+provides the single-card route, body and card revision for the `If-Match`
+header. The reason, gap and follow-up are each limited to 750 characters.
+A draft binds to an immutable identity of the reviewed result: the result SHA
+or the SHA-256 digest of the named result file. A result with only a
+reference returns a wait, and a changed result file changes the evidence
+fingerprint so the draft no longer applies.
+The OP-06 `acceptance-exception` family requires a human confirmation.
+Operator sessions submit the draft through the existing exact T2 approval flow. The decision desk checks the opportunity, evidence, attention and
+expiry again under the runner claim gate before completion. A queued round
+that claims first closes that opportunity.
+
+Every decision desk accept-with-reason request for an integrated delivery
+requires covering publication proof, even when the OP-03 disposition payload
+is omitted; without it the completion admission refuses the override.
+
+An integrated delivery with missing publication proof routes a human
+verification request to the operator candidate endpoint. The request names
+the published SHA and card and calls for the verification host, suite commands
+and counts, start and end times, and the SHA-256 log digest. A covering
+authoritative green can resolve the wait through the existing proof reader.
+
+An authorized person can withdraw an unsigned
+exception through `POST /api/operator/attention/{project}/receipts/{receiptId}/withdraw`.
+After an applied override, an authorized person can record a linked
+`reason` and `followUp` through the same receipt route's
+`/corrective-follow-up` action. The correction appends to the card timeline
+and preserves the original acceptance receipt and claim.
 
 The Human Review lane groups its cards by class and filters by All, Ready, and
 Not ready; the lane count stays the sum of what it shows. Each card names its

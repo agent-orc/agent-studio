@@ -11,10 +11,14 @@ import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/comp
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { attentionActionLabel, attentionCard, attentionTarget } from '../models/operator-attention.model';
 import { OperatorAttentionService, attentionReadDenied } from '../services/operator-attention.service';
+import { DecisionActionComponent } from './decision-action/decision-action';
+import { PersonRequiredStepComponent } from './person-required-step/person-required-step';
+import { DecisionReceiptComponent } from './decision-receipt/decision-receipt';
+import { DecisionActionService, decisionError } from './decision-action.service';
 import { DecisionDetailComponent } from '../decision-detail/decision-detail';
 import { decisionQueue, reconcileDecision, type DecisionQueueRow } from './decision-queue';
 import {
-  decisionDetailQuery, decisionOptions, decisionTaskLink, evidenceHref, evidenceValue,
+  decisionChoiceEffect, decisionDetailQuery, decisionOptions, decisionSubject, decisionTaskLink, evidenceHref, evidenceValue,
   type DecisionDetail, type DecisionDetailQuery, type DecisionLink, type DecisionTaskLink,
 } from './decision-detail';
 
@@ -27,6 +31,7 @@ type DetailRead =
 class DecisionDeskReads {
   private readonly http = inject(HttpClient);
   private readonly inspected = new Map<string, DecisionDetailQuery>();
+  private readonly confirmed = new Map<string, DecisionDetail>();
 
   read(query: DecisionDetailQuery, revision?: string) {
     return this.http.post<DecisionDetail>(DETAIL_PATH, revision ? { ...query, revision } : query).pipe(
@@ -39,23 +44,33 @@ class DecisionDeskReads {
     );
   }
 
-  remember(query: DecisionDetailQuery, detail: DecisionDetail, type: string): void {
-    if (type === 'decision-card.opened') {
-      this.inspected.set(JSON.stringify(query), query);
-    } else if (query.subjectKind === 'dossier' && detail.decisionId) {
-      const point = { ...query, occurrenceId: `dossier|${query.subjectKey}|${detail.decisionId}`, decisionId: detail.decisionId };
-      this.inspected.set(JSON.stringify(point), point);
-    }
+  remember(detail: DecisionDetail, type: string): void {
+    if (type !== 'decision-card.opened' && !(detail.subjectKind === 'dossier' && detail.decisionId)) return;
+    const query = decisionSubject(detail);
+    this.inspected.set(JSON.stringify(query), query);
+  }
+
+  rememberOutcome(detail: DecisionDetail): void {
+    const query = decisionSubject(detail);
+    const key = JSON.stringify(query);
+    this.inspected.set(key, query);
+    this.confirmed.set(key, detail);
   }
 
   history() {
-    // DD-01 resolves known subjects, including settled native choices and answered Dossier points.
-    return from(this.inspected.values()).pipe(
-      mergeMap(query => this.read(query), 4),
+    return from(this.inspected.entries()).pipe(
+      mergeMap(([key, query]) => this.read(query).pipe(map(result => {
+        if (result.state === 'denied') return [];
+        if (result.state === 'ready') {
+          const detail = result.detail;
+          return detail.dueState === 'decided' && evidenceValue(detail.recordedChoice)?.optionIds.length ? [detail] : [];
+        }
+        const confirmed = this.confirmed.get(key);
+        return confirmed ? [confirmed] : [];
+      })), 4),
       toArray(),
-      map(results => results.flatMap(result => result.state === 'ready' && result.detail.dueState === 'decided'
-        && evidenceValue(result.detail.recordedChoice)?.optionIds.length ? [result.detail] : [])
-        .sort((a, b) => (evidenceValue(b.recordedChoice)?.at || '').localeCompare(evidenceValue(a.recordedChoice)?.at || '')
+      map(results => results.flat().sort((a, b) =>
+        (evidenceValue(b.recordedChoice)?.at || '').localeCompare(evidenceValue(a.recordedChoice)?.at || '')
           || a.occurrenceId.localeCompare(b.occurrenceId))),
     );
   }
@@ -64,7 +79,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DatePipe, NgTemplateOutlet, DecisionDetailComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
+  imports: [CountBadgeComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionReceiptComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -77,6 +92,9 @@ export class DecisionDeskComponent {
   readonly openStandingGrants = output<void>();
   readonly attention = inject(OperatorAttentionService);
   private readonly reads = inject(DecisionDeskReads);
+  readonly actions = inject(DecisionActionService);
+  readonly receiptError = signal<string | null>(null);
+  readonly receiptLoading = signal(false);
   private readonly injector = inject(Injector);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly pageHeading = viewChild<ElementRef<HTMLElement>>('pageHeading');
@@ -85,6 +103,11 @@ export class DecisionDeskComponent {
   private readonly evidenceHeading = viewChild<ElementRef<HTMLElement>>('evidenceHeading');
 
   readonly view = signal<'open' | 'answered'>('open');
+  readonly choiceEffect = decisionChoiceEffect;
+  readonly actionKey = computed(() => {
+    const detail = this.detail();
+    return detail ? JSON.stringify([detail.project, detail.occurrenceId, detail.decisionId]) : null;
+  });
   readonly views = computed<readonly SegmentedOption<'open' | 'answered'>[]>(() => [
     { value: 'open', label: `Open ${this.queue().length}`, testid: 'decision-open-count' },
     { value: 'answered', label: 'Answered' },
@@ -151,6 +174,24 @@ export class DecisionDeskComponent {
 
   constructor() {
     effect(onCleanup => {
+      if (!this.allowed()) return;
+      const params = new URLSearchParams(location.search);
+      const id = params.get('decisionReceipt');
+      const project = params.get('decisionProject');
+      if (!id || !project) return;
+      this.view.set('answered');
+      this.receiptLoading.set(true);
+      const subscription = untracked(() => this.actions.read(project, id).subscribe({
+        next: () => this.receiptLoading.set(false),
+        error: error => {
+          this.receiptLoading.set(false);
+          this.receiptError.set(decisionError(error, 'The receipt is unavailable or you do not have access.'));
+        },
+      }));
+      onCleanup(() => subscription.unsubscribe());
+    });
+
+    effect(onCleanup => {
       const row = this.selected();
       if (!row?.item.dossierId || this.view() !== 'open') return;
       const retry = this.retry();
@@ -187,7 +228,7 @@ export class DecisionDeskComponent {
         : this.reads.read(query, dossier?.state === 'ready' ? dossier.detail.revision : undefined);
       const subscription = read.subscribe(value => {
         if (value.state === 'ready') {
-          this.reads.remember(query, value.detail, row.item.type);
+          this.reads.remember(value.detail, row.item.type);
         }
         const lostEvidenceFocus = value.state !== 'ready'
           && untracked(() => this.current()?.state === 'ready')
@@ -251,6 +292,13 @@ export class DecisionDeskComponent {
   refresh(): void {
     this.attention.refresh(true);
     this.retry.update(version => version + 1);
+  }
+
+  actionFinished(detail?: DecisionDetail): void {
+    if (detail) this.reads.rememberOutcome(detail);
+    this.view.set('answered');
+    this.refresh();
+    this.focusAfterRender();
   }
 
   showEvidence(): void {

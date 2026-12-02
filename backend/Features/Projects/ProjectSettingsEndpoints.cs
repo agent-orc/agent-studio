@@ -508,8 +508,11 @@ public static class ProjectSettingsEndpoints
                     .Concat(p.Post.Select(s => (Step: s, Phase: PhaseForPostStep(s), PipelineId: p.Id))))
                 .Append((Step: PipelineCatalogue.RemoteConceptFitStep,
                     Phase: "aspect", PipelineId: PipelineCatalogue.ConceptPipelineId))
+                .Append((Step: PipelineCatalogue.CodeQualityVerifierStep,
+                    Phase: "aspect", PipelineId: PipelineCatalogue.StandardPipelineId))
                 .Where(item => type != PipelineTypes.Planning
-                    || item.Step.Id != PipelineCatalogue.RemoteConceptFitStepId)
+                    || (item.Step.Id != PipelineCatalogue.RemoteConceptFitStepId
+                        && item.Step.Id != PipelineCatalogue.CodeQualityVerifierStep.Id))
                 .GroupBy(x => x.Step.Id, StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.First())
                 .ToList();
@@ -538,7 +541,7 @@ public static class ProjectSettingsEndpoints
                 var thinkingSource = resolved.Route.ThinkingLevel is null ? null
                     : PipelineStepConfigResolver.ResolveThinkingLevelWithSource(
                         projectSettings, s, cliType, resolved.Route.Model,
-                        PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(s)).Source;
+                        PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(s, projectSettings)).Source;
                 var execution = PipelineStepExecutionResolver.Resolve(s, repositoryPath, projectSettings);
                 return new
                 {
@@ -567,10 +570,11 @@ public static class ProjectSettingsEndpoints
                     // the runtime actually resolves through PipelineStepConfigResolver
                     // expose the shared CLI/model/thinking controls.
                     usesModel = PipelineStepModelDefaults.UsesModel(s),
-                    supportsEconomyModel = s.Kind == StepKind.Aspect,
+                    supportsEconomyModel = s.Kind == StepKind.Aspect && s.Id != PipelineCatalogue.CodeQualityVerifierStep.Id,
                     // The Result summary renders its runtime prompt with typed
                     // evidence slots, so a free-text override would drop them.
                     usesPrompt = PipelineStepModelDefaults.UsesModel(s)
+                        && s.Id != PipelineCatalogue.CodeQualityVerifierStep.Id
                         && !string.Equals(s.Id, PipelineCatalogue.SummaryAssessmentStepId, StringComparison.OrdinalIgnoreCase),
                     supportsMode = s.Kind is StepKind.Tool or StepKind.Orchestrator,
                     cliType,
@@ -582,8 +586,7 @@ public static class ProjectSettingsEndpoints
                     // opt-out toggle - making it disable-able would let a project
                     // hide a loop the breaker still acts on.
                     canDisable = PipelineStepConfigResolver.CanDisable(s),
-                    // The drift post-steps default off (opt-in); every other step
-                    // defaults on. The Settings UI uses this to render the toggle's
+                    // The Settings UI uses the catalogue default to render the toggle's
                     // initial state when the project has no explicit override.
                     defaultEnabled = s.DefaultEnabled,
                     supportsCondition = s.Kind is not (StepKind.Core or StepKind.Analysis),
@@ -719,7 +722,32 @@ public static class ProjectSettingsEndpoints
                 .GetValueOrDefault(stepId);
             string? modelAcceptanceWarning = null;
             var step = KnownPipelineSteps(pipelineType).First(candidate => candidate.Id == stepId);
+            var nonBlockingReviewer = req.NonBlockingReviewer;
+            if (nonBlockingReviewer is not null)
+            {
+                if (pipelineType == PipelineTypes.Planning || step.Kind != StepKind.Aspect
+                    || step.Id == PipelineCatalogue.RemoteConceptFitStepId)
+                    return Results.BadRequest(new { error = "An additional reviewer is available for delivery review aspects." });
+                if (req.ClearNonBlockingReviewer || string.IsNullOrWhiteSpace(nonBlockingReviewer.Model)
+                    || nonBlockingReviewer.CliType is not (CliTypes.Claude or CliTypes.Codex))
+                    return Results.BadRequest(new { error = "Choose a Claude or Codex model for the non-blocking reviewer." });
+                if (ReviewAspectModelPolicy.SettingsRefusal(stepId, nonBlockingReviewer.CliType, nonBlockingReviewer.Model) is { } refusal)
+                    return Results.BadRequest(new { error = refusal });
+
+                nonBlockingReviewer = nonBlockingReviewer with
+                {
+                    Model = nonBlockingReviewer.Model.Trim(),
+                    ThinkingLevel = string.IsNullOrWhiteSpace(nonBlockingReviewer.ThinkingLevel)
+                        ? null : nonBlockingReviewer.ThinkingLevel.Trim().ToLowerInvariant(),
+                };
+            }
+
+            var editingAdditionalReviewer = nonBlockingReviewer is not null || req.ClearNonBlockingReviewer;
+            var primaryRouteUnchanged = string.Equals(req.CliType?.Trim(), existing?.CliType, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(req.Model?.Trim(), existing?.Model, StringComparison.OrdinalIgnoreCase)
+                && (req.Enabled ?? true) == (existing?.Enabled ?? true);
             if (req.Enabled != false && (step.Kind == StepKind.Aspect || stepId == PipelineCatalogue.UiVisualVerdictStepId)
+                && (!editingAdditionalReviewer || !primaryRouteUnchanged)
                 && (!string.IsNullOrWhiteSpace(req.Model) || !string.IsNullOrWhiteSpace(req.CliType)))
             {
                 var (fallback, _) = PipelineStepModelDefaults.ResolveRoute(null, step, configuration);
@@ -776,6 +804,7 @@ public static class ProjectSettingsEndpoints
             {
                 Enabled = req.Enabled,
                 EconomyModel = req.EconomyModel,
+                NonBlockingReviewer = nonBlockingReviewer,
                 EnrichmentBlockIds = req.EnrichmentBlockIds,
                 MaxIterations = req.MaxIterations,
                 Mode = req.Mode,
@@ -787,7 +816,7 @@ public static class ProjectSettingsEndpoints
                 PromptBaseDefaultSha = promptBaseDefaultSha,
                 PromptBaseDefaultContent = promptBaseDefaultContent,
                 Condition = req.Condition,
-            }, synchronizeModelRoute: true);
+            }, synchronizeModelRoute: true, preserveNonBlockingReviewer: !editingAdditionalReviewer);
             if (!TaskServerPlaneProxy.IsConfigured(configuration))
                 ReplanQueuedReviewAttempts(projectName, settings, projects, git, remoteReviewPlans, reviewLifecycle);
             return Results.Ok(new
@@ -2165,7 +2194,7 @@ public static class ProjectSettingsEndpoints
             .Append(PipelineCatalogue.AbortReviewStep);
         return PipelineTypes.Normalize(pipelineType) == PipelineTypes.Planning
             ? steps
-            : steps.Append(PipelineCatalogue.RemoteConceptFitStep);
+            : steps.Append(PipelineCatalogue.RemoteConceptFitStep).Append(PipelineCatalogue.CodeQualityVerifierStep);
     }
 
     private static string CacheVariable(string block) => block switch

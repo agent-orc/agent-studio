@@ -51,7 +51,36 @@ public sealed record AdaptiveReviewParallelismOptions
     /// <summary>Share of review host memory that must stay available (MemAvailable / MemTotal) for the host to have headroom.</summary>
     public double MinAvailableMemoryShare { get; init; } = 0.15;
 
+    /// <summary>
+    /// CPU cores kept free for merge checks on a machine where a gate executor
+    /// reports beside review executors (AGT-4653, KORI). Review raises on that
+    /// machine stop once all co-located review recommendations would need more
+    /// than the remaining cores at <see cref="AdaptiveReviewParallelismPolicy.MinimumCoresPerReview"/> each.
+    /// </summary>
+    public double GateReserveCores { get; init; } = 4.0;
+
     public static readonly AdaptiveReviewParallelismOptions Default = new();
+}
+
+/// <summary>
+/// AGT-4653: what one review executor shares with the other review executors
+/// on its machine (containers on one VM). <see cref="PeerRecommendations"/> is
+/// the sum of the other co-located executors' current recommendations;
+/// <see cref="GateReserveCores"/> is zero unless a gate executor reports from
+/// the same machine.
+/// </summary>
+public sealed record ReviewMachineShare(int MachineCores, double GateReserveCores, int PeerRecommendations)
+{
+    /// <summary>Review slots this executor may hold before the machine, minus the gate reserve, is fully booked.</summary>
+    public int SupportedSlots => Math.Max(0,
+        (int)Math.Floor(Math.Max(0, MachineCores - GateReserveCores)
+                        / AdaptiveReviewParallelismPolicy.MinimumCoresPerReview)
+        - PeerRecommendations);
+
+    public string Describe()
+        => $"machine has {MachineCores} cores"
+           + (GateReserveCores > 0 ? $", {GateReserveCores:0.#} reserved for gate merge checks" : string.Empty)
+           + $", co-located review executors hold {PeerRecommendations} slots";
 }
 
 /// <summary>
@@ -77,7 +106,8 @@ public static class AdaptiveReviewParallelismPolicy
         AdaptiveReviewParallelismOptions? options = null,
         Contract.ReviewPlaneBudgetDto? planeBudget = null,
         double? durationAtBaselineSeconds = null,
-        Contract.HostTelemetrySnapshotDto? hostTelemetry = null)
+        Contract.HostTelemetrySnapshotDto? hostTelemetry = null,
+        ReviewMachineShare? machineShare = null)
     {
         var opts = options ?? AdaptiveReviewParallelismOptions.Default;
         var current = Math.Clamp(
@@ -136,6 +166,15 @@ public static class AdaptiveReviewParallelismPolicy
                     current,
                     $"configured baseline raised to {opts.BaselineParallelism}, but no fresh review plane budget");
             var adopted = Math.Min(planeCeiling, Math.Min(SanctionedMax, opts.BaselineParallelism));
+            if (machineShare is not null && adopted > machineShare.SupportedSlots)
+            {
+                adopted = machineShare.SupportedSlots;
+                if (adopted <= current)
+                    return new AdaptiveReviewParallelismDecision(
+                        ReviewParallelismAction.Hold,
+                        current,
+                        $"configured baseline raised to {opts.BaselineParallelism}, but {machineShare.Describe()}");
+            }
             if (adopted <= current)
                 return new AdaptiveReviewParallelismDecision(
                     ReviewParallelismAction.Hold,
@@ -178,6 +217,11 @@ public static class AdaptiveReviewParallelismPolicy
                     ReviewParallelismAction.Hold,
                     current,
                     PlaneReason("raise refused", planeBudget, planeCeiling));
+            if (machineShare is not null && current + 1 > machineShare.SupportedSlots)
+                return new AdaptiveReviewParallelismDecision(
+                    ReviewParallelismAction.Hold,
+                    current,
+                    $"raise refused: {machineShare.Describe()}");
             if (sinceLastChange < opts.RaiseCooldown)
                 return new AdaptiveReviewParallelismDecision(
                     ReviewParallelismAction.Hold,
@@ -276,7 +320,7 @@ public static class AdaptiveReviewParallelismPolicy
         return parts.Count == 0 ? "plane budget unthrottled" : string.Join(", ", parts);
     }
 
-    private static double? LoadPerCore(Contract.HostTelemetrySnapshotDto? host)
+    internal static double? LoadPerCore(Contract.HostTelemetrySnapshotDto? host)
         => host is { Load1: { } load } && (host.ReviewPlane?.HostCores ?? host.CpuCores) > 0
             ? load / (host.ReviewPlane?.HostCores ?? host.CpuCores)
             : null;
@@ -288,17 +332,48 @@ public static class AdaptiveReviewParallelismPolicy
 }
 
 /// <summary>
+/// AGT-4653: one review executor's recommendation, evaluated from that
+/// executor's own host snapshot.
+/// </summary>
+public sealed record ReviewHostParallelismRecommendation(
+    string RunnerId,
+    string HostId,
+    string MachineKey,
+    ReviewParallelismAction Action,
+    int RecommendedParallelism,
+    string Reason,
+    bool GateColocated,
+    double? PlaneCpuCores,
+    double? LoadPerCore);
+
+/// <summary>
+/// The advisor's last evaluation: the shared queue signal, the live policy
+/// settings an operator needs to read it (the raise threshold first), and one
+/// recommendation per review executor.
+/// </summary>
+public sealed record AdaptiveReviewParallelismSnapshot(
+    DateTime EvaluatedAt,
+    int QueueDepth,
+    bool QueueStagnant,
+    int BaselineParallelism,
+    int RaiseQueueDepthThreshold,
+    int DefaultRaiseQueueDepthThreshold,
+    bool RaiseOnStagnation,
+    double GateReserveCores,
+    IReadOnlyList<ReviewHostParallelismRecommendation> Hosts);
+
+/// <summary>
 /// Tracks the review plane's queue-empty duration and applies
 /// <see cref="AdaptiveReviewParallelismPolicy"/> on the same cadence as
-/// <see cref="AutoReviewQueueStagnationWatchdog"/>. Owns the running
-/// recommendation as its own state (seeded at the configured baseline)
-/// rather than reading a live RUNNER_MAX_PARALLELISM value from the fleet,
-/// because the backend has no reliable per-host signal for the value
-/// currently in effect on every review runner - see the AGT-2645 dossier.
-/// Reads its queue depth and stagnation flag from
-/// <see cref="AutoReviewQueueStagnationWatchdog"/> rather than the legacy
-/// queue directly (AGT-2848), so both signals are the same combined
-/// legacy-queue-plus-attempt-authority backlog the watchdog already computes.
+/// <see cref="AutoReviewQueueStagnationWatchdog"/>. Owns one running
+/// recommendation per review executor as its own state (seeded at the
+/// configured baseline) rather than reading a live RUNNER_MAX_PARALLELISM value
+/// from the fleet - see the AGT-2645 dossier. AGT-4653: each executor is
+/// evaluated from its own host snapshot, so a saturated host holds only itself;
+/// before that one global number was read from the smallest review plane and
+/// applied to every host. The queue depth and stagnation flag stay shared: every
+/// executor claims from the same combined legacy-queue-plus-attempt-authority
+/// backlog the watchdog computes (AGT-2848).
 /// </summary>
 public sealed class AdaptiveReviewParallelismAdvisor : BackgroundService
 {
@@ -310,11 +385,12 @@ public sealed class AdaptiveReviewParallelismAdvisor : BackgroundService
     private readonly ILogger<AdaptiveReviewParallelismAdvisor> _logger;
     private readonly TimeProvider _time;
     private readonly object _gate = new();
+    private readonly Dictionary<string, HostState> _hosts = new(StringComparer.Ordinal);
 
+    private readonly DateTime _startedAtUtc;
     private DateTime? _queueEmptySince;
-    private DateTime? _lastChangeAtUtc;
-    private AdaptiveReviewParallelismDecision _current;
-    private double? _durationAtBaselineSeconds;
+    private AdaptiveReviewParallelismSnapshot _current;
+    private int? _warnedThreshold;
 
     public AdaptiveReviewParallelismAdvisor(
         AutoReviewQueueStagnationWatchdog stagnation,
@@ -328,75 +404,175 @@ public sealed class AdaptiveReviewParallelismAdvisor : BackgroundService
         _logger = logger;
         _registry = registry;
         _time = time ?? TimeProvider.System;
-        var baseline = ReadOptions(configuration).BaselineParallelism;
-        _current = new AdaptiveReviewParallelismDecision(ReviewParallelismAction.Hold, baseline, "startup baseline");
-        // AGT-3073: start-up counts as the last change, so the first refresh
-        // cannot raise inside RaiseCooldownMinutes.
-        _lastChangeAtUtc = _time.GetUtcNow().UtcDateTime;
+        var options = ReadOptions(configuration);
+        // AGT-3073: start-up counts as every executor's last change, so no
+        // refresh can raise inside RaiseCooldownMinutes of a backend start.
+        _startedAtUtc = _time.GetUtcNow().UtcDateTime;
+        _current = Snapshot(_startedAtUtc, 0, false, options, []);
     }
 
-    public AdaptiveReviewParallelismDecision Current
+    public AdaptiveReviewParallelismSnapshot Current
     {
         get { lock (_gate) return _current; }
     }
 
-    public AdaptiveReviewParallelismDecision Refresh(DateTime? nowUtc = null)
+    /// <summary>
+    /// Refreshes every executor and returns <paramref name="runnerId"/>'s
+    /// recommendation, or null when the registry does not list it as a review
+    /// executor. A newly listed executor starts at the configured baseline.
+    /// </summary>
+    public ReviewHostParallelismRecommendation? RecommendationFor(string runnerId, DateTime? nowUtc = null)
+        => Refresh(nowUtc).Hosts.FirstOrDefault(host => string.Equals(host.RunnerId, runnerId, StringComparison.Ordinal));
+
+    public AdaptiveReviewParallelismSnapshot Refresh(DateTime? nowUtc = null)
     {
         var now = (nowUtc ?? _time.GetUtcNow().UtcDateTime).ToUniversalTime();
         var options = ReadOptions(_configuration);
         var reviewQueue = _stagnation.Current;
         var queueDepth = reviewQueue.QueueDepth;
         var isStagnant = reviewQueue.IsStagnant;
-        var host = _registry.LatestReviewHostTelemetry(now);
-        var budget = host?.ReviewPlane;
+        var readings = _registry.ReviewHostCapacityReadings(now);
 
         lock (_gate)
         {
+            WarnOnRaisedThreshold(options);
             _queueEmptySince = queueDepth == 0 ? (_queueEmptySince ?? now) : null;
+            foreach (var gone in _hosts.Keys.Where(id => readings.All(reading => reading.RunnerId != id)).ToArray())
+                _hosts.Remove(gone);
 
-            var decision = AdaptiveReviewParallelismPolicy.Evaluate(
-                _current.RecommendedParallelism,
-                queueDepth,
-                isStagnant,
-                now,
-                _lastChangeAtUtc,
-                _queueEmptySince,
-                options,
-                budget,
-                _durationAtBaselineSeconds,
-                host);
-
-            if (decision.Action != ReviewParallelismAction.Hold
-                && decision.RecommendedParallelism != _current.RecommendedParallelism)
+            var hosts = new List<ReviewHostParallelismRecommendation>(readings.Count);
+            foreach (var reading in readings)
             {
-                _durationAtBaselineSeconds = AdaptiveReviewParallelismPolicy.NextDurationReference(
-                    decision, options, _durationAtBaselineSeconds, budget?.RollingReviewDurationSeconds);
-                _lastChangeAtUtc = now;
-                _logger.LogInformation(
-                    "auto-review-parallelism-recommendation-changed action={Action} from={From} to={To} reason={Reason}",
-                    decision.Action, _current.RecommendedParallelism, decision.RecommendedParallelism, decision.Reason);
-            }
-            else if (!string.Equals(decision.Reason, "within the current band", StringComparison.Ordinal)
-                     && !string.Equals(decision.Reason, _current.Reason, StringComparison.Ordinal))
-            {
-                _logger.LogInformation(
-                    "auto-review-parallelism-decision action={Action} current={Current} queueDepth={QueueDepth} stagnant={Stagnant} planeCpuCores={PlaneCpuCores} throttledShare={ThrottledShare} rollingDurationSeconds={RollingDurationSeconds} load1={Load1} cpuCores={CpuCores} reason={Reason}",
-                    decision.Action,
-                    _current.RecommendedParallelism,
+                if (!_hosts.TryGetValue(reading.RunnerId, out var state))
+                {
+                    state = new HostState(new AdaptiveReviewParallelismDecision(
+                        ReviewParallelismAction.Hold, options.BaselineParallelism, "startup baseline"), _startedAtUtc);
+                    _hosts[reading.RunnerId] = state;
+                }
+                var host = reading.Telemetry;
+                var budget = host?.ReviewPlane;
+                var share = MachineShare(reading, readings, options);
+                var decision = AdaptiveReviewParallelismPolicy.Evaluate(
+                    state.Decision.RecommendedParallelism,
                     queueDepth,
                     isStagnant,
+                    now,
+                    state.LastChangeAtUtc,
+                    _queueEmptySince,
+                    options,
+                    budget,
+                    state.DurationAtBaselineSeconds,
+                    host,
+                    share);
+                Record(reading.RunnerId, state, decision, options, queueDepth, isStagnant, host, now);
+                hosts.Add(new ReviewHostParallelismRecommendation(
+                    reading.RunnerId,
+                    reading.HostId,
+                    reading.MachineKey,
+                    decision.Action,
+                    decision.RecommendedParallelism,
+                    decision.Reason,
+                    reading.GateColocated,
                     budget?.PlaneCpuCores,
-                    budget?.ThrottledShare,
-                    budget?.RollingReviewDurationSeconds,
-                    host?.Load1,
-                    host?.CpuCores,
-                    decision.Reason);
+                    AdaptiveReviewParallelismPolicy.LoadPerCore(host)));
             }
 
-            _current = decision;
+            _current = Snapshot(now, queueDepth, isStagnant, options, hosts);
             return _current;
         }
     }
+
+    /// <summary>
+    /// The machine share of one executor: the cores of its host snapshot, the
+    /// gate reserve when a gate executor reports from the same machine, and the
+    /// current recommendations of the other review executors on that machine.
+    /// </summary>
+    private ReviewMachineShare? MachineShare(
+        V1ReviewExecutorRegistry.ReviewHostCapacityReading reading,
+        IReadOnlyList<V1ReviewExecutorRegistry.ReviewHostCapacityReading> readings,
+        AdaptiveReviewParallelismOptions options)
+    {
+        if (reading.Telemetry is not { } host) return null;
+        var cores = host.ReviewPlane?.HostCores is > 0 ? host.ReviewPlane.HostCores : host.CpuCores;
+        if (cores <= 0) return null;
+        // A peer counts while it reports a fresh review plane from this machine.
+        var peers = readings
+            .Where(other => other.RunnerId != reading.RunnerId && other.Telemetry is not null
+                && string.Equals(other.MachineKey, reading.MachineKey, StringComparison.Ordinal))
+            .Sum(other => _hosts.TryGetValue(other.RunnerId, out var peer)
+                ? peer.Decision.RecommendedParallelism
+                : options.BaselineParallelism);
+        return new ReviewMachineShare(cores, reading.GateColocated ? options.GateReserveCores : 0, peers);
+    }
+
+    private void Record(
+        string runnerId,
+        HostState state,
+        AdaptiveReviewParallelismDecision decision,
+        AdaptiveReviewParallelismOptions options,
+        int queueDepth,
+        bool isStagnant,
+        Contract.HostTelemetrySnapshotDto? host,
+        DateTime now)
+    {
+        var budget = host?.ReviewPlane;
+        if (decision.Action != ReviewParallelismAction.Hold
+            && decision.RecommendedParallelism != state.Decision.RecommendedParallelism)
+        {
+            state.DurationAtBaselineSeconds = AdaptiveReviewParallelismPolicy.NextDurationReference(
+                decision, options, state.DurationAtBaselineSeconds, budget?.RollingReviewDurationSeconds);
+            state.LastChangeAtUtc = now;
+            _logger.LogInformation(
+                "auto-review-parallelism-recommendation-changed runner={Runner} action={Action} from={From} to={To} reason={Reason}",
+                runnerId, decision.Action, state.Decision.RecommendedParallelism, decision.RecommendedParallelism, decision.Reason);
+        }
+        else if (!string.Equals(decision.Reason, "within the current band", StringComparison.Ordinal)
+                 && !string.Equals(decision.Reason, state.Decision.Reason, StringComparison.Ordinal))
+        {
+            _logger.LogInformation(
+                "auto-review-parallelism-decision runner={Runner} action={Action} current={Current} queueDepth={QueueDepth} stagnant={Stagnant} planeCpuCores={PlaneCpuCores} throttledShare={ThrottledShare} rollingDurationSeconds={RollingDurationSeconds} load1={Load1} cpuCores={CpuCores} reason={Reason}",
+                runnerId,
+                decision.Action,
+                state.Decision.RecommendedParallelism,
+                queueDepth,
+                isStagnant,
+                budget?.PlaneCpuCores,
+                budget?.ThrottledShare,
+                budget?.RollingReviewDurationSeconds,
+                host?.Load1,
+                host?.CpuCores,
+                decision.Reason);
+        }
+        state.Decision = decision;
+    }
+
+    /// <summary>
+    /// AGT-4653: a threshold far above any real queue (1000 on 2026-11-29)
+    /// silently switches every adaptive raise off. Say so once per value.
+    /// </summary>
+    private void WarnOnRaisedThreshold(AdaptiveReviewParallelismOptions options)
+    {
+        var defaults = AdaptiveReviewParallelismOptions.Default.RaiseQueueDepthThreshold;
+        if (options.RaiseQueueDepthThreshold <= defaults || _warnedThreshold == options.RaiseQueueDepthThreshold)
+            return;
+        _warnedThreshold = options.RaiseQueueDepthThreshold;
+        _logger.LogWarning(
+            "auto-review-parallelism-threshold-above-default threshold={Threshold} default={Default}: "
+            + "review parallelism raises only once that many reviews wait. Set "
+            + "AutoReviewQueueAdaptiveParallelism:RaiseQueueDepthThreshold back to the default, or use "
+            + "RaiseOnStagnation=false to stop stagnation raises alone.",
+            options.RaiseQueueDepthThreshold, defaults);
+    }
+
+    private static AdaptiveReviewParallelismSnapshot Snapshot(
+        DateTime now,
+        int queueDepth,
+        bool isStagnant,
+        AdaptiveReviewParallelismOptions options,
+        IReadOnlyList<ReviewHostParallelismRecommendation> hosts)
+        => new(now, queueDepth, isStagnant, options.BaselineParallelism, options.RaiseQueueDepthThreshold,
+            AdaptiveReviewParallelismOptions.Default.RaiseQueueDepthThreshold, options.RaiseOnStagnation,
+            options.GateReserveCores, hosts);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -429,6 +605,13 @@ public sealed class AdaptiveReviewParallelismAdvisor : BackgroundService
         }
     }
 
+    private sealed class HostState(AdaptiveReviewParallelismDecision decision, DateTime lastChangeAtUtc)
+    {
+        public AdaptiveReviewParallelismDecision Decision { get; set; } = decision;
+        public DateTime? LastChangeAtUtc { get; set; } = lastChangeAtUtc;
+        public double? DurationAtBaselineSeconds { get; set; }
+    }
+
     private static AdaptiveReviewParallelismOptions ReadOptions(IConfiguration configuration)
     {
         var section = configuration.GetSection("AutoReviewQueueAdaptiveParallelism");
@@ -459,6 +642,9 @@ public sealed class AdaptiveReviewParallelismAdvisor : BackgroundService
             MinAvailableMemoryShare = Math.Clamp(
                 section.GetValue<double?>("MinAvailableMemoryShare") ?? defaults.MinAvailableMemoryShare,
                 0, 0.9),
+            GateReserveCores = Math.Clamp(
+                section.GetValue<double?>("GateReserveCores") ?? defaults.GateReserveCores,
+                0, 64),
         };
     }
 }

@@ -108,6 +108,12 @@ public sealed class WorkerCgroupTests : IDisposable
         Assert.True(File.Exists(marker));
 
         var physical = new AgentStudio.TaskServer.Contracts.PhysicalHostGrant("host", 1, 3, grant);
+        var belowGrant = Path.Combine(_root, "below-grant");
+        var lowered = await Assert.ThrowsAsync<PhysicalLaunchException>(() => group.RunPhysicalAsync(
+            physical, "/usr/bin/touch", [belowGrant], _root, new Dictionary<string, string?>(), CancellationToken.None));
+        Assert.Equal(physical, lowered.Grant);
+        Assert.False(File.Exists(belowGrant));
+        File.Delete(Path.Combine(delegated, "cpu.max"));
         foreach (var exitCode in new[] { 0, 125 })
         {
             var result = await group.RunPhysicalAsync(physical, "/bin/sh",
