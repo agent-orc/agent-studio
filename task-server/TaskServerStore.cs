@@ -3194,17 +3194,7 @@ public sealed partial class TaskServerStore
             var targetState = string.Equals(request.Resolution, "requeue", StringComparison.OrdinalIgnoreCase)
                 ? "2-ready"
                 : "5-human-review";
-            await ExecuteAsync(connection, """
-                UPDATE leases SET status = 'fenced' WHERE run_id = $run;
-                UPDATE runs SET status = 'interrupted', finished_at = $now WHERE id = $run;
-                UPDATE tasks SET state = $state, version = version + 1, updated_at = $now WHERE id = $task;
-                UPDATE pending_follow_ups
-                   SET state = 'queued', run_id = NULL
-                 WHERE task_id = $task AND state = 'stashed' AND run_id = $run;
-                UPDATE work_permits SET status = 'fenced'
-                 WHERE run_id = $run AND status = 'accepted';
-                """, ct, transaction, ("$run", runId), ("$now", Iso(UtcNow)), ("$state", targetState), ("$task", lease.TaskId));
-            await RequeueClaimedContinuationAsync(connection, transaction, runId, ct);
+            await FenceRunAuthorityAsync(connection, transaction, runId, lease.TaskId, targetState, ct);
             await AppendLifecycleEventAsync(
                 connection,
                 transaction,
@@ -3240,6 +3230,27 @@ public sealed partial class TaskServerStore
             resolved = lease with { Status = "fenced" };
         }, ct);
         return new LeaseResponse("fenced", resolved, "The old authority was closed using audited containment proof.");
+    }
+
+    /// <summary>
+    /// Closes the authority of one attempt: its lease is fenced, the run is
+    /// interrupted and the task moves to <paramref name="targetState"/>. Reports
+    /// carrying the old fence are refused afterwards.
+    /// </summary>
+    private async Task FenceRunAuthorityAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string runId, string taskId, string targetState, CancellationToken ct)
+    {
+        await ExecuteAsync(connection, """
+            UPDATE leases SET status = 'fenced' WHERE run_id = $run;
+            UPDATE runs SET status = 'interrupted', finished_at = $now WHERE id = $run;
+            UPDATE tasks SET state = $state, version = version + 1, updated_at = $now WHERE id = $task;
+            UPDATE pending_follow_ups
+               SET state = 'queued', run_id = NULL
+             WHERE task_id = $task AND state = 'stashed' AND run_id = $run;
+            UPDATE work_permits SET status = 'fenced'
+             WHERE run_id = $run AND status = 'accepted';
+            """, ct, transaction, ("$run", runId), ("$now", Iso(UtcNow)), ("$state", targetState), ("$task", taskId));
+        await RequeueClaimedContinuationAsync(connection, transaction, runId, ct);
     }
 
     public async Task<BackupResult> CreateBackupAsync(BackupRequest request, string actorId, CancellationToken ct)
@@ -4967,6 +4978,7 @@ public sealed partial class TaskServerStore
         await EnsureAllocationVersionColumnAsync(connection, ct);
         await ApplyPhysicalReservationMigrationAsync(connection, ct);
         await ApplyCodingPlacementMigrationAsync(connection, ct);
+        await ApplyCodingRoleRemovalMigrationAsync(connection, ct);
         await ApplyStudioTaskLifecycleExtrasMigrationAsync(connection, ct);
         await ApplyStudioTaskArtifactsMigrationAsync(connection, ct);
         await ApplyTaskContentMigrationAsync(connection, ct);

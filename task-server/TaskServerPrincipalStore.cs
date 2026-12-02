@@ -252,27 +252,33 @@ public sealed partial class TaskServerStore
         {
             principal = await ReadPrincipalAsync(connection, transaction, principalId, ct)
                         ?? throw new KeyNotFoundException("Principal was not found.");
-            await ExecuteAsync(connection, """
-                UPDATE principal_rotations SET revoked_at = COALESCE(revoked_at, $now)
-                 WHERE principal_id = $id;
-                """, ct, transaction, ("$now", Iso(now)), ("$id", principalId));
-            await ExecuteAsync(connection, """
-                UPDATE principals SET revoked_at = COALESCE(revoked_at, $now)
-                 WHERE principal_id = $id;
-                UPDATE principal_credentials SET revoked_at = COALESCE(revoked_at, $now)
-                 WHERE principal_id = $id;
-                """, ct, transaction, ("$now", Iso(now)), ("$id", principalId));
-            await AuditAsync(
-                connection,
-                transaction,
-                actorId,
-                "principal.revoked",
-                "principal",
-                principalId,
-                "{}",
-                ct);
+            await RevokePrincipalInTransactionAsync(connection, transaction, principalId, actorId, now, ct);
         }, ct);
         return principal! with { RevokedAt = principal.RevokedAt ?? now };
+    }
+
+    private async Task RevokePrincipalInTransactionAsync(SqliteConnection connection,
+        SqliteTransaction transaction, string principalId, string actorId, DateTime now, CancellationToken ct)
+    {
+        await ExecuteAsync(connection, """
+            UPDATE principal_rotations SET revoked_at = COALESCE(revoked_at, $now)
+             WHERE principal_id = $id;
+            """, ct, transaction, ("$now", Iso(now)), ("$id", principalId));
+        await ExecuteAsync(connection, """
+            UPDATE principals SET revoked_at = COALESCE(revoked_at, $now)
+             WHERE principal_id = $id;
+            UPDATE principal_credentials SET revoked_at = COALESCE(revoked_at, $now)
+             WHERE principal_id = $id;
+            """, ct, transaction, ("$now", Iso(now)), ("$id", principalId));
+        await AuditAsync(
+            connection,
+            transaction,
+            actorId,
+            "principal.revoked",
+            "principal",
+            principalId,
+            "{}",
+            ct);
     }
 
     /// <summary>

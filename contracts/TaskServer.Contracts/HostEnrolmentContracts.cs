@@ -32,6 +32,8 @@ public static class HostAdmissionReasons
     public const string CapabilityDraining = "capability-draining";
     public const string HostDraining = "host-draining";
     public const string HostRemoved = "host-removed";
+    public const string CodingRoleDraining = "coding-role-draining";
+    public const string CodingRoleRemoved = "coding-role-removed";
     public const string PrincipalNotEnrolled = "principal-not-enrolled";
     public const string RoleNotEnrolled = "role-not-enrolled";
     public const string SlotBudgetFull = "slot-budget-full";

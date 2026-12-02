@@ -1250,6 +1250,20 @@ HTTP 409 with code `coding-poll-stale`, `host-slots-unavailable`,
 `host-advertisement-stale`, `warm-repository-preference` or another
 eligibility reason recorded in the shadow receipt.
 
+## Coding-role removal (AGT-4405)
+
+`CodingRoleRemovalPolicy` owns the H9 D4 A lifecycle for one coding role. The
+Task Server supplies the live and process-unknown leases and runs of the coding
+runner, plus its retryable result finalizations and live post-work attempts.
+A graceful revoke needs a recorded drain and zero of each. An emergency revoke
+fences the remaining attempts in the same transaction. A repeat after the revoke
+is a no-op. Cleanup receipts (`upstream-credential`, `provider-sign-out`,
+`host-file-deletion`) keep the operation `cleanup-pending` until each is
+terminal. `unreachable` keeps it open; host deletion cannot be `not-applicable`.
+An upstream-credential receipt waits for the attempt-credential sweep. The
+drain barrier is enforced in capability admission for the coding runner ID
+only, so review and gate siblings keep claiming.
+
 ## Author-check admission and lifecycle (AGT-4458)
 
 `AuthorCheckPolicy` decides receipt reuse, execution quota, protected host
