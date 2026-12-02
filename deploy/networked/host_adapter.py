@@ -142,7 +142,8 @@ def work_state(response):
     projects = response.get("projects")
     if not isinstance(projects, list):
         raise AdapterError("triage response has no projects")
-    result = {"formedBatches": [], "runningGates": [], "flights": [], "pendingPushes": []}
+    result = {"checkedAtUtc": response.get("generatedAtUtc"),
+              "formedBatches": [], "runningGates": [], "flights": [], "pendingPushes": []}
     for project in projects:
         for flight in project.get("flights", []):
             name = f"{project['project']}/{flight['batchId']}"

@@ -512,11 +512,15 @@ export const COMMANDS = {
 
   'deploy plan': {
     summary: 'An ordered, expiring server-first deploy plan: drain, Task Server, readiness, Engine, hosts.',
-    spec: { targetVersion: 'string', window: 'string' },
+    spec: { targetVersion: 'string', window: 'string', operatorRequest: 'string' },
     async run(ctx, _positionals, options) {
       const targetVersion = required(options, 'targetVersion', 'target-version');
       const windowMinutes = options.window ? positiveInteger(options.window, 'window', { min: 5, max: 120 }) : 30;
-      const answer = await ctx.client.send('POST', '/api/operator/deploy/plan', { body: { targetVersion, windowMinutes } });
+      const operatorRequest = options.operatorRequest
+        ? JSON.parse(readText(options.operatorRequest, 'operator-request')) : undefined;
+      const answer = await ctx.client.send('POST', '/api/operator/deploy/plan', {
+        body: { targetVersion, windowMinutes, operatorRequest },
+      });
       if (answer.status === 409) throw blocked('deploy', answer.body);
       if (answer.status < 200 || answer.status >= 300)
         throw failure('POST', '/api/operator/deploy/plan', answer);
@@ -524,7 +528,8 @@ export const COMMANDS = {
       return { data: plan, text: lines(
         `Deploy plan ${plan.id ?? ''} from ${plan.currentVersion ?? '?'} to ${plan.targetVersion ?? targetVersion}, valid until ${plan.expiresAtUtc}:`,
         (plan.steps ?? []).map(step => `  ${step.order}. ${step.kind}${step.version ? ` ${step.version}` : ''}${step.protocolVersion ? ` (protocol ${step.protocolVersion})` : ''}${step.hosts?.length ? `: ${step.hosts.map(host => `${host.hostId} ${host.version}`).join(', ')}` : ''}`),
-        'Run the steps in this order inside the window; an expired plan is void.') };
+        (plan.evidenceGaps ?? []).map(gap => `  Evidence gap: ${gap}`),
+        'A switch requires exact operator approval and a plan within its window.') };
     },
   },
 
