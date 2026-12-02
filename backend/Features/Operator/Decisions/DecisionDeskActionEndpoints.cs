@@ -189,7 +189,7 @@ internal sealed class DecisionDeskActions(DecisionDeskReceiptStore store, Decisi
         submission.Receipt = receipt with
         {
             SourceLane = card.State,
-            Evidence = verified!.Evidence.Take(12).ToArray(),
+            Evidence = verified?.Evidence.Take(12).ToArray() ?? [],
             Timeline = "/api/tasks/" + Uri.EscapeDataString(card.Id) + "/timeline?project=" + Uri.EscapeDataString(project.Id),
         };
         return null;
