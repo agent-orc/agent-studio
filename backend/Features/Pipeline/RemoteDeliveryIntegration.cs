@@ -1218,17 +1218,23 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement> tier)
         => queue.OrderBy(request => tier(request, false).Class).ToArray();
 
-    /// <summary>The lane-event reason of a delivery its tier moved ahead of older waiting deliveries.</summary>
-    private static string? PriorityReason(QueuedDelivery delivery, IReadOnlyList<QueuedDelivery> candidates,
+    /// <summary>
+    /// The lane-event reason of a delivery its tier moved ahead of older waiting deliveries. "Older" is
+    /// the order the lane keeps without red-develop priority: the reservation-adjusted recovery order,
+    /// so a repair that already leads by its conflict-recovery reservation reports no reordering.
+    /// </summary>
+    private string? PriorityReason(QueuedDelivery delivery, IReadOnlyList<QueuedDelivery> candidates,
         IReadOnlyList<RemoteDeliveryIntegrationRequest> eligible,
         IReadOnlyDictionary<RemoteDeliveryIntegrationRequest, IntegrationQueuePlacement> placements)
     {
         if (!placements.TryGetValue(delivery.Request, out var placement)
             || placement.RedDevelopRepairReason is not { } reason) return null;
         // Only deliveries that could have run count; a delivery held by a reservation was not passed.
-        var passed = candidates.Count(item => !ReferenceEquals(item, delivery)
-            && eligible.Contains(item.Request, ReferenceEqualityComparer.Instance)
-            && QueuedDeliveryComparer.Instance.Compare(item, delivery) < 0);
+        var passable = candidates.Where(item => eligible.Contains(item.Request, ReferenceEqualityComparer.Instance))
+            .Select(item => item.Request).ToArray();
+        var untiered = _conflictRecovery?.Order(passable) ?? passable;
+        var position = untiered.ToList().FindIndex(request => ReferenceEquals(request, delivery.Request));
+        var passed = Math.Max(position, 0);
         return passed == 0 ? null
             : $"{reason.TrimEnd('.')}; dequeued ahead of {passed} older waiting deliver{(passed == 1 ? "y" : "ies")}.";
     }
