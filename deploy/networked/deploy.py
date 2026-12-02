@@ -664,8 +664,14 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
         assert_window(state)
         if state.get("serverConfirmed") and name in (
                 "engine_switch", "coding_install", "review_copy", "review_recreate", "host_resume", "resume"):
+            # A healthy observation leases the server to this candidate until the plan expires,
+            # so the downstream command must end inside that lease.
             require_candidate_health(execute(manifest, "server_health", state, server, timeout=10), state)
             assert_window(state)
+            lease = (parse_utc(state["planExpiresAtUtc"]) - utc()).total_seconds()
+            if lease <= 0:
+                raise DeployError("candidate server lease expired")
+            return execute(manifest, name, state, host, timeout=lease, **extra)
         return execute(manifest, name, state, host, **extra)
 
     run_step(state, journal, "drain", lambda: require(checked("drain", server), "drained", True))
@@ -851,9 +857,8 @@ def rollback(args, manifest, journal):
     # A durable successful health step also closes rollback after an interruption.
     if any(step["step"] == "server_health" and step["status"] == "passed" for step in state["steps"]):
         raise DeployError("the candidate server already passed its health deadline")
-    if not any(step["step"] in ("server_switch", "server_health") and step["status"] == "failed"
-               for step in state["steps"]):
-        raise DeployError("the journal needs a recorded switch or health failure")
+    # An interrupted coordinator may have activated the switch without recording its outcome;
+    # the deadline, the approved plan and the remote ownership check still guard the restore.
     if state.get("lastServerHealth", {}).get("owned") is False:
         raise DeployError("the candidate no longer owns the server switch")
     if args.dry_run:

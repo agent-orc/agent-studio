@@ -540,6 +540,25 @@ def server_snapshot(host, config):
     return {**images, "commit": revisions.pop(), "switchOwner": env_read(host["envFile"]).get(SERVER_OWNER)}
 
 
+def lease_path(env_file):
+    return Path(env_file).with_name(Path(env_file).name + ".networked-switch.lease")
+
+
+def require_no_foreign_lease(env_file, owner):
+    # A confirmed candidate keeps the server until its plan expires so that its
+    # downstream host installs never run against a different server release.
+    try:
+        lease = json.loads(lease_path(env_file).read_text())
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        fail("server candidate lease is unreadable")
+    if not isinstance(lease, dict):
+        fail("server candidate lease is unreadable")
+    if lease.get("owner") != owner and time.time() < float(lease.get("untilUtc", 0)):
+        fail("a confirmed candidate still holds the server")
+
+
 def candidate_settings(host, fence):
     return {"STUDIO_API_DIGEST": fence["apiImage"].rsplit("@sha256:", 1)[1],
             "STUDIO_WEB_DIGEST": fence["webImage"].rsplit("@sha256:", 1)[1],
@@ -573,6 +592,10 @@ def observe_candidate(host, fence):
                     check_serving_generation(container, generation)
         except RuntimeError:
             return result
+        lease = lease_path(env_file)
+        staged = lease.with_name(lease.name + ".tmp")
+        staged.write_text(json.dumps({"owner": fence["owner"], "untilUtc": fence["expiresUtc"]}))
+        os.replace(staged, lease)
         return {"owned": True, "healthy": True, "matched": True, "commit": fence["commit"]}
 
 
@@ -629,6 +652,28 @@ def restore_server(host, config, fence):
         if env.get(SERVER_OWNER) == restored_owner:
             if not all(env.get(key) == value for key, value in changes.items()):
                 return {"owned": False, "restored": False}
+            try:
+                verify(env_file)
+                return {"restored": True}
+            except RuntimeError:
+                pass
+
+            # An interrupted rollback wrote the environment but may not have
+            # activated it: reconcile the captured release again.
+            def check(path):
+                if not fence["deadlineUtc"] <= time.time() < fence["expiresUtc"]:
+                    fail("server rollback is outside its approved window")
+                current = env_read(path)
+                if current.get(SERVER_OWNER) != restored_owner \
+                        or not all(current.get(key) == value for key, value in changes.items()):
+                    fail("server switch ownership changed before rollback activation")
+
+            for image, key in ((api_image, "apiImageId"), (web_image, "webImageId")):
+                run(["docker", "pull", image])
+                if "sha256:" + image_identity(image) != previous[key]:
+                    fail("rollback digest does not identify the captured image")
+            switch_server_locked(host, api_image, web_image, {**changes, SERVER_OWNER: restored_owner},
+                                 env_file, check)
         elif not owns_candidate(host, fence, env_file) or not running_images_allow_restore(host, fence):
             return {"owned": False, "restored": False}
         else:
@@ -698,7 +743,8 @@ def main(request):
             if run(["docker", "image", "inspect", "--format", IMAGE_REVISION, image]) != fence["commit"]:
                 fail("candidate image revision differs from the approved commit")
 
-        def check(_):
+        def check(env_file):
+            require_no_foreign_lease(env_file, fence["owner"])
             if server_snapshot(host, config) != fence["previous"]:
                 fail("live server differs from the approved rollback identity")
             if time.time() >= fence["deadlineUtc"]:

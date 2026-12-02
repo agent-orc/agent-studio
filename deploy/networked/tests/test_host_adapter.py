@@ -661,13 +661,49 @@ class HostAdapterTests(unittest.TestCase):
             self.assertNotIn("STUDIO_GATE_SSH_HOST", remote.env_read(env))
             self.assertNotIn("STUDIO_GATE_WORKER_PATH", remote.env_read(env))
 
+    def test_confirmed_candidate_lease_refuses_a_newer_switch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / "server.env"
+            env.touch()
+            remote.lease_path(env).write_text(json.dumps({"owner": "deploy-64", "untilUtc": 300}))
+            with patch.object(remote.time, "time", return_value=200):
+                remote.require_no_foreign_lease(env, "deploy-64")
+                with self.assertRaisesRegex(RuntimeError, "still holds the server"):
+                    remote.require_no_foreign_lease(env, "deploy-65")
+            with patch.object(remote.time, "time", return_value=300):
+                remote.require_no_foreign_lease(env, "deploy-65")
+
+    def test_interrupted_rollback_retry_reactivates_captured_release(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / "server.env"
+            previous = {"apiDigest": "a" * 64, "webDigest": "b" * 64, "apiImageId": "sha256:" + "c" * 64,
+                        "webImageId": "sha256:" + "d" * 64, "gateSshHost": "gate", "workerPath": "/old"}
+            fence = {"owner": "deploy-64", "deadlineUtc": 150, "expiresUtc": 300, "previous": previous}
+            env.touch()
+            remote.env_set(env, {"STUDIO_API_DIGEST": "a" * 64, "STUDIO_WEB_DIGEST": "b" * 64,
+                                 "STUDIO_GATE_SSH_HOST": "gate", "STUDIO_GATE_WORKER_PATH": "/old",
+                                 remote.SERVER_OWNER: "rollback:deploy-64"})
+            host = {"envFile": str(env), "composeDir": folder, "healthUrl": "http://fake/health"}
+            config = {"images": {"api": "repo/api", "web": "repo/web"}}
+            ids = {"api": "c" * 64, "web": "d" * 64}
+            activated = []
+            with patch.object(remote, "run", side_effect=lambda argv, cwd=None: "") , \
+                 patch.object(remote, "image_identity", side_effect=lambda ref: ids["api" if "api" in ref else "web"]), \
+                 patch.object(remote.time, "time", return_value=200), \
+                 patch.object(remote, "compose_ps", side_effect=RuntimeError("api is down")), \
+                 patch.object(remote, "switch_server_locked",
+                              side_effect=lambda *args: activated.append(args[5](args[4]))):
+                with self.assertRaisesRegex(RuntimeError, "api is down"):
+                    remote.restore_server(host, config, fence)
+            self.assertEqual(1, len(activated))
+
     def test_healthy_generic_probe_cannot_confirm_old_or_unready_candidate(self):
         with tempfile.TemporaryDirectory() as folder:
             env = Path(folder) / "server.env"
             env.touch()
             host = {"envFile": str(env), "healthUrl": "http://fake/health",
                     "composeProject": "studio", "gateSshHost": "gate"}
-            fence = {"owner": "deploy-64", "commit": "b" * 40, "workerPath": "/worker",
+            fence = {"owner": "deploy-64", "commit": "b" * 40, "workerPath": "/worker", "expiresUtc": 300,
                      "apiImage": "repo/api@sha256:" + "a" * 64, "webImage": "repo/web@sha256:" + "c" * 64}
             remote.env_set(env, remote.candidate_settings(host, fence))
             health = "starting"
@@ -693,6 +729,8 @@ class HostAdapterTests(unittest.TestCase):
                 self.assertFalse(remote.observe_candidate(host, fence)["matched"])
                 revision = fence["commit"]
                 self.assertTrue(remote.observe_candidate(host, fence)["matched"])
+            self.assertEqual({"owner": "deploy-64", "untilUtc": 300},
+                             json.loads(remote.lease_path(env).read_text()))
 
     def test_engine_switch_and_rollback_restore_previous_image(self):
         with tempfile.TemporaryDirectory() as folder:
