@@ -2,10 +2,11 @@ import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, input, output, signal } from '@angular/core';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { decisionError } from '../decision-action.service';
+import { DECISION_BATCH_STORAGE_KEY, readStoredDecisionBatch, decisionBatchCandidates, type DecisionQueueRow } from '../decision-queue';
 import {
-  APPROVAL_SHEET_LIMIT, DECISION_BATCH_STORAGE_KEY, batchTotals, readStoredDecisionBatch, decisionBatchCandidates, decisionBatchGroups, reconcileBatch,
-  type DecisionBatchEntry, type DecisionBatchGroup, type DecisionBatchOutcome, type DecisionBatchJob, type DecisionBatchPreview, type DecisionQueueRow,
-} from '../decision-queue';
+  APPROVAL_SHEET_LIMIT, batchTotals, decisionBatchGroups, reconcileBatch,
+  type DecisionBatchEntry, type DecisionBatchGroup, type DecisionBatchOutcome, type DecisionBatchJob, type DecisionBatchPreview,
+} from './decision-batch.model';
 
 const PREVIEW_PATH = '/api/tasks/batch-move/preview';
 const MOVE_PATH = '/api/tasks/batch-move';
