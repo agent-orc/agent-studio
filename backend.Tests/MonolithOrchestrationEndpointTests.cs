@@ -319,7 +319,11 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
                 "linux", "x64", "10.0", new Dictionary<string, string>(),
                 new Dictionary<string, string>()),
             evidence, [],
-            [new ReviewVerdictDto("code-quality", "concerns", "RemoteAspectVerdict",
+            // The plan runs requirement-fit; a passing report must carry its
+            // content verdict or it settles as ReviewInfra (AGT-4691).
+            [new ReviewVerdictDto("requirement-fit", "pass", "RemoteAspectVerdict",
+                    "The delivery meets the brief."),
+                new ReviewVerdictDto("code-quality", "concerns", "RemoteAspectVerdict",
                 "Dead assertion in backend.Tests/FooTests.cs.",
                 "backend.Tests/FooTests.cs", "Remove the dead assertion.")],
             reviewLease.AuthorityEpoch);
