@@ -220,7 +220,14 @@ public sealed class OperatorBriefPublisher(MagazineStore magazine)
 
 /// <summary>Weekly operator aggregate for the team issue; only the latest 52 weeks are kept.</summary>
 public sealed record OperatorWeeklyAggregate(DateOnly WeekStart, int Decisions, int Applied, int OpenActions,
-    int NoCallNights, IReadOnlyList<string> ReportRefs);
+    int NoCallNights, IReadOnlyList<string> ReportRefs)
+{
+    /// <summary>Per-night contribution keyed by report stem, so a correction can replace its earlier counts.
+    /// Records written before this field load with an empty list.</summary>
+    public IReadOnlyList<OperatorNightContribution> Nights { get; init; } = [];
+}
+
+public sealed record OperatorNightContribution(string Stem, int Decisions, int Applied, int OpenActions, int NoCallNights);
 
 public static class OperatorWeeklyAggregates
 {
@@ -231,21 +238,30 @@ public static class OperatorWeeklyAggregates
         var start = day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
         var existing = weeks.FirstOrDefault(w => w.WeekStart == start)
             ?? new OperatorWeeklyAggregate(start, 0, 0, 0, 0, []);
-        // A replayed or corrected night replaces its own ref rather than counting twice.
         var stem = reportRef[..(reportRef.LastIndexOf('@') is var at and > 0 ? at : reportRef.Length)];
-        if (existing.ReportRefs.Any(r => r.StartsWith(stem + "@", StringComparison.Ordinal) || r == reportRef))
-            existing = existing with { ReportRefs = [.. existing.ReportRefs.Where(r => !r.StartsWith(stem + "@", StringComparison.Ordinal) && r != reportRef), reportRef] };
+        bool SameNight(string r) => r.StartsWith(stem + "@", StringComparison.Ordinal) || r == reportRef || r == stem;
+        var nights = existing.Nights ?? [];
+        var decisions = brief.NoCall ? 0 : brief.Items.Count(i => input.Decisions.Any(d => d.Id == i.ItemId));
+        var night = new OperatorNightContribution(stem, decisions,
+            brief.NoCall ? 0 : input.Decisions.Count(d => d.Status == "applied" && brief.Items.Any(i => i.ItemId == d.Id)),
+            brief.Items.Count - decisions, brief.NoCall ? 1 : 0);
+        var previous = nights.FirstOrDefault(n => n.Stem == stem);
+        if (previous is null && existing.ReportRefs.Any(SameNight))
+        {
+            // Legacy record without a per-night breakdown: its counts cannot be separated, so only swap the ref.
+            existing = existing with { ReportRefs = [.. existing.ReportRefs.Where(r => !SameNight(r)), reportRef] };
+        }
         else
         {
-            var decisions = brief.NoCall ? 0 : brief.Items.Count(i => input.Decisions.Any(d => d.Id == i.ItemId));
+            // A replayed or corrected night replaces its own contribution rather than counting twice.
             existing = existing with
             {
-                Decisions = existing.Decisions + decisions,
-                Applied = existing.Applied + (brief.NoCall ? 0 : input.Decisions.Count(d =>
-                    d.Status == "applied" && brief.Items.Any(i => i.ItemId == d.Id))),
-                OpenActions = existing.OpenActions + (brief.Items.Count - decisions),
-                NoCallNights = existing.NoCallNights + (brief.NoCall ? 1 : 0),
-                ReportRefs = [.. existing.ReportRefs, reportRef],
+                Decisions = existing.Decisions - (previous?.Decisions ?? 0) + night.Decisions,
+                Applied = existing.Applied - (previous?.Applied ?? 0) + night.Applied,
+                OpenActions = existing.OpenActions - (previous?.OpenActions ?? 0) + night.OpenActions,
+                NoCallNights = existing.NoCallNights - (previous?.NoCallNights ?? 0) + night.NoCallNights,
+                ReportRefs = [.. existing.ReportRefs.Where(r => !SameNight(r)), reportRef],
+                Nights = [.. nights.Where(n => n.Stem != stem), night],
             };
         }
         var cutoff = start.AddDays(-7 * (OperatorDecisionBrief.RetainedWeeks - 1));
