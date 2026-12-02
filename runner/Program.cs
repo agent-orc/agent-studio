@@ -461,6 +461,7 @@ try
                 options.RunnerId, () => client.RunnerInstanceId, options.StateDir, postOptions.LeaseSeconds,
                 TimeSpan.FromSeconds(Math.Max(1, options.PollSeconds)), Log)
             {
+                HoldPhysicalLaunch = client.HoldPhysicalLaunch,
                 AuthorCheckWorker = OperatingSystem.IsLinux()
                     ? new AuthorCheckWorker(client, postOptions, AuthorCheckWorker.Configured
                         ? Environment.GetEnvironmentVariable("RUNNER_AUTHOR_CHECK_BASE") : null)

@@ -296,6 +296,8 @@ public sealed class TaskIndexCache
         return (publication.Live, publication.Archive);
     }
 
+    internal TaskIndexPublication GetSnapshotPublication() => Current();
+
     /// <summary>Background indexers wait for an in-flight folder refresh so
     /// a task event cannot rejoin Git facts against the previous generation.</summary>
     internal (ImmutableList<TaskInfo> Live, ImmutableList<TaskInfo> Archive) GetCleanSnapshotPartitions()
@@ -1083,11 +1085,7 @@ public sealed class TaskIndexCache
         foreach (var task in facts.Values)
         {
             var limitedId = TaskCoreRecord.Limit(task.Id, 128);
-            AddIdentity(identities, task, task.Id);
-            if (!SameIdentity(task.Key, task.Id))
-                AddIdentity(identities, task, task.Key);
-            if (!SameIdentity(task.TaskKey, task.Id) && !SameIdentity(task.TaskKey, task.Key))
-                AddIdentity(identities, task, task.TaskKey);
+            AddTaskIdentities(identities, task);
             if (!SameIdentity(limitedId, task.Id) && !SameIdentity(limitedId, task.Key)
                 && !SameIdentity(limitedId, task.TaskKey))
                 AddIdentity(identities, task, limitedId);
@@ -1131,6 +1129,15 @@ public sealed class TaskIndexCache
             _coreReferences = references;
             _coreWriteGeneration++;
         }
+    }
+
+    internal static void AddTaskIdentities(Dictionary<string, List<TaskInfo>> identities, TaskInfo task)
+    {
+        AddIdentity(identities, task, task.Id);
+        if (!SameIdentity(task.Key, task.Id))
+            AddIdentity(identities, task, task.Key);
+        if (!SameIdentity(task.TaskKey, task.Id) && !SameIdentity(task.TaskKey, task.Key))
+            AddIdentity(identities, task, task.TaskKey);
     }
 
     private static void AddIdentity(Dictionary<string, List<TaskInfo>> identities, TaskInfo task, string? identity)
@@ -2034,6 +2041,30 @@ public sealed class TaskIndexPublication
     public TaskReferenceIndex AutomationReferences { get; }
 
     public long Generation { get; }
+
+    internal IReadOnlyList<TaskInfo> IdentityCandidates(string identity, bool archived)
+    {
+        // The core alias map can be ahead of this publication and orders
+        // duplicates differently. Preserve the partition's encounter order.
+        if (string.IsNullOrWhiteSpace(identity))
+            return archived ? Archive : Live;
+
+        var aliases = archived
+            ? GetOrAddDerived("archive-identities", 0, static publication => BuildAliases(publication.Archive))
+            : GetOrAddDerived("live-identities", 0, static publication => BuildAliases(publication.Live));
+        return aliases.TryGetValue(identity, out var matches) ? matches : [];
+    }
+
+    private static Dictionary<string, ImmutableArray<TaskInfo>> BuildAliases(ImmutableList<TaskInfo> tasks)
+    {
+        TaskIndexWork.SnapshotRows(tasks.Count);
+        var identities = new Dictionary<string, List<TaskInfo>>(tasks.Count * 2, StringComparer.OrdinalIgnoreCase);
+        foreach (var task in tasks)
+            TaskIndexCache.AddTaskIdentities(identities, task);
+
+        return identities.ToDictionary(pair => pair.Key, pair => pair.Value.ToImmutableArray(),
+            StringComparer.OrdinalIgnoreCase);
+    }
 
     internal T GetOrAddDerived<T>(string name, long version, Func<TaskIndexPublication, T> build)
         where T : class

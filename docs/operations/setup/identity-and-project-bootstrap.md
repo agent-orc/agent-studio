@@ -273,16 +273,30 @@ It runs `git ls-remote` for the integration ref and a dry-run push
 against the **registered** origin, then posts the receipt to
 `POST /api/v1/runners/{runnerId}/project-probes/{projectId}`. The verdict is
 `admitted` only if the observed fetch and push URLs equal the registered origin
-and both succeed. A probe that passed through a runner fallback remote
+and both succeed. The review daemon fetches the registered origin and receives
+an `admitted-read` verdict. That receipt admits read access for review only.
+A probe that passed through a runner fallback remote
 (`runner.env.template` fallback Git URLs) is stored as
 `fallback-remote-only`, not admitted. Fallback remotes are diagnostic only.
-`GET /api/v1/projects/{projectId}/repository` lists the registration and
-every host's latest receipt.
 Claim admission for a registered project reads the selected runner's latest
-receipt. A missing or failed receipt denies that runner's claim. A successful
+receipt. Coding requires an admitted write receipt less than ten minutes old. A successful
 probe from another runner does not admit this host. Re-probe after a repository
 or credential change; the latest result replaces the earlier receipt. Legacy
 projects without a registration retain their existing placement behavior.
+
+### Repository status API
+
+`GET /api/v1/projects/{projectId}/repository` requires `tasks:read` and returns
+HTTP 404 when the project has no repository registration. A successful response
+includes `registration`, the latest receipt per runner in `probes`, and these
+fields for evaluating first-run readiness.
+
+| Field | Meaning |
+| --- | --- |
+| `codingPlacement` | The project placement object, or `null` when the project has no explicit placement. Match the coding runner against `requiredCapabilities` and `pinnedRunnerId` when a pin is set. The object also includes `projectId`, `maxParallelism`, `version`, and `updatedAt`. |
+| `reviewProviders` | The distinct provider keys used by agent commands in the project review plan. Each command uses its selected route's `cliType`, then its configured `cliType`, then `fileName` as a fallback. `null` means no plan exists. An empty array means a plan exists and requires no provider login. The checklist still requires a review runner for `reviewed-publication` when there is no plan. |
+| `requireDifferentHostFailureDomain` | When `true`, the review runner must be in a different host failure domain from the coding runner. Defaults to `false` when there is no review plan or the plan omits the setting. |
+| `requireHostProjectPolicy` | When `true`, each candidate host needs a project policy that allows this project. When `false`, a host may lack a policy, and any configured policy still applies. |
 
 ## Upstream failure
 

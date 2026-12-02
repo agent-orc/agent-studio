@@ -14,8 +14,9 @@ The networked monolith can transfer writer custody between API releases on the
 same Docker host. Install the current Compose file and first stage releases
 that both support serving generations. To enroll an existing installation,
 set `STUDIO_SERVING_GENERATION=1` in its Compose environment before the next
-networked deploy. The switch verifies the candidate and stops the previous API
-container before starting the first managed owner. Enrollment is permanent
+networked deploy. The switch verifies the candidate and prepares its replacement container
+while the previous API serves. The first managed owner starts after the
+previous API exits. Enrollment is permanent
 for that workspace. Keep `workspace/.serving-authority/` and its lock file on
 the same local filesystem and bind them into every serving container through
 the existing workspace mount. Preserve them across restarts and replacement.
@@ -37,7 +38,57 @@ the Docker host and confirm the container has exited before transferring
 custody. A stopped or partitioned owner that still holds the lock blocks the
 transfer. The per-attempt and repository fences remain in place. New owners
 replay pending work from the existing attempt journal, integration phase and
-push markers. This procedure still uses the current API and web traffic switch.
+push markers.
+
+## Traffic switch behind the stable edge
+
+The stable edge routes API, hub, federation and health requests directly to
+the API. It routes the shell and static assets to the frontend. The Compose
+replacement creates the new API container before stopping the old writer.
+The adapter gives shutdown 10 seconds, waits up to 60 seconds for container
+health, and caps the entire API command at 75 seconds. The frontend stays up
+until the API passes that check. The edge retries failed dials for up to 85
+seconds on each route, independently, inside the 100 second Cloudflare origin
+deadline. Caddy retries a write only when it could not connect to the API.
+SignalR clients reconnect after the old API closes its streams.
+
+A replacement that misses the health window fails the deploy. Requests can
+still fail if the API remains unavailable beyond the edge retry window.
+Install the current `compose.yaml` and Caddyfiles of
+[`deploy/compose/monolith-networked/`](../../../deploy/compose/monolith-networked/).
+Pin Caddy 2.11.2 or newer in `STUDIO_EDGE_DIGEST` and recreate `edge` once
+before using this switch. The adapter checks the running edge version and
+reads the active routing configuration over Caddy's loopback admin endpoint.
+Later switches leave the edge running.
+
+After the Compose configuration passes validation, the adapter prepares an
+isolated snapshot under `<STUDIO_DATA_DIR>/web-assets/snapshots/`. It seeds
+the snapshot from the current frontend's mounted manifests, then checks the
+running and candidate bundles. Shared asset URLs must have identical bytes
+across both bundles and the retained releases. A conflict rejects the switch
+before either container is replaced. Give changed static assets new names.
+If the running bundle already conflicts with a legacy retained manifest, the
+adapter reports the conflicting path for the operator to resolve.
+
+Only the replacement frontend mounts the new snapshot at `/srv/retained`.
+It can serve the static files for the newest three retained releases,
+including lazy chunks needed by open tabs. `index.html` comes from the
+serving image. When the adapter publishes the candidate mount, it also records
+the prior mount in the server environment. A retry or rollback after a failed
+replacement seeds from that prior mount, even if the failed container already
+uses the candidate mount. The adapter clears the recorded path and removes
+obsolete snapshots after the replacement frontend passes its health check.
+Legacy `web-assets/files` and `web-assets/releases` remain readable for the
+first switch.
+
+To measure what clients saw, add an `availability_probe` command to the
+manifest `commands`: one argv that exits 0 when the public read path answers,
+for example a `curl -fsS` call with the operator's access credential. Set
+`availabilityIntervalSeconds` (0.2 to 30, default 1). The deploy runs it
+continuously across `server_switch` and `server_health`, and across the server
+rollback, and writes `externalAvailability` (samples, failures, longest
+failure) beside `hostConvergence` (switch start to confirmed health) into the
+journal. Report both on the [deploy record](../deploy-records.md).
 
 ## Private manifest
 
