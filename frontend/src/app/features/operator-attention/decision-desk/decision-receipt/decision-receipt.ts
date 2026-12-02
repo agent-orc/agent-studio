@@ -2,13 +2,12 @@ import { DatePipe, NgTemplateOutlet } from '@angular/common';
 import { ChangeDetectionStrategy, Component, TemplateRef, computed, inject, input, output, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { finalize } from 'rxjs';
-import { DecisionProofStepComponent } from '../decision-proof-step/decision-proof-step';
 import { deliveryActionLabels, type DecisionLink } from '../decision-detail';
 import { DecisionActionService, decisionError, receiptEffect, receiptStatus, receiptUrl, type DecisionReceiptEntry } from '../decision-action.service';
 
 @Component({
   selector: 'app-decision-receipt',
-  imports: [DatePipe, NgTemplateOutlet, DecisionProofStepComponent, StatusIndicatorComponent],
+  imports: [DatePipe, NgTemplateOutlet, StatusIndicatorComponent],
   templateUrl: './decision-receipt.html',
   styleUrl: './decision-receipt.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

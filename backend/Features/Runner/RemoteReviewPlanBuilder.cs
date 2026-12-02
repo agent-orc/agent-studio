@@ -225,6 +225,10 @@ public sealed partial class RemoteReviewPlanBuilder
                     : null,
             }, repositoryPath, projectSettings?.BuildProfile, integrationRef,
             changedFiles, immutableResultRef ?? (task is null ? null : ReviewSubjectStore.Read(task.FolderPath)?.ImmutableResultRef));
+        // RemoteReview:ParallelToolSteps=false leaves every plan serial, for a
+        // fleet whose review executors predate the tool-step scheduler.
+        if (_configuration.GetValue("RemoteReview:ParallelToolSteps", true))
+            plan = WithToolStepDependencies(plan, repositoryPath);
 
         var warnings = fixedCheckWarnings.Select(warning => warning.Message).ToList();
         if (!string.IsNullOrEmpty(repositoryPath))
@@ -247,6 +251,25 @@ public sealed partial class RemoteReviewPlanBuilder
             SuiteSelection = selection with { Reasons = selection.Reasons.Union(reasons, StringComparer.Ordinal).ToArray() },
             SkippedAspects = unreadable.Length == 0 ? plan.SkippedAspects : [.. plan.SkippedAspects ?? [], .. unreadable],
         };
+    }
+
+    /// <summary>
+    /// AGT-4654: marks which tool steps read the output of which earlier ones,
+    /// so the executor runs independent steps side by side. Wrapper scripts
+    /// are classified by their text at the commit the plan was read from; a
+    /// script that cannot be read keeps its step in the serial order. A plan
+    /// whose steps are already sealed is left alone: the mark is part of the
+    /// sealed command.
+    /// </summary>
+    private static Contract.ReviewPlanDto WithToolStepDependencies(Contract.ReviewPlanDto plan, string? repositoryPath)
+    {
+        if (plan.Commands.Any(command => command.LibraryStep is not null)) return plan;
+        var revision = plan.PlanCommitSha;
+        var commands = Contract.ReviewToolStepDependencies.Mark(plan.Commands,
+            path => string.IsNullOrWhiteSpace(repositoryPath) || string.IsNullOrWhiteSpace(revision)
+                ? null
+                : Git(repositoryPath, "show", $"{revision}:{path}"));
+        return ReferenceEquals(commands, plan.Commands) ? plan : plan with { Commands = commands };
     }
 
     /// <summary>
@@ -596,36 +619,18 @@ public sealed partial class RemoteReviewPlanBuilder
                     "remote-review-plan-model-pair-fallback task={TaskKey} step={StepId} cli={Cli} model={Model}: {Fault}",
                     string.IsNullOrWhiteSpace(task.TaskKey) ? task.Id : task.TaskKey,
                     step.Id, choice.CliType, choice.Model, choice.Fault);
-            var model = choice.Model;
-            var cliType = choice.CliType;
             var dossier = isConcept ? ConceptDossierReviewMaterial.Render(task.FolderPath, conceptDossier) : null;
-            var prompt = _aspects.BuildAspectPrompt(
-                definition,
-                inputs,
-                model,
-                PipelineStepConfigResolver.ResolvePrompt(settings, step.Id),
-                step.Id,
-                isConcept ? new Dictionary<string, string?>
+            var promptOverride = PipelineStepConfigResolver.ResolvePrompt(settings, step.Id);
+            var primary = BuildReviewer(step.Id, choice.CliType, choice.Model, thinking);
+            if (!isConcept && PipelineStepConfigResolver.Lookup(settings, step.Id)?.NonBlockingReviewer is { } reviewer)
+            {
+                primary = primary with
                 {
-                    ["dossier_material"] = dossier,
-                } : null);
-            if (dossier is not null && !prompt.Contains(dossier, StringComparison.Ordinal))
-                prompt += "\n\n## Dossier files\n\n" + dossier;
-            // Frozen prompt bytes version the stock layout. Explicit overrides
-            // and specialised aspects retain their authored evidence and scope.
-            if (!isConcept)
-                prompt = ReviewAspectCachePrompt.ComposeStock(prompt, inputs, cliType, aspectId,
-                    PipelineStepConfigResolver.ResolvePrompt(settings, step.Id));
-            // AGT-2820: the budget is derived from the toolchain, the model, the
-            // thinking level, and the size of the prompt - not from a constant.
-            // The executor re-derives it once it has appended the authoritative
-            // diff, which is material this frozen prompt does not yet carry.
-            var budget = ReviewAspectTimeoutPolicy.Derive(
-                cliType,
-                model,
-                thinking,
-                Contract.ReviewAspectBudgetPolicy.MaterialCharacters(prompt),
-                _configuration);
+                    NonBlockingReviewer = BuildReviewer(step.Id + "-non-blocking", reviewer.CliType,
+                        reviewer.Model, ModelMetadataRegistry.ResolveThinkingLevel(
+                            reviewer.CliType, reviewer.Model, reviewer.ThinkingLevel)),
+                };
+            }
             Contract.ReviewFindingVerifierRoute? verifier = null;
             var verifierStep = PipelineCatalogue.CodeQualityVerifierStep;
             if (step.Id == PipelineCatalogue.CodeQualityFinderStepId
@@ -635,17 +640,22 @@ public sealed partial class RemoteReviewPlanBuilder
                 verifier = new(route.CliType, route.Model, effort,
                     PipelineStepConfigResolver.ShouldRun(settings, verifierStep, condition));
             }
-            commands.Add(new Contract.ReviewCommandDto(
-                step.Id,
-                aspectId,
-                cliType,
-                [],
-                TimeoutSeconds: budget.Seconds,
-                ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
-                Prompt: prompt,
-                CliType: cliType,
-                Model: model,
-                ThinkingLevel: thinking) { FindingVerifier = verifier });
+            commands.Add(primary with { FindingVerifier = verifier });
+
+            Contract.ReviewCommandDto BuildReviewer(string stepId, string cli, string model, string? level)
+            {
+                var prompt = _aspects.BuildAspectPrompt(definition, inputs, model, promptOverride,
+                    step.Id, isConcept ? new Dictionary<string, string?> { ["dossier_material"] = dossier } : null);
+                if (dossier is not null && !prompt.Contains(dossier, StringComparison.Ordinal))
+                    prompt += "\n\n## Dossier files\n\n" + dossier;
+                if (!isConcept)
+                    prompt = ReviewAspectCachePrompt.ComposeStock(prompt, inputs, cli, aspectId, promptOverride);
+                var budget = ReviewAspectTimeoutPolicy.Derive(cli, model, level,
+                    Contract.ReviewAspectBudgetPolicy.MaterialCharacters(prompt), _configuration);
+                return new Contract.ReviewCommandDto(stepId, aspectId, cli, [],
+                    TimeoutSeconds: budget.Seconds, ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
+                    Prompt: prompt, CliType: cli, Model: model, ThinkingLevel: level);
+            }
         }
 
         var deepDecision = isConcept ? null : DecideDeepReview(task, inputs.TaskBody, projectSettings, changedPaths,
@@ -823,12 +833,14 @@ public sealed partial class RemoteReviewPlanBuilder
         foreach (var aspect in carryAspects)
         {
             if (!plan.Commands.Any(command => Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                    && command.NonBlockingReviewer is null
                     && string.Equals(command.Aspect, aspect, StringComparison.OrdinalIgnoreCase)))
                 continue;
             if (!previousVerdicts.TryGetValue(aspect, out var verdict)) return plan;
             carry.Add(verdict with
             {
                 Classification = "carried-over",
+                NonBlockingReview = null,
                 CarriedOverFrom = previous.AttemptId,
             });
         }
@@ -1168,6 +1180,7 @@ public sealed partial class RemoteReviewPlanBuilder
         {
             var command = plannedCommand;
             if (!Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                || command.NonBlockingReviewer is not null
                 || !decisions.TryGetValue(command.Aspect, out var decision)
                 || decision.Run
                 || string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
@@ -1191,6 +1204,7 @@ public sealed partial class RemoteReviewPlanBuilder
             carried.Add(priorVerdict with
             {
                 Classification = "carried-over",
+                NonBlockingReview = null,
                 CarriedOverFrom = ledger.ReviewAttemptId,
             });
         }

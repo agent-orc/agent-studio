@@ -153,6 +153,7 @@ public static class ReviewLibraryStepPolicy
         command = ConfiguredCommand(command);
         var capabilities = new List<string> { ReviewCapabilities.LibraryStepV1 };
         if (command.CompareToBaseline) capabilities.Add(ReviewCapabilities.BaselineComparison);
+        if (command.DependsOn is not null) capabilities.Add(ReviewCapabilities.ToolStepDependencies);
         if (ReviewCommandKinds.IsAgent(command.ExecutionKind))
         {
             capabilities.Add(ReviewCapabilities.SemanticReview);

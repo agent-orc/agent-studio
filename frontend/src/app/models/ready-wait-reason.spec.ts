@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { PickupHoldStatus, TaskInfo, TaskLiveQueue } from './task.model';
-import { hostCapabilityWait, readyWaitReason, runnerWaitHeadline, splitReadyWaits } from './ready-wait-reason';
+import { hostCapabilityWait, quotaWaitHeadline, readyWaitReason, runnerWaitHeadline, splitReadyWaits } from './ready-wait-reason';
+import { holdHeadline } from '../components/task-live-status/task-live-status.util';
 
 function ready(id: string, overrides: Partial<TaskInfo> = {}): TaskInfo {
   return {
@@ -96,5 +97,21 @@ describe('hostCapabilityWait (AGT-3709)', () => {
 
   it('labels the hold in the Ready lane split', () => {
     expect(readyWaitReason(ready('a', { pickupHold: hold('host-capability-missing') })).label).toBe('host capability');
+  });
+});
+
+describe('quota-wait hold (AGT-4692)', () => {
+  const reason = 'Waiting for Codex quota (Weekly): runner runner-1 skipped this card on quota admission and it keeps its queue position (waiting: no accepted fallback on the claiming host)';
+
+  it('names the provider quota instead of a plain queued position', () => {
+    expect(quotaWaitHeadline(reason)).toBe('Waiting for Codex quota (Weekly)');
+    expect(holdHeadline('quota-wait', reason)).toBe('Waiting for Codex quota (Weekly)');
+    expect(readyWaitReason({ ...ready('a'), pickupHold: { ...hold('quota-wait'), reason } }))
+      .toEqual({ kind: 'hold', code: 'quota-wait', label: 'quota wait' });
+  });
+
+  it('falls back to a provider-neutral headline', () => {
+    expect(quotaWaitHeadline('')).toBe('Waiting for provider quota');
+    expect(quotaWaitHeadline('Waiting for provider quota: runner r skipped it')).toBe('Waiting for provider quota');
   });
 });

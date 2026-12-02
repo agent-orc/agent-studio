@@ -268,6 +268,14 @@ public sealed class TaskIntegrationStatusService
 
         var verificationEvidence = new VerificationEvidenceReads(this);
         var work = new Dictionary<TaskInfo, CardIntegrationWork>();
+        var repositories = new RepositoryLookup(this);
+        var branches = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string BranchFor(string project)
+        {
+            if (!branches.TryGetValue(project, out var branch))
+                branches[project] = branch = _settings.Get(project).IntegrationBranch;
+            return branch;
+        }
         var repoKeys = new HashSet<RepoBranchKey>();
         // One origin read per primary repository in this computation. The read
         // answers from the process-wide GitOriginStore while every config file
@@ -295,15 +303,16 @@ public sealed class TaskIntegrationStatusService
                 continue;
             }
             var primaryRoot = RootFor(job);
-            var groups = BuildRepositoryGroups(job, origins, primaryRoot);
+            var primaryBranch = BranchFor(job.ProjectName);
+            var groups = BuildRepositoryGroups(job, origins, primaryRoot, primaryBranch, repositories, BranchFor);
             // AGT-2856: a card without an attributed commit is answered from its
             // project's primary repository, so that repository must be resolved
             // here too. Deriving the key only from the groups made the verdict
             // depend on the rest of the batch: the board (many cards) saw the
             // ancestor set a neighbouring card had seeded and read "integrated",
             // while acceptance (one card) found none and read "pending".
-            var primaryKey = PrimaryRepoKey(job, primaryRoot);
-            work[job] = new CardIntegrationWork(groups, primaryKey);
+            var primaryKey = string.IsNullOrWhiteSpace(primaryRoot) ? null : new RepoBranchKey(primaryRoot, primaryBranch);
+            work[job] = new CardIntegrationWork(groups, primaryKey, primaryBranch);
             foreach (var group in groups)
                 if (group.Key is not null) repoKeys.Add(group.Key);
             if (primaryKey is not null) repoKeys.Add(primaryKey);
@@ -334,7 +343,7 @@ public sealed class TaskIntegrationStatusService
                 ? new TaskIntegrationStatus
                 {
                     Status = IntegrationStatuses.NotApplicable,
-                    IntegrationBranch = ConfiguredIntegrationBranch(job),
+                    IntegrationBranch = card.PrimaryBranch,
                     Detail = "The delivery contract expects no repository change.",
                 }
                 : WithServerCheckoutReplay(job, ClassifyRepositories(job, card, reaches), allowRefRefresh);
@@ -831,7 +840,9 @@ public sealed class TaskIntegrationStatusService
                     return WithInheritance(PassedPublication(verdict.TestedCandidateSha,
                         $"Batch gate {manifest.BatchId} run {verdict.BatchRunId} passed on {verdict.TestedCandidateSha} at {verdict.CompletedAtUtc:O}."));
             }
-            return projected;
+            return postMerge?.ActiveRun is { } active && Covers(active.TipSha)
+                ? projected with { CoveringPostMergeRun = active }
+                : projected;
         }
         catch (OperationCanceledException) when (GitProcessBudget.Token.IsCancellationRequested)
         {
@@ -916,7 +927,7 @@ public sealed class TaskIntegrationStatusService
         IReadOnlyDictionary<RepoBranchKey, RepoIntegration> reaches)
     {
         var groups = card.Groups;
-        var primaryBranch = ConfiguredIntegrationBranch(job);
+        var primaryBranch = card.PrimaryBranch;
         var subject = CurrentReviewSubject(job);
         // The immutable result of the current epoch is the first proof. A
         // failed merge attempt cannot override reachability on the published
@@ -924,7 +935,7 @@ public sealed class TaskIntegrationStatusService
         if (subject is not null && ReviewSubjectStore.IsValidResultSha(subject.ResultSha)
             && groups.Count <= 1)
         {
-            var subjectKey = PrimaryRepoKey(job, _git.ResolveRepoRootForWatchPath(job.WatchPath));
+            var subjectKey = card.PrimaryKey;
             if (subjectKey is not null && reaches.TryGetValue(subjectKey, out var subjectReach))
             {
                 // AGT-3097: released is answered for the commit the verdict
@@ -1251,19 +1262,6 @@ public sealed class TaskIntegrationStatusService
             .Select(record => record.IntegrationSha!);
     }
 
-    /// <summary>
-    /// The repository/branch the card is answered from when it carries no
-    /// attributed commit: its project's primary checkout on the configured
-    /// integration branch. Null when the checkout cannot be resolved, which
-    /// leaves the card on the conservative not-integrated reading.
-    /// </summary>
-    private RepoBranchKey? PrimaryRepoKey(TaskInfo job, string? root)
-    {
-        return string.IsNullOrWhiteSpace(root)
-            ? null
-            : new RepoBranchKey(root, ConfiguredIntegrationBranch(job));
-    }
-
     internal static ReviewSubjectRecord? CurrentReviewSubject(TaskInfo job)
     {
         var subject = ReviewSubjectStore.Read(job.FolderPath);
@@ -1283,7 +1281,8 @@ public sealed class TaskIntegrationStatusService
     }
 
     private List<RepositoryCommitGroup> BuildRepositoryGroups(
-        TaskInfo job, Dictionary<string, string?> origins, string? primaryRoot)
+        TaskInfo job, Dictionary<string, string?> origins, string? primaryRoot,
+        string primaryBranch, RepositoryLookup repositories, Func<string, string> branchFor)
     {
         var commits = AttributedCommitRecords(job, includeSuperseded: true);
         var subject = CurrentReviewSubject(job);
@@ -1304,51 +1303,28 @@ public sealed class TaskIntegrationStatusService
             primaryOrigin = _readOriginUrl(primaryRoot);
             origins[primaryRoot] = primaryOrigin;
         }
-        IReadOnlyList<ProjectRecord> registeredProjects = [];
-        try
-        {
-            registeredProjects = _registry?.List() ?? [];
-        }
-        catch (Exception ex)
-        {
-            SilentCatch.Note(ex, "TaskIntegrationStatusService: registry repository lookup is best-effort");
-        }
         return commits
-            .GroupBy(
-                commit => CanonicalRepositoryIdentity(
-                    RepositoryIdentity(commit, primaryOrigin),
-                    registeredProjects),
+            .GroupBy(commit => repositories.Canonical(RepositoryIdentity(commit, primaryOrigin)),
                 StringComparer.OrdinalIgnoreCase)
-            .Select(group => ResolveRepositoryGroup(
-                job,
-                group.Key,
-                group.ToList(),
-                primaryRoot,
-                primaryOrigin,
-                registeredProjects))
+            .Select(group => ResolveRepositoryGroup(group.Key, group.ToList(), primaryRoot, primaryOrigin,
+                primaryBranch, repositories, branchFor))
             .ToList();
     }
 
-    private RepositoryCommitGroup ResolveRepositoryGroup(
-        TaskInfo job,
+    private static RepositoryCommitGroup ResolveRepositoryGroup(
         string repository,
         List<TaskCommitInfo> commits,
         string? primaryRoot,
         string? primaryOrigin,
-        IReadOnlyList<ProjectRecord> registeredProjects)
+        string primaryBranch,
+        RepositoryLookup repositories,
+        Func<string, string> branchFor)
     {
-        var registered = registeredProjects.FirstOrDefault(project => RepositoryAliases(project)
-            .Contains(repository, StringComparer.OrdinalIgnoreCase));
-
-        if (registered is not null)
+        if (repositories.Registered(repository) is { } registered)
         {
-            var root = FirstExistingDirectory(registered.RepositoryPath, registered.RootPath);
-            var branch = _settings.Get(registered.DisplayName).IntegrationBranch;
-            return new RepositoryCommitGroup(
-                RegisteredRepositoryLabel(registered),
-                commits,
-                root is null ? null : new RepoBranchKey(root, branch),
-                branch);
+            var branch = branchFor(registered.Project);
+            return new RepositoryCommitGroup(registered.Label, commits,
+                registered.Root is null ? null : new RepoBranchKey(registered.Root, branch), branch);
         }
 
         if (!string.IsNullOrWhiteSpace(primaryRoot)
@@ -1356,12 +1332,11 @@ public sealed class TaskIntegrationStatusService
                 || SameRepository(repository, primaryOrigin)
                 || string.Equals(repository, RepositoryLabel(primaryOrigin, primaryRoot), StringComparison.OrdinalIgnoreCase)))
         {
-            var branch = ConfiguredIntegrationBranch(job);
             return new RepositoryCommitGroup(
                 RepositoryLabel(repository, primaryRoot),
                 commits,
-                new RepoBranchKey(primaryRoot, branch),
-                branch);
+                new RepoBranchKey(primaryRoot, primaryBranch),
+                primaryBranch);
         }
 
         if (Directory.Exists(repository))
@@ -1404,20 +1379,52 @@ public sealed class TaskIntegrationStatusService
         return values;
     }
 
-    private static string CanonicalRepositoryIdentity(
-        string repository,
-        IReadOnlyList<ProjectRecord> registeredProjects)
+    // One registry snapshot and one resolution per repository identity per lookup.
+    // The next lookup still reads current settings and checkout state.
+    private sealed class RepositoryLookup(TaskIntegrationStatusService owner)
     {
-        var repositoryId = RepositoryIdentityContract.FromUrl(repository);
-        var registered = registeredProjects.FirstOrDefault(project =>
+        private IReadOnlyList<(ProjectRecord Project, IReadOnlyList<string> Aliases)>? _projects;
+        private readonly Dictionary<string, string> _canonical = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, RegisteredRepository?> _registered = new(StringComparer.OrdinalIgnoreCase);
+
+        private IReadOnlyList<(ProjectRecord Project, IReadOnlyList<string> Aliases)> Projects
+            => _projects ??= ReadProjects();
+
+        private IReadOnlyList<(ProjectRecord Project, IReadOnlyList<string> Aliases)> ReadProjects()
         {
-            var aliases = RepositoryAliases(project);
-            return aliases.Contains(repository, StringComparer.OrdinalIgnoreCase)
-                || (repositoryId is not null
-                    && aliases.Contains(repositoryId, StringComparer.OrdinalIgnoreCase));
-        });
-        return registered?.Id ?? repository.Trim().TrimEnd('/', '\\');
+            try
+            {
+                return owner._registry?.List().Select(project => (project, RepositoryAliases(project))).ToArray() ?? [];
+            }
+            catch (Exception ex)
+            {
+                SilentCatch.Note(ex, "TaskIntegrationStatusService: registry repository lookup is best-effort");
+                return [];
+            }
+        }
+
+        public string Canonical(string repository)
+        {
+            if (_canonical.TryGetValue(repository, out var found)) return found;
+            var id = RepositoryIdentityContract.FromUrl(repository);
+            var project = Projects.FirstOrDefault(entry =>
+                entry.Aliases.Contains(repository, StringComparer.OrdinalIgnoreCase)
+                || (id is not null && entry.Aliases.Contains(id, StringComparer.OrdinalIgnoreCase))).Project;
+            return _canonical[repository] = project?.Id ?? repository.Trim().TrimEnd('/', '\\');
+        }
+
+        public RegisteredRepository? Registered(string repository)
+        {
+            if (_registered.TryGetValue(repository, out var found)) return found;
+            var project = Projects.FirstOrDefault(entry =>
+                entry.Aliases.Contains(repository, StringComparer.OrdinalIgnoreCase)).Project;
+            return _registered[repository] = project is null ? null : new RegisteredRepository(
+                project.DisplayName, RegisteredRepositoryLabel(project),
+                FirstExistingDirectory(project.RepositoryPath, project.RootPath));
+        }
     }
+
+    private sealed record RegisteredRepository(string Project, string Label, string? Root);
 
     private static string RepositoryIdentity(TaskCommitInfo commit, string? primaryOrigin)
         => commit.Repository?.Trim()
@@ -2039,7 +2046,7 @@ public sealed class TaskIntegrationStatusService
     /// </summary>
     private sealed record CardIntegrationWork(
         List<RepositoryCommitGroup> Groups,
-        RepoBranchKey? PrimaryKey);
+        RepoBranchKey? PrimaryKey, string PrimaryBranch);
 
     private sealed record RepositoryCommitGroup(
         string Repository,
