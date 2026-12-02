@@ -4092,6 +4092,13 @@
           <td>Blocker replanning and the integration changes overlapped in route admission, review plan updates, options, and this case log.</td>
           <td>The resolution kept the capability blocker and the integration changes in the prepared merge with target <code>d06b2e9a4c2f</code> for platform delivery.</td>
         </tr>
+        <tr id="case-agt-4696-gate-stage-stalled">
+          <td>2026-12-02</td>
+          <td><code>AGT-4696</code><br><span class="small">gate-stage-stalled</span></td>
+          <td>No CLI crashed. Gate run <code>ca6f38c6</code> (post-merge train compile on the gate host) held <code>ng build</code> for 61 minutes at 0.6 % CPU after its esbuild service died. The worker deadline was 13647 s, so the one integration lane stood still from 00:09Z to 01:31Z with 22 reviewed deliveries queued. The operator killed the process; the compile reported <code>verdict=Fail reason=npm-frontend.sh run build exit 1</code>. Terminal at discovery: a code-red train compile.</td>
+          <td>Gate stages had no progress supervision, the run budget ignored the duration class, and a killed stage read as an ordinary exit 1.</td>
+          <td>The gate stage runner stops a stage with no output and less than 5 % of one core of process-tree CPU for 10 minutes. The run is classified as a gate environment failure with reason <code>stage-stalled</code>, the stage and the last output line, so the gate-environment retry replays the same reviewed delivery. A train compile that fails on the environment marks no member red. The remote run budget is three class medians (at least 20 minutes, never above the configured budget). The integration queue shows <code>gate running longer than usual (stage, minutes)</code> once a gate passes its class budget.</td>
+        </tr>
       </tbody>
     </table>
 

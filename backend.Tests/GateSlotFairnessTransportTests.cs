@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentStudio.Pipeline;
+using AgentStudio.Shared;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -91,6 +92,98 @@ public sealed class GateSlotFairnessTransportTests : IDisposable
 
         Assert.Equal("All 4 shared slots are busy; slot 4 is kept for short gates and opens to this long gate in 15 min.",
             waiter.Reason);
+    }
+
+    [Fact]
+    public async Task Run_budget_and_worker_deadline_follow_the_duration_class()
+    {
+        var slots = new GateSlotUsageTracker(clock: _clock);
+        var history = new GateDurationHistory(Path.Combine(_root, "history.json"));
+        var sent = new List<RemoteGateInvocation>();
+        var commands = new List<string>();
+        Task Run(string fileName, IReadOnlyList<string> args, string cwd, TimeSpan timeout,
+            CancellationToken ct, Action<string>? output)
+        {
+            if (fileName == "scp" && args[^2] == "request.json")
+                sent.Add(JsonSerializer.Deserialize<RemoteGateInvocation>(
+                    File.ReadAllText(Path.Combine(cwd, "request.json")), RemoteBuildTestGateRunner.Json)!);
+            else if (fileName == "scp" && args[^1] == "response.json")
+                File.WriteAllText(Path.Combine(cwd, "response.json"), JsonSerializer.Serialize(
+                    new RemoteGateResponse(1, Path.GetFileName(cwd), new string('0', 64), Passed()), RemoteBuildTestGateRunner.Json));
+            else if (fileName == "ssh" && args[^1].Contains("git init --bare", StringComparison.Ordinal))
+                output?.Invoke("CACHE_WARM");
+            else if (fileName == "ssh" && args[^1].Contains("--remote-build-test-gate-worker", StringComparison.Ordinal))
+                commands.Add(args[^1]);
+            return Task.CompletedTask;
+        }
+        var transport = Transport(Run, slots, history);
+        var request = new BuildTestGateRequest(_root, Sha, "merge-into-develop-train-compile")
+            { Project = "ai-patterns", RequiredTestLevel = TestExecutionLevels.CompileOnly };
+
+        // No class median yet: the configured budget applies.
+        await transport.RunAsync(request, [], null, PostStepMode.Fail, TimeSpan.FromHours(1), CancellationToken.None);
+        foreach (var seconds in new[] { 496d, 480d, 510d })
+            history.Record(GateClassBudgetPolicy.ClassKey("ai-patterns", request), TimeSpan.FromSeconds(seconds));
+        await transport.RunAsync(request, [], null, PostStepMode.Fail, TimeSpan.FromHours(1), CancellationToken.None);
+
+        Assert.Equal([3600, 1488], sent.Select(invocation => invocation.TimeoutSeconds).ToArray());
+        // The worker deadline holds the queue wait and the run, both now from the class budget.
+        Assert.Equal(2 * (3600 - 1488), sent[0].OverallTimeoutSeconds - sent[1].OverallTimeoutSeconds);
+        Assert.Contains($" {sent[1].OverallTimeoutSeconds}s ", commands[1]);
+        Assert.True(sent[1].OverallTimeoutSeconds < 13647 / 2);
+        // A full suite of the same project keeps its own class and budget.
+        Assert.Null(history.Estimate(GateClassBudgetPolicy.ClassKey("ai-patterns",
+            request with { Executor = "merge-into-develop-build-gate", RequiredTestLevel = null })).Median);
+    }
+
+    [Fact]
+    public async Task A_gate_past_its_class_budget_shows_its_stage_on_the_integration_queue()
+    {
+        var slots = new GateSlotUsageTracker(clock: _clock);
+        var history = new GateDurationHistory(Path.Combine(_root, "history.json"));
+        var board = new DeliveryIntegrationQueueBoard(_clock, slots);
+        board.Publish("ai-patterns", [
+            new DeliveryIntegrationQueueRow("AGT-1", DeliveryIntegrationQueueBoard.CompilingTrain(23), _clock.GetUtcNow()),
+            new DeliveryIntegrationQueueRow("AGT-2", DeliveryIntegrationQueueBoard.Waiting, _clock.GetUtcNow()),
+        ]);
+        var request = new BuildTestGateRequest(_root, Sha, "merge-into-develop-train-compile")
+            { Project = "ai-patterns", RequiredTestLevel = TestExecutionLevels.CompileOnly };
+        foreach (var seconds in new[] { 496d, 480d, 510d })
+            history.Record(GateClassBudgetPolicy.ClassKey("ai-patterns", request), TimeSpan.FromSeconds(seconds));
+        string? inside = null;
+        string? past = null;
+        string? waiting = null;
+        Task Run(string fileName, IReadOnlyList<string> args, string cwd, TimeSpan timeout,
+            CancellationToken ct, Action<string>? output)
+        {
+            if (fileName == "scp" && args[^1] == "response.json")
+                File.WriteAllText(Path.Combine(cwd, "response.json"), JsonSerializer.Serialize(
+                    new RemoteGateResponse(1, Path.GetFileName(cwd), new string('0', 64), Passed()), RemoteBuildTestGateRunner.Json));
+            else if (fileName == "ssh" && args[^1].Contains("git init --bare", StringComparison.Ordinal))
+                output?.Invoke("CACHE_WARM");
+            else if (fileName == "ssh" && args[^1].Contains("--remote-build-test-gate-worker", StringComparison.Ordinal))
+            {
+                var runId = Path.GetFileName(cwd);
+                output?.Invoke($"REMOTE_GATE_SLOT {runId} 0/2");
+                output?.Invoke($"REMOTE_GATE_STAGE {runId} bash scripts/npm-frontend.sh run build");
+                _clock.Advance(TimeSpan.FromMinutes(20));
+                inside = board.Read()["ai-patterns"][0].Activity;
+                _clock.Advance(TimeSpan.FromMinutes(41));
+                past = board.Read()["ai-patterns"][0].Activity;
+                waiting = board.PositionOf("ai-patterns", "AGT-2")!.Describe();
+            }
+            return Task.CompletedTask;
+        }
+
+        await Transport(Run, slots, history).RunAsync(request, [], null, PostStepMode.Fail,
+            TimeSpan.FromHours(1), CancellationToken.None);
+
+        Assert.Equal("compiling the combined tree of 23 cards", inside);
+        Assert.Equal("compiling the combined tree of 23 cards; gate running longer than usual "
+            + "(bash scripts/npm-frontend.sh run build, 61 min)", past);
+        Assert.Contains("gate running longer than usual (bash scripts/npm-frontend.sh run build, 61 min)", waiting);
+        // The run ended: the lane reads as before.
+        Assert.Equal("compiling the combined tree of 23 cards", board.Read()["ai-patterns"][0].Activity);
     }
 
     private RemoteGateTransport Transport(

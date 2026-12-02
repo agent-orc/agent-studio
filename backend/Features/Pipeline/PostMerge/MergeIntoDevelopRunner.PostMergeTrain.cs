@@ -103,7 +103,8 @@ public sealed partial class MergeIntoDevelopRunner
                     _logger.LogInformation(
                         "post-merge-train compile project={Project} train={TrainId} sha={Sha} members={Members} verdict={Verdict} reason={Reason}",
                         project, trainId, sha, string.Join(",", jobIds), gate.Verdict, gate.Reason);
-                    return (PreDevelopBuildGate.IsGreen(gate), gate.Reason);
+                    return (PreDevelopBuildGate.IsGreen(gate), gate.Reason,
+                        gate.FailureKind == BuildTestGateFailureKind.Environment);
                 },
                 startedAt).ConfigureAwait(false);
             foreach (var entry in plan.Entries)

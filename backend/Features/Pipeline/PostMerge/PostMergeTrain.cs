@@ -17,10 +17,20 @@ public static class PostMergeTrainStatuses
     public const string Conflict = "conflict";
     /// <summary>The delivery or its merge could not be laid out; the card compiles on its own.</summary>
     public const string Unresolved = "unresolved";
+    /// <summary>
+    /// AGT-4696: a train compile failed on the gate environment (a stalled
+    /// stage, a lost host) and proved nothing about the code. The card is
+    /// never marked red for it; it compiles on its own.
+    /// </summary>
+    public const string EnvironmentFailure = "environment-failure";
 }
 
 /// <summary>One compile the train ran, on the tip that holds <see cref="JobIds"/>.</summary>
-public sealed record PostMergeTrainCompile(string Sha, IReadOnlyList<string> JobIds, bool Green, string Reason);
+public sealed record PostMergeTrainCompile(string Sha, IReadOnlyList<string> JobIds, bool Green, string Reason)
+{
+    /// <summary>AGT-4696: the compile failed on the gate environment, not on the code.</summary>
+    public bool EnvironmentFailure { get; init; }
+}
 
 /// <summary>The train's decision for one member, stored beside the card.</summary>
 public sealed record PostMergeTrainEntry
@@ -58,7 +68,12 @@ public static class PostMergeTrainSearch
     public delegate (string? Sha, string? TreeSha, bool Conflict, string? Error) MergeStep(
         string baseSha, PostMergeTrainMember member);
 
-    public delegate Task<(bool Green, string Reason)> CompileStep(string sha, IReadOnlyList<string> jobIds);
+    /// <param name="EnvironmentFailure">
+    /// AGT-4696: the compile could not finish on the gate environment. It is
+    /// no verdict on the code; the train stops and no card turns red.
+    /// </param>
+    public delegate Task<(bool Green, string Reason, bool EnvironmentFailure)> CompileStep(
+        string sha, IReadOnlyList<string> jobIds);
 
     public static async Task<PostMergeTrainPlan> RunAsync(
         string trainId,
@@ -94,8 +109,14 @@ public static class PostMergeTrainSearch
         {
             var chainIds = chain.Select(item => item.Member.JobId).ToArray();
             var combined = await compile(tip, chainIds).ConfigureAwait(false);
-            compiles.Add(new PostMergeTrainCompile(tip, chainIds, combined.Green, combined.Reason));
-            if (combined.Green)
+            compiles.Add(new PostMergeTrainCompile(tip, chainIds, combined.Green, combined.Reason)
+                { EnvironmentFailure = combined.EnvironmentFailure });
+            if (!combined.Green && combined.EnvironmentFailure)
+            {
+                foreach (var (member, _) in chain)
+                    decided[member.JobId] = EnvironmentFailed(combined.Reason);
+            }
+            else if (combined.Green)
             {
                 foreach (var (member, tree) in chain)
                     decided[member.JobId] = (PostMergeTrainStatuses.Covered, tree, tip,
@@ -108,8 +129,16 @@ public static class PostMergeTrainSearch
                 // added on the last green tip.
                 var greenTip = baseSha;
                 var greenIds = new List<string>();
+                string? environmentFailure = null;
                 foreach (var (member, _) in chain)
                 {
+                    // AGT-4696: after an environment failure no further compile
+                    // runs; the rest of the train compiles card by card.
+                    if (environmentFailure is not null)
+                    {
+                        decided[member.JobId] = EnvironmentFailed(environmentFailure);
+                        continue;
+                    }
                     var step = merge(greenTip, member);
                     if (step.Sha is null || step.TreeSha is null)
                     {
@@ -120,8 +149,14 @@ public static class PostMergeTrainSearch
                     }
                     var withMember = greenIds.Append(member.JobId).ToArray();
                     var single = await compile(step.Sha, withMember).ConfigureAwait(false);
-                    compiles.Add(new PostMergeTrainCompile(step.Sha, withMember, single.Green, single.Reason));
-                    if (single.Green)
+                    compiles.Add(new PostMergeTrainCompile(step.Sha, withMember, single.Green, single.Reason)
+                        { EnvironmentFailure = single.EnvironmentFailure });
+                    if (!single.Green && single.EnvironmentFailure)
+                    {
+                        environmentFailure = single.Reason;
+                        decided[member.JobId] = EnvironmentFailed(single.Reason);
+                    }
+                    else if (single.Green)
                     {
                         decided[member.JobId] = (PostMergeTrainStatuses.Covered, step.TreeSha, step.Sha,
                             $"compiled green when added one at a time after a red combined compile");
@@ -158,6 +193,10 @@ public static class PostMergeTrainSearch
         }).ToArray();
         return new PostMergeTrainPlan(trainId, baseSha, entries, compiles);
     }
+
+    private static (string Status, string? Tree, string? Compiled, string Reason) EnvironmentFailed(string reason)
+        => (PostMergeTrainStatuses.EnvironmentFailure, null, null,
+            $"the train compile failed on the gate environment, not on this card: {reason}");
 }
 
 /// <summary>The train entry beside a card (<c>post-merge-train.json</c>).</summary>

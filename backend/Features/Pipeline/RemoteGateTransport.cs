@@ -144,6 +144,15 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
         var estimate = _durations.Estimate(historyKey);
         _logger.LogInformation("remote_gate_duration_class run_id={RunId} project={Project} class={Class} median_seconds={MedianSeconds} samples={Samples}",
             runId, historyKey, estimate.Class, estimate.Median?.TotalSeconds, estimate.Samples);
+        // AGT-4696: the run budget, and with it the worker deadline, follows the gate's duration class.
+        var budgetKey = GateClassBudgetPolicy.ClassKey(historyKey, request);
+        var budgetEstimate = _durations.Estimate(budgetKey);
+        var classBudget = GateClassBudgetPolicy.Budget(budgetEstimate);
+        var configuredTimeout = timeout;
+        timeout = GateClassBudgetPolicy.RunTimeout(configuredTimeout, budgetEstimate);
+        _logger.LogInformation("remote_gate_class_budget run_id={RunId} project={Project} executor={Executor} level={Level} median_seconds={MedianSeconds} samples={Samples} class_budget_seconds={ClassBudgetSeconds} configured_seconds={ConfiguredSeconds} run_seconds={RunSeconds}",
+            runId, historyKey, request.Executor, request.RequiredTestLevel, budgetEstimate.Median?.TotalSeconds,
+            budgetEstimate.Samples, classBudget?.TotalSeconds, configuredTimeout.TotalSeconds, timeout.TotalSeconds);
         var queue = request.QueueWaitTimeout ?? timeout + infra;
         var overallSeconds = checked((int)Math.Ceiling((queue + timeout + infra * 3 + TimeSpan.FromMinutes(2)).TotalSeconds));
         if (overallSeconds is < 1 or > 86400)
@@ -154,7 +163,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
         var remoteCreationAttempted = false;
         try
         {
-            _slotUsage.Queued(runId, historyKey, request.GateId, estimate.Class);
+            _slotUsage.Queued(runId, historyKey, request.GateId, estimate.Class, classBudget);
             long sourcePackKiB = 0;
             var preparationBudget = infra;
             var repository = Path.Combine(local, "source.git");
@@ -323,7 +332,11 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
             var response = JsonSerializer.Deserialize<RemoteGateResponse>(
                 await File.ReadAllTextAsync(responsePath, ct), RemoteBuildTestGateRunner.Json)
                 ?? throw new InvalidDataException("Remote gate response is empty.");
-            if (_slotUsage.HeldFor(runId) is { } held) _durations.Record(historyKey, held);
+            if (_slotUsage.HeldFor(runId) is { } held)
+            {
+                _durations.Record(historyKey, held);
+                _durations.Record(budgetKey, held);
+            }
             var readySeconds = workerSourceReadyMs < 0 ? (double?)null
                 : (dispatchReady + TimeSpan.FromMilliseconds(workerSourceReadyMs)).TotalSeconds;
             _logger.LogInformation("remote_gate_source_checkout_summary run_id={RunId} bytes={Bytes} ready_seconds={ReadySeconds}",
@@ -570,6 +583,9 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
             _logger.LogWarning("remote_gate_capacity_warning host={Host} {Detail}", host, line);
         if (line == "REMOTE_GATE_ACQUIRED " + runId)
             request.OnMachineGateAcquired?.Invoke();
+        if (line.StartsWith("REMOTE_GATE_STAGE " + runId + " ", StringComparison.Ordinal)
+            && line[("REMOTE_GATE_STAGE " + runId + " ").Length..].Trim() is { Length: > 0 } stage)
+            _slotUsage.StageStarted(runId, GateStageProgress.Label(stage));
         if (line.StartsWith("REMOTE_GATE_SLOT " + runId + " ", StringComparison.Ordinal))
         {
             var usage = line[("REMOTE_GATE_SLOT " + runId + " ").Length..].Split('/');

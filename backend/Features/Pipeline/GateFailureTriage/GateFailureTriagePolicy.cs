@@ -29,6 +29,9 @@ public static class GateEnvironmentKinds
     public const string RunBudget = "run-budget";
     public const string Transport = "transport";
 
+    /// <summary>A gate stage made no output or CPU progress and was stopped (AGT-4696).</summary>
+    public const string StageStalled = "stage-stalled";
+
     /// <summary>The gate itself typed the failure as a toolchain crash before test discovery (CAC-18).</summary>
     public const string Toolchain = "toolchain";
 
@@ -112,6 +115,7 @@ public static partial class GateFailureTriagePolicy
         ("Worker exited unexpectedly", GateEnvironmentKinds.WorkerCrash),
         ("JavaScript heap out of memory", GateEnvironmentKinds.WorkerCrash),
         ("violated gate-run budget", GateEnvironmentKinds.RunBudget),
+        ("violated stage-stalled budget", GateEnvironmentKinds.StageStalled),
     ];
 
     /// <summary>Network evidence that can be retried against the same exact gate subject.</summary>
@@ -304,6 +308,7 @@ public static partial class GateFailureTriagePolicy
         GateEnvironmentKinds.Transport => $"The merge gate lost its network transport ({marker}).",
         GateEnvironmentKinds.WorkerCrash => $"A test worker crashed under the gate host ({marker}).",
         GateEnvironmentKinds.RunBudget => "The merge gate ran out of its gate-run budget before it reached a verdict.",
+        GateEnvironmentKinds.StageStalled => "A merge gate stage made no progress and was stopped before it reached a verdict.",
         _ => $"The merge gate hit an environment fault ({marker}).",
     };
 

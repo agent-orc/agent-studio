@@ -224,7 +224,7 @@ public sealed class PostMergeTrainTests : IDisposable
             (sha, ids) =>
             {
                 compiled.Add(ids);
-                return Task.FromResult(ids.Contains("C") ? (false, "CS0103 in C") : (true, "build passed"));
+                return Task.FromResult(ids.Contains("C") ? (false, "CS0103 in C", false) : (true, "build passed", false));
             },
             Now);
 
@@ -252,13 +252,63 @@ public sealed class PostMergeTrainTests : IDisposable
             (tip, member) => member.JobId == "B"
                 ? (null, null, true, "conflict")
                 : ($"{tip}+{member.JobId}", $"tree:{tip}+{member.JobId}", false, null),
-            (_, _) => Task.FromResult((true, "ok")),
+            (_, _) => Task.FromResult((true, "ok", false)),
             Now);
 
         Assert.Single(plan.Compiles);
         Assert.Equal(["A", "C"], plan.Compiles[0].JobIds);
         Assert.Equal(PostMergeTrainStatuses.Conflict, plan.Entries[1].Status);
         Assert.Equal("tree:base+A+C", plan.Entries[2].MergedTreeSha);
+    }
+
+    [Fact]
+    public async Task AStalledCombinedCompileMarksNoCardRedAndRunsNoSearch()
+    {
+        var members = new[] { "A", "B", "C" }
+            .Select(id => new PostMergeTrainMember(id, "/jobs/" + id, new string('a', 40))).ToArray();
+        var compiled = 0;
+        var plan = await PostMergeTrainSearch.RunAsync("train-3", "base", members,
+            (tip, member) => ($"{tip}+{member.JobId}", $"tree:{tip}+{member.JobId}", false, null),
+            (_, _) =>
+            {
+                compiled++;
+                return Task.FromResult((false, "stage-stalled: `bash scripts/npm-frontend.sh run build` made no progress", true));
+            },
+            Now);
+
+        Assert.Equal(1, compiled);
+        Assert.True(Assert.Single(plan.Compiles).EnvironmentFailure);
+        Assert.All(plan.Entries, entry =>
+        {
+            Assert.Equal(PostMergeTrainStatuses.EnvironmentFailure, entry.Status);
+            Assert.Null(entry.CompiledSha);
+            Assert.Contains("stage-stalled", entry.Reason);
+        });
+        Assert.DoesNotContain(plan.Entries, entry => entry.Status == PostMergeTrainStatuses.CompileRed);
+    }
+
+    [Fact]
+    public async Task AnEnvironmentFailureDuringTheSearchStopsItWithoutBlamingTheCard()
+    {
+        var members = new[] { "A", "B", "C", "D" }
+            .Select(id => new PostMergeTrainMember(id, "/jobs/" + id, new string('a', 40))).ToArray();
+        var compiled = new List<string>();
+        var plan = await PostMergeTrainSearch.RunAsync("train-4", "base", members,
+            (tip, member) => ($"{tip}+{member.JobId}", $"tree:{tip}+{member.JobId}", false, null),
+            (_, ids) =>
+            {
+                compiled.Add(string.Join(",", ids));
+                return Task.FromResult(ids.Count == 4 ? (false, "CS0103 somewhere", false)
+                    : ids.Contains("B") ? (false, "stage-stalled: `dotnet build` made no progress", true)
+                    : (true, "build passed", false));
+            },
+            Now);
+
+        Assert.Equal(["A,B,C,D", "A", "A,B"], compiled);
+        Assert.Equal(
+            [PostMergeTrainStatuses.Covered, PostMergeTrainStatuses.EnvironmentFailure,
+             PostMergeTrainStatuses.EnvironmentFailure, PostMergeTrainStatuses.EnvironmentFailure],
+            plan.Entries.Select(entry => entry.Status).ToArray());
     }
 
     [Theory]
