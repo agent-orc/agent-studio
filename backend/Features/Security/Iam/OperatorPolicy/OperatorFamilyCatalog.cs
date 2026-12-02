@@ -18,6 +18,7 @@ internal static class OperatorFamilyCatalog
     internal const string Continuation = "diagnostic-continuation";
     internal const string ArtifactRetry = "artifact-retry";
     internal const string Restart = "service-restart";
+    internal const string Capacity = "capacity-trial";
     internal const string Testing = "testing-strategy";
 
     internal static readonly IReadOnlyList<OperatorFamilyDefinition> Families =
@@ -30,6 +31,8 @@ internal static class OperatorFamilyCatalog
                 Identity(args.Manifest) && Identity(args.Version))),
         new(Restart, "fleet.gates", OperatorOperationIds.ServiceRestart, false, true,
             Read<RestartArguments>(args => Identity(args.Host) && Identity(args.Service))),
+        new(Capacity, "fleet.pressure", OperatorOperationIds.RunnerCapacityTrial, false, true,
+            Read<CapacityTrialPlan>(args => args.IsValid())),
         new(Testing, "fleet.dispatch", OperatorOperationIds.ProjectTestingSet, false, false,
             Read<TestingArguments>(args => Identity(args.Strategy) &&
                 (args.PerCard is null || Identity(args.PerCard)) && (args.Mode is null || Identity(args.Mode)))),

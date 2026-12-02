@@ -12,7 +12,7 @@ namespace AgentStudio.Operator;
 internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal, OperatorAdmissionCases cases,
     OperatorFamilyAuthority authority, OperatorFamilyEffects effects, AiOperatorDecisionGateway gateway,
     OperatorCoordinationStore coordination, TaskScannerService scanner, ProjectRegistry projects, BatchIsolationGuard isolation,
-    ActiveBatchMemberGuard batchMembers, TimeProvider clock)
+    ActiveBatchMemberGuard batchMembers, TimeProvider clock, CapacityTrialAdapter? capacity = null)
 {
     private static readonly TimeSpan PermitLifetime = TimeSpan.FromMinutes(10);
 
@@ -37,7 +37,7 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
         var handler = family is null ? null : effects.Find(family);
         var view = family is null ? null : await ReadCaseAsync(scope, request.CaseId, ct);
         var exact = view is not null && view.Case.Revision == request.CaseRevision && !view.Case.DetailExpired
-            && (family?.Delegable != true || view.Case.Provenance == "prospective");
+            && (family?.Delegable != true && family?.Id != OperatorFamilyCatalog.Capacity || view.Case.Provenance == "prospective");
         var args = !exact || family is null ? null : OperatorAdmissionCases.Arguments(view!, request.AdviceRevision, family);
         var generation = view is null ? null : OperatorAdmissionCases.Generation(view);
         var factDigest = view?.Revisions.FirstOrDefault()?.FactDigest;
@@ -47,9 +47,11 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
             var host = normalized.GetProperty("host").GetString()!;
             if (actor.PrincipalId is not null && !authority.CanRequestHost(scope, host))
                 throw new OperatorAdmissionException(403, "host-outside-persona-scope");
-            if (family.Delegable && OperatorAdmissionCases.Host(view!) != host) args = null;
+            if ((family.Delegable || family.Id == OperatorFamilyCatalog.Capacity) && OperatorAdmissionCases.Host(view!) != host) args = null;
         }
-        var evidence = handler is null || args is null ? null : await ReadAsync(handler, scope, normalized, ct);
+        var evidence = args is CapacityTrialPlan plan && capacity is not null
+            ? new TargetEvidence(capacity.Preview(scope, plan), null, false, true, true)
+            : handler is null || args is null ? null : await ReadAsync(handler, scope, normalized, ct);
 
         return journal.Update(state =>
         {
@@ -252,7 +254,10 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
             Expired: permit?.ExpiresAt <= now,
             TargetBusy: busy,
             CaseAlreadyActed: repeated,
-            EffectsReservedToday: reserved));
+            EffectsReservedToday: reserved,
+            PlatformRefusal: family?.Id == OperatorFamilyCatalog.Capacity && permit is not null
+                ? current?.Facts.Capacity?.Observed.Refusal ?? (current is null ? "current-evidence-unavailable" : null)
+                : null));
     }
 
     private static bool Overlaps(OperatorKeyedCommand command, OperatorAdmissionPermit permit, TargetEvidence? other)

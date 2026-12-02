@@ -1341,3 +1341,45 @@ check. The receiver
 returns its durable receipt and post-effect revision. Compensation compares
 that exact post-effect revision with the live target and rechecks case, grant,
 lease, attention and bounds. The production registry ships without handlers.
+
+### Confirmed runner capacity trial (AGT-4294)
+
+This adapter implements FO-D6 option B on the backend client capacity record.
+The `capacity-trial` family uses a prospective `fleet.pressure` case. Its
+`runner-capacity-trial` advice names the runner ID in `host`, exactly one
+`field` (`max-parallelism`, `target-load` or `profile`), and a `target` with
+either `number` or `profile`. Include `approvedMin` and `approvedMax` for a
+numeric field or `approvedProfiles` for a profile. Include `endsAt`,
+`workloadMix`, `stopLoadPerCore`, and the restore authority
+`fresh-settings-owner-confirmation`. An optional `localOperatorStep` may name
+`confirm-local-limit-and-reload`.
+
+Use the ordinary OP-06 preview. It records the central baseline and revision,
+host instance and local limit revision, effective ceiling, Ready count, and
+fresh pressure. A workspace settings Owner posts the permit's
+`approvalDigest` as `digest` to `/permits/{permit}/confirm-capacity-trial`
+after a fresh second factor. The receiver rechecks the case, revisions,
+routing, host pressure and conflicting trials before committing the one-field
+edit and receipt together. A local limit change or reload needs its own
+operator confirmation. The trial leaves Ready ordering and dependency
+handling with the dispatcher.
+
+`GET /permits/{permit}/capacity-trial` returns the receipt and live
+configured and observed values. Claims count distinct, fenced coding leases
+from the selected project during the window. Peak active slots are host-wide
+observations. The receipt shows an unattained max-parallelism target when the
+observed peak falls short or the peak is unknown. A trial stops measuring at
+expiry, on a pressure breach, or if its observed context is lost. A stopped
+trial with the original applied revision requests restore. The settings Owner
+can confirm `/permits/{permit}/restore-capacity-trial` using the receipt's
+`restoreDigest` and a fresh second factor. Restore compares the committed
+central revision and returns the saved baseline. Confirmation and restore
+replay by permit ID, including after process restart.
+
+Optional Owner-supplied `comparison` evidence at restore includes two arms,
+each with `start`, `end`, `codingPublications`, `workloadMix`, and
+`evidenceReference`. The receipt assesses higher throughput only for equal
+windows of at least 24 hours with at least 20 comparable coding publications
+per arm. Counts and evidence references are Owner attestations. The
+standalone Task Server runtime-capacity authority returns an unsupported
+preview for this backend adapter.

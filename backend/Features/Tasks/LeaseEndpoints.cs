@@ -828,7 +828,9 @@ public static class LeaseEndpoints
                                 claimed: true,
                                 seedMaxParallelism: seedCeiling,
                                 effectiveMaxParallelism: req.EffectiveMaxParallelism,
-                                effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt);
+                                effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt,
+                                claimProject: replayedProject?.Id, claimTask: replayedTask.TaskKey,
+                                claimLease: replay.Lease.LeaseId, claimAcquiredAt: replay.Lease.AcquiredAt);
                         var replayRunSpec = AddStashedFollowUp(
                             AddPersistedPromptEnrichment(
                                 BuildRunSpec(
@@ -1790,7 +1792,10 @@ public static class LeaseEndpoints
                         claimed: true,
                         seedMaxParallelism: seedCeiling,
                         effectiveMaxParallelism: req.EffectiveMaxParallelism,
-                        effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt);
+                        effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt,
+                        claimProject: (projects.FindByStorageLocation(candidate.WatchPath)
+                            ?? projects.FindByIdOrDisplayName(candidate.ProjectName))?.Id,
+                        claimTask: taskKey, claimLease: acquire.Lease.LeaseId, claimAcquiredAt: acquire.Lease.AcquiredAt);
                 if (runnerPrincipal is not null)
                 {
                     accessSecurity.AppendRunAudit(new RunSecurityAuditEvent(

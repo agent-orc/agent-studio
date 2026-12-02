@@ -404,6 +404,9 @@ public static class RoutePermissionCatalog
         Under("POST", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-admission/{}", "rating");
         Under("POST", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/operator-admission/{}", "enable", "disable");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-admission/{}", "permits/{}/apply", "permits/{}/undo");
+        Under("R", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/operator-admission/{}", "permits/{}/capacity-trial");
+        Under("POST", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/operator-admission/{}",
+            "permits/{}/confirm-capacity-trial", "permits/{}/restore-capacity-trial");
         Under("R", IamPermissions.ProjectRead, "/api/projects/{}/operator-cases", "", "export", "{}");
         Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-cases", "", "{}/revisions", "{}/hold");
         Add("POST", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-cases/{}/reviews");
