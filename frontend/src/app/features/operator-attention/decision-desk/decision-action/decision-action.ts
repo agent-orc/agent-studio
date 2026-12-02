@@ -20,7 +20,6 @@ import {
   type DeliveryAction, type DeliveryCommand, type GapCommand, DecisionActionService, decisionError,
   isDeliveryAction, isGapAction, staleDecision,
 } from '../decision-action.service';
-import { DecisionProofStepComponent } from '../decision-proof-step/decision-proof-step';
 import { DecisionReceiptComponent } from '../decision-receipt/decision-receipt';
 
 interface Draft {
@@ -43,7 +42,7 @@ const STALE = 'The decision evidence changed. Refresh the detail and review a ne
 
 @Component({
   selector: 'app-decision-action',
-  imports: [NgTemplateOutlet, DecisionReceiptComponent, DecisionProofStepComponent],
+  imports: [NgTemplateOutlet, DecisionReceiptComponent],
   templateUrl: './decision-action.html',
   styleUrl: './decision-action.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -95,8 +94,6 @@ export class DecisionActionComponent {
     const receipt = this.currentReceipt()?.receipt;
     return receipt?.status === 'pending-approval' && receipt.intent.sourceRevision === this.detail().revision ? receipt : null;
   });
-  readonly proof = computed(() => this.detail().delivery?.stop?.uncoveredPublication);
-  readonly proofRoute = computed(() => '/api/projects/' + encodeURIComponent(this.detail().project ?? '') + '/external-verifications');
   readonly staleMessage = STALE;
   readonly draft = linkedSignal<string, Draft>({
     source: () => {

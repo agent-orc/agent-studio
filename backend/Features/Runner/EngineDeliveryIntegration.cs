@@ -135,7 +135,8 @@ public sealed class EngineDeliveryIntegrationService(
     {
         if (Store is not { } store)
             return new(false, "The engine decision store is unavailable.");
-        if (review.Outcome != ReviewTerminalOutcome.Pass)
+        // AGT-4693: an IntegrationBranchDefect review admits integration like a pass.
+        if (!AutoReviewResumePolicy.IsAdmissibleOutcome(review.Outcome))
             return new(false, $"Review {review.AttemptId} did not pass, so there is no integration to ask for.");
         // One request per lane visit: an operator move back opens the next one.
         var key = $"engine-delivery-resume:{review.AttemptId}:{card.EnteredLaneAt.Ticks}";

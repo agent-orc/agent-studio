@@ -120,7 +120,7 @@ public sealed class MemoryFootprintCensus
             else
             {
                 sampledObjects.Add(value);
-                bytes = count.Value * (EstimateItemBytes(value, ObjectDepth, sampledObjects) + EntryOverheadBytes);
+                bytes = count.Value * EntryOverheadBytes + EstimateItemsBytes(value, count.Value, ObjectDepth, sampledObjects);
             }
         }
         entries.Add(new MemoryFootprintEntry(owner, field, Name(value.GetType()), count.Value, bytes));
@@ -143,19 +143,26 @@ public sealed class MemoryFootprintCensus
         catch { return null; }
     }
 
-    // Average estimated size of a sampled item. Enumeration of a collection that
-    // another thread mutates may throw; the census then keeps the entry
-    // overhead only instead of failing the pass.
-    private static long EstimateItemBytes(object collection, int depth, HashSet<object> sampledObjects)
+    // Estimated retained size of all items. The sample is charged as measured.
+    // Unsampled items are extrapolated at the average cost of the sampled items
+    // after the first: an object the first item shares with the others is charged
+    // to the first item only, so it is counted once, not once per unsampled slot
+    // at every nested level. Items that only alias already sampled objects cost 0.
+    // Enumeration of a collection that another thread mutates may throw; the
+    // census then keeps the entry overhead only instead of failing the pass.
+    private static long EstimateItemsBytes(object collection, long count, int depth, HashSet<object> sampledObjects)
     {
         if (collection is not IEnumerable enumerable) return 0;
         long total = 0;
+        long firstCost = 0;
         var sampled = 0;
         try
         {
             foreach (var item in enumerable)
             {
-                total += EstimateObjectBytes(Unwrap(item), depth, sampledObjects);
+                var cost = EstimateObjectBytes(Unwrap(item), depth, sampledObjects);
+                if (sampled == 0) firstCost = cost;
+                total += cost;
                 if (++sampled >= SampleItems) break;
             }
         }
@@ -163,7 +170,9 @@ public sealed class MemoryFootprintCensus
         {
             return 0;
         }
-        return sampled == 0 ? 0 : total / sampled;
+        if (sampled == 0 || count <= sampled) return total;
+        var perItem = sampled == 1 ? total : (total - firstCost) / (double)(sampled - 1);
+        return total + (long)((count - sampled) * perItem);
     }
 
     private static object? Unwrap(object? item)
@@ -198,7 +207,8 @@ public sealed class MemoryFootprintCensus
             return ObjectHeaderBytes + array.LongLength * ReferenceBytes;
         if (depth <= 0) return ObjectHeaderBytes;
         if (value is IEnumerable && CountOf(value) is { } count)
-            return ObjectHeaderBytes + count * (EntryOverheadBytes + (depth > 1 ? EstimateItemBytes(value, depth - 1, sampledObjects) : 0));
+            return ObjectHeaderBytes + count * EntryOverheadBytes
+                + (depth > 1 ? EstimateItemsBytes(value, count, depth - 1, sampledObjects) : 0);
         long size = ObjectHeaderBytes;
         foreach (var field in FieldsOf(type))
         {

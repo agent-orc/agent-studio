@@ -679,8 +679,13 @@ public sealed record ModelSelectionOverride
     public Dictionary<string, ModelSelectionOverride>? ByStep { get; init; }
 }
 
+public sealed record NonBlockingReviewerSetting(string CliType, string Model, string? ThinkingLevel = null);
+
 public record PipelineStepSetting
 {
+    /// <summary>Optional additional reviewer for a delivery review aspect.</summary>
+    public NonBlockingReviewerSetting? NonBlockingReviewer { get; init; }
+
     /// <summary>Built-in prompt-enrichment block ids explicitly adopted by this project.</summary>
     public List<string>? EnrichmentBlockIds { get; init; }
     /// <summary>
