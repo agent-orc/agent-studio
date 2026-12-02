@@ -154,6 +154,22 @@ public sealed class QuotaChangeAdapterTests : IDisposable
         Assert.Equal(2, Acknowledge(reserve).Request.Applied!.PolicyRevision);
     }
 
+    [Fact]
+    public void Unrestorable_reserve_stops_fencing_but_keeps_its_named_restore_request()
+    {
+        var reserve = _adapter.Preview(Input("reserve", 0), Owner);
+        Acknowledge(reserve);
+        _clock.At = Reset;
+        Observe(Reset.AddDays(7));
+        var next = Input("reserve", 10) with { Window = new("codex", Account, "Weekly", Reset.AddDays(7)),
+            Deadline = Reset.AddMinutes(5) };
+        Assert.Equal(2, Acknowledge(_adapter.Preview(next, Owner)).Request.Applied!.PolicyRevision);
+        Assert.Equal(10, _policy.Get().ShortStepReservePoints);
+        var pending = Assert.Single(_adapter.RestoreRequests());
+        Assert.Equal(reserve.Plan.Id, pending.ChangeId);
+        Assert.Contains(pending.Reason, new[] { "quota-window-changed", "policy-revision-changed" });
+    }
+
     [Theory]
     [InlineData("quota-window-changed")]
     [InlineData("policy-revision-changed")]

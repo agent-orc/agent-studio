@@ -245,16 +245,22 @@ internal sealed class QuotaChangeAdapter(IQuotaChangePolicyStore store, IQuotaCh
 
     // A change stays effective until its restore is applied; its deadline only makes the restore due.
     // A subscription-window cap stops affecting admission once its approved window has reset.
+    // A change whose restore can never pass (window reset or policy revision moved) stops fencing:
+    // PendingRestore keeps raising its named restore request for the restore authority instead.
     private static bool ActiveOverlap(ModelSelectionPolicy policy, string field, QuotaWindowIdentity identity,
         DateTimeOffset now, Guid? restoring) =>
         policy.QuotaChanges.Any(record => record.Applied is not null && record.Plan.Restores is null
             && record.Plan.Id != restoring && RestoredBy(policy, record.Plan.Id) is null
             && !(record.Plan.Field == Cap && record.Plan.Window.SubscriptionKey is not null && now >= record.Plan.Window.ResetAt)
+            && !RestoreImpossible(policy, record, now)
             && (field == Reserve || record.Plan.Field == Reserve
                 || (OperatorPressureProjection.Same(record.Plan.Window.Provider, identity.Provider)
                     && OperatorPressureProjection.Same(record.Plan.Window.Window, identity.Window)
                     && (field == PaceTarget || record.Plan.Field == PaceTarget
                         || record.Plan.Window.SubscriptionKey == identity.SubscriptionKey))));
+
+    private static bool RestoreImpossible(ModelSelectionPolicy policy, QuotaChangeRecord record, DateTimeOffset now) =>
+        now >= record.Plan.Window.ResetAt || policy.Revision != record.Applied?.PolicyRevision;
 
     private static QuotaWindowIdentity ValidateWindow(QuotaWindowIdentity? window)
     {
