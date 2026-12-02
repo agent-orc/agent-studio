@@ -554,14 +554,17 @@ public static class LeaseEndpoints
             var remoteDeliveryFailures = new RemoteDeliveryFailureStore(
                 loggerFactory.CreateLogger<RemoteDeliveryFailureStore>());
             var reprobeCapabilities = new HashSet<string>(StringComparer.Ordinal);
-            void RecordRejection(TaskInfo task, string code, string? reason, string? capability = null) =>
+            void RecordRejection(TaskInfo task, string code, string? reason, string? capability = null,
+                string? quotaCliType = null, string? quotaWindow = null) =>
                 dispatchRejections.Record(
                     task,
                     req.RunnerId,
                     req.RunnerName,
                     code,
                     reason,
-                    capability: capability);
+                    capability: capability,
+                    quotaCliType: quotaCliType,
+                    quotaWindow: quotaWindow);
             if (string.IsNullOrWhiteSpace(req.RunnerId) || string.IsNullOrWhiteSpace(req.RunnerName))
                 return Results.BadRequest(new RunnerClaimResponse(RunnerClaimStatus.Invalid, Message: "runnerId and runnerName are required."));
             if (!RunnerMatches(context, req.RunnerId, req.RunnerName))
@@ -825,7 +828,9 @@ public static class LeaseEndpoints
                                 claimed: true,
                                 seedMaxParallelism: seedCeiling,
                                 effectiveMaxParallelism: req.EffectiveMaxParallelism,
-                                effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt);
+                                effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt,
+                                claimProject: replayedProject?.Id, claimTask: replayedTask.TaskKey,
+                                claimLease: replay.Lease.LeaseId, claimAcquiredAt: replay.Lease.AcquiredAt);
                         var replayRunSpec = AddStashedFollowUp(
                             AddPersistedPromptEnrichment(
                                 BuildRunSpec(
@@ -1032,7 +1037,14 @@ public static class LeaseEndpoints
                 RunnerProjectPreflight? failedProjectPreflight = null;
                 string? nonRemoteCapableProject = null;
                 string? capabilityMismatch = null;
-                foreach (var task in eligible)
+                // AGT-4692: a card that waits on quota admission keeps its
+                // queue position and the scan continues to the next card in
+                // queue order, bounded so one claim cannot walk an unbounded lane.
+                if (eligible.Count > RemoteClaimScan.MaxCandidates)
+                    logger.LogInformation(
+                        "remote-runner-coding-claim-scan-bounded runner={Runner} eligible={Eligible} scanned={Scanned}",
+                        req.RunnerName, eligible.Count, RemoteClaimScan.MaxCandidates);
+                foreach (var task in eligible.Take(RemoteClaimScan.MaxCandidates))
                 {
                     var readyKey = task.Key ?? task.TaskKey ?? task.Id;
                     var earlierRun = leases.Inspect(readyKey);
@@ -1221,7 +1233,9 @@ public static class LeaseEndpoints
                             });
                         quotaAdmissionRecorder.EmitAdmissionDecision(task, quotaPlan, source: "remote-claim",
                             host: req.RunnerId);
-                        RecordRejection(task, "quota-admission", quotaPlan.Reason);
+                        RecordRejection(task, RemoteDispatchRejection.QuotaAdmissionCode, quotaPlan.Reason,
+                            quotaCliType: quotaPlan.Selection?.Primary.CliType ?? CliTypes.Normalize(requestedCli),
+                            quotaWindow: quotaPlan.Selection?.Quota?.Window);
                         logger.LogInformation(
                             "remote-runner-coding-claim-skipped-quota runner={Runner} task={TaskKey} outcome={Outcome} reason={Reason}",
                             req.RunnerName,
@@ -1778,7 +1792,10 @@ public static class LeaseEndpoints
                         claimed: true,
                         seedMaxParallelism: seedCeiling,
                         effectiveMaxParallelism: req.EffectiveMaxParallelism,
-                        effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt);
+                        effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt,
+                        claimProject: (projects.FindByStorageLocation(candidate.WatchPath)
+                            ?? projects.FindByIdOrDisplayName(candidate.ProjectName))?.Id,
+                        claimTask: taskKey, claimLease: acquire.Lease.LeaseId, claimAcquiredAt: acquire.Lease.AcquiredAt);
                 if (runnerPrincipal is not null)
                 {
                     accessSecurity.AppendRunAudit(new RunSecurityAuditEvent(

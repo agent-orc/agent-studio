@@ -105,7 +105,7 @@
             [attr.data-testid]="pickerTestidPrefix() + '-model-default'"
             (keydown)="onModelPillKeydown('', $event)"
             (click)="onDefaultModelClick()">
-            <span class="model-picker__pill-label">(CLI default)</span>
+            <span class="model-picker__pill-label">{{ defaultModelOptionLabel() }}</span>
           </button>
 
           @for (modelOption of currentModels(); track modelOption.id) {

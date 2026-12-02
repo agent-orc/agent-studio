@@ -1064,6 +1064,10 @@ export interface RemoteDispatchRejection {
   runnerName: string;
   reason: string;
   rejectedAtUtc: string;
+  /** AGT-4692: provider a quota-admission wait waits for, e.g. `codex`. */
+  quotaCliType?: string | null;
+  /** AGT-4692: quota window that holds the card, e.g. `Weekly`. */
+  quotaWindow?: string | null;
 }
 
 export interface TaskExecutionLocation {
@@ -2660,6 +2664,7 @@ export type ReviewPlane = 'local' | 'remote';
 
 /** One row of a Remote Review attempt's aspect verdict table. */
 export interface ReviewAspectVerdict {
+  reviewer?: string | null;
   aspect: string;
   status: string;
   classification: string;

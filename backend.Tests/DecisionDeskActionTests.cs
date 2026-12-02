@@ -166,7 +166,7 @@ public sealed class DecisionDeskActionTests : IDisposable
         Assert.Equal("refused", refused.Status);
         Assert.Equal(pending.Id, refused.Id);
         Assert.Equal(sha, refused.UncoveredPublication);
-        Assert.EndsWith("/external-verifications", refused.ProofRoute);
+        Assert.EndsWith("/operator-candidate-verifications", refused.ProofRoute);
         Assert.Equal(owner.User.Id, refused.ApprovedBy);
         Assert.Equal(TimelineActors.Human(owner.User.Id), refused.DelegatedBy);
         Assert.Equal(pending.Actor, refused.Actor);

@@ -26,7 +26,7 @@ using OperatorCaseStore = TaskServerAssembly::AgentStudio.TaskServer.OperatorCas
 
 namespace AgentStudio.Tests;
 
-public sealed class OperatorAdmissionTests
+public sealed partial class OperatorAdmissionTests
 {
     [Fact]
     public async Task Review_requires_prospective_paired_evidence_and_an_explicit_owner_issue()
@@ -231,6 +231,79 @@ public sealed class OperatorAdmissionTests
     }
 
     [Fact]
+    public async Task Proxied_case_reads_cannot_admit_an_effect_without_a_case_commit_fence()
+    {
+        using var f = new Fixture();
+        await f.EnableAsync(f.Artifact);
+        var permit = await f.PermitAsync(f.Artifact);
+        using var proxy = new CaseAuthorityProxy(f.Coordination.LocalOperatorCases!, f.Scope);
+        var admission = f.ProxiedAdmission(proxy);
+
+        var preview = await admission.PreviewAsync(f.Scope, f.Artifact.Id, f.NewRequest(f.Artifact), f.Actor, default);
+        Assert.Equal(OperatorAdmissionOutcome.WouldRefuse, preview.Decision.Outcome);
+        Assert.Equal("operation-handler-unavailable", preview.Decision.Reason);
+        var apply = await admission.ApplyAsync(f.Scope, f.Artifact.Id, permit.Id, false, f.Actor.Id, default);
+        Assert.Equal("refused", apply.Status);
+        Assert.Equal("operation-handler-unavailable", apply.Reason);
+        Assert.Empty(f.Journal.Read(state => state.Effects));
+        Assert.Empty(f.ArtifactWriter.Keys);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Case_append_waits_until_the_keyed_mutation_commits(bool undo)
+    {
+        using var f = new Fixture();
+        await f.EnableAsync(f.Artifact);
+        var permit = await f.PermitAsync(f.Artifact);
+        if (undo) Assert.Equal("applied", (await f.ApplyAsync(permit)).Status);
+
+        var store = f.Coordination.LocalOperatorCases!;
+        var request = Body(new
+        {
+            kind = "annotation", expectedRevision = permit.CaseRevision, idempotencyKey = "during-keyed-write",
+            detail = new { targetRevision = permit.CaseRevision, text = "Concurrent case revision" },
+        });
+        var appendStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var appendFinished = new TaskCompletionSource<OperatorCaseReceipt>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var append = new Thread(() =>
+        {
+            try
+            {
+                appendStarted.SetResult();
+                var revision = store.Append(f.Scope.Project, permit.CaseId, f.Actor.Id, request, "reviews");
+                Assert.Equal(undo ? 2 : 1, f.ArtifactWriter.Keys.Length);
+                appendFinished.SetResult(revision);
+            }
+            catch (Exception error) { appendFinished.SetException(error); }
+        }) { IsBackground = true };
+        f.ArtifactWriter.BeforeWrite = () =>
+        {
+            append.Start();
+            appendStarted.Task.WaitAsync(TimeSpan.FromSeconds(10)).GetAwaiter().GetResult();
+            // The append has no other managed wait on this path. Observe it
+            // parked at the case gate or finishing before the keyed write.
+            Assert.True(SpinWait.SpinUntil(() => appendFinished.Task.IsCompleted ||
+                (append.ThreadState & ThreadState.WaitSleepJoin) != 0, TimeSpan.FromSeconds(10)));
+            Assert.False(appendFinished.Task.IsCompleted);
+        };
+
+        try
+        {
+            var receipt = await f.ApplyAsync(permit, undo);
+            Assert.Equal("applied", receipt.Status);
+            Assert.Equal(undo ? 2 : 1, f.ArtifactWriter.Keys.Length);
+        }
+        finally
+        {
+            if ((append.ThreadState & ThreadState.Unstarted) == 0)
+                await appendFinished.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+        Assert.Equal(permit.CaseRevision + 1, store.Read(f.Scope.Project, permit.CaseId).Case.Revision);
+    }
+
+    [Fact]
     public async Task Crash_after_the_keyed_write_reconciles_before_expiry_or_replay()
     {
         using var f = new Fixture();
@@ -389,7 +462,7 @@ public sealed class OperatorAdmissionTests
         Assert.Equal("restart-wait-unproven", preview.Decision.Reason);
     }
 
-    private sealed class Fixture : IDisposable
+    private sealed partial class Fixture : IDisposable
     {
         private const string Host = "fixture-host";
         private const string Login = "fixture.owner";
@@ -460,22 +533,30 @@ public sealed class OperatorAdmissionTests
         internal void Restart()
         {
             Journal = new(_config, new AtomicJsonFileWriter());
+            if (Capacity is not null) ReloadCapacityStore();
             ArtifactWriter = new(Artifact.Id, Path.Combine(_root, "artifact-writer"), Clock, null, Host);
             CardWriter = new(Continuation.Id, Path.Combine(_root, "card-writer"), Clock, Card.TaskKey, null);
-            var effects = new OperatorFamilyEffects([ArtifactWriter, CardWriter]);
-            Reviews = new(Journal, _cases, _authority, effects, Clock);
-            Admission = new(Journal, _cases, _authority, effects, _gateway, Coordination, _scanner, _projects,
-                new BatchIsolationGuard(_batch, activeFlight: _ => true), new ActiveBatchMemberGuard(_batch), Clock);
+            Reviews = new(Journal, _cases, _authority, new([ArtifactWriter, CardWriter]), Clock);
+            Admission = MakeAdmission(_cases);
         }
 
         internal OperatorFamilyReviewService ProxiedReviews(IHttpClientFactory proxy)
+            => new(Journal, ProxiedCases(proxy), _authority, new([ArtifactWriter, CardWriter]), Clock);
+
+        internal OperatorAdmissionService ProxiedAdmission(IHttpClientFactory proxy)
+            => MakeAdmission(ProxiedCases(proxy));
+
+        private OperatorAdmissionService MakeAdmission(OperatorAdmissionCases cases)
+            => new(Journal, cases, _authority, new([ArtifactWriter, CardWriter]), _gateway, Coordination, _scanner, _projects,
+                new BatchIsolationGuard(_batch, activeFlight: _ => true), new ActiveBatchMemberGuard(_batch), Clock, Capacity);
+
+        private OperatorAdmissionCases ProxiedCases(IHttpClientFactory proxy)
         {
             var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["TaskServer:BaseUrl"] = "http://case-fixture",
             }).Build();
-            var cases = new OperatorAdmissionCases(new OperatorCoordinationStore(config, Clock, proxy), _gateway);
-            return new(Journal, cases, _authority, new([ArtifactWriter, CardWriter]), Clock);
+            return new(new OperatorCoordinationStore(config, Clock, proxy), _gateway);
         }
 
         internal async Task SeedReviewAsync()
@@ -546,7 +627,7 @@ public sealed class OperatorAdmissionTests
             => Admission.ApplyAsync(Scope, permit.Family, permit.Id, undo, Owner.User.Id, default);
 
         internal OperatorPreviewRequest NewRequest(OperatorFamilyDefinition family, bool paired = false, bool prospective = true,
-            string? operation = null, string? wait = null)
+            string? operation = null, string? wait = null, object? capacityArguments = null)
         {
             var store = Coordination.LocalOperatorCases!;
             var key = Guid.NewGuid();
@@ -567,6 +648,7 @@ public sealed class OperatorAdmissionTests
                 OperatorFamilyCatalog.ArtifactRetry => (object)new { host = Host, artifact = "backend",
                     commit = new string('a', 40), manifest = "manifest-1", version = "1.0" },
                 OperatorFamilyCatalog.Continuation => new { card = Card.TaskKey, evidenceRevision = "new-evidence" },
+                OperatorFamilyCatalog.Capacity => capacityArguments ?? TrialPlan(),
                 OperatorFamilyCatalog.Restart => new { host = Host, service = "api" },
                 _ => new { strategy = "full" },
             };
@@ -675,6 +757,7 @@ public sealed class OperatorAdmissionTests
         internal FixtureCrash Crash { get; set; }
         internal bool Block { get; set; }
         internal CommitPause? Commit { get; set; }
+        internal Action? BeforeWrite { get; set; }
         internal bool Uncertain { get; set; }
         internal TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -715,14 +798,13 @@ public sealed class OperatorAdmissionTests
                     pause.Started.TrySetResult();
                     await pause.Release.Task.WaitAsync(cancellationToken);
                 }
-                if (await admit(cancellationToken) is { } refusal)
-                    return new(OperatorKeyedStatus.NotApplied, Refusal: refusal);
-                return Write(command);
+                return admit(() => Write(command), cancellationToken);
             }, ct);
         }
 
         private OperatorKeyedResult Write(OperatorKeyedCommand command)
         {
+            BeforeWrite?.Invoke();
             var state = Load();
             if (state.Receipts.TryGetValue(command.WriteKey, out var replay)) return replay;
             if (state.Target != command.Expected.Revision) return new(OperatorKeyedStatus.NotApplied);

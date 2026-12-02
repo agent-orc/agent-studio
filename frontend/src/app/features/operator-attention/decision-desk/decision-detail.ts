@@ -90,6 +90,22 @@ export interface DecisionDelivery {
   followUps: DecisionEvidence<{ findingId: string; title: string; key: string; link?: DecisionLink | null }[]>;
 }
 
+export interface DecisionPersonStep {
+  kind: 'publication-proof' | 'persona-activation' | 'approval' | 'runner-principal'
+    | 'host-enrollment' | 'provider-sign-in' | 'host';
+  status: 'required' | 'running' | 'waiting' | 'observed';
+  title: string;
+  subject: string;
+  actor?: string | null;
+  canAct: boolean;
+  instruction?: string | null;
+  surface?: DecisionLink | null;
+  request?: string | null;
+  evidence: { label: string; value: string }[];
+  success: string;
+  recheck: string;
+}
+
 export interface DecisionDetail {
   occurrenceId: string;
   subjectKind: DecisionDetailQuery['subjectKind'];
@@ -122,6 +138,7 @@ export interface DecisionDetail {
   dueState?: string | null;
   dueAt?: string | null;
   delivery?: DecisionDelivery | null;
+  personStep?: DecisionPersonStep | null;
 }
 
 export interface DecisionDetailQuery {

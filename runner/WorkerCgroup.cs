@@ -90,8 +90,9 @@ internal sealed class WorkerCgroup
 {
     internal static AgentStudio.TaskServer.Contracts.TestCommandEnvelope PrepareTestCommand(
         IReadOnlyDictionary<string, string> declared, Action<string> log, string? home = null, string? temp = null,
-        AgentStudio.TaskServer.Contracts.TestEnvelopeDefinition? definition = null, string? reservedCgroup = null)
-        => new(declared, log, home, temp, definition, reservedCgroup);
+        AgentStudio.TaskServer.Contracts.TestEnvelopeDefinition? definition = null, string? reservedCgroup = null,
+        int? processorCount = null)
+        => new(declared, log, home, temp, definition, reservedCgroup, processorCount);
 
     internal const string DefaultMountRoot = "/sys/fs/cgroup";
     internal const string DaemonLeafName = "daemon";

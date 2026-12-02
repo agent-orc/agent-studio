@@ -129,7 +129,7 @@ test('exception keeps refusals and owner approval visible, and requires a fresh 
     expect(body).toEqual(command);
     expect(request.headers()['x-operator-approval']).toBe('owner-approval');
     return route.fulfill({ status: 409, json: { ...receipt, status: 'refused', uncoveredPublication: sha,
-      proofRoute: `/api/projects/${PROJECT}/external-verifications`,
+      proofRoute: `/api/projects/${PROJECT}/operator-candidate-verifications`,
       failure: { message: 'The latest published integration tip lacks covering proof.' } } });
   });
 
@@ -162,7 +162,7 @@ test('exception keeps refusals and owner approval visible, and requires a fresh 
   await page.getByRole('button', { name: 'Submit approved request' }).press('Enter');
   await expect(page.getByText('The latest published integration tip lacks covering proof.')).toBeVisible();
   await expect(page.getByText(sha, { exact: true })).toBeVisible();
-  await expect(page.getByText(`POST /api/projects/${PROJECT}/external-verifications`, { exact: true })).toBeVisible();
+  await expect(page.getByTestId('decision-action-receipt')).toContainText('Check the review card for current readiness.');
   await expect(page.getByRole('button', { name: 'Open review card' })).toBeVisible();
   await expect(page.getByText('Applied', { exact: true })).toHaveCount(0);
   expect(writes).toBe(3);

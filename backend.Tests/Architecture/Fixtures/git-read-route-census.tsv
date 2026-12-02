@@ -356,6 +356,7 @@
 /api/projects/{project}/environments/{environment}/secrets/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/environments/{environment}/secrets/{name}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/interventions	free	-	-	-
+/api/projects/{project}/operator-admission/{family}/permits/{permit:guid}/capacity-trial	free	-	-	-
 /api/projects/{project}/operator-admission/{family}/review	free	-	-	-
 /api/projects/{project}/operator-admission/{family}/state	free	-	-	-
 /api/projects/{project}/operator-cases/	free	-	-	-

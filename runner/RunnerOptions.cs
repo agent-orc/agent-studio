@@ -160,6 +160,23 @@ public sealed class RunnerOptions
     /// </summary>
     public int ReviewAspectParallelism { get; init; } = ReviewAspectFanOut.MaximumParallelism;
 
+    /// <summary>
+    /// How many tool steps (build, test, lint) one Remote Review attempt runs at
+    /// the same time when its plan marks them independent
+    /// (<c>RUNNER_REVIEW_TOOL_STEP_PARALLELISM</c>, default 3, AGT-4654). The
+    /// steps share the attempt's test-envelope cores and its leased port range,
+    /// so the effective number is also capped by the envelope's cores and by
+    /// <see cref="ReviewToolStepLanes.MaximumLanes"/>. <c>1</c> restores the
+    /// serial loop and runs every focused test filter on its own.
+    /// </summary>
+    public int ReviewToolStepParallelism { get; init; } = DefaultReviewToolStepParallelism;
+
+    public const int DefaultReviewToolStepParallelism = 3;
+
+    /// <summary>Clamps a configured value to 1 (serial) through <see cref="ReviewToolStepLanes.MaximumLanes"/>.</summary>
+    public static int NormalizeToolStepParallelism(int configured)
+        => Math.Clamp(configured, 1, ReviewToolStepLanes.MaximumLanes);
+
     /// <summary>Durable daemon slot records and detached-worker logs.</summary>
     public string StateDir { get; init; } = "";
 
@@ -619,6 +636,12 @@ public sealed class RunnerOptions
                 && aspectParallelismValue > 0
                     ? aspectParallelismValue
                     : EnvInt("RUNNER_REVIEW_ASPECT_PARALLELISM", ReviewAspectFanOut.MaximumParallelism)),
+            ReviewToolStepParallelism = NormalizeToolStepParallelism(
+                overrides.TryGetValue("review-tool-step-parallelism", out var toolStepParallelism)
+                && int.TryParse(toolStepParallelism, out var toolStepParallelismValue)
+                && toolStepParallelismValue > 0
+                    ? toolStepParallelismValue
+                    : EnvInt("RUNNER_REVIEW_TOOL_STEP_PARALLELISM", DefaultReviewToolStepParallelism)),
             StateDir = stateDir,
             RequiredCapabilities = Val(
                     "required-capabilities",
