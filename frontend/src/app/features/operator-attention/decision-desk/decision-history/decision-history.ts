@@ -1,82 +1,62 @@
-import { HttpClient } from '@angular/common/http';
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Injectable, inject, input } from '@angular/core';
-import { EMPTY, expand, reduce } from 'rxjs';
+import { ChangeDetectionStrategy, Component, TemplateRef, computed, effect, inject, input, output, signal } from '@angular/core';
 import { magazineHref } from '../../../studio-shell/services/studio-route';
-import type { MagazineLocation } from '../../../studio-shell/studio-shell.types';
-import { receiptEffect } from '../decision-action.service';
+import { DecisionActionService, receiptEffect, reopenDecisionReceipt } from '../decision-action.service';
+import { DecisionReceiptComponent } from '../decision-receipt/decision-receipt';
+import type { DecisionLink } from '../decision-detail';
 import { deliveryActionLabels } from '../decision-detail';
-
-type ArticleRevision = Required<Pick<MagazineLocation, 'scope' | 'slug' | 'revision'>>;
-
-export interface JournalDecision {
-  receiptId: string;
-  attribution: 'direct' | 'delegated' | 'unknown';
-  subject: string | null;
-  choice: string;
-  reason: string;
-  delegatedBy: string | null;
-  grantId: string | null;
-  approvalId: string | null;
-  approvedBy: string | null;
-  lane: string;
-  followUp: string | null;
-  nextRoundId: string | null;
-  instruction: string | null;
-  timeline: string | null;
-}
-
-export interface DecisionJournalEntry {
-  cursor: number;
-  actor: string;
-  timeUtc: string;
-  project: string;
-  text: string;
-  cardKeys: string[];
-  auditIds: string[];
-  decision: JournalDecision | null;
-  article: ArticleRevision | null;
-  articleRestricted: boolean;
-}
-
-interface JournalPage {
-  entries: DecisionJournalEntry[];
-  cursor: number;
-}
-
-@Injectable({ providedIn: 'root' })
-export class DecisionHistory {
-  private readonly http = inject(HttpClient);
-
-  read() {
-    const page = (after: number) => this.http.get<JournalPage>('/api/operator/log', {
-      params: { kind: 'decided', after },
-    });
-    let cursor = 0;
-    return page(cursor).pipe(
-      expand(result => {
-        if (result.cursor <= cursor) return EMPTY;
-        cursor = result.cursor;
-        return page(cursor);
-      }),
-      reduce((entries, result) => entries.concat(result.entries), [] as DecisionJournalEntry[]),
-    );
-  }
-}
+import { DecisionHistory, type DecisionJournalEntry, type JournalDecision } from './decision-journal';
 
 @Component({
   selector: 'app-decision-history',
-  imports: [DatePipe],
+  imports: [DatePipe, DecisionReceiptComponent],
   templateUrl: './decision-history.html',
   styleUrl: './decision-history.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
 export class DecisionHistoryComponent {
-  readonly entries = input.required<readonly DecisionJournalEntry[] | null>();
-  readonly error = input.required<boolean>();
+  /** Changing this value reads the journal again. */
+  readonly reload = input(0);
+  /** The receipt opened from a link stays visible even when the journal already lists it. */
+  readonly opened = input<string | null>(null);
+  readonly linkTemplate = input.required<TemplateRef<{ $implicit: DecisionLink; label?: string }>>();
+  /** True once the journal read finished with no entries and no recent receipt to show. */
+  readonly emptyChange = output<boolean>();
+  readonly entries = signal<readonly DecisionJournalEntry[] | null>(null);
+  readonly error = signal(false);
+  private readonly journal = inject(DecisionHistory);
+  private readonly actions = inject(DecisionActionService);
+  /** Only receipts with a recorded outcome count as answers; journal rows replace their receipts. */
+  /** A receipt opened from a link that has no recorded outcome is named, not shown as an answer. */
+  readonly openedUnconfirmed = computed(() => this.actions.receipts().some(({ receipt }) =>
+    receipt.id === this.opened() && (receipt.status !== 'applied' || !receipt.effect)));
+  readonly recentAnswers = computed(() => {
+    const projected = new Set(this.entries()?.map(row => row.decision?.receiptId));
+    return this.actions.receipts().filter(({ receipt }) =>
+      receipt.status === 'applied' && receipt.effect && (receipt.id === this.opened() || !projected.has(receipt.id)));
+  });
   readonly journalArticleHref = magazineHref;
   readonly receiptEffect = receiptEffect;
   readonly reopenReceipt = reopenDecisionReceipt;
+
+  constructor() {
+    effect(onCleanup => {
+      this.reload();
+      this.publish(null, false);
+      const subscription = this.journal.read().subscribe({
+        next: entries => this.publish(entries.sort((a, b) =>
+          Date.parse(b.timeUtc) - Date.parse(a.timeUtc) || b.cursor - a.cursor), false),
+        error: () => this.publish(null, true),
+      });
+      onCleanup(() => subscription.unsubscribe());
+    });
+    effect(() => this.emptyChange.emit(this.entries()?.length === 0 && !this.error() && !this.recentAnswers().length));
+  }
+
+  private publish(entries: readonly DecisionJournalEntry[] | null, error: boolean): void {
+    this.entries.set(entries);
+    this.error.set(error);
+  }
 
   journalChoice(decision: JournalDecision): string {
     return deliveryActionLabels[decision.choice] ?? decision.choice;
@@ -87,9 +67,4 @@ export class DecisionHistoryComponent {
     if (decision?.attribution === 'direct') return 'Direct human decision';
     return 'Attribution unknown';
   }
-}
-
-export function reopenDecisionReceipt(project: string, receipt: string): string {
-  const params = new URLSearchParams({ decisionProject: project, decisionReceipt: receipt });
-  return '?' + params.toString() + '#/decision-desk';
 }
