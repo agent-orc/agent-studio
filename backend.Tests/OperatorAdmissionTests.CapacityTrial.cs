@@ -47,15 +47,21 @@ public sealed partial class OperatorAdmissionTests
         f.Capacity.ObserveActive();
         var stopped = f.Capacity.Find(f.Scope, permit.Id);
         Assert.Equal("trial-pressure-threshold", stopped.StopReason);
+        // A lease acquired inside the window whose update arrives after the stop still counts.
+        f.RecordCapacityClaim(applied, f.Scope.Project, "lease-late");
+        stopped = f.Capacity.Find(f.Scope, permit.Id);
+        Assert.Equal(2, stopped.Claims.Count);
         Assert.Equal(12, f.CapacityClients.Find(applied.Plan.Host)!.RunnerDesiredMaxParallelism);
         using var receipt = JsonDocument.Parse(JsonSerializer.Serialize(f.Capacity.Receipt(stopped), OperatorAdmissionJournal.Json));
-        Assert.Equal(1, receipt.RootElement.GetProperty("actualClaims").GetInt32());
+        Assert.Equal(2, receipt.RootElement.GetProperty("actualClaims").GetInt32());
         Assert.Equal(12, receipt.RootElement.GetProperty("unattainedTarget").GetInt32());
         Assert.Equal("confirm-local-limit-and-reload", receipt.RootElement.GetProperty("localOperatorStep").GetString());
         var restore = new CapacityTrialConfirmation(receipt.RootElement.GetProperty("restoreRequest").GetProperty("digest").GetString()!);
         var restored = await f.Capacity.RestoreAsync(f.Scope, permit.Id, restore, f.StepUp(), default);
         Assert.Equal(10, restored.Restored!.MaxParallelism);
         Assert.Equal(10, f.CapacityClients.Find(applied.Plan.Host)!.RunnerDesiredMaxParallelism);
+        f.RecordCapacityClaim(applied, f.Scope.Project, "lease-late");
+        Assert.Equal(2, f.Capacity.Find(f.Scope, permit.Id).Claims.Count);
 
         f.ReloadCapacityStore();
         Assert.Equal(restored.Restored, (await f.Capacity!.RestoreAsync(f.Scope, permit.Id, restore, f.Owner, default)).Restored);

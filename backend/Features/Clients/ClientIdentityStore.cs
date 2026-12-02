@@ -561,7 +561,9 @@ public class ClientIdentityStore
                     ?? HostCapacityPolicy.DefaultTargetLoadPercent),
                 RunnerRampStrategies.Normalize(rampStrategy ?? existing.RunnerRampStrategy),
                 NextCapacityRevision(existing.RunnerCapacityUpdatedAt, DateTime.UtcNow)));
-            WriteLocked(updated);
+            // A failed directory sync after the rename must reload the visible
+            // revision so a later trial restore cannot overwrite this edit.
+            WriteTrialLocked(updated);
             SetRecordLocked(updated);
             _logger.LogInformation(
                 "runner-capacity-updated client={ClientId} ceiling={Ceiling} targetLoad={TargetLoad} ramp={Ramp}",
@@ -655,12 +657,24 @@ public class ClientIdentityStore
     private static IReadOnlyList<CapacityTrialRecord>? AddTrialClaim(ClientIdentity runner,
         string project, CapacityTrialClaim claim, int? active)
     {
-        var live = UnrestoredCapacityTrials(runner).SingleOrDefault(trial => trial.StoppedAt is null
-            && string.Equals(trial.Scope.Project, project, StringComparison.OrdinalIgnoreCase)
-            && claim.AcquiredAt >= trial.StartedAt && claim.AcquiredAt < trial.Plan.EndsAt);
+        // Attribute by the lease's acquisition time, not by arrival: a lease
+        // acquired inside the trial window counts even when its activity update
+        // or replay arrives after the stop or the restore.
+        // A lease acquired at the stop instant belongs to the stopped trial;
+        // when a replacement trial starts at that instant the newest one wins.
+        var live = runner.CapacityTrials?.Where(trial =>
+            string.Equals(trial.Scope.Project, project, StringComparison.OrdinalIgnoreCase)
+            && claim.AcquiredAt >= trial.StartedAt && claim.AcquiredAt < trial.Plan.EndsAt
+            && (trial.StoppedAt is not { } stopped || claim.AcquiredAt <= stopped))
+            .MaxBy(trial => trial.StartedAt);
         if (live is null || live.Claims.Any(prior => prior.LeaseId == claim.LeaseId)) return runner.CapacityTrials;
+        var running = live.StoppedAt is null && live.Restored is null;
         return [.. runner.CapacityTrials!.Select(trial => trial.Id == live.Id
-            ? live with { Claims = [.. live.Claims, claim], PeakActiveSlots = CapacityTrialRecord.Peak(live.PeakActiveSlots, active) }
+            ? live with
+            {
+                Claims = [.. live.Claims, claim],
+                PeakActiveSlots = running ? CapacityTrialRecord.Peak(live.PeakActiveSlots, active) : live.PeakActiveSlots,
+            }
             : trial)];
     }
 
