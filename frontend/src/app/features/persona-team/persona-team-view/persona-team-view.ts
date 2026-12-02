@@ -160,6 +160,11 @@ export class PersonaTeamViewComponent {
     } catch (failure) { this.actionFailed(failure, 'Attributes could not be saved.'); }
     finally { this.busy.set(''); }
   }
+  /** Opens the operator's decision brief for the night that started yesterday (UTC), in this workspace's Magazine. */
+  openOperatorBrief(): void {
+    const start = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    this.tabs.open({ kind: 'magazine', scope: `workspace:${this.workspaceId()}`, slug: `operator-night-${start}`, label: 'Operator brief' });
+  }
   open(id: string | null): void { this.tabs.open({ kind: 'team', personaId: id }); this.tab.set('feed'); }
   async action(path: string, key: string, rollback?: () => void): Promise<void> {
     if (!this.workspaceId()) return;

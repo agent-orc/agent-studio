@@ -23,6 +23,7 @@ public static class PersonaEndpoints
     {
         var personas = app.MapGroup("/api/workspaces/{id}/personas");
         PersonaManagerEndpoints.Map(personas);
+        OperatorBriefEndpoints.Map(personas);
 
         personas.MapGet("/items", (string id, PersonaItemStore items) => Results.Ok(items.List(id)))
             .RequirePermission(IamPermissions.WorkspaceRead);
