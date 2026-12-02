@@ -102,6 +102,32 @@ public sealed class GitPushProbeTests : IDisposable
     }
 
     [Fact]
+    public async Task Abandoned_record_waits_a_network_deadline_after_absence_is_first_observed()
+    {
+        Directory.CreateDirectory(_root);
+        var deadlines = new RunnerGitDeadlines(TimeSpan.FromMinutes(5), TimeSpan.FromSeconds(5),
+            TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(1));
+        var refExists = false;
+        var probes = new PendingGitProbeCleanup(_root, "origin", "refs/heads/probe-", deadlines,
+            (args, _) => Task.FromResult(args[0] == "push"
+                ? new ProcessResult(refExists ? 0 : 1, "", "")
+                : new ProcessResult(refExists ? 0 : 2, "", "")));
+
+        // The publisher was killed after a long push; the record was created before it.
+        probes.Track().Dispose();
+        var marker = Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+        File.SetLastWriteTimeUtc(marker, DateTime.UtcNow - deadlines.Network - TimeSpan.FromMinutes(1));
+
+        // Remote receive-pack is still applying the update: the ref is absent now.
+        Assert.Null(await probes.RepairAsync(CancellationToken.None));
+        Assert.Single(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+
+        refExists = true;
+        Assert.Null(await probes.RepairAsync(CancellationToken.None));
+        Assert.Empty(Directory.EnumerateFiles(_root, "*.pending", SearchOption.AllDirectories));
+    }
+
+    [Fact]
     public async Task Answered_publish_rejection_releases_the_record_when_the_ref_is_absent()
     {
         Directory.CreateDirectory(_root);

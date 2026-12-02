@@ -6,7 +6,8 @@ using AgentStudio.Tasks;
 namespace AgentStudio.Operator;
 
 internal sealed record DecisionDeskActionRequest(string? OccurrenceId, string? Revision, string? Reason,
-    string? IdempotencyKey, string? Instruction = null, AcceptanceException? Acceptance = null);
+    string? IdempotencyKey, string? Instruction = null, AcceptanceException? Acceptance = null,
+    DeskGapRequest? Gap = null);
 
 internal sealed record DecisionDeskIntent(string Project, string SubjectKey, string OccurrenceId,
     string SourceRevision, string CardRevision, string Action, string Reason, string? Instruction)
@@ -20,6 +21,8 @@ internal sealed record DecisionDeskEffect(string Lane, string? FollowUp = null, 
 internal sealed record DecisionDeskReceipt(string Id, DecisionDeskIntent Intent, string Actor, DateTimeOffset RecordedAtUtc)
 {
     public string Status { get; init; } = "recorded";
+    public string? GapFindingId { get; init; }
+    public DeskGapReceipt? Gap { get; init; }
     public string? TargetLane { get; init; }
     public string? SourceLane { get; init; }
     public string? ApprovalId { get; init; }
@@ -30,6 +33,7 @@ internal sealed record DecisionDeskReceipt(string Id, DecisionDeskIntent Intent,
     public string? Operation { get; init; }
     public long? AuditSequence { get; init; }
     public string? Timeline { get; init; }
+    public IReadOnlyList<OperatorEvidenceLink> Evidence { get; init; } = [];
     public IReadOnlyList<string> SourceDecisionIds { get; init; } = [];
     public string? SourceTaskId { get; init; }
     public HumanReviewDecisionEndpoints.ReviewerIdentity? Reviewer { get; init; }

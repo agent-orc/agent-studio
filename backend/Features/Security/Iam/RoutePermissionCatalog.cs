@@ -466,7 +466,7 @@ public static class RoutePermissionCatalog
             "/api/workspaces/**", "/api/workspace/**", "/api/tags/**", "/api/search/**", "/api/usage/**",
             "/api/token-pricing/**", "/api/admin/**", "/api/agent-rules", "/api/adhoc-usage/**", "/api/diagnostics/**",
             "/api/devtools/**", "/api/orchestration/rollout/**", "/api/cause-breakers/**",
-            "/api/gate-economics", "/api/develop-states", "/api/watcher/**", "/api/crash-recovery/**", "/api/git/branch-sweep/**",
+            "/api/gate-economics", "/api/gate-economics/lane-hours", "/api/develop-states", "/api/watcher/**", "/api/crash-recovery/**", "/api/git/branch-sweep/**",
             "/api/git/cleanup/**", "/api/auto-review/**", "/api/runner/status", "/api/runner/orchestrator-feed",
             "/api/runner/token-summary-aggregate/**", "/api/runner/queue-starvation", "/api/runner/auto-review-queue",
             "/api/runner/auto-review-parallelism-recommendation", "/api/runner/coding-yield-recommendation",

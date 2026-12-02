@@ -24,17 +24,18 @@ namespace AgentStudio.Tests;
 
 public sealed partial class DecisionDeskActionTests : IDisposable
 {
-    private const string Project = "alpha";
-    private const string Key = "ALPHA-1";
+    internal const string Project = "alpha";
+    internal const string Key = "ALPHA-1";
     private const string Prompt = "Measure restore time and publish the measurements.";
-    private const string Reason = "The remaining concern is acceptable for this delivery.";
+    internal const string Reason = "The remaining concern is acceptable for this delivery.";
     private const string Password = "An owner password for the desk tests.";
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 28, 10, 0, 0, TimeSpan.Zero));
     private readonly string _root = Path.Combine(Path.GetTempPath(), "desk-action-" + Guid.NewGuid().ToString("N"));
-    private string Store => Path.Combine(_root, "cards");
+    internal string Store => Path.Combine(_root, "cards");
     private string Repository => Path.Combine(_root, "repository");
-    private string Card => TaskStorageLayout.JobDir(Store, 1, Key);
+    internal DateTime FixtureTime => _clock.GetUtcNow().UtcDateTime;
+    internal string Card => TaskStorageLayout.JobDir(Store, 1, Key);
     private string Keys => _root + "-keys";
 
     [Theory]
@@ -165,7 +166,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         Assert.Equal("refused", refused.Status);
         Assert.Equal(pending.Id, refused.Id);
         Assert.Equal(sha, refused.UncoveredPublication);
-        Assert.EndsWith("/external-verifications", refused.ProofRoute);
+        Assert.EndsWith("/operator-candidate-verifications", refused.ProofRoute);
         Assert.Equal(owner.User.Id, refused.ApprovedBy);
         Assert.Equal(TimelineActors.Human(owner.User.Id), refused.DelegatedBy);
         Assert.Equal(pending.Actor, refused.Actor);
@@ -200,6 +201,8 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         Assert.Equal("applied", recovered.Status);
         Assert.Equal(new DecisionDeskEffect(TaskStates.Ready, "queued", id), recovered.Effect);
         Assert.Equal(instruction, recovered.Intent.Instruction);
+        Assert.Contains(recovered.Evidence, link => link.Label == "Reviews");
+        Assert.Contains(recovered.Evidence, link => link.Href == recovered.Timeline);
         Assert.Equal(id, (await Receipt(Command(retry, "send-back", detail, instruction: instruction), HttpStatusCode.OK)).Id);
         Assert.Contains(instruction, Find(restarted).PendingIntent!.Prompt);
         Assert.Single(Events(restarted), row => row.Kind == TimelineEventKinds.HumanReviewDecided);
@@ -360,7 +363,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         Assert.Equal(TaskStates.HumanReview, Find(host).State);
     }
 
-    private WebApplicationFactory<Program> Build(bool networked = false, bool guarded = false, bool runQueue = false,
+    internal WebApplicationFactory<Program> Build(bool networked = false, bool guarded = false, bool runQueue = false,
         bool failAppliedReceipt = false, bool failPendingIntent = false, bool failEffectCheckpoint = false)
     {
         Directory.CreateDirectory(Repository);
@@ -397,10 +400,11 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         return host;
     }
 
-    private void WriteCard(string mode = TaskModes.Research, string content = "pass", bool report = true, string? sha = null,
+    internal void WriteCard(string mode = TaskModes.Research, string content = "pass", bool report = true, string? sha = null,
         bool flat = true, string key = Key, string state = TaskStates.HumanReview)
     {
-        var folder = flat ? TaskStorageLayout.JobDir(Store, 1, key) : Path.Combine(Store, state, key);
+        TaskStorageLayout.TryParseKeyNumber(key, out var number);
+        var folder = flat ? TaskStorageLayout.JobDir(Store, number, key) : Path.Combine(Store, state, key);
         Directory.CreateDirectory(Path.Combine(folder, "results"));
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {
@@ -418,7 +422,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
             JsonSerializer.Serialize(new { status = content, summary = "Delivery evidence reviewed." }, Json));
     }
 
-    private string Publish()
+    internal string Publish()
     {
         Directory.CreateDirectory(Repository);
         Git("init", "-q", "-b", "develop");
@@ -439,7 +443,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         return stdout;
     }
 
-    private static void SetVerification(WebApplicationFactory<Program> host, string sha, bool covered)
+    internal static void SetVerification(WebApplicationFactory<Program> host, string sha, bool covered)
         => host.Services.GetRequiredService<TaskIntegrationStatusService>().TestStatusOverride = _ => new TaskIntegrationStatus
         {
             Status = IntegrationStatuses.Integrated, Sha = sha, IntegrationBranch = "develop",
@@ -456,7 +460,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
     private List<TimelineEvent> Events(WebApplicationFactory<Program> host) =>
         host.Services.GetRequiredService<TimelineLog>().ReadAll(Find(host).FolderPath);
 
-    private static HttpClient Client(WebApplicationFactory<Program> host, string? secret = null)
+    internal static HttpClient Client(WebApplicationFactory<Program> host, string? secret = null)
     {
         var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test") });
         client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
@@ -491,7 +495,7 @@ public sealed partial class DecisionDeskActionTests : IDisposable
         return await client.SendAsync(request);
     }
 
-    private static async Task<DecisionDeskReceipt> Receipt(Task<HttpResponseMessage> response, HttpStatusCode expected)
+    internal static async Task<DecisionDeskReceipt> Receipt(Task<HttpResponseMessage> response, HttpStatusCode expected)
     {
         using var answered = await response;
         var body = await answered.Content.ReadAsStringAsync();
