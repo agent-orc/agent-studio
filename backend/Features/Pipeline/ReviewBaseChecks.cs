@@ -91,18 +91,27 @@ internal static class ReviewBaseChecks
     {
         var touchesDotNet = changedFiles is null || DotNetWorkPackagePlanner.TouchesDotNet(changedFiles);
         if (heldInventory is null && !touchesDotNet) return selection;
+        if (declared.Source != VerifyPlan.SourceProjectDefinition)
+        {
+            if (heldInventory is not null) throw new ReviewPlanInputUnconfirmedException();
+            if (File.Exists(Path.Combine(repositoryPath, InventoryPath)))
+            {
+                var unreadable = new Warning(RepositoryReaderWarning.Describe(InventoryPath,
+                    "Fixed check set unreadable. Fixed checks require a valid project definition."), true);
+                diagnostics?.Add(unreadable);
+                selection = PruneClassSelections(repositoryPath, selection);
+                return DeterministicTestScope.WithDigest(selection with
+                {
+                    Audit = selection.Audit with { Reasons = [.. selection.Audit.Reasons, unreadable.Message] },
+                });
+            }
+            return PruneClassSelections(repositoryPath, selection);
+        }
         var warnings = new List<Warning>();
         void Warn(string detail) => warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, detail), false));
         InventorySnapshot? inventory = heldInventory;
         try
         {
-            if (declared.Source != VerifyPlan.SourceProjectDefinition)
-            {
-                if (heldInventory is not null) throw new ReviewPlanInputUnconfirmedException();
-                if (File.Exists(Path.Combine(repositoryPath, InventoryPath)))
-                    throw new InvalidDataException("Fixed checks require a valid project definition.");
-                return PruneClassSelections(repositoryPath, selection);
-            }
             inventory ??= ReadInventory(repositoryPath);
             if (inventory is null) return PruneClassSelections(repositoryPath, selection);
             CheckReaderContract(inventory, readerVersion);
