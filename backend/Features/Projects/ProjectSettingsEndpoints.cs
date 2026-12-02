@@ -360,6 +360,7 @@ public static class ProjectSettingsEndpoints
                     autoCommit = kv.Value.AutoCommit,
                     autoTag = kv.Value.AutoTag,
                     batchGate = kv.Value.BatchGate,
+                    stackedIntegrationQueue = kv.Value.StackedIntegrationQueue ?? new StackedIntegrationQueueSettings(),
                     crashRecoveryEnabled = kv.Value.CrashRecoveryEnabled,
                     autoPushStrategy = AutoPushStrategies.Normalize(kv.Value.AutoPushStrategy),
                     runnerMode = kv.Value.RunnerMode,
@@ -1258,6 +1259,17 @@ public static class ProjectSettingsEndpoints
             settings.SetIntegrationStrategy(projectName, req.Strategy);
             return Results.Ok(settings.Get(projectName));
         });
+
+        app.MapPut("/api/projects/{projectName}/stacked-integration-queue",
+            (string projectName, StackedIntegrationQueueSettings request, ProjectSettingsService settings,
+                TaskScannerService scanner) =>
+            {
+                if (!scanner.GetWatchPaths().Any(entry => string.Equals(entry.Name, projectName, StringComparison.OrdinalIgnoreCase)))
+                    return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
+                if (request.Width is < 1 or > StackedIntegrationQueueSettings.MaxWidth)
+                    return Results.BadRequest(new { error = "Stacked integration queue width must be between 1 and 64." });
+                return Results.Ok(settings.SetStackedIntegrationQueue(projectName, request));
+            }).RequirePermission(IamPermissions.ProjectSettingsWrite);
 
         // Slice P (ASS-1663): per-project build profile + onboarding.
         // GET returns the declared profile (or null), the resolved onboarding

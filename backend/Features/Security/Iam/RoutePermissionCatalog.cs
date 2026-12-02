@@ -492,6 +492,8 @@ public static class RoutePermissionCatalog
         // Creation, reorder, and batch-move check every affected project in
         // the handler; title and prompt helpers touch no project.
         AddProjectChecked("POST", IamPermissions.ProjectCardsWrite, "/api/tasks", "/api/tasks/batch", "/api/tasks/reorder", "/api/tasks/batch-move",
+            // AGT-4309: the desk batch preview checks write access to every member it reads.
+            "/api/tasks/batch-move/preview",
             "/api/title/generate", "/api/prompt/enhance");
         Add("DELETE", IamPermissions.ProjectCardsWrite, "/api/tasks/{}");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/tasks/{}",
