@@ -215,6 +215,26 @@ count; `estimatedBytes` is an estimate from a sample of at most eight items per
 collection level, extrapolated to the count, so use it to rank owners, not as
 an exact retained size.
 
+## Sample managed CPU stacks
+
+Send `POST /api/diagnostics/cpu-sample` to sample the backend process that
+runs the Git integration classifier and hosting-slot reconciliation. For the
+standalone Task Server process, send
+`POST /api/v1/studio/diagnostics/cpu-sample` with its management-scoped
+principal credential and the Studio session. Both routes require a signed-in
+Owner or Operator. The process records the requesting user in its audit log
+before starting EventPipe.
+
+A successful response is plain text with the 20 most frequently sampled named
+managed stacks, leaf first. The collection window is 10 seconds. Only one
+capture can run per process. A concurrent request returns HTTP 409, and an
+unavailable diagnostics socket or a capture that exceeds the size or time
+budget returns HTTP 503. The route samples the serving process through its own
+runtime diagnostic socket and requires no diagnostic executable.
+
+Managed-mode sample counts include some wait and spin frames. Use OS CPU time
+over the same window to measure cores, and use the stacks to attribute work.
+
 ## Open points
 
 - **The 6.5 GB heap and the 1500 threads did not reproduce.** The synthetic

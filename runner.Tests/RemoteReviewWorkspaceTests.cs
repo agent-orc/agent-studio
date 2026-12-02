@@ -1060,6 +1060,60 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         Assert.Equal("ReviewInfra", error.Evidence.Outcome);
     }
 
+    [Theory]
+    [InlineData(null, "pass", "Pass", null)]
+    [InlineData("pass", "pass", "Pass", "pass")]
+    [InlineData("block", "block", "ProductFailure", "concerns")]
+    [InlineData("block", "pass", "Pass", "concerns")]
+    [InlineData("unavailable", "pass", "Pass", "concerns")]
+    public async Task Non_blocking_reviewer_reports_separately_from_the_primary_verdict(
+        string? additionalReply, string primaryReply, string outcome, string? additionalStatus)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var (baseSha, sha) = await SeedSubjectBranchAsync();
+        var fakeCodex = Path.Combine(_root, "fake-codex-reviewers.sh");
+        var calls = Path.Combine(_root, "reviewer-calls");
+        await File.WriteAllTextAsync(fakeCodex, $$$"""
+            #!/bin/sh
+            prompt=$(cat)
+            case "$prompt" in *product.txt*) ;; *) exit 125 ;; esac
+            case "$*" in
+              *gpt-6.2-sol*) model=gpt-6.2-sol; verdict={{{additionalReply ?? "unexpected"}}} ;;
+              *) model=gpt-5.4-mini; verdict={{{primaryReply}}} ;;
+            esac
+            echo "$model" >> '{{{calls}}}'
+            if [ "$verdict" = unavailable ]; then exit 125; fi
+            printf '%s\n' "{\"type\":\"item.completed\",\"item\":{\"type\":\"agent_message\",\"text\":\"[[ASPECT_VERDICT: status=$verdict; classification=review; summary=Reviewed by $model; evidence_checked=product.txt; missing=product.txt contract]]\"}}"
+            """);
+        File.SetUnixFileMode(fakeCodex, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var primary = new ReviewCommandDto("aspect-requirement-fit", "requirement-fit", "codex", [],
+            ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Review the delivery.",
+            CliType: "codex", Model: "gpt-5.4-mini");
+        var command = additionalReply is null ? primary : primary with
+        {
+            NonBlockingReviewer = primary with { StepId = "aspect-requirement-fit-non-blocking", Model = "gpt-6.2-sol" },
+        };
+        var (workspace, _) = Workspace("attempt-reviewers", sha, [command], 24108,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main",
+            codexCliBin: fakeCodex, deliveryRange: new(baseSha));
+        await workspace.PrepareAsync(null!, default);
+        var evidence = await workspace.ExecutePlanAsync(default);
+
+        Assert.Equal(outcome, evidence.Outcome);
+        Assert.Single(evidence.Commands);
+        var verdict = Assert.Single(evidence.Verdicts);
+        Assert.Equal(primaryReply, verdict.Status);
+        Assert.Equal(additionalStatus, verdict.NonBlockingReview?.Status);
+        Assert.Equal(additionalReply is null ? ["gpt-5.4-mini"] : new[] { "gpt-5.4-mini", "gpt-6.2-sol" },
+            await File.ReadAllLinesAsync(calls));
+        if (additionalReply is "pass" or "block")
+        {
+            Assert.Equal("gpt-6.2-sol", verdict.NonBlockingReview!.Model);
+            Assert.Equal("Reviewed by gpt-6.2-sol", verdict.NonBlockingReview.Summary);
+            Assert.Equal("product.txt", verdict.NonBlockingReview.EvidenceChecked);
+        }
+    }
+
     [Fact]
     public async Task Malformed_marker_in_an_aspect_reply_still_judges_the_aspect()
     {

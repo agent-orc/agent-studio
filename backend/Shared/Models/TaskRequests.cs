@@ -814,6 +814,8 @@ public record SetPipelineStepRequest
     public string? Model { get; init; }
     public string? ThinkingLevel { get; init; }
     public string PinMode { get; init; } = "preference";
+    public NonBlockingReviewerSetting? NonBlockingReviewer { get; init; }
+    public bool ClearNonBlockingReviewer { get; init; }
 
     /// <summary>Per-step prompt override (pipeline-admin: editable tool/LLM step
     /// prompts). Null leaves the step's built-in prompt. Added to match the

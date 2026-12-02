@@ -21,6 +21,9 @@ public sealed record OperatorCandidateCardResult(string Card, bool Recorded, str
 /// <summary>Append-only proof that an operator tested one published tree for named deliveries.</summary>
 public static class OperatorCandidateVerificationEndpoints
 {
+    internal static string RecordPath(string project)
+        => "/api/projects/" + Uri.EscapeDataString(project) + "/operator-candidate-verifications";
+
     public static void MapOperatorCandidateVerificationEndpoints(this WebApplication app)
     {
         app.MapPost("/api/projects/{project}/operator-candidate-verifications", (
