@@ -117,6 +117,10 @@ public sealed record ReviewCommandDto(
     bool? RequiresCheckoutReads = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     ReviewTestSelectionDto? RequiredTests = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    Guid? RouteCanaryOccurrence = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? RouteCanaryPin = null,
     /// <summary>
     /// AGT-4654: the earlier tool steps this tool step reads the output of.
     /// Null keeps the serial order: the step waits for every earlier tool
@@ -542,6 +546,8 @@ public sealed record ReviewCommandEvidenceDto(
     string? CliType = null,
     SelectionResult? ModelSelection = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ObservedCliType { get; init; }
     public string? PinnedModel { get; init; }
     public bool ModelMismatch { get; init; }
     public string? ModelSource { get; init; }

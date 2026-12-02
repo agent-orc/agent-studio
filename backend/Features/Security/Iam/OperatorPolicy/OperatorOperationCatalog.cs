@@ -32,6 +32,8 @@ public static class OperatorOperationIds
 {
     public const string Observe = "observe";
     public const string HostInspect = "host.inspect";
+    public const string RouteRequestApply = "project.route-request.apply";
+    public const string RouteRequestPreview = "project.route-request.preview";
     public const string CardRequeue = "card.requeue";
     public const string CardSteer = "card.steer";
     public const string CardAttention = "card.attention";
@@ -149,6 +151,7 @@ public static class OperatorOperationCatalog
         new(OperatorOperationIds.Observe, OperatorTier.T0, OperatorScopeKinds.Workspace,
             "Read board, cards, runs, logs, metrics, host status, audit and credential metadata"),
         new(OperatorOperationIds.HostInspect, OperatorTier.T0, OperatorScopeKinds.Host, "Inspect a host"),
+        new(OperatorOperationIds.RouteRequestPreview, OperatorTier.T0, OperatorScopeKinds.Project, "Preview one scoped route request"),
         new(OperatorOperationIds.CardRequeue, OperatorTier.T1, OperatorScopeKinds.Project, "Requeue a card"),
         new(OperatorOperationIds.CardSteer, OperatorTier.T1, OperatorScopeKinds.Project, "Steer a card's run"),
         new(OperatorOperationIds.CardAttention, OperatorTier.T1, OperatorScopeKinds.Project, "Take card attention"),
@@ -170,6 +173,7 @@ public static class OperatorOperationCatalog
             "Deploy a gate-verified commit to stage"),
         new(OperatorOperationIds.ProductionPromote, OperatorTier.T1, OperatorScopeKinds.Environment,
             "Promote a commit with full gate evidence"),
+        new(OperatorOperationIds.RouteRequestApply, OperatorTier.T2, OperatorScopeKinds.Project, "Confirm one scoped route operation"),
         new(OperatorOperationIds.RunnerCapacityTrial, OperatorTier.T2, OperatorScopeKinds.Project, "Confirm a runner capacity trial"),
         new(OperatorOperationIds.ProjectTestingSet, OperatorTier.T2, OperatorScopeKinds.Project, "Set the testing strategy"),
         new(OperatorOperationIds.SecretsChange, OperatorTier.T2, OperatorScopeKinds.Project, "Change secrets"),
@@ -222,6 +226,7 @@ public static class OperatorOperationCatalog
     public static readonly IReadOnlyList<RouteRule> Routes =
     [
         // --- T1 routine ------------------------------------------------------
+        new("POST", "/api/projects/{}/operator-admission/route-change/requests", OperatorOperationIds.RouteRequestPreview),
         new("POST", "/api/tasks/{}/move", OperatorOperationIds.CardRequeue, OperatorRouteRefinement.CardMove),
         new("POST", "/api/tasks/{}/restore-from-failed-pickup", OperatorOperationIds.CardRequeue),
         new("POST", "/api/tasks/{}/continue", OperatorOperationIds.CardSteer),
@@ -260,6 +265,7 @@ public static class OperatorOperationCatalog
             OperatorRouteRefinement.PersonaOperation),
 
         // --- T2 high risk ----------------------------------------------------
+        new("POST", "/api/projects/{}/operator-admission/route-change/requests/{}/{}", OperatorOperationIds.RouteRequestApply),
         new("POST", "/api/projects/{}/operator-admission/{}/permits/{}/confirm-capacity-trial", OperatorOperationIds.RunnerCapacityTrial),
         new("POST", "/api/projects/{}/operator-admission/{}/permits/{}/restore-capacity-trial", OperatorOperationIds.RunnerCapacityTrial),
         new("PUT", "/api/projects/{}/testing", OperatorOperationIds.ProjectTestingSet),

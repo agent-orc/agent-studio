@@ -2726,6 +2726,20 @@ public sealed partial class AttemptAuthorityService
         }
     }
 
+    // Keep the live-lease read and the receiving card write in the same fence as AcquireRun.
+    internal T WithRoutingFence<T>(string taskKey, Func<RunAttemptDto?, bool, T> action)
+    {
+        lock (_gate)
+        {
+            var run = CurrentRun(taskKey);
+            var review = CurrentReview(taskKey);
+            var now = _utcNow();
+            var leased = run is { State: AttemptLifecycleState.Leased, Lease: { } runLease } && runLease.ExpiresAt > now
+                || review is { State: AttemptLifecycleState.Leased, Lease: { } reviewLease } && reviewLease.ExpiresAt > now;
+            return action(run is null ? null : ToDto(run), leased);
+        }
+    }
+
     public ReviewAttemptDto? GetReview(string attemptId)
     {
         lock (_gate)

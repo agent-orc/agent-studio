@@ -150,6 +150,19 @@ public sealed partial class TaskServerStore
         {
             var task = await ReadTaskAsync(connection, transaction, projectId, taskIdentity, ct)
                 ?? throw new KeyNotFoundException("Task was not found.");
+            if (column is "cli_type" or "model" or "thinking_level")
+            {
+                var leased = Convert.ToInt64(await ScalarAsync(connection, """
+                    SELECT EXISTS (
+                        SELECT 1 FROM leases WHERE task_id = $task
+                         AND (status = 'process-unknown' OR (status = 'active' AND expires_at > $now))
+                        UNION ALL
+                        SELECT 1 FROM review_attempts WHERE task_id = $task AND status = 'leased' AND expires_at > $now
+                    );
+                    """, ct, transaction, ("$task", task.TaskId), ("$now", Iso(UtcNow))) ?? 0L);
+                if (task.State == StudioTaskLanes.Progress || leased > 0)
+                    throw new TaskServerConflictException("card-claimed", "Routing cannot change while the card is claimed.");
+            }
             var existing = await ReadStudioFieldsAsync(connection, transaction, task.TaskId, ct);
             var currentVersion = existing?.Version ?? 0;
             if (currentVersion != expectedVersion)

@@ -2195,7 +2195,7 @@ public static class ProjectSettingsEndpoints
         return matches.Length == 1 ? matches[0] : null;
     }
 
-    private static IEnumerable<PipelineStep> KnownPipelineSteps(string pipelineType)
+    internal static IEnumerable<PipelineStep> KnownPipelineSteps(string pipelineType)
     {
         var pipelines = PipelineTypes.Normalize(pipelineType) == PipelineTypes.Planning
             ? new[] { PipelineCatalogue.ReadOnly }

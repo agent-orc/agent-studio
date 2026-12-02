@@ -230,6 +230,9 @@ public sealed partial class RemoteReviewPlanBuilder
         if (_configuration.GetValue("RemoteReview:ParallelToolSteps", true))
             plan = WithToolStepDependencies(plan, repositoryPath);
 
+        if (task is not null && projectSettings?.ReviewRouteCanaries is not null)
+            plan = ProjectSettingsService.StampReviewRouteRequests(projectSettings, PipelineTypes.Resolve(task), plan);
+
         var warnings = fixedCheckWarnings.Select(warning => warning.Message).ToList();
         if (!string.IsNullOrEmpty(repositoryPath))
         {
