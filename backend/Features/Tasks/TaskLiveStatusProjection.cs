@@ -216,6 +216,7 @@ public sealed class TaskLiveStatusProjection(
         {
             Kind = "review",
             State = TaskLiveQueueStates.Integration,
+            ReasonCode = position.IsHeld ? "integration-conflict-hold" : null,
             Reason = position.Describe(),
         };
     }

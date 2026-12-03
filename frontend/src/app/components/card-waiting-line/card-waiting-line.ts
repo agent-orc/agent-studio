@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, Injector, computed, inject, input } from '@angular/core';
-import { type TaskInfo } from '../../models/task.model';
+import { TaskState, type TaskInfo } from '../../models/task.model';
 import { TaskReferenceNavigationService } from '../../services/task-reference-navigation.service';
 import { NowTickService } from '../../services/now-tick.service';
 import { effectivePickupHold } from '../pickup-hold/effective-pickup-hold';
@@ -16,6 +16,15 @@ export class CardWaitingLineComponent {
   readonly detail = input(false);
   private readonly injector = inject(Injector);
   private readonly now = inject(NowTickService).now;
+  readonly reason = computed(() => {
+    const task = this.task();
+    const queue = task.liveStatus?.queue;
+    if (task.state === TaskState.AutoReview && queue?.kind === 'review'
+      && queue.state === 'integration' && queue.reasonCode === 'integration-conflict-hold') {
+      return queue.reason ?? task.waitingReason;
+    }
+    return task.waitingReason;
+  });
   /**
    * AGT-4223: a dispatch-plan reason is current only while the hold it was
    * serialized from is. effectivePickupHold owns that lifetime; once it drops
