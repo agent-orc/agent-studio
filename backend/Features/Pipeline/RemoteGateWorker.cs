@@ -248,13 +248,20 @@ public static class RemoteGateWorker
             var runner = runnerFactory?.Invoke(runnerLogger) ?? new BuildTestGateRunner(runnerLogger);
             runner.HostMemory ??= GateHostMemory.ForWorker(request.ReplayAfterOomKill);
             var previousArtifactDirectory = GateArtifactOutput.Current;
+            var previousStageReporter = GateStageProgress.Current;
             GateArtifactOutput.Current = artifactDirectory;
+            // AGT-4696: the dispatching backend shows which stage a long gate is in.
+            GateStageProgress.Current = stage => Report($"REMOTE_GATE_STAGE {invocation.RunId} {stage}");
             try
             {
                 result = await runner.RunAsync(request, invocation.ChangedFiles, invocation.Profile,
                     invocation.Mode, TimeSpan.FromSeconds(invocation.TimeoutSeconds), lifetime.Token);
             }
-            finally { GateArtifactOutput.Current = previousArtifactDirectory; }
+            finally
+            {
+                GateArtifactOutput.Current = previousArtifactDirectory;
+                GateStageProgress.Current = previousStageReporter;
+            }
         }
         catch (OperationCanceledException)
         {
