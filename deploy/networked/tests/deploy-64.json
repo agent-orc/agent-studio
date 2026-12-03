@@ -1,0 +1,6 @@
+{
+  "provenance": "The 150-second failure is reported history. The green duration and all receipt identities in this replay are synthetic.",
+  "failed": {"source": "observed", "result": "unhealthy", "seconds": 150, "exitCode": 1},
+  "healthy": {"source": "observed", "result": "healthy", "seconds": 40, "exitCode": 0},
+  "fixture": {"source": "fixture", "result": "healthy", "seconds": 40, "exitCode": 0}
+}

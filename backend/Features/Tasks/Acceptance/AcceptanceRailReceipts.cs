@@ -15,6 +15,26 @@ public static class AcceptanceRailReceipts
     /// <summary>Timeline detail value written by an infrastructure replay.</summary>
     public const string InfrastructureRequeueAction = "requeued-infrastructure";
 
+    internal static bool RecordCorrection(TimelineLog timeline, TaskInfo card, string originalReceiptId,
+        string actor, string reason, string followUp, DateTimeOffset now)
+    {
+        var correctionId = AgentStudio.Shared.CanonicalFields.Sha256Hex(originalReceiptId, actor, reason, followUp);
+        return timeline.Append(card.FolderPath, new TimelineEvent
+        {
+            Ts = now.UtcDateTime,
+            Kind = TimelineEventKinds.AcceptanceCorrectionRecorded,
+            Actor = actor,
+            Summary = reason,
+            Details = new()
+            {
+                ["originalReceiptId"] = originalReceiptId,
+                ["correctionId"] = correctionId,
+                ["followUp"] = followUp,
+            },
+        }, entry => entry.Kind == TimelineEventKinds.AcceptanceCorrectionRecorded
+            && entry.Details?.GetValueOrDefault("correctionId") == correctionId);
+    }
+
     /// <summary>
     /// Infrastructure replays already spent on this card, plus the instant of
     /// the last one. Returns <c>(0, null)</c> for a card that was never replayed.

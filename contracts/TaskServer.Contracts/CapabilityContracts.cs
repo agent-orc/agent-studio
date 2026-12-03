@@ -592,6 +592,9 @@ public static class InstalledCliProjection
 /// <summary>SemVer comparison shared by snapshot drift and host policy.</summary>
 public static class InstalledCliVersionPolicy
 {
+    public static bool IsAtLeast(string? installed, string? target)
+        => TryParse(installed, out var left) && TryParse(target, out var right) && Compare(left, right) >= 0;
+
     public static bool IsBelow(string? installed, string? target)
     {
         if (!TryParse(installed, out var left) || !TryParse(target, out var right)) return false;

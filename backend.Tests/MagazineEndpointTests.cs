@@ -398,7 +398,9 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
         private readonly WebApplicationFactory<Program> _factory;
         private readonly HttpClient _client;
 
-        public Host()
+        public Host() : this(null) { }
+
+        internal Host(Action<IServiceCollection>? configureServices)
         {
             Directory.CreateDirectory(Workspace);
             _factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
@@ -417,6 +419,7 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
                 {
                     services.RemoveAll<TimeProvider>();
                     services.AddSingleton<TimeProvider>(Clock);
+                    configureServices?.Invoke(services);
                 });
             });
             _client = _factory.CreateClient(new WebApplicationFactoryClientOptions

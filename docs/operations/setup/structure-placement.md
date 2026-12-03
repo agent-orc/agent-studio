@@ -319,9 +319,10 @@ parameters and returns the following configured values as JSON with HTTP 200.
 | Field | Setting and default |
 |---|---|
 | `dynamicPlacementMode` | `TaskServer:DynamicPlacementMode`, default `shadow`. |
-| `dynamicPlacementCanaryHostIds` | Host IDs where Coding enforces placement in `canary` mode. Coding records shadow comparisons in other modes, including an unsupported value such as `on`. |
+| `dynamicPlacementCanaryHostIds` | The two distinct host IDs where Coding enforces placement for the configured project in `canary` mode. Coding records shadow comparisons in other modes, including an unsupported value such as `on`. |
+| `dynamicPlacementCanaryProjectId` | Canonical Task Server project ID for coding enforcement. An empty value indicates that no project is configured. |
 | `gateGrantCanaryHostIds` | Host IDs where claimed gates use grants in `canary` mode. |
-| `accountAwareAdmission` | Whether the Task Server delivers admission by provider account. The current authority reports `false`. |
+| `accountAwareAdmission` | Whether Task Server model-route admission is enabled. Account binding evidence alone does not establish a claim outcome. |
 | `gateAdmissionMode` | `TaskServer:GateAdmissionMode`, default `slot`. `canary` reserves host grants for the configured cohort and `grant` uses host grants across the fleet. |
 | `attemptCredentialCanaryEnabled` | Boolean from `TaskServer:AttemptCredentialCanaryEnabled`, default `false`. |
 
@@ -331,8 +332,8 @@ recent placement receipts. Absent authorities and older responses leave
 the affected facts unknown. Runner containment mode and host-agent
 adapter evidence come from fresh capability advertisements. A connected
 runner proves a current registration, while the enrollment method remains
-unknown. A canonical binding proves account identity for the reporting role.
-It has no effect on coding admission in the current Task Server.
+unknown. A canonical binding identifies the provider account for the reporting
+role. Model-route admission can use that binding when enabled.
 
 Active coding canary placement requires fresh coding executor evidence. The
 snapshot also describes the latest placement receipt from the last 90 seconds
@@ -343,5 +344,40 @@ filter with a `projectName` fallback for Studio registry IDs. Repeated
 `runnerIds` and the inclusive `observedSince` and `observedThrough` timestamps
 scope the receipts before the limit applies. A runner filter matches receipts
 for the runner's registered host. Filtered responses identify the canonical
-project when receipts are present. Each receipt includes the project ID when
-its task still exists.
+project even when no receipts match. Each receipt includes the project ID
+when its task still exists and includes the coding evaluation when recorded.
+
+## Execution history API
+
+`GET /api/v1/operations/structure/execution` returns the shared Structure
+worker's execution observations. The route requires `workspace.operate`.
+Workload identities also require `project.read` for the associated project.
+The optional `?project={id}` narrows current and historical workloads and
+returns 404 when the project is unknown or outside the caller's scope.
+Capacity measurements describe installation infrastructure and remain
+workspace-wide. Responses set `Cache-Control: no-store`.
+
+The worker samples at most once every 15 seconds and keeps 15 minutes of
+history in memory. Each frame accepts up to 128 runner reports, 128 container
+measurements, and 128 active leases. `capacityTruncated` and
+`workloads.incomplete` indicate partial observations. A browser read only
+uses the published history. History starts empty when Studio starts.
+
+- `hostCpu` reports whole-host CPU percent and logical cores from the
+  heartbeat, once per machine per frame. A VM's percentage uses its own
+  kernel and cores.
+- `containerCpu` reports CPU cores used from the container cgroup rate.
+  `task-server` identifies standalone Task Server and `api` identifies the
+  Studio API. Rates can be null while counters are unavailable or warming up.
+- `roleSlots` keeps each executor instance's advertised and occupied slots
+  with separate source timestamps. An absent occupied measurement stays null.
+- `workloads` records coding and review lease bindings as observed in each
+  frame. Its bindings carry the project, card, attempt, executor instance and
+  location. An empty list records an observation with no visible bindings.
+  A null list indicates an unavailable authority observation.
+  `currentWorkloads` removes expired bindings using the response's `asOf`
+  time. Historical frames retain the bindings and expiry times they observed.
+
+Compare each source's `observedAt` and `freshUntil` against the frame time or
+response `asOf`. Capacity lists contain new observations since the previous
+frame. A source can be unchanged across a frame and expire between frames.

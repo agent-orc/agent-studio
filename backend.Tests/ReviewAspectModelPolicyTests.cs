@@ -48,7 +48,7 @@ public sealed class ReviewAspectModelPolicyTests : IDisposable
         var choice = ReviewAspectModelPolicy.ResolveDefault(cli, null);
 
         Assert.Equal(CliTypes.Claude, choice.CliType);
-        Assert.Equal(ModelMetadataRegistry.DefaultForCli(CliTypes.Claude), choice.Model);
+        Assert.Equal(ModelIds.ClaudeOpus5, choice.Model);
         Assert.True(ModelMetadataRegistry.IsCompatibleWithCli(CliTypes.Claude, choice.Model));
         Assert.Null(choice.Fault);
     }
@@ -168,18 +168,110 @@ public sealed class ReviewAspectModelPolicyTests : IDisposable
         Assert.Contains($"pipelineSteps.{PipelineCatalogue.RemoteConceptFitStepId}.model", warning.Message);
     }
 
+    [Fact]
+    public void Coding_plan_keeps_the_legacy_route_when_verification_is_off()
+    {
+        var plan = BuildPlan(new()
+        {
+            [ReviewAspectModelPolicy.CliSetting] = CliTypes.Claude,
+            [ReviewAspectModelPolicy.ModelSetting] = ModelIds.ClaudeOpus55,
+        }, new ProjectSettings
+        {
+            PipelineStepsByType = new()
+            {
+                [PipelineTypes.Bug] = new() { [ReviewFindingVerificationPolicy.StepId] = new() { Enabled = true } },
+            },
+        }, mode: TaskModes.Coding);
+
+        var reviewer = Assert.Single(plan.Commands, command => command.Aspect == "code-quality");
+        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeOpus55, "medium"),
+            (reviewer.CliType, reviewer.Model, reviewer.ThinkingLevel));
+        Assert.Null(reviewer.FindingVerifier);
+    }
+
+    [Fact]
+    public void Coding_plan_seals_distinct_finder_and_verifier_routes()
+    {
+        var plan = BuildPlan(new() { [ReviewAspectModelPolicy.CliSetting] = CliTypes.Claude }, new ProjectSettings
+        {
+            PipelineStepsByType = new()
+            {
+                [PipelineTypes.Bug] = new() { [ReviewFindingVerificationPolicy.StepId] = new() { Enabled = true } },
+            },
+        }, mode: TaskModes.Coding, taskType: TaskTypes.Bug);
+        var finder = Assert.Single(plan.Commands, command => command.Aspect == "code-quality");
+        Assert.Equal((CliTypes.Codex, ModelIds.Gpt62Sol, "high"), (finder.CliType, finder.Model, finder.ThinkingLevel));
+        Assert.Equal(new ReviewFindingVerifierRoute(CliTypes.Claude, ModelIds.ClaudeOpus55, "medium", true),
+            finder.FindingVerifier);
+
+        var overridden = BuildPlan(new(), new ProjectSettings
+        {
+            PipelineSteps = new()
+            {
+                [PipelineCatalogue.CodeQualityFinderStepId] = new() { CliType = CliTypes.Claude, Model = ModelIds.ClaudeOpus55, ThinkingLevel = "low" },
+                [ReviewFindingVerificationPolicy.StepId] = new()
+                {
+                    Enabled = true, CliType = CliTypes.Codex, Model = ModelIds.Gpt62Sol, ThinkingLevel = "medium",
+                },
+            },
+        }, mode: TaskModes.Coding);
+        finder = Assert.Single(overridden.Commands, command => command.Aspect == "code-quality");
+        Assert.Equal((CliTypes.Claude, ModelIds.ClaudeOpus55, "low"), (finder.CliType, finder.Model, finder.ThinkingLevel));
+        Assert.Equal(new ReviewFindingVerifierRoute(CliTypes.Codex, ModelIds.Gpt62Sol, "medium", true),
+            finder.FindingVerifier);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("feature", true)]
+    [InlineData("bug", false)]
+    public void Additional_reviewer_is_frozen_only_for_its_pipeline_and_aspect(string? taskType, bool enabled)
+    {
+        var settings = new ProjectSettings
+        {
+            PipelineStepsByType = new()
+            {
+                ["feature"] = new()
+                {
+                    ["aspect-code-quality"] = new()
+                    {
+                        NonBlockingReviewer = new("codex", "gpt-6.2-sol", "high"),
+                    },
+                },
+            },
+        };
+        var plan = BuildPlan(new() { [ReviewAspectModelPolicy.CliSetting] = "claude" },
+            settings, mode: TaskModes.Coding, taskType: taskType);
+        var primary = Assert.Single(plan.Commands, command => command.Aspect == "code-quality");
+        Assert.Equal("claude", primary.CliType);
+        Assert.Null(plan.Commands.FirstOrDefault(command => command.StepId.EndsWith("-non-blocking", StringComparison.Ordinal)));
+        if (!enabled)
+        {
+            Assert.Null(primary.NonBlockingReviewer);
+            return;
+        }
+
+        Assert.NotNull(primary.NonBlockingReviewer);
+        Assert.Equal(primary.Aspect, primary.NonBlockingReviewer.Aspect);
+        Assert.Equal("gpt-6.2-sol", primary.NonBlockingReviewer.Model);
+        Assert.Equal("high", primary.NonBlockingReviewer.ThinkingLevel);
+        Assert.All(plan.Commands.Where(command => command != primary), command => Assert.Null(command.NonBlockingReviewer));
+    }
+
     private ReviewPlanDto BuildPlan(
         Dictionary<string, string?> configuration,
         ProjectSettings? settings = null,
-        CapturingLogger? logger = null)
+        CapturingLogger? logger = null,
+        string mode = TaskModes.Concept,
+        string? taskType = null)
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(configuration).Build();
         var prompts = new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance);
         var aspects = new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance);
         var task = new TaskInfo
         {
-            Id = "AOW-15", TaskKey = "AOW-15", Title = "Concept", Mode = TaskModes.Concept,
-            FolderPath = _folder, ProjectName = "Test",
+            Id = "AOW-15", TaskKey = "AOW-15", Title = "Review delivery", Mode = mode,
+            FolderPath = _folder, ProjectName = "Test", TaskType = taskType ?? TaskTypes.Chore,
         };
         return new RemoteReviewPlanBuilder(aspects, config, logger: logger)
             .Build(task, null, settings, "refs/heads/main");

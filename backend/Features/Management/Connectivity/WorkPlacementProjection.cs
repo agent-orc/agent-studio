@@ -7,7 +7,7 @@ public sealed record WorkPlacementProject(string Id, string Name, string Locatio
 public sealed record WorkPlacementSettings(string GateMode, bool ClaimedGate, bool ClaimedBatchGate, int SshSlots,
     bool LocalOneShot, string? PlacementMode, string? GateAdmissionMode, bool SshConfigured = false, bool? AttemptCredentialCanary = null, int? SshBusy = null,
     IReadOnlyList<string>? PlacementCanaryHosts = null, IReadOnlyList<string>? GateCanaryHosts = null,
-    bool? AccountAwareAdmission = null);
+    bool? AccountAwareAdmission = null, string? PlacementCanaryProjectId = null);
 public sealed record WorkPlacementEvidence(IReadOnlyList<ProviderAccountBindingDto>? Accounts,
     IReadOnlyList<PlacementShadowReceipt>? Claims, string? ClaimProjectId = null);
 public sealed record WorkPlacementCell(string Work, string State, string Reason, int? Busy = null, int? Free = null,
@@ -39,7 +39,7 @@ public static class WorkPlacementProjection
         internal WorkPlacementView Build(WorkPlacementSettings settings, WorkPlacementEvidence? evidence) =>
             View with
             {
-                Blocks = Blocks(Active, Coding, settings, Selected, Project, Claimed, evidence?.Accounts, Now,
+                Blocks = Blocks(Active, Coding, settings, Selected, Project, Claimed, evidence?.Accounts, Now, evidence?.ClaimProjectId,
                     ClaimObservation(Project, Coding, evidence?.Claims, evidence?.ClaimProjectId, ClaimObservationStart, Now)),
             };
     }
@@ -253,7 +253,7 @@ public static class WorkPlacementProjection
 
     private static WorkPlacementBlock[] Blocks(RunnerCapabilitySnapshotDto[] active, RunnerCapabilitySnapshotDto[] coding,
         WorkPlacementSettings settings, WorkPlacementHost? host, WorkPlacementProject? project, bool claimed,
-        IReadOnlyList<ProviderAccountBindingDto>? accounts, DateTime now, string claimObservation)
+        IReadOnlyList<ProviderAccountBindingDto>? accounts, DateTime now, string? claimProjectId, string claimObservation)
     {
         var readyCoding = coding.Where(report => HasReady(report, CapabilityProtocol.CodingExecutor, now)
             || HasReady(report, ReviewCapabilities.CodingExecutor, now)).ToArray();
@@ -305,7 +305,7 @@ public static class WorkPlacementProjection
             new("enroll", "unknown", "Runner enrollments", Delivered: true,
                 Observation: scoped.Length > 0 ? "registration-observed" : "registration-unreported"),
             new("drain", "missing", "AGT-4405"),
-            CodingPlacement(settings, host, coding, readyCoding, claimObservation),
+            CodingPlacement(settings, host, project, claimProjectId, coding, readyCoding, claimObservation),
         ];
     }
 
@@ -333,13 +333,17 @@ public static class WorkPlacementProjection
         {
             "claimed" when receipt.ShadowStatus != "eligible" => "claim-shadow-difference",
             "claimed" => "claim-observed",
+            "empty" when receipt.CodingEvaluation?.Reason is SelectionRules.AccountQuota or "model-route-wait" =>
+                "claim-model-route-wait",
             "empty" when receipt.ShadowStatus == "warm-preference" => "claim-warm-preference",
+            "empty" when receipt.ShadowStatus == "eligible" => "claim-unreported",
             "empty" => "claim-placement-refused",
             _ => "claim-unreported",
         };
     }
 
     private static WorkPlacementBlock CodingPlacement(WorkPlacementSettings settings, WorkPlacementHost? host,
+        WorkPlacementProject? project, string? claimProjectId,
         RunnerCapabilitySnapshotDto[] coding, RunnerCapabilitySnapshotDto[] readyCoding, string observation)
     {
         bool Enforces(RunnerCapabilitySnapshotDto report) => WorkPlacementModesDto.EnforcesCodingPlacement(
@@ -354,11 +358,18 @@ public static class WorkPlacementProjection
             "shadow" => Block("off", "placement-shadow"),
             "canary" when host?.Cells[0].Reason is "project-local" or "project-pinned" or "project-class" or "project-policy" =>
                 Block("off", "placement-project-excluded"),
-            "canary" when settings.PlacementCanaryHosts is null || coding.Length == 0 =>
+            "canary" when settings.PlacementCanaryHosts is null || settings.PlacementCanaryProjectId is null =>
+                Block("unknown", "placement-cohort-unreported"),
+            "canary" when !WorkPlacementModesDto.HasCodingPlacementCohort(settings.PlacementCanaryProjectId, settings.PlacementCanaryHosts) =>
+                Block("off", "placement-outside-canary"),
+            "canary" when coding.Length == 0 => Block("unknown", "placement-cohort-unreported"),
+            "canary" when !coding.Any(Enforces) => Block("off", "placement-outside-canary"),
+            "canary" when claimProjectId is not null && claimProjectId != settings.PlacementCanaryProjectId =>
+                Block("off", "placement-outside-canary"),
+            "canary" when (claimProjectId ?? project?.Id) != settings.PlacementCanaryProjectId =>
                 Block("unknown", "placement-cohort-unreported"),
             "canary" when readyCoding.Any(Enforces) => Block("in-use", "placement-canary"),
-            "canary" when coding.Any(Enforces) => Block("unknown", "placement-cohort-unreported"),
-            "canary" => Block("off", "placement-outside-canary"),
+            "canary" => Block("unknown", "placement-cohort-unreported"),
             _ => Block("off", "placement-unsupported"),
         };
     }

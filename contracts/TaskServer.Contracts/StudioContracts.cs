@@ -41,7 +41,9 @@ public sealed record StudioAuthUserDto(
     string Role,
     IReadOnlyList<string> ProjectIds,
     bool Disabled,
-    bool MustChangePassword);
+    bool MustChangePassword,
+    bool HasPasskey = false,
+    bool HasFactor = false);
 
 public sealed record StudioAuthStatusDto(
     bool BootstrapRequired,

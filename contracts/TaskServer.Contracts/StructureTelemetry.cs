@@ -11,8 +11,13 @@ public sealed record HostStructureReading(DateTime ObservedAt, string ObservedBy
 /// <summary>Non-secret settings that explain the Task Server's current work placement.</summary>
 public sealed record WorkPlacementModesDto(string? DynamicPlacementMode, string? GateAdmissionMode,
     bool? AttemptCredentialCanaryEnabled, IReadOnlyList<string>? DynamicPlacementCanaryHostIds = null,
-    IReadOnlyList<string>? GateGrantCanaryHostIds = null, bool? AccountAwareAdmission = null)
+    IReadOnlyList<string>? GateGrantCanaryHostIds = null, bool? AccountAwareAdmission = null,
+    string? DynamicPlacementCanaryProjectId = null)
 {
+    public static bool HasCodingPlacementCohort(string? projectId, IReadOnlyList<string>? hosts) =>
+        !string.IsNullOrWhiteSpace(projectId) && hosts is [var first, var second]
+        && !string.IsNullOrWhiteSpace(first) && !string.IsNullOrWhiteSpace(second) && first != second;
+
     public static bool EnforcesCodingPlacement(string? mode, IReadOnlyList<string> canaryHosts, string hostId) =>
         mode == "canary" && canaryHosts.Contains(hostId, StringComparer.Ordinal);
 }

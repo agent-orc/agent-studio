@@ -86,7 +86,13 @@ public sealed class RemoteBuildTestGateRunner(
         var selectedTransport = relocation is null ? transport : RelocationTransportFactory?.Invoke(relocation.Section)
             ?? new RemoteGateTransport(configuration ?? throw new InvalidOperationException("Relocation requires gate configuration."),
                 (loggers ?? Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance).CreateLogger<RemoteGateTransport>(),
-                relocation.Section, new GateSlotUsageTracker(configuration));
+                relocation.Section, new GateSlotUsageTracker(configuration), pinnedHost: relocation.Host);
+        // The replay reserved and charged one destination host; a section that
+        // now names another host must not receive the gate under that charge.
+        if (relocation is not null && configuration is not null && !string.Equals(
+                configuration[relocation.Section + ":SshHost"]?.Trim(), relocation.Host, StringComparison.OrdinalIgnoreCase))
+            return Failure(request, BuildTestGateFailureKind.Environment,
+                $"The relocation destination {relocation.Section} no longer names the reserved host.");
         if (relocation is not null) request = request with { DisableVerdictCache = true };
         using var gateCancellation = CancellationTokenSource.CreateLinkedTokenSource(ct);
         using var registration = cancellationRegistry?.Register(request.Project, request.JobId, gateCancellation,
@@ -107,8 +113,11 @@ public sealed class RemoteBuildTestGateRunner(
                 StageTimingsIncomplete = incompleteTimings || incomplete || result.StageTimingsIncomplete
                     || attempts > 1 && result.StageTimingsVersion == 0,
             };
-        for (var attempt = 1; attempt <= MaxTransportAttempts; attempt++)
+        var transportAttempts = 0;
+        var oomReplayed = false;
+        for (var attempt = 1; transportAttempts < MaxTransportAttempts; attempt++)
         {
+            transportAttempts++;
             try
             {
                 gateToken.ThrowIfCancellationRequested();
@@ -122,11 +131,25 @@ public sealed class RemoteBuildTestGateRunner(
                         && !string.Equals(result.TestedSha, request.ExpectedSha, StringComparison.OrdinalIgnoreCase)))
                     return Finish(Failure(request, BuildTestGateFailureKind.MissingSource,
                         "Remote gate evidence does not prove the requested commit and gate."), attempt, incomplete: true);
+                if (MonolithTransitionAdapter.GateEnvironmentRetryPolicyShouldReplayOomKill(
+                        result.TerminationSignal, oomReplayed))
+                {
+                    oomReplayed = true;
+                    transportAttempts--;
+                    retryReasons.Add(result.Reason);
+                    priorStages = GateStageTimings.Sum(priorStages, result.StageDurationsMs);
+                    incompleteTimings |= result.StageTimingsIncomplete || result.StageTimingsVersion == 0;
+                    request = request with { ReplayAfterOomKill = true, DisableVerdictCache = true };
+                    logger.LogWarning("remote_gate_oom_replay gate={GateId} expected_sha={ExpectedSha} reason={Reason}",
+                        request.GateId, request.ExpectedSha, result.Reason);
+                    continue;
+                }
                 var transportFailure = result.Verdict == BuildTestGateVerdict.Fail
+                    && result.TerminationSignal != GateEnvironmentKinds.OomKilled
                     && GateFailureTriagePolicy.ContainsTransportMarker(result.Reason + "\n" + result.Output)
                     && GateFailureTriagePolicy.FailingItems(result.Output).Count == 0;
                 if (relocation is null) ReportHost(transportFailure, result.Reason + "\n" + result.Output);
-                if (attempt < MaxTransportAttempts && transportFailure)
+                if (transportAttempts < MaxTransportAttempts && transportFailure)
                 {
                     retryReasons.Add("Transport response required another gate attempt.");
                     priorStages = GateStageTimings.Sum(priorStages, result.StageDurationsMs);
@@ -161,7 +184,7 @@ public sealed class RemoteBuildTestGateRunner(
                     request.GateId, request.ExpectedSha, attempt);
                 if (relocation is null) ReportHost(true, exception.Message);
                 incompleteTimings = true;
-                if (attempt < MaxTransportAttempts)
+                if (transportAttempts < MaxTransportAttempts)
                 {
                     retryReasons.Add("Transport exception required another gate attempt: " + exception.GetType().Name + ".");
                     continue;
@@ -218,10 +241,13 @@ internal sealed class GateEnvironmentRelocationScope : IDisposable
     private readonly string _project;
     private readonly string _jobId;
     internal string Section { get; }
+    /// <summary>The destination host bound to the replay's reservation and budget charge.</summary>
+    internal string Host { get; }
 
-    internal GateEnvironmentRelocationScope(string section, string project, string jobId)
+    internal GateEnvironmentRelocationScope(string section, string host, string project, string jobId)
     {
         Section = section;
+        Host = host;
         _project = project;
         _jobId = jobId;
         _prior = Current.Value;

@@ -136,7 +136,10 @@ public sealed class WorkPlacementProjectionTests
     public void Coding_mode_and_the_observed_claim_outcome_are_independent(string mode, string namedHost,
         string state, string explanation, string claimStatus, string observation)
     {
-        var settings = Claimed with { PlacementMode = mode, PlacementCanaryHosts = [namedHost] };
+        var settings = Claimed with
+        {
+            PlacementMode = mode, PlacementCanaryHosts = [namedHost, "peer"], PlacementCanaryProjectId = StudioProject.Id,
+        };
         var receipt = new PlacementShadowReceipt(1, "task", "coding-main", "main", claimStatus, "rejected",
             [], ["host-advertisement-missing"], 0, 0, null, null, 0, Now, StudioProject.Id);
         var view = Build([Machine("main")], [Coding("coding-main", "main")], settings,
@@ -148,7 +151,10 @@ public sealed class WorkPlacementProjectionTests
     [Fact]
     public void A_connected_canary_with_expired_executor_evidence_has_unknown_readiness()
     {
-        var settings = Claimed with { PlacementMode = "canary", PlacementCanaryHosts = ["main"] };
+        var settings = Claimed with
+        {
+            PlacementMode = "canary", PlacementCanaryHosts = ["main", "peer"], PlacementCanaryProjectId = StudioProject.Id,
+        };
         var runner = Coding("coding-main", "main");
         runner = runner with
         {
@@ -167,7 +173,10 @@ public sealed class WorkPlacementProjectionTests
     [Fact]
     public void A_canary_requires_a_current_role_and_ignores_receipts_for_other_scopes()
     {
-        var settings = Claimed with { PlacementMode = "canary", PlacementCanaryHosts = ["main"] };
+        var settings = Claimed with
+        {
+            PlacementMode = "canary", PlacementCanaryHosts = ["main", "peer"], PlacementCanaryProjectId = StudioProject.Id,
+        };
         var runner = Coding("coding-main", "main") with { RegisteredAt = Now.AddMinutes(-10) };
         var receipt = new PlacementShadowReceipt(1, "task", runner.RunnerId, runner.HostId, "empty", "rejected",
             [], ["host-advertisement-missing"], 0, 0, null, null, 0, Now, StudioProject.Id);
@@ -185,6 +194,12 @@ public sealed class WorkPlacementProjectionTests
             projectId: StudioProject.Id, evidence: new(null, [receipt]));
         Assert.Equal("placement-project-excluded", Block(excluded, "load-placement").Explanation);
         Assert.Equal("claim-unreported", Block(excluded, "load-placement").Observation);
+        var outside = Build([Machine("main")], [runner], settings, projects: [StudioProject], projectId: StudioProject.Id,
+            evidence: new(null, [], "another-authority-project"));
+        Assert.Equal("placement-outside-canary", Block(outside, "load-placement").Explanation);
+        var routeWait = Build([Machine("main")], [runner], settings, projects: [StudioProject], projectId: StudioProject.Id,
+            evidence: new(null, [receipt with { CodingEvaluation = new(null, SelectionRules.AccountQuota, true, null, null) }]));
+        Assert.Equal("claim-model-route-wait", Block(routeWait, "load-placement").Observation);
     }
 
     private static WorkPlacementBlock Block(WorkPlacementView view, string id) =>

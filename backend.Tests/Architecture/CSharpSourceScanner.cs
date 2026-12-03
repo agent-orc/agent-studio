@@ -31,15 +31,19 @@ internal static partial class CSharpSourceScanner
     public static string MaskCommentsAndLiterals(string source) => Mask(source, maskLiterals: true);
 
     /// <summary>
-    /// The top-level string literals of the code, each with its quotes and
-    /// prefix, in source order. Literals inside comments, and the source text
+    /// The top-level string literals of the code, with their quotes,
+    /// in source order. Literals inside comments, and the source text
     /// that a literal itself contains, are not literals of the code.
     /// </summary>
-    public static IReadOnlyList<string> StringLiterals(string source)
+    public static IReadOnlyList<string> StringLiterals(string source) =>
+        StringLiteralSpans(source).Select(span => source[span.Start..span.End]).ToList();
+
+    /// <summary>Top-level string spans, starting at the first quote and excluding any prefix.</summary>
+    public static IReadOnlyList<(int Start, int End)> StringLiteralSpans(string source)
     {
         var spans = new List<(int Start, int End)>();
         Mask(source, maskLiterals: false, spans);
-        return spans.Select(span => source[span.Start..span.End]).ToList();
+        return spans;
     }
 
     public static int LineAt(string code, int index) => code.AsSpan(0, index).Count('\n') + 1;
@@ -261,7 +265,7 @@ internal static partial class CSharpSourceScanner
         return -1;
     }
 
-    private static int FindBalancedEnd(string code, int open, char opening, char closing)
+    internal static int FindBalancedEnd(string code, int open, char opening, char closing)
     {
         var depth = 0;
         for (var index = open; index < code.Length; index++)

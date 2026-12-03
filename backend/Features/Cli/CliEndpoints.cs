@@ -1,6 +1,15 @@
-
+using AgentStudio.Operator;
+using AgentStudio.Registry;
+using AgentStudio.Security;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Cli;
+
+internal sealed class ModelSelectionServiceEndpoint
+{
+    internal static ModelSelectionServiceEndpoint Instance { get; } = new();
+    private ModelSelectionServiceEndpoint() { }
+}
 
 /// <summary>
 /// Cross-CLI observability surface: the multi-CLI introspection
@@ -29,12 +38,20 @@ public static class CliEndpoints
         app.MapGet("/api/model-selection/drill", (string? project, string? pipelineType, ModelRoutingDrill drill) =>
             Results.Ok(drill.Run(project, pipelineType)));
         app.MapQuotaPaceEndpoints();
+        cliGroup.MapQuotaChanges();
         app.MapPut("/api/model-selection/policy/reserve", (ReserveSetting setting, ModelSelectionPolicyStore policy) =>
             setting.Points is < 0 or > 50 ? Results.BadRequest(new { error = "Reserve must be between 0 and 50 percentage points." })
                 : Results.Ok(policy.SetReserve(setting.Points)));
-        app.MapPost("/api/model-selection/plan", (AgentStudio.TaskServer.Contracts.ModelRouteAdmissionRequest input,
+        app.MapGet(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context) =>
+            context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem)
+                ? Results.NoContent() : Results.StatusCode(StatusCodes.Status403Forbidden))
+            .WithMetadata(ModelSelectionServiceEndpoint.Instance);
+        app.MapPost(RoutePermissionCatalog.ModelSelectionPlanPath, (HttpContext context,
+            AgentStudio.TaskServer.Contracts.ModelRouteAdmissionRequest input,
             IModelSelectionService selection, TaskScannerService scanner, AgentStudio.Pipeline.ModelRoutingPolicyRegistry routing) =>
         {
+            if (!context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
             var request = input.Request;
             var task = request.TaskKey is null ? null : scanner.FindJob(request.TaskKey);
             if (task is not null) request = request with { PipelineType = PipelineTypes.Resolve(task), TaskMode = task.Mode };
@@ -54,7 +71,7 @@ public static class CliEndpoints
                 CorrectnessFloor: request.Consumer == AgentStudio.TaskServer.Contracts.SelectionConsumers.Coding
                     ? () => routing.CorrectnessFloor(request.TaskType, task?.Title ?? request.TaskTitle, request.TaskPrompt) : null,
                 DecisionKey: request.AttemptId, RecordEveryCall: true)).Result);
-        });
+        }).WithMetadata(ModelSelectionServiceEndpoint.Instance);
         app.MapGet("/api/model-selection/policy", (ModelSelectionPolicyStore policy) => Results.Ok(policy.Get()));
         app.MapPut("/api/model-selection/policy/consumers/{consumer}",
             (string consumer, ConsumerModelPolicy setting, ModelSelectionPolicyStore policy) =>
@@ -67,6 +84,10 @@ public static class CliEndpoints
                 return Results.BadRequest(new { error = "Primary route has an unknown CLI." });
             if (setting.Fallbacks?.Routes.Any(route => !CliTypes.IsValid(route.Cli)) == true)
                 return Results.BadRequest(new { error = "Fallback route has an unknown CLI." });
+            if (string.Equals(consumer, "persona", StringComparison.OrdinalIgnoreCase)
+                && (setting.Primary is { } persona && CliTypes.Normalize(persona.Cli) != CliTypes.Claude
+                    || setting.Fallbacks?.Routes.Any(route => CliTypes.Normalize(route.Cli) != CliTypes.Claude) == true))
+                return Results.BadRequest(new { error = "Persona leases require a Claude Code route." });
             return Results.Ok(policy.SetConsumer(consumer, setting));
         });
         app.MapGet("/api/model-selection/events", (string? provider, string? project,
@@ -76,13 +97,18 @@ public static class CliEndpoints
             Results.Ok(ledger.Query(provider, project, consumer, rule, from, to, cursor,
                 taskKey: taskKey, eventId: eventId, since: since, until: until)));
         app.MapGet("/api/model-selection/active", (ModelSelectionLedger ledger) => Results.Ok(ledger.Active()));
-        app.MapPost("/api/model-selection/events", (ModelSelectionEvent entry, ModelSelectionLedger ledger, IModelSelectionService selection) =>
+        app.MapPost(RoutePermissionCatalog.ModelSelectionEventsPath, IngestModelSelectionEvent)
+            .WithMetadata(ModelSelectionServiceEndpoint.Instance);
+        app.MapPost(RoutePermissionCatalog.ModelSelectionExecutionsPath, (HttpContext context,
+            ModelRouteExecutionReport report, ModelSelectionLedger ledger, ModelSelectionService selection) =>
         {
-            if (string.IsNullOrWhiteSpace(entry.Id) || string.IsNullOrWhiteSpace(entry.Kind)
-                || string.IsNullOrWhiteSpace(entry.Consumer)) return Results.BadRequest(new { error = "Missing selection event fields." });
-            return Results.Ok(new { added = entry.Kind == "executed" && entry.ExecutionId is not null
-                ? selection.RecordExecution(entry.ExecutionId, entry.ExecutionProvider, entry.ProviderFailure) : ledger.Append(entry), id = entry.Id });
-        });
+            if (!context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            var result = selection.RecordTaskServerExecution(ledger, report);
+            return result == ModelSelectionExecutionStatus.Rejected
+                ? Results.UnprocessableEntity(new { error = "Execution assignment does not match the routing decision." })
+                : Results.Ok(new { added = result == ModelSelectionExecutionStatus.Recorded });
+        }).WithMetadata(ModelSelectionServiceEndpoint.Instance);
 
         cliGroup.MapGet("/types", () => Results.Ok(CliTypes.All));
 
@@ -105,6 +131,9 @@ public static class CliEndpoints
             if (scoped && refresh == true) return Results.StatusCode(StatusCodes.Status403Forbidden);
             if (string.Equals(cliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase))
                 return Results.Ok(await CodexExecutionModelCatalogue.GetAsync(configuration, clients, executionHosts, ct));
+            if (string.Equals(cliType, CliTypes.Claude, StringComparison.OrdinalIgnoreCase)
+                && !HostCliDiscovery.Allowed(configuration))
+                return Results.Ok(await CodexExecutionModelCatalogue.GetClaudeAsync(configuration, clients, executionHosts, ct));
             if (scoped)
             {
                 // A project member receives a static catalogue. Even a normal
@@ -371,10 +400,11 @@ public static class CliEndpoints
             if (!CliTypes.IsValid(req.CliType))
                 return Results.BadRequest(new { error = $"Unknown cliType '{req.CliType}'" });
             var now = clock.GetUtcNow().UtcDateTime;
-            var reset = quota.GetCachedFor(req.CliType)?.Windows
+            var snapshot = quota.GetCachedFor(req.CliType);
+            var reset = snapshot?.Windows
                 .Where(window => window.ResetAt > now)
                 .OrderByDescending(window => (window.UsedPct ?? 0)
-                    / Math.Max(1, caps.GetCap(req.CliType, window.Label)))
+                    / Math.Max(1, caps.GetCap(req.CliType, window.Label, snapshot?.SubscriptionKey, window.ResetAt)))
                 .ThenBy(window => window.ResetAt)
                 .Select(window => window.ResetAt)
                 .FirstOrDefault();
@@ -551,6 +581,48 @@ public static class CliEndpoints
             : CliTypes.Codex;
     }
 
+    private static IResult IngestModelSelectionEvent(HttpContext context, ModelSelectionEvent entry,
+        ModelSelectionLedger ledger, TaskScannerService scanner, ProjectRegistry projects)
+    {
+        if (string.IsNullOrWhiteSpace(entry.Id) || string.IsNullOrWhiteSpace(entry.Kind)
+            || string.IsNullOrWhiteSpace(entry.Consumer))
+            return Results.BadRequest(new { error = "Missing selection event fields." });
+
+        var taskServer = context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem);
+        if (string.Equals(entry.Kind.Trim(), "executed", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(entry.Kind.Trim(), "started", StringComparison.OrdinalIgnoreCase))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+        if (ModelSelectionLedger.IsExecutionEventId(entry.Id) || entry.ExecutionId is not null
+            || entry.ExecutionProvider is not null || entry.ProviderFailure || entry.ExecutorId is not null)
+            return Results.BadRequest(new { error = "Execution fields are reserved for the Task Server completion route." });
+
+        if (!taskServer)
+        {
+            var runner = RunnerProjectBinding.Runner(context);
+            if (runner is null) return Results.Unauthorized();
+            if (!runner.Scopes.Contains(RunnerScopes.Events)
+                || entry.Kind is not ("health-marked" or "waiting")
+                || entry.Host is not null && !string.Equals(entry.Host, runner.RunnerId, StringComparison.Ordinal))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+
+            var task = entry.TaskKey is null ? null : scanner.FindJob(entry.TaskKey);
+            var project = task?.ProjectName ?? entry.Project;
+            if (task is not null && entry.Project is not null
+                && !ProjectAccessAuthorization.SameProject(task.ProjectName, entry.Project, projects))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            var unscopedWait = entry.Kind == "waiting" && entry.TaskKey is null;
+            var projectAllowed = project is null
+                ? unscopedWait || runner.Projects.Contains(RunnerProjectBinding.AllProjects)
+                : RunnerProjectBinding.Allows(runner, project, projects);
+            if (!projectAllowed)
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            entry = entry with { Host = runner.RunnerId, Project = project };
+        }
+
+        return Results.Ok(new { added = ledger.Append(entry), id = entry.Id });
+    }
+
     private static bool SameThinking(string? left, string? right)
         => string.Equals(left?.Trim(), right?.Trim(), StringComparison.OrdinalIgnoreCase);
 
@@ -580,7 +652,7 @@ public static class CliEndpoints
             {
                 window.Label,
                 window.UsedPct,
-                capPct = caps.GetCap(cliType, window.Label),
+                capPct = caps.GetCap(cliType, window.Label, snapshot.SubscriptionKey, window.ResetAt),
                 window.ResetAt,
             }).ToArray() ?? [],
         };

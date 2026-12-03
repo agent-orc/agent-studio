@@ -135,7 +135,10 @@ public sealed class RemotePipelineReviewEvidenceProjector
         var host = review.Lease?.HostId ?? report.Environment.HostId;
         var calls = new List<TaskTokenCall>();
         var commandIndex = 0;
-        foreach (var command in report.Commands.Where(command =>
+        var additionalCommands = report.Verdicts.Where(verdict => verdict.CarriedOverFrom is null)
+            .Select(verdict => verdict.NonBlockingReview?.Command)
+            .OfType<Contract.ReviewCommandEvidenceDto>();
+        foreach (var command in report.Commands.Concat(additionalCommands).Where(command =>
                      Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind)))
         {
             var usageIndex = commandIndex++;
@@ -325,7 +328,7 @@ public sealed class RemotePipelineReviewEvidenceProjector
                 _ => null,
             },
             ReviewCli = CliFromExecutable(command.FileName),
-            ReviewedFileCount = report.Workspace.ChangedPaths?.Count,
+            ReviewedFileCount = report.Workspace.ReviewedPaths?.Count,
             VerdictSummary = summary,
             EvidenceRef = markdownName,
             // Semantic concerns and blocks are successful aspect executions.

@@ -1,6 +1,6 @@
 import { routeSegmentOf, withRouteSegment } from '../../../services/url-hash.util';
 import { studioProjectSlug } from '../../../services/studio-project-slug.util';
-import type { MagazineLocation, StudioTab } from '../studio-shell.types';
+import type { MagazineLocation, StudioTab, TeamTab } from '../studio-shell.types';
 
 export { studioProjectSlug } from '../../../services/studio-project-slug.util';
 
@@ -29,7 +29,7 @@ export type StudioRoute =
   | { kind: 'workspace-settings'; section: string; detail: string | null }
   | { kind: 'deployment-dashboard' }
   | { kind: 'structure'; projectSlug?: string }
-  | { kind: 'team'; personaId: string | null };
+  | TeamTab;
 
 /**
  * Parse the single canonical Studio route from the shared hash segment model.
@@ -68,8 +68,12 @@ export function parseStudioRoute(hash: string): StudioRoute | null {
   if (segments.length === 2 && segments[0] === 'workspace' && segments[1] === 'deployments') {
     return { kind: 'deployment-dashboard' };
   }
-  if (segments[0] === 'workspace' && segments[1] === 'team' && segments.length <= 3)
-    return { kind: 'team', personaId: segments[2] ?? null };
+  if (segments[0] === 'workspace' && segments[1] === 'team' && segments.length <= 3) {
+    const personaId = segments[2] ?? null;
+    const workspaceId = nonBlank(query.get('workspace'));
+    const issueId = personaId === 'magazine' && workspaceId ? nonBlank(query.get('issue')) : null;
+    return { kind: 'team', personaId, ...(workspaceId ? { workspaceId } : {}), ...(issueId ? { issueId } : {}) };
+  }
   if (segments.join('/') === 'workspace/operations/structure') return { kind: 'structure' };
   if (segments.length === 4 && segments[0] === 'projects' && segments[2] === 'operations' && segments[3] === 'structure')
     return { kind: 'structure', projectSlug: segments[1] };
@@ -154,7 +158,7 @@ export function studioRouteForTab(
     case 'deployment-dashboard':
       return '/workspace/deployments';
     case 'team':
-      return tab.personaId ? `/workspace/team/${encodeURIComponent(tab.personaId)}` : '/workspace/team';
+      return teamPath(tab);
     case 'structure':
       return tab.projectName ? `/projects/${studioProjectSlug(tab.projectName)}/operations/structure` : '/workspace/operations/structure';
     default:
@@ -167,11 +171,27 @@ export function magazineHref(location: MagazineLocation, currentHash = ''): stri
   return withRouteSegment(currentHash, magazinePath(location));
 }
 
-function magazinePath({ scope, slug, revision, fromProjectHub }: MagazineLocation): string {
+export function teamHref(tab: TeamTab, currentHash = ''): string {
+  return withRouteSegment(currentHash, teamPath(tab));
+}
+
+function teamPath({ personaId, workspaceId, issueId }: TeamTab): string {
+  const base = personaId ? `/workspace/team/${encodeURIComponent(personaId)}` : '/workspace/team';
+  if (!workspaceId) return base;
+  const query = new URLSearchParams({ workspace: workspaceId });
+  if (personaId === 'magazine' && issueId) query.set('issue', issueId);
+  return `${base}?${query}`;
+}
+
+function magazinePath({ scope, slug, revision, fromProjectHub, fromIssue }: MagazineLocation): string {
   const base = `/magazine/${encodeURIComponent(scope)}`;
   if (slug === undefined) return base;
   const articlePath = `${base}/${encodeURIComponent(slug)}`;
   const revisionPath = revision === undefined ? articlePath : `${articlePath}/${revision}`;
+  if (fromIssue) {
+    const query = new URLSearchParams({ workspace: fromIssue.workspaceId, issue: fromIssue.issueId });
+    return `${revisionPath}?${query}`;
+  }
   return fromProjectHub && scope.startsWith('project:') ? `${revisionPath}?from=project-hub` : revisionPath;
 }
 
@@ -181,9 +201,12 @@ function parseMagazineRoute(path: string, query: URLSearchParams): StudioRoute |
     if (!scope?.trim() || scope === '.' || scope === '..' || rest.length) return null;
     if (slug === undefined) return { kind: 'magazine', scope };
     if (!slug.trim() || slug === '.' || slug === '..') return null;
+    const workspaceId = nonBlank(query.get('workspace'));
+    const issueId = nonBlank(query.get('issue'));
     const article = {
       kind: 'magazine' as const, scope, slug,
-      ...(scope.startsWith('project:') && query.get('from') === 'project-hub' ? { fromProjectHub: true as const } : {}),
+      ...(workspaceId && issueId ? { fromIssue: { workspaceId, issueId } }
+        : scope.startsWith('project:') && query.get('from') === 'project-hub' ? { fromProjectHub: true as const } : {}),
     };
     if (revision === undefined) return article;
     const value = Number(revision);
@@ -205,11 +228,13 @@ function parseMagazineRoute(path: string, query: URLSearchParams): StudioRoute |
  *
  * Route-local query state already present on the same base path is retained,
  * so a later signal refresh cannot erase a Wiki page or Task tab selection.
+ * Team and Magazine tabs own their route query and can change it directly.
  */
 export function navigateStudioRoute(route: string): void {
   if (typeof window === 'undefined') return;
   const current = routeSegmentOf(window.location.hash);
-  if (sameRouteBase(current, route)) return;
+  const tabOwnsQuery = route.startsWith('/workspace/team') || route.startsWith('/magazine/');
+  if (!tabOwnsQuery && sameRouteBase(current, route)) return;
   const target = withRouteSegment(window.location.hash, route);
   if (target === window.location.hash) return;
   const method = current ? 'pushState' : 'replaceState';
