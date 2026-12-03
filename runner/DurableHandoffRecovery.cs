@@ -28,21 +28,26 @@ public sealed class DurableHandoffRecovery
         _log = log;
     }
 
-    public async Task RecoverAllAsync(CancellationToken ct)
+    internal static bool OwnsFinalization(DurableRunOutbox outbox)
+        => outbox.Items.Any(item => item.Kind is "final-result" or "completion");
+
+    public async Task RecoverAllAsync(CancellationToken ct, IReadOnlyList<PersistedRunnerSlot>? slots = null)
     {
         if (!_client.UsesDurableTaskServer) return;
         var root = Path.Combine(_options.WorkDir, "outbox");
-        foreach (var outbox in DurableRunOutbox.OpenAll(root))
+        foreach (var outbox in DurableRunOutbox.OpenAll(root, skipActive: true))
         {
             if (!string.Equals(
                     outbox.Authority.RunnerId,
                     _options.RunnerId,
                     StringComparison.Ordinal))
                 continue;
-            if (DurableRunOutbox.IsActive(outbox.Authority.RunId))
+            if (slots?.Any(slot =>
+                    string.Equals(slot.TaskKey, outbox.Authority.TaskKey, StringComparison.OrdinalIgnoreCase)
+                    && ((slot.RunId ?? slot.AttemptId) != outbox.Authority.RunId
+                        || !OwnsFinalization(outbox))) == true)
                 continue;
-            if (string.Equals(outbox.Snapshot.FinalHandoffState,
-                    "abandoned-prelaunch", StringComparison.Ordinal))
+            if (outbox.Snapshot.FinalHandoffState is "abandoned-prelaunch" or "superseded")
                 continue;
             if (string.Equals(
                     outbox.Snapshot.FinalHandoffState,
@@ -77,15 +82,12 @@ public sealed class DurableHandoffRecovery
                     }
                     catch (TaskServerException ex) when (
                         ex.StatusCode == 409
-                        && completion is not null)
+                        && ex.ErrorCode != "stale-fence"
+                        && OwnsFinalization(outbox))
                     {
-                        // Completion may have reached the server just before
-                        // the local acknowledgement was persisted, whether the
-                        // artifact stage left the outbox in "transferring" or
-                        // "artifact-replay". A completion item is journaled only
-                        // after that stage, and the exact fenced authority still
-                        // permits idempotent replay; the server rejects it if
-                        // the attempt was superseded instead.
+                        // A restart can leave a lease process-unknown, or completion may
+                        // already have committed. Replay with the original identity so
+                        // the handoff or settlement endpoint can decide directly.
                         _client.RestoreCompletedOutboxAuthority(outbox.Authority);
                         _log(
                             $"unacknowledged completion authority restored run={outbox.Authority.RunId} " +
@@ -97,6 +99,11 @@ public sealed class DurableHandoffRecovery
                     await ReplayRetainedWorktreeAsync(outbox, ct);
                 else
                     await RecoverAsync(outbox, lease, ct);
+            }
+            catch (TaskServerException ex) when (ex.ErrorCode is "stale-fence" or "lease-not-active")
+            {
+                outbox.RecordHandoffState("superseded");
+                _log($"outbox recovery superseded run={outbox.Authority.RunId} fence={outbox.Authority.Fence} error={ex.Message}");
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -120,6 +127,8 @@ public sealed class DurableHandoffRecovery
 
     private async Task RecoverAsync(DurableRunOutbox outbox, RunLeaseInfoDto? lease, CancellationToken ct)
     {
+        var finalItem = outbox.Items.LastOrDefault(item => item.Kind == "final-result");
+        var completion = outbox.Items.LastOrDefault(item => item.Kind == "completion");
         var context = Latest<DurableRunContextPayload>(outbox, "run-context")
                       ?? throw new InvalidDataException(
                           $"Run '{outbox.Authority.RunId}' has no durable repository context.");
@@ -141,7 +150,6 @@ public sealed class DurableHandoffRecovery
             PushRecovery = PushRecovery,
         };
 
-        var finalItem = outbox.Items.LastOrDefault(item => item.Kind == "final-result");
         var manifest = LatestManifest(outbox);
         ImmutableResultEnvelope envelope;
         WorktreeTeardownResult secured;
@@ -277,15 +285,14 @@ public sealed class DurableHandoffRecovery
         }
         outbox.RecordHandoffState(artifactPartial ? "artifact-replay" : "transferring", envelopeDigest);
 
-        var completion = outbox.Items.LastOrDefault(item => item.Kind == "completion")
-                         ?? outbox.Enqueue(
-                             "completion",
-                             JsonSerializer.Serialize(
-                                 new DurableCompletionPayload(
-                                     terminal.Outcome,
-                                     terminal.Reason,
-                                     envelopeDigest),
-                                 Json));
+        if (completion is null)
+        {
+            await _client.CompleteHostPostProcessingAsync(outbox.Authority.TaskKey, envelopeDigest, ct);
+            var draft = outbox.CompletionDraft
+                        ?? new DurableCompletionPayload(terminal.Outcome, terminal.Reason, envelopeDigest);
+            completion = outbox.Enqueue("completion",
+                JsonSerializer.Serialize(draft with { ResultEnvelopeDigest = envelopeDigest }, Json));
+        }
         if (completion.Sequence > outbox.LastAcknowledgedSequence)
         {
             await _client.SendOutboxItemAsync(outbox.Authority, completion, ct);

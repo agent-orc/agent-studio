@@ -4078,6 +4078,13 @@
           <td>After restart, a newly eligible host sorted ahead of the reserved destination. Both replay paths refused and left the reservation pending.</td>
           <td>Both paths now resume on the recorded destination while it remains eligible, using the original replay ID and budget charge. If that destination is unavailable, the reservation stays pending.</td>
         </tr>
+        <tr id="case-agt-4545-completion-custody">
+          <td>2026-11-29</td>
+          <td><code>AGT-4361 / AGT-4545</code><br><span class="small">completion-custody</span></td>
+          <td>Deploy 67 returned HTTP 502 after the detached worker finished and secured its result ref. Inactivity recovery returned the card to Ready, where a second coding run started. The worker did not crash.</td>
+          <td>The compatibility runner could lose the exact completion between Git cleanup and acknowledgement. Recovery treated the expired lease and finished process as an inactive attempt.</td>
+          <td>The compatibility slot and the v1 outbox keep the fenced completion through settlement. Both preserve per-file results or record partial evidence explicitly. A freshly claimed worker confirms its fence before launch. The recovered successful delivery reaches Auto Review.</td>
+        </tr>
         <tr id="case-reviewed-attribution-before-merge">
           <td>2026-11-27</td>
           <td><code>AGT-4108</code><br><span class="small">reviewed-attribution-before-merge</span></td>
