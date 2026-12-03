@@ -15,6 +15,7 @@ import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaItem, PersonaRep
 import { GuardianReviewComponent } from '../guardian-review/guardian-review';
 import { DispatchReviewComponent } from '../dispatch-review/dispatch-review';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
+import { PersonaReportCardComponent } from '../persona-report-card/persona-report-card';
 import { WeeklyIssueViewComponent } from '../weekly-issue-view/weekly-issue-view';
 
 interface PersonaStatsContext {
@@ -31,7 +32,7 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [AssignmentPanelComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [AssignmentPanelComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
@@ -44,6 +45,8 @@ export class PersonaTeamViewComponent {
   private readonly chat = inject(OrchestratorPanelStateService);
   readonly isOpenPersonaItem = isOpenPersonaItem;
   readonly workspaceId = signal('');
+  readonly researchPersona = signal<PersonaEntry | null>(null);
+  protected readonly pendingResearchRequestIds = new Map<string, string>();
   readonly loading = signal(false);
   readonly error = signal('');
   readonly busy = signal('');
