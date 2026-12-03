@@ -1178,6 +1178,8 @@ public sealed class PersonaEndpointsTests : IDisposable
 
         await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
         await ReadOk(owner.PostAsJsonAsync(quality + "/activate", new { }));
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync(cost + "/activate", new { }));
         var activation = factory.Services.GetRequiredService<InstallationModelWatch>().CurrentActivation("quality-lead")!;
         var ledger = factory.Services.GetRequiredService<PersonaSchedulingService>();
         var now = _clock.GetUtcNow().UtcDateTime;
@@ -1217,6 +1219,26 @@ public sealed class PersonaEndpointsTests : IDisposable
         Assert.Empty(other.GetProperty("assignments").EnumerateArray());
         Assert.Equal(0, other.GetProperty("total").GetProperty("reservedTokens").GetInt64());
         Assert.DoesNotContain("quality-only-tip", other.GetRawText(), StringComparison.Ordinal);
+
+        var beta = factory.Services.GetRequiredService<ProjectRegistry>().EnsureProjectForStorage(
+            Path.Combine(_workspace, "projects", "beta"), "beta", DefaultWorkspace.Id, _clock);
+        var spender = factory.Services.GetRequiredService<InstallationModelWatch>().CurrentActivation("cost-controller")!;
+        var spend = ledger.RecordInstallationDuty(spender, now, new(InstallationMeasurements.Efficiency,
+            "cost-principal", period, "daily", "partial", [], now.AddDays(1), [], []));
+        ledger.RecordInstallationResearch(spend.Key, new("beta-reservation", "cost-only-tip", "reserved",
+            null, beta.Id, null, 30_000, 0.9m, now));
+        foreach (var (path, tokens, usd) in new[] { (quality, 12_000L, 0.3m), (cost, 30_000L, 0.9m) })
+        {
+            var scopedDetail = await ReadOk(owner.GetAsync(path));
+            var scopedRows = scopedDetail.GetProperty("costs").EnumerateArray().ToArray();
+            var scopedTotal = scopedDetail.GetProperty("total");
+            Assert.Equal(tokens, scopedTotal.GetProperty("reservedTokens").GetInt64());
+            Assert.Equal(usd, scopedTotal.GetProperty("reservedUsd").GetDecimal());
+            Assert.Equal(tokens, scopedRows.Sum(row => row.GetProperty("reservedTokens").GetInt64()));
+            Assert.Equal(usd, scopedRows.Sum(row => row.GetProperty("reservedUsd").GetDecimal()));
+            Assert.Equal(scopedTotal.GetProperty("spentTokens").GetInt64(), scopedRows.Sum(row => row.GetProperty("spentTokens").GetInt64()));
+        }
+        await ReadOk(owner.PostAsJsonAsync(cost + "/stop", new { }));
 
         await ReadOk(owner.PostAsJsonAsync(quality + "/pause", new { }));
         Assert.Equal("paused", (await ReadOk(owner.GetAsync(quality))).GetProperty("role").GetProperty("state").GetString());
