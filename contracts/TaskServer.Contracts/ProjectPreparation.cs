@@ -1318,15 +1318,16 @@ public static partial class ProjectPreparationExecutor
 
     public static Task<ProjectPreparationResult> RunAsync(
         string workspace, string productCacheRoot, string manifestPath, string? subjectSha,
-        Action<string>? log, TimeSpan timeout, CancellationToken cancellationToken, Guid? attemptCopyId = null) =>
+        Action<string>? log, TimeSpan timeout, CancellationToken cancellationToken, Guid? attemptCopyId = null,
+        Action<ProcessStartInfo>? configureLaunch = null) =>
         RunCoreAsync(workspace, productCacheRoot, manifestPath, subjectSha, log, timeout, cancellationToken,
-            attemptCopyId, privateContainerCacheRoot: null);
+            attemptCopyId, privateContainerCacheRoot: null, configureLaunch: configureLaunch);
 
     public static Task<ProjectPreparationResult> RunInContainerAsync(
         string workspace, string privateCacheRoot, string manifestPath, string? subjectSha,
         Action<string>? log, TimeSpan timeout, CancellationToken cancellationToken) =>
         RunCoreAsync(workspace, privateCacheRoot, manifestPath, subjectSha, log, timeout, cancellationToken,
-            attemptCopyId: null, privateCacheRoot);
+            attemptCopyId: null, privateContainerCacheRoot: privateCacheRoot, configureLaunch: null);
 
     private static async Task<ProjectPreparationResult> RunCoreAsync(
         string workspace,
@@ -1337,7 +1338,8 @@ public static partial class ProjectPreparationExecutor
         TimeSpan timeout,
         CancellationToken cancellationToken,
         Guid? attemptCopyId,
-        string? privateContainerCacheRoot)
+        string? privateContainerCacheRoot,
+        Action<ProcessStartInfo>? configureLaunch)
     {
         var definitionPath = Path.Combine(workspace, ProjectPreparationPaths.Definition.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(definitionPath)) return ProjectPreparationResult.NotConfigured();
@@ -1408,6 +1410,7 @@ public static partial class ProjectPreparationExecutor
             CreateNoWindow = true,
         };
         foreach (var argument in entryPoint.Arguments) processStart.ArgumentList.Add(argument);
+        configureLaunch?.Invoke(processStart);
         processStart.Environment.Clear();
         if (privateEnvironment is not null)
             foreach (var entry in read.Definition.Environment) processStart.Environment[entry.Key] = entry.Value;

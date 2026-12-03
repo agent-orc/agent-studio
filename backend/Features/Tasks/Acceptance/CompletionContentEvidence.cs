@@ -129,7 +129,7 @@ public static class CompletionContentEvidence
             throw new InvalidDataException("Local content admission evidence changed while recording the receipt.");
     }
 
-    private static (string? Sha, string Id)? ReadLocalDelivery(string folder)
+    internal static (string? Sha, string Id)? ReadLocalDelivery(string folder)
     {
         var timeline = RunTimelineBuilder.Build(TaskSessionLog.ReadSessionEventsInFolder(folder),
             AgentStudio.Cli.CliOutputLogParser.ParseFile(TaskPaths.CliOutputLog(folder)), DateTime.UtcNow);

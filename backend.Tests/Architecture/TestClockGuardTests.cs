@@ -169,6 +169,9 @@ public sealed partial class TestClockGuardTests
     [InlineData("var stamp = \"[23:59:31.000]\";\nvar row = $\"{stamp} [system] Started\";", 3)]
     [InlineData("var stamp = start.ToString(\"HH:mm:ss.fff\");\nvar row = $\"[{stamp}] [system] Started\";", 3)]
     [InlineData("var stamp = $\"{start:HH:mm:ss.fff}\";\nvar row = $\"[{stamp}] [system] Started\";", 3)]
+    [InlineData("var stamp = $\"[{start.ToString(\"HH:mm:ss.fff\", CultureInfo.InvariantCulture)}]\";\nvar row = $\"{stamp} [system] Started\";", 3)]
+    [InlineData("var stamp = $@\"[{start.ToString(\"HH:mm:ss.fff\")}]\";\nvar row = $\"{stamp} [system] Started\";", 3)]
+    [InlineData("var stamp = @$\"[{start.ToString(\"HH:mm:ss\")}]\";\nvar row = $\"{stamp} [system] Started\";", 3)]
     [InlineData("var stamp = $\"{start:HH:mm:ss}\";\nvar row = $\"{stamp} [system] Started\";", null)]
     [InlineData("var row = $\"[{start.ToString(\"HH:mm:ss.fff\")}] [system] Started\";", 2)]
     [InlineData("var row = $\"[{start:HH:mm:ss.fff}] [system] Started\";", 2)]
@@ -181,6 +184,13 @@ public sealed partial class TestClockGuardTests
     [InlineData("var stamp = \"[23:59:31.000]\";\nvar text = \"{stamp} [system] Started\";", null)]
     [InlineData("var row = $\"[{start:yyyy-MM-ddTHH:mm:ss.fffZ}] [system] Started\";", null)]
     [InlineData("var row = \"[2026-11-29T23:59:31.000Z] [system] Started\";", null)]
+    [InlineData("""var row = $"[{start:O}] [system] Quoted: \"[23:59:31.000] [stdout] Started\"";""", null)]
+    [InlineData("""var row = "[2026-11-29T23:59:31.000Z] [system] Quoted: \"[23:59:31.000] [stdout] Started\"";""", null)]
+    [InlineData("""var row = "[2026-11-29T23:59:31.000Z] [system] Dated\n[23:59:31.000] [stdout] Started";""", 2)]
+    [InlineData("""var row = $"[{start:O}] [system] Dated{Environment.NewLine}[23:59:31.000] [stdout] Started";""", 2)]
+    [InlineData("""var row = $"[{start:O}] [system] Quoted: {"{Environment.NewLine}[23:59:31.000] [stdout] Started"}";""", null)]
+    [InlineData(""""var row = $$"""[{{start:O}}] [system] Quoted: "{Environment.NewLine}[23:59:31.000] [stdout] Started" in the message.""";"""", null)]
+    [InlineData("""var row = "[2026-11-29T23:59:31.000Z] [system] Display: \\n[23:59:31.000] [stdout] Started";""", null)]
     [InlineData("// [23:59:31.000] [system] Started", null)]
     public void Guard_flags_time_only_cli_log_fixtures_mixed_with_wall_clock_reads(string fixture, int? rowLine)
     {
@@ -241,29 +251,57 @@ public sealed partial class TestClockGuardTests
     private static List<int> FindTimeOnlyCliLogLines(string source, string code)
     {
         var lines = new List<int>();
-        foreach (Match row in TimeOnlyCliLogRow().Matches(source))
+        foreach (var (start, end) in CSharpSourceScanner.StringLiteralSpans(source))
         {
-            var local = row.Groups["local"];
-            if (local.Success)
+            var literal = source[start..end];
+            var prefixStart = start;
+            while (prefixStart > 0 && source[prefixStart - 1] is '$' or '@') prefixStart--;
+            var prefix = source.AsSpan(prefixStart, start - prefixStart);
+            var usesEscapes = !prefix.Contains('@') && !literal.StartsWith("\"\"\"", StringComparison.Ordinal);
+            foreach (Match row in TimeOnlyCliLogRow().Matches(literal))
             {
-                // Resolve simple local assignments in the method that builds the row.
-                if (!code.AsSpan(local.Index, local.Length).SequenceEqual(local.Value)) continue;
-                var method = CSharpSourceScanner.Methods(code)
-                    .LastOrDefault(method => method.Start < row.Index && row.Index < method.End);
-                var start = method?.Start ?? 0;
-                var assignment = LocalAssignment().Matches(code, start)
-                    .TakeWhile(match => match.Index < row.Index)
-                    .LastOrDefault(match => match.Groups["name"].Value == local.Value);
-                if (assignment is null) continue;
-
-                var value = TimeOnlyTimestampValue().Match(source, assignment.Index + assignment.Length);
-                var requiresBracketedValue = !row.Groups["bracketed"].Success;
-                if (!value.Success || value.Groups["bracketed"].Success != requiresBracketedValue)
+                var newline = row.Groups["newline"];
+                // A newline expression inside quoted message text is masked in code.
+                if ((row.Groups["escape"].Success && !usesEscapes)
+                    || (newline.Success && !code.AsSpan(start + newline.Index, newline.Length).SequenceEqual(newline.ValueSpan)))
                     continue;
+
+                var rowStart = start + row.Groups["row"].Index;
+                var local = row.Groups["local"];
+                if (local.Success && !HasTimeOnlyLocalTimestamp(source, code, start, rowStart, row))
+                    continue;
+
+                lines.Add(CSharpSourceScanner.LineAt(source, rowStart));
             }
-            lines.Add(CSharpSourceScanner.LineAt(source, row.Index));
         }
+
+        foreach (Match row in TimeOnlyCliLogBuilderRow().Matches(source))
+        {
+            var builder = row.Groups["builder"];
+            if (code.AsSpan(builder.Index, builder.Length).SequenceEqual(builder.Value))
+                lines.Add(CSharpSourceScanner.LineAt(source, row.Index));
+        }
+        lines.Sort();
         return lines;
+    }
+
+    private static bool HasTimeOnlyLocalTimestamp(string source, string code, int literalStart, int rowStart, Match row)
+    {
+        var local = row.Groups["local"];
+        if (!code.AsSpan(literalStart + local.Index, local.Length).SequenceEqual(local.Value))
+            return false;
+
+        // Resolve simple local assignments in the method that builds the row.
+        var method = CSharpSourceScanner.Methods(code)
+            .LastOrDefault(method => method.Start < rowStart && rowStart < method.End);
+        var assignment = LocalAssignment().Matches(code, method?.Start ?? 0)
+            .TakeWhile(match => match.Index < rowStart)
+            .LastOrDefault(match => match.Groups["name"].Value == local.Value);
+        if (assignment is null) return false;
+
+        var value = TimeOnlyTimestampValue().Match(source, assignment.Index + assignment.Length);
+        var requiresBracketedValue = !row.Groups["bracketed"].Success;
+        return value.Success && value.Groups["bracketed"].Success == requiresBracketedValue;
     }
 
     private static Baseline ReadBaseline(string root)
@@ -301,24 +339,31 @@ public sealed partial class TestClockGuardTests
     private const string LegacyTime = @"\d{2}:\d{2}:\d{2}(?:\.\d{3})?[Zz]?";
     private const string LegacyFormat = @"HH:mm:ss(?:\.fff)?";
     private const string Channel = @"\[(?i:stdout|stderr|user|system|orchestrator)\]";
-    private const string InterpolatedTime = @"\{\s*[\w.]+\s*:" + LegacyFormat + @"\}";
     private const string FormattedTime = @"\b[\w.]+\.ToString\(\s*"""
         + LegacyFormat + @"""(?:\s*,\s*[\w.]+)?\s*\)";
+    private const string InterpolatedTime = @"\{\s*(?:[\w.]+\s*:" + LegacyFormat
+        + "|" + FormattedTime + @"\s*)\}";
+    private const string InterpolatedStringStart = @"(?:\$@?|@\$)""";
 
     [GeneratedRegex(
-        @"(?:\[(?:" + LegacyTime + "|" + InterpolatedTime + @"|\{\s*" + FormattedTime
-        + @"\s*\}|(?<bracketed>)\{\s*(?<local>[A-Za-z_]\w*)\s*\})\]|\{\s*(?<local>[A-Za-z_]\w*)\s*\})[ \t]+"
-        + Channel
-        + @"|(?<builder>\b\w+)\.Append\('\['\)\.Append\(" + FormattedTime
-        + @"\)\.Append\('\]'\)\.Append\(' '\);\s*\k<builder>\.Append\(\s*""" + Channel)]
+        @"(?:\A""+|(?<=\n)[ \t]*|(?<escape>(?<!\\)(?:\\\\)*\\n)"
+        + @"|(?<!\{)\{\s*(?<newline>(?:System\.)?Environment\.NewLine)\s*\})"
+        + @"(?<row>\[(?:" + LegacyTime + "|" + InterpolatedTime
+        + @"|(?<bracketed>)\{\s*(?<local>[A-Za-z_]\w*)\s*\})\]|\{\s*(?<local>[A-Za-z_]\w*)\s*\})[ \t]+"
+        + Channel)]
     private static partial Regex TimeOnlyCliLogRow();
+
+    [GeneratedRegex(
+        @"(?<builder>\b\w+)\.Append\('\['\)\.Append\(" + FormattedTime
+        + @"\)\.Append\('\]'\)\.Append\(' '\);\s*\k<builder>\.Append\(\s*""" + Channel)]
+    private static partial Regex TimeOnlyCliLogBuilderRow();
 
     [GeneratedRegex(@"\b(?<name>[A-Za-z_]\w*)\s*=(?!=|>)")]
     private static partial Regex LocalAssignment();
 
     [GeneratedRegex(
-        @"\G\s*(?:(?<bracketed>""\[" + LegacyTime + @"\]""|\$""\[" + InterpolatedTime
-        + @"\]"")|""" + LegacyTime + @"""|\$""" + InterpolatedTime + @"""|" + FormattedTime + @")\s*;")]
+        @"\G\s*(?:(?<bracketed>""\[" + LegacyTime + @"\]""|" + InterpolatedStringStart + @"\[" + InterpolatedTime
+        + @"\]"")|""" + LegacyTime + @"""|" + InterpolatedStringStart + InterpolatedTime + @"""|" + FormattedTime + @")\s*;")]
     private static partial Regex TimeOnlyTimestampValue();
 
     [GeneratedRegex(@"\b20\d\d-[01]\d-[0-3]\d|\bnew\s+(?:System\.)?Date(?:Time(?:Offset)?|Only)\s*\(\s*20\d\d\s*,")]

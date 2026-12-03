@@ -7,7 +7,11 @@ namespace AgentStudio.TaskServer;
 public sealed record TaskServerOperatorLogWrite(string Project, string Kind, string Text,
     IReadOnlyList<string>? CardKeys, IReadOnlyList<string>? AuditIds);
 public sealed record TaskServerOperatorLogEntry(long Cursor, string Actor, DateTime TimeUtc, string Project,
-    string Kind, string Text, IReadOnlyList<string> CardKeys, IReadOnlyList<string> AuditIds);
+    string Kind, string Text, IReadOnlyList<string> CardKeys, IReadOnlyList<string> AuditIds)
+{
+    public OperatorJournalDecision? Decision { get; init; }
+    public OperatorJournalArticle? Article { get; init; }
+}
 
 public sealed partial class TaskServerStore
 {
@@ -61,8 +65,28 @@ public sealed partial class TaskServerStore
         }
     }
 
+    internal async Task<bool> ProjectOperatorDecisionAsync(TaskServerOperatorLogEntry entry, CancellationToken ct)
+    {
+        if (entry is not { Kind: "decided", Decision: not null } || entry.Project == "*")
+            throw new ArgumentException("A scoped decision receipt is required.");
+        var project = await RequireProjectAsync(entry.Project, ct);
+        lock (_operatorLogGate)
+            OperatorDecisionJournal.Project(OperatorLogPath, entry with { Project = project.Name });
+        return true;
+    }
+
+    internal async Task<OperatorJournalAttachmentResult> AttachOperatorArticleAsync(
+        OperatorJournalArticleAttachment attachment, CancellationToken ct)
+    {
+        var project = attachment.Project == "*" ? null : await RequireProjectAsync(attachment.Project, ct);
+        string[] labels = project is null ? ["*"] : [project.ProjectId, project.Name];
+        lock (_operatorLogGate)
+            return OperatorDecisionJournal.Attach(OperatorLogPath,
+                label => labels.Contains(label, StringComparer.OrdinalIgnoreCase), attachment.Targets, attachment.Article);
+    }
+
     public async Task<IReadOnlyList<TaskServerOperatorLogEntry>> ReadOperatorLogAsync(string? project, long after,
-        IReadOnlySet<string>? allowedProjects, bool includeCases, CancellationToken ct)
+        IReadOnlySet<string>? allowedProjects, bool includeCases, CancellationToken ct, string? kind = null)
     {
         await using var connection = await OpenReadyAsync(ct);
         using var lookup = Command(connection, $"SELECT {ProjectIdentityToIdSql};", ("$project", ""));
@@ -75,7 +99,7 @@ public sealed partial class TaskServerStore
             return File.ReadLines(OperatorLogPath)
                 .Select(line => JsonSerializer.Deserialize<TaskServerOperatorLogEntry>(line))
                 .OfType<TaskServerOperatorLogEntry>()
-                .Where(entry => entry.Cursor > after && Visible(entry))
+                .Where(entry => entry.Cursor > after && (kind is null || entry.Kind == kind) && Visible(entry))
                 .Take(1000).ToArray();
         }
 

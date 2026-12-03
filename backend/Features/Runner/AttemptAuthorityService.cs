@@ -1,10 +1,13 @@
 using AgentStudio.OrchestrationDecisions;
+using ExecutionAttemptLease = AgentStudio.TaskServer.Contracts.ExecutionAttemptLease;
+using ExecutionLeaseObservation = AgentStudio.TaskServer.Contracts.ExecutionLeaseObservation;
 using System.Collections.Immutable;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Nodes;
+using AgentStudio.OrchestrationDecisions;
 
 namespace AgentStudio.Runner;
 
@@ -275,7 +278,8 @@ public sealed partial class AttemptAuthorityService
         Func<DateTime>? utcNow,
         IAtomicJsonFileWriter? writer,
         Func<string, string> readArchiveText,
-        bool suppressStartupWrites = false)
+        bool suppressStartupWrites = false,
+        bool compatibilityProbe = false)
     {
         _logger = logger;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
@@ -284,10 +288,13 @@ public sealed partial class AttemptAuthorityService
         _useJournal = _writer is AtomicJsonFileWriter;
         var root = configuration["TaskRepository"];
         _path = string.IsNullOrWhiteSpace(root) ? null : Path.Combine(root, RelativePath);
-        LoadReviewRestartFences();
-        CleanupStaleTemporaryFiles();
-        _state = Load(out var recovery, out var pending);
-        if (recovery is not null)
+        if (!compatibilityProbe)
+        {
+            LoadReviewRestartFences();
+            CleanupStaleTemporaryFiles();
+        }
+        _state = Load(out var recovery, out var pending, compatibilityProbe);
+        if (recovery is not null && !compatibilityProbe)
             CompleteJournalRecovery(_state, recovery, pending);
         var requiresCompactionMigration = _state.SchemaVersion < CurrentSchemaVersion;
         if (requiresCompactionMigration && !suppressStartupWrites && _path is not null
@@ -319,6 +326,19 @@ public sealed partial class AttemptAuthorityService
     }
 
     public string? RecoverySource => _recoverySource;
+
+    internal static void VerifyServingCompatibility(string workspace)
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(
+            new Dictionary<string, string?> { ["TaskRepository"] = workspace }).Build();
+        var reader = new AttemptAuthorityService(configuration,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<AttemptAuthorityService>.Instance,
+            null, null, File.ReadAllText, suppressStartupWrites: true, compatibilityProbe: true);
+        var directory = Path.GetDirectoryName(reader._path!)!;
+        if (Directory.Exists(directory))
+            foreach (var path in Directory.EnumerateFiles(directory, ArchiveFilePattern))
+                reader.LoadArchive(path);
+    }
 
     private void WriteSchema6MigrationBackup()
     {
@@ -520,13 +540,16 @@ public sealed partial class AttemptAuthorityService
 
             var now = _utcNow();
             var current = CurrentRun(taskKey);
-            if (current is { State: AttemptLifecycleState.Leased, Lease: not null }
-                && current.Lease.ExpiresAt > now)
+            if (current is { CompletionPending: true }
+                || (current is { State: AttemptLifecycleState.Leased, Lease: not null }
+                    && current.Lease.ExpiresAt > now))
             {
                 return new AttemptWriteResult(
                     AttemptWriteStatus.InvalidState,
                     current.AttemptId,
-                    $"Task '{Normalize(taskKey)}' is leased by '{current.Lease.ExecutorId}' until {current.Lease.ExpiresAt:o}.",
+                    current.CompletionPending
+                        ? "The current attempt owns pending completion."
+                        : $"Task '{Normalize(taskKey)}' is leased by '{current.Lease!.ExecutorId}' until {current.Lease.ExpiresAt:o}.",
                     RunAttempt: ToDto(current));
             }
 
@@ -577,6 +600,7 @@ public sealed partial class AttemptAuthorityService
             run.TerminalAt = now;
             run.TerminalOutcome = "operator-revoked";
             run.TerminalReason = reason;
+            run.CompletionPending = false;
             NextFenceLocked(taskKey);
             PersistLocked();
             return true;
@@ -622,7 +646,9 @@ public sealed partial class AttemptAuthorityService
         string executorId,
         int? requestedTtlSeconds,
         string? leaseId = null,
-        Func<string?>? beforeRenew = null)
+        Func<string?>? beforeRenew = null,
+        string? expectedTaskKey = null,
+        bool finalizing = false)
     {
         lock (_gate)
         {
@@ -639,7 +665,8 @@ public sealed partial class AttemptAuthorityService
                         replayRejection, RunAttempt: ToDto(replayed));
             }
             var validation = ValidateRunWriteLocked(
-                write, executorId, recordIdempotency: false, idempotencyScope: "renew", leaseId: leaseId);
+                write, executorId, recordIdempotency: false, idempotencyScope: "renew", leaseId: leaseId,
+                expectedTaskKey: expectedTaskKey, allowExpired: finalizing);
             if (validation.Status != AttemptWriteStatus.Accepted) return validation;
             var run = FindRun(write.AttemptId)!;
             // A worker-start receipt must be durable before this heartbeat can
@@ -652,6 +679,7 @@ public sealed partial class AttemptAuthorityService
             var now = _utcNow();
             run.Lease!.ExpiresAt = now.Add(NormalizeTtl(requestedTtlSeconds));
             run.Lease.LastHeartbeat = now;
+            run.CompletionPending |= finalizing;
             run.IdempotencyKeys.Add(DeliveryKey("renew", write.IdempotencyKey));
             PersistLocked();
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
@@ -702,6 +730,9 @@ public sealed partial class AttemptAuthorityService
                 write, executorId, recordIdempotency: false, idempotencyScope: "release", leaseId: leaseId);
             if (validation.Status != AttemptWriteStatus.Accepted) return validation;
             var run = FindRun(write.AttemptId)!;
+            if (run.CompletionPending)
+                return new AttemptWriteResult(AttemptWriteStatus.InvalidState, run.AttemptId,
+                    "The current attempt owns pending completion.", RunAttempt: ToDto(run));
             run.IdempotencyKeys.Add(deliveryKey);
             if (!Terminal(run.State)) run.State = AttemptLifecycleState.Pending;
             PersistLocked();
@@ -769,9 +800,15 @@ public sealed partial class AttemptAuthorityService
             var deliveryKey = DeliveryKey("settle", request.Write.IdempotencyKey);
             if (existing is not null && existing.IdempotencyKeys.Contains(deliveryKey))
             {
-                var duplicateStatus = IsCurrentRun(existing)
-                    ? AttemptWriteStatus.Duplicate
-                    : AttemptWriteStatus.Superseded;
+                var duplicateStatus = !MatchesAttemptEpoch(request.Write.AuthorityEpoch, existing.AuthorityEpoch)
+                    ? AttemptWriteStatus.AuthorityEpochMismatch
+                    : request.Write.Fence != existing.LastFence
+                      || (request.LeaseId is not null && !Same(existing.Lease?.LeaseId, request.LeaseId))
+                      || (request.ExecutorId is not null && !Same(existing.Lease?.ExecutorId, request.ExecutorId))
+                        ? AttemptWriteStatus.StaleFence
+                        : request.ExpectedTaskKey is not null && !Same(existing.TaskKey, request.ExpectedTaskKey)
+                            ? AttemptWriteStatus.SubjectMismatch
+                            : IsCurrentRun(existing) ? AttemptWriteStatus.Duplicate : AttemptWriteStatus.Superseded;
                 return new AttemptWriteResult(duplicateStatus, existing.AttemptId, RunAttempt: ToDto(existing));
             }
 
@@ -781,7 +818,8 @@ public sealed partial class AttemptAuthorityService
                 recordIdempotency: false,
                 idempotencyScope: "settle",
                 leaseId: request.LeaseId,
-                expectedTaskKey: request.ExpectedTaskKey);
+                expectedTaskKey: request.ExpectedTaskKey,
+                allowExpired: request.RequiresCompletionReceipt && existing?.CompletionPending == true);
             if (validation.Status != AttemptWriteStatus.Accepted) return validation;
             var run = FindRun(request.Write.AttemptId)!;
             var normalizedOutcome = Normalize(request.Outcome).ToLowerInvariant();
@@ -828,6 +866,7 @@ public sealed partial class AttemptAuthorityService
             }
 
             run.IdempotencyKeys.Add(deliveryKey);
+            run.CompletionPending |= request.RequiresCompletionReceipt;
             run.State = normalizedOutcome is "done" or "noop"
                 ? AttemptLifecycleState.Completed
                 : normalizedOutcome is "cancelled" or "stopped" ? AttemptLifecycleState.Cancelled : AttemptLifecycleState.Failed;
@@ -847,6 +886,33 @@ public sealed partial class AttemptAuthorityService
             }
             PersistLocked();
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, run.AttemptId, RunAttempt: ToDto(run));
+        }
+    }
+
+    internal void RecordRemoteCompletionReceipt(string attemptId, RemoteRunCompletionResponse response)
+    {
+        lock (_gate)
+        {
+            var run = FindRun(attemptId)!;
+            var previousReceipt = run.CompletionReceipt;
+            var wasPending = run.CompletionPending;
+            run.CompletionReceipt = response;
+            run.CompletionPending = false;
+            try
+            {
+                PersistLocked(flushJournalDirectory: true);
+            }
+            catch
+            {
+                // A failed write can leave the new receipt readable during
+                // reload, even though the write never confirmed durability.
+                var restored = FindRun(attemptId) ?? run;
+                restored.CompletionReceipt = previousReceipt;
+                restored.CompletionPending = wasPending;
+                _recordHashes.Remove("r:" + restored.AttemptId);
+                _recordSnapshots.Remove("r:" + restored.AttemptId);
+                throw;
+            }
         }
     }
 
@@ -880,6 +946,12 @@ public sealed partial class AttemptAuthorityService
                     return new AttemptWriteResult(AttemptWriteStatus.AuthorityEpochMismatch, duplicate.AttemptId, ReviewAttempt: ToDto(duplicate));
                 return new AttemptWriteResult(AttemptWriteStatus.Duplicate, duplicate.AttemptId, ReviewAttempt: ToDto(duplicate));
             }
+
+            if (request.ExpectedScheduledRetryAttemptId is { } predecessor
+                && (CurrentReview(request.TaskKey) is not { PendingInfrastructureRetryAt: not null } scheduled
+                    || !Same(scheduled.AttemptId, predecessor)))
+                return new AttemptWriteResult(AttemptWriteStatus.Superseded, predecessor,
+                    "The scheduled review retry no longer owns this delivery.");
 
             var run = FindRun(request.SourceRunAttemptId);
             var expectedSha = Normalize(request.ExpectedResultSha).ToLowerInvariant();
@@ -990,6 +1062,8 @@ public sealed partial class AttemptAuthorityService
             _state.ReviewAttempts.Add(attempt);
             _state.CurrentReviewByTask[attempt.TaskKey] = attempt.AttemptId;
             _state.CurrentSubjectByTask[attempt.TaskKey] = subject;
+            if (request.ExpectedScheduledRetryAttemptId is not null)
+                ClearReviewInfrastructureRetryLocked(current!);
             PersistLocked();
             return new AttemptWriteResult(AttemptWriteStatus.Accepted, attempt.AttemptId, ReviewAttempt: ToDto(attempt));
         }
@@ -1056,7 +1130,8 @@ public sealed partial class AttemptAuthorityService
         string hostId,
         int? requestedTtlSeconds,
         string idempotencyKey,
-        string? instanceId)
+        string? instanceId,
+        bool allowPlanReaderProbe = false)
     {
         if (_reviewRestartFences.Contains("*") || _reviewRestartFences.Contains(hostId))
             return new AttemptWriteResult(AttemptWriteStatus.InvalidState, review.AttemptId,
@@ -1084,6 +1159,9 @@ public sealed partial class AttemptAuthorityService
         }
         if (!IsCurrentReview(review) || Terminal(review.State))
             return new AttemptWriteResult(AttemptWriteStatus.Superseded, review.AttemptId, ReviewAttempt: ToDto(review));
+        if (review.PlanReaderHold is not null && (!allowPlanReaderProbe || !IsReviewedDeliveryCurrentLocked(review)))
+            return new AttemptWriteResult(AttemptWriteStatus.InvalidState, review.AttemptId,
+                "The Task Server review plan reader is on hold.", ReviewAttempt: ToDto(review));
         var now = _utcNow();
         var deferredUntil = review.DeferredUntilFor(executorId);
         if (deferredUntil > now)
@@ -1278,6 +1356,8 @@ public sealed partial class AttemptAuthorityService
             {
                 var candidate = _state.ReviewAttempts
                     .Where(review => IsCurrentReview(review) && !Terminal(review.State))
+                    .Where(review => review.PlanReaderHold is null
+                        || (admission is not null && IsReviewedDeliveryCurrentLocked(review)))
                     .Where(review => review.PlanFailure?.Waits(now) != true)
                     .Where(review => review.Lease is null || review.Lease.ExpiresAt <= now)
                     .Where(review => review.DeferredUntilFor(executorId).GetValueOrDefault() <= now)
@@ -1322,17 +1402,22 @@ public sealed partial class AttemptAuthorityService
                     // current - so double execution costs wasted work, not
                     // correctness, and the poller can move straight to the
                     // next claimable attempt instead.
-                    RequeueExpiredReviewLeaseLocked(candidate, expiredLease, now);
-                    continue;
+                    if (candidate.PlanReaderHold is null)
+                    {
+                        RequeueExpiredReviewLeaseLocked(candidate, expiredLease, now);
+                        continue;
+                    }
+                    ReleaseUndeliveredReviewClaimLocked(candidate);
                 }
 
-                return ClaimReview(
-                    candidate.AttemptId,
+                _dirtyRecordIds.Add("v:" + candidate.AttemptId);
+                return ClaimReviewLocked(
+                    candidate,
                     executorId,
                     hostId,
                     requestedTtlSeconds,
                     $"v1-review-claim:{executorId}:{instanceId}:{candidate.AttemptId}",
-                    instanceId);
+                    instanceId, allowPlanReaderProbe: true);
             }
             return new AttemptWriteResult(AttemptWriteStatus.NotFound, string.Empty);
         }
@@ -1413,7 +1498,7 @@ public sealed partial class AttemptAuthorityService
         {
             var pending = _state.ReviewAttempts
                 .Where(IsCurrentReview)
-                .Where(review => review.State == AttemptLifecycleState.Pending)
+                .Where(review => review.State == AttemptLifecycleState.Pending && review.PlanReaderHold is null)
                 .OrderByDescending(review => review.Priority == "urgent")
                 .ThenBy(review => review.CreatedAt)
                 .ThenBy(review => review.AttemptId)
@@ -1726,6 +1811,7 @@ public sealed partial class AttemptAuthorityService
             var review = FindReview(attemptId);
             return review is not null && IsCurrentReview(review)
                    && review.PendingInfrastructureRetryAt is { } dueAt
+                   && review.PlanReaderHold is null
                 ? _utcNow() - dueAt
                 : null;
         }
@@ -1935,11 +2021,16 @@ public sealed partial class AttemptAuthorityService
         {
             var review = FindReview(attemptId);
             if (review is null) return;
-            review.PendingInfrastructureRetryAt = null;
-            review.PendingInfrastructureRetryNumber = null;
-            review.PendingInfrastructureRetryReason = null;
+            ClearReviewInfrastructureRetryLocked(review);
             PersistLocked();
         }
+    }
+
+    private static void ClearReviewInfrastructureRetryLocked(ReviewAttemptRecord review)
+    {
+        review.PendingInfrastructureRetryAt = null;
+        review.PendingInfrastructureRetryNumber = null;
+        review.PendingInfrastructureRetryReason = null;
     }
 
     internal bool ReviewCheckoutRetryFailedOnHost(string attemptId, string hostId)
@@ -2287,14 +2378,16 @@ public sealed partial class AttemptAuthorityService
     public AttemptWriteResult ReplanPendingReview(
         string attemptId,
         AgentStudio.TaskServer.Contracts.ReviewPlanDto plan)
-        => ReplanPendingReview(attemptId, plan, observed: null);
+        => ReplanPendingReview(attemptId, plan, observed: null, planReaderValidated: false);
 
     internal AttemptWriteResult ReplanPendingReview(
-        ReviewAttemptDto observed, AgentStudio.TaskServer.Contracts.ReviewPlanDto plan)
-        => ReplanPendingReview(observed.AttemptId, plan, observed);
+        ReviewAttemptDto observed, AgentStudio.TaskServer.Contracts.ReviewPlanDto plan,
+        bool planReaderValidated = false)
+        => ReplanPendingReview(observed.AttemptId, plan, observed, planReaderValidated);
 
     private AttemptWriteResult ReplanPendingReview(
-        string attemptId, AgentStudio.TaskServer.Contracts.ReviewPlanDto plan, ReviewAttemptDto? observed)
+        string attemptId, AgentStudio.TaskServer.Contracts.ReviewPlanDto plan, ReviewAttemptDto? observed,
+        bool planReaderValidated)
     {
         ArgumentNullException.ThrowIfNull(plan);
         lock (_gate)
@@ -2308,8 +2401,12 @@ public sealed partial class AttemptAuthorityService
                     attemptId,
                     "ReviewAttempt is no longer queued; a claimed attempt keeps its frozen plan.",
                     ReviewAttempt: ToDto(review));
+            if (review.PlanReaderHold is not null && !planReaderValidated)
+                return new AttemptWriteResult(AttemptWriteStatus.InvalidState, attemptId,
+                    "The Task Server review plan reader is on hold.", ReviewAttempt: ToDto(review));
             if (observed is not null && (!IsCurrentReview(review) || !IsReviewedDeliveryCurrentLocked(review)
                 || review.LastFence != observed.LastFence || review.AuthorityEpoch != observed.AuthorityEpoch
+                || review.PlanReaderHold != observed.PlanReaderHold
                 || !ReferenceEquals(review.Subject.Plan, observed.Subject.Plan)))
                 return new AttemptWriteResult(AttemptWriteStatus.InvalidState, attemptId,
                     "ReviewAttempt changed since capability inventory was observed.", ReviewAttempt: ToDto(review));
@@ -2318,7 +2415,10 @@ public sealed partial class AttemptAuthorityService
             {
                 review.Subject.Plan = SealReviewPlan(plan, review.Subject.ExpectedResultSha);
                 review.Subject.Digest = null;
+                review.PlanReaderHold = null;
                 review.PlanFailure = null;
+                review.CapabilityBlockedSince = null;
+                review.MissingCapabilities = null;
                 if (_state.CurrentSubjectByTask.ContainsKey(review.TaskKey))
                     _state.CurrentSubjectByTask[review.TaskKey] = review.Subject;
             }
@@ -2370,24 +2470,40 @@ public sealed partial class AttemptAuthorityService
         lock (_gate)
         {
             var now = _utcNow();
-            bool Holds(AttemptLeaseDto? lease)
-                => lease is not null && lease.ExpiresAt > now
-                   && string.Equals(lease.ExecutorId, executorId, StringComparison.OrdinalIgnoreCase);
-            return _state.RunAttempts
-                .Where(run => run.State == AttemptLifecycleState.Leased)
-                .Select(ToDto)
-                .Where(run => Holds(run.Lease))
-                .Select(run => new ExecutorActiveAttempt("coding", run.AttemptId, run.TaskKey, run.Lease!.AcquiredAt))
-                // A superseded review still runs on the host until it reports.
-                .Concat(_state.ReviewAttempts
-                    .Where(review => review.State == AttemptLifecycleState.Leased)
-                    .Select(ToDto)
-                    .Where(review => Holds(review.Lease))
-                    .Select(review => new ExecutorActiveAttempt(
-                        "review", review.AttemptId, review.TaskKey, review.Lease!.AcquiredAt)))
-                .OrderBy(attempt => attempt.AcquiredAt)
+            return ActiveExecutorLeases(now)
+                .Where(attempt => string.Equals(attempt.Lease.ExecutorId, executorId, StringComparison.OrdinalIgnoreCase))
+                .OrderBy(attempt => attempt.Lease.AcquiredAt)
+                .Select(attempt => new ExecutorActiveAttempt(attempt.Kind, attempt.Id, attempt.Key, attempt.Lease.AcquiredAt))
                 .ToList();
         }
+    }
+
+    internal ExecutionLeaseObservation ReadExecutionLeases()
+    {
+        lock (_gate)
+        {
+            var now = _utcNow();
+            var attempts = ActiveExecutorLeases(now)
+                .OrderByDescending(attempt => attempt.Lease.AcquiredAt)
+                .ThenBy(attempt => attempt.Id, StringComparer.Ordinal)
+                .Take(ExecutionLeaseObservation.Limit + 1)
+                .Select(attempt => new ExecutionAttemptLease(attempt.Kind, attempt.Id, null, null, attempt.Key,
+                    attempt.Lease.ExecutorId, attempt.Lease.LeaseInstanceId, attempt.Lease.HostId,
+                    attempt.Lease.AcquiredAt, attempt.Lease.ExpiresAt)).ToArray();
+            return new(now, attempts.Take(ExecutionLeaseObservation.Limit).ToArray(),
+                attempts.Length > ExecutionLeaseObservation.Limit);
+        }
+    }
+
+    private IEnumerable<(string Kind, string Id, string Key, AttemptLeaseRecord Lease)> ActiveExecutorLeases(DateTime now)
+    {
+        foreach (var run in _state.RunAttempts)
+            if (run.State == AttemptLifecycleState.Leased && run.Lease is { } lease && lease.ExpiresAt > now)
+                yield return ("coding", run.AttemptId, run.TaskKey, lease);
+        // A superseded review can still run under its lease until it reports.
+        foreach (var review in _state.ReviewAttempts)
+            if (review.State == AttemptLifecycleState.Leased && review.Lease is { } lease && lease.ExpiresAt > now)
+                yield return ("review", review.AttemptId, review.TaskKey, lease);
     }
 
     internal IReadOnlyList<ReviewAttemptDto> ListReviewAttemptsOwnedByExecutorHost(
@@ -2689,6 +2805,20 @@ public sealed partial class AttemptAuthorityService
         }
     }
 
+    // Keep the live-lease read and the receiving card write in the same fence as AcquireRun.
+    internal T WithRoutingFence<T>(string taskKey, Func<RunAttemptDto?, bool, T> action)
+    {
+        lock (_gate)
+        {
+            var run = CurrentRun(taskKey);
+            var review = CurrentReview(taskKey);
+            var now = _utcNow();
+            var leased = run is { State: AttemptLifecycleState.Leased, Lease: { } runLease } && runLease.ExpiresAt > now
+                || review is { State: AttemptLifecycleState.Leased, Lease: { } reviewLease } && reviewLease.ExpiresAt > now;
+            return action(run is null ? null : ToDto(run), leased);
+        }
+    }
+
     public ReviewAttemptDto? GetReview(string attemptId)
     {
         lock (_gate)
@@ -2743,6 +2873,30 @@ public sealed partial class AttemptAuthorityService
                 NormalizeNull(review.Lease?.HostId), review.TerminalAt,
                 review.PendingInfrastructureRetryNumber);
         return builder.ToImmutable();
+    }
+
+    /// <summary>
+    /// Run attempts in a terminal state, including archived attempts, and
+    /// live attempts whose lease expired before <paramref name="leaseExpiredBeforeUtc"/>.
+    /// Used to recover usage receipts after missed completions (AGT-4660).
+    /// </summary>
+    public IReadOnlyList<(string TaskKey, string AttemptId)> EndedRunAttempts(
+        DateTime leaseExpiredBeforeUtc)
+    {
+        List<(string TaskKey, string AttemptId)> live;
+        lock (_gate)
+            live = _state.RunAttempts
+                .Where(run => Terminal(run.State)
+                    || (run.Lease is { } lease && lease.ExpiresAt < leaseExpiredBeforeUtc))
+                .Select(run => (run.TaskKey, run.AttemptId))
+                .ToList();
+
+        // Take the live snapshot first so a concurrent compaction can only
+        // duplicate an attempt across the snapshots, never hide it.
+        return live.Concat(ArchiveIndex("run-receipt-sweep").Values
+                .SelectMany(entry => entry.RunTaskKeys.Select(run => (run.Value, run.Key))))
+            .Distinct()
+            .ToList();
     }
 
     /// <summary>One pass over the run records for a read of card quota waits.</summary>
@@ -2908,7 +3062,8 @@ public sealed partial class AttemptAuthorityService
         bool recordIdempotency,
         string idempotencyScope,
         string? leaseId = null,
-        string? expectedTaskKey = null)
+        string? expectedTaskKey = null,
+        bool allowExpired = false)
     {
         if (Blank(write.AttemptId) || write.Fence <= 0 || write.AuthorityEpoch <= 0 || Blank(write.IdempotencyKey))
             return InvalidRun("AttemptId, Fence, AuthorityEpoch, and IdempotencyKey are required.");
@@ -2926,7 +3081,7 @@ public sealed partial class AttemptAuthorityService
         if (run.State != AttemptLifecycleState.Leased)
             return new AttemptWriteResult(AttemptWriteStatus.InvalidState, run.AttemptId,
                 $"RunAttempt is {run.State} and no longer has write authority.", RunAttempt: ToDto(run));
-        if (run.Lease is null || run.Lease.ExpiresAt <= _utcNow())
+        if (run.Lease is null || (!allowExpired && run.Lease.ExpiresAt <= _utcNow()))
             return new AttemptWriteResult(AttemptWriteStatus.LeaseExpired, run.AttemptId, RunAttempt: ToDto(run));
         if (!Blank(executorId) && !Same(run.Lease.ExecutorId, executorId))
             return new AttemptWriteResult(AttemptWriteStatus.StaleFence, run.AttemptId, "Executor does not own this lease.", RunAttempt: ToDto(run));
@@ -3105,10 +3260,11 @@ public sealed partial class AttemptAuthorityService
     private ReviewAttemptRecord? FindIdempotentReview(string taskKey, string key) => _state.ReviewAttempts.FirstOrDefault(
         x => Same(x.TaskKey, taskKey) && x.IdempotencyKeys.Contains(key));
 
-    private AuthorityState Load(out JournalRecoveryIntent? recovery, out JournalRecoveryIntent? pending)
+    private AuthorityState Load(out JournalRecoveryIntent? recovery, out JournalRecoveryIntent? pending,
+        bool compatibilityProbe = false)
     {
         pending = _useJournal && _path is not null ? ReadJournalRecoveryIntent() : null;
-        var state = LoadSnapshot(pending, out recovery);
+        var state = LoadSnapshot(pending, out recovery, compatibilityProbe);
         if (recovery is not null)
         {
             // Fence after replay. A later delta can carry the old epoch and live leases.
@@ -3118,7 +3274,54 @@ public sealed partial class AttemptAuthorityService
         return state;
     }
 
-    private AuthorityState LoadSnapshot(JournalRecoveryIntent? pending, out JournalRecoveryIntent? recovery)
+    private static AuthorityState ReadSnapshot(string text)
+    {
+        // Check the schema before binding the full snapshot: a newer schema may
+        // change field types, and that JSON failure must not look like corruption
+        // that backup recovery could paper over with an older snapshot.
+        var declaredSchema = ReadDeclaredSchemaVersion(text);
+        if (declaredSchema is { } schema && (schema < 0 || schema > CurrentSchemaVersion))
+            throw new UnsupportedAuthoritySchemaException(schema);
+        var state = JsonSerializer.Deserialize<AuthorityState>(text, JsonOptions)
+            ?? throw new InvalidDataException("Attempt authority snapshot contained null.");
+        if (state.SchemaVersion < 0 || state.SchemaVersion > CurrentSchemaVersion)
+            throw new UnsupportedAuthoritySchemaException(state.SchemaVersion);
+        return state;
+    }
+
+    private static int? ReadDeclaredSchemaVersion(string text)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(text);
+            if (document.RootElement.ValueKind != JsonValueKind.Object) return null;
+            // The serializer binds the last duplicate property, so the probe must judge the same one.
+            JsonElement? declared = null;
+            foreach (var property in document.RootElement.EnumerateObject())
+            {
+                if (string.Equals(property.Name, "schemaVersion", StringComparison.OrdinalIgnoreCase))
+                    declared = property.Value;
+            }
+            if (declared is not { ValueKind: JsonValueKind.Number } number) return null;
+            if (number.TryGetInt64(out var value)) return (int)Math.Clamp(value, int.MinValue, int.MaxValue);
+            // Only an integer literal beyond Int64 is a (future) schema; fractions and exponents are corruption.
+            var raw = number.GetRawText();
+            return raw.TrimStart('-').All(char.IsAsciiDigit)
+                ? (raw.StartsWith('-') ? int.MinValue : int.MaxValue)
+                : null;
+        }
+        catch (JsonException)
+        {
+            // Malformed text: let full deserialization report the corruption.
+            return null;
+        }
+    }
+
+    private sealed class UnsupportedAuthoritySchemaException(int schemaVersion)
+        : NotSupportedException($"Attempt authority schema {schemaVersion} is incompatible.");
+
+    private AuthorityState LoadSnapshot(JournalRecoveryIntent? pending, out JournalRecoveryIntent? recovery,
+        bool compatibilityProbe)
     {
         recovery = null;
         if (_path is null) return new AuthorityState();
@@ -3126,12 +3329,12 @@ public sealed partial class AttemptAuthorityService
         {
             if (!File.Exists(_path + ".bak"))
             {
-                if (pending is not null)
+                if (pending is not null || (compatibilityProbe
+                    && (File.Exists(JournalPath) || File.Exists(JournalPath + ".bak"))))
                     throw new InvalidDataException("Attempt authority journal recovery requires a snapshot.");
                 return new AuthorityState();
             }
-            var backup = JsonSerializer.Deserialize<AuthorityState>(File.ReadAllText(_path + ".bak"), JsonOptions)
-                ?? throw new InvalidDataException("Attempt authority backup contained null.");
+            var backup = ReadSnapshot(File.ReadAllText(_path + ".bak"));
             recovery = ReplayJournal(backup, pending);
             backup.AuthorityEpoch++;
             FenceRecoveredAttempts(backup);
@@ -3141,21 +3344,19 @@ public sealed partial class AttemptAuthorityService
             return backup;
         }
         string? primaryText = null;
+        AuthorityState state;
         try
         {
             primaryText = File.ReadAllText(_path);
-            var state = JsonSerializer.Deserialize<AuthorityState>(primaryText, JsonOptions)
-                ?? throw new InvalidDataException("Attempt authority primary contained null.");
+            state = ReadSnapshot(primaryText);
             recovery = ReplayJournal(state, pending);
-            return state;
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not UnsupportedAuthoritySchemaException)
         {
             var backupPath = _path + ".bak";
             try
             {
-                var backup = JsonSerializer.Deserialize<AuthorityState>(File.ReadAllText(backupPath), JsonOptions)
-                    ?? throw new InvalidDataException("Attempt authority backup contained null.");
+                var backup = ReadSnapshot(File.ReadAllText(backupPath));
                 var corruptText = primaryText ?? File.ReadAllText(_path);
                 recovery = ReplayJournal(backup, pending);
                 backup.LastFenceByTask = new Dictionary<string, long>(
@@ -3166,6 +3367,8 @@ public sealed partial class AttemptAuthorityService
                 // A recovered epoch uses a new numeric fence range as well, so
                 // a lease whose last write was lost cannot reuse its old fence.
                 FenceRecoveredAttempts(backup);
+                if (compatibilityProbe) return backup;
+
                 var quarantinedPath = _path + $".corrupt-{_utcNow():yyyyMMdd-HHmmss}-{Guid.NewGuid():N}.json";
                 // Journal recovery may still need the epoch and fences readable from this
                 // file if interrupted before it publishes the replacement snapshot.
@@ -3184,6 +3387,22 @@ public sealed partial class AttemptAuthorityService
                     new AggregateException(ex, backupFailure));
             }
         }
+        if (compatibilityProbe && File.Exists(_path + ".bak"))
+        {
+            try
+            {
+                _ = ReadSnapshot(File.ReadAllText(_path + ".bak"));
+            }
+            catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException
+                or UnauthorizedAccessException)
+            {
+                // The primary and journal replayed successfully, as normal startup
+                // would. Keep rejecting recognizable unsupported schemas, but
+                // tolerate a malformed or unreadable spare.
+                _logger.LogDebug(ex, "Ignoring malformed attempt authority backup after primary replay.");
+            }
+        }
+        return state;
     }
 
     private static Dictionary<string, long> ReadRecoverableFences(string text)
@@ -3310,7 +3529,7 @@ public sealed partial class AttemptAuthorityService
         .SelectMany(key => scopes.Select(scope => DeliveryKey(scope, key)))
         .ToHashSet(StringComparer.Ordinal);
 
-    private void PersistLocked(bool forceCompaction = false)
+    private void PersistLocked(bool forceCompaction = false, bool flushJournalDirectory = false)
     {
         if (_path is null)
         {
@@ -3327,7 +3546,7 @@ public sealed partial class AttemptAuthorityService
             var boardSnapshot = BuildBoardSnapshotLocked();
             if (_useJournal && !forceCompaction && File.Exists(_path))
             {
-                if (AppendJournalDelta()
+                if (AppendJournalDelta(flushJournalDirectory)
                     && (_journalEntries >= 256 || new FileInfo(JournalPath).Length >= 8 * 1024 * 1024))
                     CheckpointJournal();
             }
@@ -3550,7 +3769,7 @@ public sealed partial class AttemptAuthorityService
                 && _utcNow() - (review.TerminalAt ?? review.CreatedAt) >= TerminalRetentionAge);
     }
 
-    private bool AppendJournalDelta()
+    private bool AppendJournalDelta(bool flushJournalDirectory)
     {
         var nextHashes = new Dictionary<string, string>(StringComparer.Ordinal);
         var nextSnapshots = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
@@ -3647,7 +3866,8 @@ public sealed partial class AttemptAuthorityService
             journal.Write(SHA256.HashData(payload));
             journal.Write(payload);
             journal.Flush(flushToDisk: AtomicJsonFileWriter.FlushesToDisk);
-            if (firstJournalWrite) AtomicJsonFileWriter.FlushDirectory(JournalPath);
+            if (firstJournalWrite || flushJournalDirectory)
+                AtomicJsonFileWriter.FlushDirectory(JournalPath);
         }
         catch
         {
@@ -3948,7 +4168,7 @@ public sealed partial class AttemptAuthorityService
         var protectedRunIds = new HashSet<string>(
             _state.CurrentRunByTask.Where(pair => !_terminalTaskKeys.Contains(pair.Key)).Select(pair => pair.Value),
             StringComparer.OrdinalIgnoreCase);
-        foreach (var run in _state.RunAttempts.Where(run => !Terminal(run.State)))
+        foreach (var run in _state.RunAttempts.Where(run => !Terminal(run.State) || run.CompletionPending))
             protectedRunIds.Add(run.AttemptId);
         // The result handoff endpoint promises a 30-day recovery window.
         foreach (var run in _state.RunAttempts.Where(run => _terminalTaskKeys.Contains(run.TaskKey)
@@ -4088,7 +4308,7 @@ public sealed partial class AttemptAuthorityService
 
     private RunAttemptRecord? FindArchivedRun(string attemptId)
         => ArchiveIndex("attempt-read", waitForBuild: false)
-            .Where(entry => entry.Value.RunIds.Contains(attemptId))
+            .Where(entry => entry.Value.RunTaskKeys.ContainsKey(attemptId))
             .Select(entry => entry.Key)
             .Where(File.Exists)
             .OrderBy(path => path, StringComparer.Ordinal)
@@ -4233,13 +4453,19 @@ public sealed partial class AttemptAuthorityService
     }
 
     private static ArchiveIndexEntry IndexArchive(AuthorityArchive archive)
-        => new(
+    {
+        var runTaskKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var run in archive.RunAttempts)
+            runTaskKeys.TryAdd(run.AttemptId, run.TaskKey);
+
+        return new(
             archive.RunAttempts.Select(run => run.TaskKey)
                 .Concat(archive.ReviewAttempts.Select(review => review.TaskKey))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase),
-            archive.RunAttempts.Select(run => run.AttemptId).ToHashSet(StringComparer.OrdinalIgnoreCase),
+            runTaskKeys,
             archive.ReviewAttempts.Select(review => review.AttemptId).ToHashSet(StringComparer.OrdinalIgnoreCase),
             DeliveryRefs(archive.RunAttempts, archive.ReviewAttempts).ToList());
+    }
 
     private AuthorityArchive LoadArchive(string path)
     {
@@ -4248,6 +4474,8 @@ public sealed partial class AttemptAuthorityService
             var archive = JsonSerializer.Deserialize<AuthorityArchive>(
                 _readArchiveText(path),
                 JsonOptions) ?? new AuthorityArchive();
+            if (archive.SchemaVersion < 0 || archive.SchemaVersion > ArchiveSchemaVersion)
+                throw new UnsupportedAuthoritySchemaException(archive.SchemaVersion);
             archive.RunAttempts ??= [];
             archive.ReviewAttempts ??= [];
             NormalizeRecords(archive.RunAttempts, archive.ReviewAttempts, migrateUnscopedIdempotency: false);
@@ -4431,7 +4659,9 @@ public sealed partial class AttemptAuthorityService
         EvidenceDigests: run.EvidenceDigests,
         ResultEnvelope: run.ResultEnvelope,
         ResultEnvelopeDigest: run.ResultEnvelopeDigest,
-        BriefVersion: run.BriefVersion);
+        BriefVersion: run.BriefVersion,
+        CompletionPending: run.CompletionPending,
+        CompletionReceipt: run.CompletionReceipt);
     private static ReviewAttemptDto ToDto(ReviewAttemptRecord review) => new(
         AttemptId: review.AttemptId,
         TaskKey: review.TaskKey,
@@ -4449,7 +4679,7 @@ public sealed partial class AttemptAuthorityService
         FailureClassification: review.FailureClassification,
         TestedResultSha: review.TestedResultSha,
         TerminalReason: review.TerminalReason,
-        Reports: review.Reports.Select(ToDto).ToList());
+        Reports: review.Reports.Select(ToDto).ToList()) { PlanReaderHold = review.PlanReaderHold };
     private static ReviewReportDeliveryDto ToDto(ReviewReportDeliveryRecord report) => new(
         IdempotencyKey: report.IdempotencyKey,
         Fence: report.Fence,
@@ -4562,7 +4792,7 @@ public sealed partial class AttemptAuthorityService
 
     private sealed record ArchiveIndexEntry(
         IReadOnlySet<string> TaskKeys,
-        IReadOnlySet<string> RunIds,
+        IReadOnlyDictionary<string, string> RunTaskKeys,
         IReadOnlySet<string> ReviewIds,
         IReadOnlyList<AttemptIndexedDeliveryRef> DeliveryRefs);
 
@@ -4591,6 +4821,8 @@ public sealed partial class AttemptAuthorityService
 
     private sealed class RunAttemptRecord
     {
+        public bool CompletionPending { get; set; }
+        public RemoteRunCompletionResponse? CompletionReceipt { get; set; }
         public ReviewPlanFailure? PlanFailure { get; set; }
         public string? BriefVersion { get; set; }
         public string AttemptId { get; set; } = string.Empty;
@@ -4665,8 +4897,13 @@ public sealed partial class AttemptAuthorityService
         /// <summary>UTC time the bounded-backoff infrastructure retry becomes due, or
         /// null while none is scheduled. See <see cref="ScheduleReviewInfrastructureRetry"/>.</summary>
         public DateTime? PendingInfrastructureRetryAt { get; set; }
+
+        public DateTime? CapabilityBlockedSince { get; set; }
+        public IReadOnlyList<string>? MissingCapabilities { get; set; }
+
         public int? PendingInfrastructureRetryNumber { get; set; }
         public string? PendingInfrastructureRetryReason { get; set; }
+        public ReviewPlanReaderHold? PlanReaderHold { get; set; }
     }
 
     private sealed record ReviewExecutorDeferral(string ExecutorId, DateTime Until);

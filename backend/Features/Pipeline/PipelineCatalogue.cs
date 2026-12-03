@@ -60,6 +60,18 @@ public static class PipelineCatalogue
     public const string ConceptSightReviewGateStepId = "post-concept-sight-review";
     public const string ConceptPromotionStepId = "post-concept-promotion";
     public const string RemoteConceptFitStepId = "aspect-concept-fit";
+    public const string CodeQualityFinderStepId = "aspect-code-quality";
+
+    public static readonly PipelineStep CodeQualityVerifierStep = new()
+    {
+        Id = ReviewFindingVerificationPolicy.StepId,
+        WorkClass = SelectionWorkClasses.Review,
+        DisplayName = "Code quality verifier",
+        Kind = StepKind.Aspect,
+        DependsOn = [CodeQualityFinderStepId],
+        DefaultEnabled = false,
+        Idempotent = true,
+    };
 
     /// <summary>Remote Review content check for concept deliveries; the local concept pipeline stays unchanged.</summary>
     public static readonly PipelineStep RemoteConceptFitStep = new()
@@ -82,7 +94,7 @@ public static class PipelineCatalogue
     public static readonly string[] AspectStepIds =
     {
         RequirementFitStepId,
-        "aspect-code-quality",
+        CodeQualityFinderStepId,
         "aspect-documentation-impact",
         "aspect-tests-and-evidence",
         "aspect-visual-review",
@@ -583,6 +595,7 @@ public static class PipelineCatalogue
     public static PipelineStep? FindStep(string? id) =>
         All.SelectMany(pipeline => pipeline.AllSteps)
             .Append(AbortReviewStep)
+            .Append(CodeQualityVerifierStep)
             .FirstOrDefault(step => string.Equals(step.Id, id, StringComparison.OrdinalIgnoreCase));
 
     private static TaskPipeline BuildStandardPipeline()

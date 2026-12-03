@@ -52,7 +52,14 @@ internal sealed class LinuxStructureCollector(string proc, string sys, string do
             workers[Path.GetFileName(dir)] = new(cards.GetValueOrDefault(Path.GetFileName(dir)), Counters(dir));
 
         var studio = Path.Combine(groups, "studio.slice");
-        var containers = Directories(studio, "docker-*.scope")?.Select(Container).ToArray();
+        var containers = Directories(studio, "docker-*.scope")?.Select(dir => Container(dir)!).ToArray();
+        // Standalone deployments can leave Task Server in Docker's default system slice.
+        if (containers?.Any(container => container.Role == "task-server") != true)
+        {
+            var taskServers = Dirs(Path.Combine(groups, "system.slice"), "docker-*.scope").Take(64)
+                .Select(dir => Container(dir, taskServerOnly: true)).OfType<StudioContainerReading>().ToArray();
+            if (taskServers.Length > 0) containers = [.. containers ?? [], .. taskServers];
+        }
         var postSlice = Path.Combine(groups, "system.slice", @"system-agent\x2dpost\x2dmerge\x2dwindow.slice");
         var post = Dirs(postSlice, "agent-post-merge-window@*.service")
             .Select(dir => new HostUnitReading(Path.GetFileName(dir), Counters(dir))).ToArray();
@@ -79,7 +86,7 @@ internal sealed class LinuxStructureCollector(string proc, string sys, string do
             }).ToArray();
     }
 
-    private StudioContainerReading Container(string dir)
+    private StudioContainerReading? Container(string dir, bool taskServerOnly = false)
     {
         var id = Path.GetFileName(dir)[7..^6];
         string? role = null;
@@ -94,6 +101,7 @@ internal sealed class LinuxStructureCollector(string proc, string sys, string do
             var args = ReadFile(Path.Combine(process, "cmdline"))?.Split('\0') ?? [];
             var mounts = ReadFile(Path.Combine(process, "mountinfo")) ?? "";
             if (args.Any(arg => Path.GetFileName(arg) == "OrchestratorApi.dll")) role = "api";
+            else if (args.Any(arg => Path.GetFileName(arg) is "task-server.dll" or "task-server")) role = "task-server";
             else if (args.Any(arg => Path.GetFileName(arg) == "orchestrator-engine.dll")) role = "engine";
             else if (mounts.Contains("/Caddyfile.frontend /etc/caddy/Caddyfile ", StringComparison.Ordinal)) role = "web";
             else if (mounts.Split('\n').Any(line => new[] {"public", "private", "cloudflare"}.Any(mode =>
@@ -105,6 +113,7 @@ internal sealed class LinuxStructureCollector(string proc, string sys, string do
                 age = Math.Max(0, up - (double)start / clockTicks);
             break;
         }
+        if (taskServerOnly && role != "task-server") return null;
         string? image = null;
         int? restarts = null;
         if (ReadFile(Path.Combine(dockerData, "containers", id, "config.v2.json")) is { } metadata)
@@ -124,7 +133,7 @@ internal sealed class LinuxStructureCollector(string proc, string sys, string do
 
     private CgroupReading Counters(string dir)
     {
-        var usage = Long(ReadFile(Path.Combine(dir, "cpu.stat"))?.Split('\n').FirstOrDefault(row => row.StartsWith("usage_usec ", StringComparison.Ordinal))?[11..]);
+        var usage = CgroupCpuCounter.ParseMicroseconds(ReadFile(Path.Combine(dir, "cpu.stat")));
         double? cores = null;
         if (usage is { } value)
         {

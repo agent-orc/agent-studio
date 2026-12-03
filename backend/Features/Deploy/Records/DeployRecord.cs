@@ -5,6 +5,37 @@ namespace AgentStudio.Deploy;
 public sealed record DeployRecordStep(string Name, DateTimeOffset? StartedAtUtc = null,
     DateTimeOffset? EndedAtUtc = null, string? Outcome = null, string? Note = null);
 
+/// <summary>What the public path answered while the server switched (AGT-4548).</summary>
+public sealed record DeployRecordAvailability(string Window, DateTimeOffset StartedAtUtc, DateTimeOffset EndedAtUtc,
+    int Samples, int Failures, double LongestFailureSeconds);
+
+/// <summary>How long the hosts took to run and confirm one switch, independent of client impact.</summary>
+public sealed record DeployRecordConvergence(string Window, DateTimeOffset StartedAtUtc, DateTimeOffset EndedAtUtc,
+    double Seconds);
+
+/// <summary>Exact plan and fleet observations from a networked deploy journal.</summary>
+public sealed record DeployRecordRollout(
+    string? PlanId, string? RequestId, double DurationSeconds, string? EvidenceStatus,
+    string? PreflightResult, int? PreflightSeconds, string? RollbackState,
+    Dictionary<string, string>? HostVersions, string[]? ReviewHostsRolled, string? RecoveryStatus,
+    string? RunnerMode, string? Strategy, int? DispatchRejections, string[]? Reattachments,
+    string[]? FirstClaims, string? FirstPostMergeReceipt)
+{
+    internal DeployRecordRollout Redact() => this with
+    {
+        PlanId = Clean(PlanId), RequestId = Clean(RequestId), EvidenceStatus = Clean(EvidenceStatus),
+        PreflightResult = Clean(PreflightResult), RollbackState = Clean(RollbackState), RecoveryStatus = Clean(RecoveryStatus),
+        RunnerMode = Clean(RunnerMode), Strategy = Clean(Strategy), FirstPostMergeReceipt = Clean(FirstPostMergeReceipt),
+        ReviewHostsRolled = CleanList(ReviewHostsRolled), Reattachments = CleanList(Reattachments),
+        FirstClaims = CleanList(FirstClaims),
+        HostVersions = HostVersions?.GroupBy(pair => CredentialRedactor.Redact(pair.Key), StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => Clean(group.Last().Value) ?? "", StringComparer.Ordinal),
+    };
+
+    private static string? Clean(string? value) => value is null ? null : CredentialRedactor.Redact(value);
+    private static string[]? CleanList(string[]? values) => values?.Select(value => Clean(value) ?? "").ToArray();
+}
+
 /// <summary>The cumulative observations supplied by the chain or by one import row.</summary>
 public record DeployRecordReport
 {
@@ -16,10 +47,13 @@ public record DeployRecordReport
     public string? Version { get; init; }
     public string? Outcome { get; init; }
     public int? OutageSeconds { get; init; }
+    public DeployRecordAvailability[]? ExternalAvailability { get; init; }
+    public DeployRecordConvergence[]? HostConvergence { get; init; }
     public DeployRecordStep[]? Steps { get; init; }
     public string[]? Machines { get; init; }
     public string[]? Components { get; init; }
     public string? Note { get; init; }
+    public DeployRecordRollout? Rollout { get; init; }
 
     internal string? Validate()
     {
@@ -29,12 +63,28 @@ public record DeployRecordReport
         if (!IsSha(ToCommit) || FromCommit is not null && !IsSha(FromCommit))
             return "toCommit and any supplied fromCommit must be full Git commit SHAs.";
         if (EndedAtUtc < StartedAtUtc) return "endedAtUtc precedes startedAtUtc.";
-        if (Outcome is not (null or "succeeded" or "rolled-back" or "stopped-before-switch"))
-            return "outcome must be succeeded, rolled-back or stopped-before-switch.";
+        if (Outcome is not (null or "succeeded" or "rolled-back" or "stopped-before-switch" or "partial"))
+            return "outcome must be succeeded, rolled-back, stopped-before-switch or partial.";
+        if (Rollout is { } rollout && (!(rollout.DurationSeconds >= 0)
+                || rollout.PreflightSeconds < 0 || rollout.DispatchRejections < 0))
+            return "Rollout observations need nonnegative durations and counts.";
         if ((Outcome is null) != (EndedAtUtc is null)) return "Supply endedAtUtc and outcome together.";
         if (OutageSeconds < 0) return "outageSeconds must be nonnegative.";
         if (Machines?.Any(string.IsNullOrWhiteSpace) == true || Components?.Any(string.IsNullOrWhiteSpace) == true)
             return "Each reported machine and component needs a name.";
+        foreach (var window in ExternalAvailability ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(window?.Window)) return "Each availability window needs a name.";
+            if (window.EndedAtUtc < window.StartedAtUtc || window.Samples < 0 || window.Failures < 0
+                || window.Failures > window.Samples || !(window.LongestFailureSeconds >= 0))
+                return "Availability windows need ordered times, nonnegative counts and failures within samples.";
+        }
+        foreach (var window in HostConvergence ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(window?.Window)) return "Each convergence window needs a name.";
+            if (window.EndedAtUtc < window.StartedAtUtc || !(window.Seconds >= 0))
+                return "Convergence windows need ordered times and nonnegative seconds.";
+        }
         foreach (var step in Steps ?? [])
         {
             if (string.IsNullOrWhiteSpace(step?.Name)) return "Each step needs a name.";
@@ -69,6 +119,7 @@ public sealed record DeployRecord : DeployRecordReport
     internal DeployRecord RedactNotes() => this with
     {
         Note = Note is null ? null : CredentialRedactor.Redact(Note),
+        Rollout = Rollout?.Redact(),
         Steps = Steps?.Select(step => step?.Note is { } note
             ? step with { Note = CredentialRedactor.Redact(note) }
             : step).ToArray(),

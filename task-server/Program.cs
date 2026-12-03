@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Diagnostics;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TaskServer.Recovery;
@@ -106,6 +107,7 @@ builder.Services.AddSingleton(services =>
         _ = await store.RecordStudioProviderAuthEventAsync(request, actor, ct));
 });
 builder.Services.AddHostedService<DeviceLoginAuditSweep>();
+builder.Services.AddSingleton<AgentStudio.TaskServer.Diagnostics.ManagedCpuSampler>();
 builder.Services.AddHostedService<AuthorCheckSweep>();
 builder.Services.AddSingleton<RunnerGitSetupStore>();
 builder.Services.AddHttpClient("github-app", client => client.Timeout = TimeSpan.FromSeconds(20))
@@ -138,6 +140,7 @@ builder.Services.AddHostedService(sp => new OperatorCaseRetentionService(
     () => sp.GetRequiredService<TaskServerStore>().WritableOperatorCases,
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<OperatorCaseRetentionService>>()));
 builder.Services.AddHostedService<CredentialReminderHostedService>();
+builder.Services.AddHostedService<ReviewCapabilityBlockerMonitor>();
 builder.Services.AddSingleton<WorkspaceExportService>();
 builder.Services.AddSingleton<WorkspaceExportStatus>();
 builder.Services.AddHostedService<WorkspaceExportHostedService>();
@@ -354,6 +357,7 @@ app.UseMiddleware<StudioContributorMiddleware>();
 app.UseMiddleware<TaskServerProtocolMiddleware>();
 app.UseMiddleware<ArtifactRequestLimitMiddleware>();
 app.MapTaskServerEndpoints();
+app.MapCpuSampleEndpoints();
 TaskServerModelRoutingClient.MapServiceVerification(app);
 app.MapSourceFactsEndpoints();
 app.MapReleaseSuiteVerdictEndpoints();
@@ -373,6 +377,7 @@ app.MapStudioTaskLifecycleExtrasEndpoints();
 app.MapStudioTaskArtifactsEndpoints();
 app.MapStudioTaskHistoryEndpoints();
 app.MapStudioTaskReviewEndpoints();
+app.MapReviewCapabilityBlockerEndpoints();
 app.MapStudioWorkspaceEndpoints();
 // Studio route-ownership P2 "operations and insight" bundle
 // (docs/studio-route-ownership/index.html).

@@ -80,8 +80,10 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
             pilot.RequestCloseNow(ProjectName);
             await pilot.TickAsync(CancellationToken.None);
             var batch = Assert.Single(store.ListRecoverableManifests());
+            var first = AssertLiveClaim(store, batch.BatchId, BatchFlightStage.Reserving);
+            var firstExit = CaptureExit(pilot, first);
 
-            _clock = _clock.AddMinutes(6);
+            _clock = first.StageDeadlineUtc.AddTicks(1);
             await pilot.TickAsync(CancellationToken.None);
 
             // The batch stays formed; the same tick may already have claimed it again.
@@ -91,11 +93,12 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
             Assert.Equal(BatchGateStartPolicy.LeaseDeadlineReason(5), retried.Reason);
             Assert.Equal(BatchFlightClaimExpiry.StageDeadlinePassed, retried.FlightClaimExpiry);
             // The same batch flies again on a new claim once its old flight unwound.
-            var second = await NextClaimAsync(pilot, store, fence: 2);
-            Assert.Equal(batch.BatchId, second.BatchId);
+            var second = await AcknowledgeReservationRetryAsync(pilot, store, first, firstExit);
 
-            _clock = _clock.AddMinutes(6);
+            var secondExit = CaptureExit(pilot, second);
+            _clock = second.StageDeadlineUtc.AddTicks(1);
             await pilot.TickAsync(CancellationToken.None);
+            await AcknowledgeAsync(secondExit, "expired reservation exited", pilot, store);
 
             var paused = Assert.Single(store.StateHistory(batch.BatchId), state => state.Phase == BatchPhase.Paused);
             Assert.Equal(BatchFlightClaimExpiry.StageDeadlinePassed, paused.FlightClaimExpiry);
@@ -129,6 +132,14 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
         _gate.Batch = request => Green(request.ExpectedSha);
         var held = await reservations.AcquireAsync(ProjectName,
             IntegrationReservationKinds.PerTaskIntegration, "AGT-HOLD", CancellationToken.None);
+        var reserving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var retryReserving = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reservationsStarted = 0;
+        reservations.BatchReservingForTesting = _ =>
+        {
+            if (Interlocked.Increment(ref reservationsStarted) == 1) reserving.SetResult();
+            else retryReserving.TrySetResult();
+        };
         Task<IDisposable>? arrival = null;
         try
         {
@@ -137,7 +148,9 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
             pilot.RequestCloseNow(ProjectName);
             await pilot.TickAsync(CancellationToken.None);
             var batch = Assert.Single(store.ListRecoverableManifests());
-            await WaitUntilAsync(() => reservations.GetBatchWait(ProjectName) is not null);
+            var first = AssertLiveClaim(store, batch.BatchId, BatchFlightStage.Reserving);
+            var firstExit = CaptureExit(pilot, first);
+            await AcknowledgeAsync(reserving.Task, "initial reservation registered", pilot, store);
 
             // A per-task gate that arrives while the flight reserves is held back.
             arrival = reservations.AcquireAsync(ProjectName,
@@ -158,7 +171,7 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
                     row.GetProperty("reservationWaitsFor").GetString());
             }
 
-            _clock = _clock.AddMinutes(6);
+            _clock = first.StageDeadlineUtc.AddTicks(1);
             await pilot.TickAsync(CancellationToken.None);
 
             var retried = Assert.Single(store.StateHistory(batch.BatchId), state => state.FlightClaimExpiry is not null);
@@ -168,8 +181,8 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
             Assert.Contains("keeps its queue position", retried.Reason);
             // Not deferred behind the other formed batches: the same batch claims again first.
             Assert.Equal([batch.BatchId], pilot.StartOrderForTesting([batch]).Select(item => item.BatchId));
-            var second = await NextClaimAsync(pilot, store, fence: 2);
-            Assert.Equal(batch.BatchId, second.BatchId);
+            await AcknowledgeReservationRetryAsync(pilot, store, first, firstExit);
+            await AcknowledgeAsync(retryReserving.Task, "retry reservation registered", pilot, store);
             Assert.False(arrival.IsCompleted);
 
             // The running gate ends: the flight takes its reservation before the
@@ -187,14 +200,11 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
         }
     }
 
-    private static async Task WaitUntilAsync(Func<bool> condition)
-    {
-        for (var attempt = 0; attempt < 200 && !condition(); attempt++) await Task.Delay(25);
-        Assert.True(condition());
-    }
-
-    [Fact]
-    public async Task Hung_gate_expires_to_a_retry_and_its_stale_flight_writes_nothing()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Hung_gate_expires_to_a_retry_and_its_stale_flight_writes_nothing(
+        bool staleCompletesBeforeSuccessor)
     {
         using var factory = BuildFactory();
         _ = factory.CreateClient();
@@ -203,11 +213,23 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
         pilot.WaitForFlightsInTick = false;
         var store = factory.Services.GetRequiredService<BatchGateStore>();
         var hang = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var successorStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseSuccessor = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? staleExit = null;
         var runs = 0;
         _gate.BatchAsync = async (request, _) =>
         {
-            // The first gate hangs and ignores its cancellation.
-            if (Interlocked.Increment(ref runs) == 1) await hang.Task;
+            switch (Interlocked.Increment(ref runs))
+            {
+                case 1:
+                    // The first gate hangs and ignores its cancellation.
+                    await hang.Task;
+                    break;
+                case 2:
+                    successorStarted.SetResult();
+                    await releaseSuccessor.Task;
+                    break;
+            }
             return Green(request.ExpectedSha);
         };
         try
@@ -218,7 +240,8 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
             await pilot.TickAsync(CancellationToken.None);
             await _gate.FirstBatchStarted;
             var hung = Assert.Single(store.ListRecoverableManifests());
-            Assert.Equal(BatchFlightStage.Gating, store.ReadFlightClaim(ProjectName)!.Stage);
+            var stale = AssertLiveClaim(store, hung.BatchId, BatchFlightStage.Gating);
+            staleExit = CaptureExit(pilot, stale);
 
             // A later formed flight must not wait for the hung process to exit.
             SeedMember(factory, "CODE-AFTERHANG-1", "src/afterhang-1.cs");
@@ -228,8 +251,7 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
             var later = Assert.Single(store.ListRecoverableManifests(), item => item.BatchId != hung.BatchId);
             Assert.Equal(BatchPhase.Formed, store.LatestState(later.BatchId).Phase);
 
-            // Past the gate deadline: gate timeout 150 minutes plus the grace.
-            _clock = _clock.AddMinutes(150 + BatchFlightClaimPolicy.GatingGraceMinutes + 1);
+            _clock = stale.StageDeadlineUtc.AddTicks(1);
             await pilot.TickAsync(CancellationToken.None);
 
             var retired = store.LatestState(hung.BatchId);
@@ -238,42 +260,57 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
             Assert.Contains("gate step", retired.Reason);
             Assert.Null(store.ReadPublication(hung.BatchId));
 
-            for (var attempt = 0; attempt < 200 && !Published("CODE-AFTERHANG-1"); attempt++)
-            {
-                await pilot.TickAsync(CancellationToken.None);
-                await Task.Delay(50);
-            }
-            Assert.True(Published("CODE-AFTERHANG-1") && Published("CODE-AFTERHANG-2"), _errors.ToString());
+            await AcknowledgeAsync(successorStarted.Task, "successor entered gate", pilot, store);
+            var successor = AssertLiveClaim(store, later.BatchId, BatchFlightStage.Gating);
+            Assert.Equal(stale.Fence + 1, successor.Fence);
+            Assert.False(staleExit.IsCompleted);
 
-            // The members fly again in a new batch and publish; no restart.
-            for (var attempt = 0; attempt < 200 && !Published("CODE-GATEHANG-1"); attempt++)
-            {
-                pilot.RequestCloseNow(ProjectName);
-                await pilot.TickAsync(CancellationToken.None);
-                await Task.Delay(50);
-            }
-            Assert.True(Published("CODE-GATEHANG-1") && Published("CODE-GATEHANG-2"), _errors.ToString());
+            // Return the stale green either while the successor holds its
+            // claim or after the successor has published and released it.
+            if (staleCompletesBeforeSuccessor) await AssertStaleExitAsync();
 
-            // The stale gate returns green; its flight records no verdict and publishes nothing.
-            var publishedTip = Git(_origin, "rev-parse", "develop");
-            hang.TrySetResult();
-            await pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None)
-                .WaitAsync(TimeSpan.FromSeconds(60));
-            Assert.Equal(BatchPhase.Abandoned, store.LatestState(hung.BatchId).Phase);
-            var run = Assert.Single(store.ListRuns(hung.BatchId));
-            Assert.Null(store.ReadVerdict(hung.BatchId, run.BatchRunId));
-            Assert.Null(store.ReadPublication(hung.BatchId));
-            Assert.Equal(publishedTip, Git(_origin, "rev-parse", "develop"));
+            releaseSuccessor.SetResult();
+            await AcknowledgeAsync(pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None),
+                "successor published", pilot, store);
+            Assert.Equal(BatchPhase.Published, store.LatestState(later.BatchId).Phase);
+            Assert.NotNull(store.ReadPublication(later.BatchId));
+            if (!staleCompletesBeforeSuccessor) await AssertStaleExitAsync();
+
+            pilot.RequestCloseNow(ProjectName);
+            await pilot.TickAsync(CancellationToken.None);
+            await AcknowledgeAsync(pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None),
+                "expired batch members published from a new batch", pilot, store);
+
+            var replayed = Assert.Single(store.ListManifests(), manifest => manifest.BatchId != hung.BatchId
+                && manifest.Members.Any(member => member.TaskKey == "CODE-GATEHANG-1")
+                && store.LatestState(manifest.BatchId).Phase == BatchPhase.Published);
+            Assert.Equal(hung.Members.Select(member => member.TaskKey),
+                replayed.Members.Select(member => member.TaskKey));
+            Assert.NotNull(store.ReadPublication(replayed.BatchId));
+
+            async Task AssertStaleExitAsync()
+            {
+                var before = store.ReadFlightClaim(ProjectName);
+                var history = store.StateHistory(hung.BatchId);
+                var tip = Git(_origin, "rev-parse", "develop");
+                hang.SetResult();
+                await AcknowledgeAsync(staleExit, "stale green exited", pilot, store);
+                Assert.Equal(before, store.ReadFlightClaim(ProjectName));
+                Assert.Equal(history, store.StateHistory(hung.BatchId));
+                Assert.Null(store.ReadVerdict(hung.BatchId, Assert.Single(store.ListRuns(hung.BatchId)).BatchRunId));
+                Assert.Null(store.ReadPublication(hung.BatchId));
+                Assert.Equal(tip, Git(_origin, "rev-parse", "develop"));
+            }
         }
         finally
         {
             hang.TrySetResult();
-            await pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None);
+            releaseSuccessor.TrySetResult();
+            if (staleExit is not null)
+                await AcknowledgeAsync(staleExit, "stale gate cleanup", pilot, store);
+            await AcknowledgeAsync(pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None),
+                "flight cleanup", pilot, store);
         }
-
-        bool Published(string key) => store.ListManifests().Any(manifest =>
-            manifest.Members.Any(member => member.TaskKey == key)
-            && store.LatestState(manifest.BatchId).Phase == BatchPhase.Published);
     }
 
     [Fact]
@@ -341,8 +378,11 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
         Assert.Empty(Git(_repo, "for-each-ref", "refs/agent-studio/batch-candidates/" + batch.BatchId));
     }
 
-    [Fact]
-    public async Task Second_host_never_flies_a_claimed_batch_and_takes_it_over_after_the_deadline()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Second_host_never_flies_a_claimed_batch_and_takes_it_over_after_the_deadline(
+        bool staleCompletesBeforeSuccessor)
     {
         using var first = BuildFactory();
         _ = first.CreateClient();
@@ -350,62 +390,98 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
         var firstPilot = first.Services.GetRequiredService<BatchGatePilotService>();
         firstPilot.WaitForFlightsInTick = false;
         var store = first.Services.GetRequiredService<BatchGateStore>();
-        _gate.Batch = request => Green(request.ExpectedSha);
-        // The first host's flight hangs before its reservation and ignores cancellation.
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var hang = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        firstPilot.BeforeReservationForTesting = _ => hang.Task;
-        SeedMember(first, "CODE-HOSTS-1", "src/hosts-1.cs");
-        SeedMember(first, "CODE-HOSTS-2", "src/hosts-2.cs");
-        firstPilot.RequestCloseNow(ProjectName);
-        await firstPilot.TickAsync(CancellationToken.None);
-        var batch = Assert.Single(store.ListRecoverableManifests());
-        var firstClaim = store.ReadFlightClaim(ProjectName)!;
-        Assert.Equal(firstPilot.FlightClaimOwner, firstClaim.Owner);
+        var releaseSuccessor = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        firstPilot.BeforeReservationForTesting = _ =>
+        {
+            entered.SetResult();
+            return hang.Task;
+        };
+        _gate.BatchAsync = async (request, _) =>
+        {
+            await releaseSuccessor.Task;
+            return Green(request.ExpectedSha);
+        };
 
-        // A second host over the same workspace: separate memory, shared store.
-        using var second = BuildFactory();
-        _ = second.CreateClient();
-        ConfigureFlights(second, reservationDeadlineMinutes: 5);
-        var secondPilot = second.Services.GetRequiredService<BatchGatePilotService>();
-        Assert.NotEqual(firstPilot.FlightClaimOwner, secondPilot.FlightClaimOwner);
+        WebApplicationFactory<Program>? second = null;
+        BatchGatePilotService? secondPilot = null;
+        Task? firstExit = null;
         try
         {
+            SeedMember(first, "CODE-HOSTS-1", "src/hosts-1.cs");
+            SeedMember(first, "CODE-HOSTS-2", "src/hosts-2.cs");
+            firstPilot.RequestCloseNow(ProjectName);
+            await firstPilot.TickAsync(CancellationToken.None);
+            var batch = Assert.Single(store.ListRecoverableManifests());
+            var firstClaim = AssertLiveClaim(store, batch.BatchId, BatchFlightStage.Reserving);
+            Assert.Equal(firstPilot.FlightClaimOwner, firstClaim.Owner);
+            firstExit = CaptureExit(firstPilot, firstClaim);
+            await AcknowledgeAsync(entered.Task, "first host reached reservation barrier", firstPilot, store);
+
+            // BuildFactory resolves services and starts the host. Start it only
+            // after the first host has written its attempts and claim.
+            second = BuildFactory();
+            _ = second.CreateClient();
+            ConfigureFlights(second, reservationDeadlineMinutes: 5);
+            secondPilot = second.Services.GetRequiredService<BatchGatePilotService>();
+            secondPilot.WaitForFlightsInTick = false;
+            Assert.NotEqual(firstPilot.FlightClaimOwner, secondPilot.FlightClaimOwner);
             await secondPilot.TickAsync(CancellationToken.None);
 
             Assert.Equal(0, _gate.BatchRuns);
-            Assert.Equal(BatchPhase.Formed, store.LatestState(batch.BatchId).Phase);
+            Assert.True(store.LatestState(batch.BatchId).Phase == BatchPhase.Formed,
+                DescribeFlightProgress("second host observed the live claim", secondPilot, store));
             Assert.Equal(firstClaim, store.ReadFlightClaim(ProjectName));
 
-            // Past the reservation deadline the second host expires the claim and flies the batch.
-            _clock = _clock.AddMinutes(6);
+            _clock = firstClaim.StageDeadlineUtc.AddTicks(1);
             await secondPilot.TickAsync(CancellationToken.None);
-            await secondPilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None)
-                .WaitAsync(TimeSpan.FromSeconds(60));
-
-            Assert.Equal(BatchPhase.Published, store.LatestState(batch.BatchId).Phase);
-            Assert.Equal(1, _gate.BatchRuns);
-            var claims = store.StateHistory(batch.BatchId).Where(state => state.FlightClaimId is not null).ToArray();
-            Assert.Equal(2, claims.Length);
-            var expiry = Assert.Single(store.StateHistory(batch.BatchId), state => state.FlightClaimExpiry is not null);
+            await AcknowledgeAsync(_gate.FirstBatchStarted, "second host reached gate", secondPilot, store);
+            var replacement = AssertLiveClaim(store, batch.BatchId, BatchFlightStage.Gating);
+            Assert.Equal(secondPilot.FlightClaimOwner, replacement.Owner);
+            Assert.Equal(firstClaim.Fence + 1, replacement.Fence);
+            var expiry = Assert.Single(store.StateHistory(batch.BatchId), row => row.FlightClaimExpiry is not null);
             Assert.Equal(BatchGateStartPolicy.LeaseDeadlineReason(5), expiry.Reason);
-            var final = store.ReadFlightClaim(ProjectName)!;
-            Assert.Equal(secondPilot.FlightClaimOwner, final.Owner);
-            Assert.Equal(firstClaim.Fence + 1, final.Fence);
+            Assert.False(firstExit.IsCompleted);
 
-            // The first host's flight wakes after the takeover and changes nothing.
-            var history = store.StateHistory(batch.BatchId).Count;
-            hang.TrySetResult();
-            await firstPilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None)
-                .WaitAsync(TimeSpan.FromSeconds(60));
-            Assert.Equal(history, store.StateHistory(batch.BatchId).Count);
-            Assert.Equal(1, _gate.BatchRuns);
-            Assert.Equal(final, store.ReadFlightClaim(ProjectName));
+            if (staleCompletesBeforeSuccessor) await AssertStaleExitAsync();
+
+            releaseSuccessor.SetResult();
+            await AcknowledgeAsync(secondPilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None),
+                "second host published", secondPilot, store);
+            Assert.Equal(BatchPhase.Published, store.LatestState(batch.BatchId).Phase);
+            Assert.NotNull(store.ReadPublication(batch.BatchId));
+            var final = store.ReadFlightClaim(ProjectName)!;
+            Assert.True(final.SameGrant(replacement));
+            Assert.True(final.End?.Settled);
+
+            if (!staleCompletesBeforeSuccessor) await AssertStaleExitAsync();
+
+            async Task AssertStaleExitAsync()
+            {
+                var before = store.ReadFlightClaim(ProjectName);
+                var history = store.StateHistory(batch.BatchId);
+                var tip = Git(_origin, "rev-parse", "develop");
+                hang.SetResult();
+                await AcknowledgeAsync(firstExit, "first host's stale reservation exited", firstPilot, store);
+                Assert.Equal(history, store.StateHistory(batch.BatchId));
+                Assert.Equal(before, store.ReadFlightClaim(ProjectName));
+                Assert.Equal(tip, Git(_origin, "rev-parse", "develop"));
+                Assert.Single(store.ListRuns(batch.BatchId));
+            }
         }
         finally
         {
             hang.TrySetResult();
-            await firstPilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None);
-            await secondPilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None);
+            releaseSuccessor.TrySetResult();
+            using (second)
+            {
+                if (firstExit is not null)
+                    await AcknowledgeAsync(firstExit, "first host cleanup", firstPilot, store);
+                if (secondPilot is not null)
+                    await AcknowledgeAsync(secondPilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None),
+                        "second host cleanup", secondPilot, store);
+            }
         }
     }
 
@@ -437,16 +513,25 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
         var batch = Assert.Single(store.ListManifests());
         Assert.Equal(BatchPhase.Formed, store.LatestState(batch.BatchId).Phase);
         Assert.Contains($"/{exited}/", store.ReadFlightClaim(ProjectName)!.Owner);
-        pilot.BeforeReservationForTesting = null;
+        var previous = store.ReadFlightClaim(ProjectName)!;
         var clock = _clock;
+        factory.Dispose();
 
-        await pilot.TickAsync(CancellationToken.None);
-        await pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None)
-            .WaitAsync(TimeSpan.FromSeconds(60));
+        using var restarted = BuildFactory();
+        _ = restarted.CreateClient();
+        ConfigureFlights(restarted, reservationDeadlineMinutes: 40);
+        var recovered = restarted.Services.GetRequiredService<BatchGatePilotService>();
+        await recovered.TickAsync(CancellationToken.None);
+        await AcknowledgeAsync(recovered.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None),
+            "restarted host recovered the exited owner's claim", recovered, store);
 
         Assert.Equal(clock, _clock);
         Assert.Equal(BatchPhase.Published, store.LatestState(batch.BatchId).Phase);
-        Assert.Equal(pilot.FlightClaimOwner, store.ReadFlightClaim(ProjectName)!.Owner);
+        Assert.NotNull(store.ReadPublication(batch.BatchId));
+        var claim = store.ReadFlightClaim(ProjectName)!;
+        Assert.Equal(recovered.FlightClaimOwner, claim.Owner);
+        Assert.Equal(previous.Fence + 1, claim.Fence);
+        Assert.True(claim.End?.Settled);
     }
 
     /// <summary>
@@ -474,19 +559,19 @@ public sealed class BatchGatePilotFlightClaimTests : BatchGatePilotServiceTests
         return process.Id;
     }
 
-    private async Task<BatchFlightClaim> NextClaimAsync(BatchGatePilotService pilot, BatchGateStore store, long fence)
+    private async Task<BatchFlightClaim> AcknowledgeReservationRetryAsync(
+        BatchGatePilotService pilot, BatchGateStore store, BatchFlightClaim first, Task firstExit)
     {
-        for (var attempt = 0; attempt < 200; attempt++)
-        {
-            if (store.ReadFlightClaim(ProjectName) is { End: null } claim && claim.Fence == fence) return claim;
-            await Task.Delay(50);
-            await pilot.TickAsync(CancellationToken.None);
-        }
-        throw new TimeoutException("No new flight claim. " + _errors);
+        await AcknowledgeAsync(firstExit, "first reservation flight exited", pilot, store);
+        await pilot.TickAsync(CancellationToken.None);
+        var next = AssertLiveClaim(store, first.BatchId, BatchFlightStage.Reserving);
+        Assert.Equal(first.Fence + 1, next.Fence);
+        return next;
     }
 
     private static void ConfigureFlights(WebApplicationFactory<Program> factory, int reservationDeadlineMinutes)
     {
+        factory.Services.GetRequiredService<BatchGatePilotService>().HeartbeatInterval = Timeout.InfiniteTimeSpan;
         var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
         settings.SetIntegrationBranch(ProjectName, "develop");
         settings.SetBatchGate(ProjectName, new BatchGateFormationOptions(

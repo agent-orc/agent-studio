@@ -24,7 +24,7 @@ namespace AgentStudio.Tests.Architecture;
 /// </summary>
 internal static partial class ProcessReferenceTraitGuard
 {
-    private static readonly string[] LauncherCalls = ["StartBuilt", "StartBuiltIn"];
+    internal static readonly string[] LauncherCalls = ["StartBuilt", "StartBuiltIn"];
 
     /// <param name="testProject">Repo-relative test project file.</param>
     public static IReadOnlyList<string> Check(string repositoryPath, string testProject)
@@ -36,16 +36,20 @@ internal static partial class ProcessReferenceTraitGuard
                 reference => DotNetReferenceSelectionPlanner.ProjectName(reference.Path),
                 reference => AssemblyFileName(reference.Path),
                 StringComparer.OrdinalIgnoreCase);
-        // bin/ and obj/ are skipped below the project only, so a fixture under
-        // any temp root is read in full.
-        var projectDirectory = Path.GetDirectoryName(absolute)!;
-        var sources = Directory.EnumerateFiles(projectDirectory, "*.cs", SearchOption.AllDirectories)
+        return Check(testProject, processProjects, ReadSources(repositoryPath, absolute));
+    }
+
+    internal static IReadOnlyList<(string Path, string Text)> ReadSources(string repositoryPath, string project)
+    {
+        // Skip build outputs below the project. A fixture under any temp root
+        // is still read in full.
+        var projectDirectory = Path.GetDirectoryName(project)!;
+        return Directory.EnumerateFiles(projectDirectory, "*.cs", SearchOption.AllDirectories)
             .Where(file => !Path.GetRelativePath(projectDirectory, file)
                 .Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
                 .Any(segment => segment is "bin" or "obj"))
             .Select(file => (Path: CSharpSourceScanner.Relative(repositoryPath, file), Text: CSharpSourceScanner.Read(file)))
             .ToList();
-        return Check(testProject, processProjects, sources);
     }
 
     /// <param name="processProjects">

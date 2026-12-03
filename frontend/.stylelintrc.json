@@ -397,7 +397,8 @@
         "src/app/features/board/components/lane-card-window/lane-card-window.scss",
         "src/app/features/board/components/task-column/_task-column-drop-zone.scss",
         "src/app/features/board/components/board-group-switcher/board-group-switcher.scss",
-        "src/app/features/project-detail/components/rollback-offer/rollback-offer.scss"
+        "src/app/features/project-detail/components/rollback-offer/rollback-offer.scss",
+        "src/app/features/persona-team/persona-report-card/persona-report-card.scss"
       ],
       "rules": {
         "color-no-hex": null,
