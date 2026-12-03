@@ -146,6 +146,11 @@ class AgentCheckTests(unittest.TestCase):
             "args = sys.argv[1:]\n"
             "assert not pathlib.Path(tempfile.gettempdir()).resolve().is_relative_to(pathlib.Path.cwd())\n"
             "if args[0] == 'build':\n"
+            "    if os.getenv('AUTHOR_BUILD_READY'):\n"
+            "        with open(os.environ['AUTHOR_BUILD_READY'], 'wb') as ready:\n"
+            "            ready.write(b'R')\n"
+            "        with open(os.environ['AUTHOR_BUILD_RELEASE'], 'rb') as release:\n"
+            "            release.read(1)\n"
             "    if args[1].endswith('.slnf'):\n"
             "        print(json.loads(pathlib.Path(args[1]).read_text())['solution']['projects'])\n"
             "    sys.exit(int(os.getenv('BUILD_CODE', 0)))\n"
@@ -213,17 +218,46 @@ class AgentCheckTests(unittest.TestCase):
     def test_author_ignores_changing_artifacts_from_another_results_directory(self):
         checkout = self.make_author_checkout()
         first_results = checkout / "first-results"
-        first = self.run_author_fixture(checkout, JOB_RESULTS_DIR=str(first_results))
-        self.assertEqual(first["exitCode"], 0, first["diagnostics"])
-        log, = (first_results / "agent-check").glob("verify-*.log")
-        previous_size = log.stat().st_size
-
-        # Simulate another verifier appending to its registered log while this check runs.
-        second = self.run_author_fixture(
-            checkout, JOB_RESULTS_DIR=str(checkout / "second-results"), EDIT_INPUT=str(log),
+        second_results = checkout / "second-results"
+        ready, release, queued = (self.results / name for name in ("ready", "release", "queued"))
+        for fifo in (ready, release, queued):
+            os.mkfifo(fifo)
+        # A worker starts after its caller fingerprints the checkout and before
+        # it takes the output lock. Hold the first build across that window.
+        self.write_python_startup(
+            "import os, sys\n"
+            "if sys.argv[1:2] == ['--worker']:\n"
+            "    with open(os.environ['AUTHOR_WORKER_QUEUED'], 'wb') as queued:\n"
+            "        queued.write(b'Q')\n"
         )
+        with (
+            open(ready, "r+b", buffering=0, opener=self.open_fifo) as started,
+            open(release, "r+b", buffering=0, opener=self.open_fifo) as finish,
+            open(queued, "r+b", buffering=0, opener=self.open_fifo) as waiting,
+            ThreadPoolExecutor(max_workers=2) as threads,
+        ):
+            first_run = threads.submit(
+                self.run_author_fixture, checkout, JOB_RESULTS_DIR=str(first_results),
+                AUTHOR_BUILD_READY=str(ready), AUTHOR_BUILD_RELEASE=str(release),
+            )
+            try:
+                self.assertTrue(select.select([started], [], [], 10)[0], "first build did not start")
+                self.assertEqual(started.read(1), b"R")
+                log, = (first_results / "agent-check").glob("verify-*.log")
+                previous_size = log.stat().st_size
+                second_run = threads.submit(
+                    self.run_author_fixture, checkout, JOB_RESULTS_DIR=str(second_results),
+                    PYTHONPATH=str(self.results), AUTHOR_WORKER_QUEUED=str(queued),
+                )
+                self.assertTrue(select.select([waiting], [], [], 10)[0], "second worker did not start")
+                self.assertEqual(waiting.read(1), b"Q")
+            finally:
+                finish.write(b"R")
+            first = first_run.result()
+            second = second_run.result()
         self.assertGreater(log.stat().st_size, previous_size)
         self.assertEqual(second["exitCode"], 0, second["diagnostics"])
+        self.assertEqual(first["exitCode"], 0, first["diagnostics"])
         self.assertEqual(second["inputFingerprint"], first["inputFingerprint"])
         self.assertEqual(second["buildScope"], "project-graph")
 
