@@ -1,3 +1,4 @@
+using AgentStudio.Cli;
 using AgentStudio.Registry;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
@@ -8,18 +9,27 @@ namespace AgentStudio.Operator;
 
 internal static class OperatorAdmissionEndpoints
 {
-    internal static IServiceCollection AddOperatorAdmission(this IServiceCollection services)
+    internal static IServiceCollection AddOperatorAdmission(this IServiceCollection services, IConfiguration config)
     {
         services.AddSingleton<OperatorAdmissionJournal>();
         services.AddSingleton<OperatorAdmissionCases>();
         services.AddSingleton<OperatorFamilyAuthority>();
         services.AddSingleton<OperatorFamilyEffects>();
+        if (ArtifactRetryEffect.ConfiguredDirectory(config) is not null)
+            services.AddSingleton<IOperatorFamilyEffect, ArtifactRetryEffect>();
         services.AddSingleton<OperatorFamilyReviewService>();
         services.AddSingleton<OperatorAdmissionService>();
         services.AddSingleton<ActiveBatchMemberGuard>();
         services.AddSingleton<FailureRecoveryJournal>();
         services.AddSingleton<FailureRecoveryHandoff>();
         services.AddSingleton<IOperatorFamilyEffect>(provider => provider.GetRequiredService<FailureRecoveryHandoff>());
+        services.AddSingleton<ConfirmedRouteRequests>();
+        services.AddSingleton<IQuotaChangePolicyStore>(sp => sp.GetRequiredService<ModelSelectionPolicyStore>());
+        services.AddSingleton<IQuotaChangeEvidence>(sp => sp.GetRequiredService<QuotaService>());
+        services.AddSingleton<QuotaChangeAdapter>();
+        services.AddSingleton<CapacityTrialAdapter>();
+        services.AddSingleton<CapacityTrialEvidence>();
+        services.AddHostedService<CapacityTrialMonitor>();
         return services;
     }
 
@@ -76,6 +86,48 @@ internal static class OperatorAdmissionEndpoints
             => Owner(ctx, project, IamPermissions.ProjectRunsOperate,
                 (scope, _) => Task.FromResult(RecoveryResult(handoff.Withdraw(scope, key)))))
             .RequirePermission(IamPermissions.ProjectRunsOperate);
+        var routeChanges = app.MapGroup("/api/projects/{project}/operator-admission/route-change/requests")
+            .WithMetadata(new OperatorAdmissionRoute());
+        routeChanges.MapPost("/", (HttpContext ctx, string project, ScopedRoutePreview request, ConfirmedRouteRequests service) =>
+            Scoped(ctx, project, IamPermissions.ProjectRunsOperate, scope =>
+            {
+                if (ctx.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal
+                    && ctx.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not
+                        (ServiceAccountPrincipal { Operator: not null } or ServiceAccountPrincipal { Origin: ServiceAccountOrigins.ApiToken }))
+                    return Task.FromResult(Results.StatusCode(403));
+                return Task.FromResult(Results.Ok(service.Describe(service.Preview(scope, request,
+                    OperatorEndpoints.Actor(ctx), ctx.RequestAborted))));
+            })).RequirePermission(IamPermissions.ProjectRunsOperate);
+        routeChanges.MapGet("/{id:guid}", (HttpContext ctx, string project, Guid id, string? reviewAttemptId,
+            ConfirmedRouteRequests service) => Scoped(ctx, project, IamPermissions.ProjectRunsOperate,
+                scope => Task.FromResult(Results.Ok(service.Get(scope, id, reviewAttemptId)))))
+            .RequirePermission(IamPermissions.ProjectRunsOperate);
+        routeChanges.MapPost("/{id:guid}/{operation}", (HttpContext ctx, string project, Guid id, string operation,
+            RouteConfirmation confirmation, ConfirmedRouteRequests service) =>
+            Scoped(ctx, project, IamPermissions.ProjectRunsOperate, scope =>
+            {
+                var policy = ctx.Items[AccessSecurityMiddleware.OperatorPolicyItem] as OperatorPolicyDecision;
+                var owner = ctx.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is null
+                    ? ctx.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal : null;
+                string? approval = null;
+                string? approver = owner?.User.Id;
+                if (owner is null && policy is { Admitted: true, ApprovedBy: { } by, ApprovalId: { } redeemed,
+                    Operation.Id: OperatorOperationIds.RouteRequestApply }
+                    && ctx.Items[AccessSecurityMiddleware.OperatorApprovalItem] as string == redeemed)
+                {
+                    approval = redeemed;
+                    approver = by;
+                }
+                if (approver is null) return Task.FromResult(Results.StatusCode(403));
+                var result = service.Apply(scope, id, operation, confirmation, approver, approval, owner, ctx.RequestAborted);
+                return Task.FromResult(Results.Json(result, statusCode: result.Status == "applied" ? 200 : 409));
+            })).RequirePermission(IamPermissions.ProjectRunsOperate);
+        routes.MapGet("/permits/{permit:guid}/capacity-trial", (HttpContext ctx, string project, string family, Guid permit,
+            CapacityTrialAdapter capacity) => CapacityOwner(ctx, project, family, (_, scope) =>
+            Task.FromResult(Results.Ok(capacity.Receipt(capacity.Find(scope, permit))))))
+            .RequirePermission(IamPermissions.ProjectSettingsWrite);
+        MapCapacityConfirmation(routes, "confirm-capacity-trial", restore: false);
+        MapCapacityConfirmation(routes, "restore-capacity-trial", restore: true);
 
         MapEffect(routes, "apply", undo: false);
         MapEffect(routes, "undo", undo: true);
@@ -83,6 +135,28 @@ internal static class OperatorAdmissionEndpoints
 
     private static IResult RecoveryResult(FailureRecoveryReceipt receipt) =>
         Results.Json(receipt, statusCode: receipt.Status == "conflict" ? 409 : 200);
+
+    private static void MapCapacityConfirmation(RouteGroupBuilder routes, string action, bool restore) =>
+        routes.MapPost("/permits/{permit:guid}/" + action, (HttpContext ctx, string project, string family, Guid permit,
+            CapacityTrialConfirmation confirmation, CapacityTrialAdapter capacity) => CapacityOwner(ctx, project, family,
+            async (owner, scope) =>
+            {
+                var trial = restore
+                    ? await capacity.RestoreAsync(scope, permit, confirmation, owner, ctx.RequestAborted)
+                    : await capacity.ApplyAsync(scope, permit, confirmation, owner, ctx.RequestAborted);
+                return Results.Ok(capacity.Receipt(trial));
+            })).RequirePermission(IamPermissions.ProjectSettingsWrite);
+
+    private static Task<IResult> CapacityOwner(HttpContext ctx, string project, string family,
+        Func<HumanPrincipal, OperatorFamilyScope, Task<IResult>> action) =>
+        Owner(ctx, project, IamPermissions.ProjectSettingsWrite, (scope, owner) =>
+        {
+            if (family != OperatorFamilyCatalog.Capacity) return Task.FromResult(Results.NotFound());
+            if (ctx.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access ||
+                !access.Allows(IamPermissions.WorkspaceSettingsWrite, PermissionTarget.WorkspaceWide))
+                return Task.FromResult(Results.StatusCode(403));
+            return action(owner, scope);
+        });
 
     private static void MapEffect(RouteGroupBuilder routes, string action, bool undo)
         => routes.MapPost("/permits/{permit:guid}/" + action, (HttpContext ctx, string project, string family, Guid permit,

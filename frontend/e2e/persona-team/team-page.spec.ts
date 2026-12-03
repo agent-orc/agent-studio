@@ -64,7 +64,7 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; owner?: boolean } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; owner?: boolean; operator?: boolean } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
   let items = initialItems();
   let ratings: { reportId: string; rating: string }[] = [];
@@ -178,7 +178,8 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
       releaseStop = () => { void route.fulfill({ status: options.failStop ? 500 : 200, json: options.failStop ? { error: 'test' } : {} }).then(resolve); };
     });
     return route.fulfill({ json: { workspaceId: 'ws-demo', personas: [
-      makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150)]
+      makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150),
+      ...(options.operator ? [makeEntry('otto', 'Otto', 'fleet-operator', 100)] : [])]
       .map(entry => options.inactivePersonas?.has(entry.id) ? { ...entry, activation: { ...entry.activation, state: 'inactive' } } : entry) } });
   });
   await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded', timeout: 60_000 });
@@ -680,3 +681,26 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+test('operator persona detail links to the night decision brief in both themes', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await setup(page, { operator: true });
+  await page.getByTestId('team-card-otto').getByRole('button', { name: 'Otto' }).click();
+  await expect(page.getByTestId('persona-page')).toBeVisible();
+  const link = page.getByTestId('operator-brief-open');
+  await expect(link).toHaveText('Night decision brief');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.getByTestId('persona-page').locator('header').screenshot({ path: join(resultDir, `operator-brief-link-${theme}.png`) });
+  }
+  const night = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  await link.click();
+  await expect.poll(() => decodeURIComponent(page.url())).toContain(`operator-night-${night}`);
+});
+
+test('non-operator persona detail has no brief link', async ({ page }) => {
+  await setup(page);
+  await openPersona(page);
+  await expect(page.getByTestId('operator-brief-open')).toHaveCount(0);
+});

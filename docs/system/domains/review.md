@@ -87,6 +87,41 @@ the retry time for failed hand-outs, successor plans and missing-attempt
 recovery. After retries at one and three minutes, the scheduler parks the
 card with the last failure reason.
 
+## Review plan reader holds (AGT-4511)
+
+A `requiredClasses` member that this reader version or value shape cannot read holds plan
+construction at the Task Server. Additive members still produce a versioned warning and keep the
+known checks. The attempt authority records the reader version and the
+digest of the inventory that was rejected. It keeps the immutable review
+subject and any due infrastructure retry, and releases the reservation when
+the claim has yet to deliver the plan. An inventory that declares required
+classes but fails validation, for example with an invalid selector or a routine
+suite that the project definition does not resolve, holds the same way instead of
+dropping its required checks with a warning. The hold digest covers the inventory
+and the project definition, so repairing either one counts as a new revision.
+Unchanged inventory, project definition and reader version
+skip plan construction on claim polls and retry ticks. An unavailable inventory
+keeps an existing hold in place.
+
+The review claim endpoint returns HTTP 200 with status `empty` and reason
+`plan-reader-incompatible` when it reports a reader hold. `MissingCapabilities`
+contains the capability the Task Server reader needs. `UnclaimableAttempts`
+identifies the affected attempt and card, gives the attempt creation time, and
+repeats the required capability for that attempt.
+
+Operations groups affected cards by the required capability, with the Task
+Server as the repair owner. On a reader upgrade or an inventory revision,
+the existing builder must enforce the checks from the same inventory snapshot
+it used to evaluate compatibility for the still-current delivery. A fallback
+verify plan leaves the hold in place until a valid project definition is available.
+An eligible pending attempt keeps its identity and freezes the resulting
+plan. A scheduled infrastructure retry creates one linked successor. A new
+delivery supersedes the old hold. Required tests in a frozen plan still
+require their execution receipts at settlement.
+
+When adding support for an inventory member or value shape, advance the reader
+contract version and update the supported contract in `ReviewBaseChecks`.
+
 ## Deterministic measurement dispositions (AGT-4099)
 
 `ReviewMeasurementPolicy` in `orchestration-decisions` owns the typed
@@ -684,6 +719,25 @@ historical claims, stale briefs, wrong aspects and missing reports across
 policy, authority, settlement and completion boundaries.
 
 ## Concern fix and scoped re-review contract
+
+Remote Review uses one code-quality reviewer by default. To enable verification,
+turn on the Code quality verifier step (`aspect-code-quality-verify`) for the
+selected project pipeline. In that mode, `aspect-code-quality` configures the
+finder and defaults to GPT-6.2 Sol with high reasoning. Existing finder overrides
+still apply. The verifier step defaults to Claude Opus 5.5 with medium effort.
+Plans freeze both routes. The verifier
+inspects the delivery checkout and returns a verdict for each proposed blocker.
+A confirmed blocker needs a source location on the cited changed file.
+Unconfirmed findings and findings the verifier could not check settle as
+`quality-uncorroborated` concerns. A disabled or unavailable verifier is visible
+in the aspect summary.
+
+The settlement retains the original finder verdict, the verifier verdict,
+citation and disposition for each claim, and the historical list-price estimate
+for review model calls, including a code-quality subtotal. Missing usage or
+pricing leaves the affected estimate unknown. The cost records whether it used
+a configured model ID because the provider omitted the observed model. Frozen
+plans without a verifier retain their original code-quality verdict contract.
 
 `ReviewFollowUpPolicy` is the plane-neutral decision used by local aspect review
 and Remote Review. A blocking verdict uses the review-finding route while its
@@ -2317,10 +2371,17 @@ unit-test executor. Revisit compilation reuse when Angular exposes a supported
 way to run those artifacts again with a fresh Vitest configuration.
 
 Exit 0 means green, exit 1 means red, and exit 2 means incomplete. A caught
-interrupt uses the conventional signal exit code and records an incomplete
-receipt. An attempt that ends before finalization still has its last incomplete
-receipt checkpoint. An aborted test host, missing report, stale Vitest report,
-or empty selection is incomplete, even if a report contains some passing cases.
+interrupt before the atomic receipt rename uses the conventional signal exit
+code and records an incomplete receipt when terminal publication succeeds.
+The verifier defers interrupts during the rename. A successful rename commits
+the verdict. A failed rename leaves the last incomplete checkpoint at
+`receipt.json`, and the verifier attempts to remove the terminal log record.
+An interrupt deferred during a failed rename still determines the exit code.
+Accept an archived terminal verdict only when `receipt.json` agrees with the
+log's terminal record. A `receipt.checkpoint` left by an older verifier marks
+that archive incomplete.
+An aborted test host, missing report, stale Vitest report, or empty selection
+is incomplete, even if a report contains some passing cases.
 
 Gate wall time comes from one monotonic interval. Child wall times and summed
 case times are available for attribution. Host snapshots include CPU affinity,

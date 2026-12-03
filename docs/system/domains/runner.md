@@ -2778,7 +2778,7 @@ unreported claim expires with its lease and is queued again.
   `$RUNNER_WORKDIR/outbox/<run-attempt-id>/`. `runner/GitWorkspace` first commits
   dirty work, preserves the moving salvage ref without force push, and publishes
   the exact result to
-  `refs/heads/agent-studio/results/<run-attempt-id>/<result-sha>`. Cleanup then requires
+  `refs/heads/agent-studio/results/<run-attempt-id>/fence-<fence>/<result-sha>`. Cleanup then requires
   the Task Server acknowledgement for the matching canonical envelope digest.
   Git retries remote refusals such as `[remote rejected] (failed)` and transient
   server faults for each salvage or result ref after 30 seconds, 2 minutes,
@@ -2800,13 +2800,22 @@ unreported claim expires with its lease and is queued again.
   standalone Task Server parks it in Human Review using the recovery message.
   Other transfer failures stay `transfer-recovery` and consume no coding or
   completion budget.
-- Compatibility remote teardown is fail-closed at the older artifact-upload
-  boundary too. Git salvage protects source changes only; it does not collect
-  the runner's external `JOB_RESULTS_DIR` or the Studio task folder. Therefore
-  the final recursive result upload, exact path acknowledgement, and server-side
-  `status.md` generation all precede `GitWorkspace` teardown. A transfer error
-  retains the checkout instead of converting missing evidence into a normal
-  completion.
+- On the compatibility route, the runner reserves completion under the
+  current fence, saves the verified teardown before removing the checkout, and
+  transfers bounded evidence per file. It records a partial outcome if any
+  file cannot transfer. The slot then stores the exact request to
+  `/api/runner/completion` before sending it. The server holds that attempt
+  through its card disposition and durably records the response. A replacement
+  daemon can replay the request after the running lease expires or the server
+  drops its reply. Inactivity recovery waits while the attempt owns completion.
+- On v1, the outbox takes over when it journals the immutable result. The
+  replacement daemon sends the original completion or reconstructs it from the
+  saved completion details. It keeps pending artifact evidence for replay
+  under the original fence. While completion is pending after an acknowledged
+  result handoff, lease release and both unknown-attempt resolutions
+  (`requeue` and human review) return HTTP 409 with code `completion-pending`.
+  Recovery must replay the original fenced completion. Both routes confirm
+  current authority before launching a worker for a fresh claim.
 - The compatibility Remote completion boundary also fails closed when an older
   Runner reports any coding terminal without a complete `ResultSha`, `BaseSha`,
   `ImmutableResultRef`, and `ArtifactManifestDigest` envelope. This includes

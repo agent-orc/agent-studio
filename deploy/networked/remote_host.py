@@ -14,11 +14,14 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import uuid
 
 
 CODEX_CLI_VERSION = "0.172.0"
 CLAUDE_CLI_VERSION = "2.1.332"
+SERVER_OWNER = "STUDIO_NETWORKED_SWITCH_OWNER"
+IMAGE_REVISION = '{{index .Config.Labels "org.opencontainers.image.revision"}}'
 
 
 def fail(message):
@@ -322,7 +325,8 @@ def image_identity(reference):
     return run(["docker", "image", "inspect", "--format", "{{.Id}}", reference]).removeprefix("sha256:")
 
 
-def switch_server(host, api_image, web_image, changes):
+@contextmanager
+def server_switch_lock(host):
     env_file = Path(host["envFile"]).resolve()
     # Keep one lock inode across environment replacements and release changes.
     with env_file.with_name(env_file.name + ".networked-switch.lock").open("a") as lock:
@@ -330,10 +334,19 @@ def switch_server(host, api_image, web_image, changes):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             fail("another server switch is in progress")
-        switch_server_locked(host, api_image, web_image, changes, str(env_file))
+        yield str(env_file)
 
 
-def switch_server_locked(host, api_image, web_image, changes, env_file):
+def switch_server(host, api_image, web_image, changes, check=None):
+    with server_switch_lock(host) as env_file:
+        if check:
+            check(env_file)
+        else:
+            changes = {**changes, SERVER_OWNER: None}
+        switch_server_locked(host, api_image, web_image, changes, env_file, check)
+
+
+def switch_server_locked(host, api_image, web_image, changes, env_file, check=None):
     directory = host["composeDir"]
     env = env_read(env_file)
     data = Path(env.get("STUDIO_DATA_DIR", ""))
@@ -369,6 +382,8 @@ def switch_server_locked(host, api_image, web_image, changes, env_file):
             verify_edge_proxy(directory, staged)
             base_path = stage_switch_web_assets(directory, env_file, retained, snapshot, web_image)
             env_set(staged, {WEB_ASSET_BASE_PATH: base_path})
+            if check:
+                check(env_file)
             os.replace(staged, env_file)
             published = True
 
@@ -541,6 +556,174 @@ def require_active(services):
         run(["systemctl", "is-active", "--quiet", service])
 
 
+
+def server_snapshot(host, config):
+    images = {}
+    revisions = set()
+    for service, key in (("api", "api"), ("frontend", "web")):
+        container = running_compose_service(host["composeProject"], service)
+        image = running_image(container, config["images"][key])
+        images.update({key + "Image": image["image"], key + "Digest": image["digest"],
+                       key + "ImageId": image["imageId"]})
+        revisions.add(run(["docker", "inspect", "--format", IMAGE_REVISION, container]))
+        if service == "api":
+            running_env = run(["docker", "inspect", "--format", '{{range .Config.Env}}{{println .}}{{end}}',
+                               container]).splitlines()
+            values = dict(line.split("=", 1) for line in running_env if "=" in line)
+            images.update(workerPath=values.get("RemoteGate__WorkerPath") or None,
+                          gateSshHost=values.get("RemoteGate__SshHost") or None)
+    if len(revisions) != 1 or not re.fullmatch(r"[a-f0-9]{40}", next(iter(revisions))):
+        fail("running API and web need the same exact commit")
+    return {**images, "commit": revisions.pop(), "switchOwner": env_read(host["envFile"]).get(SERVER_OWNER)}
+
+
+def lease_path(env_file):
+    return Path(env_file).with_name(Path(env_file).name + ".networked-switch.lease")
+
+
+def require_no_foreign_lease(env_file, owner):
+    # A confirmed candidate keeps the server until its plan expires so that its
+    # downstream host installs never run against a different server release.
+    try:
+        lease = json.loads(lease_path(env_file).read_text())
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        fail("server candidate lease is unreadable")
+    if not isinstance(lease, dict):
+        fail("server candidate lease is unreadable")
+    if lease.get("owner") != owner and time.time() < float(lease.get("untilUtc", 0)):
+        fail("a confirmed candidate still holds the server")
+
+
+def candidate_settings(host, fence):
+    return {"STUDIO_API_DIGEST": fence["apiImage"].rsplit("@sha256:", 1)[1],
+            "STUDIO_WEB_DIGEST": fence["webImage"].rsplit("@sha256:", 1)[1],
+            "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
+            "STUDIO_GATE_WORKER_PATH": fence["workerPath"], SERVER_OWNER: fence["owner"]}
+
+
+def owns_candidate(host, fence, env_file):
+    env = env_read(env_file)
+    return all(env.get(key) == value for key, value in candidate_settings(host, fence).items())
+
+
+def observe_candidate(host, fence):
+    # The same lock covers environment activation, readiness, and any competing rollback.
+    with server_switch_lock(host) as env_file:
+        if not owns_candidate(host, fence, env_file):
+            return {"owned": False, "healthy": False, "matched": False}
+        generation = env_read(env_file).get("STUDIO_SERVING_GENERATION")
+        result = {"owned": True, "healthy": False, "matched": False}
+        try:
+            run(["curl", "-fsS", "--max-time", "5", host["healthUrl"]])
+            for service, image in (("api", fence["apiImage"]), ("frontend", fence["webImage"])):
+                container = running_compose_service(host["composeProject"], service)
+                revision = run(["docker", "inspect", "--format", IMAGE_REVISION, container])
+                if revision != fence["commit"] or image_identity(image) != run(
+                        ["docker", "inspect", "--format", "{{.Image}}", container]).removeprefix("sha256:"):
+                    return {"owned": True, "healthy": True, "matched": False, "commit": revision}
+                if run(["docker", "inspect", "--format", "{{.State.Health.Status}}", container]) != "healthy":
+                    return result
+                if service == "api" and generation:
+                    check_serving_generation(container, generation)
+        except RuntimeError:
+            return result
+        lease = lease_path(env_file)
+        staged = lease.with_name(lease.name + ".tmp")
+        staged.write_text(json.dumps({"owner": fence["owner"], "untilUtc": fence["expiresUtc"]}))
+        os.replace(staged, lease)
+        return {"owned": True, "healthy": True, "matched": True, "commit": fence["commit"]}
+
+
+def running_images_allow_restore(host, fence):
+    # A failed switch may leave the old container running, or either service
+    # stopped. An unrelated running image belongs to a different intervention.
+    for service, key in (("api", "api"), ("frontend", "web")):
+        running = run(["docker", "ps", "--filter", f"label=com.docker.compose.project={host['composeProject']}",
+                       "--filter", f"label=com.docker.compose.service={service}", "--format", "{{.ID}}"]).splitlines()
+        if len(running) > 1:
+            return False
+        if running:
+            observed = run(["docker", "inspect", "--format", "{{.Image}}", running[0]])
+            if observed not in (fence["previous"][key + "ImageId"],
+                                "sha256:" + image_identity(fence[key + "Image"])):
+                return False
+    return True
+
+
+def restore_server(host, config, fence):
+    previous = fence["previous"]
+    api = previous["apiDigest"]
+    web = previous["webDigest"]
+    if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (api, web)):
+        fail("server rollback snapshot has invalid image digests")
+    api_image = f'{config["images"]["api"]}@sha256:{api}'
+    web_image = f'{config["images"]["web"]}@sha256:{web}'
+
+    def verify(env_file):
+        run(["curl", "-fsS", "--max-time", "5", host["healthUrl"]])
+        generation = env_read(env_file).get("STUDIO_SERVING_GENERATION")
+        for service, expected in (("api", previous["apiImageId"]), ("frontend", previous["webImageId"])):
+            container = compose_ps(host["composeDir"], env_file, service)
+            if run(["docker", "inspect", "--format", "{{.Image}}", container]) != expected:
+                fail(f"{service} rollback image mismatch")
+            if run(["docker", "inspect", "--format", "{{.State.Health.Status}}", container]) != "healthy":
+                fail(f"{service} rollback container is not healthy")
+            if service == "api" and generation:
+                check_serving_generation(container, generation)
+
+    changes = {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
+               "STUDIO_GATE_SSH_HOST": previous["gateSshHost"], "STUDIO_GATE_WORKER_PATH": previous["workerPath"]}
+    with server_switch_lock(host) as env_file:
+        def check(path):
+            if not fence["deadlineUtc"] <= time.time() < fence["expiresUtc"]:
+                fail("server rollback is outside its approved window")
+            if not owns_candidate(host, fence, path) or not running_images_allow_restore(host, fence):
+                fail("server switch ownership changed before rollback activation")
+
+        if not fence["deadlineUtc"] <= time.time() < fence["expiresUtc"]:
+            fail("server rollback is outside its approved window")
+        env = env_read(env_file)
+        restored_owner = "rollback:" + fence["owner"]
+        if env.get(SERVER_OWNER) == restored_owner:
+            if not all(env.get(key) == value for key, value in changes.items()):
+                return {"owned": False, "restored": False}
+            try:
+                verify(env_file)
+                return {"restored": True}
+            except RuntimeError:
+                pass
+
+            # An interrupted rollback wrote the environment but may not have
+            # activated it: reconcile the captured release again.
+            def check(path):
+                if not fence["deadlineUtc"] <= time.time() < fence["expiresUtc"]:
+                    fail("server rollback is outside its approved window")
+                current = env_read(path)
+                if current.get(SERVER_OWNER) != restored_owner \
+                        or not all(current.get(key) == value for key, value in changes.items()):
+                    fail("server switch ownership changed before rollback activation")
+
+            for image, key in ((api_image, "apiImageId"), (web_image, "webImageId")):
+                run(["docker", "pull", image])
+                if "sha256:" + image_identity(image) != previous[key]:
+                    fail("rollback digest does not identify the captured image")
+            switch_server_locked(host, api_image, web_image, {**changes, SERVER_OWNER: restored_owner},
+                                 env_file, check)
+        elif not owns_candidate(host, fence, env_file) or not running_images_allow_restore(host, fence):
+            return {"owned": False, "restored": False}
+        else:
+            for image, key in ((api_image, "apiImageId"), (web_image, "webImageId")):
+                run(["docker", "pull", image])
+                if "sha256:" + image_identity(image) != previous[key]:
+                    fail("rollback digest does not identify the captured image")
+            switch_server_locked(host, api_image, web_image, {**changes, SERVER_OWNER: restored_owner},
+                                 env_file, check)
+        verify(env_file)
+    return {"restored": True}
+
+
 def main(request):
     action = request["action"]
     host = request["host"]
@@ -550,26 +733,7 @@ def main(request):
     if action == "snapshot":
         role = host["role"]
         if role == "server":
-            images = {}
-            containers = {}
-            for service, repository in (("api", config["images"]["api"]),
-                                        ("frontend", config["images"]["web"])):
-                container = running_compose_service(host["composeProject"], service)
-                containers[service] = container
-                images[service] = running_image(container, repository)
-            running_env = run(["docker", "inspect", "--format", '{{range .Config.Env}}{{println .}}{{end}}',
-                               containers["api"]]).splitlines()
-            worker = next((line.split("=", 1)[1] for line in running_env
-                           if line.startswith("RemoteGate__WorkerPath=")), None) or None
-            gate_host = next((line.split("=", 1)[1] for line in running_env
-                              if line.startswith("RemoteGate__SshHost=")), None) or None
-            return {"value": {"apiImage": images["api"]["image"],
-                              "webImage": images["frontend"]["image"],
-                              "apiDigest": images["api"]["digest"],
-                              "webDigest": images["frontend"]["digest"],
-                              "apiImageId": images["api"]["imageId"],
-                              "webImageId": images["frontend"]["imageId"],
-                              "gateSshHost": gate_host, "workerPath": worker}}
+            return {"value": server_snapshot(host, config)}
         if role == "engine":
             container = running_compose_service(host["engineComposeProject"], "orchestrator-engine")
             return {"value": {"engineVersion": run(["docker", "inspect", "--format",
@@ -602,31 +766,35 @@ def main(request):
             fail("gate worker verification failed")
         return {"sha256": expected}
     if action == "server_switch":
-        api, web, worker = fields
-        api_digest = api.rsplit("@sha256:", 1)[1]
-        web_digest = web.rsplit("@sha256:", 1)[1]
-        if not all(re.fullmatch(r"[0-9a-f]{64}", x) for x in (api_digest, web_digest)):
-            fail("server images must be pinned digests")
+        api, web, worker, guard = fields
+        fence = json.loads(guard)
+        if (api, web, worker) != (fence["apiImage"], fence["webImage"], fence["workerPath"]):
+            fail("switch inputs differ from the approved fence")
         if not host.get("gateSshHost") or not os.path.isabs(worker):
             fail("server switch needs a gate SSH host and absolute worker path")
-        run(["docker", "pull", api])
-        run(["docker", "pull", web])
-        switch_server(host, api, web, {"STUDIO_API_DIGEST": api_digest, "STUDIO_WEB_DIGEST": web_digest,
-                                  "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
-                                  "STUDIO_GATE_WORKER_PATH": worker})
+        for key, image in (("api", api), ("web", web)):
+            repository = config["images"][key]
+            if not re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", image):
+                fail("candidate image must be pinned in the target manifest repository")
+            run(["docker", "pull", image])
+            if run(["docker", "image", "inspect", "--format", IMAGE_REVISION, image]) != fence["commit"]:
+                fail("candidate image revision differs from the approved commit")
+
+        def check(env_file):
+            require_no_foreign_lease(env_file, fence["owner"])
+            if server_snapshot(host, config) != fence["previous"]:
+                fail("live server differs from the approved rollback identity")
+            if time.time() >= fence["deadlineUtc"]:
+                fail("server health deadline expired before activation")
+
+        switch_server(host, api, web, candidate_settings(host, fence), check)
         return {"switched": True}
     if action == "server_health":
-        expected = fields[0]
-        run(["curl", "-fsS", host["healthUrl"]])
-        generation = env_read(host["envFile"]).get("STUDIO_SERVING_GENERATION")
-        for service in ("api", "frontend"):
-            container = compose_ps(host["composeDir"], host["envFile"], service)
-            revision = run(["docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', container])
-            if revision != expected:
-                fail(f"{service} running revision {revision}, expected {expected}")
-            if service == "api" and generation:
-                check_serving_generation(container, generation)
-        return {"healthy": True, "commit": expected}
+        expected, guard = fields
+        fence = json.loads(guard)
+        if expected != fence["commit"]:
+            fail("health target differs from the approved commit")
+        return observe_candidate(host, fence)
     if action == "engine_switch":
         image = fields[0]
         if not re.search(r"@sha256:[0-9a-f]{64}$", image):
@@ -794,26 +962,10 @@ def main(request):
             run(["sudo", "systemctl", "restart", "agent-runner.service"])
             require_active(services)
         elif role == "server":
-            api = previous["apiDigest"]
-            web = previous["webDigest"]
-            if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (api, web)):
-                fail("server rollback snapshot has invalid image digests")
-            api_image = f'{config["images"]["api"]}@sha256:{api}'
-            run(["docker", "pull", api_image])
-            web_image = f'{config["images"]["web"]}@sha256:{web}'
-            run(["docker", "pull", web_image])
-            switch_server(host, api_image, web_image, {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
-                                           "STUDIO_GATE_SSH_HOST": previous["gateSshHost"],
-                                           "STUDIO_GATE_WORKER_PATH": previous["workerPath"]})
-            run(["curl", "-fsS", host["healthUrl"]])
-            generation = env_read(host["envFile"]).get("STUDIO_SERVING_GENERATION")
-            for service, expected in (("api", previous["apiImageId"]),
-                                      ("frontend", previous["webImageId"])):
-                container = compose_ps(host["composeDir"], host["envFile"], service)
-                if run(["docker", "inspect", "--format", "{{.Image}}", container]) != expected:
-                    fail(f"{service} rollback image mismatch")
-                if service == "api" and generation:
-                    check_serving_generation(container, generation)
+            fence = json.loads(fields[1])
+            if fence["previous"] != previous:
+                fail("rollback differs from the approved snapshot")
+            return restore_server(host, config, fence)
         elif role == "engine":
             env_set(host["engineEnvFile"], {"ORCHESTRATOR_ENGINE_IMAGE_REF": previous["engineVersion"]})
             compose(host["engineComposeDir"], host["engineEnvFile"], "orchestrator-engine")

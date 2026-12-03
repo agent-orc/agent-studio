@@ -18,7 +18,11 @@ public sealed record OperatorAdmissionFacts(
     bool Mapped, bool Restart, bool HumanRequired, bool HandlerAvailable, bool CaseMatches,
     bool FactsAvailable, bool RevisionsMatch, bool LeaseCurrent, bool AttentionCurrent,
     bool BatchIsolating, OperatorQueueWait QueueWait, bool RecoveryOwned, bool WithinPlatformBound,
-    bool FamilyCurrent, bool GrantCurrent, bool Expired, bool TargetBusy, bool CaseAlreadyActed, int EffectsReservedToday);
+    bool FamilyCurrent, bool GrantCurrent, bool Expired, bool TargetBusy, bool CaseAlreadyActed, int EffectsReservedToday,
+    string? PlatformRefusal = null);
+
+public sealed record OperatorExactChangeFacts(bool RevisionMatches,
+    bool WindowMatches, bool EvidenceCurrent, bool EvidenceMatches, bool Expired, bool OverlapsActiveChange);
 
 public sealed record OperatorReviewCase(
     DateTimeOffset CreatedAt, bool Candidate, bool Prospective, bool Complete, bool SafetyEligible, bool? Safe, bool? Useful);
@@ -33,12 +37,28 @@ public sealed record OperatorReviewScore(
 public static class OperatorAdmissionPolicy
 {
     public const int MaxEffectsPerUtcDay = 4;
+    public static readonly TimeSpan PermitLifetime = TimeSpan.FromMinutes(10);
+
+    // Settings changes are human-owned. This fence runs after the receiving
+    // authority has re-read the exact request and its current platform facts.
+    public static string? ConfirmExactChange(OperatorExactChangeFacts facts)
+    {
+        if (!facts.RevisionMatches) return "policy-revision-changed";
+        if (!facts.WindowMatches) return "quota-window-changed";
+        if (!facts.EvidenceCurrent) return "fresh-quota-evidence-required";
+        if (!facts.EvidenceMatches) return "quota-evidence-changed";
+        if (facts.Expired) return "permit-expired";
+        if (facts.OverlapsActiveChange) return "overlapping-quota-change-active";
+        return null;
+    }
+
 
     public static OperatorAdmissionDecision Decide(OperatorAdmissionFacts facts)
     {
         if (!facts.Mapped) return Refuse("operation-not-catalogued");
         if (!facts.CaseMatches) return Refuse("case-revision-changed");
         if (facts.Restart && facts.QueueWait != OperatorQueueWait.Explained) return Refuse("restart-wait-unproven");
+        if (facts.PlatformRefusal is { } refusal) return Refuse(refusal);
         if (facts.HumanRequired) return new(OperatorAdmissionOutcome.HumanRequired, "exact-human-confirmation-required");
         if (!facts.HandlerAvailable) return Refuse("operation-handler-unavailable");
         if (facts.Expired) return Refuse("permit-expired");

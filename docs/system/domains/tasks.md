@@ -1109,6 +1109,18 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   lock for the lifetime of the batch, and an item failure does not stop later
   items. Completed job snapshots also expose batch-local lane-lock, scanner,
   and Git timings for operational diagnosis.
+- A previewed group (AGT-4309, Decision Desk) first calls
+  `POST /api/tasks/batch-move/preview` with up to 100 `{ jobId, project,
+  correlation }` items. Each member returns its revision, AGT-3564 readiness
+  class, refusal subtype and authority: `routine` (batch move),
+  `approval-sheet` (the AGT-4018 operator approval sheet), `human-only` or
+  `refused`. Items that send `expectedRevision` are compare-and-apply: an
+  unknown card or a revision that differs at submission refuses the whole
+  request with `409 batch-members-stale` and queues nothing; a change after
+  submission is caught inside the lane lock and reports that item as
+  `skipped` (`revision-changed`), counted in `skipped`. Item results echo
+  `reason` and `correlation`. Resubmitting the same `idempotencyKey` as the
+  same actor returns the job already queued.
 - Accepted integration commits that already exist in the project repository
   can be appended through
   `POST /api/tasks/{id}/commits/integration?watchPath=...` with
@@ -1965,6 +1977,39 @@ The answer also carries `overrideAllowed`, derived from admission facts. It is
 false for a batch-gate refusal and for a missing required research report;
 neither can be admitted by a written operator override. Acceptance next steps
 and the task toolbar offer the round for those refusals.
+
+A named OP-03 opportunity can be passed to
+`POST /api/operator/attention/acceptance-disposition` with `project`, `card`
+and `opportunityId`. This read returns a rail referral, a verification
+request, an override draft, or a wait. With a current content concern, provide
+`reason`, `residualGap` and `followUp` to prepare a draft. The response
+provides the single-card route, body and card revision for the `If-Match`
+header. The reason, gap and follow-up are each limited to 750 characters.
+A draft binds to an immutable identity of the reviewed result: the result SHA
+or the SHA-256 digest of the named result file. A result with only a
+reference returns a wait, and a changed result file changes the evidence
+fingerprint so the draft no longer applies.
+The OP-06 `acceptance-exception` family requires a human confirmation.
+Operator sessions submit the draft through the existing exact T2 approval flow. The decision desk checks the opportunity, evidence, attention and
+expiry again under the runner claim gate before completion. A queued round
+that claims first closes that opportunity.
+
+Every decision desk accept-with-reason request for an integrated delivery
+requires covering publication proof, even when the OP-03 disposition payload
+is omitted; without it the completion admission refuses the override.
+
+An integrated delivery with missing publication proof routes a human
+verification request to the operator candidate endpoint. The request names
+the published SHA and card and calls for the verification host, suite commands
+and counts, start and end times, and the SHA-256 log digest. A covering
+authoritative green can resolve the wait through the existing proof reader.
+
+An authorized person can withdraw an unsigned
+exception through `POST /api/operator/attention/{project}/receipts/{receiptId}/withdraw`.
+After an applied override, an authorized person can record a linked
+`reason` and `followUp` through the same receipt route's
+`/corrective-follow-up` action. The correction appends to the card timeline
+and preserves the original acceptance receipt and claim.
 
 The Human Review lane groups its cards by class and filters by All, Ready, and
 Not ready; the lane count stays the sum of what it shows. Each card names its

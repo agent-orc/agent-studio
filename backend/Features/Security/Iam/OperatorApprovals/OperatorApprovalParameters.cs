@@ -24,13 +24,16 @@ public static partial class OperatorApprovalParameters
     private static partial Regex SecretLikeName();
 
     /// <summary>The body to show, or <c>null</c> for a request without one. Leaves the body readable for the handler.</summary>
-    public static async Task<string?> DisplayAsync(HttpRequest request)
+    public static async Task<string?> DisplayAsync(HttpRequest request, bool bodyExpected = false)
     {
-        if (request.ContentLength is 0 || request.ContentLength is null && request.Headers.TransferEncoding.Count == 0) return null;
+        if (request.ContentLength is 0
+            || !bodyExpected && request.ContentLength is null && request.Headers.TransferEncoding.Count == 0)
+            return null;
         if (request.ContentLength is > MaxShownBytes) return $"({request.ContentLength} bytes, not shown)";
         request.EnableBuffering();
         try
         {
+            request.Body.Position = 0;
             using var buffer = new MemoryStream();
             var chunk = new byte[8192];
             int read;

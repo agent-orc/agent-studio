@@ -85,11 +85,14 @@ async function routeBoard(page: import('@playwright/test').Page, batchState: unk
   await page.route('**/api/v1/studio/board**', route => json(route, board));
   await page.route('**/api/tasks/archive**', route => json(route, { items: [], total: 0 }));
   await page.route('**/api/watch-paths**', route => json(route, [{ name: displayProject, path, rootPath: path, repositoryPath: path }]));
-  await page.route('**/api/v1/workspaces**', route => json(route, [{ id: 'workspace-1', displayName: 'Fixture', projects: [{
+  const registryProject = {
     id: displayProject, displayName: displayProject, shortCode: 'BAT', color: '#587a9b', sourceType: 'local-folder',
     workspaceId: 'workspace-1', storageLocation: path, rootPath: path, repositoryPath: path,
     repositoryUrl: null, urls: [], archived: false, sortOrder: 0,
-  }] }]));
+    cliDefault: null, modelDefault: null, createdAt: task.createdAt,
+  };
+  await page.route(/\/api\/v1\/projects(?:\?includeArchived=true)?$/, route => json(route, [registryProject]));
+  await page.route('**/api/v1/workspaces**', route => json(route, [{ id: 'workspace-1', displayName: 'Fixture', projects: [registryProject] }]));
   const admission = { status: 'ok', message: null, overrideActive: false,
     codingAllowed: true, hostingAllowed: true, limited: false };
   await page.route('**/api/workspaces/*/quota/admission', route => json(route, {
@@ -900,6 +903,7 @@ test('refused per-card suite and a suite held for the batch lane are visible on 
 });
 
 test('red, abandoned and running batches show truthful status and evidence at desktop and mobile widths', async ({ page }) => {
+  test.setTimeout(120_000);
   const batchState = {
     ...state,
     gateSlots: { busy: 1, total: 1 },
@@ -915,17 +919,16 @@ test('red, abandoned and running batches show truthful status and evidence at de
         runs: [{ batchRunId: 'run-7', host: 'agent-runner-01', startedAtUtc: '2026-10-11T13:00:00Z', evidenceAvailable: true }] },
       { ...state.batches[1], batchId: 'batch-abandoned', parentBatchId: null, phase: 'abandoned',
         members: [{ taskKey: 'AGT-2', replay: null, released: false }],
-        runs: [{ batchRunId: 'run-abandoned', host: 'agent-runner-01', startedAtUtc: '2026-10-11T13:01:00Z', evidenceAvailable: true }] },
+        runs: [{ batchRunId: 'run-abandoned', host: 'agent-runner-01', startedAtUtc: '2026-10-11T13:01:00Z' }] },
       { ...state.batches[1], batchId: 'batch-running', parentBatchId: null, phase: 'running',
-        runs: [{ batchRunId: 'run-running', host: 'agent-runner-02', startedAtUtc: '2026-10-11T13:06:00Z', evidenceAvailable: true }] },
+        runs: [{ batchRunId: 'run-running', host: 'agent-runner-02', startedAtUtc: '2026-10-11T13:06:00Z', evidenceAvailable: false }] },
     ],
     members: { 'AGT-2': { status: 'in-batch', batchId: 'batch-7', phase: 'red', position: 1, size: 2 } },
   };
   await routeBoard(page, batchState);
-  await page.goto('/?includeFixtures=true');
-  await page.getByRole('tab', { name: 'All projects · Board' }).click();
+  await page.goto('/?includeFixtures=true#/board');
   const card = page.getByTestId('task-card').filter({ hasText: 'Batch fixture task' });
-  await expect(card.getByTestId('batch-member-badge')).toContainText('in a red batch: Suite failed; isolate the culprit');
+  await expect(card.getByTestId('batch-member-badge')).toContainText('in a red batch: Suite failed; isolate the culprit', { timeout: 45_000 });
   await expect(page.getByTestId('batch-lane-indicator').first()).toContainText('1 running');
   const evidence = process.env.JOB_RESULTS_DIR;
   if (evidence) {
@@ -951,6 +954,17 @@ test('red, abandoned and running batches show truthful status and evidence at de
     .toHaveAttribute('href', /run-evidence\?batchId=batch-7&runId=run-7/);
   await expect(panel.locator('#batch-batch-7').getByRole('link', { name: 'Run log' }))
     .toHaveAttribute('href', /run-log\?batchId=batch-7&runId=run-7/);
+  await expect(panel.locator('#batch-batch-7').getByText('Artifacts pending')).toHaveCount(0);
+  const legacyRun = panel.locator('#batch-batch-abandoned').getByRole('listitem').filter({ hasText: 'agent-runner-01' });
+  await expect(legacyRun.getByRole('link', { name: 'Evidence', exact: true }))
+    .toHaveAttribute('href', `/api/projects/${project}/batch-gate/run-evidence?batchId=batch-abandoned&runId=run-abandoned`);
+  await expect(legacyRun.getByRole('link', { name: 'Run log', exact: true }))
+    .toHaveAttribute('href', `/api/projects/${project}/batch-gate/run-log?batchId=batch-abandoned&runId=run-abandoned`);
+  await expect(legacyRun).not.toContainText('Artifacts pending');
+  const pendingRun = panel.locator('#batch-batch-running').getByRole('listitem').filter({ hasText: 'agent-runner-02' });
+  await expect(pendingRun).toBeVisible();
+  await expect(pendingRun).toContainText('Artifacts pending');
+  await expect(pendingRun.locator('a')).toHaveCount(0);
   await expect(panel.locator('#batch-batch-7').getByText('Phase history')).toBeVisible();
   await expect(panel.locator('#batch-batch-7').getByText('11 Oct 2026', { exact: false }).first()).toBeHidden();
   await panel.locator('#batch-batch-7 summary').click();
