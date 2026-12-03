@@ -49,10 +49,9 @@ Per million tokens, standard short-context tariff (up to 272K input):
 | `gpt-6.2-astra` | 8.00 | 0.40 | 10.00 | 40.00 |
 
 The long-context tariff above 272K input (Sol 4 / 0.20 / 5 / 15, Astra
-16 / 0.80 / 20 / 60) is recorded in the price note only. Unlike GPT-6.1 Sol,
-whose published 0.3.9 entry carries it as a prompt-size tier, the seeds cannot
-compute it. Ultrafast service tiers (3x the standard rate until 2027-02-28)
-are not inferred from a model id. Each note also states the Codex credit rate,
+16 / 0.80 / 20 / 60) is recorded in the price note only. The Ultrafast
+multiplier of 3x the standard rate through 2027-02-28 requires service-tier
+evidence. Each note also states the Codex credit rate,
 list price x `TokenEconomyPriceProvider.CodexCreditsPerUsd` (25). Studio has no
 Codex credit meter, so the rate is carried on the price basis only. Calls
 before 2026-11-17 stay `NoPriceForDate`.
@@ -60,8 +59,7 @@ before 2026-11-17 stay `NoPriceForDate`.
 ### GPT-6.2 reporting coverage (AGT-4388)
 
 While the GPT-6.2 seeds are in force, every reported GPT-6.2 amount is a
-standard-tier, short-context list-price estimate. It is never a verified
-long-context or service-tier amount:
+standard-tier, short-context list-price estimate.
 
 - Each price basis carries the 17 November `validFrom`, the provider source
   URL, and a note that starts `Standard short-context API tariff (<=272K
@@ -70,8 +68,9 @@ long-context or service-tier amount:
   beside the source and effective date.
 - A request with known prompt size above
   `TokenEconomyPriceProvider.Gpt62ShortContextMaxPromptTokens` (272,000) is
-  unpriced: `modelKnown` is false, the amount is null or zero with no price
-  basis, and `incompleteReason` is `unsupported-long-context`. This applies to
+  unpriced. The estimate has `modelKnown: false`, a null or zero amount,
+  no price basis, `status: NoPriceForDate`, and
+  `incompleteReason: unsupported-long-context`. This applies to
   `POST /api/token-pricing/calculate` items with `promptTokens` and to the
   Task Server model-call ledger, which stores the same reason as its price
   status.
@@ -86,7 +85,33 @@ long-context or service-tier amount:
 When a published TokenEconomy release carries GPT-6.2 with prompt-size tiers,
 that entry replaces the seed. Long-context requests are then priced at the
 published tier, and aggregates above the first tier without request-size
-evidence become `AmbiguousPromptSize`, as for GPT-6.1 Sol today.
+evidence become `AmbiguousPromptSize`.
+
+### GPT-6.1 Sol and GPT-6 Sol reporting (AGT-4660)
+
+GPT-6.1 Sol and GPT-6 Sol use Studio-dated listings that replace the
+published TokenEconomy entries. The published GPT-6.1 Sol price
+carries a 272K prompt-size tier. A Codex turn receipt can sum more than 272K
+tokens across multiple requests. The published entry returned
+`AmbiguousPromptSize` for these receipts, and 330 of 360 GPT-6.1 Sol rows
+from 27-30 November 2026 were saved at 0 USD. The Studio listings price these
+aggregates at the standard short-context tariff and record long-context rates
+in the price note. Verified 2026-12-01 against the
+[provider pricing page](https://developers.openai.com/api/docs/pricing),
+release dates from the [API changelog](https://developers.openai.com/api/docs/changelog):
+
+| Model | Valid from | Input | Cached input | Cache write (30 min) | Output |
+|---|---|---:|---:|---:|---:|
+| `gpt-6.1-sol` | 2026-09-29 | 2.00 | 0.10 | 2.50 | 10.00 |
+| `gpt-6-sol` | 2026-09-22 | 2.00 | 0.20 | 2.50 | 10.00 |
+
+Long context above 272K input: GPT-6.1 Sol 4 / 0.20 / 5 / 15, GPT-6 Sol
+4 / 0.40 / 5 / 15. Every other local seed is used only while the pinned
+package has no entry for its id. Rows already saved at 0 USD are repriced
+by readers that recompute unpriced calls; the stored receipt keeps its
+values until its attempt is written again.
+
+### Pricing adapter and model identity
 
 The adapter is exposed through `ITokenPriceProvider` and the scalar `ITokenPricing` contract. `AddTokenUsage` registers
 one singleton provider and one singleton `ITokenPricing` service. There is no

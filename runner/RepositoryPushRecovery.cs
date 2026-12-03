@@ -27,10 +27,10 @@ internal static class RepositoryPushRecoveryPolicy
     ];
 
     public static TimeSpan? NextDelay(string failure, int retriesSoFar)
-    {
-        if (retriesSoFar < 0 || retriesSoFar >= Delays.Count || !IsRetryable(failure)) return null;
-        return Delays[retriesSoFar];
-    }
+        => NextDelay(IsRetryable(failure), retriesSoFar);
+
+    public static TimeSpan? NextDelay(bool retryable, int retriesSoFar)
+        => retryable && retriesSoFar >= 0 && retriesSoFar < Delays.Count ? Delays[retriesSoFar] : null;
 
     public static ResultPushRefusal Refusal(string failure)
     {
@@ -78,8 +78,9 @@ internal sealed record RepositoryPushRecovery(Func<TimeSpan, CancellationToken, 
     public static RepositoryPushRecovery Host { get; } = new((delay, ct) => Task.Delay(delay, ct));
 }
 
-internal sealed class RepositoryPushFailedException(string message, bool retryable, bool remoteOutcomeKnown)
-    : InvalidOperationException(message)
+internal sealed class RepositoryPushFailedException(
+    string message, bool retryable, bool remoteOutcomeKnown, Exception? inner = null)
+    : InvalidOperationException(message, inner)
 {
     public bool Retryable { get; } = retryable;
     public bool RemoteOutcomeKnown { get; } = remoteOutcomeKnown;

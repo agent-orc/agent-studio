@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from urllib import error, parse, request
+from installation_factor import authenticator_code, step_after
 
 
 PROJECT_ID = "scenario-project"
@@ -58,10 +59,17 @@ def prepare(args, token):
     }
     api(args.server_url, token, f"/api/v1/orchestration/projects/{PROJECT_ID}/review-plan", "PUT",
         {"expectedVersion": 0, "reviewPolicyHash": "installation-fixture-v1", "plan": plan})
-    for runner_id, target in ((REVIEW_ID, args.review_token_file),
-                              (INTEGRATION_ID, args.integration_token_file)):
+    factor = json.loads(args.owner_factor_file.read_text(encoding="utf-8"))
+    step = step_after(factor["lastStep"])
+    api(args.server_url, token, "/api/v1/studio/auth/step-up", "POST",
+        {"code": authenticator_code(factor["secret"], step)}, session)
+    for runner_id, target, scopes, host_id in (
+        (REVIEW_ID, args.review_token_file, ["tasks:read", "runs:write", "reviews:claim", "reviews:write", "events:write"], None),
+        (INTEGRATION_ID, args.integration_token_file, ["tasks:read", "runs:claim", "runs:write", "events:write"], "scenario-integration-host"),
+    ):
         issued = api(args.server_url, token, "/api/v1/management/principals", "POST",
-                     {"principalId": f"runner:{runner_id}", "kind": "runner", "runnerId": runner_id}, session)
+                     {"principalId": f"runner:{runner_id}", "kind": "runner", "runnerId": runner_id,
+                      "scopes": scopes, "hostId": host_id}, session)
         credential = issued.get("credential")
         if not credential:
             raise RuntimeError(f"Task Server did not issue {runner_id} credential")
@@ -126,6 +134,7 @@ def main():
     parser.add_argument("--server-url", required=True)
     parser.add_argument("--studio-token-file", type=Path, required=True)
     parser.add_argument("--owner-session-file", type=Path)
+    parser.add_argument("--owner-factor-file", type=Path)
     parser.add_argument("--repository-url", required=True)
     parser.add_argument("--card-file", type=Path, required=True)
     parser.add_argument("--review-token-file", type=Path)
@@ -138,8 +147,8 @@ def main():
         if not token:
             raise ValueError("Studio management token is empty")
         if args.phase == "prepare":
-            if not args.review_token_file or not args.integration_token_file or not args.owner_session_file:
-                raise ValueError("prepare needs owner, review, and integration token files")
+            if not args.review_token_file or not args.integration_token_file or not args.owner_session_file or not args.owner_factor_file:
+                raise ValueError("prepare needs the fixture owner session, authenticator, review and integration paths")
             prepare(args, token)
         else:
             verify(args, token)

@@ -3094,8 +3094,15 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         await store.SetTaskCliTypeAsync(project.ProjectId, task.TaskId,
             new SetTaskCliTypeRequest("codex", 0), "operator", default);
         await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 180, 1,
+            [
+                new(CapabilityProtocol.CliExecution("codex"), "cli-execution"),
+                new(CapabilityProtocol.ProviderAuthentication("codex"), "provider-auth"),
+            ]), "runner-a", default);
 
         var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        Assert.Equal("claimed", claim.Status);
         await CompleteWithModelRefusalAsync(store, claim, "same-provider-refusal");
 
         Assert.Equal("2-ready", (await store.GetTaskAsync(project.ProjectId, task.TaskKey, default))!.State);
@@ -3589,6 +3596,9 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         // to reactivate the process-unknown lease.
         var restarted = Store(temp.Path);
         await restarted.InitializeAsync();
+        var refused = await Assert.ThrowsAsync<TaskServerConflictException>(() => restarted.ResolveUnknownAttemptAsync(
+            run.RunId, new ResolveUnknownAttemptRequest("Worker exited before completion reply."), "operator", default));
+        Assert.Equal("completion-pending", refused.Code);
         var completion = new CompleteRunRequest(
             lease.RunnerId,
             lease.InstanceId,
@@ -3764,9 +3774,10 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             acknowledgement.RetainUntil);
 
         clock.Advance(TimeSpan.FromDays(10));
-        await store.ReleaseLeaseAsync(claim.Run.RunId,
-            new LeaseReleaseRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
-                claim.Lease.Fence, "completed"), "runner-a", default);
+        await store.CompleteRunAsync(claim.Run.RunId,
+            new CompleteRunRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
+                claim.Lease.Fence, "success", ResultEnvelopeDigest: acknowledgement.EnvelopeDigest,
+                IdempotencyKey: "retention-completion", Sequence: 2), "runner-a", default);
         var current = await store.GetTaskAsync(
             project.ProjectId,
             task.TaskKey,

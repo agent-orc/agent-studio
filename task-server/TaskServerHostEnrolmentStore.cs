@@ -17,7 +17,8 @@ public sealed partial class TaskServerStore
         string hostId,
         EnrolHostRequest request,
         string actorId,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? studioSessionToken = null)
     {
         RequireWritable();
         ArgumentNullException.ThrowIfNull(request);
@@ -36,22 +37,25 @@ public sealed partial class TaskServerStore
                 throw new TaskServerConflictException(
                     "host-enrolment-generation-mismatch",
                     $"Host '{hostId}' enrolment is at generation {generation}, not {request.ExpectedGeneration}.");
+            var coding = roles.SingleOrDefault(role => role.Role == HostRoles.Coding);
+            var addsCoding = coding is not null && (current?.Status != HostEnrolmentStatuses.Enrolled
+                || !current.Roles.Contains(coding));
+            string? installationId = null;
+            if (addsCoding)
+            {
+                actorId = await AuthorizeCodingRoleAsync(connection, transaction, studioSessionToken, ct);
+                installationId = await ReadMetaAsync(connection, transaction, InstallationIdKey, ct);
+                if (await ScalarAsync(connection, "SELECT role FROM principals WHERE runner_id = $runner;",
+                        ct, transaction, ("$runner", coding!.PrincipalId)) is RunnerCredentialRoles.Review or RunnerCredentialRoles.Gate)
+                    throw new TaskServerConflictException("runner-role-conflict", "Use a distinct runner identity for the coding role.");
+            }
             foreach (var role in roles)
             {
-                var owner = Convert.ToString(await ScalarAsync(connection, """
-                    SELECT host_id FROM host_enrolment_principals WHERE principal_id = $principal;
-                    """, ct, transaction, ("$principal", role.PrincipalId)), CultureInfo.InvariantCulture);
-                if (!string.IsNullOrEmpty(owner) && !string.Equals(owner, hostId, StringComparison.Ordinal))
+                var owner = await AssignedRunnerHostAsync(connection, transaction, role.PrincipalId, ct);
+                if (owner is not null && owner != hostId)
                     throw new TaskServerConflictException(
                         "principal-enrolled-elsewhere",
                         $"Principal '{role.PrincipalId}' is already enrolled on host '{owner}'; enrol a distinct principal.");
-                var runnerHost = Convert.ToString(await ScalarAsync(connection, """
-                    SELECT host_id FROM runners WHERE id = $principal;
-                    """, ct, transaction, ("$principal", role.PrincipalId)), CultureInfo.InvariantCulture);
-                if (!string.IsNullOrEmpty(runnerHost) && !string.Equals(runnerHost, hostId, StringComparison.Ordinal))
-                    throw new TaskServerConflictException(
-                        "principal-enrolled-elsewhere",
-                        $"Principal '{role.PrincipalId}' is registered from host '{runnerHost}'.");
             }
             var now = Iso(UtcNow);
             await ExecuteAsync(connection, """
@@ -99,10 +103,12 @@ public sealed partial class TaskServerStore
                 JsonSerializer.Serialize(new
                 {
                     hostClass,
+                    installationId,
+                    hostId,
                     generation = generation + 1,
                     roles,
                     request.Envelope,
-                    request.Reason,
+                    reason = addsCoding ? null : request.Reason,
                 }),
                 ct);
         }, ct);

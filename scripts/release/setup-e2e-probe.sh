@@ -300,6 +300,7 @@ done
 control_output="$probe_root/control-output"
 join_file="$probe_root/join.token"
 owner_session_file="$probe_root/owner.session"
+owner_factor_file="$probe_root/owner.factor"
 base_url="http://127.0.0.1:$port"
 
 export AGENT_SETUP_SKIP_ROOT_CHECK=1
@@ -356,6 +357,7 @@ python3 "$repo_root/scripts/release/installation-first-use.py" \
   --studio-token-file "$orchestrator_config/studio.token" \
   --owner-code-file "${owner_code_paths[0]}" \
   --owner-session-file "$owner_session_file" \
+  --owner-factor-file "$owner_factor_file" --verify-join-step-up \
   --repository-url "$SCENARIO_GIT_REMOTE" \
   >"$runtime_root/first-use.log"
 "$setup_binary" join-token \
@@ -421,11 +423,11 @@ integration_token_file="$probe_root/integration.token"
 card_file="$probe_root/card.json"
 python3 "$repo_root/scripts/release/installation-card.py" prepare \
   --server-url "$base_url" --studio-token-file "$orchestrator_config/studio.token" \
-  --owner-session-file "$owner_session_file" \
+  --owner-session-file "$owner_session_file" --owner-factor-file "$owner_factor_file" \
   --repository-url "$SCENARIO_GIT_REMOTE" --card-file "$card_file" \
   --review-token-file "$review_token_file" --integration-token-file "$integration_token_file" \
   >"$runtime_root/card-prepare.log"
-rm -f -- "$owner_session_file"
+rm -f -- "$owner_session_file" "$owner_factor_file"
 
 RUNNER_AUTH_TOKEN_FILE="$review_token_file" RUNNER_ALLOW_INSECURE_HTTP=1 \
 RUNNER_CODEX_CLI_BIN="$probe_root/bin/codex" RUNNER_GIT_REMOTE="$SCENARIO_GIT_REMOTE" \

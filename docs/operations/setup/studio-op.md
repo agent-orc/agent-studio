@@ -141,7 +141,7 @@ and its reason on stderr. Bulk writes stop at the first failure and report
 | `continue KEY FILE [LEVEL] [CLI] [MODEL]` | Read the file and submit a round. Also accepts the existing `--prompt-file`, `--thinking`, `--cli` and `--model` options. Reports the actual server status: queued to Ready, started, or saved. |
 | `move LANE KEY...` | Move cards sequentially. Lane names such as `ready` and full states such as `2-ready` work. The existing `move KEY LANE` spelling also works. Use `accept` for completion. |
 | `top KEY...` | Promote cards to the front of Ready in the given order, using individually fenced moves with `targetIndex: 0`. |
-| `route CLI MODEL LEVEL KEY...` | Set CLI, model and reasoning level, taking a fresh lease/revision before each field write. These field writes are not transactional. |
+| `route CLI MODEL LEVEL KEY --host HOST --project PROJECT` | Preview a single atomic card route change for Owner confirmation. |
 | `depends KEY [DEP...]` | Replace dependencies, preserving the other reference relations; no DEP clears the list. |
 | `accept KEY...` | Apply the green-evidence check below, then request completion. An existing card with red or missing review evidence returns `accept-refused` and exits 4. |
 | `accept-with-reason KEY "reason"` | Submit `operatorOverride: true` and the written reason to the completion route. The server decides authority and may refuse, including when Owner approval is required. |
@@ -259,7 +259,8 @@ The existing advanced operator commands remain available:
 | `backups` | `GET /api/operator/backups` | Installation backup state and warnings (AGT-3574); the off-host target and key fingerprints are shown only with installation-wide operate permission, and host paths in error text read `<path>` without it (AGT-3737). |
 | `security [--soon]` | `GET /api/security/posture` | Read only. The installation security view ranked by severity; `--soon` lists only what needs action within 14 days, in the text and the `--json` findings (`soonOnly: true`; the summary keeps the installation-wide counts). Needs `security.posture.read`, which the `operator-agent` role holds. |
 | `routing` | `GET /api/model-selection/policy`, `GET /api/operator/capacity` | Central model selection policy and pins. |
-| `routing set-step --step <id> --cli <cli> [--model] [--thinking] [--pin-mode] [--pipeline-type] (--project <p>... \| --all)` | `GET /api/projects/settings`, `PUT /api/projects/{p}/pipeline-step` | See [Routing](#routing). |
+| `routing set-step --step <id> --cli <cli> --host <runner> --project <p>` | `POST /api/projects/{p}/operator-admission/route-change/requests` | Preview one review aspect change. |
+| `routing apply <request> --project <p>` | `POST /api/projects/{p}/operator-admission/route-change/requests/{id}/apply` | Request exact Owner approval. |
 | `preflight restart\|deploy` | `GET /api/operator/preflight/{operation}` | Exit 8 with the named blockers. |
 | `deploy plan --target-version <v> [--window <minutes>]` | `POST /api/operator/deploy/plan` | Ordered, expiring plan: drain, Task Server, readiness, Engine, hosts. |
 | `host drain <client-id>` | `POST /api/clients/{id}/drain` | `host.drain` (T1): the runner identity claims no new run or review; running work finishes. |
@@ -269,13 +270,10 @@ The existing advanced operator commands remain available:
 | `log append --project <p> --kind observed\|decided\|did\|handoff (--text <t> \| --text-file <f>) [--card <key>]... [--audit <id>]...` | `POST /api/operator/log` | |
 | `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--persona <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
 
-For a networked installation, `studio-op deploy plan` supplies the OP-6 plan;
-the [networked deploy runbook](networked-deploy.md) drives the complete host
-release. From the operator checkout, run
-`bash deploy/networked/deploy.sh deploy <commit> --manifest <private-manifest> --journal <private-journal> --dry-run`,
-then repeat without `--dry-run` to deploy. To restore the captured versions,
-run `bash deploy/networked/deploy.sh rollback <commit> --manifest <private-manifest> --journal <private-journal>`.
-Keep the same journal and manifest for rollback.
+For a networked installation, use the
+[networked deploy procedure](networked-deploy.md#prepare-and-approve-one-plan)
+to attach the exact operator request and record the installation operator's
+approval. The same procedure describes the fenced failed-switch rollback.
 
 Card writes (`continue`, `move`, `accept`, `title`) first take or renew the
 card's attention lease and send its revision as `If-Match`, as the
@@ -427,13 +425,21 @@ sources:
 The Dossier routes review model changes through central model selection
 (AGT-3459). The central consumer policy (`PUT
 /api/model-selection/policy/consumers/{consumer}`) is an installation-wide
-setting and stays with the Owner. An operator credential changes the per-step
-layer of model selection: `routing set-step` writes the step's model selection
-override for each project in scope with `PUT /api/projects/{p}/pipeline-step`
-(`project.pipeline.write`), in one command instead of a loop. The route
-replaces the whole step setting, so the command reads the current setting
-first and keeps its other fields (enabled, mode, prompt, condition). It reports
-one result per project; exit 6 means some projects refused, exit 1 all.
+setting and stays with the Owner. For one future review aspect, use
+`studio-op routing set-step --step <id> --cli <cli> --model <model> --thinking <level> --host <runner> --project <project>`.
+For an unclaimed card, use
+`studio-op route <cli> <model> <level> <card> --host <runner> --project <project>`.
+
+From an operator session, run `studio-op routing apply <request> --project <project>`
+to open a confirmation in Needs you. After the Owner approves it, repeat the command with
+`--approval <approval-id>`. Each review request admits one canary on the
+selected runner. Review its evidence with
+`studio-op routing receipt <request> --project <project> --attempt <review-attempt>`.
+If the receipt records matching observed usage, use
+`studio-op routing extend <request> --project <project> --attempt <review-attempt>`
+to request a separate confirmation for future plans. To restore the saved
+route, use `studio-op routing undo <request> --project <project>` and confirm
+that operation separately.
 
 ## Exit codes
 
@@ -482,8 +488,10 @@ MCP server is out of scope; one may wrap this CLI later.
 
 ## Verification
 
-`node --test tools/studio-op/test/*.test.mjs` runs the unit and fake-Studio
-tests (`npm --prefix frontend run lint:studio-op` in the lint chain). The
-end-to-end spec `frontend/e2e/operator/studio-op-operator-cli.spec.ts` runs
+Run `node tools/studio-op/tools-contract.mjs` from the repository root, or
+`npm --prefix frontend run tools-contract`. The named check runs the declared
+file list serially with a 60-second per-test timeout. The broader
+`node --test tools/studio-op/test/*.test.mjs` command also runs the routing drill.
+The end-to-end spec `frontend/e2e/operator/studio-op-operator-cli.spec.ts` runs
 every working-set operation against the prebuilt networked stack in its own
 `operator-cli` profile: `npm --prefix frontend run e2e -- e2e/operator/studio-op-operator-cli.spec.ts`.

@@ -1,4 +1,5 @@
-import { createHmac, X509Certificate } from 'node:crypto';
+import { totp } from '../helpers/totp';
+import { X509Certificate } from 'node:crypto';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -7,20 +8,6 @@ import { setTheme } from '../helpers/theme';
 
 const results = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'networked-project-checkout');
 const originUrl = 'https://github.com/agent-studio/first-run-e2e.git';
-
-function totp(secret: string): string {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let bits = '';
-  for (const char of secret.replace(/=+$/, ''))
-    bits += alphabet.indexOf(char).toString(2).padStart(5, '0');
-  const bytes: number[] = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const digest = createHmac('sha1', Buffer.from(bytes)).update(counter).digest();
-  const offset = digest[digest.length - 1] & 15;
-  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-}
 
 async function enroll(page: Page, workspace: string, role: 'coding' | 'review'): Promise<ChildProcess> {
   await page.goto('/#/workspace/settings/access');

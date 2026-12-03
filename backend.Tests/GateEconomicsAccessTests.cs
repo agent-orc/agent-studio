@@ -72,7 +72,7 @@ public sealed class GateEconomicsAccessTests : IDisposable
         Assert.Null(GateEconomicsEndpoints.AccessFilter(new DefaultHttpContext(), registry));
     }
 
-    private static HumanPrincipal Principal(string role, List<string> projects)
+    internal static HumanPrincipal Principal(string role, List<string> projects)
     {
         var at = Now.UtcDateTime;
         var user = new StudioUser

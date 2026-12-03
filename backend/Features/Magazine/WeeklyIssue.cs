@@ -94,7 +94,8 @@ public static class WeeklyIssueComposer
         var byId = personas.ToDictionary(p => p.Id, StringComparer.Ordinal);
         var publishingIds = personas.Where(p => p.Active).Select(p => p.Id)
             .ToHashSet(StringComparer.Ordinal);
-        var selected = items.Where(i => publishingIds.Contains(i.PersonaId) &&
+        var issueItems = items.Where(i => !PersonaFingerprint.IsRefusal(i)).ToArray();
+        var selected = issueItems.Where(i => publishingIds.Contains(i.PersonaId) &&
                 i.CreatedAtUtc <= published &&
                 (i.CreatedAtUtc >= TimeZoneInfo.ConvertTimeToUtc(start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), zone)
                  || i.UpdatedAtUtc >= TimeZoneInfo.ConvertTimeToUtc(start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), zone)
@@ -130,7 +131,7 @@ public static class WeeklyIssueComposer
                 .OrderByDescending(s => s.Importance).ThenBy(s => s.CreatedAtUtc)
                 .ThenBy(s => s.Id, StringComparer.Ordinal).ToArray()))
             .OrderByDescending(s => s.Stories[0].Importance).ThenBy(s => s.RoleId, StringComparer.Ordinal).ToArray();
-        var reportIds = reports.Where(r => r.State != PersonaStates.Shadow &&
+        var reportIds = reports.Where(r => r.State == "published" &&
             publishingIds.Contains(r.PersonaId) &&
             r.PublishedAtUtc >= published.AddDays(daily ? -1 : -7)
             && r.PublishedAtUtc <= published).Select(r => r.PersonaId)
@@ -149,7 +150,7 @@ public static class WeeklyIssueComposer
             daily ? "daily" : "weekly", published, start, end, daily ? "Studio Daily" : "Studio Weekly",
             $"{reportIds} personas reported · {count} items", count, lead, sides, decisions,
             daily ? [] : BuildWatch(watch, selected, published), sections,
-            daily ? [] : Trends(monday, items, reports, receipts ?? [], poolTokens),
+            daily ? [] : Trends(monday, issueItems, reports, receipts ?? [], poolTokens),
             corrections, colophon) { Articles = issueArticles, ArticleLead = issueArticles.FirstOrDefault()?.Reference };
     }
 
@@ -311,7 +312,8 @@ public static class WeeklyIssueComposer
             var raised = items.Count(i => i.CreatedAtUtc >= from && i.CreatedAtUtc < to);
             var accepted = items.Count(i => i.Kind == PersonaItemKinds.Proposal && i.State == "accepted"
                 && i.UpdatedAtUtc >= from && i.UpdatedAtUtc < to);
-            var tokens = reports.Where(r => r.PublishedAtUtc >= from && r.PublishedAtUtc < to).Sum(r => r.TokensUsed);
+            var tokens = reports.Where(r => r.IsCompleted && r.PublishedAtUtc >= from && r.PublishedAtUtc < to)
+                .Sum(r => r.TokensUsed);
             var delivered = items.Count(i => i.PromotedTaskKey is not null && i.UpdatedAtUtc >= from && i.UpdatedAtUtc < to);
             var cost = receipts.Where(r => r.FinishedAtUtc >= from && r.FinishedAtUtc < to)
                 .Sum(r => r.CostUsd ?? 0);

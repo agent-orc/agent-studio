@@ -130,7 +130,8 @@ internal sealed class DurableAgentProcess
         long? tokenBaseline = null,
         DetachedMechanicalResume? mechanicalResume = null,
         string? statusGuardDirectory = null,
-        CodexCaptureRegistration? modelCallCapture = null)
+        CodexCaptureRegistration? modelCallCapture = null,
+        AgentStudio.TaskServer.Contracts.PhysicalHostGrant? physicalGrant = null, WorkerCgroup? preparedCgroup = null)
     {
         Directory.CreateDirectory(workerDirectory);
         var specPath = Path.Combine(workerDirectory, "spec.json");
@@ -160,14 +161,18 @@ internal sealed class DurableAgentProcess
             ?? throw new InvalidOperationException("Cannot resolve the runner executable for detached job launch.");
         var managedHost = string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase)
                           || executable.Contains("testhost", StringComparison.OrdinalIgnoreCase);
-        var launch = WorkerCgroup.Launch(
+        var attachmentReceipt = physicalGrant is null ? null
+            : Path.Combine(workerDirectory, $"cgroup-attached-{Guid.NewGuid():N}");
+        var cgroup = preparedCgroup ?? WorkerCgroup.TryPrepare(options, workerDirectory, log ?? (_ => { }), physicalGrant);
+        var launch = WorkerCgroup.LaunchDetached(
             managedHost ? "dotnet" : executable,
             managedHost
                 ? [typeof(DurableAgentProcess).Assembly.Location, "--detached-worker", specPath]
                 : ["--detached-worker", specPath],
             // AGT-2866: the worker joins its own cgroup and then execs, so this
             // pid is still the worker's pid and every reattachment proof holds.
-            WorkerCgroup.TryPrepare(options, workerDirectory, log ?? (_ => { })));
+            cgroup,
+            attachmentReceipt);
         var start = new ProcessStartInfo
         {
             FileName = launch.FileName,
@@ -177,11 +182,12 @@ internal sealed class DurableAgentProcess
         };
         foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
         ApplyWorkerEnvironment(start.Environment, spec.CliType);
-        var process = Process.Start(start)
+        if (physicalGrant is not null) cgroup!.VerifyEffective(physicalGrant);
+        using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Failed to start the detached runner worker.");
+        WorkerCgroup.ConfirmDetachedAttachment(process, physicalGrant, attachmentReceipt);
         var started = process.StartTime.ToUniversalTime();
         var handle = new DurableAgentProcess(workerDirectory, process.Id, started);
-        process.Dispose();
         return handle;
     }
 

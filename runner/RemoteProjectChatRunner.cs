@@ -375,6 +375,7 @@ internal sealed class ProjectChatWorkspace
     private readonly string _repositoryUrl;
     private readonly string _branch;
     private readonly Action<string> _log;
+    private readonly RunnerGitDeadlines _gitDeadlines = RunnerGitDeadlines.FromEnvironment();
     private readonly CheckoutPool _pool;
     private int? _slot;
 
@@ -403,7 +404,7 @@ internal sealed class ProjectChatWorkspace
     {
         _slot = _pool.Rent();
         Directory.CreateDirectory(ProjectCachePath);
-        await GitWorkspace.GitMetadataGate.WaitAsync(ct);
+        var gate = await GitWorkspace.EnterRepositoryAsync(SharedRepoPath, _gitDeadlines, ct);
         try
         {
             if (!Directory.Exists(Path.Combine(SharedRepoPath, ".git")))
@@ -418,8 +419,8 @@ internal sealed class ProjectChatWorkspace
             }
 
             var remoteRef = $"origin/{_branch}";
-            var refCheck = await ProcessRunner.RunAsync(
-                "git", ["rev-parse", "--verify", remoteRef], SharedRepoPath, ct: ct);
+            var refCheck = await _gitDeadlines.RunAsync(
+                ["rev-parse", "--verify", remoteRef], SharedRepoPath, ct);
             if (!refCheck.Success)
                 throw new InvalidOperationException($"Project chat branch '{remoteRef}' does not exist.");
 
@@ -439,7 +440,7 @@ internal sealed class ProjectChatWorkspace
         }
         finally
         {
-            GitWorkspace.GitMetadataGate.Release();
+            gate.Release();
         }
     }
 
@@ -467,12 +468,12 @@ internal sealed class ProjectChatWorkspace
         }
     }
 
-    private static async Task<ProcessResult> Git(
+    private async Task<ProcessResult> Git(
         IReadOnlyList<string> args,
         string workingDirectory,
         CancellationToken ct)
     {
-        var result = await ProcessRunner.RunAsync("git", args, workingDirectory, ct: ct);
+        var result = await _gitDeadlines.RunAsync(args, workingDirectory, ct);
         if (!result.Success)
             throw new InvalidOperationException(
                 $"git {string.Join(' ', args)} failed ({result.ExitCode}): {result.StdErr.Trim()}");

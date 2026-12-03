@@ -745,8 +745,12 @@ public sealed partial class TaskServerStore
             }
             HostTelemetrySnapshotDto? telemetry = null;
             await using (var telemetryCommand = Command(connection, """
-                SELECT payload_json FROM runner_telemetry_latest WHERE runner_id = $runner;
-                """, ("$runner", runner.Id)))
+                SELECT t.payload_json
+                  FROM runner_telemetry_latest t
+                  JOIN runners r ON r.id = t.runner_id
+                 WHERE t.runner_id = $runner AND r.instance_id = $instance
+                   AND (r.instance_started_at IS NULL OR t.observed_at >= r.instance_started_at);
+                """, ("$runner", runner.Id), ("$instance", runner.InstanceId)))
             {
                 var json = Convert.ToString(await telemetryCommand.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
                 if (!string.IsNullOrWhiteSpace(json))
@@ -898,7 +902,8 @@ public sealed partial class TaskServerStore
         string runnerId,
         string hostId,
         IReadOnlyList<string>? requested,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool healthyOnly = false)
     {
         var host = await ReadHostAdmissionAsync(connection, transaction, hostId, ct);
         if (host.AutomaticDrainAt is not null)
@@ -951,6 +956,9 @@ public sealed partial class TaskServerStore
                 return CapabilityAdmission.Blocked(
                     HostAdmissionReasons.ForCapability(key, HostAdmissionReasons.CapabilityUnavailable),
                     CapabilityMismatchMessage(key, capability));
+            if (healthyOnly && capability.HealthState != CapabilityHealthStates.Healthy)
+                return CapabilityAdmission.Blocked(HostAdmissionReasons.CapabilityDraining,
+                    $"Required capability '{key}' is not healthy.");
             if (capability.HealthState == CapabilityHealthStates.Draining)
             {
                 if (capability.CooldownUntil is null || capability.CooldownUntil > UtcNow)

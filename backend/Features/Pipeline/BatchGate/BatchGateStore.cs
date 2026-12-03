@@ -636,7 +636,7 @@ public sealed partial class BatchGateStore
         var folder = Path.Combine(_root, "pending");
         if (!Directory.Exists(folder)) return [];
         return Directory.EnumerateFiles(folder, "*.json")
-            .Where(path => !File.Exists(path + ".resolved"))
+            .Where(path => !TaskIndexWork.Exists(path + ".resolved"))
             .Select(path => _pendingRecords.Read(path, ReadPendingFile))
             .OfType<BatchGatePendingRecord>()
             .OrderBy(item => item.Subject.EnqueueSequence)
@@ -1205,7 +1205,7 @@ public sealed partial class BatchGateStore
     }
 
     private static T Read<T>(string path)
-        => JsonSerializer.Deserialize<T>(File.ReadAllBytes(path), Json)
+        => JsonSerializer.Deserialize<T>(TaskIndexWork.ReadBytes(path), Json)
             ?? throw new InvalidDataException($"Missing {typeof(T).Name} at {path}.");
 
     private static string SafeName(string value)

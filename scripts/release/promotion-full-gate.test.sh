@@ -33,7 +33,10 @@ if [[ "$*" == 'npm --version' ]]; then printf '11.0.0\n'; fi
 FAKE
 cat > "$fake_bin/node" <<'FAKE'
 #!/usr/bin/env bash
-printf 'v22.0.0\n'
+printf '%s\n' "$*" >> "$FAKE_NODE_CALLS"
+if [[ "$1" == --version ]]; then printf 'v22.0.0\n'; exit 0; fi
+[[ "$*" == tools/studio-op/tools-contract.mjs ]] || exit 2
+exit "${FAKE_TOOLS_EXIT:-0}"
 FAKE
 cat > "$fake_bin/curl" <<'FAKE'
 #!/usr/bin/env bash
@@ -61,7 +64,8 @@ fi
 FAKE
 chmod +x "$fake_bin"/*
 export PATH="$fake_bin:$PATH" FAKE_DOTNET_CALLS="$test_root/dotnet-calls" \
-  FAKE_COREPACK_CALLS="$test_root/corepack-calls" FAKE_PUBLISHED_VERDICT="$test_root/verdict.json" \
+  FAKE_COREPACK_CALLS="$test_root/corepack-calls" FAKE_NODE_CALLS="$test_root/node-calls" \
+  FAKE_PUBLISHED_VERDICT="$test_root/verdict.json" \
   FAKE_DIGEST="$digest"
 FAKE_VERDICT_STATUS=green "$repo/scripts/release/promotion-full-gate.sh" --repo "$repo" \
   --project Demo --verdict-api http://example.invalid --token-file "$test_root/token" \
@@ -69,6 +73,9 @@ FAKE_VERDICT_STATUS=green "$repo/scripts/release/promotion-full-gate.sh" --repo 
 grep -Fxq PROMOTION_FULL_GATE=reused "$test_root/reuse.log"
 grep -Fxq PROMOTION_FULL_GATE=passed "$test_root/reuse.log"
 ! grep -q '^test ' "$FAKE_DOTNET_CALLS"
+test "$(grep -Fxc tools/studio-op/tools-contract.mjs "$FAKE_NODE_CALLS")" -eq 1
+grep -Fxq 'npm run lint' "$FAKE_COREPACK_CALLS"
+! grep -Fxq 'npm run lint:ci' "$FAKE_COREPACK_CALLS"
 
 : > "$FAKE_DOTNET_CALLS"
 FAKE_VERDICT_STATUS=missing "$repo/scripts/release/promotion-full-gate.sh" --repo "$repo" \
@@ -87,4 +94,24 @@ if FAKE_TEST_RED=1 FAKE_VERDICT_STATUS=missing "$repo/scripts/release/promotion-
   exit 1
 fi
 grep -Fq '"status": "red"' "$FAKE_PUBLISHED_VERDICT"
-printf 'promotion verdict reuse, digest miss, and red shard passed (%s)\n' "$sha"
+
+for tools_exit in 1 143; do
+  rm "$FAKE_PUBLISHED_VERDICT"
+  if FAKE_TOOLS_EXIT=$tools_exit FAKE_VERDICT_STATUS=green "$repo/scripts/release/promotion-full-gate.sh" \
+    --repo "$repo" --project Demo --verdict-api http://example.invalid \
+    --token-file "$test_root/token" > "$test_root/tools-$tools_exit.log"; then
+    printf 'A failed tools contract passed the release gate.\n' >&2
+    exit 1
+  fi
+  grep -Fq '"status": "red"' "$FAKE_PUBLISHED_VERDICT"
+  ! grep -Fxq PROMOTION_FULL_GATE=passed "$test_root/tools-$tools_exit.log"
+done
+printf 'dirty candidate fixture\n' >> "$repo/.project-fixture"
+if FAKE_VERDICT_STATUS=green "$repo/scripts/release/promotion-full-gate.sh" --repo "$repo" \
+  --project Demo --verdict-api http://example.invalid --token-file "$test_root/token" \
+  > "$test_root/dirty.log" 2>&1; then
+  printf 'A dirty candidate passed the release gate.\n' >&2
+  exit 1
+fi
+grep -Fq 'changed or has uncommitted inputs' "$test_root/dirty.log"
+printf 'promotion verdict reuse, digest miss, red shard, and tools failures passed (%s)\n' "$sha"

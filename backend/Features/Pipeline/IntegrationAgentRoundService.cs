@@ -174,6 +174,8 @@ public sealed record IntegrationAgentRoundStartResult(
 public sealed class IntegrationAgentRoundService
 {
     public const string AttributionAmbiguousReason = "delivery-attribution-ambiguous";
+    /// <summary>Written when a card's automatic conflict rounds are spent and its delivery is quarantined.</summary>
+    public const string QuarantineFileName = "integration-delivery-quarantine.json";
     private const string RepairSourcePrefix = "integration-conflict-repair:";
     private static readonly object RepairGate = new();
 
@@ -534,7 +536,7 @@ public sealed class IntegrationAgentRoundService
         IReadOnlyList<string> files, string? repairId, string source,
         AgentStudio.Shared.CreateTaskRequest? repairRequest)
     {
-        var quarantine = Path.Combine(job.FolderPath, "integration-delivery-quarantine.json");
+        var quarantine = Path.Combine(job.FolderPath, QuarantineFileName);
         var temp = quarantine + ".tmp";
         File.WriteAllText(temp, System.Text.Json.JsonSerializer.Serialize(new
         {

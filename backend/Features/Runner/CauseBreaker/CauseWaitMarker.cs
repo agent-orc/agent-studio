@@ -57,8 +57,8 @@ public static class CauseWaitMarker
         try
         {
             var path = Path.Combine(jobFolder, FileName);
-            if (!File.Exists(path)) return null;
-            return JsonSerializer.Deserialize<CauseWaitRecord>(File.ReadAllText(path), Options);
+            if (!TaskIndexWork.Exists(path)) return null;
+            return JsonSerializer.Deserialize<CauseWaitRecord>(TaskIndexWork.ReadText(path), Options);
         }
         catch (Exception ex)
         {
