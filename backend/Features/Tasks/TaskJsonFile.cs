@@ -205,7 +205,7 @@ internal static class TaskJsonFile
         }
     }
 
-    private static Dictionary<string, JsonElement> ReadFields(string path)
+    internal static Dictionary<string, JsonElement> ReadFields(string path)
         => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(File.ReadAllText(path), ReadOpts)
             ?? new Dictionary<string, JsonElement>();
 
@@ -264,7 +264,7 @@ internal static class TaskJsonFile
     /// concurrent lane writer moved or deleted must make the rewrite fail, never
     /// re-create the folder around it (AGT-2867).
     /// </summary>
-    private static string Write<T>(string path, T value, IAtomicJsonFileWriter? fileWriter = null)
+    internal static string Write<T>(string path, T value, IAtomicJsonFileWriter? fileWriter = null)
     {
         var content = JsonSerializer.Serialize(value, WriteOpts);
         (fileWriter ?? FileWriter).ReplaceExisting(path, content);

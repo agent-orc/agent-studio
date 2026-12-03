@@ -91,6 +91,7 @@ public sealed class IntakeRunner
     private readonly ILogger<IntakeRunner> _logger;
     private readonly TimeProvider _time;
     private readonly ProjectStyleGuideService? _styleGuides;
+    private readonly AgentStudio.Pipeline.ModelRoutingPolicyRegistry? _routingPolicy;
 
     public IntakeRunner(
         TaskScannerService scanner,
@@ -99,8 +100,10 @@ public sealed class IntakeRunner
         ILogger<IntakeRunner> logger,
         AgentMessageBusBridge? bus = null,
         TimeProvider? time = null,
-        ProjectStyleGuideService? styleGuides = null)
+        ProjectStyleGuideService? styleGuides = null,
+        AgentStudio.Pipeline.ModelRoutingPolicyRegistry? routingPolicy = null)
     {
+        _routingPolicy = routingPolicy;
         _scanner = scanner;
         _mutations = mutations;
         _chatLog = chatLog;
@@ -599,6 +602,15 @@ public sealed class IntakeRunner
         EmitChat(info, "running", $"Intake check started by {ParticipantIntakeFor(info.ProjectName)}.");
 
         var verdict = Evaluate(info, prompt, peers);
+        // AGT-4659: persist the size estimate before the verdict so a passed
+        // card always carries the signal coding qualification reads. A failed
+        // write throws and leaves the card in intake-running for a re-run.
+        if (_routingPolicy is not null)
+        {
+            var size = _routingPolicy.EstimateSizeFromSavedTags(info.Tags);
+            if (!_mutations.SetJobEstimatedSize(info.FolderPath, size))
+                throw new InvalidOperationException($"Could not persist the intake size estimate for '{jobId}'.");
+        }
         ApplyVerdict(info, verdict, context, enrichment);
         return verdict;
     }

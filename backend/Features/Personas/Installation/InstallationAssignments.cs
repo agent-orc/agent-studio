@@ -6,12 +6,13 @@ using AgentStudio.Tasks;
 
 namespace AgentStudio.Personas;
 
-public sealed class InstallationAssignments(IConfiguration configuration, InstallationModelWatch installation,
+public sealed partial class InstallationAssignments(IConfiguration configuration, InstallationModelWatch installation,
     AccessSecurityStore security, PersonaSchedulingService ledger, InstallationResearchCards research,
     ProjectRegistry projects, TaskMutationService tasks, TaskFileHistoryService history, TimeProvider clock)
 {
     internal const string Chief = "chief-of-staff";
     internal const string ExecutionHold = "bounded-card-execution-unavailable";
+    private const string CardReconciliationRequired = "card-reconciliation-required";
     internal static readonly string[] Roles = [InstallationMeasurements.CostRole, InstallationMeasurements.QualityRole,
         InstallationMeasurements.OperationsRole, Chief];
 
@@ -95,7 +96,14 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
                 "run-next" when row.State == "active" && row.NextDueUtc is not null => row with { EarliestAtUtc = now },
                 "retry" when row.State == "active" && row.Occurrences.FirstOrDefault(item =>
                     item.Key == occurrence && item.State == "held") is { } held
-                    => row.Update(held with { State = "pending", Reason = null }),
+                    => row.Update(held.Execution is { State: "interrupted" } execution && held.Reservation?.Card is not null
+                        ? held with { State = "awaiting-evidence", Reason = "execution-queued",
+                            Execution = execution with { State = "queued" } }
+                        : held with { State = "pending", Reason = null }),
+                // A cancelled assignment only rechecks a card already written for its reservation; it admits nothing new.
+                "retry" when row.State == "cancelled" && row.Occurrences.FirstOrDefault(item =>
+                    item.Key == occurrence && NeedsCardReconciliation(item)) is { } unlinked
+                    => row.Update(Cancel(row, unlinked)),
                 _ => throw Conflict("That action is unavailable in the current assignment state."),
             };
             return (state.Put(next), next);
@@ -114,7 +122,7 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
             ?? throw Conflict("The assignment occurrence is unavailable.");
         if (item.Finish is { } prior && prior.ResultVersion == version && prior.Evidence == evidence)
             return row;
-        if (version is null || item.State != "awaiting-evidence" || item.Reservation is not { Project: { } project, Card: not null } action
+        if (version is null || item.State is not ("awaiting-evidence" or "held") || item.Reservation is not { Project: { } project, Card: not null } action
             || projects.FindById(project) is not { } target || research.FindReservedCard(action, target) is not { } card
             || card.CreationSource != AssignmentCardPolicy.SourcePrefix + key
             || card.State is not (TaskStates.Completed or TaskStates.Archive)
@@ -147,13 +155,19 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
     {
         if (string.IsNullOrWhiteSpace(configuration["TaskRepository"])) return;
         var ids = ledger.AssignmentLedger(state => (state, state.Assignments
-            .Where(row => row.State == "active").Select(row => row.Id).ToArray()));
+            .Where(row => row.State == "active" || row.State == "cancelled" && row.Occurrences.Any(NeedsCardReconciliation))
+            .Select(row => row.Id).ToArray()));
         foreach (var id in ids)
         {
             ct.ThrowIfCancellationRequested();
             var row = ledger.AssignmentLedger(state =>
             {
                 var current = state.Find(id);
+                if (current.State == "cancelled")
+                {
+                    var reconciled = ReconcileCancelled(current);
+                    return (reconciled == current ? state : state.Put(reconciled), reconciled);
+                }
                 if (current.State != "active" || current.NextDueUtc is not { } due || current.EarliestAtUtc > now)
                     return (state, current);
                 var preview = current.Current.Preview;
@@ -162,6 +176,7 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
                 var updated = current.Advance(new(key, preview.Revision, due, "pending", null));
                 return (state.Put(updated), updated);
             });
+            if (row.State != "active") continue;
             foreach (var occurrence in row.Occurrences.Where(item => item.State is "pending" or "reserved"))
                 Publish(id, occurrence.Key, now);
         }
@@ -266,11 +281,31 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
         AssignmentRevision revision)
     {
         var item = state.Find(id).Occurrences.Single(candidate => candidate.Key == key);
-        if (item.State is not ("pending" or "reserved") || item.Reservation is not { Card: null, Project: { } project } action
-            || projects.FindById(project) is not { } target || research.FindReservedCard(action, target) is not { } card)
+        if (item.State is not ("pending" or "reserved") || item.Reservation is not { } action
+            || FindUnlinkedCard(action) is not { } card)
             return (state, false);
         return Link(state, id, key, revision, card);
     }
+
+    private InstallationAssignment ReconcileCancelled(InstallationAssignment row)
+    {
+        var updated = row;
+        // The cancel validation links a matching card, keeps a mismatched card held and releases a missing card's reservation.
+        foreach (var item in row.Occurrences.Where(NeedsCardReconciliation))
+        {
+            var next = Cancel(row, item);
+            if (next != item) updated = updated.Update(next);
+        }
+        return updated;
+    }
+
+    private static bool NeedsCardReconciliation(AssignmentOccurrence item)
+        => item is { State: "held", Reason: CardReconciliationRequired };
+
+    private TaskInfo? FindUnlinkedCard(InstallationResearch action)
+        => action is { Card: null, Project: { } project } && projects.FindById(project) is { } target
+            ? research.FindReservedCard(action, target)
+            : null;
 
     private static (AssignmentLedgerState, bool) Link(AssignmentLedgerState state, string id, string key,
         AssignmentRevision revision, TaskInfo card)
@@ -279,7 +314,7 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
         var item = row.Occurrences.Single(candidate => candidate.Key == key);
         if (item.State is not ("pending" or "reserved") || item.Reservation is not { } action) return (state, false);
         if (!Matches(card, key, revision))
-            return (Hold(state, id, key, "card-reconciliation-required").Item1, true);
+            return (Hold(state, id, key, CardReconciliationRequired).Item1, true);
         return (state.Put(row.Update(Drafted(item, action, card.Id))), true);
     }
 
@@ -302,16 +337,18 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
 
     private AssignmentOccurrence Cancel(InstallationAssignment row, AssignmentOccurrence item)
     {
-        // Cancelling stops future admissions; a card already admitted keeps its finish-receipt path.
-        if (item.State is "accepted" or "awaiting-evidence") return item;
+        // A linked card keeps its finish receipt path, including any independently submitted evidence.
+        if (item.State == "accepted") return item;
+        if (item.Execution is { State: not "published" } execution && item.Reservation?.Card is not null)
+            return EndExecution(item, execution, "cancelled", "owner-cancelled");
+        if (item.State == "awaiting-evidence") return item;
         var action = item.Reservation;
-        if (action is { Card: null, Project: { } project } && projects.FindById(project) is { } target
-            && research.FindReservedCard(action, target) is { } card)
+        if (action is not null && FindUnlinkedCard(action) is { } card)
         {
             // A written card is linked only when it matches its confirmed occurrence, as recovery requires.
             return Matches(card, item.Key, row.Revisions[item.Revision - 1])
                 ? Drafted(item, action, card.Id)
-                : item with { State = "held", Reason = "card-reconciliation-required" };
+                : item with { State = "held", Reason = CardReconciliationRequired };
         }
         return item with
         {

@@ -1,67 +1,147 @@
-<section class="weekly" data-testid="weekly-issues">
+<ng-template #counts let-issue>
+  @let reports = reportCount(issue);
+  @let findings = findingCount(issue);
+  {{ reports }} {{ reports === 1 ? 'report' : 'reports' }} · {{ findings }} {{ findings === 1 ? 'finding' : 'findings' }}
+</ng-template>
+
+<ng-template #storyRow let-story>
+  <div class="weekly-story">
+    <strong class="weekly-number" [attr.aria-label]="'Importance ' + story.importance">{{ story.importance }}</strong>
+    <div>
+      <h4>
+        @if (storyArticle(story); as article) {
+          <a class="weekly-article-link" [href]="articleLink(article)">{{ story.title }}</a>
+        } @else { {{ story.title }} }
+      </h4>
+      <p>By {{ story.persona }} · {{ story.role }}</p>
+      @if (story.teaser || story.reason) { <p>{{ story.teaser || story.reason }}</p> }
+    </div>
+  </div>
+</ng-template>
+
+<section class="weekly" [class.weekly--editorial]="lead()" data-testid="weekly-issues">
+  @if (loading()) { <sui-loading-surface kind="list" label="Loading issues…" /> }
+  @if (loadError()) { <p role="alert">{{ loadError() }}</p> }
   @if (compact()) {
-    <header class="weekly-head"><h2>Latest issues</h2><button type="button" (click)="openMagazine()">View magazine</button></header>
-    @for (issue of issues().slice(0, 3); track issue.id) {
-      <button type="button" class="weekly-link" (click)="openMagazine(issue)">{{ issue.masthead }} · {{ issue.periodStart }} · {{ issue.strapTotal }} items</button>
-    } @empty { @if (!loading()) { <p>No issue has been published yet.</p> } }
+    <header class="weekly-head">
+      <h2>Latest issues</h2>
+      @if (latestWeeklies().length) {
+        <button class="studio-button studio-button--secondary" type="button" (click)="openMagazine()">View magazine</button>
+      }
+    </header>
+    @for (issue of latestWeeklies(); track issue.id) {
+      <button type="button" class="studio-button studio-button--ghost weekly-link" (click)="openMagazine(issue)">
+        <strong>{{ issue.masthead }}</strong>
+        <span>{{ issue.publishedAtUtc ? (issue.publishedAtUtc | date:'mediumDate':'UTC') : (issue.periodStart | date:'mediumDate') }} · <ng-container *ngTemplateOutlet="counts; context: { $implicit: issue }" /></span>
+      </button>
+    } @empty {
+      @if (!loading() && !loadError()) { <p>No weekly issue has been published yet.</p> }
+    }
   } @else {
-    @if (loading()) { <p>Loading issues…</p> }
-    @if (error()) { <p role="alert">{{ error() }}</p> }
-    <nav class="weekly-archive" aria-label="Issues">
-      @for (issue of issues(); track issue.id) { <button type="button" [attr.aria-current]="selected()?.id === issue.id ? 'page' : null" (click)="choose(issue)">{{ issue.id }}</button> }
-    </nav>
+    @if (!lead() && issues().length) { <ng-container *ngTemplateOutlet="archive" /> }
     @if (selected(); as issue) {
-      @if (deckFor(issue); as deck) {
-        <div class="weekly-deck-actions">
-          <button type="button" (click)="openDeck(deck)" data-testid="deck-open">View weekly deck</button>
-          <button type="button" (click)="exportDeck(deck, 'html', 'owner')">Export deck HTML</button>
-          <button type="button" (click)="exportDeck(deck, 'pdf', 'owner')">Export deck PDF</button>
-          <button type="button" (click)="exportDeck(deck, 'html', 'stakeholder')">Export stakeholder deck</button>
-        </div>
-      }
-      @for (deck of decks(); track deck.id) {
-        @if (deck.kind === 'monthly' && deck.issueIds[deck.issueIds.length - 1] === issue.id) {
-          <div class="weekly-deck-actions"><button type="button" (click)="openDeck(deck)">View monthly review deck</button>
-            <button type="button" (click)="exportDeck(deck, 'pdf', 'owner')">Export monthly PDF</button></div>
-        }
-      }
-      @if (selectedDeck(); as deck) {
-        <section class="deck-viewer" data-testid="deck-viewer" aria-label="Presenter deck">
-          <div class="deck-toolbar"><strong>{{ deck.kind === 'monthly' ? 'Monthly review' : 'Weekly review' }}</strong>
-            <span>Slide {{ slideIndex() + 1 }} of {{ deck.slides.length }}</span>
-            <button type="button" (click)="moveSlide(-1)" [disabled]="slideIndex() === 0">Previous</button>
-            <button type="button" (click)="moveSlide(1)" [disabled]="slideIndex() === deck.slides.length - 1">Next</button>
-            <button type="button" (click)="closeDeck()">Close</button></div>
-          @if (deck.slides[slideIndex()]; as slide) {
-            <div class="deck-slide" [attr.data-layout]="slide.layout" data-testid="deck-slide">
-              <p class="deck-kicker">Agent Studio · {{ deck.kind }}</p><h2>{{ slide.title }}</h2>
-              <div class="deck-blocks">
-                @for (block of slide.blocks; track block.issueId + ':' + block.itemId + ':' + block.sourceField) {
-                  <article><div><p class="deck-type">{{ block.role || (block.kind === 'watch' ? 'Operations' : 'Measure') }}</p>
-                    <h3>{{ block.label }}</h3>@if (block.itemId) { <p class="deck-source">{{ block.itemId }}</p> }</div>
-                    @if (block.value) { <strong class="deck-value">{{ block.value }}</strong> }
-                  </article>
-                }
-              </div><p class="deck-foot">{{ deck.audience }}</p>
-            </div>
-          }
-        </section>
-      }
-      <article class="weekly-paper" data-testid="weekly-issue">
-        <header class="weekly-masthead"><p class="weekly-kicker">Agent Studio · {{ issue.kind }}</p><h2>{{ issue.masthead }}</h2>
-          <p>{{ issue.periodStart }} to {{ issue.periodEnd }} · {{ issue.coverageLine }}</p>
-          <button type="button" (click)="exportIssue(issue)" data-testid="weekly-export">Export HTML for PDF</button></header>
+      <article class="weekly-paper" [class.weekly-paper--editorial]="lead()" data-testid="weekly-issue">
+        <header class="weekly-masthead">
+          <p class="studio-label weekly-kicker">Agent Studio · {{ issue.kind }} issue</p>
+          <h2 #issueTitle tabindex="-1">{{ issue.masthead }}</h2>
+          <p class="weekly-date"><time [attr.datetime]="issue.publishedAtUtc || issue.periodStart">{{ issue.publishedAtUtc ? (issue.publishedAtUtc | date:'longDate':'UTC') : (issue.periodStart | date:'longDate') }}</time></p>
+          <p>Coverage {{ issue.periodStart | date:'mediumDate' }}
+            @if (issue.periodEnd !== issue.periodStart) { to {{ issue.periodEnd | date:'mediumDate' }} }
+            @if (issue.kind === 'weekly') {
+              · <ng-container *ngTemplateOutlet="counts; context: { $implicit: issue }" />
+            } @else { · {{ issue.coverageLine }} }
+          </p>
+        </header>
+        @if (lead()) {
+          <nav class="weekly-jumps" aria-label="In this issue">
+            <button class="studio-button studio-button--secondary" type="button" (click)="jumpTo(contents)">Contents</button>
+            @if (ownerRequests().length) {
+              <button type="button" class="studio-button studio-button--ghost" (click)="jumpTo(owner)">Owner requests ({{ ownerRequests().length }})</button>
+            }
+            @if (criticalOverflow().length) {
+              <button type="button" class="studio-button studio-button--ghost" (click)="jumpTo(critical)">Critical overflow</button>
+            }
+            @if (issue.sections.length) {
+              <button type="button" class="studio-button studio-button--ghost" (click)="jumpTo(personas)">Persona sections</button>
+            }
+            <button type="button" class="studio-button studio-button--ghost" (click)="jumpTo(exports)">Deck and exports</button>
+            @if (issues().length > 1) {
+              <button type="button" class="studio-button studio-button--ghost" (click)="jumpTo(archiveHeading)">Issue archive</button>
+            }
+          </nav>
+          <section class="weekly-cover" aria-label="Cover stories" data-testid="issue-cover">
+            @for (article of cover(); track article.reference) {
+              <div class="weekly-cover-story" [class.weekly-cover-lead]="$first">
+                <div class="weekly-cover-meta">
+                  <span class="studio-label">{{ $first ? 'Lead story' : article.role }}</span>
+                  <span class="weekly-score"><span>Importance</span> <strong data-testid="cover-score">{{ article.leadImportance ?? 'Unscored' }}</strong></span>
+                </div>
+                <h3><a class="weekly-article-link" [href]="articleLink(article)">{{ article.title }}</a></h3>
+                <p class="weekly-byline">By {{ article.persona }} · {{ article.role }}</p>
+                <p class="weekly-summary">{{ article.summary }}</p>
+              </div>
+            }
+          </section>
+          <section aria-labelledby="weekly-contents">
+            <h3 #contents id="weekly-contents" tabindex="-1">Contents</h3>
+            <ol class="weekly-contents" data-testid="issue-contents">
+              @for (article of articles(); track article.reference) {
+                <li>
+                  <div class="weekly-contents-row">
+                    <div>
+                      <a class="weekly-article-link" [href]="articleLink(article)">{{ article.title }}</a>
+                      <p class="weekly-byline">{{ article.persona }} · {{ article.role }} · Revision {{ article.revision }}</p>
+                    </div>
+                    <span class="weekly-score"><span>Importance</span> <strong>{{ article.leadImportance ?? 'Unscored' }}</strong></span>
+                  </div>
+                </li>
+              }
+            </ol>
+          </section>
+          <section [hidden]="!ownerRequests().length" aria-labelledby="weekly-owner">
+            <h3 #owner id="weekly-owner" tabindex="-1">Owner requests</h3>
+            @for (story of ownerRequests(); track story.id) {
+              <div class="weekly-story">
+                <strong class="weekly-number" [attr.aria-label]="'Importance ' + story.importance">{{ story.importance }}</strong>
+                <div>
+                  <h4>
+                    @if (storyArticle(story); as article) {
+                      <a class="weekly-article-link" [href]="articleLink(article)">{{ story.title }}</a>
+                    } @else { {{ story.title }} }
+                  </h4>
+                  @if (story.proposal) { <p>{{ story.proposal }}</p> }
+                  <p>By {{ story.persona }} · {{ story.role }}</p>
+                </div>
+              </div>
+            }
+          </section>
+          <section [hidden]="!criticalOverflow().length" aria-labelledby="weekly-critical">
+            <h3 #critical id="weekly-critical" tabindex="-1">Critical overflow</h3>
+            @for (story of criticalOverflow(); track story.id) {
+              <ng-container *ngTemplateOutlet="storyRow; context: { $implicit: story }" />
+            }
+          </section>
+          <section [hidden]="!issue.sections.length" aria-labelledby="weekly-personas">
+            <h3 #personas id="weekly-personas" tabindex="-1">Persona sections</h3>
+            <ng-container *ngTemplateOutlet="personaSections; context: { $implicit: issue.sections }" />
+          </section>
+        } @else {
         <section class="weekly-front"><h3>Front page</h3>
+          @if (!issue.lead && !issue.sideStories.length) { <p>No front page stories were filed for this issue.</p> }
           @if (issue.lead; as lead) { <div class="weekly-lead"><span class="weekly-number">{{ lead.importance }}</span><div><h4>{{ lead.title }}</h4><p>By {{ lead.persona }} · {{ lead.role }}</p>@if (issue.leadParagraph) { <p>{{ issue.leadParagraph }}</p> }</div></div> }
           @for (story of issue.sideStories; track story.id) { <div class="weekly-story"><span class="weekly-number">{{ story.importance }}</span><div><h4>{{ story.title }}</h4><p>By {{ story.persona }} · {{ story.role }}</p>@if (story.teaser) { <p>{{ story.teaser }}</p> }</div></div> }
         </section>
+        }
         @if (issue.kind === 'weekly') {
-          <section><h3>Decisions needed</h3>@for (story of issue.decisionsNeeded; track story.id) { <div class="weekly-story"><span class="weekly-number">{{ story.importance }}</span><div><h4>{{ story.title }}</h4><p>{{ story.recommendedOption || 'Owner decision pending' }}</p>@if (story.deadlineUtc) { <p>Due {{ story.deadlineUtc | date:'mediumDate' }}</p> }</div></div> }</section>
+          <section><h3>Decisions needed</h3>@for (story of issue.decisionsNeeded; track story.id) { <div class="weekly-story"><strong class="weekly-number">{{ story.importance }}</strong><div><h4>{{ story.title }}</h4><p>{{ story.recommendedOption || 'Owner decision pending' }}</p>@if (story.deadlineUtc) { <p>Due {{ story.deadlineUtc | date:'mediumDate' }}</p> }</div></div> }</section>
           <section><h3>Operations watch</h3><div class="weekly-watch">@for (row of issue.operationsWatch; track row.id) { <div data-testid="weekly-watch-row"><span>{{ row.group }} · {{ row.label }}</span><span>{{ row.state }}</span><strong>{{ row.importance }}</strong></div> }</div></section>
-          @for (section of issue.sections; track section.roleId) { <section><h3>{{ section.role }} <span>{{ section.count }}</span></h3>@if (section.teaser) { <p>{{ section.teaser }}</p> }@for (story of section.stories; track story.id) { <div class="weekly-story"><span class="weekly-number">{{ story.importance }}</span><div><h4>{{ story.title }}</h4><p>By {{ story.persona }} · {{ story.role }}</p>@if (story.teaser) { <p>{{ story.teaser }}</p> }</div></div> }</section> }
-          @if (issue.articles.length) {
-            <section><h3>Articles</h3>
-              @for (article of issue.articles; track article.scope + '/' + article.slug + '@' + article.revision) {
+          @if (!lead()) {
+            <ng-container *ngTemplateOutlet="personaSections; context: { $implicit: issue.sections }" />
+          }
+          @let supplemental = supplementalArticles();
+          @if (supplemental.length) {
+            <section><h3>{{ lead() ? 'Also in the magazine' : 'Articles' }}</h3>
+              @for (article of supplemental; track article.scope + '/' + article.slug + '@' + article.revision) {
                 <div class="weekly-story"><div>
                   <h4><a class="weekly-article-link" [href]="articleLink(article)">{{ article.title }}</a></h4>
                   <p>By {{ article.persona }} · {{ article.role }} · revision {{ article.revision }}</p>
@@ -82,7 +162,78 @@
           <section><h3>Corrections</h3>@for (story of issue.corrections; track story.id) { <p>{{ story.title }} · {{ story.id }}</p> } @empty { <p>No corrections.</p> }</section>
           <section><h3>Colophon</h3>@for (line of issue.colophon; track line) { <p>{{ line }}</p> } @empty { <p>All expected reports arrived.</p> }</section>
         }
+        <section aria-labelledby="weekly-exports">
+          <h3 #exports id="weekly-exports" tabindex="-1">Deck and exports</h3>
+          @if (exportError()) { <p role="alert">{{ exportError() }}</p> }
+          <div class="weekly-deck-actions">
+            <button class="studio-button studio-button--secondary" type="button" (click)="exportIssue(issue)" data-testid="weekly-export">Export HTML for PDF</button>
+          </div>
+          @if (deckFor(issue); as deck) {
+            <div class="weekly-deck-actions">
+              <button class="studio-button studio-button--secondary" type="button" (click)="openDeck(deck, $event)" data-testid="deck-open">View weekly deck</button>
+              <button class="studio-button studio-button--secondary" type="button" (click)="exportDeck(deck, 'html', 'owner')">Export deck HTML</button>
+              <button class="studio-button studio-button--secondary" type="button" (click)="exportDeck(deck, 'pdf', 'owner')">Export deck PDF</button>
+              <button class="studio-button studio-button--secondary" type="button" (click)="exportDeck(deck, 'html', 'stakeholder')">Export stakeholder deck</button>
+            </div>
+          }
+          @for (deck of decks(); track deck.id) {
+            @if (deck.kind === 'monthly' && deck.issueIds[deck.issueIds.length - 1] === issue.id) {
+              <div class="weekly-deck-actions"><button class="studio-button studio-button--secondary" type="button" (click)="openDeck(deck, $event)">View monthly review deck</button>
+                <button class="studio-button studio-button--secondary" type="button" (click)="exportDeck(deck, 'pdf', 'owner')">Export monthly PDF</button></div>
+            }
+          }
+          @if (selectedDeck(); as deck) {
+            <section class="deck-viewer" data-testid="deck-viewer" aria-label="Presenter deck" tabindex="-1" (keydown)="onKeydown($event)">
+              <div class="deck-toolbar"><strong>{{ deck.kind === 'monthly' ? 'Monthly review' : 'Weekly review' }}</strong>
+                <span aria-live="polite">Slide {{ slideIndex() + 1 }} of {{ deck.slides.length }}</span>
+                <button class="studio-button studio-button--secondary" type="button" (click)="moveSlide(-1)" [disabled]="slideIndex() === 0">Previous</button>
+                <button class="studio-button studio-button--secondary" type="button" (click)="moveSlide(1)" [disabled]="slideIndex() === deck.slides.length - 1">Next</button>
+                <button #deckClose class="studio-button studio-button--ghost" type="button" (click)="closeDeck()">Close</button></div>
+              @if (deck.slides[slideIndex()]; as slide) {
+                <div class="deck-slide" [attr.data-layout]="slide.layout" data-testid="deck-slide">
+                  <p class="deck-kicker">Agent Studio · {{ deck.kind }}</p><h2>{{ slide.title }}</h2>
+                  <div class="deck-blocks">
+                    @for (block of slide.blocks; track block.issueId + ':' + block.itemId + ':' + block.sourceField) {
+                      <article><div><p class="deck-type">{{ block.role || (block.kind === 'watch' ? 'Operations' : 'Measure') }}</p>
+                        <h3>{{ block.label }}</h3>@if (block.itemId) { <p class="deck-source">{{ block.itemId }}</p> }</div>
+                        @if (block.value) { <strong class="deck-value">{{ block.value }}</strong> }
+                      </article>
+                    }
+                  </div><p class="deck-foot">{{ deck.audience }}</p>
+                </div>
+              }
+            </section>
+          }
+        </section>
+        <section [hidden]="!lead() || issues().length < 2" aria-labelledby="weekly-archive">
+          <h3 #archiveHeading id="weekly-archive" tabindex="-1">Issue archive</h3>
+          @if (lead() && issues().length > 1) { <ng-container *ngTemplateOutlet="archive" /> }
+        </section>
       </article>
-    } @else if (!loading()) { <p>No issue has been published yet.</p> }
+    } @else if (!loading() && !loadError()) {
+      <p>{{ issueId() ? 'This issue is unavailable in this workspace.' : 'No issue has been published yet.' }}</p>
+    }
   }
 </section>
+
+<ng-template #archive>
+  <nav class="weekly-archive" aria-label="Issues">
+    @for (issue of issues(); track issue.id) {
+      <button type="button" class="studio-button studio-button--ghost"
+              [attr.aria-current]="selected()?.id === issue.id ? 'page' : null" (click)="openMagazine(issue)">{{ issue.id }}</button>
+    }
+  </nav>
+</ng-template>
+
+<ng-template #personaSections let-sections>
+  @for (section of sections; track section.roleId) {
+    <section>
+      @if (lead()) { <h4>{{ section.role }} · {{ section.stories.length }}</h4> }
+      @else { <h3>{{ section.role }} · {{ section.stories.length }}</h3> }
+      @if (section.teaser) { <p>{{ section.teaser }}</p> }
+      @for (story of section.stories; track story.id) {
+        <ng-container *ngTemplateOutlet="storyRow; context: { $implicit: story }" />
+      }
+    </section>
+  }
+</ng-template>

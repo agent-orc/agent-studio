@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts.BatchGate;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
@@ -23,6 +24,141 @@ public sealed partial class BoardEndpointBenchmarks
     private const int ReviewPending = 4;
     private const string ReplayRunner = "benchmark-runner";
     private const string ReviewInstance = "benchmark-review";
+
+    [SkippableTheory]
+    [InlineData(1_500)]
+    [InlineData(7_500)]
+    [InlineData(30_000)]
+    public void Batch_planner_publication_lookup_replay(int count)
+    {
+        Skip.IfNot(Environment.GetEnvironmentVariable("RUN_BOARD_MIXED_REPLAY") == "1",
+            "Set RUN_BOARD_MIXED_REPLAY=1 to measure the batch planner.");
+        using var root = new AgentStudio.TestSupport.TempWorkspace("atp-plan-perf");
+        var watch = Path.Combine(root.Path, "projects", "benchmark");
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["WatchPaths:0:Name"] = "benchmark",
+            ["WatchPaths:0:Path"] = watch,
+            ["TaskRepository"] = root.Path,
+            ["TaskIndexCache:ReaderDiagnostics"] = "true",
+            ["TaskIndexCache:SafetyTtlSeconds"] = "3600",
+        }).Build();
+
+        using var baseFactory = new TestHostFactory();
+        using var factory = baseFactory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, cfg) => cfg.AddConfiguration(config));
+            builder.ConfigureTestServices(TestHostFactory.RemoveBackgroundHostedServices);
+            builder.ConfigureLogging(logging => logging.ClearProviders());
+        });
+        using var client = factory.CreateClient();
+        var services = factory.Services;
+        var scanner = services.GetRequiredService<TaskScannerService>();
+        var archiveCount = count * 85 / 100;
+        var cards = Enumerable.Range(0, count).Select(i => new TaskInfo
+        {
+            Id = $"card-{i}", Key = $"PERF-{i}", TaskKey = $"path-alias-{i}",
+            State = i < archiveCount ? TaskStates.Archive : TaskStates.AutoReview,
+            WatchPath = watch, FolderPath = Path.Combine(watch, $"card-{i}"), ProjectName = "benchmark",
+            Tags = [$"area:{i % 5}"],
+        }).ToList();
+        var index = new TaskIndexCache(scanner, NullLogger<TaskIndexCache>.Instance, config,
+            () => cards, timeProvider: new FakeTimeProvider());
+        scanner.SetIndexCache(index);
+        var publication = index.GetSnapshotPublication();
+        using var pin = scanner.PinBoardRead(publication);
+        var store = services.GetRequiredService<BatchGateStore>();
+        var clock = services.GetRequiredService<TimeProvider>();
+        var now = clock.GetUtcNow();
+        var authority = services.GetRequiredService<AttemptAuthorityService>();
+        foreach (var card in publication.Live.Take(BatchPending))
+        {
+            SeedReview(authority, card);
+            SeedDeferredBatch(store, card, now);
+        }
+        var waiting = store.ListPending();
+        var git = services.GetRequiredService<AgentStudio.Git.GitService>();
+        var scanBuilder = new BatchGateSnapshotBuilder(store, authority, scanner, git, scanner.FindJob);
+        var indexedBuilder = new BatchGateSnapshotBuilder(store, authority, scanner, git);
+        var options = new BatchGateFormationOptions();
+        const int rounds = 6;
+        const int repetitions = 128;
+        var samples = new List<object>();
+        using var process = Process.GetCurrentProcess();
+        var hostLoadBefore = ReadLoad();
+        var before = Build(scanBuilder);
+        var indexFirstRead = Measure(indexedBuilder, 1);
+        Assert.Equal(publication.Live.Count + count, indexFirstRead.Work.SnapshotRows);
+        Assert.Equal(JsonSerializer.Serialize(before), JsonSerializer.Serialize(Build(indexedBuilder)));
+        Assert.Equal(BatchPending, before.Waiting.Count);
+
+        // Warm both paths before alternating the order of paired CPU samples.
+        for (var i = 0; i < 32; i++)
+        {
+            Build(scanBuilder);
+            Build(indexedBuilder);
+        }
+
+        for (var round = 0; round < rounds; round++)
+        {
+            PlannerSample scan;
+            PlannerSample indexed;
+            if (round % 2 == 0)
+            {
+                scan = Measure(scanBuilder, repetitions);
+                indexed = Measure(indexedBuilder, repetitions);
+            }
+            else
+            {
+                indexed = Measure(indexedBuilder, repetitions);
+                scan = Measure(scanBuilder, repetitions);
+            }
+            Assert.Equal((long)repetitions * BatchPending * publication.Live.Count, scan.Work.IdentityRows);
+            Assert.Equal((long)repetitions * BatchPending, indexed.Work.IdentityRows);
+            samples.Add(new { round, scan, indexed });
+        }
+
+        var result = JsonSerializer.Serialize(new
+        {
+            count, live = publication.Live.Count, archived = archiveCount, waiting = BatchPending,
+            repetitions, indexFirstRead, samples, hostLoadBefore, hostLoadAfter = ReadLoad(),
+            maximumTicksPerHour = 120,
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web) { WriteIndented = true });
+        if (Environment.GetEnvironmentVariable("BOARD_MIXED_REPLAY_OUT") is { Length: > 0 } directory)
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllText(Path.Combine(directory, $"batch-planner-{count}.json"), result);
+        }
+        else
+        {
+            output.WriteLine(result);
+        }
+
+        BatchPlanInput Build(BatchGateSnapshotBuilder builder)
+            => builder.Build("benchmark", "develop", waiting, options, now);
+
+        PlannerSample Measure(BatchGateSnapshotBuilder builder, int runs)
+        {
+            var work = index.Work!;
+            var before = work.Snapshot().GetValueOrDefault("batch-plan-input");
+            process.Refresh();
+            var cpu = process.TotalProcessorTime;
+            var bytes = GC.GetAllocatedBytesForCurrentThread();
+            var start = Stopwatch.GetTimestamp();
+            for (var i = 0; i < runs; i++)
+                Build(builder);
+            var elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+            var allocatedBytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+            process.Refresh();
+            var cpuMs = (process.TotalProcessorTime - cpu).TotalMilliseconds;
+            return new(cpuMs, elapsed, allocatedBytes,
+                work.Snapshot()["batch-plan-input"] - before);
+        }
+    }
+
+    private sealed record PlannerSample(double CpuMs, double ElapsedMs,
+        long AllocatedBytes, TaskIndexWorkTotals Work);
 
     [SkippableTheory]
     [InlineData(1_500)]

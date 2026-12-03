@@ -69,7 +69,7 @@ jobs:
       - name: Set up Node 22
         uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version-file: .nvmrc
           cache: npm
           cache-dependency-path: frontend/package-lock.json
 
@@ -79,6 +79,18 @@ jobs:
           [[ "$npm_version" == 11.* ]]
           npm install --global "npm@$npm_version"
           test "$(npm --version)" = "$npm_version"
+
+      - name: Tools contract (studio-op)
+        env:
+          AGENTSTUDIO_GATE_ARTIFACT_DIR: artifacts/tools-contract
+        run: node tools/studio-op/tools-contract.mjs
+
+      - name: Upload tools contract receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: tools-contract-${{ github.sha }}
+          path: artifacts/tools-contract/tools-contract.json
 
       - name: Restore .NET dependencies
         run: dotnet restore agent-taskboard.sln
@@ -102,6 +114,7 @@ jobs:
         run: |
           sh scripts/release/owner-bootstrap-install.test.sh
           bash scripts/release/release-scripts.test.sh
+          node --test scripts/release/tools-contract.test.mjs
           sh scripts/release/linux-install-script.test.sh
           python3 scripts/release/installation-scenarios.test.py
           python3 scripts/release/test-installation-card.py
@@ -148,7 +161,7 @@ jobs:
       - name: Lint and type-check frontend
         working-directory: frontend
         run: |
-          npm run lint:ci
+          npm run lint
           npm run typecheck
 
       - name: Test frontend

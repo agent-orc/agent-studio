@@ -31,13 +31,25 @@ public static class ReviewAspectModelPolicy
             configuration[ModelSetting] ?? configuration["ReviewDecisionOrchestrator:Model"]);
 
     internal static (ReviewAspectModelChoice Choice, string? Thinking, string Source) ResolveRoute(
-        ReviewAspectModelChoice host, ProjectSettings? settings, PipelineStep step)
+        ReviewAspectModelChoice host, ProjectSettings? settings, PipelineStep step, string? defaultThinking = null)
     {
         var resolution = PipelineStepConfigResolver.ResolveModelWithSource(settings, step, host.Model);
         var choice = ResolveStep(host, step.Id, PipelineStepConfigResolver.ResolveCliType(settings, step), resolution);
         var thinking = PipelineStepConfigResolver.ResolveThinkingLevel(settings, step, choice.CliType, choice.Model,
-            choice.CliType == CliTypes.Codex ? DefaultThinkingLevel : null);
+            defaultThinking ?? (choice.CliType == CliTypes.Codex ? DefaultThinkingLevel : null));
         return (choice, thinking, choice.Fault is null ? resolution.Source : PipelineStepConfigResolver.ModelSourceRuntime);
+    }
+
+    internal static (ReviewAspectModelChoice Choice, string? Thinking, string Source) ResolveRemoteRoute(
+        ReviewAspectModelChoice host, ProjectSettings? settings, PipelineStep step)
+    {
+        if (step.Id != PipelineCatalogue.CodeQualityVerifierStep.Id
+            && (step.Id != PipelineCatalogue.CodeQualityFinderStepId
+                || !PipelineStepConfigResolver.IsEnabled(settings, PipelineCatalogue.CodeQualityVerifierStep)))
+            return ResolveRoute(host, settings, step);
+        var defaults = new ReviewAspectModelChoice(PipelineStepModelDefaults.RuntimeDefaultCliFor(step)!,
+            PipelineStepModelDefaults.RuntimeDefaultFor(step)!);
+        return ResolveRoute(defaults, settings, step, PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(step, settings));
     }
 
     /// <summary>

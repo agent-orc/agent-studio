@@ -400,7 +400,7 @@ public sealed class PlatformRepositoryGitProof(
                     return new(binding.Purpose, binding.Origin, false, false, binding.RequiresPush, "origin-mismatch");
                 remote = "origin";
             }
-            var fetch = await Git("fetch", "--no-tags", remote, "HEAD");
+            var fetch = await Git("fetch", "--no-tags", "--", remote, binding.Ref ?? "HEAD");
             if (!fetch.Success)
                 return new(binding.Purpose, binding.Origin, false, false, binding.RequiresPush, "fetch-failed");
             if (!binding.RequiresPush)
@@ -410,8 +410,14 @@ public sealed class PlatformRepositoryGitProof(
             if (!push.Success)
                 return new(binding.Purpose, binding.Origin, true, false, true, "push-denied");
             var delete = await Git("push", remote, ":" + probeRef);
+            var commit = binding.Ref is not null && delete.Success
+                ? await Git("rev-parse", "--verify", "FETCH_HEAD^{commit}")
+                : null;
             return new(binding.Purpose, binding.Origin, true, delete.Success, true,
-                delete.Success ? "verified" : "probe-cleanup-required");
+                delete.Success ? "verified" : "probe-cleanup-required")
+            {
+                CommitSha = commit is { Success: true } ? commit.StdOut.Trim() : null,
+            };
         }
         finally
         {

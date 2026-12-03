@@ -952,6 +952,9 @@ public class TaskScannerService : ITaskScanner
 
             ownerClientId ??= DefaultClientIdentity.Id;
             var (commitChain, legacyCommit) = ReadCommitChain(raw);
+            DateTime? laneEntry = raw.TryGetProperty("enteredLaneAt", out var entered)
+                && entered.ValueKind == JsonValueKind.String && entered.TryGetDateTime(out var enteredAt)
+                    ? enteredAt : null;
 
             var info = new TaskInfo
             {
@@ -990,7 +993,8 @@ public class TaskScannerService : ITaskScanner
                 // Lane-entry sort anchor. Legacy folders written before this
                 // field existed fall back to lastActivity, so the lane-entry
                 // sort degrades gracefully instead of treating them as epoch.
-                EnteredLaneAt = raw.TryGetProperty("enteredLaneAt", out var entered) && entered.TryGetDateTime(out var entDt) ? entDt : lastActivity,
+                EnteredLaneAt = laneEntry ?? lastActivity,
+                RecordedLaneEntryAt = laneEntry,
                 SessionName = raw.TryGetProperty("sessionName", out var sn) ? sn.GetString() : null,
                 LastUsage = raw.TryGetProperty("lastUsage", out var lu) && lu.ValueKind == JsonValueKind.Object
                     ? JsonSerializer.Deserialize<SessionUsage>(lu.GetRawText(), TaskJsonFile.ReadOpts)
@@ -1001,6 +1005,8 @@ public class TaskScannerService : ITaskScanner
                 ModelExplicit = !raw.TryGetProperty("modelExplicit", out var modelExplicit)
                     || modelExplicit.ValueKind != JsonValueKind.False,
                 PinMode = raw.TryGetProperty("pinMode", out var pinMode) ? pinMode.GetString() ?? "preference" : "preference",
+                EstimatedSize = raw.TryGetProperty("estimatedSize", out var estimatedSize) && estimatedSize.ValueKind == JsonValueKind.String
+                    ? estimatedSize.GetString() : null,
                 PreferenceModel = raw.TryGetProperty("preferenceModel", out var preferenceModel) ? preferenceModel.GetString() : null,
                 PreferenceThinkingLevel = raw.TryGetProperty("preferenceThinkingLevel", out var preferenceThinking) ? preferenceThinking.GetString() : null,
                 PreferenceExpiresAt = raw.TryGetProperty("preferenceExpiresAt", out var preferenceExpiry)
@@ -1143,26 +1149,21 @@ public class TaskScannerService : ITaskScanner
     }
 
     public TaskInfo? FindJob(string jobId, string? watchPath = null)
+        => FindJob(jobId, watchPath, usePublicationIndex: false);
+
+    internal TaskInfo? FindJobInPublication(string jobId, string? watchPath)
+        => FindJob(jobId, watchPath, usePublicationIndex: true);
+
+    private TaskInfo? FindJob(string jobId, string? watchPath, bool usePublicationIndex)
     {
         using var work = BeginIndexWork("find-job", onlyIfUnattributed: true);
-        // Public task routes accept both the physical job id/slug and the
-        // stable project key shown on cards. Remote runners receive that key
-        // from the claim endpoint, so every subsequent prompt/log/completion
-        // lookup must resolve the same identity after a lane move.
-        IReadOnlyList<TaskInfo>? archivedSnapshot = null;
-        IEnumerable<TaskInfo> liveSnapshot;
-        if (_indexCache != null)
-        {
-            var partitions = _indexCache.GetSnapshotPartitions();
-            liveSnapshot = partitions.Live;
-            archivedSnapshot = partitions.Archive;
-        }
-        else
-        {
-            liveSnapshot = ScanAllJobs();
-        }
-
-        var resolved = FindMatches(liveSnapshot, jobId, watchPath);
+        // Keep both partitions on the same generation, even if a card moves
+        // while this lookup is in flight.
+        var publication = _indexCache?.GetSnapshotPublication();
+        IEnumerable<TaskInfo> live = publication is null ? ScanAllJobs()
+            : usePublicationIndex ? publication.IdentityCandidates(jobId, archived: false)
+            : publication.Live;
+        var resolved = FindMatches(live, jobId, watchPath);
         if (resolved.Count == 1) return resolved[0];
         if (resolved.Count > 1)
         {
@@ -1175,13 +1176,11 @@ public class TaskScannerService : ITaskScanner
                 .First();
         }
 
-        if (_indexCache != null)
+        if (publication is not null)
         {
-            // Archive is part of the same published cache generation. Never
-            // fall back to raw archive enumeration here: that path parsed every
-            // archived folder for each archived detail lookup,
-            // bypassing the cache on V1 review and task-reference requests.
-            resolved = FindMatches(archivedSnapshot!, jobId, watchPath);
+            var archive = usePublicationIndex ? publication.IdentityCandidates(jobId, archived: true)
+                : publication.Archive;
+            resolved = FindMatches(archive, jobId, watchPath);
             if (resolved.Count == 1) return resolved[0];
             if (resolved.Count > 1)
             {

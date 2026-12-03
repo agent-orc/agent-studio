@@ -145,6 +145,24 @@ public sealed class StructureExecutionHistoryTests
     }
 
     [Fact]
+    public void Expired_cgroup_role_falls_back_to_registration_capabilities()
+    {
+        var history = new StructureExecutionHistory();
+        var expiresAt = At.AddSeconds(15);
+        var report = Report("review", "a", At, At, 4, 1, 1) with { RoleMaxParallelism = 3 };
+        var telemetry = report.Telemetry!;
+        report = report with { Telemetry = telemetry with { Structure = telemetry.Structure! with { FreshUntil = expiresAt } } };
+
+        history.Sample(At, [report], null, "studio", null);
+        var fresh = Assert.Single(history.Read(At, null, _ => true).Frames[^1].RoleSlots);
+        Assert.Equal(("review", 4), (fresh.Role, fresh.Advertised.Slots));
+
+        history.Sample(expiresAt, [report], null, "studio", null);
+        var expired = Assert.Single(history.Read(expiresAt, null, _ => true).Frames[^1].RoleSlots);
+        Assert.Equal(("coding", 3, 1), (expired.Role, expired.Advertised.Slots, expired.Occupied?.Slots));
+    }
+
+    [Fact]
     public void Expiration_and_retention_preserve_history_and_distinguish_missing_from_idle()
     {
         var history = new StructureExecutionHistory();

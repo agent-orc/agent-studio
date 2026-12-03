@@ -42,6 +42,8 @@ public sealed class TransitionDecisionBoundaryTests
         "BatchFormationPolicy",
         // AGT-3993 (DS-3): dispatch plan of the dispatcher personas.
         "DispatchPickupPolicy", "DispatchPlanPolicy", "DispatchConflictPolicy", "DispatchCompetitionPolicy", "DispatchRecutPolicy", "DispatchWavePolicy",
+        // AGT-4656: red-develop repair priority in the integration lane.
+        "IntegrationQueuePriorityPolicy",
     ];
 
     [Fact]

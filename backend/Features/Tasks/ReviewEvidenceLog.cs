@@ -33,10 +33,9 @@ internal static class ReviewEvidenceLog
     /// order each id first appeared. Returns an empty list when the file is
     /// missing.
     /// </summary>
-    public static List<ReviewEvidenceEntry> ReadLatestPerId(string jobFolder, ILogger? logger = null)
+    public static List<ReviewEvidenceEntry> ReadLatestPerId(string jobFolder, ILogger? logger = null, bool requireReadable = false)
     {
         var path = TaskPaths.ReviewEvidenceLog(jobFolder);
-        if (!File.Exists(path)) return [];
 
         var firstSeenOrder = new Dictionary<string, int>(StringComparer.Ordinal);
         var latest = new Dictionary<string, ReviewEvidenceEntry>(StringComparer.Ordinal);
@@ -47,7 +46,9 @@ internal static class ReviewEvidenceLog
         {
             lines = File.ReadAllLines(path, Encoding.UTF8);
         }
-        catch (Exception ex)
+        catch (FileNotFoundException) { return []; }
+        catch (DirectoryNotFoundException) { return []; }
+        catch (Exception ex) when (!requireReadable)
         {
             logger?.LogWarning(ex, "Failed to read review evidence file at {Path}", path);
             return [];
@@ -109,7 +110,10 @@ internal static class ReviewEvidenceLog
             Artifacts = ReadStringArray(doc, "artifacts"),
             FileRefs = ReadStringArray(doc, "fileRefs"),
             Acknowledged = ReadBool(doc, "acknowledged") ?? false,
-            FollowupJobId = ReadString(doc, "followupJobId")
+            FollowupJobId = ReadString(doc, "followupJobId"),
+            SourceTaskKey = ReadString(doc, "sourceTaskKey"),
+            GapObligation = doc.TryGetProperty("gapObligation", out var gap) && gap.ValueKind == JsonValueKind.Object
+                ? gap.Deserialize<ReviewGapObligation>(TaskJsonFile.ReadOpts) : null
         };
     }
 
@@ -120,7 +124,7 @@ internal static class ReviewEvidenceLog
     /// outside the API still write directly with their own tooling — this
     /// is just a convenience.
     /// </summary>
-    public static void Append(string jobFolder, ReviewEvidenceEntry entry)
+    public static void Append(string jobFolder, ReviewEvidenceEntry entry, bool durable = false)
     {
         var dir = TaskPaths.ResultsDir(jobFolder);
         Directory.CreateDirectory(dir);
@@ -143,7 +147,13 @@ internal static class ReviewEvidenceLog
                     using var stream = new FileStream(
                         path, FileMode.Append, FileAccess.Write, FileShare.Read);
                     using var writer = new StreamWriter(stream, new UTF8Encoding(false));
+                    if (durable) writer.WriteLine();
                     writer.WriteLine(json);
+                    if (durable)
+                    {
+                        writer.Flush();
+                        stream.Flush(flushToDisk: true);
+                    }
                     break;
                 }
                 catch (IOException) when (attempt < maxAttempts)

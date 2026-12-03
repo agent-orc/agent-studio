@@ -130,35 +130,53 @@ public sealed class AutoReviewDeliveryResumeService
         var integrated = 0;
         var completed = 0;
         var failed = 0;
+        var stackedProjects = cards.GroupBy(card => card.ProjectName, StringComparer.OrdinalIgnoreCase)
+            .Select(group => (Cards: group, Queue: _settings.Get(group.Key).StackedIntegrationQueue))
+            .Where(item => item.Queue is { Enabled: true })
+            .ToDictionary(item => item.Cards.Key, StringComparer.OrdinalIgnoreCase);
+        var resumedProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var card in cards)
         {
-            ct.ThrowIfCancellationRequested();
-            AutoReviewResumeOutcome outcome;
-            try
+            if (!stackedProjects.TryGetValue(card.ProjectName, out var project))
             {
-                outcome = await ResumeAsync(card, source, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                failed++;
-                _logger.LogWarning(
-                    ex,
-                    "auto-review-delivery-resume-failed project={Project} job={JobId} source={Source}",
-                    card.ProjectName, card.Id, source);
+                Count(await ResumeCardAsync(card).ConfigureAwait(false));
                 continue;
             }
 
-            if (!outcome.Resumed)
+            if (!resumedProjects.Add(card.ProjectName)) continue;
+            var ordered = project.Cards.OrderBy(candidate =>
+                RemoteDeliverySettlementStore.Read(candidate.FolderPath)?.DeliveredAtUtc ?? DateTimeOffset.MaxValue);
+            foreach (var batch in ordered.Chunk(Math.Clamp(project.Queue!.Width, 1, StackedIntegrationQueueSettings.MaxWidth)))
             {
-                if (outcome.Action != AutoReviewResumeAction.None) failed++;
-                continue;
+                var outcomes = await Task.WhenAll(batch.Select(ResumeCardAsync)).ConfigureAwait(false);
+                foreach (var outcome in outcomes) Count(outcome);
             }
-            if (outcome.Action == AutoReviewResumeAction.StartIntegration) integrated++;
-            else completed++;
+        }
+
+        async Task<AutoReviewResumeOutcome?> ResumeCardAsync(TaskInfo card)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                return await ResumeAsync(card, source, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex,
+                    "auto-review-delivery-resume-failed project={Project} job={JobId} source={Source}",
+                    card.ProjectName, card.Id, source);
+                return null;
+            }
+        }
+
+        void Count(AutoReviewResumeOutcome? outcome)
+        {
+            if (outcome is null || !outcome.Resumed && outcome.Action != AutoReviewResumeAction.None) failed++;
+            else if (outcome.Resumed)
+            {
+                if (outcome.Action == AutoReviewResumeAction.StartIntegration) integrated++;
+                else completed++;
+            }
         }
 
         var report = new AutoReviewResumeReport(cards.Count, integrated, completed, failed);

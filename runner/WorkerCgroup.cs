@@ -90,8 +90,9 @@ internal sealed class WorkerCgroup
 {
     internal static AgentStudio.TaskServer.Contracts.TestCommandEnvelope PrepareTestCommand(
         IReadOnlyDictionary<string, string> declared, Action<string> log, string? home = null, string? temp = null,
-        AgentStudio.TaskServer.Contracts.TestEnvelopeDefinition? definition = null, string? reservedCgroup = null)
-        => new(declared, log, home, temp, definition, reservedCgroup);
+        AgentStudio.TaskServer.Contracts.TestEnvelopeDefinition? definition = null, string? reservedCgroup = null,
+        int? processorCount = null)
+        => new(declared, log, home, temp, definition, reservedCgroup, processorCount);
 
     internal const string DefaultMountRoot = "/sys/fs/cgroup";
     internal const string DaemonLeafName = "daemon";
@@ -438,6 +439,7 @@ internal sealed class WorkerCgroup
         {
             var receipt = Path.Combine(receiptDirectory.FullName, "attached");
             var launch = LaunchDetached(fileName, arguments, this, receipt);
+            VerifyEffective(grant);
             var result = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments, workingDirectory,
                 onStdOut: onOutput, onStdErr: onOutput, environment: environment, clearEnvironment: true,
                 isolateProcessGroup: true, ct: ct);

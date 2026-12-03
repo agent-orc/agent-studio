@@ -93,6 +93,76 @@ public sealed class MagazineStore
         return result.OrderBy(entry => entry.Item1.Slug, StringComparer.Ordinal).ToArray();
     }
 
+    /// <summary>The scopes that have a folder in the store, in folder order; other folders are skipped.</summary>
+    public IReadOnlyList<MagazineScope> Scopes()
+    {
+        if (!Directory.Exists(_root)) return [];
+        var scopes = new List<MagazineScope>();
+        foreach (var folder in Directory.EnumerateDirectories(_root).Order(StringComparer.Ordinal))
+        {
+            var name = Path.GetFileName(folder);
+            var wire = name == MagazineScope.InstallationName ? name
+                : name.StartsWith("workspace-", StringComparison.Ordinal) ? MagazineScope.WorkspacePrefix + name["workspace-".Length..]
+                : name.StartsWith("project-", StringComparison.Ordinal) ? MagazineScope.ProjectPrefix + name["project-".Length..]
+                : null;
+            if (MagazineScope.TryParse(wire, out var scope) && scope.FolderName == name) scopes.Add(scope);
+        }
+        return scopes;
+    }
+
+    /// <summary>
+    /// The owner-attention projection of every article of a scope that has at
+    /// least one event, archived articles included so their history stays
+    /// labelled. A head written before ED-11 is rebuilt from its revisions and
+    /// stored once under the gate.
+    /// </summary>
+    public IReadOnlyList<MagazineOwnerAttentionArticle> OwnerAttention(MagazineScope scope)
+    {
+        var folder = ScopeFolder(scope);
+        if (!Directory.Exists(folder)) return [];
+        var result = new List<MagazineOwnerAttentionArticle>();
+        foreach (var articleFolder in Directory.EnumerateDirectories(folder))
+        {
+            var slug = Path.GetFileName(articleFolder);
+            if (!MagazineLimits.SlugPattern().IsMatch(slug)) continue;
+            var head = ReadHead(scope, slug);
+            if (head is null) continue;
+            if (head.OwnerAttention is null)
+            {
+                lock (_gate)
+                {
+                    head = ReadHead(scope, slug);
+                    if (head is null) continue;
+                    if (head.OwnerAttention is null)
+                    {
+                        head = head with { OwnerAttention = RebuildOwnerAttention(scope, slug, head.Revision) };
+                        try
+                        {
+                            _writer.WriteJson(HeadPath(scope, slug), head, Json);
+                        }
+                        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+                        {
+                            // The rebuilt projection still answers this read;
+                            // the next read or revision stores it again.
+                            SilentCatch.Note(exception, "MagazineStore: owner-attention backfill not stored");
+                        }
+                    }
+                }
+            }
+            if (head.OwnerAttention!.Events.Count > 0)
+                result.Add(new MagazineOwnerAttentionArticle(scope, slug, head.Revision, head.ArchivedAt, head.OwnerAttention));
+        }
+        return result;
+    }
+
+    private MagazineOwnerAttentionState RebuildOwnerAttention(MagazineScope scope, string slug, int throughRevision)
+    {
+        var revisions = new List<MagazineRevision>(throughRevision);
+        for (var number = 1; number <= throughRevision; number++)
+            if (ReadRevision(scope, slug, number) is { } content) revisions.Add(content);
+        return MagazineOwnerAttention.Rebuild(scope, slug, revisions);
+    }
+
     /// <summary>The article at its current revision, or at <paramref name="revision"/>; null when either is absent.</summary>
     public MagazineArticle? Get(MagazineScope scope, string slug, int? revision = null)
     {
@@ -261,6 +331,12 @@ public sealed class MagazineStore
             LeadImportance = content.Items.FirstOrDefault()?.Importance,
             Pinned = head?.Pinned ?? false,
             ArchivedAt = head?.ArchivedAt,
+            // The head swap commits the revision and its owner-attention event
+            // together: a crash before it leaves neither, and a replayed
+            // delivery that finds its receipt writes neither again.
+            OwnerAttention = MagazineOwnerAttention.Advance(
+                head is null ? null : head.OwnerAttention ?? RebuildOwnerAttention(scope, slug, head.Revision),
+                scope, slug, content),
             ResearchOwner = originId ?? head?.ResearchOwner,
             ResearchDeliveries = publication is null
                 ? head?.ResearchDeliveries ?? new Dictionary<string, MagazinePublication>()

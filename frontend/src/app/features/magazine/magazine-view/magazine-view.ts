@@ -13,8 +13,9 @@ import { DossierReferenceNavigationService } from '../../../services/dossier-ref
 import { resolveDossierReference } from '../../../services/dossier-reference.util';
 import { withProjectHubRoute } from '../../project-detail/route';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
-import { magazineHref } from '../../studio-shell/services/studio-route';
-import type { MagazineLocation } from '../../studio-shell/studio-shell.types';
+import { magazineHref, teamHref } from '../../studio-shell/services/studio-route';
+import type { IssueLocation, MagazineLocation } from '../../studio-shell/studio-shell.types';
+import { WeeklyIssueViewComponent } from '../../persona-team/weekly-issue-view/weekly-issue-view';
 import { BatchPanelComponent } from '../../batch-gate/batch-panel/batch-panel';
 
 export interface MagazineAuthor { principal: string; persona: string | null; personaId?: string | null; roleId?: string | null }
@@ -35,7 +36,7 @@ export interface MagazineChild { scope: string; label: string }
 
 @Component({
   selector: 'app-magazine-view', standalone: true,
-  imports: [NgTemplateOutlet, MarkdownViewComponent, BatchPanelComponent, LoadingSurfaceComponent], providers: [TASK_REFERENCE_CHAT_PROVIDER],
+  imports: [NgTemplateOutlet, MarkdownViewComponent, BatchPanelComponent, LoadingSurfaceComponent, WeeklyIssueViewComponent], providers: [TASK_REFERENCE_CHAT_PROVIDER],
   templateUrl: './magazine-view.html', styleUrl: './magazine-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -45,6 +46,8 @@ export class MagazineViewComponent implements OnDestroy {
   readonly slug = input<string>();
   readonly revision = input<number>();
   readonly fromProjectHub = input(false);
+  readonly fromIssue = input<IssueLocation>();
+  readonly workspaceId = computed(() => this.scope().startsWith('workspace:') ? this.scope().slice('workspace:'.length) : null);
   readonly children = input<readonly MagazineChild[]>([]);
   readonly projects = input<readonly MagazineChild[]>([]);
   private readonly http = inject(HttpClient);
@@ -136,9 +139,11 @@ export class MagazineViewComponent implements OnDestroy {
   }
   articleLink(location: MagazineLocation): string {
     const fromProjectHub = this.fromProjectHub() && location.scope === this.scope();
-    return magazineHref({ ...location, fromProjectHub: fromProjectHub ? true : undefined }, window.location.hash);
+    return magazineHref({ ...location, fromIssue: this.fromIssue(), fromProjectHub: fromProjectHub ? true : undefined }, window.location.hash);
   }
   listLink(): string {
+    const fromIssue = this.fromIssue();
+    if (fromIssue) return teamHref({ kind: 'team', personaId: 'magazine', ...fromIssue }, window.location.hash);
     const scope = this.scope();
     if (this.fromProjectHub() && this.scopeProject()) {
       return withProjectHubRoute(window.location.hash, scope.slice('project:'.length), 'magazine');

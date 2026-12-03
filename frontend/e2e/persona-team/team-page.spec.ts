@@ -1,7 +1,8 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import { expect, test, type Page, type Route, type TestInfo } from '@playwright/test';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { setTheme } from '../helpers/theme';
+import { contrastRatio } from '../helpers/contrast';
+import { sampleColours, setTheme } from '../helpers/theme';
 
 const resultDir = process.env.JOB_RESULTS_DIR || 'test-results/persona-team';
 const project = { sourceType: 'local-folder', id: 'PROJ-002', displayName: 'Demo Project', shortCode: 'DEMO',
@@ -51,6 +52,94 @@ const issue = {
 };
 const priorIssue = { ...issue, id: 'weekly-2026-11-02', masthead: 'Studio Weekly 44',
   periodStart: '2026-11-02', periodEnd: '2026-11-08' };
+const secondWorkspace = { ...workspace, id: 'ws-second', displayName: 'Second workspace', isDefault: false, projects: [] };
+const reviewReports = [
+  { slug: 'security', role: 'Security', title: 'Four security boundaries still need repair', score: 85,
+    summary: 'Five of fourteen repair cards have reached integration. Nine still await integration.' },
+  { slug: 'pipeline', role: 'Pipeline & gates', title: 'Deliveries outran the integration lane', score: 78,
+    summary: 'The delivery rate exceeded the rate the integration lane could clear.' },
+  { slug: 'reliability', role: 'Reliability', title: 'Four audit gaps went unreported', score: 74,
+    summary: 'Four events lost audit history before the failures became visible.' },
+  { slug: 'capacity', role: 'Capacity', title: 'A second coding host waits on the owner', score: 54 },
+  { slug: 'quality', role: 'Quality & tests', title: '1,769 screenshot calls produced no image comparisons', score: 41 },
+  { slug: 'tokens', role: 'Token economy', title: 'Four review prompts carried about 160,000 characters', score: 34 },
+  { slug: 'operations', role: 'Operations', title: 'Twelve busy slots delivered 37 integrated cards', score: 31 },
+  { slug: 'design', role: 'Design', title: 'Token sets shipped alongside 6,476 raw style values', score: 23 },
+];
+
+function reportIssue(workspaceId: string, date: string, masthead: string, reports: (typeof reviewReports[number] & { count?: number })[]) {
+  const scope = `workspace:${workspaceId}`;
+  const sections = reports.map((report, index) => {
+    const reference = `${scope}/${report.slug}@2`;
+    const stories = Array.from({ length: report.count ?? 1 }, (_, finding) => ({
+      id: `${report.slug}-${finding + 1}`, title: `${report.role} finding ${finding + 1}`, persona: report.role,
+      role: report.role, kind: 'finding', state: 'published', importance: report.score - finding,
+      articleRef: reference, needsOwner: index < 4 && finding === 0,
+      reason: 'The published report records the measured evidence.', evidence: ['Frozen evidence from the review'],
+      proposal: `Review the ${report.role.toLowerCase()} recommendation.`,
+    }));
+    return { roleId: report.slug, role: report.role, count: stories.length, stories };
+  });
+  const articles = reports.map((report, index) => ({
+    scope, slug: report.slug, revision: 2, title: report.title, summary: report.summary ?? report.title,
+    persona: `${report.role} desk`, personaId: report.slug, role: report.role, leadImportance: report.score,
+    reference: `${scope}/${report.slug}@2`, storyIds: sections[index].stories.map(story => story.id),
+  }));
+  return {
+    ...issue, id: `weekly-${date}`, workspaceId, masthead, periodStart: date, periodEnd: date,
+    publishedAtUtc: `${date}T06:00:00Z`, lead: null, sideStories: [], leadParagraph: null,
+    reviewMonth: null, monthlyReview: [], operationsWatch: [], colophon: [],
+    strapTotal: sections.reduce((total, section) => total + section.count, 0), sections, articles,
+    articleLead: articles[0]?.reference ?? null,
+  };
+}
+
+const rankedIssue = reportIssue(workspace.id, '2026-11-30', 'Studio Weekly', [
+  { slug: 'security', role: 'Security', title: 'Security review', score: 96, count: 8, summary: 'Eight findings from the weekly security review.' },
+  { slug: 'quality', role: 'Quality', title: 'Quality review', score: 94, count: 3, summary: 'Three findings from the weekly quality review.' },
+]);
+const referenceIssue = reportIssue(workspace.id, '2026-11-27', 'Studio Review', reviewReports);
+const singleIssue = reportIssue(secondWorkspace.id, '2026-11-30', 'Second workspace weekly', [reviewReports[2]]);
+const emptyIssue = reportIssue(secondWorkspace.id, '2026-11-23', 'Quiet weekly', []);
+const missingIssue = { ...reportIssue(secondWorkspace.id, '2026-11-16', 'Incomplete weekly', []),
+  colophon: ['Report missing: Operations desk'] };
+
+async function stubReportIssues(page: Page) {
+  const dailies = [1, 2, 3].map(day => ({ ...emptyIssue, workspaceId: workspace.id,
+    id: `daily-2026-12-0${day}`, kind: 'daily', masthead: 'Studio Daily' })).reverse();
+  await page.route('**/api/workspaces/*/personas/issues', route => route.fulfill({
+    json: route.request().url().includes(secondWorkspace.id) ? [singleIssue, emptyIssue, missingIssue]
+      : [...dailies, rankedIssue, referenceIssue, issue, priorIssue],
+  }));
+  await page.route(`**/api/workspaces/${secondWorkspace.id}/personas**`, route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path.endsWith('/issues')) return route.fallback();
+    return route.fulfill({ json: path.endsWith('/personas') ? { personas: [] } : path.endsWith('/budget') ? {} : [] });
+  });
+  await page.route(url => url.pathname === '/api/magazine' || url.pathname.startsWith('/api/magazine/'), route => {
+    const url = new URL(route.request().url());
+    const [, , , scope, slug, tail] = url.pathname.split('/').map(decodeURIComponent);
+    if (!scope) return route.fulfill({ json: { articles: [] } });
+    const edition = scope === singleIssue.articles[0].scope ? singleIssue
+      : slug === 'pipeline' ? referenceIssue : rankedIssue;
+    const article = edition.articles.find(entry => entry.slug === slug);
+    if (!article) return route.fulfill({ status: 404, json: {} });
+    if (tail === 'history') return route.fulfill({ json: { revisions: [] } });
+    const revision = Number(url.searchParams.get('revision') ?? 3);
+    const author = { principal: article.persona, persona: article.persona, roleId: article.personaId };
+    return route.fulfill({ json: {
+      ...article, revision, currentRevision: 3, kind: 'report', author, authors: [author],
+      title: revision === 2 ? article.title : 'Corrected article head', body: 'Published report body.',
+      updatedAt: edition.publishedAtUtc, pinned: false, sources: [],
+      items: edition.sections.find(section => section.roleId === slug)?.stories.map(story => ({
+        id: story.id, headline: story.title, importance: story.importance,
+        howDerived: 'Why this score: the frozen measurement supports the finding.',
+        evidence: story.evidence, proposal: story.proposal, needsOwner: story.needsOwner,
+      })),
+    } });
+  });
+}
+
 const deck = { id: 'weekly-2026-11-09', workspaceId: 'ws-demo', kind: 'weekly', audience: 'owner',
   issueIds: ['weekly-2026-11-09'], slides: [
     { id: 'slide-1', layout: 'title', title: 'Weekly review', speakerNotes: null,
@@ -64,7 +153,7 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; owner?: boolean } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; researchCatalogue?: boolean; reportIssues?: boolean; retiredPersona?: boolean; owner?: boolean; operator?: boolean } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
   let items = initialItems();
   let ratings: { reportId: string; rating: string }[] = [];
@@ -76,9 +165,14 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     negotiateVersion: 1, connectionId: 'team-mock', connectionToken: 'team-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] } }));
   await page.routeWebSocket('**/hubs/v1/studio**', socket => {
+    let keepAlive: ReturnType<typeof setInterval> | undefined;
     socket.onMessage(message => {
-      if (typeof message === 'string' && message.includes('"protocol":"json"')) socket.send('{}\u001e');
+      if (typeof message === 'string' && message.includes('"protocol":"json"')) {
+        socket.send('{}\u001e');
+        keepAlive ??= setInterval(() => socket.send('{"type":6}\u001e'), 5000);
+      }
     });
+    socket.onClose(() => clearInterval(keepAlive));
   });
   // Hermetic fallback for the shell's background polls; the page routes below take precedence.
   await page.context().route('**/api/**', route => {
@@ -99,9 +193,16 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
         codingAllowed: true, hostingAllowed: true, limited: false } });
     return json({});
   });
-  await page.route(url => ['/api/v1/workspaces', '/api/workspaces'].includes(url.pathname), route => route.fulfill({ json: [workspace] }));
-  await page.route(url => url.pathname === '/api/v1/projects', route => route.fulfill({ json: [project] }));
+  const projects = options.researchCatalogue ? [project, { ...project, id: 'PROJ-003', displayName: 'Operations',
+    shortCode: 'OPS', storageLocation: '/tmp/operations-project' }] : [project];
+  await page.route(url => ['/api/v1/workspaces', '/api/workspaces'].includes(url.pathname),
+    route => route.fulfill({ json: [{ ...workspace, projects }, ...(options.reportIssues ? [secondWorkspace] : [])] }));
+  await page.route(url => url.pathname === '/api/v1/projects', route => route.fulfill({ json: projects }));
   await page.route('**/api/v1/studio/board*', route => route.fulfill({ json: { backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [], failedPickup: [], codeNotComplete: [], review: [], autoReview: [], humanReview: [], escalated: [], completed: [], archive: [], gitStateAt: null, stale: false } }));
+  const security = makeEntry('security-officer', 'Security officer', 'security', 160000);
+  security.descriptor.charter = 'Find security weaknesses in what the team builds: code, dependencies, permissions, '
+    + 'review security findings and injection paths in prompts and tools. Report each weakness with evidence and a fix proposal. '
+    + 'Never exploit a weakness, read a secret value or change a permission yourself.';
   await page.route('**/api/workspaces/ws-demo/personas**', (route: Route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/issues/weekly-2026-11-09/export')) return route.fulfill({ contentType: 'text/html', body: exportedHtml });
@@ -153,8 +254,16 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/budget')) return route.fulfill({ json: { poolTokens: 400, usedTokens: 80, startUtc: stamp,
       endUtc: stamp, personas: { mira: { allowanceTokens: 100, usedTokens: 30 }, aster: { allowanceTokens: 150, usedTokens: 50 } } } });
     if (path.endsWith('/items')) return route.fulfill({ json: items });
-    if (path.endsWith('/reports')) return route.fulfill({ json: [{ id: 'r1', personaId: 'mira', publishedAtUtc: stamp,
-      state: 'published', template: 'security-v1', reason: 'scheduled', openItems: [], sourcesRead: ['audit'], sourcesMissing: [], tokensUsed: 30 }] });
+    if (path.endsWith('/reports')) return route.fulfill({ json: [
+      { id: 'r0', personaId: 'mira', publishedAtUtc: new Date(Date.parse(stamp) - 3_600_000).toISOString(),
+        state: 'stub', template: 'security-v1', reason: 'workspace-quota-warning',
+        openItems: [{ itemId: 'prior', title: 'Prior finding', importance: 70 }], sourcesRead: [],
+        sourcesMissing: ['cadence'], tokensUsed: 0, sessionsUsed: 0 },
+      { id: 'r1', personaId: 'mira', publishedAtUtc: stamp, state: 'published', template: 'security-v1',
+        reason: 'completed', openItems: [{ itemId: 'item-critical', title: 'Backup gap', importance: 97,
+          body: 'No scheduled off-host backup was found.' }], sourcesRead: ['audit'], sourcesMissing: [],
+        tokensUsed: 30, sessionsUsed: 1 },
+    ] });
     const decision = path.match(/\/items\/([^/]+)\/decision$/);
     if (decision) {
       const outcome = (route.request().postDataJSON() as { outcome: string }).outcome;
@@ -169,12 +278,26 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/stop-all')) return new Promise<void>(resolve => {
       releaseStop = () => { void route.fulfill({ status: options.failStop ? 500 : 200, json: options.failStop ? { error: 'test' } : {} }).then(resolve); };
     });
+    if (options.researchCatalogue) return route.fulfill({ json: { workspaceId: 'ws-demo', personas: [
+      { ...security, source: 'catalogue', activation: null },
+      ...(options.retiredPersona ? [{ ...makeEntry('retired', 'Retired officer', 'security', 100), source: 'catalogue',
+        activation: { ...security.activation, state: 'retired' } }] : []),
+    ] } });
+    if (options.reportIssues) return route.fulfill({ json: { workspaceId: workspace.id, personas: [] } });
     return route.fulfill({ json: { workspaceId: 'ws-demo', personas: [
-      makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150)]
+      makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150),
+      ...(options.operator ? [makeEntry('otto', 'Otto', 'fleet-operator', 100)] : [])]
       .map(entry => options.inactivePersonas?.has(entry.id) ? { ...entry, activation: { ...entry.activation, state: 'inactive' } } : entry) } });
   });
+  if (options.reportIssues) await stubReportIssues(page);
   await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded', timeout: 60_000 });
-  await expect(page.getByTestId('team-card-mira')).toBeVisible({ timeout: 60_000 });
+  if (options.retiredPersona) {
+    await expect(page.getByTestId('team-card-retired')).toBeVisible({ timeout: 60_000 });
+  } else if (options.researchCatalogue || options.reportIssues) {
+    await expect(page.getByText('No personas are active in this workspace.')).toBeVisible({ timeout: 60_000 });
+  } else {
+    await expect(page.getByTestId('team-card-mira')).toBeVisible({ timeout: 60_000 });
+  }
   return { releaseStop: () => releaseStop?.(), releaseDecision: () => releaseDecision?.(), decisions };
 }
 
@@ -226,6 +349,47 @@ test('Owner previews exact installation research before it enters assignment his
   await review.getByRole('button', { name: 'Confirm assignment' }).click();
   await expect(panel.getByText('Compare the cost and quality of the Codex review fallback. · active')).toBeVisible();
   expect(confirmationRequests).toBe(1);
+});
+
+test('Owner rechecks a written card held under a cancelled assignment', async ({ page }) => {
+  await setup(page, { owner: true });
+  const base = '/api/personas/installation/assignments';
+  const roles = [{ id: 'quality-lead', title: 'Quality lead', areas: ['tests.flaky'], state: 'shadow' }];
+  const draft = { persona: 'quality-lead', actionClass: 'research', scope: 'tests.flaky',
+    deliverable: 'Compare the retry evidence.', finishCondition: 'List matched failures and cite their receipts.',
+    costCapUsd: 1, dueAtUtc: stamp, earliestAtUtc: stamp, cadence: 'once', count: null, endsAtUtc: null };
+  const occurrence = { key: 'occurrence-1', revision: 1, dueAtUtc: stamp, state: 'held',
+    reason: 'card-reconciliation-required', reservation: { card: null, project: 'PROJ-002' }, finish: null };
+  const assignment = { id: 'assignment-cancelled', state: 'cancelled', nextDueUtc: null, remainingInRevision: 0,
+    revisions: [{ preview: { id: 'draft', revision: 1, draft }, requester: 'owner', confirmedAtUtc: stamp }],
+    occurrences: [occurrence] };
+  const controls: unknown[] = [];
+  await page.route(url => url.pathname.startsWith(base), route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === base) return route.fulfill({ json: { roles, assignments: [assignment], model: 'gpt-6.2-sol', thinking: 'medium' } });
+    expect(path).toBe(`${base}/${assignment.id}/control`);
+    controls.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ...assignment, occurrences: [{ ...occurrence, state: 'awaiting-evidence',
+      reason: 'bounded-card-execution-unavailable', reservation: { card: 'persona-assignment-1', project: 'PROJ-002' } }] } });
+  });
+  const panel = page.getByRole('region', { name: 'Installation assignments' });
+  await panel.getByRole('button', { name: 'Assignments', exact: true }).click();
+  const entry = panel.locator('details').filter({ hasText: 'Compare the retry evidence.' });
+  await entry.locator('summary').click();
+  await expect(entry).toContainText('card-reconciliation-required');
+  await expect(entry.getByRole('button', { name: 'Retry admission' })).toHaveCount(0);
+  await expect(entry.getByRole('button', { name: 'Cancel assignment' })).toHaveCount(0);
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await entry.screenshot({ path: join(resultDir, `assignment-cancelled-recheck-${theme}-${width}.png`) });
+    }
+  }
+  await entry.getByRole('button', { name: 'Recheck written card' }).click();
+  await expect(entry.getByRole('button', { name: 'Open assignment card' })).toBeVisible();
+  expect(controls).toEqual([{ action: 'retry', revision: 1, occurrence: 'occurrence-1' }]);
 });
 
 const openPersona = async (page: Page) => {
@@ -292,7 +456,7 @@ test('Owner verification for persona activation follows the server response', as
     return route.fulfill({ status: 200, json: {} });
   });
   await page.getByTestId('team-activate').click();
-  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Activate a persona' }) });
+  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Persona catalogue' }) });
   const activate = catalogue.getByRole('button', { name: 'Activate', exact: true });
   await expect(catalogue.getByRole('button', { name: 'Use passkey' })).toHaveCount(0);
   await expect(catalogue.getByRole('button', { name: 'Verify code' })).toBeDisabled();
@@ -358,6 +522,13 @@ test('presenter deck shows two slides in both themes with readable contrast', as
     }
     await page.keyboard.press('ArrowLeft');
   }
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('deck-viewer')).toBeHidden();
+  await expect(page.getByTestId('deck-open')).toBeFocused();
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export deck HTML' }).click();
+  expect((await download).suggestedFilename()).toBe('weekly-2026-11-09-owner.html');
+
 });
 
 test('a resolved Critical item loses acute styling immediately, without a reload', async ({ page }) => {
@@ -469,9 +640,27 @@ test('value panel links misses and outcomes; one report rating stays a count', a
     await page.screenshot({ path: join(resultDir, `persona-value-mobile-${theme}--mocked.png`), fullPage: true });
   }
   await openTab(page, 'Reports');
-  await page.getByRole('button', { name: 'Useful', exact: true }).click();
-  await expect(page.getByText('Owner rating: Useful')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Not useful' })).toHaveCount(0);
+  const completed = page.getByTestId('persona-report-r1');
+  const refusal = page.getByTestId('persona-report-r0');
+  await expect(completed).toContainText('Published report');
+  await expect(completed).toContainText('Backup gap');
+  await expect(completed).toContainText('No scheduled off-host backup was found.');
+  await expect(completed).toContainText('Sources read: audit');
+  await expect(completed).toContainText('30 tokens · 1 session');
+  await expect(refusal).toContainText('No model call');
+  await expect(refusal).toContainText('Workspace quota warning');
+  await expect(refusal).toContainText('Prior finding');
+  await completed.getByRole('button', { name: 'Useful', exact: true }).click();
+  await expect(completed.getByText('Owner rating: Useful')).toBeVisible();
+  await expect(completed.getByRole('button', { name: 'Not useful' })).toHaveCount(0);
+  await expect(refusal.getByRole('button', { name: 'Not useful' })).toBeVisible();
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await setTheme(page, theme);
+      await page.screenshot({ path: join(resultDir, `persona-reports-${width}-${theme}.png`), fullPage: true });
+    }
+  }
   await openTab(page, 'Sheet');
   await expect(value).toContainText('1 Useful');
 });
@@ -503,6 +692,114 @@ test('team and persona pages render in light and dark', async ({ page }) => {
     await page.screenshot({ path: join(resultDir, `persona-proposals-${theme}--mocked.png`), fullPage: true });
     await page.getByRole('button', { name: '← Team' }).click();
   }
+});
+
+test('ranked issue opens from an empty Team and preserves its workspace and frozen revision', async ({ page }) => {
+  await setup(page, { reportIssues: true });
+  const latest = page.getByTestId('weekly-issues');
+  await expect(latest.getByRole('button', { name: /Studio Daily/ })).toHaveCount(0);
+  await expect(latest.getByRole('button', { name: /Studio Weekly|Studio Review/ })).toHaveCount(3);
+  await latest.getByRole('button', { name: /2 reports · 11 findings/ }).click();
+  await expect(page.getByTestId('issue-cover').getByTestId('cover-score')).toHaveText(['96', '94']);
+  const critical = page.getByRole('region', { name: 'Critical overflow' });
+  await expect(critical.getByRole('link')).toHaveCount(10);
+  await expect(page.getByRole('region', { name: 'Persona sections' }).getByRole('link')).toHaveCount(11);
+  const report = page.getByTestId('issue-contents').getByRole('link', { name: 'Security review' });
+  await report.focus();
+  const frozenRequest = page.waitForRequest(request => new URL(request.url()).searchParams.get('revision') === '2');
+  await page.keyboard.press('Enter');
+  await frozenRequest;
+  const reader = page.getByTestId('magazine-article');
+  await expect(reader).toContainText('Revision 2 of 3');
+  await expect(reader).toContainText('Why this score: the frozen measurement supports the finding.');
+  await expect(reader).toContainText('Frozen evidence from the review');
+  await reader.getByRole('link', { name: 'Read latest' }).click();
+  await expect(reader.getByRole('heading', { name: 'Corrected article head' })).toBeVisible();
+  await page.getByRole('link', { name: /Back to issue/ }).click();
+  await expect(page.getByTestId('issue-cover').getByTestId('cover-score')).toHaveText(['96', '94']);
+  await expect(page).toHaveURL(/workspace=ws-demo&issue=weekly-2026-11-30/);
+  await page.getByRole('button', { name: '← Team' }).click();
+  await page.getByTestId('team-workspace').selectOption(secondWorkspace.id);
+  await latest.getByRole('button', { name: /Second workspace weekly.*1 report · 1 finding/ }).click();
+  await expect(page.getByTestId('issue-cover').getByTestId('cover-score')).toHaveText(['74']);
+  await expect(page).toHaveURL(/workspace=ws-second&issue=weekly-2026-11-30/);
+  await page.reload();
+  await expect(page.getByTestId('issue-contents').getByRole('link')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Issue archive' }).click();
+  await expect(page.getByRole('heading', { name: 'Issue archive' })).toBeFocused();
+  await page.getByRole('button', { name: emptyIssue.id }).click();
+  await expect(page.getByTestId('weekly-issue')).toContainText('0 reports · 0 findings');
+  await expect(page.getByTestId('weekly-issue')).toContainText('No front page stories were filed for this issue.');
+  await page.getByRole('button', { name: missingIssue.id }).click();
+  await expect(page.getByTestId('weekly-issue')).toContainText('Report missing: Operations desk');
+});
+
+test('workspace Magazine opens the eight-report Studio Review and links the owner index', async ({ page }) => {
+  await setup(page, { reportIssues: true });
+  await page.getByTestId('studio-titlebar-magazine').click();
+  await page.getByRole('button', { name: workspace.displayName, exact: true }).click();
+  await page.getByRole('button', { name: /Studio Review.*8 reports · 8 findings/ }).click();
+  const cover = page.getByTestId('issue-cover');
+  const contents = page.getByTestId('issue-contents');
+  await expect(cover.getByTestId('cover-score')).toHaveText(['85', '78', '74']);
+  await expect(contents.getByRole('link')).toHaveText(reviewReports.map(report => report.title));
+  const ownerJump = page.getByRole('button', { name: 'Owner requests (4)' });
+  await ownerJump.focus();
+  await page.keyboard.press('Enter');
+  const owner = page.getByRole('region', { name: 'Owner requests' });
+  await expect(owner.getByRole('heading', { name: 'Owner requests' })).toBeFocused();
+  await expect(owner.getByRole('link')).toHaveCount(4);
+  const pipeline = owner.getByRole('link', { name: 'Pipeline & gates finding 1' });
+  await expect(pipeline).toHaveAttribute('href', /pipeline\/2\?/);
+  await pipeline.click();
+  await expect(page.getByTestId('magazine-article')).toContainText('Frozen evidence from the review');
+  await page.goBack();
+  await expect(contents.getByRole('link')).toHaveCount(8);
+});
+
+test('Studio Review cover and contents stay readable at desktop and phone widths', async ({ page }, testInfo: TestInfo) => {
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  await setup(page, { reportIssues: true });
+  await page.getByRole('button', { name: /Studio Review.*8 reports/ }).click();
+  const contents = page.getByTestId('issue-contents');
+  const issueView = page.getByTestId('weekly-issue');
+  mkdirSync(resultDir, { recursive: true });
+
+  for (const [device, viewport] of [
+    ['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }],
+  ] as const) {
+    await page.setViewportSize(viewport);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await expect(contents.getByRole('link')).toHaveCount(8);
+      for (let index = 0; index < 3; index++) {
+        for (const selector of ['[data-testid="cover-score"]', '[data-testid="issue-cover"] h3 a']) {
+          const { color, bg } = await sampleColours(page, selector, index);
+          expect(contrastRatio(color, bg)).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      const horizontalOverflow = (node: Element) => node.scrollWidth > node.clientWidth;
+      expect(await issueView.evaluate(horizontalOverflow)).toBe(false);
+      expect(await page.locator('html').evaluate(horizontalOverflow)).toBe(false);
+      await page.screenshot({ path: join(resultDir, `studio-review-${device}-${theme}.png`) });
+      const contentsJump = page.getByRole('button', { name: 'Contents', exact: true });
+      await contentsJump.focus();
+      await page.keyboard.press('Enter');
+      await expect(page.getByRole('heading', { name: 'Contents' })).toBeFocused();
+      await page.screenshot({ path: testInfo.outputPath(`contents-${device}-${theme}.png`) });
+      await page.keyboard.press('Tab');
+      await expect(contents.getByRole('link').first()).toBeFocused();
+      await contents.getByRole('link', { name: reviewReports[1].title }).click();
+      const reader = page.getByTestId('magazine-article');
+      await expect(reader).toContainText('Frozen evidence from the review');
+      expect(await reader.evaluate(horizontalOverflow)).toBe(false);
+      await page.screenshot({ path: testInfo.outputPath(`reader-${device}-${theme}.png`) });
+      await page.getByRole('link', { name: /Back to issue/ }).click();
+    }
+  }
+  expect(errors).toEqual([]);
 });
 
 test('weekly issue renders in both themes and its HTML export prints to PDF', async ({ page }) => {
@@ -613,3 +910,146 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+async function openResearchCard(page: Page, options: { id: string; displayName: string }[]) {
+  await page.route('**/personas/research-card-projects', route => route.fulfill({ json: options }));
+  await page.getByRole('button', { name: 'Persona catalogue' }).click();
+  const action = page.getByRole('button', { name: 'Run as research card' });
+  await expect(action).toHaveCount(1);
+  await action.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Run as research card' });
+  await expect(dialog.getByText('Security officer')).toBeVisible();
+  return dialog;
+}
+
+const researchProjects = [
+  { id: project.id, displayName: project.displayName },
+  { id: 'PROJ-003', displayName: 'Operations' },
+];
+
+test('research card retries an unconfirmed request after reopening the dialog', async ({ page }) => {
+  await setup(page, { researchCatalogue: true });
+  const requests: Record<string, string>[] = [];
+  let releaseFailure = () => {};
+  const heldFailure = new Promise<void>(resolve => { releaseFailure = resolve; });
+  await page.route('**/personas/security-officer/research-card', async route => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      await heldFailure;
+      return route.fulfill({ status: 500, json: {} });
+    }
+    return route.fulfill({ json: { taskKey: requests.length === 2 ? 'OPS-42' : 'OPS-43' } });
+  });
+  const dialog = await openResearchCard(page, researchProjects);
+  await expect(dialog.getByLabel('Project')).toHaveValue('');
+  await expect(dialog.getByLabel('Project').locator('option')).toHaveCount(3);
+  const fillSelection = async () => {
+    await dialog.getByLabel('Project').selectOption('PROJ-003');
+    await dialog.getByLabel('Start date').fill('2026-11-21');
+    await dialog.getByLabel('End date (inclusive)').fill('2026-11-27');
+  };
+  await fillSelection();
+  const queue = dialog.getByRole('button', { name: 'Queue research card' });
+  await queue.focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('button', { name: 'Queuing…' })).toBeDisabled();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  releaseFailure();
+  await expect(dialog.getByRole('alert')).toContainText('The card could not be confirmed');
+  expect(requests).toHaveLength(1);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  const action = page.getByRole('button', { name: 'Run as research card' });
+  await action.click();
+  await fillSelection();
+  await queue.click();
+  await expect(dialog.getByRole('link', { name: 'OPS-42' })).toHaveAttribute('href', '#/tasks/OPS-42');
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toMatchObject({ projectId: 'PROJ-003', start: '2026-11-21', end: '2026-11-27' });
+  expect(requests[0].requestId).toMatch(/^[\da-f-]{36}$/);
+  expect(requests[1]).toEqual(requests[0]);
+
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(dialog).toBeHidden();
+  await action.click();
+  await fillSelection();
+  await queue.click();
+  const task = dialog.getByRole('link', { name: 'OPS-43' });
+  await expect(task).toHaveAttribute('href', '#/tasks/OPS-43');
+  expect(requests).toHaveLength(3);
+  expect(requests[2].requestId).not.toBe(requests[0].requestId);
+  await task.click();
+  await expect(page).toHaveURL(/#\/tasks\/OPS-43$/);
+  await expect(dialog).toBeHidden();
+});
+
+test('research card reports missing projects and denied publication', async ({ page }) => {
+  await setup(page, { researchCatalogue: true, retiredPersona: true });
+  const empty = await openResearchCard(page, []);
+  await expect(empty.getByText('No writable projects are available in this workspace.')).toBeVisible();
+  await expect(empty.getByRole('button', { name: 'Queue research card' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Run as research card' })).toBeFocused();
+
+  await page.route('**/personas/security-officer/research-card', route => route.fulfill({ status: 403,
+    json: { error: 'magazine-scope-denied', message: 'Your role cannot publish to this workspace Magazine.' } }));
+  const dialog = await openResearchCard(page, researchProjects.slice(0, 1));
+  await expect(dialog.getByLabel('Project')).toHaveValue(project.id);
+  await dialog.getByLabel('Start date').fill('2026-11-21');
+  await dialog.getByLabel('End date (inclusive)').fill('2026-11-27');
+  await dialog.getByRole('button', { name: 'Queue research card' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Your role cannot publish to this workspace Magazine.');
+  await expect(dialog.getByRole('link')).toHaveCount(0);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [1440, 390]) {
+    test(`research card renders at ${width} in ${theme}`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await setup(page, { researchCatalogue: true });
+      await setTheme(page, theme);
+      const dialog = await openResearchCard(page, researchProjects);
+      await dialog.getByLabel('Project').selectOption('PROJ-003');
+      await dialog.getByLabel('Start date').fill('2026-11-21');
+      await dialog.getByLabel('End date (inclusive)').fill('2026-11-27');
+      await expect(dialog.getByRole('button', { name: 'Queue research card' })).toBeEnabled();
+      await dialog.getByRole('button', { name: 'Queue research card' }).focus();
+      expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      mkdirSync(resultDir, { recursive: true });
+      await page.screenshot({ path: join(resultDir,
+        `persona-research-card-${theme}-${width}-${process.env.RESEARCH_CARD_CAPTURE_ROUND || 'round2'}.png`) });
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+test('operator persona detail links to the night decision brief in both themes', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await setup(page, { operator: true });
+  await page.getByTestId('team-card-otto').getByRole('button', { name: 'Otto' }).click();
+  await expect(page.getByTestId('persona-page')).toBeVisible();
+  const link = page.getByTestId('operator-brief-open');
+  await expect(link).toHaveText('Night decision brief');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.getByTestId('persona-page').locator('header').screenshot({ path: join(resultDir, `operator-brief-link-${theme}.png`) });
+  }
+  const night = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  await link.click();
+  await expect.poll(() => decodeURIComponent(page.url())).toContain(`operator-night-${night}`);
+});
+
+test('non-operator persona detail has no brief link', async ({ page }) => {
+  await setup(page);
+  await openPersona(page);
+  await expect(page.getByTestId('operator-brief-open')).toHaveCount(0);
+});

@@ -67,6 +67,13 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
         var run = new PostMergeRunRecord("gate-1", Project, "window", tested, null, null, null, cards.Length,
             ["full suite"], [], "running", now, null);
         Assert.NotNull(runs.Record(id, run));
+        // A running check can cover this delivery even when it tests a first-parent
+        // publication behind the current tip. It is not a passing receipt yet.
+        var waiting = first.Deps.Transitions.PreviewCompletion(card);
+        Assert.False(waiting.Accepted);
+        Assert.Equal(tip, waiting.Verification?.UncoveredPublication);
+        Assert.Equal(tested, waiting.Verification?.CoveringPostMergeRun?.TipSha);
+        Assert.Equal("running", waiting.Verification?.CoveringPostMergeRun?.Status);
         Assert.NotNull(runs.Record(id, run with { Status = "green", FinishedAtUtc = now,
             Verdicts = [new("full suite", 0, false)] }));
         foreach (var (key, deps) in fixtures)

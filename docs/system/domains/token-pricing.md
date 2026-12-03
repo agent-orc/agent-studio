@@ -54,6 +54,27 @@ list price x `TokenEconomyPriceProvider.CodexCreditsPerUsd` (25). Studio has no
 Codex credit meter, so the rate is carried on the price basis only. Calls
 before 2026-11-17 stay `NoPriceForDate`.
 
+GPT-6.1 Sol and GPT-6 Sol use Studio-dated listings that replace the
+published TokenEconomy entries (AGT-4660). The published GPT-6.1 Sol price
+carries a 272K prompt-size tier. A Codex turn receipt sums many requests, so
+its total is above 272K and resolved to `AmbiguousPromptSize`: 330 of 360
+GPT-6.1 Sol rows of 27-30 November 2026 were saved at 0 USD. Studio prices
+the GPT-6.x Sol family like GPT-6.2, at the standard short-context tariff
+with the long-context rates in the note. Verified 2026-12-01 against the
+[provider pricing page](https://developers.openai.com/api/docs/pricing),
+release dates from the [API changelog](https://developers.openai.com/api/docs/changelog):
+
+| Model | Valid from | Input | Cached input | Cache write (30 min) | Output |
+|---|---|---:|---:|---:|---:|
+| `gpt-6.1-sol` | 2026-09-29 | 2.00 | 0.10 | 2.50 | 10.00 |
+| `gpt-6-sol` | 2026-09-22 | 2.00 | 0.20 | 2.50 | 10.00 |
+
+Long context above 272K input: GPT-6.1 Sol 4 / 0.20 / 5 / 15, GPT-6 Sol
+4 / 0.40 / 5 / 15. Every other local seed is used only while the pinned
+package has no entry for its id. Rows already saved at 0 USD are repriced
+by readers that recompute unpriced calls; the stored receipt keeps its
+values until its attempt is written again.
+
 The adapter is exposed through `ITokenPriceProvider` and the scalar `ITokenPricing` contract. `AddTokenUsage` registers
 one singleton provider and one singleton `ITokenPricing` service. There is no
 static pricing facade or independently constructed runtime pricing instance.

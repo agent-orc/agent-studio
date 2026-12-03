@@ -1,6 +1,9 @@
 using System.Runtime.CompilerServices;
 using System.Text.RegularExpressions;
 using AgentStudio.TestSupport;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Xunit;
 
 namespace AgentStudio.Tests.Architecture;
@@ -24,12 +27,6 @@ namespace AgentStudio.Tests.Architecture;
 /// </summary>
 public sealed class TempRootHygieneGuardTests
 {
-    private const string SharedTempRoot =
-        @"(?:TestTempRoot\s*\.\s*(?:SuiteRoot|HostTempRoot)\b|Path\s*\.\s*GetTempPath\s*\(\s*\))";
-
-    private const string DirectoryEnumeration =
-        @"(?:Enumerate|Get)(?:Directories|FileSystem(?:Entries|Infos))\s*\(";
-
     // The single-argument fault-injection deletes remove empty blockers.
     // A nonempty DirectoryInfo.Delete argument can enable recursion at runtime.
     private static readonly Regex BatchPilotCleanup = new(
@@ -38,32 +35,15 @@ public sealed class TempRootHygieneGuardTests
         + @"|(?<!\b(?:File|Directory)\s*)\.\s*Delete\s*\((?!\s*\))",
         RegexOptions.CultureInvariant);
 
-    private static readonly Regex SharedRootCleanup = new(
-        @"\bSweepStaleSuiteRoots\s*\([^;]*?\)"
-        + @"|\b(?:Delete|TryDelete|DeleteDirectory)\s*\(\s*(?:path\s*:\s*)?" + SharedTempRoot,
-        RegexOptions.CultureInvariant);
+    private static readonly MetadataReference[] RootScanReferences =
+    [
+        MetadataReference.CreateFromFile(typeof(object).Assembly.Location),
+        MetadataReference.CreateFromFile(typeof(TestTempRoot).Assembly.Location),
+    ];
 
-    private static readonly Regex SharedRootEnumeration = new(
-        EnumerateRoot(SharedTempRoot), RegexOptions.CultureInvariant);
+    private static readonly SyntaxTree ImplicitIoUsing = CSharpSyntaxTree.ParseText("global using System.IO;");
 
-    private static readonly Regex SharedRootAliasEnumeration = new(
-        @"\b(?<path>\w+)\s*=\s*" + SharedTempRoot + @"\s*;[\s\S]*?"
-        + "(?:" + EnumerateRoot(@"\k<path>") + "|" + DeleteRoot(@"\k<path>") + ")"
-        + @"|\b(?<info>\w+)\s*=\s*new\s+DirectoryInfo\s*\(\s*" + SharedTempRoot
-        + @"\s*\)\s*;[\s\S]*?\b\k<info>\s*\.\s*(?:" + DirectoryEnumeration + @"|Delete\s*\()",
-        RegexOptions.CultureInvariant);
-
-    // A field initializer, an expression-bodied property, an auto-property
-    // initializer, or a getter that returns the value: each caches the root in a member.
-    private const string MemberValue =
-        @"(?:=>?\s*|\{\s*(?:(?:private|protected|internal)\s+)?get\s*;\s*(?:(?:private\s+|protected\s+|internal\s+)?(?:set|init)\s*;\s*)?\}\s*=\s*"
-        + @"|\{\s*get\s*(?:=>\s*|\{\s*return\s+))";
-
-    private static readonly Regex SharedRootFieldInitializer = new(
-        @"\b(?:string|String)\s+(?<path>\w+)\s*" + MemberValue + SharedTempRoot + @"\s*;"
-        + @"|\bDirectoryInfo\s+(?<info>\w+)\s*" + MemberValue
-        + @"new\s*(?:DirectoryInfo\s*)?\(\s*" + SharedTempRoot + @"\s*\)\s*;",
-        RegexOptions.CultureInvariant);
+    private enum RootKind { None, Path, DirectoryInfo }
 
     /// <summary>
     /// Projects whose <see cref="Path.GetTempPath"/> callers rely on the
@@ -168,8 +148,13 @@ public sealed class TempRootHygieneGuardTests
         var root = RepoRoot();
         var files = CSharpSourceScanner.SourceFiles(root, "backend.Tests")
             .Where(file => File.ReadAllText(file).Contains("BatchGatePilotServiceTests", StringComparison.Ordinal));
-        var violations = CleanupSites(root, files, code => BatchPilotCleanup.Matches(code))
-            .Select(match => match.Site).ToArray();
+        var violations = files.SelectMany(file =>
+        {
+            var code = CSharpSourceScanner.MaskCommentsAndLiterals(CSharpSourceScanner.Read(file));
+            var relative = CSharpSourceScanner.Relative(root, file);
+            return BatchPilotCleanup.Matches(code)
+                .Select(match => $"{relative}:{CSharpSourceScanner.LineAt(code, match.Index)}");
+        }).ToArray();
 
         Assert.True(violations.Length == 0,
             "Use TempWorkspace for recursive cleanup in batch pilot fixtures:\n"
@@ -194,12 +179,14 @@ public sealed class TempRootHygieneGuardTests
         var directories = Directory.EnumerateDirectories(root, "*.Tests")
             .Select(directory => Path.GetFileName(directory))
             .Append("testsupport");
-        var files = directories.SelectMany(directory => CSharpSourceScanner.SourceFiles(root, directory))
-            .Where(file => CSharpSourceScanner.Relative(root, file) != "testsupport/TestTempRoot.cs");
-        var violations = CleanupSites(root, files, FindSharedRootCleanup)
-            .Where(match => !(match.File == "backend.Tests/Architecture/TempRootHygieneGuardTests.cs"
-                && match.Source == "SweepStaleSuiteRoots(baseDirectory.Path, now)"))
-            .Select(match => match.Site)
+        var violations = directories.SelectMany(directory => FindSharedRootCleanup(
+                CSharpSourceScanner.SourceFiles(root, directory)
+                    .Select(file => CSharpSyntaxTree.ParseText(CSharpSourceScanner.Read(file),
+                        path: CSharpSourceScanner.Relative(root, file)))))
+            .Where(call => call.SyntaxTree.FilePath != "testsupport/TestTempRoot.cs")
+            .Where(call => !(call.SyntaxTree.FilePath == "backend.Tests/Architecture/TempRootHygieneGuardTests.cs"
+                && call.ToString() == "TestTempRoot.SweepStaleSuiteRoots(baseDirectory.Path, now)"))
+            .Select(call => $"{call.SyntaxTree.FilePath}:{call.GetLocation().GetLineSpan().StartLinePosition.Line + 1}")
             .ToArray();
 
         Assert.True(violations.Length == 0,
@@ -215,12 +202,10 @@ public sealed class TempRootHygieneGuardTests
     [InlineData("return Directory.GetDirectories(workspace.Path);", false)]
     [InlineData("var root = TestTempRoot.SuiteRoot; Directory.Delete(root, true);", true)]
     [InlineData("var root = new DirectoryInfo(Path.GetTempPath()); root.Delete(true);", true)]
+    [InlineData("string root; root = TestTempRoot.SuiteRoot; Directory.Delete(root, true);", true)]
     [InlineData("var root = Path.Combine(TestTempRoot.SuiteRoot, name); Directory.Delete(root, true);", false)]
     public void Shared_root_cleanup_guard_checks_where_children_are_enumerated(string body, bool violation)
-    {
-        var source = CSharpSourceScanner.MaskCommentsAndLiterals($"void Fixture() {{ {body} }}");
-        Assert.Equal(violation, FindSharedRootCleanup(source).Any());
-    }
+        => Assert.Equal(violation, ScanFixture($"class Fixture {{ void Clean() {{ {body} }} }}").Any());
 
     [Theory]
     [InlineData("private readonly string _root = TestTempRoot.SuiteRoot;",
@@ -233,6 +218,10 @@ public sealed class TempRootHygieneGuardTests
         "foreach (var child in Directory.GetDirectories(_root)) Directory.Delete(child, true);", false)]
     [InlineData("private string Root => TestTempRoot.SuiteRoot;",
         "foreach (var child in Directory.GetDirectories(Root)) Directory.Delete(child, true);", true)]
+    [InlineData("private string Root => (TestTempRoot.SuiteRoot);",
+        "foreach (var child in Directory.GetDirectories(Root)) Directory.Delete(child, true);", true)]
+    [InlineData("private string Root => TestTempRoot.SuiteRoot;",
+        "var root = Root; foreach (var child in Directory.GetDirectories(root)) Directory.Delete(child, true);", true)]
     [InlineData("private static string Root { get; } = Path.GetTempPath();",
         "foreach (var child in Directory.EnumerateDirectories(Fixture.Root)) Directory.Delete(child, true);", true)]
     [InlineData("private string Root { get => TestTempRoot.HostTempRoot; }",
@@ -245,20 +234,34 @@ public sealed class TempRootHygieneGuardTests
         "Directory.Delete(_root, true);", true)]
     [InlineData("private string Root => TestTempRoot.SuiteRoot;",
         "Directory.Delete(this.Root, recursive: true);", true)]
+    [InlineData("private string Root => TestTempRoot.SuiteRoot;",
+        "Directory.Delete(recursive: true, path: this.Root);", true)]
+    [InlineData("private readonly string _root = TestTempRoot.SuiteRoot;",
+        "var root = _root; Directory.Delete(root, true);", true)]
     [InlineData("private static string Root { get; } = Path.GetTempPath();",
         "new DirectoryInfo(Fixture.Root).Delete(true);", true)]
     [InlineData("private DirectoryInfo Root => new DirectoryInfo(TestTempRoot.HostTempRoot);",
         "Root.Delete(true);", true)]
+    [InlineData("private DirectoryInfo Root => new(TestTempRoot.SuiteRoot);",
+        "Root.Delete(true);", true)]
+    [InlineData("private string? _root;",
+        "this._root = TestTempRoot.SuiteRoot; Directory.Delete(this._root, true);", true)]
+    [InlineData("private static string? Root { get; set; }",
+        "Fixture.Root = TestTempRoot.HostTempRoot; Directory.Delete(Fixture.Root, true);", true)]
+    [InlineData("private DirectoryInfo Root => new(TestTempRoot.SuiteRoot);",
+        "Root?.Delete(recursive: true);", true)]
+    [InlineData("private DirectoryInfo? _root;",
+        "_root = new DirectoryInfo(TestTempRoot.SuiteRoot); this._root?.Delete(true);", true)]
+    [InlineData("private DirectoryInfo? Root { get; set; }",
+        "Root = new DirectoryInfo(Path.Combine(TestTempRoot.SuiteRoot, \"owned\")); Root?.Delete(true);", false)]
     [InlineData("private readonly string _root = Path.Combine(TestTempRoot.SuiteRoot, name);",
         "Directory.Delete(_root, true);", false)]
     [InlineData("private string Root => Path.Combine(TestTempRoot.SuiteRoot, name);",
         "foreach (var child in Directory.GetDirectories(Root)) Directory.Delete(child, true);", false)]
-    public void Shared_root_cleanup_guard_checks_field_initializers(string field, string body, bool violation)
-    {
-        var source = CSharpSourceScanner.MaskCommentsAndLiterals(
-            $"class Fixture {{ void Clean() {{ {body} }} {field} }}");
-        Assert.Equal(violation, FindSharedRootCleanup(source).Any());
-    }
+    [InlineData("private string Root => TestTempRoot.SuiteRoot;",
+        "var Root = Path.Combine(TestTempRoot.SuiteRoot, \"owned\"); Directory.Delete(Root, true);", false)]
+    public void Shared_root_cleanup_guard_checks_member_aliases(string member, string body, bool violation)
+        => Assert.Equal(violation, ScanFixture($"class Fixture {{ void Clean() {{ {body} }} {member} }}").Any());
 
     [Fact]
     public void Shared_root_cleanup_guard_scopes_fields_to_their_declaring_type()
@@ -275,76 +278,234 @@ public sealed class TempRootHygieneGuardTests
                 public string[] Children() => Directory.GetDirectories(_root);
             }
             """;
-        Assert.Empty(FindSharedRootCleanup(CSharpSourceScanner.MaskCommentsAndLiterals(source)));
+        Assert.Empty(ScanFixture(source));
     }
 
-    private static string EnumerateRoot(string path) =>
-        @"\bDirectory\s*\.\s*" + DirectoryEnumeration + @"\s*(?:path\s*:\s*)?" + path + @"\s*[,)]"
-        + @"|\bnew\s+DirectoryInfo\s*\(\s*" + path + @"\s*\)\s*\.\s*" + DirectoryEnumeration;
-
-    // Deleting an alias of a shared root removes the root and every sibling workspace.
-    private static string DeleteRoot(string path) =>
-        @"\b(?:Delete|TryDelete|DeleteDirectory)\s*\(\s*(?:path\s*:\s*)?" + path + @"\s*[,)]"
-        + @"|\bnew\s+DirectoryInfo\s*\(\s*" + path + @"\s*\)\s*\.\s*Delete\s*\(";
-
-    private static IEnumerable<Match> FindSharedRootCleanup(string code)
+    [Theory]
+    [InlineData("foreach (var child in Directory.GetDirectories(Root)) Directory.Delete(child, true);")]
+    [InlineData("Directory.Delete(Root, true);")]
+    public void Shared_root_cleanup_guard_resolves_members_in_other_fixture_files(string body)
     {
-        // The suite owner alone enumerates shared-root children. Guard the enumeration
-        // so handing off the results to a cleanup helper cannot conceal a sweep.
-        var directMatches = SharedRootCleanup.Matches(code).Concat(SharedRootEnumeration.Matches(code));
-        if (!Regex.IsMatch(code, DirectoryEnumeration + @"|\bDelete\w*\s*\(", RegexOptions.CultureInvariant))
-            return directMatches;
+        var declaration = CSharpSyntaxTree.ParseText("""
+            using AgentStudio.TestSupport;
+            partial class Fixture { private string Root => TestTempRoot.SuiteRoot; }
+            """, path: "Fixture.cs");
+        var cleanup = CSharpSyntaxTree.ParseText(
+            $"partial class Fixture {{ void Clean() {{ {body} }} }}", path: "Fixture.Cleanup.cs");
 
-        var methods = CSharpSourceScanner.Methods(code).ToArray();
-        var localMatches = methods
-            .SelectMany(method => SharedRootAliasEnumeration.Matches(code, method.Start)
-                .TakeWhile(match => match.Index < method.End)
-                .Where(match => match.Index + match.Length <= method.End));
-        return directMatches.Concat(localMatches).Concat(FindSharedRootFieldEnumerations(code, methods));
+        Assert.Equal("Fixture.Cleanup.cs", Assert.Single(FindSharedRootCleanup([declaration, cleanup])).SyntaxTree.FilePath);
     }
 
-    private static IEnumerable<Match> FindSharedRootFieldEnumerations(
-        string code, IReadOnlyList<CSharpSourceScanner.MethodSpan> methods)
+    [Fact]
+    public void Shared_root_cleanup_guard_resolves_member_assignments_in_other_fixture_files()
     {
-        var fields = SharedRootFieldInitializer.Matches(code);
-        if (fields.Count == 0)
-            yield break;
-
-        var types = CSharpSourceScanner.Types(code).ToArray();
-        CSharpSourceScanner.TypeSpan? DeclaringType(int index) =>
-            types.LastOrDefault(type => type.Start <= index && index < type.End);
-
-        foreach (Match field in fields)
-        {
-            if (methods.Any(method => method.Start <= field.Index && field.Index < method.End)
-                || DeclaringType(field.Index) is not { } type)
-                continue;
-
-            var qualifier = @"(?:(?:this|" + Regex.Escape(type.Name) + @")\s*\.\s*)?";
-            var path = field.Groups["path"];
-            var name = qualifier + Regex.Escape(path.Success ? path.Value : field.Groups["info"].Value);
-            var pattern = path.Success
-                ? EnumerateRoot(name) + "|" + DeleteRoot(name)
-                : @"(?<![\w.])" + name + @"\s*\.\s*(?:" + DirectoryEnumeration + @"|Delete\s*\()";
-            var enumerations = new Regex(pattern, RegexOptions.CultureInvariant);
-
-            foreach (var match in enumerations.Matches(code, type.Start).TakeWhile(match => match.Index < type.End))
+        var declaration = CSharpSyntaxTree.ParseText("""
+            using AgentStudio.TestSupport;
+            partial class Fixture
             {
-                if (DeclaringType(match.Index) == type)
-                    yield return match;
+                private readonly DirectoryInfo _root;
+                public Fixture() { _root = new(TestTempRoot.SuiteRoot); }
+            }
+            class Workspace
+            {
+                private readonly DirectoryInfo _root;
+                public Workspace() { _root = new(Path.Combine(TestTempRoot.SuiteRoot, "owned")); }
+                public void Clean() => _root?.Delete(true);
+            }
+            """, path: "Fixture.cs");
+        var cleanup = CSharpSyntaxTree.ParseText("""
+            partial class Fixture { void Clean() => _root?.Delete(true); }
+            """, path: "Fixture.Cleanup.cs");
+
+        Assert.Equal("Fixture.Cleanup.cs", Assert.Single(FindSharedRootCleanup([declaration, cleanup])).SyntaxTree.FilePath);
+    }
+
+    private static IEnumerable<InvocationExpressionSyntax> ScanFixture(string source) =>
+        FindSharedRootCleanup([CSharpSyntaxTree.ParseText("using AgentStudio.TestSupport;\n" + source)]);
+
+    private static IEnumerable<InvocationExpressionSyntax> FindSharedRootCleanup(IEnumerable<SyntaxTree> trees)
+    {
+        // Bind aliases across the source files of each test project. The guard needs
+        // only the framework I/O types and the suite owner to recognize shared roots.
+        var compilation = CSharpCompilation.Create("SharedTempRootScan", trees.Append(ImplicitIoUsing),
+            RootScanReferences, new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary));
+        var assignments = new Lazy<ILookup<string?, AssignmentExpressionSyntax>>(() => compilation.SyntaxTrees
+            .SelectMany(tree => tree.GetRoot().DescendantNodes().OfType<AssignmentExpressionSyntax>())
+            .Where(assignment => assignment.IsKind(SyntaxKind.SimpleAssignmentExpression))
+            .ToLookup(assignment => (assignment.Left switch
+            {
+                MemberAccessExpressionSyntax access => access.Name,
+                SimpleNameSyntax name => name,
+                _ => null,
+            })?.Identifier.ValueText));
+
+        foreach (var tree in compilation.SyntaxTrees)
+        {
+            SemanticModel? model = null;
+            foreach (var call in tree.GetRoot().DescendantNodes().OfType<InvocationExpressionSyntax>())
+            {
+                var name = (call.Expression switch
+                {
+                    MemberAccessExpressionSyntax access => access.Name,
+                    MemberBindingExpressionSyntax binding => binding.Name,
+                    SimpleNameSyntax simple => simple,
+                    _ => null,
+                })?.Identifier.ValueText;
+                if (name == "SweepStaleSuiteRoots")
+                {
+                    yield return call;
+                    continue;
+                }
+
+                var deletion = name is "Delete" or "DeleteDirectory" or "TryDelete";
+                var enumeration = name is "EnumerateDirectories" or "GetDirectories"
+                    or "EnumerateFileSystemEntries" or "GetFileSystemEntries"
+                    or "EnumerateFileSystemInfos" or "GetFileSystemInfos";
+                if (!deletion && !enumeration)
+                    continue;
+
+                model ??= compilation.GetSemanticModel(tree);
+                var receiver = call.Expression switch
+                {
+                    MemberAccessExpressionSyntax access => access.Expression,
+                    MemberBindingExpressionSyntax => call.Ancestors().OfType<ConditionalAccessExpressionSyntax>()
+                        .FirstOrDefault(access => access.WhenNotNull.Span.Contains(call.Span))?.Expression,
+                    _ => null,
+                };
+                var path = PathArgument(call.ArgumentList);
+                if ((deletion || (receiver is not null && IsType(model.GetSymbolInfo(receiver).Symbol, typeof(Directory))))
+                    && path is not null && SharedRootKind(path, model, assignments, []) == RootKind.Path)
+                {
+                    yield return call;
+                }
+                else if (receiver is not null && SharedRootKind(receiver, model, assignments, []) == RootKind.DirectoryInfo)
+                {
+                    yield return call;
+                }
             }
         }
     }
 
-    private static IEnumerable<(string File, string Site, string Source)> CleanupSites(
-        string root, IEnumerable<string> files, Func<string, IEnumerable<Match>> cleanup)
-        => files.SelectMany(file =>
+    private static ExpressionSyntax? PathArgument(ArgumentListSyntax arguments) =>
+        (arguments.Arguments.FirstOrDefault(argument => argument.NameColon?.Name.Identifier.ValueText == "path")
+            ?? arguments.Arguments.FirstOrDefault(argument => argument.NameColon is null))?.Expression;
+
+    private static RootKind SharedRootKind(
+        ExpressionSyntax expression, SemanticModel model,
+        Lazy<ILookup<string?, AssignmentExpressionSyntax>> assignments, HashSet<ISymbol> visited)
+    {
+        while (true)
         {
-            var code = CSharpSourceScanner.MaskCommentsAndLiterals(CSharpSourceScanner.Read(file));
-            var relative = CSharpSourceScanner.Relative(root, file);
-            return cleanup(code).Select(match =>
-                (relative, $"{relative}:{CSharpSourceScanner.LineAt(code, match.Index)}", match.Value));
-        });
+            switch (expression)
+            {
+                case ParenthesizedExpressionSyntax parentheses:
+                    expression = parentheses.Expression;
+                    continue;
+                case PostfixUnaryExpressionSyntax suppression when suppression.IsKind(SyntaxKind.SuppressNullableWarningExpression):
+                    expression = suppression.Operand;
+                    continue;
+            }
+
+            break;
+        }
+
+        if (expression is BaseObjectCreationExpressionSyntax { ArgumentList: { } arguments } creation
+            && IsType(model.GetTypeInfo(creation).Type, typeof(DirectoryInfo))
+            && PathArgument(arguments) is { } path)
+        {
+            return SharedRootKind(path, model, assignments, visited) == RootKind.Path ? RootKind.DirectoryInfo : RootKind.None;
+        }
+
+        if (expression is InvocationExpressionSyntax invocation)
+        {
+            var method = (invocation.Expression as MemberAccessExpressionSyntax)?.Name
+                ?? invocation.Expression as SimpleNameSyntax;
+            return method?.Identifier.ValueText == "GetTempPath"
+                && IsType(model.GetSymbolInfo(invocation).Symbol?.ContainingType, typeof(Path))
+                ? RootKind.Path
+                : RootKind.None;
+        }
+
+        if (expression is not (SimpleNameSyntax or MemberAccessExpressionSyntax))
+            return RootKind.None;
+
+        var symbol = model.GetSymbolInfo(expression).Symbol?.OriginalDefinition;
+        if (symbol?.Name is "SuiteRoot" or "HostTempRoot" && IsType(symbol.ContainingType, typeof(TestTempRoot)))
+            return RootKind.Path;
+
+        if (symbol is not (ILocalSymbol or IFieldSymbol or IPropertySymbol) || !visited.Add(symbol))
+            return RootKind.None;
+
+        foreach (var source in AliasValues(symbol, expression, model, assignments))
+        {
+            var sourceModel = source.SyntaxTree == model.SyntaxTree ? model : model.Compilation.GetSemanticModel(source.SyntaxTree);
+            var kind = SharedRootKind(source, sourceModel, assignments, visited);
+            if (kind != RootKind.None)
+                return kind;
+        }
+
+        visited.Remove(symbol);
+        return RootKind.None;
+    }
+
+    private static bool IsType(ISymbol? symbol, Type type) => symbol?.ToDisplayString() == type.FullName;
+
+    private static IEnumerable<ExpressionSyntax> AliasValues(
+        ISymbol symbol, ExpressionSyntax use, SemanticModel model,
+        Lazy<ILookup<string?, AssignmentExpressionSyntax>> assignments)
+    {
+        foreach (var reference in symbol.DeclaringSyntaxReferences)
+        {
+            switch (reference.GetSyntax())
+            {
+                case PropertyDeclarationSyntax property:
+                    var getter = property.AccessorList?.Accessors
+                        .FirstOrDefault(accessor => accessor.IsKind(SyntaxKind.GetAccessorDeclaration));
+                    var value = property.ExpressionBody?.Expression ?? property.Initializer?.Value
+                        ?? getter?.ExpressionBody?.Expression;
+                    if (value is not null)
+                        yield return value;
+                    if (getter?.Body is { } body)
+                    {
+                        foreach (var statement in body.Statements.OfType<ReturnStatementSyntax>())
+                        {
+                            if (statement.Expression is { } result)
+                                yield return result;
+                        }
+                    }
+                    break;
+                case VariableDeclaratorSyntax variable:
+                    if (variable.Initializer?.Value is { } initializer)
+                        yield return initializer;
+                    if (symbol is ILocalSymbol && variable.FirstAncestorOrSelf<BlockSyntax>() is { } block)
+                    {
+                        foreach (var assignment in block.DescendantNodes().OfType<AssignmentExpressionSyntax>())
+                        {
+                            if (assignment.SpanStart < use.SpanStart && assignment.IsKind(SyntaxKind.SimpleAssignmentExpression)
+                                && assignment.Left is IdentifierNameSyntax identifier
+                                && identifier.Identifier.ValueText == symbol.Name
+                                && SymbolEqualityComparer.Default.Equals(model.GetSymbolInfo(identifier).Symbol, symbol))
+                                yield return assignment.Right;
+                        }
+                    }
+                    break;
+            }
+        }
+
+        if (symbol is IFieldSymbol or IPropertySymbol)
+        {
+            // Members can receive their value in a constructor or another fixture file.
+            foreach (var assignment in assignments.Value[symbol.Name])
+            {
+                var assignmentModel = assignment.SyntaxTree == model.SyntaxTree
+                    ? model
+                    : model.Compilation.GetSemanticModel(assignment.SyntaxTree);
+                var target = assignmentModel.GetSymbolInfo(assignment.Left).Symbol?.OriginalDefinition;
+                if (SymbolEqualityComparer.Default.Equals(target, symbol))
+                    yield return assignment.Right;
+            }
+        }
+    }
 
     /// <summary>
     /// A suite root a killed test host left behind is residue after

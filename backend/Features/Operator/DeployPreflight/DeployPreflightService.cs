@@ -29,7 +29,7 @@ public sealed class DeployPreflightService(
                     ?? Enumerable.Empty<DeployCommitFact>();
             }).ToArray());
         var blockers = DeployPreflightPolicy.Check(facts, now);
-        return new DeployPreflightSnapshot(operation, blockers.Count == 0, now, blockers);
+        return new DeployPreflightSnapshot(operation, blockers.Count == 0, now, blockers) { Facts = facts };
     }
 
     public async Task<DeployPlan> PlanAsync(string targetVersion, int windowMinutes, CancellationToken ct)
@@ -49,4 +49,7 @@ public sealed class DeployPreflightService(
 }
 
 public sealed record DeployPreflightSnapshot(string Operation, bool Allowed,
-    DateTimeOffset CheckedAtUtc, IReadOnlyList<DeployPreflightBlocker> Blockers);
+    DateTimeOffset CheckedAtUtc, IReadOnlyList<DeployPreflightBlocker> Blockers)
+{
+    public DeployPreflightFacts? Facts { get; init; }
+}

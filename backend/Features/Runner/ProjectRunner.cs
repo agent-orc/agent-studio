@@ -2735,6 +2735,11 @@ public class ProjectRunner
         {
             var info = _scanner.FindJob(jobId, Entry.Path);
             if (info == null) return RunOutcome.Reject(new RunRejection(RunRejectReason.TaskNotFound, "Job not found"));
+            using var cardAdmission = LeaseEndpoints.TryEnterCardAdmission(info, "local run claim", out _);
+            if (cardAdmission is null)
+                return RunOutcome.Reject(new RunRejection(RunRejectReason.ProjectBusy, "Card admission is busy."));
+            info = _scanner.FindJob(jobId, Entry.Path);
+            if (info is null) return RunOutcome.Reject(new RunRejection(RunRejectReason.TaskNotFound, "Job not found"));
             var location = ProjectExecutionPolicy.ResolveExecutionLocation(_projectSettings.Get(ProjectName));
             if (_networked && location != ExecutionLocations.Local)
                 return RunOutcome.Reject(new RunRejection(
@@ -3762,6 +3767,16 @@ public class ProjectRunner
                 info.FolderPath,
                 execution.StartedAt,
                 _logger);
+
+            try
+            {
+                if (admissionPlan.CliType == cli.CliType)
+                    _modelSelection?.RecordCodingStart(admissionPlan.SelectionEventId, execution.StartedAt);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Recording the quota start receipt failed for {JobId}", jobId);
+            }
 
             // Mirror run-start onto the bus. Existing canonical signals
             // (session-events.jsonl + cli-output.log "[taskboard] Started ..."

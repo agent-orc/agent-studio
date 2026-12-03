@@ -19,9 +19,8 @@ internal static class TaskEndpointHelpers
     /// has to travel over the wire as a query parameter. The deprecated
     /// <paramref name="watchPath"/> query param is still honoured for legacy
     /// callers during the migration; when <paramref name="project"/> is set it
-    /// wins. An unknown handle falls through to <paramref name="watchPath"/>
-    /// (usually null), so the read/mutation lands on its own not-found path
-    /// rather than silently targeting the wrong project.
+    /// wins. This legacy helper is retained for routes that have yet to
+    /// migrate to the fail-closed selector contract.
     /// </summary>
     internal static string? ResolveWatchPath(
         AgentStudio.Registry.ProjectRegistry projects,
@@ -30,12 +29,69 @@ internal static class TaskEndpointHelpers
     {
         if (string.IsNullOrWhiteSpace(project)) return watchPath;
 
-        var handle = project.Trim();
-        var record = projects.FindByShortCode(handle)
-            ?? projects.FindByIdOrDisplayName(handle);
+        var record = FindProjectHandle(projects, project);
 
         return record is { StorageLocation: { Length: > 0 } storage } ? storage : watchPath;
     }
+
+    private static ProjectRecord? FindProjectHandle(ProjectRegistry projects, string project)
+    {
+        var handle = project.Trim();
+        return projects.FindByShortCode(handle) ?? projects.FindByIdOrDisplayName(handle);
+    }
+
+    internal sealed record ResolvedTaskProject(string Id, string Name, string WatchPath);
+    internal readonly record struct TaskProjectSelection(ResolvedTaskProject? Project, IResult? Error);
+    internal sealed record TaskProjectAddress(string Permission);
+
+    internal static RouteHandlerBuilder WithTaskProjectAddress(this RouteHandlerBuilder route, string permission)
+        => route.WithMetadata(new TaskProjectAddress(permission));
+
+    internal static ResolvedTaskProject? AddressedTaskProject(HttpContext context)
+        => context.Items[typeof(ResolvedTaskProject)] as ResolvedTaskProject;
+
+    internal static TaskProjectSelection ResolveTaskProject(
+        ProjectRegistry projects, TaskScannerService scanner, string? project, string? watchPath,
+        bool allowLegacyProjectAlias = false)
+    {
+        if (project is null && watchPath is null) return default;
+
+        var record = project is null ? null : FindProjectHandle(projects, project);
+        if (record is null && (project is null || allowLegacyProjectAlias))
+        {
+            var path = project ?? watchPath;
+            record = projects.List().FirstOrDefault(candidate =>
+                WatchPathComparison.PathsEqual(candidate.StorageLocation, path));
+        }
+
+        ResolvedTaskProject? resolved = null;
+        if (record is not null && !string.IsNullOrWhiteSpace(record.StorageLocation))
+            resolved = new(record.Id, record.DisplayName, record.StorageLocation);
+        // A recognized registry record is the only acceptable answer for its
+        // handle: when it has no storage, fail instead of letting the legacy
+        // alias pick a different project that shares the name or path.
+        else if (record is null && (project is null || allowLegacyProjectAlias))
+        {
+            var legacy = scanner.GetWatchPaths().FirstOrDefault(entry =>
+                WatchPathComparison.PathsEqual(entry.Path, project ?? watchPath)
+                || (allowLegacyProjectAlias && string.Equals(entry.Name, project, StringComparison.OrdinalIgnoreCase)));
+            if (legacy is not null)
+            {
+                var registered = projects.List().FirstOrDefault(candidate =>
+                    WatchPathComparison.PathsEqual(candidate.StorageLocation, legacy.Path));
+                resolved = new(registered?.Id ?? legacy.Name, registered?.DisplayName ?? legacy.Name, legacy.Path);
+            }
+        }
+
+        if (resolved is null)
+            return new(null, Results.NotFound(new { error = "project-not-found" }));
+        if (watchPath is not null && !WatchPathComparison.PathsEqual(resolved.WatchPath, watchPath))
+            return new(null, ProjectSelectorConflict());
+        return new(resolved, null);
+    }
+
+    internal static IResult ProjectSelectorConflict()
+        => Results.BadRequest(new { error = "project-selector-conflict" });
 
     /// <summary>
     /// Resolves a scanned task back to its immutable registry identity and its
