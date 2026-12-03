@@ -133,6 +133,8 @@ public sealed class AccessSecurityMiddleware
             return;
         }
 
+        if (path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase))
+            context.Response.Headers.CacheControl = "no-store";
         // Binding applies before route-specific exemptions, cookies and authorization.
         // A copied terminal session is never admitted through an anonymous route.
         var operatorBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
@@ -214,7 +216,8 @@ public sealed class AccessSecurityMiddleware
         }
 
         // These endpoints enforce the bearer and proof themselves. Neither is activity.
-        if (path is OperatorSessionEndpoints.RenewPath or OperatorSessionEndpoints.StatusPath)
+        if (path.Equals(OperatorSessionEndpoints.RenewPath, StringComparison.OrdinalIgnoreCase)
+            || path.Equals(OperatorSessionEndpoints.StatusPath, StringComparison.OrdinalIgnoreCase))
         {
             await _next(context);
             return;
@@ -239,8 +242,6 @@ public sealed class AccessSecurityMiddleware
             return;
         }
         context.Items[AttributionClientIdItem] = context.Request.Headers["X-Client-Id"].FirstOrDefault();
-        if (path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase))
-            context.Response.Headers.CacheControl = "no-store";
         var sessionToken = context.Request.Cookies[AccessSecurityStore.SessionCookieName]
                            ?? (SecurityProfiles.IsNetworked(_configuration)
                                ? null
@@ -1171,7 +1172,7 @@ public sealed class AccessSecurityMiddleware
         string decoded;
         try { decoded = Uri.UnescapeDataString(header); }
         catch (UriFormatException) { decoded = header; }
-        decoded = decoded.Trim();
+        decoded = CredentialRedactor.Redact(decoded.Trim());
         return decoded.Length <= 500 ? decoded : decoded[..500];
     }
 
