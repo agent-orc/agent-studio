@@ -2,6 +2,7 @@ import { DatePipe, DecimalPipe, NgTemplateOutlet } from '@angular/common';
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, effect, inject, input, signal, viewChild } from '@angular/core';
 import { LoadingSurfaceComponent } from '@studio/ui/components/async-feedback/index';
+import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
 import { firstValueFrom } from 'rxjs';
 import { magazineHref } from '../../studio-shell/services/studio-route';
 import { StudioTabStateService } from '../../studio-shell/services/studio-tab-state.service';
@@ -32,7 +33,7 @@ interface DeckBlock { kind: string; label: string; itemId: string | null; issueI
 interface DeckSlide { id: string; layout: string; title: string; blocks: DeckBlock[]; speakerNotes: string | null }
 interface PresenterDeck { id: string; workspaceId: string; kind: string; audience: string; issueIds: string[]; slides: DeckSlide[] }
 
-@Component({ selector: 'app-weekly-issue-view', standalone: true, imports: [DatePipe, DecimalPipe, NgTemplateOutlet, LoadingSurfaceComponent],
+@Component({ selector: 'app-weekly-issue-view', standalone: true, imports: [DatePipe, DecimalPipe, NgTemplateOutlet, LoadingSurfaceComponent, MarkdownViewComponent],
   templateUrl: './weekly-issue-view.html', styleUrl: './weekly-issue-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class WeeklyIssueViewComponent {
@@ -49,8 +50,10 @@ export class WeeklyIssueViewComponent {
     return id ? rows.find(issue => issue.id === id) : rows.find(issue => issue.kind === 'weekly') ?? rows[0];
   });
   readonly articles = computed(() => this.selected()?.articles ?? []);
-  readonly lead = computed(() => this.articles().find(article => article.reference === this.selected()?.articleLead
+  private readonly articleLead = computed(() => this.articles().find(article => article.reference === this.selected()?.articleLead
     && !!article.reference));
+  readonly dailyLead = computed(() => this.selected()?.kind === 'daily' ? this.articleLead() : undefined);
+  readonly lead = computed(() => this.selected()?.kind === 'weekly' ? this.articleLead() : undefined);
   readonly cover = computed(() => {
     const lead = this.lead();
     return lead ? [lead, ...this.articles().filter(article => article !== lead).slice(0, 2)] : [];
@@ -67,6 +70,8 @@ export class WeeklyIssueViewComponent {
       .filter(article => article.reference)
       .map(article => [article.reference, article]),
   ));
+  readonly dailyLeadBody = signal('');
+  readonly dailyLeadError = signal(false);
   readonly loading = signal(false);
   readonly loadError = signal('');
   readonly exportError = signal('');
@@ -101,6 +106,18 @@ export class WeeklyIssueViewComponent {
       this.selectedDeck.set(null);
       this.deckTrigger = undefined;
       this.exportError.set('');
+    });
+    effect(onCleanup => {
+      const lead = this.dailyLead();
+      this.dailyLeadBody.set('');
+      this.dailyLeadError.set(false);
+      if (!lead) return;
+      const path = `/api/magazine/${encodeURIComponent(lead.scope)}/${encodeURIComponent(lead.slug)}`;
+      const subscription = this.http.get<{ body: string }>(path, { params: { revision: lead.revision } }).subscribe({
+        next: article => this.dailyLeadBody.set(article.body.replaceAll('<', '&lt;').replaceAll('>', '&gt;')),
+        error: () => this.dailyLeadError.set(true),
+      });
+      onCleanup(() => subscription.unsubscribe());
     });
     afterRenderEffect(() => this.deckClose()?.nativeElement.focus());
   }

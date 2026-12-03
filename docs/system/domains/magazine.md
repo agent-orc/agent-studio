@@ -35,6 +35,7 @@ instead of creating a new article.
 | `author`, `authors` | The principal of a revision, set by Studio from the authenticated caller, an optional persona name, persona id and role id. `authors` lists every distinct author. Old articles without ids remain readable. The orchestrator may publish with a persona name and no role id until persona records exist. |
 | `sources` | Up to 100 `{ kind, ref }` entries with kind `card`, `dossier` or `batch`. |
 | `items` | Up to eight scored editorial findings, stored with each revision. |
+| `dailyContributions` | Optional workspace-public evidence for the daily lead, stored with the revision. |
 | `leadImportance` | The highest item importance in the revision shown, or `null` if the revision has no items. The list shows the current revision's score. |
 | `createdAt`, `updatedAt`, `revision` | `updatedAt` and `revision` change with every content update. |
 | `pinned`, `archivedAt` | Flags. Changing them appends no revision and leaves `updatedAt` alone. |
@@ -97,7 +98,7 @@ The store is not proxied to a standalone Task Server.
 | `GET /api/magazine?scope=<scope>[&includeArchived=true]` | `magazine.read` | `{ scope, articles }`, with `leadImportance` and without bodies or items, pinned first, then newest `updatedAt`. Archived articles only with `includeArchived`. |
 | `GET /api/magazine/{scope}/{slug}[?revision=n]` | `magazine.read` | The article with `body`, `bodyFormat: "markdown"`, `items`, `leadImportance`, `revision` (the one shown) and `currentRevision`. `ETag` is the current revision. |
 | `GET /api/magazine/{scope}/{slug}/history` | `magazine.read` | `{ scope, slug, currentRevision, revisions }`, newest first, without bodies. |
-| `PUT /api/magazine/{scope}/{slug}` | `magazine.write` | Upsert. The body is `{ title, summary, body, kind, persona?, personaId?, roleId?, sources?, items? }`. 201 on create, 200 on update. |
+| `PUT /api/magazine/{scope}/{slug}` | `magazine.write` | Upsert. The body is `{ title, summary, body, kind, persona?, personaId?, roleId?, sources?, items?, dailyContributions? }`. 201 on create, 200 on update. |
 | `POST /api/magazine/{scope}/{slug}/pin` | `magazine.write` | `{ pinned }`, default `true`. |
 | `POST /api/magazine/{scope}/{slug}/archive` | `magazine.write` | `{ archived }`, default `true`. `false` restores the article. |
 
@@ -374,3 +375,48 @@ returns standalone slide HTML with arrow-key navigation and print styling, or
 a 16:9 PDF with one page per slide. The stakeholder export uses generic item
 labels and omits notes, bodies, host names and monetary costs. PPTX is outside
 this slice.
+
+## Workspace daily lead (ED-09)
+
+The existing issue sweep and `POST /api/workspaces/{id}/personas/issues/compose?daily=true`
+use the workspace usage timezone. The `daily-yyyy-MM-dd` issue becomes due at
+07:00 local time. Each cutoff is converted separately to UTC, so the daily
+interval can span 23 or 25 hours. The interval excludes the previous cutoff
+and includes the current cutoff. Persona activation is optional.
+
+Composition creates `workspace:<id>/daily-lead-yyyy-MM-dd@1` as a
+`decision-brief` and stores that exact citation on the daily issue. The dated
+slug is reserved for automatic creation. A retry after the article head has
+been committed reuses revision 1. Already-published issues retain their
+original contents and citations, including issues published before this
+feature. The issue displays the lead inline before other stories and links
+to the same revision in the Magazine reader. Both article reads enforce
+Magazine read access. The HTML export includes the brief for an authorized
+reader.
+
+Workspace publishers can add up to 20 `dailyContributions` to a
+`decision-brief` or `report` revision. Each contribution has `kind`,
+`title` and `detail`. The workspace write grant clears only the supplied
+public copy for the workspace audience. Installation and project articles
+are outside this selection.
+
+- A `decision` supplies a `receipt` (DD-07 receipt or audit ID) or a
+  journal `cursor`. Optional fields are `actor`, `reason`, `effect`
+  and `reverses`. A scoped `decided` entry must match both the reference
+  and choice. Use `recordedChoice` when the public detail expands on the
+  journal’s exact choice. Private record text stays in the Decision Desk.
+  Fields without public evidence are reported as unknown. DD-07
+  attachments also let an older free-text revision serve as a citation.
+- A `handoff` supplies the exact DD-08 coding host occurrence in
+  `handoff`, such as `host-onboarding.requested|coding-west`, with its
+  published `subject` and exact instruction in `detail`. The desk
+  confirms the host is configured for a project in the workspace and
+  currently requires an Owner enrollment step. The brief links to the
+  owning flow and shows what completion looks like.
+- A `recommendation` stays pending. A scored finding with `needsOwner`
+  is also a recommendation. An `update` belongs in the chronology.
+  OP-16 briefs supply decision and recommendation copy. A matching journal
+  reference is still required for the daily lead to list a decision as taken.
+
+Opening an issue or a Magazine revision performs read operations. Enrollment
+and other protected actions remain in their owning workflows.

@@ -299,6 +299,10 @@ public sealed class MagazineStore
             throw new MagazineException(StatusCodes.Status409Conflict, "revision-conflict",
                 $"Revision {expectedRevision} is stale; the current revision is {head.Revision}.", head.Revision);
 
+        if (head is null && scope.Kind == MagazineScopeKind.Workspace && DailyLeadArticle.ReservedSlug(slug)
+            && principal != DailyLeadArticle.Principal)
+            throw Invalid("magazine-slug-reserved", "Dated workspace daily leads are created by daily composition.");
+
         var now = _clock.GetUtcNow().UtcDateTime;
         var author = new MagazineAuthor(principal, validated.Persona,
             request.PersonaId?.Trim(), request.RoleId?.Trim());
@@ -313,6 +317,7 @@ public sealed class MagazineStore
             Body = validated.Body,
             Sources = validated.Sources,
             Items = validated.Items,
+            DailyContributions = validated.DailyContributions,
             Publication = publication,
         };
         var next = new MagazineArticleHead
@@ -373,7 +378,8 @@ public sealed class MagazineStore
 
     private sealed record ValidatedRequest(
         string Title, string Summary, string Body, int BodyBytes, string Kind, string? Persona,
-        IReadOnlyList<MagazineSource> Sources, IReadOnlyList<MagazineEditorialItem> Items);
+        IReadOnlyList<MagazineSource> Sources, IReadOnlyList<MagazineEditorialItem> Items,
+        IReadOnlyList<DailyLeadContribution> DailyContributions);
 
     private static ValidatedRequest Validate(MagazineUpsertRequest request)
     {
@@ -425,7 +431,8 @@ public sealed class MagazineStore
                     "The article contains a credential-shaped value. Remove it; if it is a real credential, revoke it.");
 
         return new ValidatedRequest(title, summary, body, bodyBytes, kind, persona, sources,
-            MagazineEditorialItems.ValidateAndOrder(request.Items));
+            MagazineEditorialItems.ValidateAndOrder(request.Items),
+            DailyLeadContribution.Validate(request.DailyContributions));
     }
 
     public static MagazineException BodyTooLarge(long bytes) => new(StatusCodes.Status413PayloadTooLarge,
@@ -446,7 +453,7 @@ public sealed class MagazineStore
         head.ArchivedAt, content.Body)
     {
         Items = content.Items,
-        Publication = content.Publication,
+        Publication = content.Publication, DailyContributions = content.DailyContributions,
     };
 
     private MagazineArticleHead? ReadHead(MagazineScope scope, string slug)

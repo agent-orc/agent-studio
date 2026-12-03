@@ -98,7 +98,8 @@ public sealed record MagazineUpsertRequest(
     IReadOnlyList<MagazineSource>? Sources,
     string? PersonaId = null,
     string? RoleId = null,
-    IReadOnlyList<MagazineEditorialItem>? Items = null);
+    IReadOnlyList<MagazineEditorialItem>? Items = null,
+    IReadOnlyList<DailyLeadContribution>? DailyContributions = null);
 
 /// <summary>Body of the pin and archive routes; an absent value sets the flag.</summary>
 public sealed record MagazineFlagRequest(bool? Pinned, bool? Archived);
@@ -120,6 +121,7 @@ public sealed record MagazineRevision
     public IReadOnlyList<MagazineSource> Sources { get; init; } = [];
     public IReadOnlyList<MagazineEditorialItem> Items { get; init; } = [];
     public MagazinePublication? Publication { get; init; }
+    public IReadOnlyList<DailyLeadContribution> DailyContributions { get; init; } = [];
 }
 
 /// <summary>
@@ -202,6 +204,7 @@ public sealed record MagazineArticle(
 {
     public IReadOnlyList<MagazineEditorialItem> Items { get; init; } = [];
     public MagazinePublication? Publication { get; init; }
+    public IReadOnlyList<DailyLeadContribution> DailyContributions { get; init; } = [];
     public int? LeadImportance => Items.FirstOrDefault()?.Importance;
 
     [JsonPropertyOrder(-1)]
