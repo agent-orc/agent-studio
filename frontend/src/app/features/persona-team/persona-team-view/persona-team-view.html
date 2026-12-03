@@ -222,6 +222,7 @@
     }
   } @else if (!loading()) { <p class="team-message">Persona not found in this workspace.</p> }
 </main>
+}
 
 @if (researchPersona(); as persona) {
   <app-persona-report-card [persona]="persona" [workspaceId]="workspaceId()"
