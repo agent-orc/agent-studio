@@ -207,6 +207,11 @@ builder.Services.AddSingleton<AgentStudio.Personas.InstallationSpendSources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationQualitySources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationResearchCards>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignments>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignmentModel>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignmentFacts>();
+builder.Services.AddHttpClient(AgentStudio.Personas.InstallationAssignmentModel.ClientName, client =>
+    client.Timeout = TimeSpan.FromMinutes(3))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchInventory>();
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchSources>();
 builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClientName, client =>
@@ -1262,6 +1267,7 @@ builder.Services.AddSingleton<AgentStudio.Pipeline.MergeIntoDevelopRunner>();
 builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.BatchGateStore(
     AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "batch-gates")));
+builder.Services.AddSingleton<AgentStudio.Pipeline.ActiveBatchMemberGuard>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.BatchIsolationGuard>();
 builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.BatchGateLeaseService(
     AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
@@ -1635,14 +1641,17 @@ builder.Services.AddSingleton<AgentStudio.Watcher.IWatcherSignalProbe, AgentStud
 builder.Services.AddSingleton<AgentStudio.Watcher.IWatcherSignalProbe, AgentStudio.Watcher.OperationalStallProbe>();
 builder.Services.AddSingleton<AgentStudio.Watcher.WatcherHostedService>();
 if (!publicDemoExecutionProfile)
+{
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Watcher.WatcherHostedService>());
+    builder.Services.AddHostedService<AgentStudio.Personas.InstallationAssignmentRunner>();
+}
 // Operator agent level OP-2: the decision stream publishes facts the
 // sources below already hold as typed events, and keeps the installation's
 // one watcher lease. It moves no card; transition rules stay in
 // orchestration-decisions.
 builder.Services.AddSingleton(sp => OperatorDecisionOptions.FromConfiguration(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<OperatorCoordinationStore>();
-builder.Services.AddOperatorAdmission();
+builder.Services.AddOperatorAdmission(builder.Configuration);
 builder.Services.AddHostedService(sp => new AgentStudio.TaskServer.OperatorCaseRetentionService(
     () => sp.GetRequiredService<OperatorCoordinationStore>().LocalOperatorCases,
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AgentStudio.TaskServer.OperatorCaseRetentionService>>()));
@@ -1732,7 +1741,9 @@ builder.Services.AddSingleton<DecisionDeskReadModel>();
 builder.Services.AddSingleton<DecisionDeskPersonSteps>();
 builder.Services.AddSingleton<DecisionDeskGapTransfer>();
 builder.Services.AddSingleton<DecisionDeskReceiptStore>();
+builder.Services.AddSingleton<DecisionDeskJournal>();
 builder.Services.AddSingleton<DecisionDeskActions>();
+builder.Services.AddSingleton<AcceptanceDispositionAdapter>();
 builder.Services.AddSingleton<OperatorDecisionPublisher>();
 if (!publicDemoExecutionProfile)
 {
@@ -2122,8 +2133,8 @@ app.Use(async (context, next) =>
 // handlers still use TaskRepository; keep them closed. Studio's receipt reads,
 // runner decision-job routes and the rule routes (which answer a typed 409)
 // stay on the Studio receipt plane. Model routing is also Studio-owned.
-// Case and review capability routes use their own permission checks before
-// calling the standalone authority.
+// Case, journal and review capability routes use their own permission checks
+// before calling the standalone authority. Magazine reads stay on Studio.
 // The operator-intent POST moves cards
 // through TaskRepository and stays closed.
 if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
@@ -2142,6 +2153,8 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
             && !context.Request.Path.StartsWithSegments("/api/v1")
             && !studioDecisionPath
             && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorCaseRoute>() is null
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorJournalRoute>() is null
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorAdmissionRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.StandaloneDecisionDeskReadRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Cli.ModelSelectionServiceEndpoint>() is null

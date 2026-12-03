@@ -23,6 +23,7 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
     private readonly PullGateStore _pullGates;
     private readonly IConfiguration _configuration;
     private readonly ProjectSettingsService _settings;
+    private readonly CauseBreakerService? _causeBreakers;
 
     public string Name => "operational-stalls";
 
@@ -37,7 +38,7 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
         AttemptAuthorityService attempts, BatchGateStore gates, TaskScannerService tasks,
         HostReleaseDriftWatchdog releaseDrift, V1ReviewExecutorRegistry reviewHosts,
         ReviewClaimUnclaimableLog unclaimable, GateSlotUsageTracker gateSlots, PullGateStore pullGates,
-        IConfiguration configuration, ProjectSettingsService settings)
+        IConfiguration configuration, ProjectSettingsService settings, CauseBreakerService? causeBreakers = null)
     {
         _clients = clients;
         _telemetry = telemetry;
@@ -51,6 +52,7 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
         _pullGates = pullGates;
         _configuration = configuration;
         _settings = settings;
+        _causeBreakers = causeBreakers;
     }
 
     public IReadOnlyList<WatcherSignalObservation> Collect(string workspaceRoot, DateTime nowUtc)
@@ -103,7 +105,10 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
         }
 
         var jobs = _tasks.ScanAllJobs().Where(x => !x.Fixture).ToArray();
-        var pendingReviews = _attempts.ListPendingReviewAttempts();
+        var planReaderHolds = _causeBreakers?.ListPlanReaderHolds() ?? [];
+        var heldCards = planReaderHolds.SelectMany(hold => hold.TaskKeys).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pendingReviews = _attempts.ListPendingReviewAttempts()
+            .Where(attempt => attempt.PlanReaderHold is null).ToArray();
         var pendingGate = _gates.ListPending();
         var heartbeats = clients.Where(x => x.Kind != ClientIdentityKind.Retired)
             .Select(x => new HostHeartbeatFact(x.DisplayName, "coding", x.LastSeenAt ?? nowUtc, [],
@@ -265,7 +270,7 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
                     phase, started, _settings.Get(group.Key).BatchGate.GateTimeoutMinutes);
             })
             .ToArray();
-        var lanes = jobs.Where(x => x.EnteredLaneAt != default
+        var lanes = jobs.Where(x => x.EnteredLaneAt != default && !heldCards.Contains(x.Id)
                 && x.State is TaskStates.Progress or TaskStates.AutoReview or TaskStates.HumanReview)
             .Select(x => new LaneStallFact(x.ProjectName, x.State, x.Id, x.EnteredLaneAt)).ToArray();
         var drift = _releaseDrift.Current;
@@ -280,13 +285,14 @@ public sealed class OperationalStallProbe : IWatcherSignalProbe
 
         return OperationalStallDetector.Detect(new OperationalStallSnapshot(hostFacts, capacity,
             claims, providers, gateFacts, lanes, deployments, heartbeats,
-            legacyModelHosts, fleetClaims, projectPreflights), thresholds, nowUtc);
+            legacyModelHosts, fleetClaims, projectPreflights, planReaderHolds), thresholds, nowUtc);
     }
 
     /// <summary>True when the review host's admitted capabilities satisfy the attempt's plan.</summary>
     public static bool CanClaim(V1ReviewExecutorRegistry registry, Contract.RunnerCapabilitySnapshotDto host,
         ReviewAttemptDto attempt)
     {
+        if (attempt.PlanReaderHold is not null) return false;
         var capabilities = registry.AdmittedReviewCapabilities(host.RunnerId, host.InstanceId);
         if (!capabilities.Contains(Contract.ReviewCapabilities.ReviewExecutor)) return false;
         var plan = attempt.Subject.Plan;

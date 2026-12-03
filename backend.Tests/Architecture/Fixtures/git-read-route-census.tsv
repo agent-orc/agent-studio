@@ -62,6 +62,8 @@
 /api/cli/model-routing/recommendation	free	-	-	-
 /api/cli/quota	free	-	-	-
 /api/cli/quota/caps	free	-	-	-
+/api/cli/quota/changes/restore-requests	free	-	-	-
+/api/cli/quota/changes/{id:guid}	free	-	-	-
 /api/cli/quota/history	free	-	-	-
 /api/cli/quota/model-routes	free	-	-	-
 /api/cli/quota/wait-policy	free	-	-	-
@@ -359,6 +361,8 @@
 /api/projects/{project}/environments/{environment}/secrets/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/environments/{environment}/secrets/{name}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/interventions	free	-	-	-
+/api/projects/{project}/operator-admission/route-change/requests/{id:guid}	free	-	-	-
+/api/projects/{project}/operator-admission/{family}/permits/{permit:guid}/capacity-trial	free	-	-	-
 /api/projects/{project}/operator-admission/{family}/review	free	-	-	-
 /api/projects/{project}/operator-admission/{family}/state	free	-	-	-
 /api/projects/{project}/operator-cases/	free	-	-	-
@@ -557,6 +561,7 @@
 /api/workspaces/{id}/personas/manager-actions	free	-	-	-
 /api/workspaces/{id}/personas/reports	free	-	-	-
 /api/workspaces/{id}/personas/reports/ratings	free	-	-	-
+/api/workspaces/{id}/personas/research-card-projects	free	-	-	-
 /api/workspaces/{id}/personas/issues	free	-	-	-
 /api/workspaces/{id}/personas/issues/{issueId}	free	-	-	-
 /api/workspaces/{id}/personas/issues/{issueId}/export	free	-	-	-

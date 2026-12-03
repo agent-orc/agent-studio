@@ -104,6 +104,24 @@ public sealed class ReviewFindingIdentityTests
         Assert.Null(Assert.Single(decision.Transition.Findings).FindingId);
     }
 
+    [Fact]
+    public void A_bare_block_with_an_open_finding_does_not_start_a_round()
+    {
+        var claim = new ReviewFindingClaim(Parser, "Preserve failed test identity.", "Wrong test selected.", Parser + ":30");
+        var first = Settle(null, "ProductFailure", [claim]).FindingRound!;
+        var prior = Assert.Single(first.OpenFindings);
+        var report = Report("ProductFailure", null, null);
+
+        var settled = ReviewFindingIdentity.Record(report, "card", first, report.Outcome);
+        var decision = StageDecisionPolicy.Review("card", 1, new StagePayload(
+            ReviewOutcome: settled.Outcome, ReviewAttemptId: "review-2", Verdicts: settled.Verdicts));
+
+        Assert.Equal(TransitionAction.HumanReview, decision.Transition!.Action);
+        Assert.Empty(decision.Transition.Findings);
+        Assert.Equal(prior, Assert.Single(settled.FindingRound!.OpenFindings));
+        Assert.Equal(new ReviewFindingRecheck(prior.Id!, "not-rechecked"), Assert.Single(settled.FindingRound.Rechecks));
+    }
+
     [Theory]
     [InlineData(Parser)]
     [InlineData("backend/OperatorBatchService.cs:41")]
@@ -135,6 +153,26 @@ public sealed class ReviewFindingIdentityTests
         var settled = ReviewFindingIdentity.Record(carried, "card", first, "Pass");
         Assert.Equal(new ReviewFindingRecheck(id, "not-rechecked"), Assert.Single(settled.FindingRound!.Rechecks));
         Assert.Null(ReviewFindingIdentity.Record(report, "card", first, "ReviewInfra").FindingRound);
+    }
+
+    [Theory]
+    [InlineData("Pass", "addressed", "The previous claim was not verified.")]
+    [InlineData("Pass", "withdrawn", "The previous claim was not verified.")]
+    [InlineData("Pass", "addressed", "I did not perform the recheck.")]
+    [InlineData("ProductFailure", "still-present", Parser + ":41 was not rechecked.")]
+    [InlineData("ProductFailure", "still-present", Parser + ":41. I did not perform the recheck.")]
+    public void An_explicitly_unperformed_structured_recheck_keeps_the_finding_open(
+        string outcome, string disposition, string evidence)
+    {
+        var claim = new ReviewFindingClaim(Parser, "Preserve failed test identity.", "Wrong test selected.", Parser + ":30");
+        var first = Settle(null, "ProductFailure", [claim]).FindingRound!;
+        var prior = Assert.Single(first.OpenFindings);
+
+        var next = Settle(first, outcome, [], [new(prior.Id!, disposition, evidence)]);
+
+        Assert.Equal(prior, Assert.Single(next.FindingRound!.OpenFindings));
+        Assert.Equal(new ReviewFindingRecheck(prior.Id!, "not-rechecked"), Assert.Single(next.FindingRound.Rechecks));
+        if (outcome == "ProductFailure") Assert.Empty(Assert.Single(next.Verdicts).FindingClaims!);
     }
 
     private static ReviewReportRequest Settle(ReviewFindingRound? previous, string outcome,

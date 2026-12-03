@@ -556,6 +556,7 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Installation_assignment_confirmations_and_sweeps_replay_without_duplicate_cards()
     {
         _clock.Advance(TimeSpan.FromDays(9));
@@ -648,6 +649,7 @@ public sealed class PersonaEndpointsTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "MachineBound")]
     [InlineData(false, false)]
     [InlineData(true, false)]
     [InlineData(true, true)]
@@ -858,6 +860,228 @@ public sealed class PersonaEndpointsTests : IDisposable
         Assert.Equal("budget-exhausted", Assert.Single(row.GetProperty("occurrences").EnumerateArray())
             .GetProperty("reason").GetString());
     }
+
+    [Fact]
+    public async Task Assignment_runner_caps_provider_output_and_records_budget_stop()
+    {
+        using var factory = BuildAssignmentFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var (assignments, claim, _) = await AdmitAssignmentAsync(factory, owner);
+        const long input = 10_000;
+        int output = 0;
+        var runner = AssignmentRunner(factory, async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/input_tokens", StringComparison.Ordinal))
+                return ProviderJson(new { input_tokens = input });
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            output = json.RootElement.GetProperty("max_output_tokens").GetInt32();
+            Assert.Empty(json.RootElement.GetProperty("tools").EnumerateArray());
+            Assert.Equal(claim.Model, json.RootElement.GetProperty("model").GetString());
+            return AssignmentReply(claim, input, output, "max_output_tokens");
+        });
+
+        await runner.RunAsync(claim, default);
+
+        var item = AssignmentItem(factory, claim);
+        Assert.InRange(output, 16, (int)claim.TokenLimit - (int)input);
+        Assert.Equal("budget-exhausted", item.Execution!.State);
+        Assert.Equal(input + output, item.Execution.Spent.Tokens);
+        Assert.InRange(item.Execution.Spent.Usd, 0.000001m, claim.UsdLimit);
+        Assert.Equal(new AssignmentUsage(), item.Execution.Unreconciled);
+        Assert.Null(assignments.ClaimExecution());
+        Assert.Equal(TaskStates.Backlog, AssignmentCard(factory, claim).State);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Assignment_runner_cancels_in_flight_on_owner_cancellation_or_persona_stop(bool cancelAssignment)
+    {
+        using var factory = BuildAssignmentFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var (_, claim, path) = await AdmitAssignmentAsync(factory, owner);
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runner = AssignmentRunner(factory, async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/input_tokens", StringComparison.Ordinal))
+                return ProviderJson(new { input_tokens = 1_000 });
+            started.SetResult();
+            try { await Task.Delay(Timeout.InfiniteTimeSpan, ct); }
+            finally { cancelled.TrySetResult(); }
+            throw new InvalidOperationException("The assignment call should have been cancelled.");
+        });
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var run = runner.RunAsync(claim, deadline.Token);
+        await started.Task.WaitAsync(deadline.Token);
+
+        if (cancelAssignment)
+            await ReadOk(owner.PostAsJsonAsync(path + "/control", new { action = "cancel", revision = claim.Revision }));
+        else
+            await ReadOk(owner.PostAsJsonAsync("/api/personas/installation/duties/integration-tests/stop", new { }));
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        await cancelled.Task.WaitAsync(deadline.Token);
+        Assert.False(deadline.IsCancellationRequested);
+        await run.WaitAsync(deadline.Token);
+
+        var item = AssignmentItem(factory, claim);
+        Assert.Equal("cancelled", item.Execution!.State);
+        Assert.Equal(new AssignmentUsage(), item.Execution.Spent);
+        Assert.InRange(item.Execution.Unreconciled.Tokens, 1, claim.TokenLimit);
+        Assert.Equal(TaskStates.Backlog, AssignmentCard(factory, claim).State);
+        Assert.False(File.Exists(ReportDeliverable.ResearchReportFile(AssignmentCard(factory, claim).FolderPath)));
+    }
+
+    [Fact]
+    public async Task Assignment_publication_refuses_a_lane_move_after_the_owner_withdraws_authority()
+    {
+        using var factory = BuildAssignmentFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var (assignments, claim, _) = await AdmitAssignmentAsync(factory, owner);
+        var card = AssignmentCard(factory, claim);
+        var checks = 0;
+        var outcome = await factory.Services.GetRequiredService<ExternalCompletionService>().PublishAssignmentAsync(
+            claim.Card, card.WatchPath, "<!doctype html><html><body>Assignment report</body></html>", () =>
+            {
+                var authorised = assignments.CheckExecution(claim);
+                if (++checks == 2)
+                    assignments.Control(claim.AssignmentId, "cancel", claim.Revision, null);
+                return authorised;
+            }, () => assignments.TryGuardPublication(claim), default);
+
+        Assert.True(File.Exists(ReportDeliverable.ResearchReportFile(card.FolderPath)));
+        Assert.Equal(ExternalCompletionStatus.MoveConflict, outcome.Status);
+        Assert.Equal(TaskStates.Backlog, AssignmentCard(factory, claim).State);
+        Assert.Equal("cancelled", AssignmentItem(factory, claim).Execution!.State);
+    }
+
+    [Theory]
+    [InlineData(6_000, 8_000, "other")]
+    [InlineData(4_000, InstallationResearchCards.MaximumAssignmentOutput, "max_output_tokens")]
+    public async Task Assignment_runner_retry_uses_the_durable_remaining_allowance_and_publishes_to_review(
+        int input, int spentOutput, string incomplete)
+    {
+        using var factory = BuildAssignmentFactory();
+        using var owner = await OwnerClientAsync(factory);
+        var (assignments, claim, path) = await AdmitAssignmentAsync(factory, owner);
+        var first = AssignmentRunner(factory, async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/input_tokens", StringComparison.Ordinal))
+                return ProviderJson(new { input_tokens = input });
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            if (incomplete == "max_output_tokens")
+                Assert.Equal(spentOutput, json.RootElement.GetProperty("max_output_tokens").GetInt32());
+            return AssignmentReply(claim, input, spentOutput, incomplete);
+        });
+        await first.RunAsync(claim, default);
+        var reopened = new PersonaSchedulingService(Path.Combine(_workspace, ".metadata", "persona-scheduling"));
+        var held = reopened.AssignmentLedger(state => (state, Assert.Single(state.Find(claim.AssignmentId).Occurrences)));
+        Assert.Equal("held", held.State);
+        Assert.Equal("interrupted", held.Execution!.State);
+        Assert.Equal(input + spentOutput, held.Execution.Spent.Tokens);
+        Assert.True(held.Execution.Spent.Usd > 0);
+
+        await ReadOk(owner.PostAsJsonAsync(path + "/control",
+            new { action = "retry", revision = claim.Revision, occurrence = claim.Key }));
+        var retry = Assert.IsType<AssignmentClaim>(assignments.ClaimExecution());
+        Assert.Equal(claim.Card, retry.Card);
+        Assert.Equal(claim.TokenLimit, retry.TokenLimit);
+        Assert.Equal(claim.UsdLimit, retry.UsdLimit);
+        Assert.Equal(held.Execution.Spent, retry.Execution.Spent);
+        int limit = 0;
+        var second = AssignmentRunner(factory, async (request, ct) =>
+        {
+            if (request.RequestUri!.AbsolutePath.EndsWith("/input_tokens", StringComparison.Ordinal))
+                return ProviderJson(new { input_tokens = input });
+            using var json = JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+            limit = json.RootElement.GetProperty("max_output_tokens").GetInt32();
+            return AssignmentReply(claim, input, 10, null);
+        });
+        await second.RunAsync(retry, default);
+
+        Assert.InRange(limit, 16, (int)(claim.TokenLimit - held.Execution.Spent.Tokens - input));
+        var finished = AssignmentItem(factory, claim);
+        Assert.Equal("published", finished.Execution!.State);
+        Assert.Equal(held.Execution.Spent.Tokens + input + 10, finished.Execution.Spent.Tokens);
+        Assert.InRange(finished.Execution.Spent.Usd, held.Execution.Spent.Usd, claim.UsdLimit);
+        var reviewed = AssignmentCard(factory, claim);
+        Assert.Equal(TaskStates.HumanReview, reviewed.State);
+        var report = File.ReadAllText(ReportDeliverable.ResearchReportFile(reviewed.FolderPath));
+        Assert.Contains(FormattableString.Invariant($"{finished.Execution.Spent.Tokens} tokens"), report);
+        Assert.Contains("&lt;script&gt;", report);
+        Assert.Null(assignments.ClaimExecution());
+    }
+
+    private WebApplicationFactory<Program> BuildAssignmentFactory()
+    {
+        _clock.Advance(TimeSpan.FromDays(9));
+        WorktreeRepositorySeed.CopySeedTo(_workspace);
+        return BuildFactory(maintenanceProject: "alpha");
+    }
+
+    private async Task<(InstallationAssignments Assignments, AssignmentClaim Claim, string Path)> AdmitAssignmentAsync(
+        WebApplicationFactory<Program> factory, HttpClient owner)
+    {
+        RegisterAlpha(factory);
+        await ReadOk(owner.PostAsJsonAsync("/api/auth/step-up", new { code = CurrentCode() }));
+        await ReadOk(owner.PostAsJsonAsync("/api/personas/installation/duties/integration-tests/activate", new { }));
+        const string path = "/api/personas/installation/assignments";
+        var request = new AssignmentRequest("quality-lead", "tests.flaky", "Compare retry evidence.",
+            "Cite the receipts.", 1m, _clock.GetUtcNow().AddMinutes(1));
+        var preview = await ReadOk(owner.PostAsJsonAsync(path + "/preview", request));
+        var confirmation = await ReadOk(owner.PostAsJsonAsync(path + "/confirm/" + preview.GetProperty("id").GetString(), new { }));
+        _clock.Advance(TimeSpan.FromMinutes(1));
+        var assignments = factory.Services.GetRequiredService<InstallationAssignments>();
+        assignments.Sweep(_clock.GetUtcNow().UtcDateTime, default);
+        var claim = Assert.IsType<AssignmentClaim>(assignments.ClaimExecution());
+        Assert.Equal("tests.flaky", claim.Scope);
+        return (assignments, claim, path + "/" + confirmation.GetProperty("id").GetString());
+    }
+
+    private static AssignmentOccurrence AssignmentItem(WebApplicationFactory<Program> factory, AssignmentClaim claim) =>
+        factory.Services.GetRequiredService<PersonaSchedulingService>().AssignmentLedger(state =>
+            (state, Assert.Single(state.Find(claim.AssignmentId).Occurrences)));
+
+    private static TaskInfo AssignmentCard(WebApplicationFactory<Program> factory, AssignmentClaim claim)
+    {
+        var project = factory.Services.GetRequiredService<ProjectRegistry>().FindById(claim.Project)!;
+        return factory.Services.GetRequiredService<TaskScannerService>().FindJob(claim.Card, project.StorageLocation)!;
+    }
+
+    private static InstallationAssignmentRunner AssignmentRunner(WebApplicationFactory<Program> factory,
+        Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["InstallationPersonas:AssignmentOpenAiApiKey"] = Guid.NewGuid().ToString("N"),
+        }).Build();
+        var model = new InstallationAssignmentModel(config, new AssignmentProvider(send));
+        return ActivatorUtilities.CreateInstance<InstallationAssignmentRunner>(factory.Services, model);
+    }
+
+    private sealed class AssignmentProvider(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> send)
+        : HttpMessageHandler, IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(this, disposeHandler: false);
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+            => send(request, cancellationToken);
+    }
+
+    private static HttpResponseMessage AssignmentReply(AssignmentClaim claim, long input, long output, string? incomplete)
+        => ProviderJson(new
+        {
+            model = claim.Model,
+            status = incomplete is null ? "completed" : "incomplete",
+            incomplete_details = incomplete is null ? null : new { reason = incomplete },
+            usage = new { input_tokens = input, output_tokens = output, input_tokens_details = new { cached_tokens = 0 } },
+            output = incomplete is not null ? [] : new[]
+            {
+                new { type = "message", content = new[] { new { type = "output_text", text = "<script>fixture</script>" } } },
+            },
+        });
+
+    private static HttpResponseMessage ProviderJson(object body) =>
+        new(HttpStatusCode.OK) { Content = JsonContent.Create(body) };
 
     [Fact]
     public async Task Installation_quality_has_its_own_grant_and_publishes_a_quiet_daily_receipt()

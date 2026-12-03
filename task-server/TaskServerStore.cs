@@ -113,6 +113,7 @@ public sealed partial class TaskServerStore
         new Dictionary<string, int>(StringComparer.Ordinal);
     private readonly TaskServerModelSelectionPoster? _selectionPoster;
     private readonly IModelRouteAdmission? _modelRouteAdmission;
+    private readonly AgentStudio.Tokens.ITokenPricing? _reviewPricing;
 
     public TaskServerStore(IOptions<TaskServerOptions> options, TimeProvider clock)
         : this(
@@ -141,10 +142,12 @@ public sealed partial class TaskServerStore
         IWorkspaceQuotaAdmission? workspaceQuota = null,
         TaskServerModelSelectionPoster? selectionPoster = null,
         IModelRouteAdmission? modelRouteAdmission = null,
-        IOptionsMonitor<TaskServerOptions>? authorCheckOptions = null)
+        IOptionsMonitor<TaskServerOptions>? authorCheckOptions = null,
+        AgentStudio.Tokens.ITokenPricing? reviewPricing = null)
     {
         _options = options.Value;
         _authorCheckOptions = authorCheckOptions;
+        _reviewPricing = reviewPricing;
         _clock = clock;
         _resultSummaries = resultSummaries;
         _operationalEvents = operationalEvents;
@@ -451,7 +454,7 @@ public sealed partial class TaskServerStore
                 version,
                 _serverId,
                 ["studio", "runner", "review-runner", TaskServerProtocol.EngineClientKind, "management"],
-                ["coding-plane", "review-plane", "orchestration-plane", "host-orchestrator", "management-plane", "credential-observation-v2", "credential-health-v2", "credential-registry-github-v1"],
+                ["coding-plane", "review-plane", "orchestration-plane", "host-orchestrator", "management-plane", "credential-observation-v2", "credential-health-v2", "credential-registry-github-v1", HostPlacementProtocol.Capability],
                 [TaskServerHubProtocol.StudioRange()]),
             _startedAt,
             _outboxBacklog,
@@ -2079,6 +2082,8 @@ public sealed partial class TaskServerStore
             }
             if (!string.Equals(lease.Status, "active", StringComparison.Ordinal))
                 throw new TaskServerConflictException("lease-not-active", $"Lease status is '{lease.Status}'.");
+            if (await ReadResultHandoffAsync(connection, transaction, runId, ct) is not null)
+                throw new TaskServerConflictException("completion-pending", "The fenced result handoff owns this run through completion.");
             // A typed prelaunch release spends the budget only while the card is
             // still held by this attempt. A card an operator already moved out of
             // progress keeps its counter and gets no escalation evidence.
@@ -2416,6 +2421,9 @@ public sealed partial class TaskServerStore
             var prior = await ReadRunCompletionAsync(connection, transaction, runId, ct);
             if (prior is not null)
             {
+                var settledLease = await ReadLeaseAsync(connection, transaction, runId, ct)
+                    ?? throw new KeyNotFoundException("Run lease was not found.");
+                ValidateLeaseReference(settledLease, request.RunnerId, request.InstanceId, request.LeaseId, request.Fence);
                 ValidateCompletionReplay(prior, request);
                 if (outcomePayload is not null)
                 {
@@ -3191,6 +3199,8 @@ public sealed partial class TaskServerStore
                 ?? throw new KeyNotFoundException("Run lease was not found.");
             if (!string.Equals(lease.Status, "process-unknown", StringComparison.Ordinal))
                 throw new TaskServerConflictException("attempt-not-unknown", $"Lease status is '{lease.Status}'.");
+            if (await ReadResultHandoffAsync(connection, transaction, runId, ct) is not null)
+                throw new TaskServerConflictException("completion-pending", "The fenced result handoff owns this run through completion.");
             var targetState = string.Equals(request.Resolution, "requeue", StringComparison.OrdinalIgnoreCase)
                 ? "2-ready"
                 : "5-human-review";

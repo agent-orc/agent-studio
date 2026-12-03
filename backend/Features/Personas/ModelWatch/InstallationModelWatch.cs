@@ -324,6 +324,9 @@ public sealed class InstallationModelWatch(
     internal PersonaActivationV1? CurrentActivation(string role = RoleId)
         => _activation.List(ScopeId).Personas.Single(entry => entry.Id == role).Activation;
 
+    internal IDisposable? TryGuardAssignmentPublication(Func<IDisposable?> acquire)
+        => _activation.TryGuardAssignmentPublication(acquire);
+
     internal T WithActiveDuty<T>(string role, int activationRevision, string principal, Func<PersonaActivationV1, T> use)
         => _activation.WithSnapshot(ScopeId, snapshot =>
         {

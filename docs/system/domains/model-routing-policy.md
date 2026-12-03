@@ -1089,3 +1089,20 @@ reserve and catalogue version, plus missing configured equivalence. Missing
 upstream entries are explicit coverage gaps, even when the routing-rule drill
 passes. Focused tests exercise the same cases with a fixture equivalence source,
 and remote review tests cover all four aspects and grade with a sealed plan.
+
+## Scoped operator route requests
+
+The confirmed route request freezes one unclaimed card or one remote review
+aspect in one project. Its preview records the saved tuple, target revision,
+eligible runner and expiry. The Owner approves the exact apply, extend or undo
+operation through operator admission. An existing coding claim, intervening
+route edit or unsupported host route causes the request to be refused.
+
+A review canary applies to one new review occurrence on the selected runner.
+Plans built before approval keep their routes. Future plans use the baseline
+until a canary report contains matching observed CLI and model usage and the
+Owner separately confirms extension. Undo compares the saved revision before
+restoring the original values and inheritance. Review request receipts are
+available through [studio-op routing](../../operations/setup/studio-op.md#routing).
+The confirmed request writer is available on installations where Studio owns
+the card and review authorities.

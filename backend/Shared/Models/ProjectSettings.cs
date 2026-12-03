@@ -7,8 +7,24 @@ public static class CauseBreakerSettingsDefaults
     public const int WindowHours = 24;
 }
 
+public sealed record StackedIntegrationQueueSettings(bool Enabled = false, int Width = 4)
+{
+    public const int MaxWidth = 64;
+}
+
 public record ProjectSettings
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, ReviewRouteCanary>? ReviewRouteCanaries { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, ReviewRouteUsageReceipt?>? ReviewRouteWrites { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, Guid>? ReviewRouteRevisions { get; init; }
+    /// <summary>Opt-in exact-candidate gating for reviewed deliveries to develop.</summary>
+    public StackedIntegrationQueueSettings? StackedIntegrationQueue { get; init; }
+
     /// <summary>Null uses the default dispatch hubs; an empty list excludes no files.</summary>
     public IReadOnlyList<string>? DispatchHubFiles { get; init; }
 

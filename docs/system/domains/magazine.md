@@ -305,11 +305,42 @@ routes are `GET /api/workspaces/{id}/personas/issues`,
 `GET /api/workspaces/{id}/personas/issues/{issueId}` and
 `GET /api/workspaces/{id}/personas/issues/{issueId}/export`. The Owner-only
 `POST /api/workspaces/{id}/personas/issues/compose?daily=true` creates a due
-brief. The Studio viewer is `#/workspace/team/magazine`, and the Team page
-links the newest three. Export is standalone article HTML with light, dark
-and print styles for browser PDF output. Sending is disabled; the summary
+brief. The Studio viewer uses `#/workspace/team/magazine?workspace=<id>&issue=<issueId>`.
+Team and the workspace Magazine link the newest three weekly editions using
+the issue's report and finding counts. Team shows the list even when the
+workspace has no active personas. The archive also includes daily editions.
+
+For a report-led weekly snapshot, the backend supplies the lead and article
+order. The cover shows up to three reports, followed by ordered contents,
+owner requests, Critical overflow, and persona sections. The article reader
+opens the cited revision and can return to the same edition. Earlier item-led
+issues keep their original layout. Export is standalone article HTML with
+light, dark and print styles for browser PDF output. Sending is disabled; the summary
 renderer contains only the masthead, coverage, front-page titles, importance
 numbers and an HTTPS sign-in link.
+
+## Decision Desk citations
+
+The Answered view reads `GET /api/operator/log?kind=decided`. Confirmed
+card commands enter the scoped journal once per receipt. Their journal rows
+show the applied effect and the authenticated actor. Delegated rows carry the
+delegating owner and the grant or approval recorded by the decision receipt.
+Legacy journal prose remains available with unknown attribution.
+
+After publishing an account, send the returned `scope`, `slug` and
+`revision` to `POST /api/operator/log/article` with the journal `project`
+and a `receiptIds` array. To attach legacy entries, pass their `cursor`
+values in the request's `cursors` array. A request can attach one revision
+to up to 50 entries in that project. Repeat the request to retry the same attachment. It returns a
+conflict if an entry already cites a different revision. The caller needs
+journal write access and Magazine read access. An account can cite the same
+project, its workspace, or the installation Magazine.
+
+A confirmed receipt can appear while its publication is pending. A legacy
+row without a citation shows publication as unknown. Readers need Magazine
+access to see and open a citation, and later edits preserve the cited revision.
+When Studio uses a standalone Task Server, journal entries and citations go to
+that authority. The article reader stays on Studio's Magazine store.
 
 ## Presenter decks (PT-9)
 

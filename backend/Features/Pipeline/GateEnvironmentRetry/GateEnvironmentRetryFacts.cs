@@ -140,7 +140,10 @@ public static class GateEnvironmentRetryFactsReader
             lastAttemptAt,
             failedAt,
             now,
-            IsTransportFailure(integration));
+            IsTransportFailure(integration),
+            GateEvidenceFailure: IsGateEvidenceFailure(integration),
+            GateEvidenceParked: task.State == TaskStates.Escalated,
+            OomKilled: IsOomKilled(integration));
     }
 
     /// <summary>
@@ -154,6 +157,9 @@ public static class GateEnvironmentRetryFactsReader
 
     private static readonly string ShutdownCancellationReason =
         $"Gate cancelled: {GateCancellationReasons.Shutdown}.";
+
+    public static bool IsGateEvidenceFailure(TaskIntegrationStatus? integration)
+        => integration?.Failure?.Code == AcceptedIntegrationFailureCodes.GateEvidenceUndecidable;
 
     /// <summary>
     /// The failures "Retry integration" may replay against the same reviewed
@@ -201,8 +207,18 @@ public static class GateEnvironmentRetryFactsReader
     /// </summary>
     public static bool IsTransportFailure(TaskIntegrationStatus? integration)
         => IsGateHostFailure(integration)
+           && !IsOomKilled(integration)
            && GateFailureTriagePolicy.ContainsTransportMarker(
                integration!.Failure!.Reason + "\n" + integration.Failure.EvidenceExcerpt);
+
+    public static bool IsOomKilled(TaskIntegrationStatus? integration)
+        => integration?.Failure?.Code == AcceptedIntegrationFailureCodes.GateEnvironmentFailure
+           && GateEnvironmentKinds.NamesOomKill(integration.Failure.Reason);
+
+    public static bool IsPersistentHostFailure(TaskIntegrationStatus? integration, string? gateFailureReason = null)
+        => (gateFailureReason is not null || IsGateEnvironmentFailure(integration))
+           && !IsTransportFailure(integration) && !IsServiceShutdownInterruption(integration)
+           && !IsOomKilled(integration) && !GateEnvironmentKinds.NamesOomKill(gateFailureReason);
 
     private static bool IsGateHostFailure(TaskIntegrationStatus? integration)
         => integration?.Failure?.Code is AcceptedIntegrationFailureCodes.GateEnvironmentFailure

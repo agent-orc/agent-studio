@@ -28,6 +28,11 @@ public static class GateEnvironmentKinds
     public const string WorkerCrash = "worker-crash";
     public const string RunBudget = "run-budget";
     public const string Transport = "transport";
+    public const string OomKilled = GateEnvironmentRetryPolicy.OomKilled;
+    internal const string OomReasonPrefix = OomKilled + ": the cgroup recorded an out of memory kill during ";
+
+    internal static bool NamesOomKill(string? reason)
+        => reason?.Contains(OomReasonPrefix, StringComparison.Ordinal) == true;
 
     /// <summary>The gate itself typed the failure as a toolchain crash before test discovery (CAC-18).</summary>
     public const string Toolchain = "toolchain";
@@ -51,6 +56,12 @@ public static class GateProductKinds
     /// alone: the same issue code on another card is not a shared cause.
     /// </summary>
     public const string Definition = "definition";
+}
+
+public static class GateUndecidableKinds
+{
+    public const string GreenLog = "green-log";
+    public const string MissingItems = "missing-items";
 }
 
 /// <param name="Class">One <see cref="GateFailureClasses"/> value.</param>
@@ -77,6 +88,10 @@ public sealed record GateFailureTriage(
     IReadOnlyList<string> Markers)
 {
     public bool IsEnvironment => Class == GateFailureClasses.Environment;
+    public bool AfterEvidenceReplay { get; init; }
+
+    public bool CanReplayEvidence => Class == GateFailureClasses.Undecidable
+        && (AfterEvidenceReplay || Kind is GateUndecidableKinds.GreenLog or GateUndecidableKinds.MissingItems);
 }
 
 /// <summary>
@@ -143,6 +158,8 @@ public static partial class GateFailureTriagePolicy
         if (string.IsNullOrWhiteSpace(gateLog)) return NoLog();
 
         var log = GateLog.Parse(gateLog);
+        if (string.Equals(log.Verdict, nameof(BuildTestGateVerdict.Ok), StringComparison.OrdinalIgnoreCase))
+            return Undecidable([], "the newest merge-gate log records verdict Ok", [], GateUndecidableKinds.GreenLog);
         if (!string.Equals(log.Verdict, nameof(BuildTestGateVerdict.Fail), StringComparison.OrdinalIgnoreCase))
             return Undecidable([],
                 $"the newest merge-gate log records verdict {log.Verdict ?? "none"}, not a failure",
@@ -152,6 +169,10 @@ public static partial class GateFailureTriagePolicy
         // outranks every experiment and marker, because no command ever ran.
         if (ProjectDefinitionIssueText.IsInvalidReason(log.Reason))
             return Definition(log.Reason);
+
+        if (string.Equals(log.FailureKind, nameof(BuildTestGateFailureKind.Environment), StringComparison.Ordinal)
+            && GateEnvironmentKinds.NamesOomKill(log.Reason))
+            return Environment(GateEnvironmentKinds.OomKilled, log.Reason, [GateEnvironmentKinds.OomKilled]);
 
         var items = FailingItems(log.Output);
         var flakeClaim = GateFlakeLabelPolicy.Check(log.RetryPerformed, log.FlakyClassification, log.FlakyQuarantined);
@@ -164,7 +185,7 @@ public static partial class GateFailureTriagePolicy
         {
             var markers = new[] { "baseline=red" };
             return items.Count == 0
-                ? Undecidable([], "the integration merge base is red, but the gate log names no failing item to attach a cause to", markers)
+                ? Undecidable([], "the integration merge base is red, but the gate log names no failing item to attach a cause to", markers, GateUndecidableKinds.MissingItems)
                 : new GateFailureTriage(
                     GateFailureClasses.IntegrationBranch,
                     null,
@@ -218,7 +239,7 @@ public static partial class GateFailureTriagePolicy
 
         return Undecidable([],
             "the gate log names no failing item and no environment marker",
-            []);
+            [], GateUndecidableKinds.MissingItems);
     }
 
     /// <summary>
@@ -289,10 +310,10 @@ public static partial class GateFailureTriagePolicy
         => new(GateFailureClasses.Environment, kind, "gate-environment:" + kind, [], reason, null, markers);
 
     private static GateFailureTriage Undecidable(
-        IReadOnlyList<string> items, string missing, IReadOnlyList<string> markers)
+        IReadOnlyList<string> items, string missing, IReadOnlyList<string> markers, string? kind = null)
         => new(
             GateFailureClasses.Undecidable,
-            null,
+            kind,
             items.Count > 0 ? ItemFingerprint(items) : "gate-undecidable:no-items",
             items,
             $"The merge-gate failure could not be classified: {missing}.",

@@ -74,7 +74,24 @@ public sealed record AssignmentOccurrence(string Key, int Revision, DateTime Due
     public string? Principal { get; init; }
     public int? ActivationRevision { get; init; }
     public AssignmentFinishReceipt? Finish { get; init; }
+    public AssignmentExecution? Execution { get; init; }
 }
+
+public sealed record AssignmentUsage(long Tokens = 0, decimal Usd = 0)
+{
+    internal AssignmentUsage Add(AssignmentUsage usage) => new(Tokens + usage.Tokens, Usd + usage.Usd);
+}
+
+public sealed record AssignmentExecution(string State, AssignmentUsage Spent, AssignmentUsage Unreconciled)
+{
+    [System.Text.Json.Serialization.JsonInclude]
+    internal string? PendingReport { get; init; }
+    public DateTime? LastChargeAtUtc { get; init; }
+}
+
+internal sealed record AssignmentClaim(string AssignmentId, string Key, int Revision, string Project, string Card,
+    string Scope, string Deliverable, string FinishCondition, string Model, string Thinking,
+    long TokenLimit, decimal UsdLimit, IReadOnlyList<string> AllowedProjects, AssignmentExecution Execution);
 
 public sealed record InstallationAssignment(string Id, string State, IReadOnlyList<AssignmentRevision> Revisions,
     DateTime? NextDueUtc, DateTime? EarliestAtUtc, int RemainingInRevision,

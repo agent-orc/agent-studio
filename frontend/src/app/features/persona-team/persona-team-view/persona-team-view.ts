@@ -3,7 +3,7 @@ import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/comp
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, Directive, TemplateRef, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, Directive, TemplateRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { firstValueFrom, forkJoin } from 'rxjs';
 import { AuthService } from '../../../services/auth.service';
 import { InstallationTeamComponent } from '../installation-team/installation-team';
@@ -17,6 +17,7 @@ import { PersonaAttributes, PersonaBudget, PersonaEntry, PersonaItem, PersonaRep
 import { GuardianReviewComponent } from '../guardian-review/guardian-review';
 import { DispatchReviewComponent } from '../dispatch-review/dispatch-review';
 import { dispatchRoute } from '../dispatch-review/dispatch-review.model';
+import { PersonaReportCardComponent } from '../persona-report-card/persona-report-card';
 import { WeeklyIssueViewComponent } from '../weekly-issue-view/weekly-issue-view';
 
 interface PersonaStatsContext {
@@ -33,7 +34,7 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
@@ -45,6 +46,8 @@ export class PersonaTeamViewComponent {
   });
   readonly selectedWorkspaces = computed(() => this.workspaces().filter(w => w.id === this.workspaceId()));
   readonly personaId = input<string | null>(null);
+  readonly requestedWorkspaceId = input<string>();
+  readonly issueId = input<string>();
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
   readonly installationOwner = computed(() => this.auth.status()?.user?.role === 'owner');
   private readonly auth = inject(AuthService);
@@ -53,6 +56,8 @@ export class PersonaTeamViewComponent {
   private readonly chat = inject(OrchestratorPanelStateService);
   readonly isOpenPersonaItem = isOpenPersonaItem;
   readonly workspaceId = signal('');
+  readonly researchPersona = signal<PersonaEntry | null>(null);
+  protected readonly pendingResearchRequestIds = new Map<string, string>();
   readonly loading = signal(false);
   readonly error = signal('');
   readonly busy = signal('');
@@ -102,19 +107,31 @@ export class PersonaTeamViewComponent {
   constructor() {
     effect(() => {
       const workspaces = this.workspaces();
-      if (!this.installationRole() && !this.workspaceId() && workspaces.length) this.selectWorkspace(workspaces[0].id);
+      const requested = this.requestedWorkspaceId();
+      const fallback = requested ? '' : workspaces[0]?.id ?? '';
+      const workspace = requested ?? untracked(this.workspaceId);
+      this.workspaceId.set(workspaces.some(entry => entry.id === workspace) ? workspace : fallback);
+    });
+    effect(onCleanup => {
+      if (this.workspaceId() && !this.installationRole() && this.personaId() !== 'magazine') {
+        const request = untracked(() => this.load());
+        onCleanup(() => request?.unsubscribe());
+      }
     });
     effect(() => { const id = this.personaId(); const workspace = this.workspaceId();
-      if (id && workspace && !this.installationRole() && id !== 'line-guardian' && !id.startsWith('dispatch:')) this.loadSheet(workspace, id); });
+      if (id && workspace && !this.installationRole() && id !== 'magazine' && id !== 'line-guardian' && !id.startsWith('dispatch:')) this.loadSheet(workspace, id); });
     effect(() => { const active = this.current()?.activation;
       this.editedAttributes.set(active ? structuredClone(active.attributes) : null); });
   }
-  selectWorkspace(id: string): void { this.workspaceId.set(id); this.load(); }
-  load(): void {
+  changeWorkspace(id: string): void {
+    this.tabs.open({ kind: 'team', personaId: null, workspaceId: id });
+  }
+
+  load() {
     const id = this.workspaceId(); if (!id) return;
     this.loading.set(true); this.error.set('');
     const root = `/api/workspaces/${encodeURIComponent(id)}/personas`;
-    forkJoin({ list: this.http.get<{ personas: PersonaEntry[] }>(root),
+    return forkJoin({ list: this.http.get<{ personas: PersonaEntry[] }>(root),
       budget: this.http.get<PersonaBudget>(`${root}/budget`),
       items: this.http.get<PersonaItem[]>(`${root}/items`),
       reports: this.http.get<PersonaReport[]>(`${root}/reports`) }).subscribe({
@@ -170,7 +187,12 @@ export class PersonaTeamViewComponent {
     finally { this.busy.set(''); }
   }
   openInstallationRole(role: string): void { this.open('installation:' + role); }
-  open(id: string | null): void { this.tabs.open({ kind: 'team', personaId: id }); this.tab.set('feed'); }
+  /** Opens the operator's decision brief for the night that started yesterday (UTC), in this workspace's Magazine. */
+  openOperatorBrief(): void {
+    const start = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    this.tabs.open({ kind: 'magazine', scope: `workspace:${this.workspaceId()}`, slug: `operator-night-${start}`, label: 'Operator brief' });
+  }
+  open(id: string | null): void { this.tabs.open({ kind: 'team', personaId: id, workspaceId: this.workspaceId() }); this.tab.set('feed'); }
   async action(path: string, key: string, rollback?: () => void): Promise<void> {
     if (!this.workspaceId()) return;
     this.busy.set(key); this.error.set('');

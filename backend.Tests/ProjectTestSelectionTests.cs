@@ -43,7 +43,6 @@ public sealed class ProjectTestSelectionTests : IDisposable
     [Theory]
     [InlineData("frontend/src/app/app.ts", "frontend-unit")]
     [InlineData("docs/system/domains/pipeline.md", "docs-check")]
-    [InlineData("backend/Features/Pipeline/Worker.cs", "backend-routine")]
     public void SingleAreaSelectsOnlyItsSuiteAndCommands(string path, string suite)
     {
         var result = Plan(path);
@@ -60,21 +59,22 @@ public sealed class ProjectTestSelectionTests : IDisposable
             Assert.DoesNotContain(result.Commands, command => command.Command.Contains("dotnet"));
         }
         if (suite == "docs-check") Assert.Single(result.Commands);
-        if (suite == "backend-routine")
-            Assert.DoesNotContain(result.Commands, command => command.Command.Contains("npm-frontend"));
         Assert.Equal(Definition.TestSuites.Where(item => item.Category == ProjectTestSuiteCategories.Routine
             && item.Id != suite).Select(item => item.Id), result.Audit.OmittedSuites);
     }
 
     [Theory]
+    // AGT-4641: the backend's process-isolated tests run beside its main suite.
+    [InlineData("backend/Features/Pipeline/Worker.cs", "backend-routine,backend-isolated-routine")]
+    [InlineData("backend.Isolated.Tests/BackendCrashSurfaceIsolatedTests.cs", "backend-routine,backend-isolated-routine")]
     [InlineData("runner/PostMergeRunPlan.cs",
-        "backend-routine,runner-routine,task-server-routine,orchestrator-engine-routine")]
+        "backend-routine,backend-isolated-routine,runner-routine,task-server-routine,orchestrator-engine-routine")]
     [InlineData("runner.Tests/PostMergeRunTests.cs",
-        "backend-routine,runner-routine,task-server-routine,orchestrator-engine-routine")]
-    [InlineData("task-server/TaskServerStore.cs", "backend-routine,task-server-routine,orchestrator-engine-routine")]
-    [InlineData("task-server.Tests/TaskServerStoreTests.cs", "backend-routine,task-server-routine,orchestrator-engine-routine")]
-    [InlineData("orchestrator-engine/OrchestrationStageHandlers.cs", "backend-routine,orchestrator-engine-routine")]
-    [InlineData("orchestrator-engine.Tests/StandaloneReviewLoopCutoverTests.cs", "backend-routine,orchestrator-engine-routine")]
+        "backend-routine,backend-isolated-routine,runner-routine,task-server-routine,orchestrator-engine-routine")]
+    [InlineData("task-server/TaskServerStore.cs", "backend-routine,backend-isolated-routine,task-server-routine,orchestrator-engine-routine")]
+    [InlineData("task-server.Tests/TaskServerStoreTests.cs", "backend-routine,backend-isolated-routine,task-server-routine,orchestrator-engine-routine")]
+    [InlineData("orchestrator-engine/OrchestrationStageHandlers.cs", "backend-routine,backend-isolated-routine,orchestrator-engine-routine")]
+    [InlineData("orchestrator-engine.Tests/StandaloneReviewLoopCutoverTests.cs", "backend-routine,backend-isolated-routine,orchestrator-engine-routine")]
     public void DotNetAreasSelectTheirDependentRoutineSuites(string path, string suites)
     {
         var result = Plan(path);
@@ -131,7 +131,8 @@ public sealed class ProjectTestSelectionTests : IDisposable
         Assert.Equal(individual.SelectMany(plan => plan.PreparationCommands!).Distinct().Order(),
             batch.PreparationCommands!.Order());
         Assert.False(batch.Audit.FullSuiteRequired);
-        Assert.Equal(["backend-routine", "task-server-routine", "orchestrator-engine-routine", "frontend-unit", "docs-check"],
+        Assert.Equal(["backend-routine", "backend-isolated-routine", "task-server-routine", "orchestrator-engine-routine",
+                "frontend-unit", "docs-check"],
             batch.Audit.SelectedSuites);
         Assert.Equal(["tools-contract", "runner-routine"], batch.Audit.OmittedSuites);
     }

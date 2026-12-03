@@ -25,6 +25,7 @@ public static class PipelineHealthConventions
     public const string IntegrationLaneDivergedKind = "integration-lane-diverged";
     public const string BatchAdmissionFailedKind = "batch-admission-failed";
     public const string GateHostUnreachableKind = "gate-host-unreachable";
+    public const string OrchestrationApplicationStalledKind = "orchestration-application-stalled";
 }
 
 public sealed record PipelineGateContext(
@@ -373,6 +374,7 @@ public sealed partial class PipelineHealthService
                 or PipelineHealthConventions.IntegrationLaneDivergedKind
                 or PipelineHealthConventions.BatchAdmissionFailedKind
                 or PipelineHealthConventions.GateHostUnreachableKind
+                or PipelineHealthConventions.OrchestrationApplicationStalledKind
                 or ResultPushJournal.DeliveryKind or ResultPushJournal.IncidentKind)
             || _currentAlerts.ContainsKey(project + "\0" + ReviewClaimStallIdentity);
         return new PipelineHealthSnapshot(
@@ -779,6 +781,32 @@ public sealed partial class PipelineHealthService
                 .ToArray();
             return PipelineHealthDetector.MeasureLane(lane, queuedAt, exits[lane], nowUtc);
         }).ToArray();
+    }
+
+    internal void ObserveOverdueOrchestrationApplications(
+        IReadOnlyList<MonolithOrchestrationOccurrence> overdue, DateTime now)
+    {
+        const string kind = PipelineHealthConventions.OrchestrationApplicationStalledKind;
+        var projects = _scanner.GetWatchPaths().ToLookup(path => path.Name, StringComparer.OrdinalIgnoreCase);
+        var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in overdue)
+        {
+            var run = item.Run;
+            var identity = $"{kind}:{run.RunId}";
+            open.Add(run.ProjectId + "\0" + identity);
+            EmitAlert(run.ProjectId, projects[run.ProjectId].FirstOrDefault()?.Path,
+                new PipelineHealthAlert(kind, "high",
+                    $"{run.TaskId} is waiting for engine decision {run.RunId} to be applied.",
+                    $"The decision entered application at {MonolithOrchestrationStore.SubmittedAt(item):O} "
+                    + "and has no recorded application result.",
+                    now, run.TaskId), identity);
+        }
+        foreach (var key in _currentAlerts.Keys.Where(key => key.Contains("\0" + kind + ":", StringComparison.Ordinal)
+                     && !open.Contains(key)))
+        {
+            _currentAlerts.TryRemove(key, out _);
+            _lastAlertAt.TryRemove(key, out _);
+        }
     }
 
     private void EmitAlert(
