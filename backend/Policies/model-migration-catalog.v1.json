@@ -1,5 +1,5 @@
 {
-  "version": "2026-11-28",
+  "version": "2026-11-29",
   "wikiPath": "docs/system/domains/model-routing-policy.md",
   "migrations": [
     {
@@ -21,7 +21,8 @@
       "to": "claude-opus-5-5",
       "family": "claude-opus",
       "safeAuto": false,
-      "reason": "Proposal only: no local outcome evidence supports automatic migration."
+      "thinkingLevel": "medium",
+      "reason": "Review the newer model on an equivalent workload before adopting it."
     },
     {
       "from": "gpt-5.6-sol",
@@ -39,45 +40,67 @@
     },
     {
       "from": "claude-opus-4-8",
-      "to": "claude-opus-5",
+      "to": "claude-opus-5-5",
       "family": "claude-opus",
-      "safeAuto": true,
-      "reason": "Same family, newer generation, same reasoning ladder shape."
+      "safeAuto": false,
+      "thinkingLevel": "medium",
+      "reason": "Review the newer model on an equivalent workload before adopting it."
     },
     {
       "from": "claude-opus-4-7",
-      "to": "claude-opus-5",
+      "to": "claude-opus-5-5",
       "family": "claude-opus",
-      "safeAuto": true,
-      "reason": "Same family, newer generation, same reasoning ladder shape."
+      "safeAuto": false,
+      "thinkingLevel": "medium",
+      "reason": "Review the newer model on an equivalent workload before adopting it."
     },
     {
       "from": "claude-opus-4-6",
-      "to": "claude-opus-5",
+      "to": "claude-opus-5-5",
       "family": "claude-opus",
-      "safeAuto": true,
-      "reason": "Same family, newer generation, same reasoning ladder shape."
+      "safeAuto": false,
+      "thinkingLevel": "medium",
+      "reason": "Review the newer model on an equivalent workload before adopting it."
     },
     {
       "from": "claude-opus-4-5",
-      "to": "claude-opus-5",
+      "to": "claude-opus-5-5",
       "family": "claude-opus",
-      "safeAuto": true,
-      "reason": "Same family, newer generation, same reasoning ladder shape."
+      "safeAuto": false,
+      "thinkingLevel": "medium",
+      "reason": "Review the newer model on an equivalent workload before adopting it."
     },
     {
       "from": "claude-sonnet-4-6",
-      "to": "claude-sonnet-5",
+      "to": "claude-sonnet-5-5",
       "family": "claude-sonnet",
-      "safeAuto": true,
-      "reason": "Same family, newer generation, same reasoning ladder shape."
+      "safeAuto": false,
+      "thinkingLevel": "medium",
+      "reason": "Review the newer model on an equivalent workload before adopting it."
     },
     {
       "from": "claude-sonnet-4-5",
-      "to": "claude-sonnet-5",
+      "to": "claude-sonnet-5-5",
       "family": "claude-sonnet",
-      "safeAuto": true,
-      "reason": "Same family, newer generation, same reasoning ladder shape."
+      "safeAuto": false,
+      "thinkingLevel": "medium",
+      "reason": "Review the newer model on an equivalent workload before adopting it."
+    },
+    {
+      "from": "claude-sonnet-5",
+      "to": "claude-sonnet-5-5",
+      "family": "claude-sonnet",
+      "safeAuto": false,
+      "thinkingLevel": "medium",
+      "reason": "Review the newer model on an equivalent workload before adopting it."
+    },
+    {
+      "from": "claude-haiku-4-5",
+      "to": "claude-haiku-5-5",
+      "family": "claude-haiku",
+      "safeAuto": false,
+      "thinkingLevel": "low",
+      "reason": "Start with low effort for bounded steps and verify the result."
     }
   ]
 }

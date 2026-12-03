@@ -20,7 +20,7 @@ namespace AgentStudio.Tests;
 /// deliberately stay out of the gate. All writes target a private temp fixture.
 /// </summary>
 [Trait("Category", "MachineBound")]
-public sealed class BoardEndpointBenchmarks(ITestOutputHelper output)
+public sealed partial class BoardEndpointBenchmarks(ITestOutputHelper output)
 {
     [SkippableTheory]
     [InlineData(1_000)]
@@ -204,16 +204,19 @@ public sealed class BoardEndpointBenchmarks(ITestOutputHelper output)
         return document.RootElement.Clone();
     }
 
-    private static void Seed(string watch, int count)
+    private static void Seed(string watch, int count, string[]? projects = null)
     {
-        foreach (var state in TaskStates.All) Directory.CreateDirectory(Path.Combine(watch, state));
+        if (projects is null)
+            foreach (var state in TaskStates.All) Directory.CreateDirectory(Path.Combine(watch, state));
         for (var i = 1; i <= count; i++)
         {
-            var state = i <= count * 85 / 100 ? TaskStates.Completed
+            var state = projects is not null && i <= count * 85 / 100 ? TaskStates.Archive
+                : i <= count * 85 / 100 ? TaskStates.Completed
                 : i <= count * 90 / 100 ? TaskStates.Backlog
                 : i <= count * 95 / 100 ? TaskStates.Ready
                 : i <= count * 98 / 100 ? TaskStates.HumanReview : TaskStates.AutoReview;
-            var folder = Path.Combine(watch, state, $"card-{i:D5}");
+            var folder = projects is null ? Path.Combine(watch, state, $"card-{i:D5}")
+                : TaskStorageLayout.JobDir(projects[(i - 1) % projects.Length], i, $"PERF-{i}");
             Directory.CreateDirectory(Path.Combine(folder, "logs"));
             Directory.CreateDirectory(Path.Combine(folder, "results"));
             File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
@@ -228,6 +231,8 @@ public sealed class BoardEndpointBenchmarks(ITestOutputHelper output)
                     files = new[] { "backend/Features/Tasks/TaskScannerService.cs" },
                 }).ToArray(),
             }));
+            if (projects is not null)
+                File.SetLastWriteTimeUtc(Path.Combine(folder, "task.json"), new DateTime(2026, 11, 1, 12, 0, 0, DateTimeKind.Utc));
             File.WriteAllText(Path.Combine(folder, "prompt.md"), string.Concat(Enumerable.Repeat(
                 "Measure the board projection. Preserve task identity and published mutation ordering.\n", 40)));
             File.WriteAllText(Path.Combine(folder, "status.md"), "Implemented and verified the scoped task projection.\n");

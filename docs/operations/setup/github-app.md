@@ -271,10 +271,11 @@ workspace export receipt requires commits published and the resulting remote
 commit ID. Use an export with pending changes, verify the destination branch
 advanced to the expected commit, then record the effective grant from owner
 records. A status check with zero commits ahead does not establish a write.
-Task Server journals acknowledged workspace updates until the inventory
-transaction commits. If journaling fails, it tries to commit the observation
-directly. If both writes fail, the running service retains the observation
-and retries before another push. A restart can replay a journaled observation.
-If the service stops before either write succeeds, or a push ends without an
-acknowledgement, verify the remote commit and grant through the owner receipt
-workflow.
+Task Server reserves a journal before running Git. If it cannot reserve the
+journal, it leaves the commits queued for a later push. After Git acknowledges
+an update, Task Server flushes the observation to the journal before reporting
+success. A restart replays the observation until the inventory transaction
+commits. If writing to the reserved journal fails, Task Server tries SQLite
+directly and holds the observation for retry if that write fails too. If a
+push ends before Task Server can record its acknowledgement, verify the
+remote commit and grant through the owner receipt workflow.

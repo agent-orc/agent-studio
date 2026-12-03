@@ -1426,6 +1426,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
 
     private void SaveLocked(SecurityState state)
     {
+        using var change = BeginAuthorityChange();
         var factorEnded = EndConfirmedOperatorSessionsLocked(state, (_, session) => !ConfirmingPersonHasFactor(state, session), Now, null);
         var factorCancelled = CancelEndedSessionApprovalsLocked(state, factorEnded, Now, "confirming person has no second factor");
         Directory.CreateDirectory(SecurityFolder);

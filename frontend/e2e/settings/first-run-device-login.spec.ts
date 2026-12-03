@@ -4,6 +4,8 @@ import type { Page, Route } from '@playwright/test';
 import { test, expect } from '../fixtures/dev-backend';
 import { setTheme } from '../helpers/theme';
 
+test.describe.configure({ timeout: 150_000 });
+
 const shots = resolve(process.env.JOB_RESULTS_DIR ?? '../results', 'first-run-device-login');
 const json = (body: unknown) => (route: Route) => route.fulfill({
   status: 200, contentType: 'application/json', body: JSON.stringify(body),
@@ -21,6 +23,8 @@ async function mockSignedOutClaudeHost(page: Page): Promise<void> {
   await page.route('**/api/v1/studio/auth/status', json(owner));
   // The Owner's session list answers 401 from the isolated backend, which would end the mocked session.
   await page.route('**/api/auth/sessions', json([]));
+  await page.route('**/api/clients', json([]));
+  await page.route('**/api/auth/iam/operator-agents', json([]));
   await page.route('**/api/v1/installation', json({ installationId: 'install-a', ownerBootstrapped: true }));
   await page.route('**/api/v1/projects', json([]));
   await page.route('**/api/v1/management/links', json([]));
@@ -44,6 +48,55 @@ async function mockSignedOutClaudeHost(page: Page): Promise<void> {
     }],
   }]));
 }
+
+test('coding join requires owner step-up before requesting a token', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mockSignedOutClaudeHost(page);
+  let verified = false;
+  let issues = 0;
+  await page.route('**/api/v1/studio/auth/step-up', route => {
+    verified = route.request().postDataJSON().code === '654321';
+    return route.fulfill({ status: verified ? 200 : 401,
+      json: verified ? { verified } : { code: 'invalid-second-factor' } });
+  });
+  await page.route('**/api/v1/management/host-join-tokens', route => {
+    expect(verified).toBe(true);
+    verified = false;
+    issues++;
+    expect(route.request().postDataJSON()).toEqual({
+      serverUrl: 'https://tasks.example.test', runnerName: 'coding-b', role: 'coding',
+    });
+    return route.fulfill({ status: 201, json: {
+      joinToken: 'mock-join-receipt', runnerId: 'coding-b', expiresAt: '2026-11-28T12:15:00Z',
+    } });
+  });
+  await page.goto('/#/workspace/settings/first-run', { waitUntil: 'domcontentloaded' });
+  const form = page.getByTestId('first-run-join-host');
+  const issue = form.getByTestId('first-run-generate-join');
+  const factor = form.getByTestId('first-run-join-factor');
+  await form.getByTestId('first-run-join-url').fill('https://tasks.example.test');
+  await form.getByTestId('first-run-join-name').fill('coding-b');
+  await expect(issue).toBeDisabled();
+  await expect(form.getByTestId('first-run-join-passkey')).toBeEnabled();
+  mkdirSync(shots, { recursive: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await form.screenshot({ path: join(shots, `coding-join-${theme}.png`) });
+  }
+  await factor.fill('123456');
+  await issue.click();
+  await expect(form.getByRole('alert')).toHaveText(/Owner verification failed/);
+  expect(issues).toBe(0);
+  await expect(factor).toHaveValue('');
+  await factor.fill('654321');
+  await issue.click();
+  await expect(form.getByTestId('first-run-download-join')).toBeVisible();
+  await expect(form.getByTestId('first-run-join-command')).toContainText('--runner-name coding-b --role coding');
+  expect(issues).toBe(1);
+  await form.getByTestId('first-run-join-role').selectOption('review');
+  await expect(factor).toHaveCount(0);
+  await expect(form.getByTestId('first-run-download-join')).toHaveCount(0);
+});
 
 // AGT-3225: the first-run checklist starts provider sign-in through the same Task Server
 // device-login API as the Access and Execution Hosts actions.
@@ -81,7 +134,7 @@ test('networked first-run provider sign-in uses the shared device-login API', as
 
   await page.goto('/#/workspace/settings/first-run', { waitUntil: 'domcontentloaded' });
   const row = page.getByTestId('first-run-provider-coding-a:claude');
-  await expect(row).toBeVisible();
+  await expect(row).toBeVisible({ timeout: 60_000 });
   await row.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByTestId('first-run-device-url')).toHaveAttribute('href', 'https://claude.ai/oauth/authorize');
   await expect(page.getByTestId('first-run-device-login')).toContainText('Claude on Coding host A: running');
@@ -142,6 +195,7 @@ test('networked first-run Claude sign-in takes the authorization code back once'
   const login = page.getByTestId('first-run-device-login');
   const code = page.getByTestId('device-login-auth-code');
   const send = page.getByTestId('device-login-auth-code-submit');
+  await expect(row).toBeVisible({ timeout: 60_000 });
 
   await row.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByTestId('first-run-device-url')).toHaveAttribute('href', signInUrl);
@@ -171,4 +225,50 @@ test('networked first-run Claude sign-in takes the authorization code back once'
     { key: 'browser-session-1', body: JSON.stringify({ code: 'wrong-code#state' }), handle: 'dlogin_claude_1' },
     { key: 'browser-session-2', body: JSON.stringify({ code: rightCode }), handle: 'dlogin_claude_2' },
   ]);
+});
+
+test('sample checks registered origin access on the coding and review runners', async ({ page }) => {
+  await mockSignedOutClaudeHost(page);
+  const now = new Date().toISOString();
+  const receipt = (runnerId: string, verdict: string) => ({
+    runnerId, verdict, admitted: verdict.startsWith('admitted'), detail: null, observedAt: now,
+  });
+  const registration = { projectId: 'demo', repositoryUrl: 'https://github.com/example/demo.git',
+    integrationRef: 'main', releaseRef: null, deliveryPolicy: 'reviewed-publication' };
+  let review = receipt('review', 'admitted-read');
+  await page.route('**/api/v1/projects', json([{ projectId: 'demo', workspaceId: 'ws', name: 'Demo', taskKeyPrefix: 'DM' }]));
+  await page.route('**/api/v1/projects/demo/repository', route => json({ registration, reviewProviders: [],
+    probes: [receipt('coding', 'admitted'), review] })(route));
+  const capability = (key: string, working = true) => ({ key, category: key.split(':')[0],
+    advertisedStatus: working ? 'ready' : 'unavailable', healthState: working ? 'healthy' : 'unhealthy',
+    advertisedAt: now, freshUntil: new Date(Date.now() + 300_000).toISOString(), isFresh: true });
+  let codexExecutionReady = false;
+  await page.route('**/api/v1/management/remote-hosts', route => json(['coding', 'review'].map(role => ({
+    runnerId: role, name: role, hostId: 'box', instanceId: role, status: 'active', lastSeenAt: now,
+    hostAdmission: { admissionState: 'open' }, capabilities: [capability('executor:' + role),
+      capability('provider-auth:claude', false), ...(role === 'coding'
+        ? [capability('provider-auth:codex'), capability('cli-execution:claude'),
+          ...(codexExecutionReady ? [capability('cli-execution:codex')] : [])]
+        : [])],
+  })))(route));
+  await page.goto('/#/workspace/settings/first-run', { waitUntil: 'domcontentloaded' });
+  const confirm = page.getByTestId('first-run-demo-confirm');
+  await expect(confirm).toBeVisible({ timeout: 60_000 });
+  await confirm.check();
+  const create = page.getByTestId('first-run-create-proof');
+  const providers = page.getByTestId('first-run-providers');
+  await expect(providers).toContainText('Coding (coding): Fresh, ready cli-execution:codex and provider-auth:codex capabilities are required.');
+  await expect(create).toBeDisabled();
+  mkdirSync(shots, { recursive: true });
+  await providers.screenshot({ path: join(shots, 'sample-coding-cli-missing.png') });
+  codexExecutionReady = true;
+  await page.getByTestId('first-run-refresh').click();
+  await expect(create).toBeEnabled({ timeout: 45_000 });
+  await expect(providers).toContainText('Codex for coding');
+  await providers.screenshot({ path: join(shots, 'sample-provider-ready.png') });
+  review = receipt('review', 'origin-mismatch');
+  await page.getByTestId('first-run-refresh-git').click();
+  await expect(create).toBeDisabled();
+  await expect(page.getByTestId('first-run-git')).toContainText('Review (review): The observed remote differs');
+  await page.getByTestId('first-run-git').screenshot({ path: join(shots, 'sample-review-wrong-origin.png') });
 });

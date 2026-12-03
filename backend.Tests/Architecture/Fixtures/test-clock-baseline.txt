@@ -37,7 +37,7 @@ wall-clock backend.Tests/AutoReviewPostProcessingWorkerTests.cs 3
 wall-clock backend.Tests/AutoReviewQueueStagnationWatchdogAttemptAuthorityTests.cs 1
 wall-clock backend.Tests/AutoReviewRestartDrillTests.cs 12
 wall-clock backend.Tests/BackendCarExecutionParityTests.cs 3
-wall-clock backend.Tests/BackendCrashSurfaceTests.cs 3
+wall-clock backend.Tests/BackendCrashSurfaceTests.cs 2
 wall-clock backend.Tests/BatchMoveJobTests.cs 2
 wall-clock backend.Tests/BoardConditionalReadTests.cs 6
 wall-clock backend.Tests/BoardMergeStatusServiceTests.cs 1
@@ -332,7 +332,6 @@ fixed-date backend.Tests/FileGenerationIndexTests.cs
 fixed-date backend.Tests/FixtureFilterTests.cs
 fixed-date backend.Tests/Fixtures/UpdateService/FakeBackendHarness.cs
 fixed-date backend.Tests/FollowUpAdmissionPolicyTests.cs
-fixed-date backend.Tests/GateEnvironmentRetryServiceTests.cs
 fixed-date backend.Tests/GateEnvironmentReviewLookupTests.cs
 fixed-date backend.Tests/GateResultCachePolicyTests.cs
 fixed-date backend.Tests/GeminiEventAdapterTests.cs

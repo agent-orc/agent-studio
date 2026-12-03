@@ -1,3 +1,4 @@
+using AgentStudio.Operator;
 using System.Collections.Immutable;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -467,7 +468,11 @@ public class ClientIdentityStore
         bool claimed,
         int? seedMaxParallelism = null,
         int? effectiveMaxParallelism = null,
-        DateTime? effectiveMaxParallelismAppliedAt = null)
+        DateTime? effectiveMaxParallelismAppliedAt = null,
+        string? claimProject = null,
+        string? claimTask = null,
+        string? claimLease = null,
+        DateTime? claimAcquiredAt = null)
     {
         EnsureLoaded();
         lock (_lock)
@@ -509,12 +514,17 @@ public class ClientIdentityStore
                     ? (effectiveMaxParallelismAppliedAt ?? DateTime.UtcNow).ToUniversalTime()
                     : existing.RunnerEffectiveMaxParallelismAppliedAt,
                 RunnerLastClaimAt = claimed ? DateTime.UtcNow : existing.RunnerLastClaimAt,
+                CapacityTrials = claimed && claimProject is not null && claimTask is not null && claimLease is not null
+                    && claimAcquiredAt is { } acquired
+                    ? AddTrialClaim(existing, claimProject, new(claimTask, claimLease, acquired), projectedActiveSlots)
+                    : existing.CapacityTrials,
                 Kind = existing.RetireRequestedAt is not null
                     && activeSlots is not null
                     && activeSlots.Value <= 0
                     ? ClientIdentityKind.Retired : existing.Kind
             };
-            WriteLocked(updated);
+            if (ReferenceEquals(updated.CapacityTrials, existing.CapacityTrials)) WriteLocked(updated);
+            else WriteTrialLocked(updated);
             SetRecordLocked(updated);
             return updated;
         }
@@ -545,22 +555,15 @@ public class ClientIdentityStore
             if (!_byId.TryGetValue(id, out var existing)
                 || existing.Kind == ClientIdentityKind.Retired) return null;
 
-            var ceiling = PositiveCeiling(maxParallelism ?? existing.RunnerDesiredMaxParallelism);
-            var updated = existing with
-            {
-                RunnerDesiredMaxParallelism = ceiling,
-                RunnerTargetLoadPercent = HostCapacityPolicy.ClampTargetLoad(
-                    targetLoadPercent
-                    ?? existing.RunnerTargetLoadPercent
+            var updated = WithRunnerCapacity(existing, new(
+                PositiveCeiling(maxParallelism ?? existing.RunnerDesiredMaxParallelism),
+                HostCapacityPolicy.ClampTargetLoad(targetLoadPercent ?? existing.RunnerTargetLoadPercent
                     ?? HostCapacityPolicy.DefaultTargetLoadPercent),
-                RunnerRampStrategy = RunnerRampStrategies.Normalize(
-                    rampStrategy ?? existing.RunnerRampStrategy),
-                RunnerCapacityUpdatedAt = DateTime.UtcNow,
-                RunnerAvailableSlots = ceiling is { } known
-                    ? HostCapacityPolicy.FreeSlots(known, existing.RunnerActiveSlots ?? 0)
-                    : existing.RunnerAvailableSlots
-            };
-            WriteLocked(updated);
+                RunnerRampStrategies.Normalize(rampStrategy ?? existing.RunnerRampStrategy),
+                NextCapacityRevision(existing.RunnerCapacityUpdatedAt, DateTime.UtcNow)));
+            // A failed directory sync after the rename must reload the visible
+            // revision so a later trial restore cannot overwrite this edit.
+            WriteTrialLocked(updated);
             SetRecordLocked(updated);
             _logger.LogInformation(
                 "runner-capacity-updated client={ClientId} ceiling={Ceiling} targetLoad={TargetLoad} ramp={Ramp}",
@@ -588,6 +591,91 @@ public class ClientIdentityStore
             var updated = SetRunnerCapacity(id, replacement, null, null);
             return updated?.RunnerDesiredMaxParallelism == replacement ? updated.RunnerCapacityUpdatedAt : null;
         }
+    }
+
+    internal CapacityTrialRecord UpdateCapacityTrial(string id,
+        Func<ClientIdentity, IEnumerable<CapacityTrialRecord>, CapacityTrialRecord> change)
+    {
+        EnsureLoaded();
+        lock (_lock)
+        {
+            if (!_byId.TryGetValue(id, out var existing))
+                throw new OperatorAdmissionException(404, "runner-not-found");
+            var trials = existing.CapacityTrials ?? [];
+            var next = change(existing, _byId.Values.SelectMany(UnrestoredCapacityTrials));
+            var previous = trials.SingleOrDefault(trial => trial.Id == next.Id);
+            if (ReferenceEquals(previous, next)) return next;
+            var updated = existing with { CapacityTrials = [.. trials.Where(trial => trial.Id != next.Id), next] };
+            var targets = previous is null ? next.After : previous.Restored is null ? next.Restored : null;
+            if (targets is not null)
+            {
+                if (existing.Kind == ClientIdentityKind.Retired)
+                    throw new OperatorAdmissionException(409, "runner-retired");
+                updated = WithRunnerCapacity(updated, targets);
+            }
+            WriteTrialLocked(updated);
+            SetRecordLocked(updated);
+            return next;
+        }
+    }
+
+    internal static IEnumerable<CapacityTrialRecord> UnrestoredCapacityTrials(ClientIdentity runner)
+    {
+        if (runner.CapacityTrials is null) return [];
+        var configured = CapacityTrialTargets.From(runner);
+        return runner.CapacityTrials.Where(trial => trial.Restored is null && trial.After == configured);
+    }
+
+    private void WriteTrialLocked(ClientIdentity updated)
+    {
+        try { WriteLocked(updated); }
+        catch (DirectoryDurabilityException)
+        {
+            // Recover a visible rename before any writer uses the cached identity again.
+            TryReloadIdentityLocked(updated.Id);
+            throw;
+        }
+    }
+
+    internal void ConfirmCapacityTrialDurability(string id) =>
+        AtomicJsonFileWriter.FlushDirectory(Path.Combine(IdentitiesFolder, id + ".json"));
+
+    internal static DateTime NextCapacityRevision(DateTime? previous, DateTime now) =>
+        previous >= now ? previous.Value.AddTicks(1) : now;
+
+    private static ClientIdentity WithRunnerCapacity(ClientIdentity record, CapacityTrialTargets targets) => record with
+    {
+        RunnerDesiredMaxParallelism = targets.MaxParallelism,
+        RunnerTargetLoadPercent = targets.TargetLoadPercent,
+        RunnerRampStrategy = targets.Profile,
+        RunnerCapacityUpdatedAt = targets.Revision,
+        RunnerAvailableSlots = targets.MaxParallelism is { } ceiling
+            ? HostCapacityPolicy.FreeSlots(ceiling, record.RunnerActiveSlots ?? 0)
+            : record.RunnerAvailableSlots,
+    };
+
+    private static IReadOnlyList<CapacityTrialRecord>? AddTrialClaim(ClientIdentity runner,
+        string project, CapacityTrialClaim claim, int? active)
+    {
+        // Attribute by the lease's acquisition time, not by arrival: a lease
+        // acquired inside the trial window counts even when its activity update
+        // or replay arrives after the stop or the restore.
+        // A lease acquired at the stop instant belongs to the stopped trial;
+        // when a replacement trial starts at that instant the newest one wins.
+        var live = runner.CapacityTrials?.Where(trial =>
+            string.Equals(trial.Scope.Project, project, StringComparison.OrdinalIgnoreCase)
+            && claim.AcquiredAt >= trial.StartedAt && claim.AcquiredAt < trial.Plan.EndsAt
+            && (trial.StoppedAt is not { } stopped || claim.AcquiredAt <= stopped))
+            .MaxBy(trial => trial.StartedAt);
+        if (live is null || live.Claims.Any(prior => prior.LeaseId == claim.LeaseId)) return runner.CapacityTrials;
+        var running = live.StoppedAt is null && live.Restored is null;
+        return [.. runner.CapacityTrials!.Select(trial => trial.Id == live.Id
+            ? live with
+            {
+                Claims = [.. live.Claims, claim],
+                PeakActiveSlots = running ? CapacityTrialRecord.Peak(live.PeakActiveSlots, active) : live.PeakActiveSlots,
+            }
+            : trial)];
     }
 
     private static int? PositiveCeiling(int? value)

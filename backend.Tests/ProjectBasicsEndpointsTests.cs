@@ -1,13 +1,16 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using AgentStudio.Host;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
+using Contract = AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tests;
 
@@ -24,6 +27,9 @@ public sealed class ProjectBasicsEndpointsTests
             using var client = factory.CreateClient();
             client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
             var project = await CreateProject(client, "Consumer Override Project", "COP");
+            factory.Services.GetRequiredService<V1ReviewExecutorRegistry>().Register("review", new(
+                "review", "host-review", "instance-review", "1.0.0", Contract.TaskServerProtocol.Current,
+                [Contract.ReviewCapabilities.ReviewExecutor]));
             var response = await client.PutAsJsonAsync(
                 $"/api/projects/{Uri.EscapeDataString(project.DisplayName)}/pipeline-step",
                 new SetPipelineStepRequest
@@ -59,6 +65,192 @@ public sealed class ProjectBasicsEndpointsTests
             Assert.True(requirementFit.GetProperty("overridesWorkspace").GetBoolean());
         }
         finally { DeleteBestEffort(root); }
+    }
+
+    [Theory]
+    [InlineData("aspect-visual-review")]
+    [InlineData("post-ui-visual-verdict")]
+    public async Task PutPipelineStep_UsesEligibleHostsModelProbes(string stepId)
+    {
+        var root = TempPath("pipeline-step-host-model");
+        Directory.CreateDirectory(root);
+        try
+        {
+            var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 12, 0, 0, TimeSpan.Zero));
+            await using var fixture = BuildFactory(root);
+            await using var factory = fixture.WithWebHostBuilder(builder =>
+                builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock)));
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            var project = await CreateProject(client, "Model Probe Project", "MPP");
+            var registry = factory.Services.GetRequiredService<V1ReviewExecutorRegistry>();
+            var path = $"/api/projects/{Uri.EscapeDataString(project.DisplayName)}/pipeline-step";
+            var request = new SetPipelineStepRequest
+            {
+                StepId = stepId, PipelineType = PipelineTypes.Bug,
+                CliType = "claude", Model = "claude-sonnet-5-5", ThinkingLevel = "medium",
+            };
+            Advertise("coding", Contract.CapabilityProtocol.CodingExecutor, "ready", 1);
+
+            using var noHosts = await client.PutAsJsonAsync(path, request);
+            Assert.Equal(HttpStatusCode.BadRequest, noHosts.StatusCode);
+            Assert.Contains("No eligible execution hosts", await noHosts.Content.ReadAsStringAsync());
+            var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+            Assert.Null(PipelineTypeSettings.ForType(settings.Get(project.DisplayName), PipelineTypes.Bug)?.PipelineSteps?
+                .GetValueOrDefault(stepId));
+
+            Advertise("review-a", Contract.CapabilityProtocol.ReviewExecutor, "unavailable", 1);
+
+            using var refused = await client.PutAsJsonAsync(path, request);
+            Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+            var message = await refused.Content.ReadAsStringAsync();
+            Assert.Contains("host-review-a", message);
+            Assert.Contains("claude-haiku-5-5", message);
+            Assert.DoesNotContain("host-coding", message);
+            Assert.Null(PipelineTypeSettings.ForType(settings.Get(project.DisplayName), PipelineTypes.Bug)?.PipelineSteps?
+                .GetValueOrDefault(stepId));
+
+            registry.Register("review-b", new("review-b", "host-review-b", "instance-review-b", "1.0.0",
+                Contract.TaskServerProtocol.Current, [Contract.ReviewCapabilities.ReviewExecutor, Contract.ReviewCapabilities.VisionReview]));
+            using var warning = await client.PutAsJsonAsync(path, request);
+            Assert.Equal(HttpStatusCode.OK, warning.StatusCode);
+            Assert.Contains("is unknown on", await warning.Content.ReadAsStringAsync());
+
+            Advertise("review-b", Contract.CapabilityProtocol.ReviewExecutor, "ready", 2);
+            using var accepted = await client.PutAsJsonAsync(path, request);
+            Assert.Equal(HttpStatusCode.OK, accepted.StatusCode);
+            using var acceptedBody = JsonDocument.Parse(await accepted.Content.ReadAsStringAsync());
+            Assert.Equal(JsonValueKind.Null, acceptedBody.RootElement.GetProperty("modelAcceptanceWarning").ValueKind);
+            Assert.Equal("medium", PipelineTypeSettings.ForType(settings.Get(project.DisplayName), PipelineTypes.Bug)!
+                .PipelineSteps![stepId].ThinkingLevel);
+
+            var inventory = await client.GetFromJsonAsync<Contract.HostModelAcceptanceDto[]>(
+                "/api/host-model-acceptance?provider=claude&model=claude-sonnet-5-5");
+            Assert.Contains(inventory!, host => host.RunnerId == "review-a"
+                && host.Models.Any(probe => probe is { Model: "claude-sonnet-5-5", Status: "unavailable" }));
+            Assert.Contains(inventory!, host => host.RunnerId == "review-b"
+                && host.Models.Any(probe => probe is { Model: "claude-sonnet-5-5", Status: "ready" }));
+
+            void Advertise(string runner, string role, string status, long generation)
+            {
+                var registrationRole = role == Contract.CapabilityProtocol.CodingExecutor
+                    ? Contract.ReviewCapabilities.CodingExecutor : Contract.ReviewCapabilities.ReviewExecutor;
+                var keys = new[] { registrationRole, Contract.ReviewCapabilities.VisionReview };
+                if (generation == 1)
+                    registry.Register(runner, new(runner, $"host-{runner}", $"instance-{runner}", "1.0.0",
+                        Contract.TaskServerProtocol.Current, keys));
+                registry.AdvertiseCapabilities(runner, new(runner, $"instance-{runner}",
+                    Contract.CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 300, generation,
+                    [
+                        new(role, "executor", "ready"),
+                        new(Contract.ReviewCapabilities.VisionReview, "review", "ready"),
+                        new(Contract.CapabilityProtocol.ModelAcceptance("claude", "claude-haiku-5-5"), "model-acceptance", "ready"),
+                        new(Contract.CapabilityProtocol.ModelAcceptance("claude", "claude-sonnet-5-5"), "model-acceptance", status),
+                    ]));
+            }
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    [Fact]
+    public async Task Standalone_blocker_read_reports_failure_and_replan_uses_the_default_after_clearing_the_override()
+    {
+        var root = TempPath("standalone-blocked-review");
+        Directory.CreateDirectory(root);
+        try
+        {
+            const string origin = "http://task-server.test";
+            const string projectName = "Blocked Review Project";
+            var watchPath = Directory.CreateDirectory(Path.Combine(root, "project")).FullName;
+            var authority = new BlockedReviewAuthority();
+            await using var fixture = new TestHostFactory();
+            await using var factory = fixture.WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Test");
+                builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["TaskRepository"] = root,
+                    ["Logging:BackendFile:LogDirectory"] = Path.Combine(root, "logs"),
+                    ["WatchPaths:0:Name"] = projectName,
+                    ["WatchPaths:0:Path"] = watchPath,
+                    ["WatchPaths:0:RootPath"] = watchPath,
+                    ["TaskServer:BaseUrl"] = origin,
+                    [ReviewAspectModelPolicy.CliSetting] = "codex",
+                    [ReviewAspectModelPolicy.ModelSetting] = PipelineStepModelDefaults.QualityModel,
+                }));
+                builder.ConfigureTestServices(services =>
+                {
+                    TestHostFactory.RemoveBackgroundHostedServices(services);
+                    services.AddHttpClient(TaskServerPlaneProxy.ClientName, client => client.BaseAddress = new Uri(origin))
+                        .ConfigurePrimaryHttpMessageHandler(() => authority);
+                });
+            });
+            using var client = factory.CreateClient();
+            client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+            using var legacyTasks = await client.GetAsync("/api/tasks/grouped");
+            Assert.Equal(HttpStatusCode.NotFound, legacyTasks.StatusCode);
+            var path = $"/api/projects/{Uri.EscapeDataString(projectName)}";
+            var settings = factory.Services.GetRequiredService<ProjectSettingsService>();
+            settings.SetPipelineStep(projectName, PipelineTypes.Bug, BlockedReviewAuthority.StepId,
+                new PipelineStepSetting { CliType = "claude", Model = "claude-sonnet-5-5" }, synchronizeModelRoute: true);
+            using var cleared = await client.PutAsJsonAsync($"{path}/pipeline-step", new SetPipelineStepRequest
+            {
+                StepId = BlockedReviewAuthority.StepId, PipelineType = PipelineTypes.Bug,
+            });
+            Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+
+            var blockersPath = $"{path}/review-capability-blockers";
+            using var failed = await client.GetAsync(blockersPath);
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, failed.StatusCode);
+            Assert.Equal("review-authority-unavailable", (await failed.Content.ReadFromJsonAsync<Contract.ApiError>())?.Code);
+
+            authority.Available = true;
+            var blocker = Assert.Single((await client.GetFromJsonAsync<Contract.ReviewCapabilityBlockerDto[]>(blockersPath))!);
+            using var replanned = await client.PostAsJsonAsync($"{blockersPath}/{blocker.AttemptId}/replan", new { });
+            Assert.Equal(HttpStatusCode.OK, replanned.StatusCode);
+            var command = Assert.Single(authority.Replan?.Plan?.Commands ?? []);
+            Assert.Equal(BlockedReviewAuthority.StepId, command.StepId);
+            Assert.Equal("codex", command.CliType);
+            Assert.Equal(PipelineStepModelDefaults.QualityModel, command.Model);
+            Assert.Equal(PipelineStepModelDefaults.QualityThinkingLevel, command.ThinkingLevel);
+        }
+        finally { DeleteBestEffort(root); }
+    }
+
+    private sealed class BlockedReviewAuthority : HttpMessageHandler
+    {
+        public const string StepId = "aspect-visual-review";
+        public bool Available { get; set; }
+        public Contract.ReplanBlockedReviewRequest? Replan { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            const string attemptId = "review-blocked";
+            const string subjectId = "subject-blocked";
+            const string model = "claude-sonnet-5-5";
+            var at = new DateTime(2026, 11, 29, 12, 0, 0, DateTimeKind.Utc);
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/review-capability-blockers", StringComparison.Ordinal))
+                return Available ? Ok(new[] { new Contract.ReviewCapabilityBlockerDto(attemptId, "BRP-1", at,
+                    [Contract.CapabilityProtocol.ModelAcceptance("claude", model)], "Missing model", PipelineTypes.Bug) })
+                    : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            if (path == $"/api/v1/reviews/attempts/{attemptId}")
+                return Ok(new Contract.ReviewAttemptDto(attemptId, subjectId, "task", 1, "queued", null, null, 0, at, null, null, null, null));
+            if (path == $"/api/v1/reviews/subjects/{subjectId}")
+                return Ok(new Contract.ReviewSubjectDto(subjectId, "task", "run", "repository", null, new string('a', 40),
+                    null, null, null, null, "policy", new Contract.ReviewPlanDto(
+                        [new(StepId, "visual-review", "claude", [], ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
+                            CliType: "claude", Model: model)], ["visual-review"]), at));
+            if (path.EndsWith($"/review-capability-blockers/{attemptId}/replan", StringComparison.Ordinal)
+                && request.Method == HttpMethod.Post)
+            {
+                Replan = await request.Content!.ReadFromJsonAsync<Contract.ReplanBlockedReviewRequest>(ct);
+                return Ok(new { attemptId = "review-replacement" });
+            }
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
+        }
+
+        private static HttpResponseMessage Ok<T>(T payload) => new(HttpStatusCode.OK) { Content = JsonContent.Create(payload) };
     }
 
     [Fact]

@@ -40,6 +40,8 @@ internal sealed partial class GitSalvageRefStore(RunnerOptions options) : ISalva
     private const int DeleteBatchSize = 50;
     private const string RemotePrefix = "refs/remotes/origin/";
 
+    private readonly RunnerGitDeadlines _gitDeadlines = RunnerGitDeadlines.FromEnvironment();
+
     [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9]*-\d+$", RegexOptions.CultureInvariant)]
     private static partial Regex CardKeyShape();
 
@@ -50,9 +52,10 @@ internal sealed partial class GitSalvageRefStore(RunnerOptions options) : ISalva
         var repositories = new List<SalvageRefRepository>();
         foreach (var (repoPath, projectId) in ProjectClones())
         {
-            await GitWorkspace.GitMetadataGate.WaitAsync(ct);
+            SemaphoreSlim? gate = null;
             try
             {
+                gate = await GitWorkspace.EnterRepositoryAsync(repoPath, _gitDeadlines, ct);
                 repositories.Add(await CollectOneAsync(repoPath, projectId, ct));
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
@@ -61,7 +64,7 @@ internal sealed partial class GitSalvageRefStore(RunnerOptions options) : ISalva
             }
             finally
             {
-                GitWorkspace.GitMetadataGate.Release();
+                gate?.Release();
             }
         }
         return repositories;
@@ -79,14 +82,14 @@ internal sealed partial class GitSalvageRefStore(RunnerOptions options) : ISalva
             args.AddRange(batch.Select(entry => $"--force-with-lease=refs/heads/{entry.Id}:{entry.Sha}"));
             args.AddRange(batch.Select(entry => $":refs/heads/{entry.Id}"));
             ProcessResult push;
-            await GitWorkspace.GitMetadataGate.WaitAsync(ct);
+            var gate = await GitWorkspace.EnterRepositoryAsync(repository.RepoPath, _gitDeadlines, ct);
             try
             {
-                push = await ProcessRunner.RunAsync("git", args, repository.RepoPath, ct: ct);
+                push = await _gitDeadlines.RunAsync(args, repository.RepoPath, ct);
             }
             finally
             {
-                GitWorkspace.GitMetadataGate.Release();
+                gate.Release();
             }
 
             var statuses = ParsePushStatuses(push.StdOut);
@@ -128,16 +131,16 @@ internal sealed partial class GitSalvageRefStore(RunnerOptions options) : ISalva
 
     private async Task<SalvageRefRepository> CollectOneAsync(string repoPath, string? projectId, CancellationToken ct)
     {
-        var fetch = await ProcessRunner.RunAsync("git", ["fetch", "origin", "--prune"], repoPath, ct: ct);
+        var fetch = await _gitDeadlines.RunAsync(["fetch", "origin", "--prune"], repoPath, ct);
         if (!fetch.Success)
             return new SalvageRefRepository(repoPath, projectId, null, [], $"git fetch failed: {OneLine(fetch.StdErr)}");
 
-        var head = await ProcessRunner.RunAsync("git", ["symbolic-ref", "--quiet", "--short", "HEAD"], repoPath, ct: ct);
+        var head = await _gitDeadlines.RunAsync(["symbolic-ref", "--quiet", "--short", "HEAD"], repoPath, ct);
         string? integration = head.Success ? head.StdOut.Trim() : null;
         if (integration is { Length: > 0 })
         {
-            var tracked = await ProcessRunner.RunAsync(
-                "git", ["rev-parse", "--verify", "--quiet", RemotePrefix + integration], repoPath, ct: ct);
+            var tracked = await _gitDeadlines.RunAsync(
+                ["rev-parse", "--verify", "--quiet", RemotePrefix + integration], repoPath, ct);
             if (!tracked.Success) integration = null;
         }
         else
@@ -145,11 +148,10 @@ internal sealed partial class GitSalvageRefStore(RunnerOptions options) : ISalva
             integration = null;
         }
 
-        var listed = await ProcessRunner.RunAsync(
-            "git",
+        var listed = await _gitDeadlines.RunAsync(
             ["for-each-ref", "--format=%(refname)%09%(objectname)%09%(committerdate:unix)", RemotePrefix + Namespace],
             repoPath,
-            ct: ct);
+            ct);
         if (!listed.Success)
             return new SalvageRefRepository(repoPath, projectId, integration, [], $"git for-each-ref failed: {OneLine(listed.StdErr)}");
 

@@ -24,7 +24,7 @@ public sealed class TransitionDecisionBoundaryTests
         "RoundCounterPolicy", "ContinuationReplayPolicy", "RepeatedAspectDecisionPolicy",
         "IntegrationResultPolicy", "LoopExhaustionPolicy", "IntegrationBlockerPolicy",
         // AGT-3060 (I18): background deciders moved out of the monolith.
-        "AiOperatorDecisionPolicy", "RunLivenessPolicy", "SteerTimeoutPolicy", "StaleProgressPolicy",
+        "AiOperatorDecisionPolicy", "OperatorAdmissionPolicy", "RunLivenessPolicy", "SteerTimeoutPolicy", "StaleProgressPolicy",
         "GateEnvironmentRetryPolicy", "GateEnvironmentContinuationPolicy",
         "DeliveryChainPolicy", "AutoReviewStrandingPolicy", "CauseBreakerClosePolicy", "IntakeRoutingPolicy", "AcceptanceRailDecisionPolicy",
         // AGT-3207: interventions on operational stall events.
@@ -42,6 +42,8 @@ public sealed class TransitionDecisionBoundaryTests
         "BatchFormationPolicy",
         // AGT-3993 (DS-3): dispatch plan of the dispatcher personas.
         "DispatchPickupPolicy", "DispatchPlanPolicy", "DispatchConflictPolicy", "DispatchCompetitionPolicy", "DispatchRecutPolicy", "DispatchWavePolicy",
+        // AGT-4656: red-develop repair priority in the integration lane.
+        "IntegrationQueuePriorityPolicy",
     ];
 
     [Fact]

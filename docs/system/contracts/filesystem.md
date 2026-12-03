@@ -468,13 +468,16 @@ Schema, per line:
 | `artifacts`      | string array                | no       | Paths relative to the job folder, e.g. `results/foo.png` or `results/playwright/spec/file.png`. |
 | `fileRefs`       | string array                | no       | Repository-relative file references, optionally `path:line`. Treated as opaque text. |
 | `acknowledged`   | boolean                     | no       | True when a reviewer has marked the finding as seen. Latest entry per `id` wins (see "Mutating an existing finding" below). |
-| `followupJobId`  | string                      | no       | Set by the "Create follow-up task" action; references the queued task id in the same workspace. |
+| `followupJobId`  | string                      | no       | Same-project task id for a standalone follow-up or task key for a Decision Desk transfer. |
+| `gapObligation` | object                      | no       | A source transfer's reserved target identity, target title, remaining work, acceptance criterion and reason. |
+| `sourceTaskKey` | string                      | no       | The source card key on the follow-up's reciprocal Decision Desk evidence row. |
 
 Hard rules:
 
 - **The endpoint and the UI must never break on a malformed line.** Skip non-parseable JSON and missing required fields with a warning; surface the rest.
 - **No state-machine effects from the file.** `JobTransitionService` does not consult this file. A producing pipeline step may independently use its in-memory result for a steered retry while appending the same findings here for review. Security findings are the explicit exception to quality gating in the current policy: they remain recorded and visible but never block or steer the pipeline.
 - **Mutating an existing finding** (acknowledging it, attaching a follow-up id) is done by appending a new line with the same `id` and the updated fields. Readers fold the file into latest-per-id; the file stays append-only.
+- **Decision Desk transfers.** Both cards use the same `desk-gap:` evidence id, bound to the exact finding, run, review and result. The source first reserves the destination, then the destination records the reciprocal evidence. The source stamps the destination key only after that reciprocal write. A pending transfer can recover a created card by its reserved id. The original review remains in its existing report, and DD-03 still owns parent admission and its receipt.
 - **Storage location.** Inside the job folder, never inside `agent-taskboard-dev/` itself. Meta-level documentation (decisions, ADRs, doctrine) goes in source; task-level evidence stays beside the job.
 
 ### results/decision.json or results/decision.html (optional)

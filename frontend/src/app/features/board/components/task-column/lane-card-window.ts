@@ -133,7 +133,7 @@ export class LaneCardWindow {
   onKeyDown(event: KeyboardEvent): void {
     if (!this.enabled() || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     const target = event.target as HTMLElement;
-    if (!target.matches('[data-testid="task-card"]')) return;
+    if (!target.matches('[data-testid="task-card-open"]')) return;
     const row = target.closest<HTMLElement>('[data-window-index]');
     const index = Number(row?.dataset['windowIndex']);
     if (!row || !Number.isInteger(index)) return;
@@ -155,7 +155,7 @@ export class LaneCardWindow {
     scroller.scrollTop += offsets[next] - this.viewport().top - scroller.clientHeight / 3;
     this.updateViewport(body);
     requestAnimationFrame(() => {
-      body.querySelector<HTMLElement>(`[data-window-index="${next}"] [data-testid="task-card"]`)?.focus();
+      body.querySelector<HTMLElement>(`[data-window-index="${next}"] [data-testid="task-card-open"]`)?.focus();
     });
   }
 

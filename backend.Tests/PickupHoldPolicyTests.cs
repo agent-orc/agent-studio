@@ -354,6 +354,33 @@ public class PickupHoldPolicyTests
             hold.Resolutions.Select(resolution => resolution.Kind).ToArray());
     }
 
+    // AGT-4692: a quota-admission skip is a wait for the provider quota, not a
+    // refusal that asks the operator to restore a runner capability.
+    [Fact]
+    public void QuotaAdmissionSkip_IsAQuotaWaitNamingTheProvider()
+    {
+        var rejectedAt = new DateTime(2026, 12, 1, 18, 56, 0, DateTimeKind.Utc);
+        var hold = Evaluate(Card(), rejection: new RemoteDispatchRejection
+        {
+            Code = RemoteDispatchRejection.QuotaAdmissionCode,
+            RunnerId = "runner_d9a38223",
+            RunnerName = "runner_d9a38223",
+            Reason = "waiting: no accepted fallback on the claiming host (codex Weekly projected to reach the 99% cap before reset (now 39%))",
+            RejectedAtUtc = rejectedAt,
+            QuotaCliType = "codex",
+            QuotaWindow = "Weekly",
+        });
+
+        Assert.NotNull(hold);
+        Assert.Equal(PickupHoldMechanisms.QuotaWait, hold!.Mechanism);
+        Assert.False(hold.Unsatisfiable);
+        Assert.StartsWith("Waiting for Codex quota (Weekly): runner runner_d9a38223", hold.Reason, StringComparison.Ordinal);
+        Assert.Contains("keeps its queue position", hold.Reason, StringComparison.Ordinal);
+        Assert.Equal(rejectedAt, hold.SinceUtc);
+        Assert.Equal(new[] { PickupHoldResolutionKinds.RetryDispatch },
+            hold.Resolutions.Select(resolution => resolution.Kind).ToArray());
+    }
+
     // AGT-3840: "Open Execution Hosts" led to a list that showed the refusing
     // host Online without the capability it lacked. The way out names both.
     [Fact]

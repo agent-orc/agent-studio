@@ -37,7 +37,8 @@ public static class RemoteGateWorker
             ?? throw new InvalidDataException("Remote gate invocation is empty.");
         Validate(invocation, Path.GetFileName(directory));
         WarnIfOversubscribed(invocation.GateSlots, invocation.ProcessorCount);
-        var warmIntegration = invocation.Request.IntegrationPriority && invocation.CachePath is not null;
+        var warmIntegration = invocation.Request.IntegrationPriority && !invocation.Request.StackedIntegration
+            && invocation.CachePath is not null;
         var repository = warmIntegration ? invocation.CachePath + ".integration.git" : Path.Combine(directory, "source.git");
         var bundle = Path.Combine(directory, "source.bundle");
         var artifactDirectory = Path.Combine(directory, "artifacts");
@@ -201,6 +202,7 @@ public static class RemoteGateWorker
             bareReady = sourceTimer.Elapsed;
             var runnerLogger = logging.CreateLogger<BuildTestGateRunner>();
             var runner = runnerFactory?.Invoke(runnerLogger) ?? new BuildTestGateRunner(runnerLogger);
+            runner.HostMemory ??= GateHostMemory.ForWorker(request.ReplayAfterOomKill);
             var previousArtifactDirectory = GateArtifactOutput.Current;
             GateArtifactOutput.Current = artifactDirectory;
             try

@@ -72,6 +72,26 @@ public sealed class BatchGatePilotDiskPressureTests : BatchGatePilotServiceTests
         var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
         Assert.Same(_disk, pilot.DiskProbe);
         var batch = ClosePendingBatch(factory);
+
+        var taskFile = Path.Combine(_watchPath, TaskStates.AutoReview, member.Key, "task.json");
+        Assert.True(File.Exists(taskFile), $"SeedMember did not create '{taskFile}'.");
+        string siblingRoot;
+        using (var sibling = new BatchGatePilotDiskPressureTests())
+        {
+            siblingRoot = sibling._workspace;
+            Assert.NotEqual(_workspace, siblingRoot);
+            Assert.Equal(Directory.GetParent(_workspace)!.FullName, Directory.GetParent(siblingRoot)!.FullName);
+            await sibling.PublishAndDrainAsync();
+            Assert.True(Directory.Exists(siblingRoot),
+                $"Sibling root '{siblingRoot}' vanished during flight drain or host disposal.");
+            Assert.True(File.Exists(taskFile),
+                $"Survivor task file '{taskFile}' vanished during sibling flight drain or host disposal.");
+        }
+        Assert.False(Directory.Exists(siblingRoot), $"Sibling disposal left its root '{siblingRoot}'.");
+        Assert.True(File.Exists(taskFile),
+            $"Survivor task file '{taskFile}' vanished during disposal of sibling root '{siblingRoot}'.");
+        Assert.Equal(batch.BatchId, store.ReadManifest(batch.BatchId).BatchId);
+
         using (var moved = await client.PostAsJsonAsync($"/api/tasks/{member.Key}/move",
                    new MoveJobRequest { TargetState = TaskStates.Backlog,
                        WithdrawFromBatch = true, Reason = "Disk pressure reproduction." }))
@@ -93,6 +113,37 @@ public sealed class BatchGatePilotDiskPressureTests : BatchGatePilotServiceTests
         await pilot.TickAsync(CancellationToken.None);
 
         Assert.Equal(member.Key, AssertPhase(store, batch.BatchId, BatchPhase.Abandoned).CausedByTaskKey);
+        AssertLane(member.Key, TaskStates.Backlog);
+    }
+
+    private async Task PublishAndDrainAsync()
+    {
+        await using var factory = BuildFactory(testServices: PinDisk);
+        EnableBatchGate(factory, closeSize: 1);
+        SeedMember(factory, "DOC-DISK-SIBLING", "docs/disk-sibling.md");
+        var pilot = factory.Services.GetRequiredService<BatchGatePilotService>();
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        pilot.WaitForFlightsInTick = false;
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _gate.BatchAsync = async (request, ct) =>
+        {
+            await release.Task.WaitAsync(ct);
+            return Green(request.ExpectedSha);
+        };
+
+        using var deadline = new CancellationTokenSource(HangGuard);
+        try
+        {
+            await pilot.TickAsync(deadline.Token);
+            await _gate.FirstBatchStarted;
+        }
+        finally
+        {
+            release.TrySetResult();
+            await pilot.WaitForFlightsAsync(includeFallbacks: true, deadline.Token);
+        }
+
+        AssertPhase(store, Assert.Single(store.ListManifests()).BatchId, BatchPhase.Published);
     }
 
     [Fact]

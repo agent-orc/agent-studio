@@ -316,7 +316,10 @@ internal sealed class RunnerModelAcceptanceProbe
                     && result.StdErr == ProviderRealRequestHostFlight.InProgress) continue;
                 var access = ProviderAccessClassifier.ClassifyRun(result.ExitCode, result.StdOut, result.StdErr,
                     observedAt: _clock());
-                var status = result.ExitCode == 0 ? "ready" :
+                var verifiesRoute = result.ExitCode == 0 && (provider != CliSelection.ClaudeCli
+                    || ClaudeCliRelease.MinimumVersionForModel(model) is null
+                    || ObservedRequestedModel(result, model));
+                var status = verifiesRoute ? "ready" :
                     access.Kind == ProviderAccessEvidenceKind.RequestRejected && IsModelRejection(result, model)
                         ? "unavailable" : "unknown";
                 lock (_sync)
@@ -380,6 +383,12 @@ internal sealed class RunnerModelAcceptanceProbe
             ProviderAccessEvidenceKind.ModelCapacity => "The provider reported this model at capacity during the probe.",
             _ => $"The model acceptance probe could not verify this route (exit {result.ExitCode}).",
         };
+    }
+
+    internal static bool ObservedRequestedModel(ProcessResult result, string model)
+    {
+        var usage = RemoteReviewAgentCommandRunner.ParseUsage(result.StdOut, model, CliSelection.ClaudeCli);
+        return !usage.ModelMismatch && usage.ModelUsage.Any(row => row.ModelSource == "observed");
     }
 
     internal static bool IsModelRejection(ProcessResult result, string model)

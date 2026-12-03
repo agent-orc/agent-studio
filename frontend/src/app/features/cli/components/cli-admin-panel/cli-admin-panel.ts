@@ -1,3 +1,5 @@
+import { EvidenceTargetDirective } from '../../../../directives/evidence-target.directive';
+import { EvidenceRouteFocusService } from '../../../../services/evidence-route-focus.service';
 import { browserTimeZone, formatZonedWithUtc } from '../../../../services/usage-time.util';
 import { UsageCockpitService } from '../../../usage-cockpit/services/usage-cockpit.service';
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
@@ -48,7 +50,7 @@ interface CapRow {
 @Component({
   selector: 'app-cli-admin-panel',
   standalone: true,
-  imports: [FormsModule, SegmentedControlComponent, DatePipe, CliModelsPanelComponent, CliContractsPanelComponent, WatcherContingentStripComponent, QuotaForecastPanelComponent, ModelSelectionViewComponent],
+  imports: [EvidenceTargetDirective, FormsModule, SegmentedControlComponent, DatePipe, CliModelsPanelComponent, CliContractsPanelComponent, WatcherContingentStripComponent, QuotaForecastPanelComponent, ModelSelectionViewComponent],
   templateUrl: './cli-admin-panel.html',
   styleUrl: './cli-admin-panel.scss',
   changeDetection: ChangeDetectionStrategy.OnPush
@@ -104,6 +106,7 @@ export class CliAdminPanelComponent implements OnInit, OnDestroy {
   // recomputation. `rows()` seeds `localRows` on every backend update; the
   // template binds to `localRows` so the slider thumb tracks the user's drag
   // even mid-PUT.
+  readonly evidenceRoute = inject(EvidenceRouteFocusService);
   readonly localRows = signal<CapRow[]>([]);
 
   readonly cliGroups = computed(() => {

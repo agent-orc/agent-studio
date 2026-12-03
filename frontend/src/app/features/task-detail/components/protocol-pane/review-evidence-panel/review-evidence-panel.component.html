@@ -44,7 +44,11 @@
             @if (e.acknowledged) {
               <app-status-indicator tone="success" label="acknowledged" [compact]="true" testId="review-evidence-ack-pill" />
             }
-            @if (e.followupJobId) {
+            @if (e.sourceTaskKey; as key) {
+              <button type="button" class="evidence-btn" (click)="openLinkedTask(key)">Source {{ key }}</button>
+            } @else if (e.gapObligation && e.followupJobId; as key) {
+              <button type="button" class="evidence-btn" (click)="openLinkedTask(key)">Follow-up {{ key }}</button>
+            } @else if (e.followupJobId) {
               <span class="evidence-row__followup"
                     [attr.data-testid]="'review-evidence-followup-' + e.id"
                     [cacTooltip]="'Follow-up task created from this finding.'">
@@ -108,26 +112,28 @@
             </ul>
           }
 
-          <div class="evidence-row__actions">
-            <button type="button"
-                    class="evidence-btn"
-                    [attr.data-testid]="'review-evidence-toggle-ack-' + e.id"
-                    [disabled]="busyId() === e.id"
-                    (click)="onToggleAck(e)">
-              {{ e.acknowledged ? 'Mark unread' : 'Acknowledge' }}
-            </button>
-            <button type="button"
-                    class="evidence-btn evidence-btn--primary"
-                    [attr.data-testid]="'review-evidence-create-followup-' + e.id"
-                    [disabled]="busyId() === e.id || !!e.followupJobId"
-                    (click)="onCreateFollowup(e)">
-              @if (e.followupJobId) {
-                Follow-up created
-              } @else {
-                + Create follow-up task
-              }
-            </button>
-          </div>
+          @if (!e.gapObligation && !e.sourceTaskKey) {
+            <div class="evidence-row__actions">
+              <button type="button"
+                      class="evidence-btn"
+                      [attr.data-testid]="'review-evidence-toggle-ack-' + e.id"
+                      [disabled]="busyId() === e.id"
+                      (click)="onToggleAck(e)">
+                {{ e.acknowledged ? 'Mark unread' : 'Acknowledge' }}
+              </button>
+              <button type="button"
+                      class="evidence-btn evidence-btn--primary"
+                      [attr.data-testid]="'review-evidence-create-followup-' + e.id"
+                      [disabled]="busyId() === e.id || !!e.followupJobId"
+                      (click)="onCreateFollowup(e)">
+                @if (e.followupJobId) {
+                  Follow-up created
+                } @else {
+                  + Create follow-up task
+                }
+              </button>
+            </div>
+          }
         </li>
       }
     </ul>

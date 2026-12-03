@@ -158,6 +158,7 @@
       <p>The canonical routine .NET test command excludes <code>MachineBound</code> tests:</p>
       <pre><code>dotnet test --filter Category!=MachineBound</code></pre>
       <p style="margin-top:12px">Run machine-bound tests separately in an appropriate environment when the change affects them, and report both commands and outcomes.</p>
+      <p>The <code>backend-process-proofs</code> suite in <a href="../../.agent-studio/project.yml">the project definition</a> selects the real runner credential renewal, native Git and process inventory proofs. Run it on a host with Git, child process support and loopback HTTPS. The live Git process inventory case requires Linux.</p>
     </section>
 
     <section id="git">

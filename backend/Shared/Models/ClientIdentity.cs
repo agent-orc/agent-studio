@@ -114,6 +114,9 @@ public record ClientIdentity
     /// <summary>When an operator last changed the central targets.</summary>
     public DateTime? RunnerCapacityUpdatedAt { get; init; }
 
+    [System.Text.Json.Serialization.JsonInclude]
+    internal IReadOnlyList<AgentStudio.Operator.CapacityTrialRecord>? CapacityTrials { get; init; }
+
     /// <summary>Ceiling the live daemon reports as adopted. Telemetry, not policy.</summary>
     public int? RunnerEffectiveMaxParallelism { get; init; }
     public DateTime? RunnerEffectiveMaxParallelismAppliedAt { get; init; }

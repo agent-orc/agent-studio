@@ -71,9 +71,12 @@ public sealed class PostMergeRunCommand
     private readonly HttpClient _http;
     private readonly Func<CoverageHostLoad> _probeHost;
     private readonly RunnerOptions? _hostOptions;
+    internal WorkerCgroup? PhysicalCgroup { get; init; }
+    internal PhysicalHostGrant? PhysicalGrant { get; init; }
     internal Func<CancellationToken, Task>? BeforeTests { get; init; }
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const string NoTestDefinition = "no valid test definition at the fetched tip";
+    private const string ObservationRef = "refs/agent-studio/post-merge-observed";
 
     public PostMergeRunCommand(PostMergeRunOptions options, TextWriter output, TimeProvider clock,
         HttpClient http, Func<CoverageHostLoad>? probeHost = null, RunnerOptions? hostOptions = null)
@@ -102,7 +105,10 @@ public sealed class PostMergeRunCommand
         return await new PostMergeRunCommand(options, output, TimeProvider.System, http).ExecuteAsync(ct);
     }
 
-    public async Task<int> ExecuteAsync(CancellationToken ct, bool observeOnly = false, bool placementOnly = false)
+    internal Action? OnWindowNeedsCodingCapacity { get; init; }
+
+    public async Task<int> ExecuteAsync(CancellationToken ct, bool observeOnly = false, bool placementOnly = false,
+        bool deferNightlyRecovery = false, bool recoveryOnly = false)
     {
         if (_options.DryRun)
         {
@@ -137,7 +143,7 @@ public sealed class PostMergeRunCommand
             }
             else
             {
-                if (placementOnly) return 0;
+                if (placementOnly || deferNightlyRecovery && _journal.Started.Kind == "nightly") return 0;
                 if (_journal.Terminal is not null)
                 {
                     await DeliverTerminalAsync(ct);
@@ -153,6 +159,7 @@ public sealed class PostMergeRunCommand
                 return await ExecuteOwnedAsync(ct);
             }
         }
+        if (recoveryOnly) return 0;
         using (var escalation = await _http.PostAsync(StateUrl() + "/escalation-check", null, ct))
             escalation.EnsureSuccessStatusCode();
         var host = _probeHost();
@@ -197,13 +204,13 @@ public sealed class PostMergeRunCommand
         var state = await _http.GetFromJsonAsync<PostMergeProjectState>(StateUrl(), Json, ct)
             ?? throw new IOException("Post-merge state was unavailable.");
         // An active suite owns the checkout and FETCH_HEAD. Observers only
-        // update this separate ref and Git's object database, never its worktree.
-        const string observationRef = "refs/agent-studio/post-merge-observed";
-        var fetchedRef = readOnlyObservation ? observationRef : "FETCH_HEAD";
+        // update this separate ref and Git's object database.
+        var fetchedRef = readOnlyObservation ? ObservationRef : "FETCH_HEAD";
         // The gate transport already authenticated and materialized the pinned commit.
         var fetch = readOnlyObservation
-            ? await Git(ct, "fetch", "--quiet", "--no-write-fetch-head", _options.RepositoryUrl!,
-                $"+{_options.Branch}:{observationRef}")
+            ? await Git(ct, "fetch", "--quiet", "--no-write-fetch-head", "--no-tags",
+                "--no-auto-maintenance", "--no-recurse-submodules", _options.RepositoryUrl!,
+                $"+{_options.Branch}:{ObservationRef}")
             : _options.GateExecution && _options.PinnedTipSha is { } pinned
                 ? await Git(ct, "update-ref", "FETCH_HEAD", pinned)
                 : await Git(ct, "fetch", "--quiet", _options.Remote, _options.PinnedTipSha ?? _options.Branch);
@@ -277,6 +284,8 @@ public sealed class PostMergeRunCommand
                 return 0;
             }
             if (destination?.Executor == "closed") return 0;
+            if (placementOnly && _options.Mode == "window" && destination?.Executor == "run")
+                OnWindowNeedsCodingCapacity?.Invoke();
         }
         var promoted = _options.Mode == "window"
             && PostMergeSchedulingPolicy.DeadlineReached(windowOpened, windowMinutes, now);
@@ -347,6 +356,16 @@ public sealed class PostMergeRunCommand
         {
             await InterruptAsync(exception.Message, lifetime.Token);
             return 1;
+        }
+        catch (PhysicalLaunchException exception)
+        {
+            try { await InterruptAsync(exception.Message, lifetime.Token); }
+            catch (Exception deliveryError) when (deliveryError is IOException or UnauthorizedAccessException
+                or HttpRequestException or OperationCanceledException)
+            {
+                _output.WriteLine($"post-merge interruption could not be settled: {deliveryError.Message}");
+            }
+            throw;
         }
         finally
         {
@@ -490,7 +509,8 @@ public sealed class PostMergeRunCommand
         if (status == "red" && !verdicts.Any(verdict => TestEnvelope.CanaryFailed(verdict.FailedTests ?? [])))
         {
             try { failure = await AttributeFailureAsync(state, definition, tip, verdicts, ledger, ct); }
-            catch (Exception exception) when (exception is not (OperationCanceledException or PostMergeCheckpointException))
+            catch (Exception exception) when (exception is not (OperationCanceledException
+                or PostMergeCheckpointException or PhysicalLaunchException))
             {
                 _output.WriteLine($"post-merge attribution unavailable: {exception.GetType().Name}: {exception.Message}");
                 var failed = verdicts.First(verdict => verdict.ExitCode != 0);
@@ -548,7 +568,7 @@ public sealed class PostMergeRunCommand
     private string CommandWorkspace => Path.Combine(_options.Checkout, ".post-merge-work", _journal!.Owner);
     private string ShortTempRoot => ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), CommandWorkspace, "pm-");
 
-    internal string? RecoveryOwner() => File.Exists(JournalPath) ? ReadJournal().Owner : null;
+    internal PostMergeHostJournal? RecoveryJournal() => File.Exists(JournalPath) ? ReadJournal() : null;
 
     internal PostMergeHostJournal ReadJournal()
         => JsonSerializer.Deserialize<PostMergeHostJournal>(File.ReadAllText(JournalPath), Json)
@@ -581,9 +601,15 @@ public sealed class PostMergeRunCommand
         var checkout = Path.TrimEndingDirectorySeparator(Path.GetFullPath(_options.Checkout));
         var checkoutPrefix = checkout + Path.DirectorySeparatorChar;
         var pathComparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        var checkoutGit = Path.Combine(checkout, ".git");
+        var observationRef = Path.Combine(checkoutGit, ObservationRef.Replace('/', Path.DirectorySeparatorChar));
+        var observationLock = observationRef + ".lock";
+        var observationDirectory = Path.GetDirectoryName(observationRef);
+        var linkedWorktrees = new List<string>();
+        var pinnedGitDirectory = false;
 
-        bool IsCheckoutBookkeeping(string name) => name.Equals(".git", pathComparison)
-            || name.StartsWith(".post-merge-", pathComparison) && !name.Equals(".post-merge-work", pathComparison);
+        bool IsCheckoutBookkeeping(string name) => name.StartsWith(".post-merge-", pathComparison)
+            && !name.Equals(".post-merge-work", pathComparison);
 
         string CoveredPath(string parent, string pointer)
         {
@@ -609,7 +635,9 @@ public sealed class PostMergeRunCommand
             for (var path = target; !path.Equals(root, pathComparison); path = Path.GetDirectoryName(path)!)
             {
                 var containingDirectory = Path.GetDirectoryName(path)!;
-                if (containingDirectory.Equals(checkout, pathComparison) && IsCheckoutBookkeeping(Path.GetFileName(path)))
+                // The pinned Git directory has exclusions and cannot serve as a link target.
+                if (path.Equals(checkoutGit, pathComparison)
+                    || containingDirectory.Equals(checkout, pathComparison) && IsCheckoutBookkeeping(Path.GetFileName(path)))
                     throw new IOException("A target in checkout bookkeeping prevents post-merge checkpoint reuse.");
                 if (!path.Equals(target, pathComparison))
                     RequireRealDirectory(path);
@@ -641,17 +669,31 @@ public sealed class PostMergeRunCommand
             {
                 var name = Path.GetFileName(path);
                 var isGitEntry = name.Equals(".git", pathComparison);
-                if (directory == checkout && !isGitEntry && IsCheckoutBookkeeping(name)) continue;
+                if (directory == checkout && IsCheckoutBookkeeping(name)) continue;
+                // An observer can fetch without taking the checkout claim. Skip its
+                // object and reflog writes while hashing the rest of the Git metadata.
+                if (directory.Equals(checkoutGit, pathComparison)
+                    && (name.Equals("objects", pathComparison) || name.Equals("logs", pathComparison))) continue;
+                // Git can rename the observer's lock to the ref before we stat it.
+                if (path.Equals(observationLock, pathComparison)) continue;
                 var attributes = File.GetAttributes(path);
+                var isLink = (attributes & FileAttributes.ReparsePoint) != 0;
+                var isDirectory = (attributes & FileAttributes.Directory) != 0;
+                if (!isLink && !isDirectory && path.Equals(observationRef, pathComparison)) continue;
+                if (!isLink && isDirectory && path.Equals(observationDirectory, pathComparison))
+                {
+                    // The observer can create this directory on its first fetch.
+                    Walk(root, path);
+                    continue;
+                }
                 if (isGitEntry)
                 {
-                    if ((attributes & FileAttributes.ReparsePoint) != 0)
+                    if (isLink)
                         throw new IOException("A linked .git entry prevents post-merge checkpoint reuse.");
-                    if ((attributes & FileAttributes.Directory) != 0)
+                    if (isDirectory)
                     {
                         ValidateCommonDirectory(path, checkoutGitDir: directory == checkout);
-                        // The pinned standalone checkout has a separately tracked HEAD.
-                        if (directory == checkout) continue;
+                        if (directory == checkout) pinnedGitDirectory = true;
                     }
                     else
                     {
@@ -662,10 +704,11 @@ public sealed class PostMergeRunCommand
                         var gitDir = CoveredPath(directory, gitFile[prefix.Length..]);
                         RequireRealDirectory(gitDir);
                         ValidateCommonDirectory(gitDir);
+                        linkedWorktrees.Add(directory);
                     }
                 }
                 Add(Path.GetRelativePath(root, path));
-                if ((attributes & FileAttributes.ReparsePoint) != 0)
+                if (isLink)
                 {
                     var link = new FileInfo(path);
                     var pointer = link.LinkTarget ?? "";
@@ -678,20 +721,69 @@ public sealed class PostMergeRunCommand
                     continue;
                 }
                 if (!OperatingSystem.IsWindows()) Add(File.GetUnixFileMode(path).ToString());
-                if ((attributes & FileAttributes.Directory) != 0) { Walk(root, path); continue; }
+                if (isDirectory) { Walk(root, path); continue; }
                 using var file = File.OpenRead(path);
                 digest.AppendData(SHA256.HashData(file));
             }
         }
-        var checkoutGit = Path.Combine(checkout, ".git");
-        var head = Path.Combine(checkoutGit, "HEAD");
-        if (Directory.Exists(checkoutGit) && (File.GetAttributes(checkoutGit) & FileAttributes.ReparsePoint) == 0
-            && File.Exists(head)) Add(File.ReadAllText(head));
         Walk(checkout, checkout);
         if (shortTemp is not null)
         {
             Add(shortTemp);
             Walk(shortTemp, shortTemp);
+        }
+        var home = _journal is null ? checkout : Path.Combine(CommandWorkspace, "home");
+        var temp = shortTemp is not null ? Path.Combine(shortTemp, "t")
+            : _journal is null ? checkout : Path.Combine(CommandWorkspace, "temp");
+        var environment = TestEnvelope.BuildEnvironment(_journal?.Definition.Environment ?? TestEnvelope.EmptyEnvironment,
+            home, temp);
+
+        ProcessResult ReadGit(string directory, string[] arguments, Action<string>? onLine = null, Stream? stdout = null)
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            try
+            {
+                // The command-completion checkpoint also runs under the journal lock.
+                return Task.Run(() => ProcessRunner.RunAsync("git", arguments, directory, onStdOut: onLine,
+                    environment: environment, clearEnvironment: true, ct: timeout.Token,
+                    stdoutDestination: stdout)).GetAwaiter().GetResult();
+            }
+            catch (Exception exception) when (exception is OperationCanceledException or System.ComponentModel.Win32Exception)
+            {
+                throw new IOException("Git metadata could not be read for post-merge checkpoint reuse.", exception);
+            }
+        }
+
+        if (pinnedGitDirectory)
+        {
+            // A covered symbolic ref can resolve through the excluded observation ref.
+            Add("resolved refs");
+            var refs = ReadGit(checkout, ["for-each-ref", "--sort=refname", "--format=%(refname)%09%(objectname)"],
+                line =>
+                {
+                    if (!line.StartsWith(ObservationRef + "\t", StringComparison.Ordinal)) Add(line);
+                });
+            if (!refs.Success)
+                throw new IOException("Git refs could not be resolved for post-merge checkpoint reuse.");
+
+            var head = ReadGit(checkout, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+            if (!head.Success && (head.ExitCode != 1 || head.StdErr.Length != 0))
+                throw new IOException("Git HEAD could not be resolved for post-merge checkpoint reuse.");
+            Add(head.StdOut);
+        }
+        foreach (var worktree in linkedWorktrees)
+        {
+            // Git applies include and includeIf in the context of this worktree.
+            // Hash its exact output without retaining configuration values in the journal.
+            using var configHash = SHA256.Create();
+            using var config = new CryptoStream(Stream.Null, configHash, CryptoStreamMode.Write);
+            var result = ReadGit(worktree, ["config", "--includes", "--null", "--list"], stdout: config);
+            if (!result.Success)
+                throw new IOException("Linked worktree configuration could not be read for post-merge checkpoint reuse.");
+            config.FlushFinalBlock();
+            Add("linked worktree config");
+            Add(worktree);
+            digest.AppendData(configHash.Hash!);
         }
         return Convert.ToHexString(digest.GetHashAndReset());
     }
@@ -1182,7 +1274,8 @@ public sealed class PostMergeRunCommand
         _output.WriteLine($"post-merge {command}");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromHours(2));
-        using var envelope = WorkerCgroup.PrepareTestCommand(environment, line => _output.WriteLine(line), _testHome, _testTemp, shape);
+        using var envelope = WorkerCgroup.PrepareTestCommand(environment, line => _output.WriteLine(line),
+            _testHome, _testTemp, shape, PhysicalCgroup?.CgroupDirectory);
         if (CommandExecutor is null) await envelope.ProbeSdkAsync(_options.Checkout, ct);
         _lastEnvelope = envelope.Fingerprint(environment, "command=1");
         _sdkVersion ??= _lastEnvelope.SdkVersion;
@@ -1248,17 +1341,21 @@ public sealed class PostMergeRunCommand
         var childEnvironment = envelope.Environment;
         try
         {
-            var result = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments, _options.Checkout,
-                environment: childEnvironment, clearEnvironment: true,
-                onStdOut: line => _output.WriteLine(line),
-                onStdErr: line => _output.WriteLine(line),
-                isolateProcessGroup: OperatingSystem.IsLinux(), ct: timeout.Token);
+            var result = PhysicalCgroup is not null && PhysicalGrant is { } grant
+                ? await PhysicalCgroup.RunPhysicalAsync(grant, "sh", ["-c", command], _options.Checkout,
+                    childEnvironment, timeout.Token, line => _output.WriteLine(line))
+                : await ProcessRunner.RunAsync(launch.FileName, launch.Arguments, _options.Checkout,
+                    environment: childEnvironment, clearEnvironment: true,
+                    onStdOut: line => _output.WriteLine(line),
+                    onStdErr: line => _output.WriteLine(line),
+                    isolateProcessGroup: OperatingSystem.IsLinux(), ct: timeout.Token);
             _lastEnvelope = envelope.Fingerprint(environment, "command=1");
             var output = result.StdOut + "\n" + result.StdErr;
             var canaryFailure = TestEnvelope.CanaryFailed(PostMergeAttributor.FailedTests(output));
             if (result.ExitCode == 0 && command.Contains(TestEnvelope.CanaryName, StringComparison.Ordinal) || canaryFailure)
                 _canaryObserved = true;
-            if (result.ExitCode != 0 && (canaryFailure || output.Contains("test envelope attach failed", StringComparison.Ordinal)))
+            if (result.ExitCode != 0 && (canaryFailure || (PhysicalCgroup is null
+                && output.Contains("test envelope attach failed", StringComparison.Ordinal))))
                 _canaryFailed = true;
             Checkpoint(result.ExitCode, false, output);
             return (result.ExitCode, false, output);
