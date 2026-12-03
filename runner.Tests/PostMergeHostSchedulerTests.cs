@@ -92,46 +92,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
     public async Task SchedulerUsesOnlyGrantedProjectsWithCapacity(bool busy, int occupiedSlots, double load,
         bool gateAvailableAtClaim, bool gateAvailableAtPlacement)
     {
-        Directory.CreateDirectory(_root);
-        var targets = new List<PostMergeProjectTarget>();
-        foreach (var (id, branch) in new[] { ("PROJ-001", "develop"), ("PROJ-002", "integration") })
-        {
-            var repository = Path.Combine(_root, id);
-            await Git(_root, "init", "--quiet", "-b", branch, repository);
-            await Git(repository, "config", "user.name", "Fixture");
-            await Git(repository, "config", "user.email", "fixture@example.invalid");
-            Directory.CreateDirectory(Path.Combine(repository, ".agent-studio"));
-            File.WriteAllText(Path.Combine(repository, ".agent-studio", "project.yml"), """
-                schemaVersion: 1
-                stack: [custom]
-                toolVersions:
-                commands:
-                  prepare: .agent-studio/prepare
-                  build:
-                    - "git rev-parse HEAD > tested.sha"
-                  test:
-                    - "git status --porcelain --untracked-files=no"
-                  lint:
-                testSuites:
-                  - id: routine
-                    category: routine
-                    expectedDurationSeconds: 5
-                    command: "git status --porcelain --untracked-files=no"
-                cachePaths:
-                capabilities: [git]
-                """);
-            var prepare = Path.Combine(repository, ".agent-studio", "prepare");
-            File.WriteAllText(prepare, "#!/bin/sh\nexit 0\n");
-            if (!OperatingSystem.IsWindows())
-                File.SetUnixFileMode(prepare, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-            await Git(repository, "add", ".");
-            await Git(repository, "commit", "--quiet", "-m", "initial");
-            // A later first-parent integration commit is the untested merge window.
-            File.WriteAllText(Path.Combine(repository, "merged.txt"), "merged");
-            await Git(repository, "add", ".");
-            await Git(repository, "commit", "--quiet", "-m", "integrated");
-            targets.Add(new(id, id, repository, branch));
-        }
+        var targets = await CreateProjectsAsync();
         using var host = new FakeHost(targets)
         {
             GateConnected = gateAvailableAtPlacement,
@@ -259,6 +220,117 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         Assert.DoesNotContain(logs.Concat(peerLogs), message => message.Contains("receipt retry", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DueWindowUsesGateOrTakesPriorityOverLocalNightly(bool gateConnected)
+    {
+        var targets = await CreateProjectsAsync();
+        var nightlyProject = targets[0];
+        var windowProject = targets[1];
+        using var host = new FakeHost(targets)
+        {
+            HoldNightlyFor = nightlyProject.ProjectId,
+            WindowGateProject = gateConnected ? windowProject.ProjectId : null,
+        };
+        var clock = new FakeTimeProvider(Now.AddHours(-1));
+        var stateRoot = Path.Combine(_root, "state");
+        var logs = new ConcurrentQueue<string>();
+        var scheduler = new PostMergeHostScheduler(() => Client(host), stateRoot, () => 1, [], clock,
+            () => new(0.1, 0), logs.Enqueue);
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        await scheduler.TickAsync(cancellation.Token);
+        Assert.Equal(2, host.Runs.Count(run => run.Status == "green" && run.Kind == "window"));
+        host.Placements.Clear();
+
+        clock.Advance(TimeSpan.FromHours(1));
+        var tick = scheduler.TickAsync(cancellation.Token);
+        try
+        {
+            await host.FirstRunStarted.Task.WaitAsync(cancellation.Token);
+            var heldNightly = Assert.Single(host.Runs, run => run.Status == "running" && run.Kind == "nightly");
+            File.WriteAllText(Path.Combine(windowProject.RepositoryUrl, "new-merge.txt"), "new merge");
+            await Git(windowProject.RepositoryUrl, "add", ".");
+            await Git(windowProject.RepositoryUrl, "commit", "--quiet", "-m", "next integration");
+
+            clock.Advance(TimeSpan.FromMinutes(1));
+            await host.OtherProjectReleased.Task.WaitAsync(cancellation.Token);
+            Assert.Contains((windowProject.ProjectId, "window"), host.Placements);
+            if (gateConnected)
+            {
+                Assert.False(tick.IsCompleted);
+                Assert.DoesNotContain(host.Runs, run => run.Project == windowProject.Project && run.Status == "running"
+                    && run.StartedAtUtc >= Now);
+                return;
+            }
+
+            await tick.WaitAsync(TimeSpan.FromSeconds(10), cancellation.Token);
+            Assert.DoesNotContain(host.Runs, run => run.Id == heldNightly.Id && run.Status != "running");
+            Assert.True(File.Exists(Path.Combine(stateRoot, "post-merge", nightlyProject.ProjectId, ".post-merge-journal.json")));
+
+            host.ReleaseFirstRun.TrySetResult();
+            var restarted = new PostMergeHostScheduler(() => Client(host), stateRoot, () => 1, [], clock,
+                () => new(0.1, 0), logs.Enqueue);
+            await restarted.TickAsync(cancellation.Token);
+            var receipts = host.Runs.ToArray();
+            var recoveredNightly = Array.FindIndex(receipts, run => run.Id == heldNightly.Id && run.Status == "green");
+            Assert.True(recoveredNightly >= 0);
+            Assert.Contains(receipts.Take(recoveredNightly), run => run.Project == windowProject.Project
+                && run.Kind == "window" && run.Status == "green" && run.StartedAtUtc >= Now);
+            Assert.DoesNotContain(logs, line => line.Contains("Exception", StringComparison.Ordinal));
+        }
+        finally
+        {
+            host.ReleaseFirstRun.TrySetResult();
+            await tick;
+        }
+    }
+
+    private async Task<List<PostMergeProjectTarget>> CreateProjectsAsync()
+    {
+        Directory.CreateDirectory(_root);
+        var targets = new List<PostMergeProjectTarget>();
+        foreach (var (id, branch) in new[] { ("PROJ-001", "develop"), ("PROJ-002", "integration") })
+        {
+            var repository = Path.Combine(_root, id);
+            await Git(_root, "init", "--quiet", "-b", branch, repository);
+            await Git(repository, "config", "user.name", "Fixture");
+            await Git(repository, "config", "user.email", "fixture@example.invalid");
+            Directory.CreateDirectory(Path.Combine(repository, ".agent-studio"));
+            File.WriteAllText(Path.Combine(repository, ".agent-studio", "project.yml"), """
+                schemaVersion: 1
+                stack: [custom]
+                toolVersions:
+                commands:
+                  prepare: .agent-studio/prepare
+                  build:
+                    - "git rev-parse HEAD > tested.sha"
+                  test:
+                    - "git status --porcelain --untracked-files=no"
+                  lint:
+                testSuites:
+                  - id: routine
+                    category: routine
+                    expectedDurationSeconds: 5
+                    command: "git status --porcelain --untracked-files=no"
+                cachePaths:
+                capabilities: [git]
+                """);
+            var prepare = Path.Combine(repository, ".agent-studio", "prepare");
+            File.WriteAllText(prepare, "#!/bin/sh\nexit 0\n");
+            if (!OperatingSystem.IsWindows())
+                File.SetUnixFileMode(prepare, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            await Git(repository, "add", ".");
+            await Git(repository, "commit", "--quiet", "-m", "initial");
+            // A later first-parent integration commit is the untested merge window.
+            File.WriteAllText(Path.Combine(repository, "merged.txt"), "merged");
+            await Git(repository, "add", ".");
+            await Git(repository, "commit", "--quiet", "-m", "integrated");
+            targets.Add(new(id, id, repository, branch));
+        }
+        return targets;
+    }
+
     private static HttpClient Client(HttpMessageHandler handler, string? clientId = null)
     {
         var http = new HttpClient(handler, disposeHandler: false) { BaseAddress = new Uri("http://fake/") };
@@ -278,6 +350,8 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         private int _requests;
         public int Requests => _requests;
         public bool HoldFirstRun { get; init; }
+        public string? HoldNightlyFor { get; init; }
+        public string? WindowGateProject { get; init; }
         public TaskCompletionSource FirstRunStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource ReleaseFirstRun { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource OtherProjectReleased { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -319,8 +393,10 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             }
             if (path.EndsWith("/placement", StringComparison.Ordinal))
             {
-                Placements.Enqueue((project, request.RequestUri.Query["?kind=".Length..]));
-                return Json(new PostMergePlacement(GateConnected ? "gate" : "run"));
+                var kind = request.RequestUri.Query["?kind=".Length..];
+                Placements.Enqueue((project, kind));
+                var useGate = GateConnected || grant?.PlacementOnly == true && kind == "window" && project == WindowGateProject;
+                return Json(new PostMergePlacement(useGate ? "gate" : "run"));
             }
             if (path.EndsWith("/escalation-check", StringComparison.Ordinal)) return new(HttpStatusCode.NoContent);
             if (path.EndsWith("/window", StringComparison.Ordinal))
@@ -338,8 +414,11 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
                     WindowMinutes = GateConnected ? 60 : 0, WindowMaxMerges = 1 });
             }
             if (grant?.PlacementOnly == true) return new(HttpStatusCode.Conflict);
-            Runs.Enqueue((await request.Content!.ReadFromJsonAsync<PostMergeRunRecord>(ct))!);
-            if (HoldFirstRun && Runs.Count == 1)
+            if (request.Headers.Contains("X-Post-Merge-Operation"))
+                return Json(new { Fence = 1, ExpiresAtUtc = Now.AddHours(1) });
+            var run = (await request.Content!.ReadFromJsonAsync<PostMergeRunRecord>(ct))!;
+            Runs.Enqueue(run);
+            if (HoldFirstRun && Runs.Count == 1 || run.Kind == "nightly" && run.Status == "running" && project == HoldNightlyFor)
             {
                 FirstRunStarted.TrySetResult();
                 await ReleaseFirstRun.Task.WaitAsync(ct);
