@@ -4,6 +4,10 @@
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 revision=f2b1d3e8757e62c190c15a1eedbd812782ff2de8
+verifier=
+if [[ $# -gt 0 ]]; then
+    verifier=$(realpath "$1")
+fi
 tree=$(mktemp -d)
 trap 'rm -rf -- "$tree"' EXIT
 git -C "$repo" archive "$revision" | tar -x -C "$tree"
@@ -33,4 +37,32 @@ ET.SubElement(ET.SubElement(root, "ItemGroup"), "Compile", Include="RuntimeAsset
 project.write(target, encoding="utf-8")
 PYTHON
 cd "$tree"
-dotnet test backend.Tests/OrchestratorApi.Tests.csproj --filter 'FullyQualifiedName~RuntimeAssetMatrixTests' -p:NuGetAudit=false
+dotnet test backend.Tests/OrchestratorApi.Tests.csproj --filter 'FullyQualifiedName~RuntimeAssetMatrixTests' \
+    -p:NuGetAudit=false -p:RunAnalyzersDuringBuild=false
+
+if [[ -n "$verifier" ]]; then
+    fixture="$tree/publication-fixture"
+    mkdir -p "$fixture/.agent-studio"
+    cp backend.Tests/Fixtures/runtime-assets/project.yml "$fixture/.agent-studio/project.yml"
+    echo true > "$fixture/.agent-studio/prepare"
+    cp backend.Tests/Fixtures/runtime-assets/review-required.json "$fixture/.agent-studio/review-base.json"
+    request="$tree/publication-request.json"
+    python3 - "$fixture" "$request" <<'PYTHON'
+import json
+import sys
+with open(sys.argv[2], "w", encoding="utf-8") as request:
+    json.dump({"Fixture": sys.argv[1], "Project": True, "Review": True, "Quality": False}, request)
+PYTHON
+    dotnet "$verifier" --runtime-asset-probe "$request" > "$tree/candidate-probe.json"
+    dotnet "$verifier" --runtime-asset-assembly-probe "$request" "$tree/backend/bin/Debug/net10.0/OrchestratorApi.dll" > "$tree/historical-probe.json"
+    python3 - "$tree/candidate-probe.json" "$tree/historical-probe.json" <<'PYTHON'
+import json
+import sys
+from pathlib import Path
+
+candidate, historical = (json.loads(Path(path).read_text()) for path in sys.argv[1:])
+assert candidate["Compatible"], candidate
+assert not historical["Compatible"] and "requiredClasses" in historical["Detail"], historical
+print(historical["Detail"])
+PYTHON
+fi

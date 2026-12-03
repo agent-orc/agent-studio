@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.Dispatch;
 
 
@@ -11,6 +12,12 @@ using AgentStudio.Registry;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Serilog;
 using Serilog.Events;
+
+if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAssetProbeExit))
+{
+    Environment.ExitCode = runtimeAssetProbeExit;
+    return;
+}
 
 if (args is [ServingGeneration.ProbeCommand, var workspace, var stateRoot])
 {
@@ -1480,6 +1487,12 @@ builder.Services.AddSingleton<IntakeRunner>();
 builder.Services.AddSingleton<IAiOperatorEffect, IntakeRoutingEffect>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<IntakeHostedService>();
+builder.Services.AddSingleton<AgentStudio.Pipeline.StudioRuntimeReaders>();
+builder.Services.AddSingleton(sp => new RuntimeAssetPublication(
+    builder.Configuration["RuntimeCompatibility:ArtifactRoot"],
+    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(builder.Environment.ContentRootPath,
+        builder.Configuration["TaskRepository"], "runtime-compatibility-receipts"),
+    ct => sp.GetRequiredService<AgentStudio.Pipeline.StudioRuntimeReaders>().ReadAsync(ct), typeof(Program).Assembly));
 builder.Services.AddSingleton<GitService>();
 // AGT-2832: the Studio-owned worktree every delivery is merged in, so a dirty
 // developer checkout can no longer refuse an integration.
