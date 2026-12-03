@@ -838,9 +838,10 @@ REVIEW_FINDING_RECHECK {"id":"rfi_0123456789abcdef0123456789abcdef0123456789abcd
 [[TASK_DONE]]
 ```
 
-Omit unchecked items. A `still-present` recheck with insufficient evidence
-leaves the finding open with its previous evidence unless a valid finding
-record confirms it. Settlement marks these unconfirmed or omitted claims and
+Omit unchecked items. A disposition whose evidence explicitly says that the
+recheck did not happen leaves the finding open. A `still-present` recheck with
+insufficient evidence leaves the finding open with its previous evidence unless
+a valid finding record confirms it. Settlement marks these unconfirmed or omitted claims and
 carried-over claims as `not-rechecked`. Infra attempts leave the last delivered
 finding record in place. A structured block with zero admitted claims retains
 its aspect evidence for inspection and contributes no automatic fix work or
@@ -1847,15 +1848,18 @@ A follow-up prompt includes the previous attempt, finding and citation. For a
 `quality-rechecked` pass or block, the evidence must match the previous citation
 in full and the summary must describe the current observation. A repeated block
 still needs a shipping consequence and the citation must identify a changed
-delivery path. An inconclusive or omitted recheck becomes a concern that retains
+delivery path. When local Git cannot resolve the delivery diff, a code-quality
+block becomes a concern, including with a custom prompt. An explicitly
+unperformed, inconclusive or omitted recheck becomes a concern that retains
 the prior attempt, finding, and citation for human review. A different defect may
 block with `quality-independent` when its own delivery citation is accompanied
 by `previous_evidence_checked` matching the full prior citation and
-`previous_recheck` recording the current observation. The same citation in
-`evidence_checked` uses the same-contract route. The worker and report
-admission enforce the fields and citation match. The observations are reviewer
-statements. Frozen prompts without the code-quality evidence section retain
-the earlier marker format.
+`previous_recheck` recording the current observation. A repeated location in
+`evidence_checked` uses the same-contract route even if whitespace or qualifiers
+change. The comparison binds a line or symbol to its own file in a citation list.
+The worker and report admission enforce the fields and citation match. The
+observations are reviewer statements. Frozen prompts without the code-quality
+evidence section retain the earlier marker format.
 
 Deterministic build and test verdicts are not model opinions. A failed command
 needs the diagnosis evidence below before its verdict can block the card.
