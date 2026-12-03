@@ -437,6 +437,97 @@ onboarding path.
 
 ### Host enrolment and capacity record
 
+#### Attach coding to an observed Linux machine
+
+The installation Owner uses the join installer to add a coding service under
+an existing physical allocation. Select an observed review or gate runner and
+its physical parent from the readiness baseline. The parent must have CPU and
+memory launch limits, and its approved sibling list must account for the
+existing review and gate containers. Keep any SSH bridge gate reserve on that
+same profile. If the parent already has a host enrolment, the exchange adds
+the coding role with an initial cap of one slot within the approved total.
+An existing approval for the same coding identity keeps its configured cap.
+The exchange preserves the other roles and caps.
+
+On the Linux machine itself, obtain the fingerprint from its host filesystem.
+Confirm the fingerprint and the observed runner's physical parent with the Owner
+before issuing the join file.
+
+```bash
+printf 'agent-studio/coding-role:%s' "$(tr -d '\n' </etc/machine-id | tr '[:upper:]' '[:lower:]')" | sha256sum
+```
+
+On the authority machine, the Owner runs the existing join issuer with the
+verified fingerprint (the first field above) and the existing Linux-visible
+Task Server route. Use an installer release that includes coding attachment.
+The issuer prompts for Owner sign-in and a fresh authenticator code.
+
+```bash
+agent-studio-setup join-token --runner-name "$PHYSICAL_HOST" \
+  --observed-runner "$OBSERVED_RUNNER" --machine-fingerprint "$MACHINE_FINGERPRINT" \
+  --authority-url "$AUTHORITY_URL" --route https --server-url "$TASK_SERVER_URL" \
+  --join-token-file "$JOIN_FILE"
+```
+
+Use `--route reverse-tunnel --server-url http://127.0.0.1:15031` if that is the
+approved existing tunnel endpoint. The attachment issuer leaves its keeper in place.
+Transfer the protected join file to the Linux host and use the native installer.
+
+```bash
+sudo agent-studio-setup --join --unattended --join-token-file "$JOIN_FILE" --agent-cli codex
+```
+
+The new runner is named `<physical-host>-coding`. It uses the native
+`agent-host.service` supervision profile, the `agent-host-coding` account, and
+its own home, state and work directories under `/var/lib/agent-host`. Its binary
+is pinned in the coding release directory. Existing review and gate units,
+release pointers and credentials remain in place. The join starts the coding
+service for registration. The Owner separately authorizes native provider
+sign-in and repository access in the coding account, then verifies readiness
+before authorizing any canary. The join file grants neither provider nor
+repository write credentials.
+
+If interrupted, rerun with the original join file and CLI selection. The
+installer reports the enrolment ID and resumes the same credential, including
+after a lost exchange response. For a refused exchange, the Owner checks that
+ID in the enrolment list and audit. If it is expired or revoked and still
+unused, the Owner can authorize a replacement operation. A local administrator
+can then move the pending `coding-attachment.json` receipt to protected storage
+before using the replacement. If the operation was consumed and its local
+receipt or credential is lost, the Owner must recover the same principal
+through credential management. Preserve the existing review and gate data.
+
+#### Coding attachment API contract
+
+The installer and issuer above wrap these Task Server contracts
+(`contracts/TaskServer.Contracts/IdentityBootstrapContracts.cs`,
+`task-server/HostJoinTokenEndpoints.cs`):
+
+- `POST /api/v1/management/host-join-tokens` (authenticated Owner
+  session) accepts an optional `attachment`
+  `{"observedRunnerId": "<review-or-gate runner>", "machineFingerprint": "<64 lowercase hex>"}`.
+  It is valid only with `"role": "coding"`. The issued runner ID is
+  `<runnerName>-coding`, `runnerName` is the physical host ID, and the enrolment
+  never grants repository write. The response adds `enrolmentId`, which the
+  join token also carries for resume.
+- Issuance fails with `coding-attachment-host-mismatch` unless the observed
+  runner is an active review executor or gate principal on the same physical
+  host, the host has a CPU and memory reservation, and no other coding executor
+  or principal exists there. It fails with `coding-attachment-exists` when the
+  coding runner is already registered or an attachment enrolment for it is
+  still pending or consumed; resume that operation instead.
+- `POST /api/v1/enrolments/exchange` takes an optional `attachment` proof
+  `{"enrolmentId", "machineFingerprint", "resumeKey"}`. An attachment enrolment
+  requires it; a legacy enrolment rejects it. The proof must name the same
+  enrolment and fingerprint, and `resumeKey` is a 64-hex secret the installer
+  keeps locally. The credential is derived from the enrolment, code and resume
+  key, so repeating the exchange with the same proof after a lost response
+  returns the same credential instead of minting a second identity.
+- A successful attachment exchange adds the coding role to the parent's host
+  enrolment with one slot when it has none; other roles and caps are unchanged.
+
+#### Desired host record
+
 AGT-W63 I03 (Dossier decision D3, option A: one runner-host family) gives
 each host one identity and one owned desired record. The Coding and Review
 role services stay separate processes with separate principals and token
@@ -1173,6 +1264,7 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `TEST_ENVELOPE_CORES` | env only | `3` | Shared CPU token for review, build-test gate and post-merge commands. Integer `1..64`; invalid values use `3`. Sets `DOTNET_PROCESSOR_COUNT` and Linux worker `cpu.max`. Configure consistently on every execution service; see [Shared test command envelope](#shared-test-command-envelope-rt-6). |
 | `RUNNER_REVIEW_GIT_CREDENTIALS_FILE` | `--review-git-credentials-file` | (none) | Review role only. Owner-only `git credential-store` file with one read-only, repository-scoped `https://` credential per private repository. Registers `review:repository-read:<host>/<owner>/<repo>` and is used only by the review clone and fetch processes; see [Private repositories](#private-repositories). |
 | `RUNNER_REVIEW_NO_CPU_PROGRESS_SECONDS` | `--review-no-cpu-progress-seconds` | `900` | Floor for the hang watchdog on review commands. A command's whole process tree must burn at least one percent of one core within the *effective* window; otherwise the tree is killed and the attempt is reported as `ReviewInfra/NoCpuProgress`. The effective window is `max(this value, 50%` of that command's own budget`)` (AGT-2851), so a legitimately quiet suite with a large budget is not killed for sitting near 0% CPU during a real test wait. `0` disables the watchdog outright, ignoring the budget-derived floor. Linux only: the tree's CPU time is read from `/proc`. See [Review parallelism and build-server isolation](#review-parallelism-and-build-server-isolation). |
+| `RUNNER_REVIEW_TOOL_STEP_PARALLELISM` | `--review-tool-step-parallelism` | `3` | Tool steps (build, test, lint) one Remote Review attempt runs at the same time when its plan marks them independent (AGT-4654). Also capped by the test-envelope cores and by four lanes. `1` restores the serial loop. See [Tool steps side by side](../../system/domains/review.md#tool-steps-side-by-side-agt-4654). |
 | `RUNNER_REVIEW_ASPECT_PARALLELISM` | `--review-aspect-parallelism` | `4` | Agent review aspects one Remote Review attempt runs at the same time, after its tool commands have finished (AGT-3424). `1` runs them serially; values above `4` are capped at `4`. The aspects share the attempt's review slot, so this does not admit more attempts. See [Aspect execution within one attempt](../../system/domains/review.md#aspect-execution-within-one-attempt-agt-3424). |
 | `RUNNER_STATE_DIR` | `--state-dir` | `$RUNNER_WORKDIR/.runner-state` | Durable slot, attempt, PID, worker result, and file-backed output state used for planned restart reattachment. Keep it on persistent local storage. The daemon removes this variable and its `AGENT_HOST_STATE_DIR` alias from coding and review child processes. |
 | `AGENT_STUDIO_CLEAN_CONTEXT_ROOT` | none | `$XDG_STATE_HOME/agent-studio/clean-context` or `~/.local/state/agent-studio/clean-context` | Persistent non-temporary root for task-isolated Claude and Codex homes. Keep it on host-local storage. The same task reuses its marker-validated home across attempts and daemon restarts; inactive homes expire after seven days. |
@@ -1470,11 +1562,11 @@ Two follow-on effects of feeding the advisor the right number:
   holds and names the reason.
 - **The recommendation never exceeds a host's own bootstrap.** The
   capability-advertisement endpoint (`PUT /api/v1/runners/{runnerId}/capabilities`)
-  clamps the advisor's one global recommendation to the specific executor's
-  registered `RUNNER_MAX_PARALLELISM` (its `BootstrapMaxParallelism` at
-  registration) before handing it back as `RoleMaxParallelism`. The advisor has
-  no per-host capacity signal; the bootstrap value is the operator's declared
-  safe ceiling for that machine, so a recommendation can lower it (see
+  clamps the executor's own recommendation to its registered
+  `RUNNER_MAX_PARALLELISM` (its `BootstrapMaxParallelism` at registration)
+  before handing it back as `RoleMaxParallelism`. The bootstrap value is the
+  operator's declared safe ceiling for that machine, so a recommendation can
+  lower it (see
   [Review-plane parallelism](../../system/domains/review.md#review-plane-parallelism))
   but never raise it past what the host itself claims to support.
 
@@ -1490,9 +1582,12 @@ used and total memory), and the advisor reads both from that one observation.
 
 Every adaptive raise requires all of the following (AGT-3073):
 
-- queue depth at or above `RaiseQueueDepthThreshold`. A stagnant queue below
-  the threshold holds, so `RaiseQueueDepthThreshold: 1000` switches stagnation
-  raises off together with depth raises;
+- queue depth at or above `RaiseQueueDepthThreshold` (default 5). A stagnant
+  queue below the threshold holds. A threshold far above any real queue (1000
+  was live on 2026-11-29) switches every raise off; the advisor logs
+  `auto-review-parallelism-threshold-above-default` once per value, and the
+  capacity view flags it. Use `RaiseOnStagnation: false` to stop stagnation
+  raises alone (AGT-4653);
 - `RaiseOnStagnation` not set to `false` while the queue is stagnant. `false`
   holds a stagnant queue even at the threshold;
 - a fresh review plane budget (at most 3 minutes old). Without one the advisor
@@ -1501,7 +1596,24 @@ Every adaptive raise requires all of the following (AGT-3073):
   (10%), load per core below `MaxLoadPerCore` (1.0), available memory at or
   above `MinAvailableMemoryShare` (15%), and the rolling review duration at most
   `SlowdownThreshold` (25%) above the duration at the baseline;
-- an elapsed `RaiseCooldownMinutes`. Start-up counts as the last change.
+- an elapsed `RaiseCooldownMinutes`. Start-up counts as the last change;
+- room in the machine share (AGT-4653). Review executors whose host snapshots
+  report one placement (`KernelId`, else `ParentMachineId`) share that
+  machine's cores. When a gate executor reports from the same machine,
+  `GateReserveCores` (default 4) stay free for merge checks. A raise holds with
+  `raise refused: machine has ...` once the co-located recommendations would
+  need more than the remaining cores at 2 cores per review. Without a reported
+  placement an executor is its own machine.
+
+Each review executor is evaluated from its own host snapshot and keeps its own
+recommendation, cooldowns and duration reference (AGT-4653). A saturated host
+holds or lowers only itself; before AGT-4653 one global number was read from
+the host with the smallest review plane and applied to every executor. The
+queue depth and stagnation flag stay shared. To raise review capacity on a
+shared VM such as KORI, raise the bootstrap of one container by one
+(`sudo agent-runner-deploy config review RUNNER_MAX_PARALLELISM <n+1>`), watch
+the gate merge-check duration for 24 hours, then take the next container. The
+advisor stops below the gate reserve whatever the bootstraps allow.
 
 The duration reference is the rolling duration when the advisor first raised
 above the baseline. It is kept through further raises and lowers and dropped
@@ -2358,8 +2470,12 @@ it can check the remote and enforce the attempt fence.
   preflight stores these records under `$RUNNER_WORKDIR/<project>/`. The
   startup probe stores them under `$RUNNER_WORKDIR/`. The next matching
   probe skips records held by an active publisher and retries abandoned
-  records using the same runner identity and remote. It clears a record after
-  the delete succeeds or Git confirms the ref is absent.
+  records using the same runner identity and remote. A record with an
+  unconfirmed publish remains pending while the ref is absent, regardless of
+  its age. A successful publish, explicit remote rejection, or observation of
+  the ref confirms the publish outcome. The runner records that confirmation
+  before cleanup so it can clear the record after deletion or confirmed absence,
+  even if cleanup has to resume after a restart.
 - **Disposable startup clones.** A sibling
   `.git-push-probe-<id>.clone-pending` file under `$RUNNER_WORKDIR/`
   tracks each clone from creation through deletion. Startup retries

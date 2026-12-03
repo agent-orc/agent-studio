@@ -458,43 +458,52 @@ export const COMMANDS = {
   },
 
   'routing set-step': {
-    summary: 'Change one review step model through model selection, for the named projects or --all.',
-    spec: { step: 'string', cli: 'string', model: 'string', thinking: 'string', pinMode: 'string', pipelineType: 'string',
-      project: 'list', all: 'boolean' },
-    async run(ctx, _positionals, options) {
-      const stepId = required(options, 'step');
-      const cliType = required(options, 'cli');
-      if (!CLI_TYPES.includes(cliType)) throw usage('invalid-option', `--cli must be ${CLI_TYPES.join(', ')}.`);
-      const pinMode = options.pinMode ?? 'preference';
-      if (!['preference', 'hard'].includes(pinMode)) throw usage('invalid-option', '--pin-mode must be preference or hard.');
-      if (Boolean(options.all) === Boolean(options.project?.length))
-        throw usage('missing-option', 'Name the projects with --project (repeatable) or pass --all.');
-      const pipelineType = options.pipelineType ?? 'task';
-      const projects = options.all ? await readableProjects(ctx) : options.project;
-      const settings = await ctx.client.send('GET', '/api/projects/settings');
-      const results = [];
-      for (const project of projects) {
-        // The route replaces the whole step setting, so keep every other field as it is.
-        const existing = stepSetting(settings.status === 200 ? settings.body : null, project, pipelineType, stepId);
-        const answer = await ctx.client.send('PUT', `/api/projects/${enc(project)}/pipeline-step`, { body: {
-          ...existing, pipelineType, stepId, cliType, model: options.model ?? null, thinkingLevel: options.thinking ?? null,
-          pinMode } });
-        results.push({ project, status: answer.status, ok: answer.status >= 200 && answer.status < 300,
-          error: answer.body?.error ?? null });
-      }
-      const failed = results.filter(result => !result.ok);
-      const data = { stepId, pipelineType, cliType, model: options.model ?? null, pinMode,
-        // The per-project step override is the model selection layer an operator credential may write;
-        // the central consumer policy is an installation-wide setting that stays with the Owner.
-        via: 'model-selection-step-override', results };
-      if (failed.length > 0)
-        throw new OperationError('routing-partial',
-          `${failed.length} of ${results.length} projects refused the step model change.`,
-          { exitCode: failed.length === results.length ? EXIT.FAILURE : EXIT.CONFLICT, body: data });
-      return { data, text: lines(results.map(result =>
-        `${result.project}: ${stepId} -> ${cliType}/${options.model ?? 'default'} (${pinMode})`)) };
+    summary: 'Preview an Owner-confirmed route change for one future review step.',
+    spec: { step: 'string', cli: 'string', model: 'string', thinking: 'string', pinMode: 'string',
+      pipelineType: 'string', project: 'string', host: 'string' },
+    async run(ctx, positionals, options) {
+      if (positionals.length) throw usage('unexpected-argument', 'routing set-step takes options only.');
+      return previewRoute(ctx, required(options, 'project'), {
+        kind: 'review-step', target: required(options, 'step'), pipelineType: options.pipelineType ?? 'task',
+        cli: required(options, 'cli'), model: options.model, thinking: options.thinking,
+        pin: options.pinMode ?? 'preference', host: required(options, 'host'),
+      });
     },
   },
+
+  'routing receipt': {
+    summary: 'Read a scoped route request and its review usage receipt.',
+    spec: { project: 'string', attempt: 'string' },
+    async run(ctx, [id, ...rest], options) {
+      if (!id || rest.length) throw usage('missing-argument', 'routing receipt REQUEST --project PROJECT [--attempt ATTEMPT]');
+      const data = await ctx.client.request('GET', `${routeRequests(required(options, 'project'))}/${enc(id)}`,
+        { query: { reviewAttemptId: options.attempt } });
+      const usage = data.usage;
+      return { data, text: usage
+        ? `${usage.stepId} requested ${usage.requestedCli}/${usage.requestedModel}, observed ${usage.observedCli}/${usage.observedModels.map(row => row.model).join(', ')}`
+        : `Route request ${id} has no observed model usage for this review attempt.` };
+    },
+  },
+
+  ...Object.fromEntries(['apply', 'extend', 'undo'].map(operation => [`routing ${operation}`, {
+    summary: `Request or redeem exact Owner approval to ${operation} a scoped route.`,
+    spec: { project: 'string', approval: 'string', attempt: 'string' },
+    async run(ctx, [id, ...rest], options) {
+      if (!id || rest.length || (operation === 'extend') !== Boolean(options.attempt))
+        throw usage('missing-argument', `routing ${operation} REQUEST --project PROJECT${operation === 'extend' ? ' --attempt ATTEMPT' : ''}`);
+      const path = `${routeRequests(required(options, 'project'))}/${enc(id)}`;
+      const preview = await ctx.client.request('GET', path, { query: { reviewAttemptId: options.attempt } });
+      const digest = preview[`${operation}Digest`];
+      if (!digest) throw new OperationError('canary-evidence-unavailable',
+        'The accepted review has no matching observed CLI and model usage for this request.', { exitCode: EXIT.CONFLICT });
+      const { target, route } = preview.request;
+      const data = await ctx.client.request('POST', `${path}/${operation}`, {
+        body: { digest, target, route, reviewAttemptId: options.attempt ?? null },
+        headers: options.approval ? { 'X-Operator-Approval': options.approval } : undefined,
+      });
+      return { data, text: `Route request ${id} ${data.status} (${operation}).` };
+    },
+  }])),
 
   preflight: {
     summary: 'Check before a restart or deploy: pending pushes, publishing flights, cards mid-commit.',
@@ -512,11 +521,15 @@ export const COMMANDS = {
 
   'deploy plan': {
     summary: 'An ordered, expiring server-first deploy plan: drain, Task Server, readiness, Engine, hosts.',
-    spec: { targetVersion: 'string', window: 'string' },
+    spec: { targetVersion: 'string', window: 'string', operatorRequest: 'string' },
     async run(ctx, _positionals, options) {
       const targetVersion = required(options, 'targetVersion', 'target-version');
       const windowMinutes = options.window ? positiveInteger(options.window, 'window', { min: 5, max: 120 }) : 30;
-      const answer = await ctx.client.send('POST', '/api/operator/deploy/plan', { body: { targetVersion, windowMinutes } });
+      const operatorRequest = options.operatorRequest
+        ? JSON.parse(readText(options.operatorRequest, 'operator-request')) : undefined;
+      const answer = await ctx.client.send('POST', '/api/operator/deploy/plan', {
+        body: { targetVersion, windowMinutes, operatorRequest },
+      });
       if (answer.status === 409) throw blocked('deploy', answer.body);
       if (answer.status < 200 || answer.status >= 300)
         throw failure('POST', '/api/operator/deploy/plan', answer);
@@ -524,7 +537,8 @@ export const COMMANDS = {
       return { data: plan, text: lines(
         `Deploy plan ${plan.id ?? ''} from ${plan.currentVersion ?? '?'} to ${plan.targetVersion ?? targetVersion}, valid until ${plan.expiresAtUtc}:`,
         (plan.steps ?? []).map(step => `  ${step.order}. ${step.kind}${step.version ? ` ${step.version}` : ''}${step.protocolVersion ? ` (protocol ${step.protocolVersion})` : ''}${step.hosts?.length ? `: ${step.hosts.map(host => `${host.hostId} ${host.version}`).join(', ')}` : ''}`),
-        'Run the steps in this order inside the window; an expired plan is void.') };
+        (plan.evidenceGaps ?? []).map(gap => `  Evidence gap: ${gap}`),
+        'A switch requires exact operator approval and a plan within its window.') };
     },
   },
 
@@ -644,16 +658,14 @@ function blocked(operation, body) {
       detailText: blockers.map(item => `  - ${item.code} ${item.project ?? ''} ${item.subject ?? ''}: ${item.detail ?? ''}`).join('\n') } });
 }
 
-/** The project's current setting for one step, minus the model fields this command sets. */
-function stepSetting(all, project, pipelineType, stepId) {
-  const settings = Object.entries(all ?? {}).find(([name]) => name.toLowerCase() === project.toLowerCase())?.[1];
-  if (!settings) return {};
-  const byType = Object.entries(settings.pipelineStepsByType ?? {})
-    .find(([type]) => type.toLowerCase() === pipelineType.toLowerCase())?.[1]
-    ?? (pipelineType === 'task' ? settings.pipelineSteps : null) ?? {};
-  const wanted = stepId.toLowerCase();
-  const found = Object.entries(byType).find(([id]) => id.toLowerCase() === wanted || id.toLowerCase().endsWith(`-${wanted}`))?.[1];
-  if (!found) return {};
-  const { enabled, economyModel, enrichmentBlockIds, maxIterations, mode, prompt, condition } = found;
-  return { enabled, economyModel, enrichmentBlockIds, maxIterations, mode, prompt, condition };
+const routeRequests = project => `/api/projects/${enc(project)}/operator-admission/route-change/requests`;
+
+export async function previewRoute(ctx, project, body) {
+  if (!CLI_TYPES.includes(body.cli)) throw usage('invalid-option', `CLI must be ${CLI_TYPES.join(', ')}.`);
+  const data = await ctx.client.request('POST', routeRequests(project), { body });
+  const request = data.request;
+  return { data, text: lines(
+    `Route request ${request.id} for ${request.target} expires at ${request.expiresAt}.`,
+    `${request.route.cli}/${request.route.model}/${request.route.thinking} on ${request.host.name}`,
+    `Owner confirmation required. Apply digest ${data.applyDigest}.`) };
 }

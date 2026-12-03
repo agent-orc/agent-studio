@@ -1,0 +1,57 @@
+@if (openedUnconfirmed()) { <p role="alert">This receipt has no confirmed outcome.</p> }
+@for (entry of recentAnswers(); track entry.receipt.id) {
+  <div class="journal-entry"><app-decision-receipt [entry]="entry" [linkTemplate]="linkTemplate()" /></div>
+}
+@if (error()) {
+  <p role="status">The decision journal is unavailable. Use Refresh to try again.</p>
+} @else if (!entries()) {
+  <p role="status">Loading decision journal…</p>
+}
+@for (row of entries(); track row.cursor) {
+  <article class="journal-entry" data-testid="decision-journal-entry">
+    <div class="journal-heading">
+      <h3>{{ row.cardKeys.length ? row.cardKeys.join(', ') : row.project }} @if (row.decision?.subject; as title) { · {{ title }} }</h3>
+      <time class="muted" [attr.datetime]="row.timeUtc">{{ row.timeUtc | date:'medium':'UTC' }} UTC</time>
+    </div>
+    <p class="muted">{{ journalAttribution(row.decision) }} · {{ row.actor || 'Actor unknown' }} · {{ row.project }}</p>
+    <p class="journal-publication">
+      @if (row.article; as article) {
+        <a [href]="journalArticleHref(article)">Magazine · {{ article.scope }}/{{ article.slug }} · Revision {{ article.revision }}</a>
+      } @else if (row.articleRestricted) {
+        <span class="muted">Publication unavailable</span>
+      } @else {
+        <span class="muted">{{ row.decision ? 'Publication pending' : 'Publication unknown' }}</span>
+      }
+    </p>
+    @if (row.decision; as decision) {
+      <dl class="journal-facts">
+        @if (decision.delegatedBy) {
+          <div><dt>On behalf of</dt><dd>{{ decision.delegatedBy }}</dd></div>
+        }
+        @if (decision.approvedBy || decision.approvalId) {
+          <div><dt>Approval</dt><dd>{{ decision.approvedBy }} @if (decision.approvalId) { <code>{{ decision.approvalId }}</code> }</dd></div>
+        }
+        @if (decision.grantId) {
+          <div><dt>Standing grant</dt><dd><code>{{ decision.grantId }}</code></dd></div>
+        }
+        <div><dt>Choice</dt><dd>{{ journalChoice(decision) }}</dd></div>
+        <div><dt>Outcome</dt><dd>{{ receiptEffect(decision) }}</dd></div>
+        <div class="journal-prose"><dt>Reason</dt><dd>{{ decision.reason }}</dd></div>
+        @if (decision.instruction) {
+          <div class="journal-prose"><dt>Round instruction</dt><dd>{{ decision.instruction }}</dd></div>
+        }
+      </dl>
+    } @else {
+      <p class="journal-text">{{ row.text }}</p>
+    }
+    <div class="journal-links">
+      @if (row.decision; as decision) {
+        @if (decision.timeline; as timeline) {
+          <a [href]="timeline" target="_blank" rel="noopener">{{ decision.followUp ? 'Follow-up timeline' : 'Task timeline' }}</a>
+        }
+        <a [href]="reopenReceipt(row.project, decision.receiptId)">Reopen receipt</a>
+      }
+      @if (row.auditIds.length) { <span class="muted">Audit <code>{{ row.auditIds.join(', ') }}</code></span> }
+    </div>
+  </article>
+}

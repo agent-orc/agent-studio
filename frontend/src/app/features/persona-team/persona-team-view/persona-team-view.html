@@ -84,6 +84,9 @@
     }
     @if (!loading() && cards().length === 0) { <p class="team-message">No personas are active in this workspace.</p> }
   } @else if (current(); as person) {
+    @if (person.activation?.roleId === 'fleet-operator') {
+      <button type="button" class="team-link" (click)="openOperatorBrief()" data-testid="operator-brief-open">Night decision brief</button>
+    }
     <nav class="team-tabs" aria-label="Persona sections" data-testid="persona-tabs">
       <app-segmented-control [options]="tabOptions" [value]="tab()" ariaLabel="Persona sections" (valueChange)="tab.set($event)" />
     </nav>
@@ -100,9 +103,21 @@
         } @empty { <p class="team-message">No matching items.</p> }</div>
       }
       @case ('reports') { <div class="team-list">@for (report of personaReports(); track report.id) {
-        <article class="team-row"><div><h2>{{ report.template }} · {{ report.publishedAtUtc | date:'medium' }}</h2><p>{{ report.state }} · {{ report.reason }}</p><small>Sources read: {{ report.sourcesRead.join(', ') || 'None' }} · Missing: {{ report.sourcesMissing.join(', ') || 'None' }}</small>
+        <article class="team-row" [attr.data-testid]="'persona-report-' + report.id"><div>
+          <h2>{{ report.template }} · {{ report.publishedAtUtc | date:'medium' }}</h2>
+          <app-status-indicator tone="neutral" [label]="report.state === 'stub' ? 'No model call' : report.state === 'shadow' ? 'Shadow report' : 'Published report'" />
+          @if (report.reason !== 'completed') { <p>{{ report.reason === 'workspace-quota-warning' ? 'Workspace quota warning' : report.reason }}</p> }
+          @if (report.state !== 'stub') { <p class="team-report-usage">{{ report.tokensUsed | number }} tokens
+            @if (report.sessionsUsed === 1) { · 1 session }
+          </p> }
+          <small>Sources read: {{ report.sourcesRead.join(', ') || 'None' }} · Missing: {{ report.sourcesMissing.join(', ') || 'None' }}</small>
+          @if (report.openItems.length) {
+            <ul class="team-report-items">@for (item of report.openItems; track item.itemId) {
+              <li><strong>{{ item.title }}</strong>@if (item.body) { <p>{{ item.body }}</p> }</li>
+            }</ul>
+          }
           @if (ratingFor(report.id); as rating) { <p>Owner rating: {{ rating === 'useful' ? 'Useful' : 'Not useful' }}</p> }
-          @else if (person.activation?.state !== 'retired') { <div><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'useful')">Useful</button><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'not-useful')">Not useful</button></div> }
+          @else if (person.activation?.state !== 'retired') { <div class="team-actions"><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'useful')">Useful</button><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'not-useful')">Not useful</button></div> }
         </div></article>
       } @empty { <p class="team-message">No reports yet.</p> }</div> }
       @case ('proposals') { <div class="team-list">@for (item of proposals(); track item.id) {

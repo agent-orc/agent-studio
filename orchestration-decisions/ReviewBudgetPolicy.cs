@@ -47,15 +47,23 @@ public static class ReviewBudgetPolicy
             || aspect.Equals("concept-fit", StringComparison.OrdinalIgnoreCase));
         if (contentBlock && facts.CardBudget.Exhausted) card = CardRoundBudgetAction.Escalate;
         if (!facts.AcceptedReplay && concern && round.RoundNumber >= round.MaximumRounds)
-            round = new(round.RoundNumber, round.MaximumRounds,
-                followUp.Findings.Select(item => item.Aspect).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                "lifetime-review-round-budget");
+            round = round with
+            {
+                DegradedAspects = followUp.Findings.Select(item => item.Aspect)
+                    .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                SpentBy = "lifetime-review-round-budget",
+            };
         if (!facts.AcceptedReplay && card == CardRoundBudgetAction.DegradeToFollowUp
             && (facts.Outcome == ReviewOutcomeKinds.ProductFailure || concern))
-            round = new(round.RoundNumber, round.MaximumRounds,
-                concern ? findings.Where(item => !string.Equals(item.Status, "pass", StringComparison.OrdinalIgnoreCase))
-                    .Select(item => item.Aspect).Distinct(StringComparer.OrdinalIgnoreCase).ToArray() : blocked,
-                "card-round-budget");
+            round = round with
+            {
+                DegradedAspects = concern
+                    ? findings.Where(item => !string.Equals(item.Status, "pass", StringComparison.OrdinalIgnoreCase))
+                        .Select(item => item.Aspect).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()
+                    : blocked,
+                SpentBy = "card-round-budget",
+                Exhaustion = (facts.CardBudget.Used, facts.CardBudget.Allowed, "automatic card rounds"),
+            };
         // A budget can transfer quality work, never an unmet requirement.
         round = round with { DegradedAspects = round.DegradedAspects.Where(aspect =>
             !blocked.Contains(aspect, StringComparer.OrdinalIgnoreCase)

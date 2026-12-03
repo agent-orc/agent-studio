@@ -21,8 +21,8 @@
 .agent-studio/project.yml	GitBlob	backend/Features/Runner/ReviewDecisionOrchestrator.cs:RunProjectDefinitionCheck	GetFileAtCommit
 .agent-studio/project.yml	GitBlob	runner/RemoteReviewWorkspace.cs:DeclarationAtAsync	"show"
 .agent-studio/project.yml	HostCopy	task-server/AuthorCheckPlanResolver.cs:ReadApprovedDefinition	File.OpenRead
-.agent-studio/review-base.json	Checkout	backend/Features/Pipeline/ReviewBaseChecks.cs:Apply	File.OpenRead
-.agent-studio/review-base.json	Checkout	backend/Features/Pipeline/ReviewBaseChecks.cs:Apply	new StreamReader
+.agent-studio/review-base.json	Checkout	backend/Features/Pipeline/ReviewBaseChecks.cs:ReadInventory	File.ReadAllText
+.agent-studio/review-base.json	Checkout	backend/Features/Pipeline/ReviewBaseChecks.cs:ReadInventory	File.ReadAllText
 .quality/agent-studio.json	Checkout	backend/Features/Pipeline/QualityAnalysis/QualityAnalysisStepRunner.cs:ApplyRepositoryOverrides	File.ReadAllText
 <scriptRoot>/<project>/<step>.sh	HostCopy	runner/RunbookHostExecutor.cs:ExecuteAsync	Process.Start
 backend/Policies/personas/*.persona.json	EmbeddedResource	backend/Features/Personas/PersonaCatalogue.cs:LoadEmbedded	GetManifestResourceStream

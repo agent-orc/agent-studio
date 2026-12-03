@@ -1227,6 +1227,29 @@ The JSON body contains `authority` (`executorId`, `instanceId`, `leaseId`,
 host). A successful confirmation or replay returns HTTP 200 with JSON `true`.
 Containment has no outcome or publication authority.
 
+## Bounded coding placement (AGT-4406)
+
+`HostPlacementPolicy` owns the H10 D6 A eligibility and preference rules.
+The Task Server supplies the current advertisement, Ready entry, and the
+warm peer's eligibility through the existing capability, reservation, project
+and account-admission paths. Both coding claim transports make the decision
+inside the write transaction before minting the lease and fence. An
+unavailable peer or an expired Ready window yields no locality hold. The
+existing shadow journal records the comparison.
+
+A runner host in the cohort sends `codingPlacement` (`requiredCapabilities`,
+`allocationVersion`, `physicalLaunchReady`) with each `POST` host report. The
+Task Server stores the poll with its own receive time; a report counts as
+fresh when the server receive time is less than `CodingPollLifetime` after
+`observedAt`, so a runner clock that leads the server is accepted. A report
+without `codingPlacement`, or an old snapshot, is stored with zero free slots.
+Permit acceptance must quote the `reportSequence` of the latest accepted
+report, and that poll must still be within `CodingPollLifetime` on the server
+clock. Otherwise, or when the canary prefers a warm peer, acceptance returns
+HTTP 409 with code `coding-poll-stale`, `host-slots-unavailable`,
+`host-advertisement-stale`, `warm-repository-preference` or another
+eligibility reason recorded in the shadow receipt.
+
 ## Author-check admission and lifecycle (AGT-4458)
 
 `AuthorCheckPolicy` decides receipt reuse, execution quota, protected host
@@ -1302,8 +1325,13 @@ proof of non-application allows replay. A receipt recovered from the writer
 survives later grant revocation or expiry.
 
 Later handlers attach to the existing keyed receiving writer. After its waits,
-the receiver passes the mutation to the admission commit callback and checks
-the expected revisions and lease inside its own mutation fence. Admission
+the receiver passes the synchronous keyed mutation to admission while holding
+its target fence. For apply and undo, admission checks the authoritative case
+revision and permit expiry immediately before invoking that mutation and holds
+the case-store lock through the durable write. The receiver checks the expected
+target revisions and lease within that mutation. Case reads through a standalone
+Task Server support review but cannot authorize effects without a receiver-side
+case fence. Admission
 holds the journal lock until the receiver finishes the keyed write. A family
 disable during that commit returns a conflict and can be retried. Every IAM
 and persona save, including grant revocation and stop-all, waits on an
@@ -1312,4 +1340,55 @@ receiver has committed; a change saved between check and fence repeats the
 check. The receiver
 returns its durable receipt and post-effect revision. Compensation compares
 that exact post-effect revision with the live target and rechecks case, grant,
-lease, attention and bounds. The production registry ships without handlers.
+lease, attention and bounds.
+
+The optional `artifact-retry` handler uses this admission path for a build
+permission. A prospective `fleet.deploy` case names the original deploy request
+as its generation. The handler matches its scope, host and exact artifact
+arguments to a failed build offer in the private deploy journal. It commits one
+permission under the journal lock and reconciles the permission receipt by write
+key. The [build coordinator](../../operations/setup/networked-deploy.md#retry-one-artifact-build)
+consumes or cancels that permission and records the build outcome. The deploy
+plan and switch approval retain their own authority.
+
+### Confirmed runner capacity trial (AGT-4294)
+
+This adapter implements FO-D6 option B on the backend client capacity record.
+The `capacity-trial` family uses a prospective `fleet.pressure` case. Its
+`runner-capacity-trial` advice names the runner ID in `host`, exactly one
+`field` (`max-parallelism`, `target-load` or `profile`), and a `target` with
+either `number` or `profile`. Include `approvedMin` and `approvedMax` for a
+numeric field or `approvedProfiles` for a profile. Include `endsAt`,
+`workloadMix`, `stopLoadPerCore`, and the restore authority
+`fresh-settings-owner-confirmation`. An optional `localOperatorStep` may name
+`confirm-local-limit-and-reload`.
+
+Use the ordinary OP-06 preview. It records the central baseline and revision,
+host instance and local limit revision, effective ceiling, Ready count, and
+fresh pressure. A workspace settings Owner posts the permit's
+`approvalDigest` as `digest` to `/permits/{permit}/confirm-capacity-trial`
+after a fresh second factor. The receiver rechecks the case, revisions,
+routing, host pressure and conflicting trials before committing the one-field
+edit and receipt together. A local limit change or reload needs its own
+operator confirmation. The trial leaves Ready ordering and dependency
+handling with the dispatcher.
+
+`GET /permits/{permit}/capacity-trial` returns the receipt and live
+configured and observed values. Claims count distinct, fenced coding leases
+from the selected project during the window. Peak active slots are host-wide
+observations. The receipt shows an unattained max-parallelism target when the
+observed peak falls short or the peak is unknown. A trial stops measuring at
+expiry, on a pressure breach, or if its observed context is lost. A stopped
+trial with the original applied revision requests restore. The settings Owner
+can confirm `/permits/{permit}/restore-capacity-trial` using the receipt's
+`restoreDigest` and a fresh second factor. Restore compares the committed
+central revision and returns the saved baseline. Confirmation and restore
+replay by permit ID, including after process restart.
+
+Optional Owner-supplied `comparison` evidence at restore includes two arms,
+each with `start`, `end`, `codingPublications`, `workloadMix`, and
+`evidenceReference`. The receipt assesses higher throughput only for equal
+windows of at least 24 hours with at least 20 comparable coding publications
+per arm. Counts and evidence references are Owner attestations. The
+standalone Task Server runtime-capacity authority returns an unsupported
+preview for this backend adapter.

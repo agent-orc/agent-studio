@@ -7,6 +7,7 @@ import {
 } from '../../../../../models/task.model';
 
 import { TooltipDirective } from 'coding-agent-chat/shared';
+import { TaskReferenceNavigationService } from '../../../../../services/task-reference-navigation.service';
 import { formatDateTimeUtc } from '../../../../../services/format.util';
 import { MediaLightboxService } from '@studio/ui/services/media-lightbox.service';
 import { resolveProtocolImageSrc } from '../protocol-image-resolver';
@@ -58,6 +59,7 @@ const IMAGE_REF_RE = /\.(png|jpe?g|webp|gif|avif|bmp)$/i;
   styleUrl: './review-evidence-panel.component.scss',
 })
 export class ReviewEvidencePanelComponent {
+  private readonly taskNavigation = inject(TaskReferenceNavigationService);
   private readonly lightbox = inject(MediaLightboxService);
 
   readonly entries = input.required<ReviewEvidenceEntry[]>();
@@ -169,6 +171,10 @@ export class ReviewEvidencePanelComponent {
     const images = refs.map((r) => ({ src: this.thumbUrl(r), alt: r }));
     const index = Math.max(0, refs.indexOf(clicked));
     this.lightbox.openGallery({ images, index });
+  }
+
+  openLinkedTask(key: string): void {
+    if (!this.taskNavigation.openReference(key)) this.taskNavigation.openCreatedTask(this.job().watchPath, key);
   }
 
   onToggleAck(e: ReviewEvidenceEntry): void {
