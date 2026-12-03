@@ -114,6 +114,7 @@ public enum AttemptWriteStatus
     Superseded,
     SubjectMismatch,
     InvalidState,
+    ReceiptPersistenceFailed,
 }
 
 public sealed record AttemptWriteResult(
