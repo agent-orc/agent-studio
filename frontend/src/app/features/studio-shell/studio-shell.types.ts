@@ -21,12 +21,15 @@ export interface BoardTab { kind: 'board'; projectName: string; }
 export interface FeedTab { kind: 'feed'; }
 export interface DecisionDeskTab { kind: 'decision-desk' }
 
+export interface IssueLocation { workspaceId: string; issueId: string }
+
 export interface MagazineLocation {
   scope: string;
   slug?: string;
   revision?: number;
   /** Return to the Project Hub's Magazine list for an article opened there. */
   fromProjectHub?: true;
+  fromIssue?: IssueLocation;
 }
 
 /** One editor tab per scope, showing its list or an article. */
@@ -141,7 +144,12 @@ export interface WorkspaceSettingsTab { kind: 'workspace-settings'; }
 /** Workspace deployment matrix, independent of the selected project. */
 export interface DeploymentDashboardTab { kind: 'deployment-dashboard'; }
 export interface StructureTab { kind: 'structure'; projectName?: string; }
-export interface TeamTab { kind: 'team'; personaId: string | null; }
+export interface TeamTab {
+  kind: 'team';
+  personaId: string | null;
+  workspaceId?: string;
+  issueId?: string;
+}
 
 /** Welcome screen — no real tab, no key. */
 export interface WelcomeTab { kind: 'welcome'; }

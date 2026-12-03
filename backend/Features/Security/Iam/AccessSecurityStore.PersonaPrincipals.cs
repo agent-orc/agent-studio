@@ -9,6 +9,9 @@ public sealed partial class AccessSecurityStore
 
     internal string? ModelWatchPrincipal() => InstallationPersonaPrincipal(InstallationModelWatch.RoleId);
 
+    internal IDisposable? TryGuardAssignmentPublication(Func<bool> authorised)
+        => AssignmentPublicationGuard.TryEnter(_gate, authorised: authorised);
+
     internal string? InstallationPersonaPrincipal(string role)
     {
         if (OperatorKillRequested) return null;

@@ -270,7 +270,8 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
         var facts = await handler.ReadAsync(scope, arguments, ct);
         if (facts is null) return null;
         var card = facts.Card is null ? null : scanner.ScanAllJobs().FirstOrDefault(candidate =>
-            candidate.TaskKey == facts.Card && projects.FindByIdOrDisplayName(candidate.ProjectName)?.Id == scope.Project);
+            (candidate.TaskKey == facts.Card || TaskIdentity.AuthorityKey(candidate) == facts.Card)
+                && projects.FindByIdOrDisplayName(candidate.ProjectName)?.Id == scope.Project);
         var attention = card is null ? null : coordination.Current(card.TaskKey);
         var isolating = card is not null && (isolation.Find(card) is not null || batchMembers.Find(card, TaskStates.Ready) is not null);
         var available = (facts.Card is null || card is not null) &&

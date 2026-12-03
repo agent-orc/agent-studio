@@ -770,6 +770,15 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
                     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => batch);
                     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => heldBack);
                 }
+
+                clock.Advance(MonolithOrchestrationStore.UnattemptedApplicationAlarmAge
+                    - MonolithOrchestrationRecoveryService.ApplicationWaitThreshold);
+                recovery.AlertFailedApplications();
+                var health = factory.Services.GetRequiredService<PipelineHealthService>();
+                var alarm = Assert.Single(health.Snapshot(project, clock.GetUtcNow().UtcDateTime)!.Alerts,
+                    alert => alert.Kind == PipelineHealthConventions.OrchestrationApplicationStalledKind);
+                Assert.Equal(card, alarm.JobId);
+                Assert.Contains(run.RunId, alarm.Summary);
             }
 
             // A recovery pass must skip this worker and still recover a later run.

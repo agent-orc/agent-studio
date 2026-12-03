@@ -2,6 +2,7 @@ using AgentStudio.Security;
 using AgentStudio.Quota;
 using AgentStudio.Magazine;
 using AgentStudio.Tasks;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tokens;
 
 namespace AgentStudio.Personas;
@@ -192,6 +193,12 @@ public static class PersonaEndpoints
                 return Results.Ok(scheduling.Budget(id, DateTime.UtcNow,
                     snapshot.Limits?.ModelTokensPerWeek, activations));
             })).RequirePermission(IamPermissions.WorkspaceAdminister);
+
+        personas.MapGet("/research-card-projects", PersonaResearchCard.Projects)
+            .RequirePermission(IamPermissions.WorkspaceRead);
+        personas.MapPost("/{personaId}/research-card", PersonaResearchCard.Create)
+            .WithMetadata(new RequiredPermissionMetadata(IamPermissions.ProjectCardsWrite, ProjectBindingsSuffice: true))
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
 
         personas.MapPost("/{personaId}/activate", (string id, string personaId, PersonaActivateRequest? request,
             HttpContext context, AccessSecurityStore security, PersonaActivationStore store) =>

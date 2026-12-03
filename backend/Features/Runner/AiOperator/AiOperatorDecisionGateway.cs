@@ -145,6 +145,9 @@ public sealed class AiOperatorDecisionGateway
 
     // Synchronous authorization at the receiving host. This fence applies to
     // every application, including an Engine-authorized background decision.
+    internal FailureRecoveryAction DecideFailureRecovery(FailureRecoveryFacts facts)
+        => MonolithTransitionAdapter.FailureRecovery(facts);
+
     internal OperatorAdmissionDecision AdmitOperatorRequest(OperatorAdmissionFacts facts)
         => MonolithTransitionAdapter.OperatorAdmission(facts);
 

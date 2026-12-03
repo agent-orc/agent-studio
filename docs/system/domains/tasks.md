@@ -516,11 +516,11 @@ after lease loss. The canary defaults off (`TaskServer:AttemptCredentialCanaryEn
 Working decisions are AGT-3171 D1 option A (host pull with bounded warm
 preference), D2 option A (one physical host identity), and D5 option A (the
 existing versioned host capacity record). The approved target executor is D3
-option A; this slice does not launch containers. The new
-`PUT /api/v1/hosts/{hostId}/placement-advertisement` stores one versioned
+option A; this slice does not launch containers.
+`GET/PUT /api/v1/hosts/{hostId}/placement-advertisement` exposes one versioned
 advertisement per physical host, bound to a registered runner instance. It
 describes roles, OS, architecture, executor, toolchain digests, provider
-bindings, tested project repository access, and warm mirrors. The default
+bindings, tested project repository access, and warm mirrors.
 `TaskServer:DynamicPlacementMode` defaults to `shadow`. H10 (AGT-4406)
 implements D6 A for one project and exactly two distinct coding host IDs.
 Set `TaskServer:DynamicPlacementCanaryProjectId` to the project ID and
@@ -531,10 +531,20 @@ pins and concurrency settings apply, including the default of one. Use the
 existing host project policies to limit which hosts can serve the project.
 The scope covers Task Server coding claims and host-permit acceptances.
 
-Placement uses the role's current registration instance. The advertisement
-is fresh for two minutes from the Task Server's versioned write. A warm peer
-also needs a positive coding poll or accepted host report younger than 15
-seconds. A claim consumes one advertised free slot. Permit reports deduct
+The coding daemon publishes this record after registration on standalone
+authorities that advertise `host-placement-observation`. A supervised host
+uses its coding adapter for placement. Review and other adapters retain
+their own registration and capability reporting.
+
+The coding daemon reports repository access after its origin read/write probe.
+For warmth, the shared project clone must also point at the registered origin
+and contain the integration commit fetched by that probe. The observation
+does not create or fetch into the clone.
+
+Placement uses the role's current registration instance. Cohort admission
+requires an advertisement younger than two minutes from the Task Server's
+versioned write. A warm peer also needs a positive coding poll or accepted
+host report younger than 15 seconds. A claim consumes one advertised free slot. Permit reports deduct
 queued work. Freshness expires at the boundary. Refresh advertisements via
 the existing versioned route using measured host facts. A host that stops
 refreshing ceases to be eligible for new canary claims.
@@ -574,6 +584,47 @@ column after the version-37 retired-schema cleanup. Release suite verdicts
 use schema version 38, and the additive placement tables and column use
 version 39. The additive DP-S8 post-work tables use version 40. Version-36
 binaries still reject stores whose retired task fields have been removed.
+
+#### Placement advertisement API compatibility (AGT-4542)
+
+- `runnerObserved` is an optional boolean on the PUT request and a boolean in
+  GET and PUT responses. Omitting it on PUT or loading a stored advertisement
+  without it defaults to `false`. With `true`, `roles` must be exactly
+  `["coding"]`. The runner uses its registered host, runner and instance IDs.
+  A replaced instance receives HTTP 409 `runner-instance-stale` even if it has
+  the current version.
+- For an advertised project with a registered repository, membership in
+  `repositoryIds` still requires an admitted probe for the runner. Membership
+  in `warmRepositoryIds` now also requires the latest probe to be admitted,
+  less than five minutes old, and tied to the active instance on that host.
+  This applies whether `runnerObserved` is `true` or `false`. Legacy ads
+  (`runnerObserved: false`) may still list existing projects without a
+  repository registration as warm. A new PUT without the required proof
+  receives HTTP 409 `repository-proof-required`.
+- The daemon checks warmth receipt age again after reading the current version
+  and before sending a new PUT. If a receipt expires during the sweep, the
+  daemon omits that project's warmth and keeps its verified repository access
+  along with any other projects' fresh warmth evidence.
+- To publish warmth for a registered repository, include the current
+  `instanceId` when posting to
+  `POST /api/v1/runners/{runnerId}/project-probes/{projectId}`, then PUT the
+  advertisement. The probe endpoint still accepts requests without
+  `instanceId` for repository access. Those receipts and receipts stored
+  before the upgrade provide no warmth evidence. A new instance must submit
+  its own probe after registering.
+- GET returns the current version and `updatedAt` with a filtered
+  `warmRepositoryIds` list. Proof must have been recorded no later than the
+  advertisement. Expired, failed, replaced or later probe receipts can
+  therefore remove warmth without changing the version. A `runnerObserved`
+  advertisement also loses warmth when `updatedAt` reaches three minutes old.
+  Clients refreshing warmth publish a new advertisement after probing.
+- Start with `expectedVersion: 0` when GET returns HTTP 404. Otherwise use
+  the version from GET. A successful new PUT increments the version. After
+  a lost response, retry the same `runnerObserved: true` request with the
+  original `expectedVersion`. If it still matches the committed advertisement
+  and passes runner, host, and repository access checks, the server returns
+  the same version and `updatedAt` with the current warmth filter applied.
+  Other version mismatches receive HTTP 409 `resource-version-mismatch`.
 
 ### Post-work subjects (DP-S8, AGT-3334)
 
@@ -2202,6 +2253,17 @@ scheduling (PT-3) read these records.
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
+- **One-off research cards.** In Team’s Persona catalogue, select **Run as
+  research card** for an inactive built-in persona. The project picker
+  (`GET .../personas/research-card-projects`) lists writable projects in the
+  selected workspace. `POST .../personas/{personaId}/research-card` takes
+  `projectId`, inclusive `start` and `end` dates, and a UUID `requestId`. It
+  requires normal card creation and workspace Magazine publication authority.
+  The response contains the Ready research card’s `taskKey`. Reuse the request
+  ID with the same selection to recover that key after a lost response. A new
+  commission uses a new request ID. The card inherits the research pipeline
+  and declares the ED-02 Magazine bundle. Commissioning leaves persona
+  activations, grants, and schedules untouched.
 - **Audit.** Every change appends `persona.activate`, `persona.pause`,
   `persona.resume`, `persona.deactivate`, `persona.fork` or `persona.adopt` to
   the IAM audit with target `persona:<workspace>/<personaId>`.

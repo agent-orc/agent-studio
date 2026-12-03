@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AgentStudio.Runner;
 
 namespace AgentStudio.Watcher;
 
@@ -26,7 +27,8 @@ public sealed class StallInterventionService(
     AiOperatorDecisionGateway decisions,
     IConfiguration configuration,
     TimeProvider time,
-    ILogger<StallInterventionService> logger)
+    ILogger<StallInterventionService> logger,
+    MonolithOrchestrationStore? orchestration = null)
 {
     /// <summary>Bucket of an engine occurrence; one engine decision per subject and bucket.</summary>
     public static readonly TimeSpan EnginePeriod = TimeSpan.FromMinutes(5);
@@ -53,6 +55,8 @@ public sealed class StallInterventionService(
             && StallInterventionFactsBuilder.IsOpen(item)).Select(item => item.Subject!).ToHashSet(StringComparer.Ordinal));
         effect.SupersedeRecoveredProposals(cases.All(root));
         if (!options.Enabled) return new(0, 0, 0, 0, "disabled");
+        // Replay an already-authorized application through its existing fences.
+        orchestration?.ReapplyOverdueApplications(ct);
         var now = time.GetUtcNow().UtcDateTime;
         store.Prune(now);
         foreach (var record in store.All().Where(item => item.Status == StallInterventionStatuses.Applying

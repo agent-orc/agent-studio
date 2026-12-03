@@ -23,6 +23,8 @@ public static class GateEnvironmentRetryReasons
     public const string HostRecovered = "gate-host-repair-recovered";
     public const string HostReplayReserved = "gate-host-replay-reserved";
     public const string HumanHold = "gate-environment-human-hold";
+    public const string GateEvidenceReplay = "gate-evidence-replay";
+    public const string GateEvidenceReplaySpent = "gate-evidence-replay-spent";
     public const string ReplayChanged = "gate-environment-replay-changed";
     public const string ReplayReceiptUnavailable = "gate-environment-replay-receipt-unavailable";
 
@@ -43,7 +45,7 @@ public static class GateEnvironmentRetryReasons
     /// Operator-facing sentence for a reason the policy refused a retry on.
     /// The slug travels next to it on the wire; this is what the card shows.
     /// </summary>
-    public static string Explain(string reason) => reason switch
+    public static string Explain(string reason, string? repairTaskKey = null, string? repairTaskState = null) => reason switch
     {
         Disabled => "Gate-environment integration retries are disabled for this server.",
         OutsideLanes =>
@@ -53,6 +55,9 @@ public static class GateEnvironmentRetryReasons
             "An acceptance integration for this task is already running; wait for it to settle before retrying.",
         NotAGateEnvironmentFailure => "This task has no integration failure that can be replayed for the same delivery.",
         NoPassedReview => "The current delivery has no settled passed review to reuse.",
+        HostQuarantined => repairTaskKey is null
+            ? "The gate host is quarantined. No repair card is recorded."
+            : $"The gate host is quarantined. Repair card {repairTaskKey} is in state {repairTaskState ?? "unknown"}.",
         ReplayChanged => "The delivery, admission or retry budget changed before replay.",
         ReplayReceiptUnavailable => "The retry receipt could not be recorded before replay.",
         _ => "This task is not in a gate-environment retry state.",
@@ -137,7 +142,11 @@ public sealed record GateEnvironmentRetryFacts(
     bool HostRelocationSpent = false,
     bool ReviewAdmissionSatisfied = false,
     string? ReviewAdmissionRefusal = null,
-    bool HostReplayReserved = false);
+    bool HostReplayReserved = false,
+    bool GateEvidenceFailure = false,
+    bool EvidenceReplaySpent = false,
+    bool GateEvidenceParked = false,
+    bool OomKilled = false);
 
 /// <summary>The AI Operator facts: the ladder plus the one continuation after parking.</summary>
 public sealed record GateEnvironmentRetryOperatorFacts(
@@ -160,6 +169,11 @@ public sealed record GateEnvironmentRetryOperatorFacts(
 /// </summary>
 public static class GateEnvironmentRetryPolicy
 {
+    public const string OomKilled = "oom-killed";
+
+    public static bool ShouldReplayOomKill(string? terminationSignal, bool alreadyReplayed)
+        => !alreadyReplayed && terminationSignal == OomKilled;
+
     public static GateEnvironmentRetryDecision Decide(GateEnvironmentRetryFacts facts)
     {
         ArgumentNullException.ThrowIfNull(facts);
@@ -167,22 +181,34 @@ public static class GateEnvironmentRetryPolicy
         var spent = Math.Clamp(Math.Max(facts.AttemptsSpent, facts.HostAttemptsSpent), 0, maximum);
         if (OperatorReplayRefusal(facts) is { } refused)
             return Ignore(refused, spent, maximum);
+        if (facts.GateEvidenceFailure)
+            return facts.EvidenceReplaySpent
+                ? Ignore(GateEnvironmentRetryReasons.GateEvidenceReplaySpent, 1, 1)
+                : facts.GateEvidenceParked
+                    ? Ignore(GateEnvironmentRetryReasons.AlreadyParked, 0, 1)
+                    : new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.GateEvidenceReplay,
+                        0, 1, TimeSpan.Zero, facts.Now);
         // The gate runner already retried the transport against the same
         // subject. Another timed rung would only meet the same unreachable host.
         if (facts.TransportFailure)
             return Ignore(GateEnvironmentRetryReasons.TransportAwaitsGateHost, spent, maximum);
 
+        // The remote gate runner already replayed the exact candidate once.
+        if (facts.OomKilled)
+            return new(GateEnvironmentRetryAction.Park, OomKilled, 1, 1, TimeSpan.Zero, DueAt: null);
+
         if (facts.HostReplayReserved)
             return new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostReplayReserved,
                 spent, maximum, TimeSpan.Zero, facts.Now);
 
+        if (facts.HostRepairSucceeded && !facts.HostRecoverySpent)
+            return new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostRecovered,
+                spent, maximum, TimeSpan.Zero, facts.Now);
+
         if (facts.HostQuarantined)
-            return facts.HostRepairSucceeded && !facts.HostRecoverySpent
-                ? new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostRecovered,
+            return facts.HostRelocationAvailable && !facts.HostRelocationSpent
+                ? new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostRelocation,
                     spent, maximum, TimeSpan.Zero, facts.Now)
-                : facts.HostRelocationAvailable && !facts.HostRelocationSpent
-                    ? new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.HostRelocation,
-                        spent, maximum, TimeSpan.Zero, facts.Now)
                 : new(GateEnvironmentRetryAction.Park, GateEnvironmentRetryReasons.HostQuarantined,
                     spent, maximum, TimeSpan.Zero, DueAt: null);
 
@@ -227,7 +253,8 @@ public static class GateEnvironmentRetryPolicy
         if (!facts.InRetryLane) return GateEnvironmentRetryReasons.OutsideLanes;
         if (!facts.RequiresIntegration) return GateEnvironmentRetryReasons.NoCodeDelivery;
         if (facts.AcceptanceIntegrationInFlight) return GateEnvironmentRetryReasons.AcceptanceIntegrationInFlight;
-        if (!facts.IsGateEnvironmentFailure) return GateEnvironmentRetryReasons.NotAGateEnvironmentFailure;
+        if (!facts.IsGateEnvironmentFailure && !facts.GateEvidenceFailure)
+            return GateEnvironmentRetryReasons.NotAGateEnvironmentFailure;
         if (!facts.ReviewPassed && !facts.ReviewAdmissionSatisfied && !facts.IntegrationBeforeFreshReview)
             return facts.ReviewAdmissionRefusal ?? GateEnvironmentRetryReasons.NoPassedReview;
         return null;

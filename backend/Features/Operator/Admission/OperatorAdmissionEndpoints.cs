@@ -1,5 +1,7 @@
 using AgentStudio.Cli;
 using AgentStudio.Registry;
+using AgentStudio.Pipeline;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Security;
 using AgentStudio.TaskServer;
 
@@ -17,6 +19,10 @@ internal static class OperatorAdmissionEndpoints
             services.AddSingleton<IOperatorFamilyEffect, ArtifactRetryEffect>();
         services.AddSingleton<OperatorFamilyReviewService>();
         services.AddSingleton<OperatorAdmissionService>();
+        services.AddSingleton<ActiveBatchMemberGuard>();
+        services.AddSingleton<FailureRecoveryJournal>();
+        services.AddSingleton<FailureRecoveryHandoff>();
+        services.AddSingleton<IOperatorFamilyEffect>(provider => provider.GetRequiredService<FailureRecoveryHandoff>());
         services.AddSingleton<ConfirmedRouteRequests>();
         services.AddSingleton<IQuotaChangePolicyStore>(sp => sp.GetRequiredService<ModelSelectionPolicyStore>());
         services.AddSingleton<IQuotaChangeEvidence>(sp => sp.GetRequiredService<QuotaService>());
@@ -69,6 +75,17 @@ internal static class OperatorAdmissionEndpoints
             (scope, owner) => Task.FromResult(Results.Ok(service.Disable(scope, Family(family), request, owner)))))
             .RequirePermission(IamPermissions.ProjectSettingsWrite);
 
+        var recovery = app.MapGroup("/api/projects/{project}/operator-recovery");
+        var observe = recovery.MapPost("/observe", (HttpContext ctx, string project, FailureRecoveryRequest request,
+            FailureRecoveryHandoff handoff) => Owner(ctx, project, IamPermissions.ProjectRunsOperate,
+            async (scope, _) => RecoveryResult(await handoff.ObserveAsync(scope, request,
+                OperatorEndpoints.Actor(ctx), ctx.RequestAborted))))
+            .RequirePermission(IamPermissions.ProjectRunsOperate);
+        AgentStudio.Security.PublicDemoExecutionEndpointExtensions.WithPublicDemoExecutionDenied(observe, ExecutionAdmissionPath.PostStep);
+        recovery.MapPost("/{key}/withdraw", (HttpContext ctx, string project, string key, FailureRecoveryHandoff handoff)
+            => Owner(ctx, project, IamPermissions.ProjectRunsOperate,
+                (scope, _) => Task.FromResult(RecoveryResult(handoff.Withdraw(scope, key)))))
+            .RequirePermission(IamPermissions.ProjectRunsOperate);
         var routeChanges = app.MapGroup("/api/projects/{project}/operator-admission/route-change/requests")
             .WithMetadata(new OperatorAdmissionRoute());
         routeChanges.MapPost("/", (HttpContext ctx, string project, ScopedRoutePreview request, ConfirmedRouteRequests service) =>
@@ -115,6 +132,9 @@ internal static class OperatorAdmissionEndpoints
         MapEffect(routes, "apply", undo: false);
         MapEffect(routes, "undo", undo: true);
     }
+
+    private static IResult RecoveryResult(FailureRecoveryReceipt receipt) =>
+        Results.Json(receipt, statusCode: receipt.Status == "conflict" ? 409 : 200);
 
     private static void MapCapacityConfirmation(RouteGroupBuilder routes, string action, bool restore) =>
         routes.MapPost("/permits/{permit:guid}/" + action, (HttpContext ctx, string project, string family, Guid permit,

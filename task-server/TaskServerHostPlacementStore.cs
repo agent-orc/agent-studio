@@ -25,6 +25,7 @@ public sealed partial class TaskServerStore
             || request.Architecture is not ("x64" or "arm64")
             || request.Roles.Count is < 1 or > 4
             || request.Roles.Any(role => role is not ("coding" or "review" or "gate" or "post"))
+            || request.RunnerObserved && (request.Roles.Count != 1 || request.Roles[0] != "coding")
             || request.Executors.Count is < 1 or > 4
             || request.Executors.Any(executor => executor is not ("container" or "process"))
             || request.ToolchainDigests.Count > 32 || request.ProviderBindings.Count > 32
@@ -65,11 +66,9 @@ public sealed partial class TaskServerStore
                     throw new TaskServerConflictException("repository-proof-required",
                         "Registered repository access requires an admitted runner probe.");
             }
-            var current = await ReadHostPlacementAsync(connection, transaction, hostId, ct);
-            if ((current?.Version ?? 0) != request.ExpectedVersion)
-                throw new TaskServerConflictException("resource-version-mismatch", "Host placement advertisement changed.");
+            var current = await ReadStoredHostPlacementAsync(connection, transaction, hostId, ct);
             var now = UtcNow;
-            updated = new HostPlacementAdvertisement(hostId, request.RunnerId, request.InstanceId,
+            var proposed = new HostPlacementAdvertisement(hostId, request.RunnerId, request.InstanceId,
                 request.Roles.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
                 request.OperatingSystem, request.Architecture,
                 request.Executors.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
@@ -77,7 +76,23 @@ public sealed partial class TaskServerStore
                 request.ProviderBindings.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
                 request.RepositoryIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
                 request.WarmRepositoryIds.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray(),
-                request.ExpectedVersion + 1, now);
+                request.ExpectedVersion + 1, now, request.RunnerObserved);
+            var payload = JsonSerializer.Serialize(proposed);
+            if (request.RunnerObserved && current is not null && current.Version == proposed.Version
+                && JsonSerializer.Serialize(proposed with { UpdatedAt = current.UpdatedAt })
+                    == JsonSerializer.Serialize(current))
+            {
+                updated = await WithCurrentCacheEvidenceAsync(connection, transaction, current, ct);
+                return;
+            }
+            if ((current?.Version ?? 0) != request.ExpectedVersion)
+                throw new TaskServerConflictException("resource-version-mismatch", "Host placement advertisement changed.");
+            if ((await WithCurrentCacheEvidenceAsync(connection, transaction, proposed, ct))
+                .WarmRepositoryIds.Count != proposed.WarmRepositoryIds.Count)
+                throw new TaskServerConflictException("repository-proof-required",
+                    "Warm repository cache requires a fresh probe from the registered instance.");
+
+            updated = proposed;
             await ExecuteAsync(connection, """
                 INSERT INTO host_placement_advertisements(host_id, runner_id, instance_id, payload_json, version, updated_at)
                 VALUES ($host, $runner, $instance, $payload, $version, $now)
@@ -86,7 +101,7 @@ public sealed partial class TaskServerStore
                     payload_json = excluded.payload_json, version = excluded.version, updated_at = excluded.updated_at;
                 """, ct, transaction,
                 ("$host", hostId), ("$runner", request.RunnerId), ("$instance", request.InstanceId),
-                ("$payload", JsonSerializer.Serialize(updated)), ("$version", updated.Version),
+                ("$payload", payload), ("$version", updated.Version),
                 ("$now", Iso(now)));
             await AuditAsync(connection, transaction, actorId, "host-placement.advertised", "host",
                 hostId, JsonSerializer.Serialize(new { updated.Version, updated.Roles,
@@ -95,7 +110,7 @@ public sealed partial class TaskServerStore
         return updated!;
     }
 
-    private static async Task<HostPlacementAdvertisement?> ReadHostPlacementAsync(
+    private static async Task<HostPlacementAdvertisement?> ReadStoredHostPlacementAsync(
         SqliteConnection connection, SqliteTransaction? transaction, string hostId, CancellationToken ct)
     {
         var json = Convert.ToString(await ScalarAsync(connection,
@@ -103,6 +118,43 @@ public sealed partial class TaskServerStore
             ct, transaction, ("$host", hostId)), CultureInfo.InvariantCulture);
         return string.IsNullOrWhiteSpace(json)
             ? null : JsonSerializer.Deserialize<HostPlacementAdvertisement>(json);
+    }
+
+    private async Task<HostPlacementAdvertisement?> ReadHostPlacementAsync(
+        SqliteConnection connection, SqliteTransaction? transaction, string hostId, CancellationToken ct)
+    {
+        var stored = await ReadStoredHostPlacementAsync(connection, transaction, hostId, ct);
+        return stored is null ? null : await WithCurrentCacheEvidenceAsync(connection, transaction, stored, ct);
+    }
+
+    private async Task<HostPlacementAdvertisement> WithCurrentCacheEvidenceAsync(
+        SqliteConnection connection, SqliteTransaction? transaction, HostPlacementAdvertisement host, CancellationToken ct)
+    {
+        if (host.WarmRepositoryIds.Count == 0) return host;
+        var now = UtcNow;
+        if (host.RunnerObserved && now - host.UpdatedAt >= HostPlacementProtocol.ObservationLifetime)
+            return host with { WarmRepositoryIds = [] };
+
+        var warm = new List<string>();
+        await using var command = Command(connection, """
+            SELECT requested.value
+              FROM json_each($warm) requested
+              LEFT JOIN project_repositories repo ON repo.project_id = requested.value
+              LEFT JOIN project_repository_probes p ON p.project_id = repo.project_id AND p.runner_id = $runner
+              LEFT JOIN runners r ON r.id = p.runner_id AND r.instance_id = p.instance_id
+             WHERE (repo.project_id IS NULL AND $legacy = 1)
+                OR (r.host_id = $host AND r.instance_id = $instance AND r.status = 'active'
+                    AND p.admitted = 1 AND (p.verdict = $write OR $reviewOnly = 1)
+                    AND p.observed_at > $cutoff AND p.observed_at <= $advertised)
+             ORDER BY requested.value;
+            """, transaction, ("$runner", host.RunnerId), ("$host", host.HostId), ("$instance", host.InstanceId),
+            ("$cutoff", Iso(now - HostPlacementProtocol.RepositoryProofLifetime)),
+            ("$advertised", Iso(host.UpdatedAt)), ("$warm", JsonSerializer.Serialize(host.WarmRepositoryIds)),
+            ("$legacy", host.RunnerObserved ? 0 : 1), ("$write", ProjectRepositoryProbeVerdicts.Admitted),
+            ("$reviewOnly", host.Roles.All(role => role == HostRoles.Review) ? 1 : 0));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct)) warm.Add(reader.GetString(0));
+        return host with { WarmRepositoryIds = warm };
     }
 
     private bool IsCodingPlacementHost(string hostId)
@@ -295,25 +347,29 @@ public sealed partial class TaskServerStore
             """, ct);
     }
 
-    private static async Task<List<(HostPlacementAdvertisement Host, long? AppliedVersion)>> ReadPlacementCandidatesAsync(
+    private async Task<List<(HostPlacementAdvertisement Host, long? AppliedVersion)>> ReadPlacementCandidatesAsync(
         SqliteConnection connection, SqliteTransaction transaction, string? exceptHost, CancellationToken ct)
     {
         await using var command = Command(connection, """
             SELECT h.payload_json, r.runtime_capacity_applied_version
               FROM host_placement_advertisements h
-              JOIN runners r ON r.id = h.runner_id AND r.instance_id = h.instance_id
+              JOIN runners r ON r.id = h.runner_id AND r.instance_id = h.instance_id AND r.host_id = h.host_id
               LEFT JOIN physical_host_siblings sibling ON sibling.host_id = h.host_id
               JOIN runtime_capacity_settings c ON c.host_id = COALESCE(sibling.physical_host_id, h.host_id)
              WHERE ($host IS NULL OR h.host_id <> $host) AND r.status = 'active'
              LIMIT 100;
             """, transaction, ("$host", exceptHost));
         var hosts = new List<(HostPlacementAdvertisement Host, long? AppliedVersion)>();
-        await using var reader = await command.ExecuteReaderAsync(ct);
-        while (await reader.ReadAsync(ct))
+        await using (var reader = await command.ExecuteReaderAsync(ct))
         {
-            var host = JsonSerializer.Deserialize<HostPlacementAdvertisement>(reader.GetString(0));
-            if (host is not null) hosts.Add((host, reader.IsDBNull(1) ? null : reader.GetInt64(1)));
+            while (await reader.ReadAsync(ct))
+            {
+                var host = JsonSerializer.Deserialize<HostPlacementAdvertisement>(reader.GetString(0));
+                if (host is not null) hosts.Add((host, reader.IsDBNull(1) ? null : reader.GetInt64(1)));
+            }
         }
+        for (var i = 0; i < hosts.Count; i++)
+            hosts[i] = (await WithCurrentCacheEvidenceAsync(connection, transaction, hosts[i].Host, ct), hosts[i].AppliedVersion);
         return hosts;
     }
 

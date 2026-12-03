@@ -3,8 +3,8 @@ namespace AgentRunner;
 /// <summary>
 /// Keeps capability publication alive across Task Server restarts. The
 /// compatibility registry is intentionally process-local in the monolith, so a
-/// 409 from advertisement means the daemon must repeat its idempotent PUT
-/// registration before advertising the same generation again.
+/// registration-loss conflict requires repeating the registration before
+/// advertising the same generation again. A replaced instance stays fenced.
 /// </summary>
 internal static class CapabilityAdvertisementRecovery
 {
@@ -33,6 +33,7 @@ internal static class CapabilityAdvertisementRecovery
             }
             catch (TaskServerException exception) when (
                 exception.StatusCode == 409
+                && exception.ErrorCode != "runner-instance-mismatch"
                 && !shutdown.IsCancellationRequested)
             {
                 registrationLosses++;

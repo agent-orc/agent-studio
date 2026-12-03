@@ -16,6 +16,10 @@ public static class MonolithTransitionAdapter
     internal static bool AssignmentAllowsLane(string creationSource, string targetState)
         => AssignmentCardPolicy.AllowsLane(creationSource, targetState);
 
+    internal static int AssignmentOutputLimit(long tokens, decimal usd, long inputTokens,
+        decimal inputUsd, decimal outputUsdPerMillion, int maximumOutput)
+        => AssignmentCardPolicy.OutputLimit(tokens, usd, inputTokens, inputUsd, outputUsdPerMillion, maximumOutput);
+
     internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
         => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
 
@@ -32,6 +36,10 @@ public static class MonolithTransitionAdapter
     public static Contract.ReviewReportRequest ReviewMeasurements(
         Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
         => ReviewMeasurementPolicy.NormalizeReport(request, plan);
+
+    internal static bool ReviewPlanReaderMayBuild(
+        ReviewPlanReaderHold hold, int readerVersion, string? inputRevision)
+        => ReviewPlanCompatibilityPolicy.MayBuild(hold, readerVersion, inputRevision);
 
     public static bool MayClaimMergeCheck(bool integration, int regularActive, int integrationActive, int regularSlots)
         => MergeCheckAdmissionPolicy.MayClaim(integration, regularActive, integrationActive, regularSlots);
@@ -170,6 +178,16 @@ public static class MonolithTransitionAdapter
         => EngineDeliveryIntegrationPolicy.IsPublishedOutcome(integrationOutcome);
 
     public static TransitionDecision Decide(TransitionFacts facts) => TransitionDecisionPolicy.Decide(facts);
+    public static FailureRecoveryAction FailureRecovery(FailureRecoveryFacts facts)
+        => FailureRecoveryPolicy.Decide(facts);
+
+    public static bool ConfirmedRedHandoff(bool red, bool currentReceipt, bool namedTest, bool sameTipFailure,
+        bool provenRegression, bool existingRepair)
+        => RedDevelopRepairPolicy.ConfirmedHandoff(red, currentReceipt, namedTest, sameTipFailure,
+            provenRegression, existingRepair);
+
+    public static string RedRepairDraftLane => RedDevelopRepairPolicy.DraftLane;
+
     public static string RedRepairCreationLane => RedDevelopRepairPolicy.CreationLane;
     public static RedTestModelRung SharedRedRepairRung(RedTestModelRung requested, IEnumerable<RedTestModelRung> active)
         => RedDevelopRepairPolicy.SharedRepairRung(requested, active);
@@ -676,6 +694,9 @@ public static class MonolithTransitionAdapter
 
     public static string? GateEnvironmentRetryPolicyOperatorReplayRefusal(GateEnvironmentRetryFacts facts)
         => GateEnvironmentRetryPolicy.OperatorReplayRefusal(facts);
+
+    public static bool GateEnvironmentRetryPolicyShouldReplayOomKill(string? terminationSignal, bool alreadyReplayed)
+        => GateEnvironmentRetryPolicy.ShouldReplayOomKill(terminationSignal, alreadyReplayed);
 
     public static string GateEnvironmentRetryPolicyParkedReason(int attempts, string integrationBranch, string? gateReason)
         => GateEnvironmentRetryPolicy.ParkedReason(attempts, integrationBranch, gateReason);

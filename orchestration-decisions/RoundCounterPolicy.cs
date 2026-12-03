@@ -16,8 +16,11 @@ public static class RoundCounterPolicy
                         && entry.Details.GetValueOrDefault("disposition") == "OpenRound"))
             .Select(entry => entry.Details!.GetValueOrDefault("reviewAttemptId"))
             .Where(attempt => !string.IsNullOrWhiteSpace(attempt)).Distinct(StringComparer.Ordinal).Count();
+        var diagnostics = rows.Where(entry => entry.Kind == TimelineEventKinds.IntegrationRecoveryQueued)
+            .Select(entry => entry.Details?.GetValueOrDefault("diagnosticRecoveryKey"))
+            .Where(key => !string.IsNullOrWhiteSpace(key)).Distinct(StringComparer.Ordinal).Count();
         return journal.Count(record => record.Kind == nameof(AgentStudio.Runner.ReviewDecisionKind.Reissue) && record.JobId == jobId)
-            + rows.Count(IsTimelineOnlyRound) + skew;
+            + rows.Count(IsTimelineOnlyRound) + skew + diagnostics;
     }
 
     private static bool IsTimelineOnlyRound(RoundTimelineFact entry)
