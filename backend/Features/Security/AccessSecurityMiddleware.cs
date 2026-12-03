@@ -671,7 +671,9 @@ public sealed class AccessSecurityMiddleware
         // route, which declares the permission only that role adds.
         if (!safeMethod && projected.LegacyRole == StudioRoles.Viewer
             && required.Permission is not (IamPermissions.EnvironmentProductionDeployApprove
-                or IamPermissions.ProjectCardsReview))
+                or IamPermissions.ProjectCardsReview)
+            && !(required.Permission == IamPermissions.MagazineRead
+                && endpoint.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is not null))
         {
             await Reject(context, 403, "role-denied", "Viewer role is read-only.");
             return;

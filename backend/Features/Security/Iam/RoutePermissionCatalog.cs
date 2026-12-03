@@ -180,6 +180,8 @@ public static class RoutePermissionCatalog
         void BodyEnvironment(string methods, string permission, string pattern, string field)
             => rules.Add(new Rule(methods, Split(pattern), new RequiredPermissionMetadata(permission, EnvironmentBodyField: field)));
 
+        Add("POST", IamPermissions.MagazineRead, "/api/magazine/{}/{}/" + AgentStudio.Magazine.MagazineEndpoints.ReadStateSuffix);
+
         // --- Anonymous, own session, and access administration -------------
         // The move tool reads this health probe from inside the API container;
         // the endpoint itself rejects non-loopback callers before returning host facts.

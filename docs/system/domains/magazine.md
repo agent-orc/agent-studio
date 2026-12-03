@@ -184,15 +184,39 @@ acceptance authority.
 The header Magazine action opens the installation scope. Workspace rows in
 the Explorer open their scope, and the project hub Magazine rail opens the
 project scope. Installation and workspace views list the visible scopes below
-them. Lists put pinned articles first, then order by update time. A browser
-remembers the latest revision opened for each article and marks a later
-revision as updated. The list and article heading show lead importance on a
+them. Lists put pinned articles first, then order by update time. Studio
+shows **New** when the reader has no saved revision and **Updated** when the
+head is newer than the highest revision the reader opened. Opening an older
+pinned version records only that version, so a newer head can remain
+**Updated**. The list and article heading show lead importance on a
 0 to 100 scale, or `Unscored` for an article with no score. Findings follow
 the displayed revision in descending importance and include the rationale,
 evidence, proposal and Owner flag. An article also shows its sources and
 read-only revision history. Studio renders its Markdown without raw HTML and
 resolves references against the viewer's available cards, Dossiers and
 projects. Unresolved references remain text.
+
+### Reader state
+
+`GET /api/magazine?scope=<scope>&includeReadState=true` returns the usual list
+and a `readState` map from visible article slugs to the highest opened
+revision. After the reader displays an article, Studio sends its displayed
+revision to `POST /api/magazine/{scope}/{slug}/read-state` as
+`{"revision": 2}`. The response returns the saved revision. Repeated and
+out-of-order acknowledgements preserve the highest value. A revision must
+exist in the article's committed history. If the acknowledgement fails,
+reopening the article tries again. List and article GETs have no effect on
+the cursor, and acknowledgements have no effect on article history or owner
+actions.
+
+Both routes enforce `magazine.read` for the canonical scope. The browser
+acknowledgement uses normal session CSRF protection. Reader responses send
+`Cache-Control: no-store`. Studio keys the state by stable session
+user ID, canonical scope and slug under
+`<TaskRepository>/.magazine/.read-state/users/`. The principal-free local
+profile uses `.read-state/local/`. Other callers without a human session
+receive an empty map and cannot acknowledge. Legacy browser storage is
+ignored.
 
 ### Studio article links
 
@@ -221,7 +245,8 @@ history traversal. [Studio route formatter](../../../frontend/src/app/features/s
 - Operator agent holds both. This is how the orchestrator agent's API token
   publishes.
 - Viewer, Product (`contributor`) and Approver hold `magazine.read`. The
-  Product route allowlist (`ContributorAccessPolicy`) admits the magazine reads.
+  Product route allowlist (`ContributorAccessPolicy`) admits the magazine reads
+  and reader acknowledgements.
 - An API token with the `viewer` role cannot publish: 403 `permission-denied`.
 
 The middleware addresses `project:<id>` routes to that project, so a
@@ -243,7 +268,7 @@ operation, which is a T2 change by the Owner. API tokens publish today.
 ## Audit
 
 API-token calls are audited by the access middleware like every bearer
-call. In addition, every successful write appends an `operator` stream
+call. In addition, every successful article write appends an `operator` stream
 entry to the control plane audit:
 
 - operation `magazine.article.upsert`, outcome `created` or `updated`, target `scope/slug@revision`;
