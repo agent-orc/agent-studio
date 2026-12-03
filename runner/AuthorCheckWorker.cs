@@ -441,13 +441,16 @@ internal sealed class AuthorCheckWorker(
         var memory = limits is null ? profile.MemoryMiB + "m"
             : Math.Min((long)profile.MemoryMiB << 20, limits.MemoryBytes).ToString(CultureInfo.InvariantCulture);
         var tasks = Math.Min(256, limits?.TasksMax ?? 256);
+        var name = PostWorkContainerCommand.Name(lease, Build);
         var start = new ProcessStartInfo(options.ContainerRuntime)
         {
             CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
         };
-        foreach (var arg in new[]
-        {
-            "run", "--pull=never", "--rm", "--name", PostWorkContainerCommand.Name(lease, Build),
+        string[] runtimeArguments =
+        [
+            "run", "--pull=never",
+            .. (lease.PhysicalGrant is null ? new[] { "--rm" } : []),
+            "--name", name,
             "--label", "agent-studio.post-work.attempt=" + lease.AttemptId,
             "--label", "agent-studio.post-work.fence=" + lease.Fence,
             "--network=none", "--read-only", "--user=65532:65532", "--cap-drop=ALL",
@@ -457,7 +460,8 @@ internal sealed class AuthorCheckWorker(
             "--tmpfs", "/tmp:rw,nosuid,nodev,size=4g", "--env", "HOME=/tmp", "--env", "DOTNET_CLI_HOME=/tmp",
             "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "--env", "DOTNET_CLI_USE_MSBUILD_SERVER=0",
             "--env", "MSBUILDDISABLENODEREUSE=1", "--env", "NUGET_PACKAGES=/tmp/packages",
-        }) start.ArgumentList.Add(arg);
+        ];
+        foreach (var arg in runtimeArguments) start.ArgumentList.Add(arg);
         if (work.Plan is not null)
             foreach (var arg in new[]
             {
@@ -504,7 +508,8 @@ internal sealed class AuthorCheckWorker(
             : CopyAsync(process.StandardOutput.BaseStream);
         await Task.WhenAll(stdout, CopyAsync(process.StandardError.BaseStream),
             process.WaitForExitAsync(ct));
-        if (process.ExitCode == 125 && steps.Count == 0 && lease.PhysicalGrant is { } grant)
+        if (steps.Count == 0 && lease.PhysicalGrant is { } grant
+            && await PostWorkContainerCommand.ConfirmLaunchRefusalAsync(options.ContainerRuntime, name, process.ExitCode))
             throw new PhysicalLaunchException(grant, "The author-check container runtime refused the launch.");
         return process.ExitCode;
 

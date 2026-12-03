@@ -3875,6 +3875,13 @@
           <td>The host record was still quarantined after AGT-4650 completed. Parking skipped the held delivery write when the repair was already complete, so Retry integration returned <code>gate-host-quarantined</code>.</td>
           <td>The operator added the held identity to recover AGT-4310. Parking now records the returning fault and grants held deliveries one replay with the completed repair. A successful replay on the repaired host clears quarantine and resets its ladder. A refusal names the repair card and state.</td>
         </tr>
+        <tr id="case-agt-4639-physical-launch-evidence">
+          <td>2026-12-01</td>
+          <td><code>AGT-4639</code><br><span class="small">physical-launch-evidence</span></td>
+          <td>Review found that a container command could return 125 after starting and the runner could pause claims for the allocation. It also found that a detached coding or gate command could inherit an ancestor ceiling lowered after cgroup preparation.</td>
+          <td>The launch paths relied on an exit code or attachment receipt without sufficient evidence of container startup or the effective ceilings at launch.</td>
+          <td>Detached coding and gate commands recheck the effective ceilings before launch. A confirmed container refusal uses the allocation hold. An unconfirmed refusal preserves exit 125 in the normal step or author-check settlement.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
