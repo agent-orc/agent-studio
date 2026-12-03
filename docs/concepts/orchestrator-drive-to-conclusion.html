@@ -4194,6 +4194,13 @@
           <td>Overlapping workloads exhausted the gate container's memory, leaving Angular waiting after esbuild was killed.</td>
           <td>The delivery parked after one replay and kori-gate was quarantined. Verified OOM kills now trigger one memory-admitted replay and do not quarantine the host.</td>
         </tr>
+        <tr id="case-agt-4700-applying-integration-stall">
+          <td>2026-12-02</td>
+          <td><code>AGT-4700</code><br><span class="small">applying-integration-stall</span></td>
+          <td>At 20:25Z, 69 ReviewReport decisions remained in application and dependency holds kept all 36 Ready cards from being claimed. The coding daemon exited twice with status 4. After the Task Server restart the recovery log showed a superseded occurrence. The final state of the affected deliveries is unknown.</td>
+          <td>An integration wait could retain the application and card gates indefinitely. A failed queue admission read could also end the project drain with pending deliveries still assigned to it. The 15-minute completed auto-push sweep read the integration projection once per eligible card.</td>
+          <td>Application waits release their gates after 30 seconds and replay the recorded decision. Recovery logs its backlog each pass, and pipeline health raises an alarm after 30 minutes without a recorded application result. The lane retries failed admission reads and recovers previously enqueued deliveries into the next eligible train. Auto-push reads the integration projection once per sweep.</td>
+        </tr>
       </tbody>
     </table>
 

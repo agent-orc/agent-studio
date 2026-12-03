@@ -18,11 +18,12 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
     /// and the queued request owns the card.
     /// </summary>
     [Theory]
-    [InlineData(ReviewTerminalOutcome.IntegrationBranchDefect)]
-    [InlineData(ReviewTerminalOutcome.Pass)]
+    [InlineData(ReviewTerminalOutcome.IntegrationBranchDefect, false)]
+    [InlineData(ReviewTerminalOutcome.Pass, false)]
+    [InlineData(ReviewTerminalOutcome.Pass, true)]
     [Trait("Category", "MachineBound")]
     public async Task Restart_rebuilds_the_waiting_integration_before_the_first_stranding_sweep(
-        ReviewTerminalOutcome outcome)
+        ReviewTerminalOutcome outcome, bool recoverDuringPass)
     {
         var clock = VerificationFixtureAtUtc;
         var deliverySha = PublishDelivery("restart-queue.txt", "delivered work\n");
@@ -64,19 +65,26 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             Stage = RemoteDeliverySettlementStage.IntegrationPending,
             RecordedAtUtc = deliveredAt,
         });
+        IntegrationLaneEvents.Append(card.FolderPath, card.ProjectName, card.Id, "enqueued",
+            sequence: 17, deliveredAtUtc: deliveredAt.AddDays(-1), atUtc: deliveredAt.AddDays(-1));
         clock = VerificationFixtureAtUtc.AddMinutes(45);
 
         // The restarted process: a fresh, empty integration lane.
         var entered = new TaskCompletionSource<RemoteDeliveryIntegrationRequest>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var train = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
         var coordinator = new RemoteDeliveryIntegrationCoordinator(async request =>
         {
             entered.TrySetResult(request);
             await release.Task;
             return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged,
                 mergedSha: new string('a', 40));
-        }, NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance);
+        }, NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance, planTrain: queue =>
+        {
+            train.TrySetResult(queue.Select(request => request.JobId).ToArray());
+            return Task.CompletedTask;
+        });
         var lifecycle = new ReviewAttemptTaskLifecycleService(deps.Authority,
             deps.Scanner, deps.Timeline, NullLogger<ReviewAttemptTaskLifecycleService>.Instance);
         var records = new StallInterventionStore(() => _tempDir);
@@ -96,9 +104,29 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
 
         try
         {
-            await watchdog.StartAsync(CancellationToken.None);
+            Task<MergeIntoIntegrationResult>? recent = null;
+            if (recoverDuringPass)
+            {
+                coordinator.HoldForStartupRecovery(TimeSpan.FromMinutes(1));
+                recent = coordinator.EnqueueAsync(new RemoteDeliveryIntegrationRequest(card.ProjectName,
+                    "just-settled", Path.Combine(_tempDir, "just-settled"), card.WatchPath,
+                    "develop", IntegrationStrategies.DirectMerge, PipelineTypes.Task, new DateTimeOffset(clock)));
+                Assert.Equal(0, watchdog.RecoverPreviouslyEnqueuedDeliveries(default));
+                IntegrationLaneEvents.Append(card.FolderPath, card.ProjectName, card.Id, "enqueued",
+                    sequence: 18, deliveredAtUtc: deliveredAt, atUtc: deliveredAt);
+                IntegrationLaneEvents.Append(card.FolderPath, card.ProjectName, card.Id,
+                    RemoteDeliveryIntegrationCoordinator.ConflictPrecheckEvent, sequence: 18, atUtc: deliveredAt);
+                Assert.Equal(1, watchdog.RecoverPreviouslyEnqueuedDeliveries(default));
+                coordinator.ReleaseStartupRecovery();
+                Assert.Equal([card.Id, "just-settled"],
+                    await train.Task.WaitAsync(TimeSpan.FromSeconds(30)));
+            }
+            else
+            {
+                await watchdog.StartAsync(CancellationToken.None);
+            }
             var request = await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
-            await watchdog.StopAsync(CancellationToken.None);
+            if (!recoverDuringPass) await watchdog.StopAsync(CancellationToken.None);
 
             Assert.Equal(card.Id, request.JobId);
             Assert.Equal(claimed.AttemptId, request.ReviewAttemptId);
@@ -110,10 +138,13 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
             Assert.Equal(0, await watchdog.RunOnceAsync());
             Assert.Equal(TaskStates.AutoReview, deps.Scanner.FindJob(Slug, _watchPath)!.State);
             Assert.DoesNotContain(records.All(), record => record.Kind == "auto-review-stranded");
+            release.TrySetResult();
+            if (recent is not null) await recent.WaitAsync(TimeSpan.FromSeconds(30));
         }
         finally
         {
             release.TrySetResult();
+            coordinator.ReleaseStartupRecovery();
         }
     }
 }
