@@ -449,7 +449,11 @@ public sealed record RunnerCapabilitySnapshotDto(
     IReadOnlyList<HostContainerSummaryDto>? Containers = null,
     IReadOnlyList<ReviewDaemonRestartDto>? ReviewRestarts = null,
     IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null,
-    IReadOnlyList<string>? ProviderAuthorizationVetoes = null);
+    IReadOnlyList<string>? ProviderAuthorizationVetoes = null,
+    IReadOnlyList<PinnedCodingProviderReadinessDto>? PinnedCodingProviders = null);
+
+/// <summary>Admission evidence for an explicitly pinned CLI using its default model.</summary>
+public sealed record PinnedCodingProviderReadinessDto(string Provider, DateTime? ReadyUntil, string? Refusal);
 
 /// <summary>
 /// AGT-3840: a capability key this role cannot claim with right now, and why.

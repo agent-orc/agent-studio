@@ -68,20 +68,21 @@ export function firstRunReadiness(status: RepositoryStatus | null, hosts: readon
     cap.key === key && cap.isFresh && Date.parse(cap.freshUntil) > now
     && cap.advertisedStatus === 'ready' && cap.healthState === 'healthy') ?? false;
   const codingCandidates = codingHosts.map((host): Candidate => {
-    const authenticated = badges.filter(badge => badgeOn(badge, host) && ['codex', 'claude'].includes(badge.provider)
-      && (!requiredProviders.length || requiredProviders.includes(badge.provider)) && providerBadgeReady(badge, now));
-    const vetoed = (badge: ProviderAuthBadge) => !local && host.providerAuthorizationVetoes?.includes(badge.provider);
-    const eligible = authenticated.filter(badge => !vetoed(badge));
-    const provider = eligible.find(badge => local
-      || (capabilityReady(host, `cli-execution:${badge.provider}`) && capabilityReady(host, `provider-auth:${badge.provider}`)));
+    const codingBadges = badges.filter(badge => badgeOn(badge, host) && ['codex', 'claude'].includes(badge.provider)
+      && (!requiredProviders.length || requiredProviders.includes(badge.provider)));
+    const authenticated = codingBadges.filter(badge => providerBadgeReady(badge, now));
+    const admission = (badge: ProviderAuthBadge) => host.pinnedCodingProviders?.find(fact => fact.provider === badge.provider);
+    const provider = local ? authenticated[0] : authenticated.find(badge => {
+      const fact = admission(badge);
+      return fact?.readyUntil && !fact.refusal && Date.parse(fact.readyUntil) > now;
+    });
     const missing = requirements.find(key => !capabilityReady(host, key));
-    const authenticatedProvider = eligible[0];
-    const blockedProvider = authenticated[0];
+    const firstBadge = authenticated[0] ?? codingBadges[0];
+    const refusal = firstBadge && !local ? admission(firstBadge)?.refusal : undefined;
     return { host, provider, providerReason: missing ? `Project placement requires ${missing}.`
       : provider ? undefined
-      : authenticatedProvider ? `Fresh, ready cli-execution:${authenticatedProvider.provider} and provider-auth:${authenticatedProvider.provider} capabilities are required.`
-      : blockedProvider ? `Provider authorization for ${blockedProvider.provider} is blocked on this host.`
-      : 'A fresh coding provider probe is required.',
+      : refusal ?? (authenticated.length ? 'Fresh Task Server provider readiness is required.'
+        : 'A fresh coding provider probe is required.'),
       gitReason: local ? undefined : gitReason(host, true) };
   });
   const reviewRequired = !local && (status?.reviewProviders != null
