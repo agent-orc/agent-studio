@@ -622,7 +622,8 @@ docker run --rm -p 127.0.0.1:5071:5071 \
 
 [`docker-compose.yml`](../../../docker-compose.yml) at the repository root
 uses one pinned image set. Run `scripts/compose-distributed-bootstrap.sh` to
-create owner-only `.env`, `runner.env`, and four service credentials first:
+create owner-only `.env` and `runner.env`. The Compose bootstrap service
+creates five service credentials on first startup.
 
 | Profile | Services | Purpose |
 |---|---|---|
@@ -658,7 +659,7 @@ settings.
 | `STUDIO_AUTH_TOKEN`, `ENGINE_AUTH_TOKEN` | Direct bootstrap alternatives for ephemeral deployments | Unset |
 | `BOOTSTRAP_RUNNER_ID` and `BOOTSTRAP_RUNNER_AUTH_TOKEN(_FILE)` | Optional bound Runner bootstrap for deterministic Compose or topology harnesses | Unset |
 | `BOOTSTRAP_REVIEW_RUNNER_ID` and `BOOTSTRAP_REVIEW_RUNNER_AUTH_TOKEN(_FILE)` | Optional second bound Runner principal for the review host. Both values must be set together; the id and the credential must differ from the coding Runner's. Compose sets them from `review_runner_token`. | Unset |
-| `BOOTSTRAP_INTEGRATION_RUNNER_ID` and `BOOTSTRAP_INTEGRATION_RUNNER_AUTH_TOKEN(_FILE)` | Bound publication Runner principal. Set both values together and use a distinct id and credential. Compose supplies the credential and the owner grants its host project access. | Unset |
+| `BOOTSTRAP_INTEGRATION_RUNNER_ID` and `BOOTSTRAP_INTEGRATION_RUNNER_AUTH_TOKEN(_FILE)` | Binds the publication Runner principal to the [`integration` role](../../concepts/platform-architecture/task-server-topology.md#publication-executor-credentials). Set both values together and use a distinct id and credential. Compose supplies the credential and the owner grants its host project access. | Unset |
 | `TaskServer__UseDefaultReviewedPublication` | Installs a Codex code-quality review plan and review-decision flow during repository registration for reviewed projects. Compose enables it. Existing plans and flows take precedence. | `false` |
 | `AUTH_TOKEN_FILE`, `AUTH_TOKEN` | Deprecated shared bearer input, mapped to the bootstrap Studio principal only | Unset |
 | `TaskServer:MinimumLeaseSeconds` | Lower clamp for Runner leases | `30` |
