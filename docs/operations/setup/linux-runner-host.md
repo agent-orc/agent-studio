@@ -3157,6 +3157,27 @@ work-container run --attempt <attempt.json> --grant-half-cores <n>
 --allocation-version <v>` executes one attempt that needs no provider
 credential. Routing claimed gate subjects to it belongs to DP-S4.
 
+**Breaking change in AGT-4449.** The optional `environment` object in
+`attempt.json` can supply project-specific, non-secret string values. The
+runner now rejects reserved names before creating the attempt container,
+including for canaries without brokered credentials. A reserved entry fails
+the command with `Environment '<name>' is reserved for the work container.`
+The runner reserves the `AGENT_` and `GIT_` prefixes and the names below.
+These checks are case-sensitive.
+
+- Home and CPU settings `HOME`, `DOTNET_CLI_HOME`, `DOTNET_PROCESSOR_COUNT`.
+- Cache settings `npm_config_cache`, `NUGET_PACKAGES`,
+  `NUGET_FALLBACK_PACKAGES`, `PLAYWRIGHT_BROWSERS_PATH`,
+  `PLAYWRIGHT_SKIP_BROWSER_GC`.
+- Build-server settings `MSBUILDDISABLENODEREUSE`, `DOTNET_CLI_USE_MSBUILD_SERVER`.
+
+Remove these entries from existing attempt templates, even when their values
+match the runner defaults. Use `exactSha`, `repositoryKey`, `repositorySource`,
+`sourceLineage`, and `prepareProject` to describe the checkout and preparation.
+The runner supplies the container homes, CPU hint, private caches, and
+build-server settings. Omit `environment` when the command needs no custom
+values. Invalid or secret-shaped variable names are still rejected.
+
 To prepare the DP-S5 repository credential canary, place a 32-byte base64
 wrapping key in a mode-0600 file outside the Task Server data directory and
 set `TaskServer:AttemptCredentialWrappingKeyFile` to its path. Keep the key in
