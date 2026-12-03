@@ -305,9 +305,17 @@ routes are `GET /api/workspaces/{id}/personas/issues`,
 `GET /api/workspaces/{id}/personas/issues/{issueId}` and
 `GET /api/workspaces/{id}/personas/issues/{issueId}/export`. The Owner-only
 `POST /api/workspaces/{id}/personas/issues/compose?daily=true` creates a due
-brief. The Studio viewer is `#/workspace/team/magazine`, and the Team page
-links the newest three. Export is standalone article HTML with light, dark
-and print styles for browser PDF output. Sending is disabled; the summary
+brief. The Studio viewer uses `#/workspace/team/magazine?workspace=<id>&issue=<issueId>`.
+Team and the workspace Magazine link the newest three weekly editions using
+the issue's report and finding counts. Team shows the list even when the
+workspace has no active personas. The archive also includes daily editions.
+
+For a report-led weekly snapshot, the backend supplies the lead and article
+order. The cover shows up to three reports, followed by ordered contents,
+owner requests, Critical overflow, and persona sections. The article reader
+opens the cited revision and can return to the same edition. Earlier item-led
+issues keep their original layout. Export is standalone article HTML with
+light, dark and print styles for browser PDF output. Sending is disabled; the summary
 renderer contains only the masthead, coverage, front-page titles, importance
 numbers and an HTTPS sign-in link.
 

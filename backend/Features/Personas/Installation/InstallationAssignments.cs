@@ -6,7 +6,7 @@ using AgentStudio.Tasks;
 
 namespace AgentStudio.Personas;
 
-public sealed class InstallationAssignments(IConfiguration configuration, InstallationModelWatch installation,
+public sealed partial class InstallationAssignments(IConfiguration configuration, InstallationModelWatch installation,
     AccessSecurityStore security, PersonaSchedulingService ledger, InstallationResearchCards research,
     ProjectRegistry projects, TaskMutationService tasks, TaskFileHistoryService history, TimeProvider clock)
 {
@@ -96,7 +96,10 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
                 "run-next" when row.State == "active" && row.NextDueUtc is not null => row with { EarliestAtUtc = now },
                 "retry" when row.State == "active" && row.Occurrences.FirstOrDefault(item =>
                     item.Key == occurrence && item.State == "held") is { } held
-                    => row.Update(held with { State = "pending", Reason = null }),
+                    => row.Update(held.Execution is { State: "interrupted" } execution && held.Reservation?.Card is not null
+                        ? held with { State = "awaiting-evidence", Reason = "execution-queued",
+                            Execution = execution with { State = "queued" } }
+                        : held with { State = "pending", Reason = null }),
                 // A cancelled assignment only rechecks a card already written for its reservation; it admits nothing new.
                 "retry" when row.State == "cancelled" && row.Occurrences.FirstOrDefault(item =>
                     item.Key == occurrence && NeedsCardReconciliation(item)) is { } unlinked
@@ -119,7 +122,7 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
             ?? throw Conflict("The assignment occurrence is unavailable.");
         if (item.Finish is { } prior && prior.ResultVersion == version && prior.Evidence == evidence)
             return row;
-        if (version is null || item.State != "awaiting-evidence" || item.Reservation is not { Project: { } project, Card: not null } action
+        if (version is null || item.State is not ("awaiting-evidence" or "held") || item.Reservation is not { Project: { } project, Card: not null } action
             || projects.FindById(project) is not { } target || research.FindReservedCard(action, target) is not { } card
             || card.CreationSource != AssignmentCardPolicy.SourcePrefix + key
             || card.State is not (TaskStates.Completed or TaskStates.Archive)
@@ -334,8 +337,11 @@ public sealed class InstallationAssignments(IConfiguration configuration, Instal
 
     private AssignmentOccurrence Cancel(InstallationAssignment row, AssignmentOccurrence item)
     {
-        // Cancelling stops future admissions; a card already admitted keeps its finish-receipt path.
-        if (item.State is "accepted" or "awaiting-evidence") return item;
+        // A linked card keeps its finish receipt path, including any independently submitted evidence.
+        if (item.State == "accepted") return item;
+        if (item.Execution is { State: not "published" } execution && item.Reservation?.Card is not null)
+            return EndExecution(item, execution, "cancelled", "owner-cancelled");
+        if (item.State == "awaiting-evidence") return item;
         var action = item.Reservation;
         if (action is not null && FindUnlinkedCard(action) is { } card)
         {

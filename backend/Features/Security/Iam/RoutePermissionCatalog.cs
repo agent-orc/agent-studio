@@ -403,6 +403,7 @@ public static class RoutePermissionCatalog
         Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-admission/{}", "preview");
         Under("POST", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-admission/{}", "rating");
         Under("POST", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/operator-admission/{}", "enable", "disable");
+        Under("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-recovery", "observe", "{}/withdraw");
         Under("W", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-admission/route-change", "requests", "requests/{}/{}");
         Under("R", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-admission/route-change", "requests/{}");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-admission/{}", "permits/{}/apply", "permits/{}/undo");
