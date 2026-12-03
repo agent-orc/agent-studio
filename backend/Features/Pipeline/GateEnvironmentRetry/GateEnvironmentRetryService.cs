@@ -626,13 +626,10 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             ? ReadReviewAdmission(job, subject, integrationBranch)
             : new GateEnvironmentReviewLookup(false, null);
 
-        var hostFault = GateEnvironmentRetryFactsReader.IsGateEnvironmentFailure(status)
-            && !GateEnvironmentRetryFactsReader.IsTransportFailure(status)
-            && !GateEnvironmentRetryFactsReader.IsServiceShutdownInterruption(status);
         GateEnvironmentHostRepair? host = null;
         GateEnvironmentReplayReservation? reservation = null;
         string? relocationSection = null;
-        if (hostFault)
+        if (GateEnvironmentRetryFactsReader.IsPersistentHostFailure(status))
         {
             // Custody is pinned before the merge reason is annotated. Neither a
             // new result SHA nor a rewritten display reason resets a host fault.
@@ -1031,8 +1028,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         if (relocationSection is not null && result.Outcome == MergeIntoIntegrationOutcome.GateEnvironmentFailure)
         {
             var relocatedStatus = _integrationStatus.BuildLookup([job]).GetValueOrDefault(job.TaskKey);
-            if (!GateEnvironmentRetryFactsReader.IsTransportFailure(relocatedStatus)
-                && !GateEnvironmentRetryFactsReader.IsServiceShutdownInterruption(relocatedStatus))
+            if (GateEnvironmentRetryFactsReader.IsPersistentHostFailure(relocatedStatus, result.Error))
             {
                 var failedHost = relocationHost!;
                 lock (GateEnvironmentHostRepairs.Sync)
@@ -1138,6 +1134,15 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             || subject.RunAttemptId != evaluation.Subject?.RunAttemptId
             || subject.ResultSha != evaluation.DeliverySha) return Task.FromResult(false);
 
+        if (evaluation.Facts.OomKilled)
+        {
+            var oomReason = $"The gate was stopped by host memory pressure after its automatic replay. {step.Reason}";
+            _pipelineLog.RecordStep(job.FolderPath, step with { Reason = oomReason });
+            GateEnvironmentRetryReceipts.RecordParked(_timeline, job.FolderPath, evaluation.DeliverySha, 1, oomReason);
+            _logger.LogWarning("gate-environment-oom-exhausted project={Project} job={JobId}", job.ProjectName, job.Id);
+            return Task.FromResult(true);
+        }
+
         string repair;
         if (evaluation.Host is { } host)
         {
@@ -1220,6 +1225,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             + $"{evaluation.IntegrationBranch}:{evaluation.ReviewLookup.LatestAttempt?.Id}:"
             + $"{evaluation.ReviewLookup.Receipt?.DecisionRunId}:{evaluation.ReviewLookup.Receipt?.Disposition}:"
             + $"{evaluation.Ledger.LastAttemptAt?.UtcTicks}:{evaluation.Facts.FailedAt?.UtcTicks}"
+            + (evaluation.Facts.OomKilled ? ":" + GateEnvironmentKinds.OomKilled : string.Empty)
             + (evaluation.Facts.GateEvidenceFailure
                 ? $":gate-evidence:{evaluation.MergeStep?.CompletedAt?.Ticks}:{evaluation.Ledger.EvidenceReplaySpent}"
                 : string.Empty);

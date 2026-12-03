@@ -4173,6 +4173,20 @@
           <td>Failed push counts lived only inside a single call, and the recovery workspace had no receipt callback.</td>
           <td>The retained worktree records the failed push count and redacted error for each publication. Recovery checks the exact ref before another push and journals the terminal refusal before sending a blocked completion.</td>
         </tr>
+        <tr id="case-agt-4698-gate-train-oom">
+          <td>2026-12-02</td>
+          <td><code>AGT-4698</code><br><span class="small">post-merge gate memory pressure</span></td>
+          <td>Post-merge gate <code>ca6f38c6</code> hung for 61 minutes in its frontend build.</td>
+          <td>The gate container reached its 34 GiB limit and the kernel killed esbuild while Angular stayed alive.</td>
+          <td>The operator killed the gate. The worker now stops an active stage on a new <code>oom_kill</code> event and reports the affected command.</td>
+        </tr>
+        <tr id="case-agt-4698-integration-gate-oom">
+          <td>2026-12-02</td>
+          <td><code>AGT-4698</code><br><span class="small">integration gate memory pressure</span></td>
+          <td>Integration gate <code>493806b3</code> for AGT-4310 exceeded its 25-minute run budget during the frontend build.</td>
+          <td>Overlapping workloads exhausted the gate container's memory, leaving Angular waiting after esbuild was killed.</td>
+          <td>The delivery parked after one replay and kori-gate was quarantined. Verified OOM kills now trigger one memory-admitted replay and do not quarantine the host.</td>
+        </tr>
       </tbody>
     </table>
 

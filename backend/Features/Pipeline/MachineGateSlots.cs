@@ -81,13 +81,21 @@ internal sealed class MachineGateSlots
         if (count is < 1 or > 64) throw new ArgumentOutOfRangeException(nameof(count));
         var started = _clock.GetTimestamp();
         var leases = new List<Lease>();
-        foreach (var slot in GateSlotFairnessPolicy.Eligible(count, durationClass, TimeSpan.Zero).Slots)
+        try
         {
-            if (leases.Count >= wanted) break;
-            var lease = await TryTakeAsync(slot, count, started, collision: false, ct).ConfigureAwait(false);
-            if (lease is not null) leases.Add(lease);
+            foreach (var slot in GateSlotFairnessPolicy.Eligible(count, durationClass, TimeSpan.Zero).Slots)
+            {
+                if (leases.Count >= wanted) break;
+                var lease = await TryTakeAsync(slot, count, started, collision: false, ct).ConfigureAwait(false);
+                if (lease is not null) leases.Add(lease);
+            }
+            return leases;
         }
-        return leases;
+        catch
+        {
+            foreach (var lease in leases) lease.Dispose();
+            throw;
+        }
     }
 
     private async Task<Lease?> TryTakeAsync(int slot, int count, long started, bool collision, CancellationToken ct)

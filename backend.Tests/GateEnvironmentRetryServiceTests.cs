@@ -144,6 +144,28 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Exhausted_oom_replay_parks_without_quarantining_the_host_or_creating_a_repair()
+    {
+        var stack = Build();
+        SeedGateEnvironmentFailure(stack, "oom", 0, key: "AGT-2811",
+            failureReason: "oom-killed: the cgroup recorded an out of memory kill during verification stage `npm run build`");
+        MoveToFlatStore(stack, "oom", 2811);
+
+        var sweep = await stack.Retries.RunOnceAsync();
+
+        Assert.Equal(1, sweep.Parked);
+        Assert.Equal(0, stack.Gate.Invocations);
+        Assert.False(GateEnvironmentHostRepairs.IsQuarantined(_watchPath, "unidentified-gate-host"));
+        Assert.DoesNotContain(stack.Scanner.ScanAutomationJobsWithArchive(_watchPath),
+            card => card.CreationSource?.StartsWith("gate-host-repair:", StringComparison.Ordinal) == true);
+        var job = stack.Scanner.FindJob("oom", _watchPath)!;
+        var failure = stack.Integration.BuildLookup([job])[job.TaskKey].Failure!;
+        Assert.Equal(Contract.RunFailureClass.Infrastructure, failure.FailureClass);
+        Assert.Equal(Contract.RunFailureSignatures.HostResourceExhausted, failure.FailureSignature);
+        Assert.Equal(0, (await stack.Retries.RunOnceAsync()).Parked);
+    }
+
+    [Fact]
     public async Task ExhaustedHostCreatesOneRepairAcrossDeliveriesWithoutAProductRound()
     {
         var stack = Build();
