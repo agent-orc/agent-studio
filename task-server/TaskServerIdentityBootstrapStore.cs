@@ -75,11 +75,13 @@ public sealed partial class TaskServerStore
                 verdict TEXT NOT NULL,
                 detail TEXT,
                 observed_at TEXT NOT NULL,
+                instance_id TEXT,
                 PRIMARY KEY(project_id, runner_id)
             );
             """, ct);
         await AddColumnIfMissingAsync(connection, "studio_invitations", "invited_by", "TEXT", ct);
         await AddColumnIfMissingAsync(connection, "project_repositories", "repository_visibility", "TEXT", ct);
+        await AddColumnIfMissingAsync(connection, "project_repository_probes", "instance_id", "TEXT", ct);
         await AddColumnIfMissingAsync(connection, "service_enrolments", "repository_write", "INTEGER NOT NULL DEFAULT 0", ct);
         await AddColumnIfMissingAsync(connection, "service_enrolments", "coding_attachment_json", "TEXT", ct);
         if (await ReadMetaAsync(connection, null, InstallationIdKey, ct) is null)
@@ -826,26 +828,28 @@ public sealed partial class TaskServerStore
         var verdict = string.Empty;
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
+            if (probe.InstanceId is not null)
+                await ValidateRunnerAsync(connection, transaction, runner, probe.InstanceId, ct);
             // Judge the receipt against the registration read in the same write
             // transaction, so a concurrently deleted project cannot leave a receipt behind.
             var registration = await ReadProjectRepositoryAsync(connection, transaction, projectId, ct)
                                ?? throw new KeyNotFoundException("Project has no registered repository.");
             verdict = ProjectRepositoryPolicy.DecideProbe(registration.RepositoryUrl, probe, readOnly);
             await ExecuteAsync(connection, """
-                INSERT INTO project_repository_probes(project_id, runner_id, admitted, verdict, detail, observed_at)
-                VALUES ($project, $runner, $admitted, $verdict, $detail, $now)
+                INSERT INTO project_repository_probes(project_id, runner_id, admitted, verdict, detail, observed_at, instance_id)
+                VALUES ($project, $runner, $admitted, $verdict, $detail, $now, $instance)
                 ON CONFLICT(project_id, runner_id) DO UPDATE SET
                     admitted = excluded.admitted, verdict = excluded.verdict,
-                    detail = excluded.detail, observed_at = excluded.observed_at;
+                    detail = excluded.detail, observed_at = excluded.observed_at, instance_id = excluded.instance_id;
                 """, ct, transaction,
                 ("$project", projectId), ("$runner", runner),
                 ("$admitted", ProjectRepositoryProbeVerdicts.IsAdmitted(verdict) ? 1 : 0),
-                ("$verdict", verdict), ("$detail", detail), ("$now", Iso(now)));
+                ("$verdict", verdict), ("$detail", detail), ("$now", Iso(now)), ("$instance", probe.InstanceId));
             await AuditAsync(connection, transaction, $"runner:{runner}", "project.repository-probed", "project", projectId,
                 JsonSerializer.Serialize(new { runner, verdict }), ct);
         }, ct);
         return new ProjectRepositoryProbeDto(
-            projectId, runner, ProjectRepositoryProbeVerdicts.IsAdmitted(verdict), verdict, detail, now);
+            projectId, runner, ProjectRepositoryProbeVerdicts.IsAdmitted(verdict), verdict, detail, now, probe.InstanceId);
     }
 
     public async Task<IReadOnlyList<ProjectRepositoryProbeDto>> ListProjectRepositoryProbesAsync(
@@ -853,7 +857,7 @@ public sealed partial class TaskServerStore
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
-            SELECT project_id, runner_id, admitted, verdict, detail, observed_at
+            SELECT project_id, runner_id, admitted, verdict, detail, observed_at, instance_id
               FROM project_repository_probes WHERE project_id = $project ORDER BY runner_id;
             """, ("$project", projectId));
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -861,7 +865,8 @@ public sealed partial class TaskServerStore
         while (await reader.ReadAsync(ct))
             result.Add(new ProjectRepositoryProbeDto(
                 reader.GetString(0), reader.GetString(1), reader.GetInt64(2) != 0, reader.GetString(3),
-                reader.IsDBNull(4) ? null : reader.GetString(4), Parse(reader.GetString(5))));
+                reader.IsDBNull(4) ? null : reader.GetString(4), Parse(reader.GetString(5)),
+                reader.IsDBNull(6) ? null : reader.GetString(6)));
         return result;
     }
 

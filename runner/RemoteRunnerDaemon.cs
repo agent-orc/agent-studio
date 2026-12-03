@@ -516,7 +516,11 @@ public sealed class RemoteRunnerDaemon
         var personaPoll = new PersonaLeaseRunner(_options, _client, _log).PollAsync(auxiliaryStop.Token);
         var oneShotPoll = new OneShotJobAdmission(_options, _client, _log, route: _oneShotClaimRoute).PollAsync(auxiliaryStop.Token);
         var repositoryProbePoll = new RunnerProjectRepositoryProbe(_options, _client,
-            new PlatformRepositoryGitProof(_ => null, _options.StateDir), _log).PollAsync(auxiliaryStop.Token);
+            new PlatformRepositoryGitProof(_ => null, _options.StateDir), _log).PollAsync(
+                _options.Role == "coding" && _client.SupportsHostPlacementObservation
+                    ? new RunnerHostPlacementPublisher(_options, _client)
+                    : null,
+                auxiliaryStop.Token);
         var gitSetupPoll = new RunnerGitSetupAgent(_options, _client, _log).PollAsync(auxiliaryStop.Token);
         var sourceFactsPoll = new AgentRunner.SourceFacts.SourceFactsDemandSweep(
             _options,

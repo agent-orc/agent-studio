@@ -14,7 +14,10 @@ public sealed record AttemptContainmentFacts(
     bool ServiceUserHasRuntimeAccess,
     bool RoleImagePinned,
     bool ZonePolicyReady,
-    bool NetworkInWorkZone);
+    bool NetworkInWorkZone)
+{
+    public string? PinnedImage { get; init; }
+}
 
 /// <summary>
 /// <see cref="Enforced"/> means the host has passed its canary and contained
@@ -22,7 +25,10 @@ public sealed record AttemptContainmentFacts(
 /// requirement, so a <see cref="ContainmentVerdict.Refuse"/> stops claims on
 /// the Task Server instead of falling back to the process executor.
 /// </summary>
-public sealed record AttemptContainmentDecision(ContainmentVerdict Verdict, bool Enforced, string Reason);
+public sealed record AttemptContainmentDecision(ContainmentVerdict Verdict, bool Enforced, string Reason)
+{
+    public string? PinnedImage { get; init; }
+}
 
 /// <summary>
 /// SM-11 (security-model Dossier, decision SM-D6 option H2): on Linux the
@@ -131,7 +137,10 @@ public static class AttemptContainmentHost
             WorkContainerRuntimeAccess.CurrentUserCanReachRuntime(),
             RoleImageManifest.IsPinned(image),
             zone is { Status: "ready" },
-            WorkZoneNetworks(zonePath).Contains(settings.Network));
+            WorkZoneNetworks(zonePath).Contains(settings.Network))
+        {
+            PinnedImage = image,
+        };
     }
 
     /// <summary>The networks of the applied work zone, or none when the state is unreadable.</summary>
