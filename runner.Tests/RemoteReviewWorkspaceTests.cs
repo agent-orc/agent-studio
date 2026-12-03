@@ -425,6 +425,8 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\nTest Run Failed.\nasserted content\n  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 11")]
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\nasserted content\n  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 11")]
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\nTest Run Failed.\n  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 11")]
+    [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\nTest Run Failed.\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n   at Product.Tests.A()")]
+    [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\nTest Run Failed.\n  Skipped Product.Tests.C [1 ms]\n  Standard Error Messages:\n   at Product.Tests.A() in /review/repository/test.cs:line 11")]
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\n  Skipped Product.Tests.C [1 ms]\n   at Product.Tests.A() in /review/repository/test.cs:line 11")]
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n sibling output\nTest Run Failed.\n   at Product.Tests.A()")]
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n   at Product.Tests.B()\n\n   at Product.Tests.A()")]
@@ -449,6 +451,25 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         Assert.Equal(expected, Fingerprint("", detailed));
         Assert.Null(Fingerprint(detailed + detailed));
         Assert.Null(Fingerprint(detailed, detailed));
+    }
+
+    [Theory]
+    [InlineData("Passed", "Failed Product.Tests.A [1 ms]\n  Error Message:")]
+    [InlineData("Skipped", "Product.Tests.A [FAIL]")]
+    public void Assertion_fingerprints_ignore_selected_headings_printed_by_siblings(string result, string header)
+    {
+        var diagnostic = header + "\nAssert.True() Failure\n  Stack Trace:\n"
+            + "   at Product.Tests.A() in /review/repository/test.cs:line 10";
+        var sibling = $"  {result} Product.Tests.B [1 ms]\n  Standard Output Messages:\n"
+            + " " + diagnostic.Replace("\n", "\n ", StringComparison.Ordinal) + "\n\n";
+        static string? Fingerprint(string output) => ReviewTestFailureAttribution.AssertionFingerprint(
+            "/review", "verify", "Product.Tests.A", new(1, output, ""));
+
+        var expected = Fingerprint(diagnostic);
+        Assert.NotNull(expected);
+        Assert.Equal(expected, Fingerprint(sibling + diagnostic));
+        Assert.Equal(expected, Fingerprint(diagnostic + "\n" + sibling));
+        Assert.Null(Fingerprint(sibling));
     }
 
     [Fact]
@@ -599,7 +620,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
               printf '  Failed Product.Tests.A [1 ms]\n  Error Message:\nAssert.Equal() Failure: expected 204, actual %s\n' "$actual"
               printf '  Stack Trace:\n   at Product.Tests.A() in %s/test.cs:line 10\n' "$PWD"
               if [ 'CONTROL' = passing-sibling-output ]; then
-                printf '  Passed Product.Tests.Passing [1 ms]\n  Standard Output Messages:\n Test Run Failed.\n Passed Product.Tests.Other [1 ms]\n   at Product.Tests.Passing() in %s/test.cs:line 20\n\n' "$PWD"
+                printf '  Passed Product.Tests.Passing [1 ms]\n  Standard Output Messages:\n Test Run Failed.\n Passed Product.Tests.Other [1 ms]\n Failed Product.Tests.A [1 ms]\n   at Product.Tests.Passing() in %s/test.cs:line 20\n\n' "$PWD"
               fi
               if [ 'CONTROL' = ambiguous-stack-after-sibling ]; then
                 printf '  Passed Product.Tests.Passing [1 ms]\nTest Run Failed.\n  Stack Trace:\n   at Product.Tests.A() in %s/test.cs:line 11\n' "$PWD"
