@@ -22,6 +22,7 @@ public sealed record ReviewRoundBudgetDecision(
     string? SpentBy)
 {
     public bool Degrade => DegradedAspects.Count > 0;
+    internal (int Used, int Allowed, string Unit)? Exhaustion { get; init; }
     public IReadOnlyList<ReviewContentAdmission>? ContentAdmissions { get; init; }
 }
 
@@ -128,6 +129,7 @@ public static class ReviewRoundBudgetPolicy
                         ? "review-verification" : "tests-and-evidence");
 
         string? recurrent = null;
+        var recurrentRounds = 0;
         foreach (var aspect in blocked)
         {
             var streak = 0;
@@ -139,6 +141,7 @@ public static class ReviewRoundBudgetPolicy
             if (streak >= consecutiveBlockRounds)
             {
                 recurrent = aspect;
+                recurrentRounds = streak + 1;
                 break;
             }
         }
@@ -149,6 +152,15 @@ public static class ReviewRoundBudgetPolicy
         var lifetimeSpent = roundNumber >= maximumRounds || reissuesSpent;
         var spentBy = recurrent ?? (lifetimeSpent ? blocked.FirstOrDefault() : null);
         return new(roundNumber, maximumRounds,
-            lifetimeSpent ? blocked : recurrent is null ? [] : [recurrent], spentBy);
+            lifetimeSpent ? blocked : recurrent is null ? [] : [recurrent], spentBy)
+        {
+            Exhaustion = roundNumber >= maximumRounds
+                ? (roundNumber, maximumRounds, "delivered review rounds")
+                : reissuesSpent
+                    ? (priorAutomaticReissues!.Value, maximumAutomaticReissues!.Value, "automatic reissue rounds")
+                    : recurrent is not null
+                        ? (recurrentRounds, consecutiveBlockRounds + 1, $"consecutive {recurrent} blocks")
+                        : null,
+        };
     }
 }

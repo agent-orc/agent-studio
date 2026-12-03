@@ -6,6 +6,10 @@ public static class GateEnvironmentRetrySources
     /// <summary>The periodic bounded ladder.</summary>
     public const string Sweep = "sweep";
 
+    /// <summary>The single automatic replay for inconclusive gate evidence.</summary>
+    public const string GateEvidence = "gate-evidence";
+    public const string GateEvidenceOperator = "gate-evidence-operator";
+
     /// <summary>The explicit "Retry integration" operator action.</summary>
     public const string Operator = "operator";
 
@@ -35,7 +39,8 @@ public static class GateEnvironmentRetrySources
 public sealed record GateEnvironmentRetryLedger(
     int AttemptsSpent,
     DateTimeOffset? LastAttemptAt,
-    bool Parked)
+    bool Parked,
+    bool EvidenceReplaySpent = false)
 {
     public static GateEnvironmentRetryLedger Empty { get; } = new(0, null, false);
 }
@@ -46,8 +51,8 @@ public sealed record GateEnvironmentRetryLedger(
 /// <para>
 /// <c>pipeline-execution.json</c> cannot carry the count: it keeps exactly one
 /// row per step id, so every replay overwrites the previous merge attempt. The
-/// timeline is append-only, which is what a bounded budget needs, and it is
-/// already the ledger the acceptance rail counts its own replays from.
+/// timeline counts rungs, and the merge step confirms whether an automatic
+/// evidence replay progressed beyond its triggering failure.
 /// </para>
 /// <para>
 /// Receipts are scoped to the delivery SHA. A new delivery is a new review and
@@ -65,10 +70,13 @@ public static class GateEnvironmentRetryReceipts
     /// <summary>Detail key carrying the 1-based rung this receipt represents.</summary>
     public const string RungKey = "rung";
 
+    internal const string ReplayIdKey = "replayId";
+
     public static GateEnvironmentRetryLedger Read(
         TimelineLog timeline,
         string folderPath,
-        string? deliverySha)
+        string? deliverySha,
+        DateTime? mergeCompletedAt = null)
     {
         ArgumentNullException.ThrowIfNull(timeline);
         if (string.IsNullOrWhiteSpace(deliverySha)) return GateEnvironmentRetryLedger.Empty;
@@ -83,12 +91,16 @@ public static class GateEnvironmentRetryReceipts
             .Where(entry => entry.Kind == TimelineEventKinds.IntegrationGateEnvironmentRetried)
             .ToList();
 
+        var ladderRetries = retries.Where(entry => entry.Details?.GetValueOrDefault(SourceKey)
+            is not (GateEnvironmentRetrySources.GateEvidence or GateEnvironmentRetrySources.GateEvidenceOperator))
+            .ToArray();
+
         // An explicit operator retry means "I fixed the host, try again": it
         // restarts the bounded ladder instead of arriving into an already spent
         // budget that would park the card on its very next failure.
-        var lastOperatorRetry = retries.LastOrDefault(entry =>
+        var lastOperatorRetry = ladderRetries.LastOrDefault(entry =>
             GateEnvironmentRetrySources.RestartsLadder(entry.Details?.GetValueOrDefault(SourceKey)));
-        var spent = retries.Count(entry =>
+        var spent = ladderRetries.Count(entry =>
             entry.Details?.GetValueOrDefault(SourceKey) != GateEnvironmentRetrySources.Shutdown
             && (lastOperatorRetry is null || Utc(entry.Ts) > Utc(lastOperatorRetry.Ts)));
 
@@ -98,28 +110,41 @@ public static class GateEnvironmentRetryReceipts
 
         return new GateEnvironmentRetryLedger(
             spent,
-            retries.Count == 0 ? null : retries.Max(entry => Utc(entry.Ts)),
-            parked);
+            ladderRetries.Length == 0 ? null : ladderRetries.Max(entry => Utc(entry.Ts)),
+            parked,
+            mergeCompletedAt is { } completed && retries.Any(entry =>
+                entry.Details?.GetValueOrDefault(SourceKey) == GateEnvironmentRetrySources.GateEvidence
+                && Utc(completed) > Utc(entry.Ts)));
     }
 
-    public static void RecordRetry(
+    public static bool RecordRetry(
         TimelineLog timeline,
         string folderPath,
         string deliverySha,
         string source,
         int rung,
-        string summary)
-        => timeline.Append(
-            folderPath,
-            TimelineEventKinds.IntegrationGateEnvironmentRetried,
-            TimelineActors.System,
-            summary,
-            details: new Dictionary<string, string>
-            {
-                [DeliveryShaKey] = deliverySha,
-                [SourceKey] = source,
-                [RungKey] = rung.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            });
+        string summary,
+        Dictionary<string, string>? details = null,
+        string? replayId = null)
+    {
+        var receiptDetails = new Dictionary<string, string>(details ?? [])
+        {
+            [DeliveryShaKey] = deliverySha,
+            [SourceKey] = source,
+            [RungKey] = rung.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        };
+        if (replayId is not null) receiptDetails[ReplayIdKey] = replayId;
+        return timeline.Append(folderPath, new TimelineEvent
+        {
+            Ts = DateTime.UtcNow,
+            Kind = TimelineEventKinds.IntegrationGateEnvironmentRetried,
+            Actor = TimelineActors.System,
+            Summary = summary,
+            Details = receiptDetails,
+        }, replayId is null ? null : entry =>
+            entry.Kind == TimelineEventKinds.IntegrationGateEnvironmentRetried
+            && entry.Details?.GetValueOrDefault(ReplayIdKey) == replayId);
+    }
 
     public static void RecordParked(
         TimelineLog timeline,

@@ -64,7 +64,7 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string> } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; researchCatalogue?: boolean; retiredPersona?: boolean; owner?: boolean; operator?: boolean } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
   let items = initialItems();
   let ratings: { reportId: string; rating: string }[] = [];
@@ -76,16 +76,21 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     negotiateVersion: 1, connectionId: 'team-mock', connectionToken: 'team-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] } }));
   await page.routeWebSocket('**/hubs/v1/studio**', socket => {
+    let keepAlive: ReturnType<typeof setInterval> | undefined;
     socket.onMessage(message => {
-      if (typeof message === 'string' && message.includes('"protocol":"json"')) socket.send('{}\u001e');
+      if (typeof message === 'string' && message.includes('"protocol":"json"')) {
+        socket.send('{}\u001e');
+        keepAlive ??= setInterval(() => socket.send('{"type":6}\u001e'), 5000);
+      }
     });
+    socket.onClose(() => clearInterval(keepAlive));
   });
   // Hermetic fallback for the shell's background polls; the page routes below take precedence.
   await page.context().route('**/api/**', route => {
     const path = new URL(route.request().url()).pathname;
     const json = (body: unknown) => route.fulfill({ json: body });
     if (path === '/api/auth/iam/operator-agents') return json([]);
-    if (path === '/api/v1/studio/auth/status') return json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null });
+    if (path === '/api/v1/studio/auth/status') return json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: options.owner ? { id: 'owner', role: 'owner', displayName: 'Studio Owner' } : null });
     if (path === '/api/v1/management/remote-hosts' || path === '/api/deploy/run-hosts' || path.startsWith('/api/bus/')) return json([]);
     if (/\/api\/(tags|clients|watch-paths)\/?$/.test(path) || /\/api\/(?:tasks|jobs)$/.test(path)) return json([]);
     if (path.startsWith('/api/v1/management/') && !path.endsWith('/credential-inventory')) return json([]);
@@ -99,9 +104,16 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
         codingAllowed: true, hostingAllowed: true, limited: false } });
     return json({});
   });
-  await page.route(url => ['/api/v1/workspaces', '/api/workspaces'].includes(url.pathname), route => route.fulfill({ json: [workspace] }));
-  await page.route(url => url.pathname === '/api/v1/projects', route => route.fulfill({ json: [project] }));
+  const projects = options.researchCatalogue ? [project, { ...project, id: 'PROJ-003', displayName: 'Operations',
+    shortCode: 'OPS', storageLocation: '/tmp/operations-project' }] : [project];
+  await page.route(url => ['/api/v1/workspaces', '/api/workspaces'].includes(url.pathname),
+    route => route.fulfill({ json: [{ ...workspace, projects }] }));
+  await page.route(url => url.pathname === '/api/v1/projects', route => route.fulfill({ json: projects }));
   await page.route('**/api/v1/studio/board*', route => route.fulfill({ json: { backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [], failedPickup: [], codeNotComplete: [], review: [], autoReview: [], humanReview: [], escalated: [], completed: [], archive: [], gitStateAt: null, stale: false } }));
+  const security = makeEntry('security-officer', 'Security officer', 'security', 160000);
+  security.descriptor.charter = 'Find security weaknesses in what the team builds: code, dependencies, permissions, '
+    + 'review security findings and injection paths in prompts and tools. Report each weakness with evidence and a fix proposal. '
+    + 'Never exploit a weakness, read a secret value or change a permission yourself.';
   await page.route('**/api/workspaces/ws-demo/personas**', (route: Route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/issues/weekly-2026-11-09/export')) return route.fulfill({ contentType: 'text/html', body: exportedHtml });
@@ -153,8 +165,16 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/budget')) return route.fulfill({ json: { poolTokens: 400, usedTokens: 80, startUtc: stamp,
       endUtc: stamp, personas: { mira: { allowanceTokens: 100, usedTokens: 30 }, aster: { allowanceTokens: 150, usedTokens: 50 } } } });
     if (path.endsWith('/items')) return route.fulfill({ json: items });
-    if (path.endsWith('/reports')) return route.fulfill({ json: [{ id: 'r1', personaId: 'mira', publishedAtUtc: stamp,
-      state: 'published', template: 'security-v1', reason: 'scheduled', openItems: [], sourcesRead: ['audit'], sourcesMissing: [], tokensUsed: 30 }] });
+    if (path.endsWith('/reports')) return route.fulfill({ json: [
+      { id: 'r0', personaId: 'mira', publishedAtUtc: new Date(Date.parse(stamp) - 3_600_000).toISOString(),
+        state: 'stub', template: 'security-v1', reason: 'workspace-quota-warning',
+        openItems: [{ itemId: 'prior', title: 'Prior finding', importance: 70 }], sourcesRead: [],
+        sourcesMissing: ['cadence'], tokensUsed: 0, sessionsUsed: 0 },
+      { id: 'r1', personaId: 'mira', publishedAtUtc: stamp, state: 'published', template: 'security-v1',
+        reason: 'completed', openItems: [{ itemId: 'item-critical', title: 'Backup gap', importance: 97,
+          body: 'No scheduled off-host backup was found.' }], sourcesRead: ['audit'], sourcesMissing: [],
+        tokensUsed: 30, sessionsUsed: 1 },
+    ] });
     const decision = path.match(/\/items\/([^/]+)\/decision$/);
     if (decision) {
       const outcome = (route.request().postDataJSON() as { outcome: string }).outcome;
@@ -169,14 +189,117 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/stop-all')) return new Promise<void>(resolve => {
       releaseStop = () => { void route.fulfill({ status: options.failStop ? 500 : 200, json: options.failStop ? { error: 'test' } : {} }).then(resolve); };
     });
+    if (options.researchCatalogue) return route.fulfill({ json: { workspaceId: 'ws-demo', personas: [
+      { ...security, source: 'catalogue', activation: null },
+      ...(options.retiredPersona ? [{ ...makeEntry('retired', 'Retired officer', 'security', 100), source: 'catalogue',
+        activation: { ...security.activation, state: 'retired' } }] : []),
+    ] } });
     return route.fulfill({ json: { workspaceId: 'ws-demo', personas: [
-      makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150)]
+      makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150),
+      ...(options.operator ? [makeEntry('otto', 'Otto', 'fleet-operator', 100)] : [])]
       .map(entry => options.inactivePersonas?.has(entry.id) ? { ...entry, activation: { ...entry.activation, state: 'inactive' } } : entry) } });
   });
   await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded', timeout: 60_000 });
-  await expect(page.getByTestId('team-card-mira')).toBeVisible({ timeout: 60_000 });
+  if (options.retiredPersona) {
+    await expect(page.getByTestId('team-card-retired')).toBeVisible({ timeout: 60_000 });
+  } else if (options.researchCatalogue) {
+    await expect(page.getByText('No personas are active in this workspace.')).toBeVisible({ timeout: 60_000 });
+  } else {
+    await expect(page.getByTestId('team-card-mira')).toBeVisible({ timeout: 60_000 });
+  }
   return { releaseStop: () => releaseStop?.(), releaseDecision: () => releaseDecision?.(), decisions };
 }
+
+test('Owner previews exact installation research before it enters assignment history', async ({ page }) => {
+  await setup(page, { owner: true });
+  const base = '/api/personas/installation/assignments';
+  const roles = [{ id: 'cost-controller', title: 'Cost controller', areas: ['model.watch'], state: 'shadow' }];
+  let confirmationRequests = 0;
+  let preview: { id: string; revision: number; draft: Record<string, unknown> } | undefined;
+  await page.route(url => url.pathname.startsWith(base), route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === base) return route.fulfill({ json: { roles, assignments: [], model: 'gpt-6.2-sol', thinking: 'medium' } });
+    if (path === base + '/preview') {
+      const request = route.request().postDataJSON();
+      preview = { id: 'exact-draft', revision: 1, draft: {
+        ...request, actionClass: 'research', costCapUsd: 1, dueAtUtc: request.dueAt, earliestAtUtc: request.dueAt,
+      } };
+      return route.fulfill({ json: preview });
+    }
+    expect(path).toBe(base + '/confirm/exact-draft');
+    confirmationRequests++;
+    return route.fulfill({ json: {
+      id: 'assignment-test', state: 'active', nextDueUtc: preview!.draft['dueAtUtc'],
+      revisions: [{ preview, requester: 'owner', confirmedAtUtc: stamp }], occurrences: [],
+    } });
+  });
+  const panel = page.getByRole('region', { name: 'Installation assignments' });
+  await panel.getByRole('button', { name: 'Assignments', exact: true }).click();
+  await expect(panel).toContainText('Automated execution is unavailable.');
+  await panel.getByRole('combobox', { name: 'Persona', exact: true }).selectOption('cost-controller');
+  await panel.getByRole('combobox', { name: 'Fact scope' }).selectOption('model.watch');
+  await panel.getByLabel('Deliverable', { exact: true }).fill('Compare the cost and quality of the Codex review fallback.');
+  await panel.getByLabel('Finish condition', { exact: true }).fill('Cite the effective route and list any evidence gaps.');
+  await panel.getByLabel('First due').fill('2027-01-12T15:00');
+  await panel.getByRole('button', { name: 'Preview assignment' }).click();
+  const review = page.getByTestId('assignment-preview');
+  await expect(review).toContainText('Cite the effective route and list any evidence gaps.');
+  await expect(review).toContainText('USD 1');
+  await expect(review).toContainText('once');
+  expect(confirmationRequests).toBe(0);
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await review.screenshot({ path: join(resultDir, `assignment-preview-${theme}-${width}.png`) });
+    }
+  }
+  await review.getByRole('button', { name: 'Confirm assignment' }).click();
+  await expect(panel.getByText('Compare the cost and quality of the Codex review fallback. · active')).toBeVisible();
+  expect(confirmationRequests).toBe(1);
+});
+
+test('Owner rechecks a written card held under a cancelled assignment', async ({ page }) => {
+  await setup(page, { owner: true });
+  const base = '/api/personas/installation/assignments';
+  const roles = [{ id: 'quality-lead', title: 'Quality lead', areas: ['tests.flaky'], state: 'shadow' }];
+  const draft = { persona: 'quality-lead', actionClass: 'research', scope: 'tests.flaky',
+    deliverable: 'Compare the retry evidence.', finishCondition: 'List matched failures and cite their receipts.',
+    costCapUsd: 1, dueAtUtc: stamp, earliestAtUtc: stamp, cadence: 'once', count: null, endsAtUtc: null };
+  const occurrence = { key: 'occurrence-1', revision: 1, dueAtUtc: stamp, state: 'held',
+    reason: 'card-reconciliation-required', reservation: { card: null, project: 'PROJ-002' }, finish: null };
+  const assignment = { id: 'assignment-cancelled', state: 'cancelled', nextDueUtc: null, remainingInRevision: 0,
+    revisions: [{ preview: { id: 'draft', revision: 1, draft }, requester: 'owner', confirmedAtUtc: stamp }],
+    occurrences: [occurrence] };
+  const controls: unknown[] = [];
+  await page.route(url => url.pathname.startsWith(base), route => {
+    const path = new URL(route.request().url()).pathname;
+    if (path === base) return route.fulfill({ json: { roles, assignments: [assignment], model: 'gpt-6.2-sol', thinking: 'medium' } });
+    expect(path).toBe(`${base}/${assignment.id}/control`);
+    controls.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ...assignment, occurrences: [{ ...occurrence, state: 'awaiting-evidence',
+      reason: 'bounded-card-execution-unavailable', reservation: { card: 'persona-assignment-1', project: 'PROJ-002' } }] } });
+  });
+  const panel = page.getByRole('region', { name: 'Installation assignments' });
+  await panel.getByRole('button', { name: 'Assignments', exact: true }).click();
+  const entry = panel.locator('details').filter({ hasText: 'Compare the retry evidence.' });
+  await entry.locator('summary').click();
+  await expect(entry).toContainText('card-reconciliation-required');
+  await expect(entry.getByRole('button', { name: 'Retry admission' })).toHaveCount(0);
+  await expect(entry.getByRole('button', { name: 'Cancel assignment' })).toHaveCount(0);
+  mkdirSync(resultDir, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await entry.screenshot({ path: join(resultDir, `assignment-cancelled-recheck-${theme}-${width}.png`) });
+    }
+  }
+  await entry.getByRole('button', { name: 'Recheck written card' }).click();
+  await expect(entry.getByRole('button', { name: 'Open assignment card' })).toBeVisible();
+  expect(controls).toEqual([{ action: 'retry', revision: 1, occurrence: 'occurrence-1' }]);
+});
 
 const openPersona = async (page: Page) => {
   await page.getByTestId('team-card-mira').getByRole('button', { name: 'Mira' }).click();
@@ -242,7 +365,7 @@ test('Owner verification for persona activation follows the server response', as
     return route.fulfill({ status: 200, json: {} });
   });
   await page.getByTestId('team-activate').click();
-  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Activate a persona' }) });
+  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Persona catalogue' }) });
   const activate = catalogue.getByRole('button', { name: 'Activate', exact: true });
   await expect(catalogue.getByRole('button', { name: 'Use passkey' })).toHaveCount(0);
   await expect(catalogue.getByRole('button', { name: 'Verify code' })).toBeDisabled();
@@ -419,9 +542,27 @@ test('value panel links misses and outcomes; one report rating stays a count', a
     await page.screenshot({ path: join(resultDir, `persona-value-mobile-${theme}--mocked.png`), fullPage: true });
   }
   await openTab(page, 'Reports');
-  await page.getByRole('button', { name: 'Useful', exact: true }).click();
-  await expect(page.getByText('Owner rating: Useful')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Not useful' })).toHaveCount(0);
+  const completed = page.getByTestId('persona-report-r1');
+  const refusal = page.getByTestId('persona-report-r0');
+  await expect(completed).toContainText('Published report');
+  await expect(completed).toContainText('Backup gap');
+  await expect(completed).toContainText('No scheduled off-host backup was found.');
+  await expect(completed).toContainText('Sources read: audit');
+  await expect(completed).toContainText('30 tokens · 1 session');
+  await expect(refusal).toContainText('No model call');
+  await expect(refusal).toContainText('Workspace quota warning');
+  await expect(refusal).toContainText('Prior finding');
+  await completed.getByRole('button', { name: 'Useful', exact: true }).click();
+  await expect(completed.getByText('Owner rating: Useful')).toBeVisible();
+  await expect(completed.getByRole('button', { name: 'Not useful' })).toHaveCount(0);
+  await expect(refusal.getByRole('button', { name: 'Not useful' })).toBeVisible();
+  for (const theme of ['light', 'dark'] as const) {
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await setTheme(page, theme);
+      await page.screenshot({ path: join(resultDir, `persona-reports-${width}-${theme}.png`), fullPage: true });
+    }
+  }
   await openTab(page, 'Sheet');
   await expect(value).toContainText('1 Useful');
 });
@@ -563,3 +704,146 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+async function openResearchCard(page: Page, options: { id: string; displayName: string }[]) {
+  await page.route('**/personas/research-card-projects', route => route.fulfill({ json: options }));
+  await page.getByRole('button', { name: 'Persona catalogue' }).click();
+  const action = page.getByRole('button', { name: 'Run as research card' });
+  await expect(action).toHaveCount(1);
+  await action.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Run as research card' });
+  await expect(dialog.getByText('Security officer')).toBeVisible();
+  return dialog;
+}
+
+const researchProjects = [
+  { id: project.id, displayName: project.displayName },
+  { id: 'PROJ-003', displayName: 'Operations' },
+];
+
+test('research card retries an unconfirmed request after reopening the dialog', async ({ page }) => {
+  await setup(page, { researchCatalogue: true });
+  const requests: Record<string, string>[] = [];
+  let releaseFailure = () => {};
+  const heldFailure = new Promise<void>(resolve => { releaseFailure = resolve; });
+  await page.route('**/personas/security-officer/research-card', async route => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      await heldFailure;
+      return route.fulfill({ status: 500, json: {} });
+    }
+    return route.fulfill({ json: { taskKey: requests.length === 2 ? 'OPS-42' : 'OPS-43' } });
+  });
+  const dialog = await openResearchCard(page, researchProjects);
+  await expect(dialog.getByLabel('Project')).toHaveValue('');
+  await expect(dialog.getByLabel('Project').locator('option')).toHaveCount(3);
+  const fillSelection = async () => {
+    await dialog.getByLabel('Project').selectOption('PROJ-003');
+    await dialog.getByLabel('Start date').fill('2026-11-21');
+    await dialog.getByLabel('End date (inclusive)').fill('2026-11-27');
+  };
+  await fillSelection();
+  const queue = dialog.getByRole('button', { name: 'Queue research card' });
+  await queue.focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('button', { name: 'Queuing…' })).toBeDisabled();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  releaseFailure();
+  await expect(dialog.getByRole('alert')).toContainText('The card could not be confirmed');
+  expect(requests).toHaveLength(1);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  const action = page.getByRole('button', { name: 'Run as research card' });
+  await action.click();
+  await fillSelection();
+  await queue.click();
+  await expect(dialog.getByRole('link', { name: 'OPS-42' })).toHaveAttribute('href', '#/tasks/OPS-42');
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toMatchObject({ projectId: 'PROJ-003', start: '2026-11-21', end: '2026-11-27' });
+  expect(requests[0].requestId).toMatch(/^[\da-f-]{36}$/);
+  expect(requests[1]).toEqual(requests[0]);
+
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(dialog).toBeHidden();
+  await action.click();
+  await fillSelection();
+  await queue.click();
+  const task = dialog.getByRole('link', { name: 'OPS-43' });
+  await expect(task).toHaveAttribute('href', '#/tasks/OPS-43');
+  expect(requests).toHaveLength(3);
+  expect(requests[2].requestId).not.toBe(requests[0].requestId);
+  await task.click();
+  await expect(page).toHaveURL(/#\/tasks\/OPS-43$/);
+  await expect(dialog).toBeHidden();
+});
+
+test('research card reports missing projects and denied publication', async ({ page }) => {
+  await setup(page, { researchCatalogue: true, retiredPersona: true });
+  const empty = await openResearchCard(page, []);
+  await expect(empty.getByText('No writable projects are available in this workspace.')).toBeVisible();
+  await expect(empty.getByRole('button', { name: 'Queue research card' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Run as research card' })).toBeFocused();
+
+  await page.route('**/personas/security-officer/research-card', route => route.fulfill({ status: 403,
+    json: { error: 'magazine-scope-denied', message: 'Your role cannot publish to this workspace Magazine.' } }));
+  const dialog = await openResearchCard(page, researchProjects.slice(0, 1));
+  await expect(dialog.getByLabel('Project')).toHaveValue(project.id);
+  await dialog.getByLabel('Start date').fill('2026-11-21');
+  await dialog.getByLabel('End date (inclusive)').fill('2026-11-27');
+  await dialog.getByRole('button', { name: 'Queue research card' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Your role cannot publish to this workspace Magazine.');
+  await expect(dialog.getByRole('link')).toHaveCount(0);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [1440, 390]) {
+    test(`research card renders at ${width} in ${theme}`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await setup(page, { researchCatalogue: true });
+      await setTheme(page, theme);
+      const dialog = await openResearchCard(page, researchProjects);
+      await dialog.getByLabel('Project').selectOption('PROJ-003');
+      await dialog.getByLabel('Start date').fill('2026-11-21');
+      await dialog.getByLabel('End date (inclusive)').fill('2026-11-27');
+      await expect(dialog.getByRole('button', { name: 'Queue research card' })).toBeEnabled();
+      await dialog.getByRole('button', { name: 'Queue research card' }).focus();
+      expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      mkdirSync(resultDir, { recursive: true });
+      await page.screenshot({ path: join(resultDir,
+        `persona-research-card-${theme}-${width}-${process.env.RESEARCH_CARD_CAPTURE_ROUND || 'round2'}.png`) });
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+test('operator persona detail links to the night decision brief in both themes', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await setup(page, { operator: true });
+  await page.getByTestId('team-card-otto').getByRole('button', { name: 'Otto' }).click();
+  await expect(page.getByTestId('persona-page')).toBeVisible();
+  const link = page.getByTestId('operator-brief-open');
+  await expect(link).toHaveText('Night decision brief');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.getByTestId('persona-page').locator('header').screenshot({ path: join(resultDir, `operator-brief-link-${theme}.png`) });
+  }
+  const night = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  await link.click();
+  await expect.poll(() => decodeURIComponent(page.url())).toContain(`operator-night-${night}`);
+});
+
+test('non-operator persona detail has no brief link', async ({ page }) => {
+  await setup(page);
+  await openPersona(page);
+  await expect(page.getByTestId('operator-brief-open')).toHaveCount(0);
+});

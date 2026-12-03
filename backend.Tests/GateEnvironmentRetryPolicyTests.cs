@@ -17,6 +17,23 @@ public sealed class GateEnvironmentRetryPolicyTests
         new(2026, 9, 15, 10, 0, 0, TimeSpan.Zero);
 
     [Fact]
+    public void InconclusiveGateEvidenceHasOneAutomaticReplayAndAllowsAnOperatorRetry()
+    {
+        var facts = HostFacts() with { IsGateEnvironmentFailure = false, GateEvidenceFailure = true };
+        var first = GateEnvironmentRetryPolicy.Decide(facts);
+        Assert.Equal(GateEnvironmentRetryAction.Retry, first.Action);
+        Assert.Equal(1, first.MaxAttempts);
+
+        var spent = facts with { EvidenceReplaySpent = true, GateEvidenceParked = true };
+        Assert.Equal(GateEnvironmentRetryAction.Ignore, GateEnvironmentRetryPolicy.Decide(spent).Action);
+        Assert.Null(GateEnvironmentRetryPolicy.OperatorReplayRefusal(spent with { OperatorRequest = true }));
+        Assert.Equal(GateEnvironmentRetryReasons.NoPassedReview,
+            GateEnvironmentRetryPolicy.OperatorReplayRefusal(spent with { ReviewPassed = false, OperatorRequest = true }));
+        Assert.Equal(GateEnvironmentRetryReasons.HumanHold,
+            GateEnvironmentRetryPolicy.OperatorReplayRefusal(spent with { HumanHold = true, OperatorRequest = true }));
+    }
+
+    [Fact]
     public void ChangedDeliveryDoesNotReplenishTheHostFingerprintBudget()
     {
         var facts = HostFacts() with { AttemptsSpent = 0, HostAttemptsSpent = 3 };

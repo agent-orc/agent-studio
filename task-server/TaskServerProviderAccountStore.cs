@@ -7,6 +7,7 @@ namespace AgentStudio.TaskServer;
 
 public sealed partial class TaskServerStore
 {
+    private static readonly TimeSpan AccountBindingFreshness = TimeSpan.FromMinutes(3);
     private static readonly Regex NativeAccountGeneration = new(
         @"\Anative-cli-store:[0-9]{1,16}\z", RegexOptions.Compiled);
 
@@ -100,12 +101,41 @@ public sealed partial class TaskServerStore
             var isAlias = observation.IsAlias || (keepIdentity && prior!.IsAlias);
             var rememberedDigest = keepIdentity ? prior!.LastIdentifiedDigest : null;
             if (binding != previous || prior is null || prior.InstanceId != request.InstanceId
-                || prior.IsAlias != isAlias || prior.RegistryConflict != conflict || prior.RememberedDigest != rememberedDigest)
-                await SaveProviderAccountAsync(connection, transaction,
-                    new(binding with { Revision = Guid.NewGuid().ToString("N"), ObservedAt = UtcNow },
-                        request.InstanceId, isAlias, conflict, rememberedDigest), ct);
+                || prior.IsAlias != isAlias || prior.RegistryConflict != conflict
+                || prior.RememberedDigest != rememberedDigest)
+                binding = binding with { Revision = Guid.NewGuid().ToString("N") };
+            await SaveProviderAccountAsync(connection, transaction,
+                new(binding with { ObservedAt = UtcNow }, request.InstanceId, isAlias, conflict, rememberedDigest), ct);
         }, ct);
         return key;
+    }
+
+    private async Task<IReadOnlyList<SelectionAccountBinding>> ReadSelectionAccountsAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string runnerId, CancellationToken ct)
+    {
+        var bindings = new List<SelectionAccountBinding>();
+        await using var command = Command(connection, """
+            SELECT b.payload_json, r.host_id, c.credential_generation, c.effective_source
+              FROM provider_account_bindings b
+             JOIN runners r ON r.id = b.runner_id AND r.instance_id = b.instance_id
+             LEFT JOIN runner_capabilities c ON c.runner_id = r.id AND c.advertised_instance_id = r.instance_id
+               AND c.capability_key = 'provider-auth:' || b.provider AND c.fresh_until > $now
+             WHERE r.id = $runner AND r.status = 'active' ORDER BY b.provider;
+            """, transaction, ("$runner", runnerId), ("$now", Iso(UtcNow)));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var cutoff = UtcNow - AccountBindingFreshness;
+        while (await reader.ReadAsync(ct))
+        {
+            var account = JsonSerializer.Deserialize<StoredProviderAccount>(reader.GetString(0), CredentialRegistryJson)!.Binding;
+            if ((!reader.IsDBNull(2) && reader.GetString(2) != account.Generation)
+                || (!reader.IsDBNull(3) && reader.GetString(3) != "native-cli-store"))
+                continue;
+            if (account.HostId == reader.GetString(1) && account.ObservedAt > cutoff
+                && account.Generation is not null && account.Confidence is "observed" or "owner-confirmed"
+                && account.SubscriptionKey != ProviderAccountDigest.Create(account.Provider, null))
+                bindings.Add(new(account.Provider, account.SubscriptionKey, account.Revision));
+        }
+        return bindings;
     }
 
     public async Task<IReadOnlyList<ProviderAccountBindingDto>> ListProviderAccountBindingsAsync(CancellationToken ct)
@@ -162,7 +192,7 @@ public sealed partial class TaskServerStore
                     SELECT 1 FROM runners WHERE id = $runner AND instance_id = $instance
                        AND host_id = $host AND status = 'active' AND last_seen_at > $cutoff;
                     """, ct, transaction, ("$runner", runnerId), ("$instance", prior.InstanceId),
-                    ("$host", prior.Binding.HostId), ("$cutoff", Iso(UtcNow.AddMinutes(-3)))) is null)
+                    ("$host", prior.Binding.HostId), ("$cutoff", Iso(UtcNow - AccountBindingFreshness))) is null)
                 throw new TaskServerConflictException("stale-account-binding", "The provider account observation is no longer current.");
             var registry = await ReadProviderAccountEvidenceAsync(connection, transaction, prior.Binding.HostId,
                 prior.InstanceId, provider, prior.Binding.Generation, ct);

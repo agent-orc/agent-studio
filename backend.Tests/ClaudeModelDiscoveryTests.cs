@@ -65,7 +65,7 @@ public class ClaudeModelDiscoveryTests
         var current = ClaudeModelDiscovery.Reconcile(parsed, "2.1.281");
         var available = Assert.Single(current, m => m.Id == ModelIds.ClaudeOpus55);
         Assert.True(available.Available);
-        Assert.Equal("high", available.DefaultThinkingLevel);
+        Assert.Equal("medium", available.DefaultThinkingLevel);
     }
 
     [Fact]
@@ -138,7 +138,7 @@ public class ClaudeModelDiscoveryTests
         var catalog = ClaudeModelDiscovery.FallbackCatalog();
 
         Assert.NotEmpty(catalog.Models);
-        Assert.All(catalog.Models, m => Assert.True(m.Available));
+        Assert.False(Assert.Single(catalog.Models, m => m.Id == ModelIds.ClaudeHaiku55).Available);
         Assert.Single(catalog.Models, m => m.IsDefault);
         Assert.Contains(catalog.Models, m => m.Id == ModelIds.ClaudeOpus5 && m.IsDefault);
     }

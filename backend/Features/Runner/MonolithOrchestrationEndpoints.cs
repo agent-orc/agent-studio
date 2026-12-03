@@ -1,3 +1,4 @@
+using AgentStudio.Pipeline;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
@@ -17,10 +18,33 @@ public static class MonolithOrchestrationEndpoints
             Authorize(context, security) is null
                 ? Results.Unauthorized()
                 : store.Get(runId) is { } run ? Wire(run) : Results.NotFound());
-        api.MapGet("/runs", (HttpContext context, string? projectId, string? status,
-            AccessSecurityStore security, MonolithOrchestrationStore store) =>
-            Authorize(context, security) is null
-                ? Results.Unauthorized() : Wire(store.List(projectId, status)));
+        api.MapGet("/runs", (HttpContext context, string? projectId, string? status, bool? includeWaitReasons,
+            AccessSecurityStore security, MonolithOrchestrationStore store, TaskScannerService scanner,
+            DeliveryIntegrationQueueBoard deliveryQueue, BatchIntegrationReservationService reservations,
+            TimeProvider time) =>
+        {
+            if (Authorize(context, security) is null) return Results.Unauthorized();
+            if (status != "applying" || includeWaitReasons != true) return Wire(store.List(projectId, status));
+
+            var now = time.GetUtcNow().UtcDateTime;
+            var waiting = store.List(projectId, status).Select(run => store.GetOccurrence(run.RunId))
+                .OfType<MonolithOrchestrationOccurrence>()
+                .Where(item => item.Run.Status == "applying"
+                    && MonolithOrchestrationRecoveryService.IsLongApplicationWait(item, now)).ToArray();
+            if (waiting.Length == 0) return Wire(Array.Empty<object>());
+
+            var cards = scanner.ScanAllJobs().ToLookup(card => (card.ProjectName, card.Id));
+            return Wire(waiting.Select(item => new
+            {
+                item.Run.RunId,
+                item.Run.ProjectId,
+                item.Run.TaskId,
+                submittedAt = MonolithOrchestrationRecoveryService.SubmittedAt(item),
+                reason = MonolithOrchestrationRecoveryService.ApplicationWaitReason(item,
+                    cards[(item.Run.ProjectId, item.Run.TaskId)].FirstOrDefault(), store, deliveryQueue, reservations)
+                    ?? MonolithOrchestrationRecoveryService.UnspecifiedApplicationWait(item, store),
+            }).ToArray());
+        });
         api.MapPost("/projects/{projectId}/runs", (HttpContext context, string projectId,
             CreateOrchestrationRunRequest request, AccessSecurityStore security,
             MonolithOrchestrationStore store, TaskScannerService scanner) =>
@@ -56,15 +80,11 @@ public static class MonolithOrchestrationEndpoints
             MonolithOrchestrationStore store) =>
             Execute(() => Matches(context, security, request.EngineId)
                 ? Wire(store.Release(runId, request)) : Results.Unauthorized()));
-        api.MapPost("/runs/{runId}/stages/complete", async (HttpContext context, string runId,
+        api.MapPost("/runs/{runId}/stages/complete", (HttpContext context, string runId,
             CompleteOrchestrationStageRequest request, AccessSecurityStore security,
             MonolithOrchestrationStore store, IHostApplicationLifetime lifetime) =>
-            // AGT-3883: applying a decision can run a whole per-task gate, far
-            // past the engine's 60-second request timeout. The engine going
-            // away cancelled the lane move after AGT-3876's delivery was
-            // already published; only a host stop may cancel the application.
-            await ExecuteAsync(async () => Matches(context, security, request.EngineId)
-                ? Wire(await store.CompleteAsync(runId, request, lifetime.ApplicationStopping))
+            Execute(() => Matches(context, security, request.EngineId)
+                ? Wire(store.SubmitCompletion(runId, request, lifetime.ApplicationStopping))
                 : Results.Unauthorized()));
     }
 
@@ -102,14 +122,6 @@ public static class MonolithOrchestrationEndpoints
         catch (ArgumentException exception) { return Results.BadRequest(new ApiError("invalid-request", exception.Message)); }
         catch (InvalidOperationException exception) { return Results.Conflict(new ApiError(exception.Message, exception.Message)); }
     }
-
-    private static async Task<IResult> ExecuteAsync(Func<Task<IResult>> action)
-    {
-        try { return await action(); }
-        catch (KeyNotFoundException exception) { return Results.NotFound(new ApiError("not-found", exception.Message)); }
-        catch (ArgumentException exception) { return Results.BadRequest(new ApiError("invalid-request", exception.Message)); }
-        catch (InvalidOperationException exception) { return Results.Conflict(new ApiError(exception.Message, exception.Message)); }
-    }
 }
 
 public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationStore store,
@@ -121,9 +133,14 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
     OrchestratorLog operatorLog,
     EngineBatchAdmission batchAdmission,
     OrchestrationEngineReadiness readiness,
+    DeliveryIntegrationQueueBoard deliveryQueue,
+    BatchIntegrationReservationService reservations,
     TimeProvider time,
     ILogger<MonolithOrchestrationRecoveryService> logger) : BackgroundService
 {
+    internal static readonly TimeSpan ApplicationWaitThreshold = TimeSpan.FromMinutes(15);
+    private readonly Dictionary<string, string> _loggedApplicationWaits = new(StringComparer.Ordinal);
+
     private static readonly TimeSpan PreparationGrace = TimeSpan.FromSeconds(30);
 
     /// <summary>Batch admissions one re-arm pass may run; the rest wait for the next pass.</summary>
@@ -162,15 +179,7 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
                 {
                     logger.LogWarning(exception, "orchestration-activation-recovery-pending");
                 }
-                try { await store.RecoverApplyingAsync(stoppingToken, (item, exception) =>
-                    logger.LogWarning(exception,
-                        "orchestration-application-retry-pending run={RunId} task={TaskId}",
-                        item.Run.RunId, item.Run.TaskId), item =>
-                    logger.LogInformation("orchestration-application-superseded run={RunId} task={TaskId}",
-                        item.Run.RunId, item.Run.TaskId), (item, exception) =>
-                    logger.LogError(exception,
-                        "orchestration-application-malformed run={RunId} task={TaskId}",
-                        item.Run.RunId, item.Run.TaskId)); }
+                try { await store.RecoverApplyingAsync(stoppingToken, waitForApplications: false); }
                 catch (Exception exception) when (!stoppingToken.IsCancellationRequested)
                 {
                     logger.LogWarning(exception, "orchestration-application-retry-pending");
@@ -189,7 +198,7 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
                 {
                     logger.LogWarning(exception, "orchestration-shadow-comparison-retry-pending");
                 }
-                await RecoverRolledBackAsync(stoppingToken);
+                RecoverRolledBack(stoppingToken);
                 StartRearmPass(stoppingToken);
                 AlertLongWaits();
                 await Task.Delay(PreparationGrace, time, stoppingToken);
@@ -207,7 +216,7 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
         }
     }
 
-    private async Task RecoverRolledBackAsync(CancellationToken ct)
+    private void RecoverRolledBack(CancellationToken ct)
     {
         foreach (var pending in store.WaitingOccurrences().Where(item =>
             item.Run.Status is ("pending" or "leased") && !item.Shadow
@@ -218,7 +227,7 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
                 var claimed = store.ClaimRolledBack(pending.Run.RunId);
                 if (claimed.Run is null || claimed.Lease is null) continue;
                 var decision = DecideRolledBack(claimed.Run);
-                await store.CompleteAsync(claimed.Run.RunId,
+                store.SubmitCompletion(claimed.Run.RunId,
                     new CompleteOrchestrationStageRequest("engine_rollback", "monolith",
                         claimed.Lease.LeaseId, claimed.Lease.Fence, claimed.Run.CurrentStage,
                         decision.Action, decision.OutputJson,
@@ -481,14 +490,24 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
 
     internal void AlertFailedApplications()
     {
+        var applying = store.List(null, "applying");
+        var activeIds = applying.Select(run => run.RunId).ToHashSet(StringComparer.Ordinal);
+        foreach (var runId in _loggedApplicationWaits.Keys.Where(id => !activeIds.Contains(id)).ToArray())
+            _loggedApplicationWaits.Remove(runId);
         var failed = store.List(null, "failed");
-        if (failed.Count == 0) return;
-        var cards = scanner.ScanAllJobs();
+        if (failed.Count == 0 && applying.Count == 0) return;
+        var cards = scanner.ScanAllJobs().ToLookup(card => (card.ProjectName, card.Id));
+        foreach (var run in applying)
+        {
+            var occurrence = store.GetOccurrence(run.RunId);
+            if (occurrence?.Run.Status != "applying") continue;
+            var card = cards[(run.ProjectId, run.TaskId)].FirstOrDefault();
+            ObserveApplicationWait(occurrence, card);
+        }
         foreach (var run in failed)
         {
             var occurrence = store.GetOccurrence(run.RunId);
-            var card = cards.FirstOrDefault(item => item.Id == run.TaskId
-                && item.ProjectName == run.ProjectId);
+            var card = cards[(run.ProjectId, run.TaskId)].FirstOrDefault();
             if (occurrence?.ApplicationFailure is null || card is null) continue;
             var topic = "engine-decision-application-refused:" + run.RunId;
             if (!operatorLog.Read(card.WatchPath).Any(item => item.Topic == topic))
@@ -509,6 +528,92 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
         }
     }
 
+    private void ObserveApplicationWait(MonolithOrchestrationOccurrence occurrence, TaskInfo? card)
+    {
+        var run = occurrence.Run;
+        var submitted = SubmittedAt(occurrence);
+        var longWait = IsLongApplicationWait(occurrence, time.GetUtcNow().UtcDateTime);
+        var reason = ApplicationWaitReason(occurrence, card, store, deliveryQueue, reservations);
+        if (reason is null && !longWait)
+        {
+            _loggedApplicationWaits.Remove(run.RunId);
+            return;
+        }
+        reason ??= UnspecifiedApplicationWait(occurrence, store);
+        if (_loggedApplicationWaits.GetValueOrDefault(run.RunId) != reason)
+        {
+            _loggedApplicationWaits[run.RunId] = reason;
+            logger.LogInformation(
+                "orchestration-application-waiting project={Project} task={TaskId} run={RunId} submittedAt={SubmittedAt:O} reason={Reason}",
+                run.ProjectId, run.TaskId, run.RunId, submitted, reason);
+        }
+        if (!longWait || card is null || store.Get(run.RunId)?.Status != "applying") return;
+        var topic = "engine-decision-application-waiting:" + run.RunId;
+        if (operatorLog.Read(card.WatchPath).Any(item => item.Topic == topic && item.Reasoning == reason)) return;
+        operatorLog.Append(card.WatchPath, new OrchestratorLogEntry
+        {
+            Kind = OrchestratorLogKinds.Alert,
+            Topic = topic,
+            JobId = card.Id,
+            Summary = $"{card.Key ?? card.Id} has waited at least 15 minutes for the server to apply an engine decision.",
+            Reasoning = reason,
+        });
+    }
+
+    internal static DateTime SubmittedAt(MonolithOrchestrationOccurrence occurrence)
+        => occurrence.ApplicationSubmittedAt ?? occurrence.Run.UpdatedAt;
+
+    internal static bool IsLongApplicationWait(MonolithOrchestrationOccurrence occurrence, DateTime now)
+        => now - SubmittedAt(occurrence) >= ApplicationWaitThreshold;
+
+    internal static string UnspecifiedApplicationWait(MonolithOrchestrationOccurrence occurrence,
+        MonolithOrchestrationStore store) => store.IsApplying(occurrence.Run.RunId)
+            ? "The server is still applying the decision."
+            : "The recorded decision is awaiting a server application attempt.";
+
+    internal static string? ApplicationWaitReason(MonolithOrchestrationOccurrence occurrence, TaskInfo? card,
+        MonolithOrchestrationStore store, DeliveryIntegrationQueueBoard deliveryQueue,
+        BatchIntegrationReservationService reservations)
+    {
+        var run = occurrence.Run;
+        if (store.IsWaitingForCard(run.RunId)) return "The card's lane is busy.";
+        var queue = deliveryQueue.ReadProject(run.ProjectId)?.Rows;
+        var row = queue?.FirstOrDefault(item => item.JobId == run.TaskId
+            && item.ReviewAttemptId == occurrence.AuthorityAttemptId);
+        if (row is null) return null;
+
+        if (row.Holds.Count > 0)
+            return $"Held by a delivery reservation for {string.Join(", ", row.Holds.Select(hold => hold.Holder))}.";
+        if (reservations.GetBatchWait(run.ProjectId) is { } batch
+            && batch.HeldBack.Any(job => job.TaskKey == run.TaskId))
+            return $"Held for the project integration reservation for {batch.BatchId ?? "a batch flight"}.";
+        if (row.Activity == DeliveryIntegrationQueueBoard.Waiting)
+        {
+            var position = deliveryQueue.PositionOf(run.ProjectId, run.TaskId);
+            return position is { Ahead.Count: > 0 }
+                ? $"The integration lane is busy. {position.Describe()}."
+                : "Waiting for admission to the integration lane.";
+        }
+
+        var reservation = reservations.ReadHolder(run.ProjectId);
+        if (reservation is not null && reservation.TaskKey != run.TaskId)
+            return $"Held by the project integration reservation for {reservation.TaskKey ?? reservation.Kind}.";
+
+        if (card is null || row.SinceUtc is not { } since) return null;
+        // Use the current delivery's lane evidence so another card's gate cannot explain this wait.
+        var events = IntegrationLaneEvents.Read(card.FolderPath);
+        var current = events.LastOrDefault(entry => entry.Kind == "dequeued"
+            && entry.AtUtc >= since);
+        if (current is null) return null;
+        return events.LastOrDefault(entry => entry.Sequence == current.Sequence
+            && entry.Kind is "gate-token-acquired" or "gate-token-waiting" or "gate-finished")?.Kind switch
+        {
+            "gate-token-acquired" => "The integration gate is running.",
+            "gate-token-waiting" => "Waiting for an integration gate slot.",
+            _ => null,
+        };
+    }
+
     internal static bool ShouldAlert(MonolithOrchestrationOccurrence occurrence, DateTime now)
         => occurrence.Run.Status == "pending"
             && now - occurrence.Run.CreatedAt > TimeSpan.FromMinutes(1)
@@ -517,7 +622,7 @@ public sealed class MonolithOrchestrationRecoveryService(MonolithOrchestrationSt
 
     internal static bool ShouldAlertHealthyLongWait(MonolithOrchestrationOccurrence occurrence,
         DateTime now)
-        => occurrence.Run.Status is ("pending" or "leased" or "applying")
+        => occurrence.Run.Status is ("pending" or "leased")
             && now - occurrence.Run.CreatedAt >= TimeSpan.FromMinutes(15);
 
     /// <summary>
