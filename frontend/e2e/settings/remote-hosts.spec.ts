@@ -384,16 +384,19 @@ test.describe('Execution Hosts settings section', () => {
 
   test('shows whether the coding role accepts after-merge work', async ({ page }) => {
     await stubGroupedHostApis(page, false, false, 'disabled');
-    await page.goto('/#/workspace/settings/execution-hosts');
-    const coding = page.getByTestId('remote-host-role-row').filter({ hasText: 'Coding' }).first();
+    await page.goto('/#/workspace/settings/environment');
+    const panel = page.getByTestId('remote-hosts-panel');
+    const coding = panel.getByRole('button', { name: /^Coding · agent-runner-01 / });
+    await expect(coding).toBeVisible({ timeout: 60_000 });
     await coding.click();
-    const setting = page.getByTestId('remote-host-post-merge');
-    await expect(setting).toHaveText('Excluded');
+    await expect(coding).toHaveAttribute('aria-current', 'true');
+    const detail = panel.getByTestId('remote-host-detail-row');
+    await expect(detail.getByTestId('remote-host-post-merge')).toHaveText('Excluded');
     const output = process.env.JOB_RESULTS_DIR ?? SHOT_DIR;
     mkdirSync(output, { recursive: true });
     for (const theme of ['light', 'dark'] as const) {
       await setTheme(page, theme);
-      await setting.locator('..').screenshot({ path: join(output, `after-merge-host-${theme}.png`) });
+      await detail.screenshot({ path: join(output, `after-merge-host-${theme}.png`) });
     }
   });
 

@@ -147,6 +147,27 @@ public sealed class CodingFinalizationRetryTests : IDisposable
 
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task A_fresh_claim_fenced_during_preparation_never_launches_a_worker()
+    {
+        PlatformGate.LinuxOnly("the fixture uses a Linux worker stub");
+        var origin = Path.Combine(_root, "origin.git");
+        await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
+        var options = Options(origin);
+        var lease = Lease(options);
+        var server = new RestartingTaskServer(lease, refuseCompletions: 0, rejectLaunch: true);
+        using var client = Client(server, options);
+        var logs = new ConcurrentQueue<string>();
+        var runner = new RemoteTaskRunner(options, client, logs.Enqueue);
+
+        Assert.Equal(3, await runner.RunClaimedAsync(lease.TaskKey, lease, CancellationToken.None));
+        Assert.Contains(logs, line => line.Contains("coding-worker-launch-refused", StringComparison.Ordinal));
+        Assert.DoesNotContain(logs, line => line.Contains("detached worker started", StringComparison.Ordinal));
+        Assert.Equal(0, server.CompletionCount);
+        Assert.Empty(new RunnerStateStore(options.StateDir).LoadAll());
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public async Task Startup_reconciliation_still_delivers_a_slot_whose_daemon_died_mid_retry()
     {
         PlatformGate.LinuxOnly("the detached worker result is verified through /proc");
@@ -205,6 +226,8 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         catch (OperationCanceledException) when (stopReplacement.IsCancellationRequested) { }
 
         Assert.Equal(1, server.CompletionCount);
+        Assert.Single(logs, line => line.Contains("detached worker started", StringComparison.Ordinal));
+        Assert.Contains("results/evidence.txt", server.StoredArtifactPaths);
         Assert.Contains(logs, line => line.Contains("finalizationRetries=1", StringComparison.Ordinal));
         Assert.Contains(logs, line => line.Contains("coding-finalization-redrive", StringComparison.Ordinal)
             && line.Contains("retry=1", StringComparison.Ordinal));
@@ -533,7 +556,8 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         int refusePromptReads = 0,
         HttpStatusCode? artifactResponseStatus = null,
         bool rejectArtifactsAfterCompletion = false,
-        bool loseFirstArtifactAcknowledgement = false) : HttpMessageHandler
+        bool loseFirstArtifactAcknowledgement = false,
+        bool rejectLaunch = false) : HttpMessageHandler
     {
         private readonly object _gate = new();
         private int _claimCount;
@@ -656,6 +680,8 @@ public sealed class CodingFinalizationRetryTests : IDisposable
         {
             var request = JsonSerializer.Deserialize<RunLeaseHeartbeatRequest>(body, Json)
                           ?? throw new InvalidDataException("Missing lease renewal body.");
+            if (rejectLaunch && request.IdempotencyKey?.StartsWith("worker-launch:", StringComparison.Ordinal) == true)
+                return new RunLeaseResponse("StaleFence", false, null);
             return new RunLeaseResponse("Renewed", true, initialLease with
             {
                 ExpiresAt = DateTime.UtcNow.AddSeconds(request.RequestedTtlSeconds ?? 120),

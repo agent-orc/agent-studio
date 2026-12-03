@@ -211,7 +211,34 @@ public sealed class PullGateStoreTests : IDisposable
         Assert.Equal(2, restarted.Hosts().Single().Busy);
     }
 
-    private string Enqueue(PullGateStore store, bool integration = false)
+    [Fact]
+    public void Stacked_candidates_use_regular_slots_across_store_restart()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["RemoteGate:GateSlots"] = "2",
+        }).Build();
+        var store = new PullGateStore(_root, _clock, config);
+        store.Register("gate", "Gate");
+        var first = Enqueue(store, integration: true, stacked: true);
+        var firstClaim = Assert.IsType<PullGateClaim>(store.Claim("gate"));
+        Assert.Equal(first, firstClaim.RunId);
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        var second = Enqueue(store, integration: true, stacked: true);
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        var third = Enqueue(store, integration: true, stacked: true);
+        var serial = Enqueue(store, integration: true);
+
+        var restarted = new PullGateStore(_root, _clock, config);
+        restarted.Register("gate", "Gate");
+        Assert.Equal(second, restarted.Claim("gate")!.RunId);
+        Assert.Equal(serial, restarted.Claim("gate")!.RunId);
+        Assert.Null(restarted.Claim("gate"));
+        restarted.Complete("gate", first, firstClaim.Lease, Result(first));
+        Assert.Equal(third, restarted.Claim("gate")!.RunId);
+    }
+
+    private string Enqueue(PullGateStore store, bool integration = false, bool stacked = false)
     {
         var runId = Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(_root);
@@ -220,7 +247,7 @@ public sealed class PullGateStoreTests : IDisposable
         var invocation = new RemoteGateInvocation(1, runId, Digest,
             new BuildTestGateRequest("source.git", Sha, "test")
             {
-                InfrastructureTimeout = TimeSpan.FromMinutes(1), IntegrationPriority = integration,
+                InfrastructureTimeout = TimeSpan.FromMinutes(1), IntegrationPriority = integration, StackedIntegration = stacked,
             }, null, null, PostStepMode.Fail, 60, 120);
         return store.Enqueue(invocation, path);
     }

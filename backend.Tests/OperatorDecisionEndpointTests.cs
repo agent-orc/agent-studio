@@ -10,6 +10,7 @@ using OperatorCaseExport = AgentStudio.TaskServer.Contracts.OperatorCaseExport;
 using OperatorCaseReceipt = AgentStudio.TaskServer.Contracts.OperatorCaseReceipt;
 using TaskServerProtocol = AgentStudio.TaskServer.Contracts.TaskServerProtocol;
 using TaskServerProgram = TaskServerAssembly::Program;
+using AgentStudio.Magazine;
 using AgentStudio.Operator;
 using AgentStudio.Runner;
 using AgentStudio.Security;
@@ -248,6 +249,50 @@ public sealed class OperatorDecisionEndpointTests : IDisposable
         using var scoped = BearerClient(factory, Token(factory, "alpha log reader", StudioRoles.Viewer, "alpha"));
         using var forbidden = await scoped.GetAsync("/api/operator/log?project=beta");
         Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+    }
+
+    [Fact]
+    public async Task Decision_projection_and_attachment_use_the_task_server_journal_for_registered_projects()
+    {
+        using var authority = new CaseTaskServerFactory(Path.Combine(_workspace, "decision-authority"));
+        using var direct = authority.CreateClient();
+        direct.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+        (await direct.PostAsJsonAsync("/api/v1/workspaces",
+            new AgentStudio.TaskServer.Contracts.CreateWorkspaceRequest("Decision workspace", "decision-workspace"))).EnsureSuccessStatusCode();
+        (await direct.PostAsJsonAsync("/api/v1/projects",
+            new AgentStudio.TaskServer.Contracts.CreateProjectRequest("decision-workspace", "alpha", "ALP", "remote-alpha"))).EnsureSuccessStatusCode();
+
+        using var factory = BuildFactory(authority);
+        var registry = factory.Services.GetRequiredService<AgentStudio.Registry.ProjectRegistry>();
+        var project = registry.EnsureProjectForStorage(ProjectPath("alpha"), "alpha", "default");
+        Assert.NotEqual("remote-alpha", project.Id);
+        using var owner = Client(factory, Login(factory));
+
+        var receiptId = new string('a', 64);
+        factory.Services.GetRequiredService<DecisionDeskReceiptStore>().Save(new DecisionDeskReceipt(receiptId,
+            new DecisionDeskIntent(project.Id, "ALP-1", "occurrence", "evidence", "card-rev", "accept", "Reviewed evidence.", null),
+            "human:owner", Now(factory))
+        {
+            Status = "applied", Effect = new(TaskStates.Completed), IntentDigest = "test-digest",
+        });
+
+        const string query = "/api/operator/log?kind=decided&project=";
+        var projected = await owner.GetStringAsync(query + project.Id);
+        Assert.Contains(receiptId, projected);
+        Assert.False(File.Exists(Path.Combine(_workspace, ".operator", "operator-log.jsonl")));
+        Assert.Contains(receiptId, await direct.GetStringAsync("/api/v1/studio/operator-log?kind=decided&project=remote-alpha"));
+
+        factory.Services.GetRequiredService<MagazineStore>().Upsert(MagazineScope.Installation, "decision-account",
+            new MagazineUpsertRequest("Decision account", "A review decision.", "The original account.", "decision-brief", null, null),
+            "human:owner", expectedRevision: null);
+        using var attached = await owner.PostAsJsonAsync("/api/operator/log/article",
+            new { project = project.Id, scope = "installation", slug = "decision-account", revision = 1, receiptIds = new[] { receiptId } });
+        Assert.True(attached.IsSuccessStatusCode, await attached.Content.ReadAsStringAsync());
+        Assert.Contains("decision-account", await owner.GetStringAsync(query + project.Id));
+        Assert.Contains("The original account.", await owner.GetStringAsync("/api/magazine/installation/decision-account?revision=1"));
+        Assert.Contains(receiptId, await owner.GetStringAsync($"/api/operator/attention/{project.Id}/receipts/{receiptId}"));
+        using var denied = await owner.PostAsJsonAsync("/api/v1/studio/internal/operator-log/project-decision", new { });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
     }
 
     [Theory]

@@ -14,11 +14,11 @@ internal static class MechanicalSessionContinuation
         string? contextMode,
         string host,
         CancellationToken ct,
-        string? cleanContextRoot = null)
+        string? cleanContextRoot = null,
+        MechanicalRoundDelta? diagnostic = null)
     {
-        var delta = slot.MechanicalDelta is null ? null
-            : slot.MechanicalDelta with
-            { BaseSha = workspace.BaseSha ?? slot.MechanicalDelta.BaseSha };
+        var delta = diagnostic ?? slot.MechanicalDelta;
+        if (delta is not null) delta = delta with { BaseSha = workspace.BaseSha ?? delta.BaseSha };
         if (delta is null) return (null, null, null);
         if (!string.Equals(contextMode, "clean", StringComparison.OrdinalIgnoreCase))
             return (null, "context-mode-mismatch", null);
@@ -59,6 +59,7 @@ internal static class MechanicalSessionContinuation
             : null;
         if (!string.Equals(remoteSha, delta.DeliverySha, StringComparison.OrdinalIgnoreCase))
             return (null, "branch-lineage-mismatch", null);
+        if (diagnostic is not null) return (sessionId, null, null);
         var prompt = $"Continue the same task's integration recovery. Current base SHA: {delta.BaseSha}. "
             + $"Delivery: {delta.DeliveryRef} at {delta.DeliverySha}. "
             + $"Conflict paths: {(delta.ConflictPaths.Count == 0 ? "none recorded" : string.Join(", ", delta.ConflictPaths))}.\n\n"

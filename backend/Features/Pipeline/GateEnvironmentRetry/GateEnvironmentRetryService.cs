@@ -189,6 +189,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         _services = services;
     }
 
+    internal bool IsReplayInFlight(TaskInfo job) => _inFlight.ContainsKey(job.TaskKey);
+
     public string Decider => AiOperatorDeciders.GateEnvironmentRetry;
 
     public GateEnvironmentRetryOptions Options
@@ -231,7 +233,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 statusByKey.TryGetValue(job.TaskKey, out var status);
                 // Trigger signal only: a card without a gate-environment failure
                 // raises no occurrence. The AI Operator decides the ladder.
-                if (!GateEnvironmentRetryFactsReader.IsGateEnvironmentFailure(status)) continue;
+                if (!GateEnvironmentRetryFactsReader.IsGateEnvironmentFailure(status)
+                    && !GateEnvironmentRetryFactsReader.IsGateEvidenceFailure(status)) continue;
                 var evaluation = Evaluate(job, status, options);
                 if (MonolithTransitionAdapter.GateEnvironmentRetryPolicyOperatorReplayRefusal(evaluation.Facts) is { } refusal)
                 {
@@ -546,7 +549,9 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 if (!_inFlight.TryAdd(job.TaskKey, 0)) return GateEnvironmentRetryAction.Ignore;
                 try
                 {
-                    var result = await ReplayAsync(job, evaluation, GateEnvironmentRetrySources.Sweep, ct)
+                    var source = evaluation.Facts.GateEvidenceFailure
+                        ? GateEnvironmentRetrySources.GateEvidence : GateEnvironmentRetrySources.Sweep;
+                    var result = await ReplayAsync(job, evaluation, source, ct)
                         .ConfigureAwait(false);
                     return result.Status == GateEnvironmentRetryStatus.Replayed
                         ? GateEnvironmentRetryAction.Retry : GateEnvironmentRetryAction.Ignore;
@@ -583,7 +588,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         var integrationBranch = status?.IntegrationBranch
                                 ?? TaskIntegrationBranch.Resolve(job, projectSettings.IntegrationBranch);
         var mergeStep = _integrationStatus.ReadLatestMergeStep(job);
-        var ledger = GateEnvironmentRetryReceipts.Read(_timeline, job.FolderPath, deliverySha);
+        var ledger = GateEnvironmentRetryReceipts.Read(_timeline, job.FolderPath, deliverySha, mergeStep?.CompletedAt);
         // TaskKey is a path-qualified scanner identity. Attempt authority uses
         // the card's stable public key, as GET /api/attempts/tasks/{key} does.
         var now = _time.GetUtcNow();
@@ -597,12 +602,12 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             AsOffset(mergeStep?.CompletedAt ?? mergeStep?.StartedAt),
             options,
             now,
-            inFlight);
+            inFlight) with { EvidenceReplaySpent = ledger.EvidenceReplaySpent };
         // Stale-verdict recovery integrates before requesting its fresh review.
         // Its durable custody must match the authority's exact settled delivery;
         // it grants retry ownership, never a passed review or a green gate.
         var staleRecovery = StaleVerdictRecovery.Read(job);
-        if (job.State == TaskStates.AutoReview && subject is not null
+        if (!withoutReview.GateEvidenceFailure && job.State == TaskStates.AutoReview && subject is not null
             && staleRecovery is { Phase: "waiting-retry" or "integrating" }
             && staleRecovery.Delivery == $"{subject.RunAttemptId}:{deliverySha}")
         {
@@ -682,8 +687,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         var blocker = ParkedBlockerMarker.TryRead(job.FolderPath);
         withoutReview = withoutReview with
         {
-            HumanHold = blocker is not null
-                && blocker.BlockerType != GateFailureParkCategories.EnvironmentExhausted,
+            HumanHold = IsReplayHeld(blocker, withoutReview.GateEvidenceFailure),
         };
         return new GateEnvironmentRetryEvaluation(
             withoutReview with
@@ -703,6 +707,45 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             subject,
             relocationSection,
             reservation);
+    }
+
+    /// <summary>
+    /// True when the <em>latest</em> review for exactly the delivery SHA
+    /// the card would integrate ended in <c>Pass</c>.
+    /// <para>
+    /// Two SHAs of scoping matter here. A review that passed for an older SHA is
+    /// not reusable - it did not look at this delivery. And any passed review
+    /// for this SHA is not enough either: a delivery can be re-reviewed without
+    /// changing, and an older <c>Pass</c> that a later <c>ProductFailure</c>
+    /// overturned is not a green light. Only the last word on this delivery
+    /// counts, exactly as the integration rail treats it. An unfinished newer
+    /// review also refuses replay.
+    /// </para>
+    /// </summary>
+    internal GateEnvironmentReviewLookup HasPassedReview(string taskKey, string? deliverySha)
+        => HasPassedReview(_authority, _logger, taskKey, deliverySha);
+
+    internal static GateEnvironmentReviewLookup HasPassedReview(
+        AttemptAuthorityService authority,
+        ILogger logger,
+        string taskKey,
+        string? deliverySha)
+    {
+        if (string.IsNullOrWhiteSpace(deliverySha)) return new(false, null);
+        try
+        {
+            // The attempts API includes compacted history. A settled review can
+            // leave the live authority file while its delivery remains retryable.
+            var projection = authority.GetTaskProjection(taskKey, includeArchived: true);
+            return MatchReview(projection, deliverySha);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex,
+                "gate-environment-retry passed-review lookup failed task={TaskKey} deliverySha={DeliverySha}",
+                taskKey, deliverySha);
+            return new(false, null, $"Review lookup failed: {ex.GetType().Name}: {ex.Message}");
+        }
     }
 
     private GateEnvironmentReviewLookup ReadReviewAdmission(
@@ -858,6 +901,15 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         ct.ThrowIfCancellationRequested();
         evaluation = fresh;
         var deliverySha = evaluation.DeliverySha!;
+        if (source == GateEnvironmentRetrySources.GateEvidence)
+        {
+            var completedAt = _integrationStatus.ReadLatestMergeStep(current)?.CompletedAt;
+            if (current.State == TaskStates.Escalated
+                || IntegrationGateJournal.Read(current.FolderPath) is not null
+                || completedAt != evaluation.MergeStep?.CompletedAt
+                || GateEnvironmentRetryReceipts.Read(_timeline, current.FolderPath, deliverySha, completedAt).EvidenceReplaySpent)
+                return new(GateEnvironmentRetryStatus.NotApplicable, "The automatic gate evidence replay is no longer due.");
+        }
         var reservation = evaluation.Reservation;
         var relocationSection = reservation is not null ? reservation.RelocationSection
             : evaluation.Host is { Quarantined: true }
@@ -877,10 +929,13 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         if (!GateEnvironmentRetrySources.RestartsLadder(source) && evaluation.ShutdownInterruption)
             source = GateEnvironmentRetrySources.Shutdown;
         var isOperator = source == GateEnvironmentRetrySources.Operator;
+        var evidenceReplay = evaluation.Facts.GateEvidenceFailure;
+        if (evidenceReplay && isOperator) source = GateEnvironmentRetrySources.GateEvidenceOperator;
         var restartsLadder = GateEnvironmentRetrySources.RestartsLadder(source);
         var isShutdown = source == GateEnvironmentRetrySources.Shutdown;
-        var rung = reservation?.Rung ?? (restartsLadder || isShutdown ? 0 : evaluation.Ledger.AttemptsSpent + 1);
-        var maximum = evaluation.Facts.Backoff.Count;
+        var rung = reservation?.Rung ?? (isOperator || restartsLadder || isShutdown ? 0
+            : evidenceReplay ? 1 : evaluation.Ledger.AttemptsSpent + 1);
+        var maximum = evidenceReplay ? 1 : evaluation.Facts.Backoff.Count;
         var deliveryIdentity = DeliveryIdentity(job, subject);
         if (reservation is null && evaluation.Host is { } host)
         {
@@ -906,7 +961,10 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             deliverySha,
             source,
             rung,
-            isOperator
+            evidenceReplay
+                ? $"Replaying the integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} "
+                  + "after inconclusive gate evidence, reusing the passed review."
+                : isOperator
                 ? $"Operator replayed the integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} "
                   + "after a gate environment failure, reusing review clearance and restarting the bounded ladder."
                 : restartsLadder
@@ -945,7 +1003,7 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 ct,
                 evaluation.IntegrationStrategy,
                 PipelineTypes.Resolve(job),
-                reviewedResultSha: DeliveryRefResolver.Resolve(job.Id, job.FolderPath).IsRemote
+                reviewedResultSha: evidenceReplay || DeliveryRefResolver.Resolve(job.Id, job.FolderPath).IsRemote
                     ? deliverySha : null);
             // AGT-3964: a concept card integrates bracketed by its Dossier
             // placement, exactly as the Remote delivery does, so a replay
@@ -1149,13 +1207,22 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         return Task.FromResult(true);
     }
 
+    private static bool IsReplayHeld(ParkedBlockerRecord? blocker, bool gateEvidenceFailure)
+        => blocker is not null
+           && blocker.BlockerType != GateFailureParkCategories.EnvironmentExhausted
+           && !(gateEvidenceFailure && blocker.BlockerType == GateFailureParkCategories.Undecidable
+                && blocker.Cause == LaneChangeCauses.AcceptanceIntegrationFailed);
+
     private static string EvaluationSubjectKey(GateEnvironmentRetryEvaluation evaluation)
         => $"gate-environment:{evaluation.Subject?.RunAttemptId}:{evaluation.DeliverySha}:"
             + $"{evaluation.Ledger.AttemptsSpent}:{evaluation.Host?.Version}:{evaluation.RelocationSection}:"
             + $"{evaluation.Facts.HostRepairSucceeded}:{evaluation.Facts.HumanHold}:"
             + $"{evaluation.IntegrationBranch}:{evaluation.ReviewLookup.LatestAttempt?.Id}:"
             + $"{evaluation.ReviewLookup.Receipt?.DecisionRunId}:{evaluation.ReviewLookup.Receipt?.Disposition}:"
-            + $"{evaluation.Ledger.LastAttemptAt?.UtcTicks}:{evaluation.Facts.FailedAt?.UtcTicks}";
+            + $"{evaluation.Ledger.LastAttemptAt?.UtcTicks}:{evaluation.Facts.FailedAt?.UtcTicks}"
+            + (evaluation.Facts.GateEvidenceFailure
+                ? $":gate-evidence:{evaluation.MergeStep?.CompletedAt?.Ticks}:{evaluation.Ledger.EvidenceReplaySpent}"
+                : string.Empty);
 
     private static string ReplaySubjectKey(ReviewSubjectRecord? subject, string branch,
         GateEnvironmentReviewLookup review, PipelineStepExecution? step)

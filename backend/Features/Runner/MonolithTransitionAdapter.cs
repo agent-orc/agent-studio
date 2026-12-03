@@ -37,6 +37,10 @@ public static class MonolithTransitionAdapter
         Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
         => ReviewMeasurementPolicy.NormalizeReport(request, plan);
 
+    internal static bool ReviewPlanReaderMayBuild(
+        ReviewPlanReaderHold hold, int readerVersion, string? inputRevision)
+        => ReviewPlanCompatibilityPolicy.MayBuild(hold, readerVersion, inputRevision);
+
     public static bool MayClaimMergeCheck(bool integration, int regularActive, int integrationActive, int regularSlots)
         => MergeCheckAdmissionPolicy.MayClaim(integration, regularActive, integrationActive, regularSlots);
     public static int MergeCheckQueuePriority(bool integration) => MergeCheckAdmissionPolicy.Priority(integration);
@@ -174,6 +178,16 @@ public static class MonolithTransitionAdapter
         => EngineDeliveryIntegrationPolicy.IsPublishedOutcome(integrationOutcome);
 
     public static TransitionDecision Decide(TransitionFacts facts) => TransitionDecisionPolicy.Decide(facts);
+    public static FailureRecoveryAction FailureRecovery(FailureRecoveryFacts facts)
+        => FailureRecoveryPolicy.Decide(facts);
+
+    public static bool ConfirmedRedHandoff(bool red, bool currentReceipt, bool namedTest, bool sameTipFailure,
+        bool provenRegression, bool existingRepair)
+        => RedDevelopRepairPolicy.ConfirmedHandoff(red, currentReceipt, namedTest, sameTipFailure,
+            provenRegression, existingRepair);
+
+    public static string RedRepairDraftLane => RedDevelopRepairPolicy.DraftLane;
+
     public static string RedRepairCreationLane => RedDevelopRepairPolicy.CreationLane;
     public static RedTestModelRung SharedRedRepairRung(RedTestModelRung requested, IEnumerable<RedTestModelRung> active)
         => RedDevelopRepairPolicy.SharedRepairRung(requested, active);
@@ -553,8 +567,21 @@ public static class MonolithTransitionAdapter
     /// <summary>The AI Operator decision while the <c>OperatorDecision</c> switch selects Monolith.</summary>
     public static AiOperatorDecision Operator(AiOperatorDecisionPayload payload) => AiOperatorDecisionPolicy.Decide(payload);
 
+    internal static string? CapacityTrialPressure(double? load, double? localLimit, string? gate, double stopLimit)
+        => CapacityTrialPolicy.PressureRefusal(load, localLimit, gate, stopLimit);
+
+    internal static string? CapacityTrialStop(CapacityTrialStopFacts facts)
+        => CapacityTrialPolicy.StopReason(facts);
+
+    internal static string CapacityTrialThroughput(CapacityTrialComparison? comparison, string workloadMix,
+        DateTimeOffset started, DateTimeOffset? stopped)
+        => CapacityTrialPolicy.Assess(comparison, workloadMix, started, stopped);
+
     internal static OperatorAdmissionDecision OperatorAdmission(OperatorAdmissionFacts facts)
         => OperatorAdmissionPolicy.Decide(facts);
+
+    internal static string? ConfirmExactOperatorChange(OperatorExactChangeFacts facts)
+        => OperatorAdmissionPolicy.ConfirmExactChange(facts);
 
     internal static OperatorReviewScore OperatorFamilyReview(IReadOnlyList<OperatorReviewCase> cases, DateTimeOffset now)
         => OperatorAdmissionPolicy.Review(cases, now);

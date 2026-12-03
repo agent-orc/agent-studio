@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using AgentStudio.Git;
+using AgentStudio.Pipeline;
 
 using Xunit;
 
@@ -261,6 +262,140 @@ public class TaskCommitBindingTests : IDisposable
         Assert.Equal(published, card.Commits[1].SupersededBySha);
         Assert.Equal(published, card.Commits[2].Sha);
         Assert.Equal([published], TaskIntegrationStatusService.AttributedCommits(card));
+    }
+
+    /// <summary>
+    /// AGT-4695 (AGT-4640): attempt 1 delivered A and B, attempt 2 only merged
+    /// develop and reported that sync merge's head as its base. With an empty
+    /// persisted chain the completion used to find no attributable commit and
+    /// the later mechanical rebase failed with rebase-attribution-failed. The
+    /// widened continuation range now attributes A and B (and the sync merge
+    /// as the result commit), and the mechanical rebase persists.
+    /// </summary>
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void UnchangedRedelivery_WithEmptyChain_AttributesEarlierCommits_AndMechanicalRebasePersists()
+    {
+        var (scanner, mutations) = Build(withGit: true);
+        const string key = "AGT-4640";
+        const string branch = "runner/runner_test/AGT-4640";
+        var origin = Path.Combine(_workspace, "origin.git");
+        SeedGitCommit("base.txt", "base");
+        RunGit("init", "-q", "--bare", origin);
+        RunGit("remote", "add", "origin", origin);
+        RunGit("push", "-q", "origin", "main");
+        RunGit("checkout", "-q", "-b", "develop");
+        RunGit("push", "-q", "origin", "develop");
+        RunGit("checkout", "-q", "-b", branch);
+        var a = CommitFile("a.txt", "AGT-4640: first part");
+        var b = CommitFile("b.txt", "AGT-4640: second part");
+        RunGit("checkout", "-q", "develop");
+        var foreign = CommitFile("d.txt", "AGT-9999: other card on develop");
+        RunGit("push", "-q", "origin", "develop");
+        RunGit("checkout", "-q", branch);
+        RunGit("merge", "-q", "--no-ff", "--no-edit", "develop");
+        var result = RunGit("rev-parse", "HEAD").Trim();
+        RunGit("push", "-q", "origin", branch);
+        var jobDir = SeedJobFolder(key, "4-auto-review", legacyCommit: null);
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, BuildConfig());
+
+        var pickup = git.InspectRemoteDeliveryCommitRange(_watchPath, branch, result, "develop",
+            expectedBaseSha: result, CancellationToken.None, taskKey: key);
+        Assert.True(pickup.Success, pickup.Warning);
+        Assert.Empty(pickup.Commits);
+        var chain = scanner.FindJob(key, _watchPath)!.Commits;
+        Assert.Empty(chain);
+        Assert.True(RemoteCommitAttributionGuard.NeedsContinuationRange(pickup.Commits, chain));
+
+        var widened = git.InspectRemoteDeliveryCommitRange(_watchPath, branch, result, "develop",
+            expectedBaseSha: null, CancellationToken.None, taskKey: key);
+        Assert.True(widened.Success, widened.Warning);
+        var attribution = RemoteCommitAttributionGuard.Attribute(key, branch, widened.Commits,
+            previousCommits: chain,
+            mergeParentOnIntegration: parent => git.IsAncestor(_watchPath, parent, "refs/remotes/origin/develop"),
+            continuationRange: true);
+        Assert.True(attribution.Accepted, attribution.Warning);
+        Assert.Equal([a, b, result], attribution.Commits.Select(commit => commit.Sha));
+        Assert.DoesNotContain(attribution.Commits, commit => commit.Sha == foreign);
+        Assert.True(mutations.SetRemoteCommitAttributionOnFolder(
+            jobDir, "run-2", "runner-1", result, attribution.Commits));
+
+        var published = Pad("eeeeeee");
+        Assert.True(mutations.RecordMechanicalRebaseOnFolder(jobDir,
+        [
+            new RebasedCommitReplacement(a, published),
+            new RebasedCommitReplacement(b, published),
+            new RebasedCommitReplacement(result, published),
+        ]));
+        var card = scanner.FindJob(key, _watchPath);
+        Assert.NotNull(card);
+        Assert.Equal([published], TaskIntegrationStatusService.AttributedCommits(card!));
+    }
+
+    [Fact]
+    public void ContinuationRange_WithEmptyChainAndOnlySyncMerges_HasNoBasis()
+    {
+        var merge = new GitCommitInfo(new string('2', 40), "2222222", new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), "runner",
+            "Merge commit 'develop' into runner/test/AGT-4640", 1, 0, 0, IsMerge: true)
+        {
+            ParentShas = [new string('1', 40), new string('3', 40)],
+        };
+
+        Assert.True(RemoteCommitAttributionGuard.NeedsContinuationRange([merge], []));
+        Assert.False(RemoteCommitAttributionGuard.NeedsContinuationRange([merge],
+            [new TaskCommitInfo { Sha = new string('1', 40) }]));
+        var attribution = RemoteCommitAttributionGuard.Attribute("AGT-4640", "runner/test/AGT-4640",
+            [merge], previousCommits: [], mergeParentOnIntegration: _ => true, continuationRange: true);
+        Assert.True(attribution.Accepted, attribution.Warning);
+        Assert.Empty(attribution.Commits);
+    }
+
+    /// <summary>
+    /// AGT-4695: an empty chain at integration time keeps the green gate. The
+    /// replaced originals of the current reviewed delivery seed the chain and
+    /// the rebased commit becomes its active replacement.
+    /// </summary>
+    [Fact]
+    public void RecordMechanicalRebase_EmptyChain_SeedsFromCurrentReviewedDelivery()
+    {
+        var (scanner, mutations) = Build();
+        var jobDir = SeedJobFolder("empty-chain", "4-auto-review", legacyCommit: null);
+        var first = Pad("aaaaaaa");
+        var result = Pad("ccccccc");
+        var published = Pad("ddddddd");
+        ReviewSubjectStore.Write(jobDir, new ReviewSubjectRecord
+        {
+            TaskKey = "empty-chain",
+            RunAttemptId = "run-2",
+            AttemptChainId = "chain-1",
+            Executor = "runner-1",
+            ResultSha = result,
+            Repository = "https://example.invalid/repo.git",
+            ImmutableResultRef = "agent-studio/results/run_" + new string('1', 32) + "/fence-2/" + result,
+        });
+        RebasedCommitReplacement[] replacements =
+        [
+            new(first, published),
+            new(result, published),
+        ];
+
+        Assert.False(mutations.RecordMechanicalRebaseOnFolder(jobDir, replacements));
+        Assert.False(mutations.RecordMechanicalRebaseOnFolder(jobDir, [new(first, published)],
+            seedEmptyChainFor: ReviewSubjectStore.Read(jobDir)));
+        Assert.True(mutations.RecordMechanicalRebaseOnFolder(jobDir, replacements,
+            seedEmptyChainFor: ReviewSubjectStore.Read(jobDir)));
+
+        var card = scanner.FindJob("empty-chain", _watchPath);
+        Assert.NotNull(card);
+        Assert.Equal([first, result, published], card!.Commits.Select(commit => commit.Sha));
+        Assert.All(card.Commits, commit =>
+        {
+            Assert.Equal("run-2", commit.RunAttemptId);
+            Assert.Equal(result, commit.ResultSha);
+            Assert.True(commit.RecoveredAttribution);
+        });
+        Assert.Equal([published], TaskIntegrationStatusService.AttributedCommits(card));
+        Assert.True(RemoteCommitAttributionGuard.CoversDelivery(card.Commits, "run-2", result));
     }
 
     [Fact]
@@ -1029,6 +1164,14 @@ public class TaskCommitBindingTests : IDisposable
         File.WriteAllText(Path.Combine(_watchPath, path), contents);
         RunGit("add", "--", path);
         RunGit("commit", "-q", "-m", "fixture commit");
+        return RunGit("rev-parse", "HEAD").Trim();
+    }
+
+    private string CommitFile(string path, string subject)
+    {
+        File.WriteAllText(Path.Combine(_watchPath, path), subject);
+        RunGit("add", "--", path);
+        RunGit("commit", "-q", "-m", subject);
         return RunGit("rev-parse", "HEAD").Trim();
     }
 

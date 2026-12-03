@@ -117,6 +117,10 @@ public sealed record ReviewCommandDto(
     bool? RequiresCheckoutReads = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     ReviewTestSelectionDto? RequiredTests = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    Guid? RouteCanaryOccurrence = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? RouteCanaryPin = null,
     /// <summary>
     /// AGT-4654: the earlier tool steps this tool step reads the output of.
     /// Null keeps the serial order: the step waits for every earlier tool
@@ -130,6 +134,8 @@ public sealed record ReviewCommandDto(
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewCommandDto? NonBlockingReviewer { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewFindingVerifierRoute? FindingVerifier { get; init; }
 }
 
 public sealed record ReviewPlanDto(
@@ -333,6 +339,7 @@ public static class ReviewClaimEmptyReasons
     public const string HostModelUnavailable = "host-model-unavailable";
     public const string CapabilityAdmission = "capability-admission";
     public const string UnclaimablePlanRequirements = "unclaimable-plan-requirements";
+    public const string PlanReaderIncompatible = "plan-reader-incompatible";
     public const string CheckoutRetryDifferentHostRequired = "checkout-retry-different-host-required";
     public const string DifferentHostRequired = "different-review-host-required";
     public const string DifferentHostPreferred = "different-review-host-preferred";
@@ -540,6 +547,8 @@ public sealed record ReviewCommandEvidenceDto(
     string? CliType = null,
     SelectionResult? ModelSelection = null)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ObservedCliType { get; init; }
     public string? PinnedModel { get; init; }
     public bool ModelMismatch { get; init; }
     public string? ModelSource { get; init; }
@@ -794,6 +803,9 @@ public sealed record ReviewVerdictDto(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyList<ReviewFindingRecheck>? FindingRechecks { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewFindingVerification? FindingVerification { get; init; }
+
     /// <summary>The executor supplied checkout access instructions, including when running an older frozen plan.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool UsesDossierCheckout { get; init; }
@@ -826,12 +838,14 @@ public static class ReviewVerdictCitationPolicy
         ReviewPlanDto? plan = null)
     {
         var aspects = semanticAspects.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var qualityPrompt = plan?.Commands.FirstOrDefault(command =>
+        var qualityCommand = plan?.Commands.FirstOrDefault(command =>
             ReviewCommandKinds.IsAgent(command.ExecutionKind)
-            && CodeQualityReviewPolicy.IsCodeQuality(command.Aspect))?.Prompt;
+            && CodeQualityReviewPolicy.IsCodeQuality(command.Aspect));
         var verdicts = request.Verdicts
             .Select(verdict => aspects.Contains(verdict.Aspect)
-                ? Normalize(CodeQualityReviewPolicy.Normalize(verdict, qualityPrompt), semanticAspect: true)
+                ? Normalize(qualityCommand?.FindingVerifier is not null && CodeQualityReviewPolicy.IsCodeQuality(verdict.Aspect)
+                    ? ReviewFindingVerificationPolicy.Settle(verdict, request.Workspace.ReviewedPaths ?? [], qualityCommand.FindingVerifier.Enabled)
+                    : CodeQualityReviewPolicy.Normalize(verdict, qualityCommand?.Prompt), semanticAspect: true)
                 : verdict)
             .ToArray();
         var downgrade = verdicts.FirstOrDefault(verdict => verdict.Classification == BlockWithoutCitation)
@@ -949,6 +963,8 @@ public sealed record ReviewReportRequest(
     public ReviewFindingRound? FindingRound { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewTargetMergeConflictDto? TargetMergeConflict { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ReviewCostDto? Cost { get; init; }
 }
 
 public sealed record ReviewTargetMergeConflictDto(string IntegrationTipSha, IReadOnlyList<string> Files)

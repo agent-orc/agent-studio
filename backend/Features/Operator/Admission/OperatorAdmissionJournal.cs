@@ -11,6 +11,9 @@ internal sealed class OperatorAdmissionState
     public List<OperatorPreviewReceipt> Previews { get; init; } = [];
     public List<OperatorEffectIntent> Effects { get; init; } = [];
 
+    public List<ConfirmedRouteRequest> RouteRequests { get; init; } = [];
+    public List<RouteApproval> RouteApprovals { get; init; } = [];
+
     internal OperatorFamilyControl? Current(OperatorFamilyScope scope, string family) =>
         Controls.FindLast(row => row.Family == family && (row.Scope == scope || row.Scope.Workspace == scope.Workspace && row.CaseId is not null));
 }

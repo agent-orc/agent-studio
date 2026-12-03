@@ -160,6 +160,24 @@ public sealed partial class AccessSecurityStore
             approval.ApprovalExpiresAt, approval.UsedAt, approval.ResultStatus, approval.CancelledAt, approval.CancelReason);
     }
 
+    internal const string AcceptanceWithdrawalReason = "unsigned acceptance exception withdrawn";
+
+    internal bool WithdrawPendingAcceptanceApproval(string id, string actor)
+    {
+        lock (_gate)
+        {
+            var next = Copy(StateLocked());
+            var approval = next.OperatorApprovals.FirstOrDefault(candidate => candidate.Id == id);
+            if (approval?.OperationId != OperatorOperationIds.CardAcceptOverride) return false;
+            if (approval.CancelReason == AcceptanceWithdrawalReason) return true;
+            if (OperatorApprovalPolicy.State(approval, Now) != OperatorApprovalStates.Pending) return false;
+            var cancelled = CancelOpenApprovalsLocked(next, candidate => candidate.Id == id, Now, AcceptanceWithdrawalReason);
+            SaveLocked(next);
+            AuditCancelledApprovals(actor, cancelled);
+            return true;
+        }
+    }
+
     /// <summary>Cancels every open approval <paramref name="match"/> selects; the caller saves and audits.</summary>
     private static List<OperatorApproval> CancelOpenApprovalsLocked(
         SecurityState state, Func<OperatorApproval, bool> match, DateTime now, string reason)
