@@ -171,6 +171,16 @@ diff-confirmed product finding takes the fix-round path even when another
 measurement is environmental. Human holds, immutable results and attempt
 fences remain admission requirements.
 
+When an ordinary test baseline still lacks a completed report after its report
+retry, Remote Review can retry the full frozen candidate selection once in a
+fresh checkout. It runs the declared preparation and any build needed for
+`--no-build`, then checks the delivery revision and tracked source before
+running the tests. A completed, passing retry records `BaselineUnavailableCandidatePassed`
+and lets model aspects run. Both baseline runs remain in the evidence and the
+unreadable result never enters the baseline cache. An unsuccessful or incomplete
+candidate retry keeps the infrastructure outcome. Required test controls retain
+their report requirements.
+
 For a completed mixed test run, a candidate-only assertion shared with the clean
 repeat receives at most three exact-test control pairs per command. Each pair
 uses fresh candidate and merge-base checkouts with their own pinned declarations.
