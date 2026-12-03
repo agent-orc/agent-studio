@@ -84,7 +84,16 @@ export function firstRunReadiness(status: RepositoryStatus | null, hosts: readon
   const gitReasons = local
     ? probes.some(probe => !repositoryReason(probe, true, now)) ? [] : ['Coding: A fresh local checkout proof is required.']
     : [...reason('Coding', coding, coding.gitReason), ...(review ? reason('Review', review, review.gitReason) : [])];
-  return { codingHosts, hostsReady: !!coding.host && (!reviewRequired || !!review?.host), provider: coding.provider,
+  const publishers = hosts.filter(host => host.serviceRole === 'integration'
+    && capabilityReady(host, 'integration-executor'));
+  const publisherReason = !local && status?.requiresIntegrationExecutor
+    && !publishers.some(host => projectHosts.includes(host))
+    ? publishers.length
+      ? 'Grant an integration host access to this project in Execution hosts, under Project access.'
+      : 'Start the integration host and check its connection to Task Server in Execution hosts.'
+    : undefined;
+  return { codingHosts, hostsReady: !!coding.host && (!reviewRequired || !!review?.host) && !publisherReason,
+    publisherReason, provider: coding.provider,
     providerReasons: [...reason('Coding', coding, coding.providerReason),
       ...(review ? reason('Review', review, review.providerReason) : [])], gitReasons };
 }

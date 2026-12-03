@@ -17,7 +17,7 @@ repository root:
 git clone https://github.com/agent-orc/agent-studio.git
 cd agent-studio
 scripts/compose-distributed-bootstrap.sh
-docker compose --profile dev up --build --wait task-server-dev orchestrator-engine-dev studio-bff-dev orchestrator-api-dev web-dev agent-host-distributed-dev agent-host-review-distributed-dev
+docker compose --profile dev up --build --wait task-server-dev orchestrator-engine-dev studio-bff-dev orchestrator-api-dev web-dev agent-host-distributed-dev agent-host-review-distributed-dev agent-host-integration-distributed-dev
 ```
 
 The release installer described below is planned for a published release. Its

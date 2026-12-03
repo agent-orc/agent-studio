@@ -3509,7 +3509,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 {
                     ["workspace"] = workspacePath,
                     ["cache"] = $"{workspacePath}/cache",
-                    ["temp"] = $"{workspacePath}/tmp",
+                    ["temp"] = $"/tmp/{ReviewTemporaryDirectory.Name(workspacePath)}/{ReviewTemporaryDirectory.Candidate}",
                     ["ports"] = $"{lease.PortBase}-{lease.PortBase + 7}",
                     ["containers"] = lease.ResourceNamespace,
                     ["databases"] = lease.ResourceNamespace,

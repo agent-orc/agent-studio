@@ -32,6 +32,14 @@ public sealed class TaskServerAuthenticationMiddleware(
             return;
         }
 
+        // A valid caller probing an optional route needs the router's 404.
+        // Matched routes still require scope metadata.
+        if (context.GetEndpoint() is null)
+        {
+            await next(context);
+            return;
+        }
+
         var requiredScope = RequiredScope(context);
         if (requiredScope is null || !requiredScope.Allows(principal.Scopes))
         {

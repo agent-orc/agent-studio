@@ -334,6 +334,16 @@ if (bootstrap.RequiresAuthentication)
             bootstrap.BootstrapReviewRunnerId,
             app.Lifetime.ApplicationStopping,
             role: RunnerCredentialRoles.Review);
+    if (bootstrap.BootstrapIntegrationRunnerAuthenticationToken is not null)
+        await BootstrapPrincipalAsync(
+            store,
+            $"runner:{bootstrap.BootstrapIntegrationRunnerId}",
+            TaskServerPrincipalKinds.Runner,
+            bootstrap.BootstrapIntegrationRunnerAuthenticationToken,
+            bootstrap.BootstrapIntegrationRunnerId,
+            app.Lifetime.ApplicationStopping,
+            repositoryWrite: true,
+            role: RunnerCredentialRoles.Integration);
     if (bootstrap.LegacyRunnerAuthenticationToken is not null)
         await BootstrapPrincipalAsync(
             store,

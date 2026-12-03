@@ -266,10 +266,12 @@ public sealed class AuthorCheckAuthorityTests
         int cpuHalfCores, int sharedSlots, string checkStatus)
     {
         using var directory = new TempDirectory();
-        var (store, settings, parent, request, _, _) = await StartAsync(directory.Path);
+        var (store, settings, parent, request, _, clock) = await StartAsync(directory.Path);
         settings.HalfCores = 4;
+        var owner = await StudioFactorTestHelper.RegisterOwnerAsync(store, clock.GetUtcNow().UtcDateTime);
+        var ownerToken = await owner.VerifyAsync(store, clock);
         await store.EnrolHostAsync("physical", new("linux", [new(HostRoles.Coding, "coder")],
-            new(sharedSlots, 1, 0), 0), "operator", default);
+            new(sharedSlots, 1, 0), 0), "operator", default, ownerToken);
         await RemoteReviewAuthorityTests.RegisterReviewerAsync(store, "review", "review-instance", "review-host");
         var capacity = await store.UpdateRuntimeCapacitySettingsAsync("physical", new(4, 80, "balanced", 0,
             new(cpuHalfCores, 2, ["kori", "review-host"], ReviewHalfCores: 4, GateHalfCores: 3)), "operator", default);

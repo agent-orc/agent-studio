@@ -171,6 +171,9 @@
       <span class="first-run__number">5</span>
       <div><h3>Execution host</h3>
         <p>{{ readiness().hostsReady ? 'The required execution roles have connected hosts.' : 'Connect a host for each required project role and grant it project access.' }}</p>
+        @if (readiness().publisherReason; as reason) {
+          <p data-testid="first-run-publisher-reason">{{ reason }}</p>
+        }
         <button type="button" (click)="openHosts()">Manage execution hosts</button>
         @if (monolithWithoutTaskServer()) {
           <div class="first-run__form" data-testid="first-run-join-monolith">

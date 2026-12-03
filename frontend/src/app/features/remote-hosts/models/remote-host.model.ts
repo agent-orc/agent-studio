@@ -16,7 +16,7 @@ import type { StatusTone } from '@studio/ui/components/status-indicator/status-i
 
 /** Where a host sits relative to the operator. */
 export type HostRole = 'local' | 'remote';
-export type RunnerServiceRole = 'local' | 'coding' | 'review' | 'runner' | 'deploy';
+export type RunnerServiceRole = 'local' | 'coding' | 'review' | 'integration' | 'runner' | 'deploy';
 
 /**
  * Heartbeat-derived liveness. Ordered loosely from healthiest to gone:
@@ -611,6 +611,7 @@ export function runnerServiceRoleLabel(role: RunnerServiceRole | null | undefine
     case 'local': return 'Local';
     case 'coding': return 'Coding';
     case 'review': return 'Review';
+    case 'integration': return 'Integration';
     case 'runner':
     default: return 'Runner';
   }

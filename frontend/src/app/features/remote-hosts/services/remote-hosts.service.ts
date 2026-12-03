@@ -986,6 +986,7 @@ function isRunnerIdentity(client: ClientSummary): boolean {
 }
 
 function serviceRole(snapshot: TaskServerRunnerCapabilitySnapshot): RemoteHost['serviceRole'] {
+  if (snapshot.capabilities.some(capability => capability.key === 'integration-executor')) return 'integration';
   if (snapshot.capabilities.some(capability => capability.key === 'executor:review')) return 'review';
   if (snapshot.capabilities.some(capability => capability.key === 'executor:coding')) return 'coding';
   return /review/i.test(`${snapshot.runnerId} ${snapshot.name}`) ? 'review' : 'runner';

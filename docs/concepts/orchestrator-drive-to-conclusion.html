@@ -3857,6 +3857,13 @@
           <td>A checkpoint read error stopped recovery before it could try another copy or confirm containment. A successful rename left only one populated copy.</td>
           <td>The restart fixture recovers the original failed build report from a readable copy, or confirms containment when all copies of an already settled report are unreadable. The daemon resumes polling in both cases.</td>
         </tr>
+        <tr id="case-agt-4585-one-box-publication">
+          <td>2026-12-03</td>
+          <td><code>AGT-4585</code><br><span class="small">one-box-publication</span></td>
+          <td>No CLI crashed. A Studio sample card finished coding and stayed in Auto Review.</td>
+          <td>The review report used a short fenced temp path that the server rejected. The engine then received 403 for an optional decision grounds route absent from the standalone server.</td>
+          <td>The server accepts the review worker's fenced temp path and returns 404 for an absent route requested by a valid principal. This allows the engine to use its existing deterministic review decision.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>

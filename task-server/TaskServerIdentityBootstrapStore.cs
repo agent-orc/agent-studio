@@ -752,6 +752,8 @@ public sealed partial class TaskServerStore
                 ("$project", projectId), ("$repository", repositoryId), ("$url", url),
                 ("$integration", integrationRef), ("$release", releaseRef), ("$policy", policy),
                 ("$now", Iso(now)), ("$actor", actorId), ("$visibility", visibility));
+            if (_options.UseDefaultReviewedPublication && policy == ProjectDeliveryPolicies.ReviewedPublication)
+                await InitializeReviewedPublicationAsync(connection, transaction, projectId, integrationRef, actorId, now, ct);
             await AuditAsync(connection, transaction, actorId, "project.repository-registered", "project", projectId,
                 JsonSerializer.Serialize(new { repositoryId, url, integrationRef, releaseRef, policy, visibility }), ct);
         }, ct);

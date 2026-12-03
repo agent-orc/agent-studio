@@ -169,7 +169,8 @@ public sealed record ProjectRepositoryStatusDto(
     ProjectPlacementDto? CodingPlacement = null,
     IReadOnlyList<string>? ReviewProviders = null,
     bool RequireDifferentHostFailureDomain = false,
-    bool RequireHostProjectPolicy = false);
+    bool RequireHostProjectPolicy = false,
+    bool RequiresIntegrationExecutor = false);
 
 public static class ProjectRepositoryProbeVerdicts
 {

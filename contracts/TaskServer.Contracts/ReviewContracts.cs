@@ -1,4 +1,17 @@
+using System.Security.Cryptography;
+using System.Text;
+
 namespace AgentStudio.TaskServer.Contracts;
+
+/// <summary>Names the short, fenced temporary directory used by a review candidate.</summary>
+public static class ReviewTemporaryDirectory
+{
+    public const string Prefix = "rv-";
+    public const string Candidate = "c";
+
+    public static string Name(string workspace, string prefix = Prefix)
+        => prefix + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(workspace)))[..12].ToLowerInvariant();
+}
 
 public static class ReviewCapabilities
 {

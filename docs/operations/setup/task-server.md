@@ -626,7 +626,7 @@ create owner-only `.env`, `runner.env`, and four service credentials first:
 
 | Profile | Services | Purpose |
 |---|---|---|
-| (none) | `bootstrap`, `task-server`, `orchestrator-engine`, `studio-bff`, `orchestrator-api`, `web`, `agent-host-distributed` (coding), `agent-host-review-distributed` (review) | Transitional one-box baseline with one task authority. `orchestrator-api` is the compatibility API: it forwards only versioned `/api/v1` routes to the same Task Server, rejects every other `/api` route, and mounts no workspace or project store. See [Getting started](./getting-started.md) for route and acceptance limits. |
+| (none) | `bootstrap`, `task-server`, `orchestrator-engine`, `studio-bff`, `orchestrator-api`, `web`, `agent-host-distributed` (coding), `agent-host-review-distributed` (review), `agent-host-integration-distributed` (publication) | Transitional one-box baseline with one task authority. `orchestrator-api` is the compatibility API: it forwards only versioned `/api/v1` routes to the same Task Server, rejects every other `/api` route, and mounts no workspace or project store. See [Getting started](./getting-started.md) for route and acceptance limits. |
 | `ops` | `credential-manager` | One-shot credential rotation and revocation against the shared secrets volume. |
 | `edge` | `edge` | Caddy HTTPS listener for an explicit private-network origin; pair it with `STUDIO_ALLOWED_ORIGINS`. |
 | `dev` | a `-dev` sibling of every default and `ops` service | Builds from this checkout's Dockerfiles instead of pulling. This is the only place `build:` is wired in the compose file; name the exact `-dev` services you want (e.g. `docker compose --profile dev up --build task-server-dev web-dev`) rather than a bare `--profile dev up`, which also starts every profile-less default service and collides on their ports. |
@@ -658,6 +658,8 @@ settings.
 | `STUDIO_AUTH_TOKEN`, `ENGINE_AUTH_TOKEN` | Direct bootstrap alternatives for ephemeral deployments | Unset |
 | `BOOTSTRAP_RUNNER_ID` and `BOOTSTRAP_RUNNER_AUTH_TOKEN(_FILE)` | Optional bound Runner bootstrap for deterministic Compose or topology harnesses | Unset |
 | `BOOTSTRAP_REVIEW_RUNNER_ID` and `BOOTSTRAP_REVIEW_RUNNER_AUTH_TOKEN(_FILE)` | Optional second bound Runner principal for the review host. Both values must be set together; the id and the credential must differ from the coding Runner's. Compose sets them from `review_runner_token`. | Unset |
+| `BOOTSTRAP_INTEGRATION_RUNNER_ID` and `BOOTSTRAP_INTEGRATION_RUNNER_AUTH_TOKEN(_FILE)` | Bound publication Runner principal. Set both values together and use a distinct id and credential. Compose supplies the credential and the owner grants its host project access. | Unset |
+| `TaskServer__UseDefaultReviewedPublication` | Installs a Codex code-quality review plan and review-decision flow during repository registration for reviewed projects. Compose enables it. Existing plans and flows take precedence. | `false` |
 | `AUTH_TOKEN_FILE`, `AUTH_TOKEN` | Deprecated shared bearer input, mapped to the bootstrap Studio principal only | Unset |
 | `TaskServer:MinimumLeaseSeconds` | Lower clamp for Runner leases | `30` |
 | `TaskServer:MaximumLeaseSeconds` | Upper clamp for Runner leases | `600` |

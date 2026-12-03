@@ -25,6 +25,7 @@ import { defineConfig, devices } from '@playwright/test';
 const pwTarget = (process.env.PW_TARGET ?? 'dev').toLowerCase();
 const prebuilt = process.env.PW_PREBUILT === '1';
 const profile = process.env.PW_E2E_PROFILE ?? 'standard';
+const oneBoxPublication = profile === 'one-box-publication';
 // Profiles served through the self-signed HTTPS test proxy.
 const tls = profile === 'public-demo' || profile === 'networked-https'
   || profile === 'networked-checkout' || profile === 'networked-https-demo' || profile === 'run-host';
@@ -56,14 +57,23 @@ export default defineConfig({
   ...(prebuilt ? {
     globalSetup: './e2e/prebuilt-global-setup.ts',
     webServer: [
-      ...(profile === 'project-registration' ? [{
+      ...(profile === 'project-registration' || oneBoxPublication ? [{
         command: 'dotnet ../task-server/bin/Debug/net10.0/task-server.dll',
         env: {
           LISTEN_URL: `http://127.0.0.1:${process.env.PW_E2E_TASK_PORT}`,
           STORE_PATH: `${process.env.PW_E2E_WORKSPACE}/task-server`, AUTH: 'bearer',
           STUDIO_AUTH_TOKEN: process.env.PW_E2E_EDGE_TOKEN!,
           OWNER_BOOTSTRAP_CODE: process.env.PW_E2E_OWNER_CODE!,
-          BOOTSTRAP_RUNNER_ID: 'onboarding-coding', BOOTSTRAP_RUNNER_AUTH_TOKEN: process.env.PW_E2E_RUNNER_TOKEN!,
+          BOOTSTRAP_RUNNER_ID: oneBoxPublication ? 'distributed-runner' : 'onboarding-coding',
+          BOOTSTRAP_RUNNER_AUTH_TOKEN: process.env.PW_E2E_RUNNER_TOKEN!,
+          ...(oneBoxPublication ? {
+            TaskServer__UseDefaultReviewedPublication: 'true',
+            BOOTSTRAP_REVIEW_RUNNER_ID: 'distributed-review-runner',
+            BOOTSTRAP_REVIEW_RUNNER_AUTH_TOKEN: process.env.PW_E2E_REVIEW_TOKEN!,
+            BOOTSTRAP_INTEGRATION_RUNNER_ID: 'distributed-integration-runner',
+            BOOTSTRAP_INTEGRATION_RUNNER_AUTH_TOKEN: process.env.PW_E2E_INTEGRATION_TOKEN!,
+            ENGINE_AUTH_TOKEN: process.env.PW_E2E_ENGINE_TOKEN!,
+          } : {}),
         },
         url: `http://127.0.0.1:${process.env.PW_E2E_TASK_PORT}/readyz`, timeout: 120_000,
       }, {
@@ -107,6 +117,7 @@ export default defineConfig({
       name: 'chromium',
       ...(prebuilt ? {
         testMatch: profile === 'recovery' ? ['**/system/crash-recovery-prompt.spec.ts', '**/settings/first-run-checklist.spec.ts']
+          : oneBoxPublication ? '**/workspace/one-box-publication.spec.ts'
           : profile === 'project-registration' ? '**/workspace/one-box-project-registration.spec.ts'
           : profile === 'ref-drift' ? '**/system/crash-recovery-prompt.spec.ts'
           : profile === 'first-run'
@@ -125,7 +136,7 @@ export default defineConfig({
           : profile === 'demo' ? ['**/usage-cockpit/cockpit-integration-matrix.spec.ts', '**/project/dossier-decision-live.spec.ts']
           : profile === 'public-demo' ? '**/system/public-demo-shell.spec.ts' : '**/*.spec.ts',
         testIgnore: profile === 'standard'
-          ? /workspace\/one-box-project-registration\.spec\.ts|visual-evidence\/|board\/owner-day-acceptance\.spec\.ts|task-detail\/owner-day-demo-19-acceptance-refusal\.spec\.ts|tokens\/owner-day-token-usage\.spec\.ts|batch-gate\/owner-day-real-backend\.spec\.ts|system\/crash-recovery-prompt\.spec\.ts|settings\/first-run-journey\.spec\.ts|settings\/first-run-integration-release\.spec\.ts|settings\/first-run-review-host-restart\.spec\.ts|settings\/second-project-server-checkout\.spec\.ts|settings\/first-run-off-stable-grade\.spec\.ts|settings\/first-run-networked-monolith\.spec\.ts|settings\/run-host-enrollment\.spec\.ts|security\/(product-session-networked-https|owner-second-factor-human-pace|owner-bootstrap-networked-https|reviewer-role\.networked-https|terminal-sign-in\.networked-https|operator-batch\.networked-https|networked-project-checkout|product-card-detail)\.spec\.ts|operator\/studio-op-operator-cli\.spec\.ts|usage-cockpit\/cockpit-integration-matrix\.spec\.ts|project\/(dossier-decision-live|concept-remote-journey|deploy-staging-retry-production-approval)\.spec\.ts/
+          ? /workspace\/one-box-(project-registration|publication)\.spec\.ts|visual-evidence\/|board\/owner-day-acceptance\.spec\.ts|task-detail\/owner-day-demo-19-acceptance-refusal\.spec\.ts|tokens\/owner-day-token-usage\.spec\.ts|batch-gate\/owner-day-real-backend\.spec\.ts|system\/crash-recovery-prompt\.spec\.ts|settings\/first-run-journey\.spec\.ts|settings\/first-run-integration-release\.spec\.ts|settings\/first-run-review-host-restart\.spec\.ts|settings\/second-project-server-checkout\.spec\.ts|settings\/first-run-off-stable-grade\.spec\.ts|settings\/first-run-networked-monolith\.spec\.ts|settings\/run-host-enrollment\.spec\.ts|security\/(product-session-networked-https|owner-second-factor-human-pace|owner-bootstrap-networked-https|reviewer-role\.networked-https|terminal-sign-in\.networked-https|operator-batch\.networked-https|networked-project-checkout|product-card-detail)\.spec\.ts|operator\/studio-op-operator-cli\.spec\.ts|usage-cockpit\/cockpit-integration-matrix\.spec\.ts|project\/(dossier-decision-live|concept-remote-journey|deploy-staging-retry-production-approval)\.spec\.ts/
           : /visual-evidence\//,
       } : { testIgnore: /visual-evidence\// }),
       use: { ...devices['Desktop Chrome'], channel: undefined },

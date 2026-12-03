@@ -6,7 +6,7 @@ export interface Probe<T> { value: T | null; error: boolean }
 export interface ProofCard { id: string; projectId: string; watchPath?: string; installationId: string }
 export interface NetworkProof {
   taskId: string;
-  attempts: readonly { run: { resultSha?: string | null; finishedAt?: string | null } }[];
+  attempts: readonly { run: { status?: string; resultSha?: string | null; finishedAt?: string | null } }[];
   integrations: readonly { reviewAttemptId?: string | null; status: string; integratedSha?: string | null }[];
 }
 /** A session of the shared Task Server device sign-in service, labelled for this checklist. */

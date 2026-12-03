@@ -29,6 +29,42 @@ public sealed class RemoteIntegrationDaemon
     public async Task RunAsync(CancellationToken shutdown)
     {
         await _client.RegisterAsync(_options.RunnerName, IntegrationCapabilities.Executor, shutdown);
+        using var heartbeatStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        var heartbeat = AdvertiseAsync(heartbeatStop.Token);
+        try
+        {
+            await PollAsync(shutdown);
+        }
+        finally
+        {
+            heartbeatStop.Cancel();
+            await heartbeat;
+        }
+    }
+
+    private async Task AdvertiseAsync(CancellationToken ct)
+    {
+        long generation = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await _client.AdvertiseCapabilitiesAsync(
+                    [new AdvertisedCapabilityDto(IntegrationCapabilities.Executor, "executor")],
+                    null, ++generation, ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+            catch (Exception exception)
+            {
+                _log($"integration heartbeat failed: {exception.GetType().Name}: {exception.Message}");
+            }
+            try { await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(_options.HeartbeatSeconds, 1, 60)), ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }
+        }
+    }
+
+    private async Task PollAsync(CancellationToken shutdown)
+    {
         var root = Path.Combine(_options.StateDir, "integration");
         var diskAdmission = new RunnerDiskAdmission(_options);
         while (!shutdown.IsCancellationRequested)

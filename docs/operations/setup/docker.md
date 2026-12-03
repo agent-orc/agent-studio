@@ -20,7 +20,7 @@ Clone the repository and start the stack from its root:
 ```sh
 git clone https://github.com/agent-orc/agent-studio.git && cd agent-studio
 scripts/compose-distributed-bootstrap.sh
-AGENT_STUDIO_VERSION="$(cat VERSION)" docker compose --profile dev up --build --wait task-server-dev orchestrator-engine-dev studio-bff-dev orchestrator-api-dev web-dev agent-host-distributed-dev agent-host-review-distributed-dev
+AGENT_STUDIO_VERSION="$(cat VERSION)" docker compose --profile dev up --build --wait task-server-dev orchestrator-engine-dev studio-bff-dev orchestrator-api-dev web-dev agent-host-distributed-dev agent-host-review-distributed-dev agent-host-integration-distributed-dev
 ```
 
 Every source build checks that its version equals `VERSION`. The bootstrap
@@ -33,9 +33,9 @@ in `.env` to the content of `VERSION`.
 Open `http://127.0.0.1:4011`. This source-built path is the verified default
 for the current checkout; the Compose smoke test (`scripts/compose-smoke-test.sh`)
 builds and starts it in CI. To run it in the background, add `-d` before
-`--wait`. The Task Server, Engine, BFF, Studio API, web UI, and the coding
-(`distributed-runner`) and review (`distributed-review-runner`) hosts start
-together. Browser `/api/v1` requests go through the BFF to the Task Server.
+`--wait`. The Task Server, Engine, BFF, Studio API, web UI, and three hosts start together. `distributed-runner` codes,
+`distributed-review-runner` reviews with read-only Git access, and
+`distributed-integration-runner` publishes reviewed results. Browser `/api/v1` requests go through the BFF to the Task Server.
 The remaining dev-seat routes have the option C coverage limit described in
 [the connector gap](./docker-compose-connector-gap.md).
 The compatibility API rejects non-versioned task routes and has no durable
@@ -85,16 +85,16 @@ Ubuntu VM jobs with provider login and Git fetch/push credentials.
 
 The host bootstrap creates owner-only `.env` and `runner.env`, preserving
 existing contents on repeated runs. The retained `compose-runner-bootstrap.sh`
-command invokes the same installation path. Both role services optionally read
+command invokes the same installation path. The coding and review services optionally read
 `runner.env` for provider environment credentials and slot limits. Git remotes
 and credential mount paths belong in `.env`; Compose service values take
 precedence over `runner.env`. No unused `runner.token` is created.
 
-A one-shot `bootstrap` service creates four independent random 256-bit bearer
+A one-shot `bootstrap` service creates five independent random 256-bit bearer
 values in separate subdirectories of the `agent-studio_secrets` named volume.
 It sets each file to mode `0600` and ownership to service uid 10001. The Task
-Server reads the four files to create Studio, Engine, coding Runner, and review
-Runner principals on an empty store. Engine, Studio BFF/API, and each runner
+Server reads them to bootstrap the Studio, Engine, coding, review, and
+integration principals. Engine, Studio BFF/API, and each runner
 role mount only their own subdirectory read-only. Bootstrap migrates existing
 root-level files into those directories without changing their values and
 keeps compatibility links inside the bootstrap volume. Subsequent `up` runs
@@ -104,6 +104,7 @@ command:
 ```sh
 scripts/compose-rotate.sh runner --dev
 scripts/compose-rotate.sh review-runner --dev
+scripts/compose-rotate.sh integration-runner --dev
 scripts/compose-rotate.sh engine --dev
 scripts/compose-rotate.sh studio --dev
 ```
@@ -127,8 +128,9 @@ three steps:
    file rather than the running consumer.
 
 The declared consumer is `compose-studio` or `compose-engine` for the Studio
-and Engine roles. For the two Runner roles it is the bound Runner id
-(`distributed-runner` or `distributed-review-runner`). Until completion, the
+and Engine roles. For each Runner role it is the bound Runner id
+(`distributed-runner`, `distributed-review-runner`, or
+`distributed-integration-runner`). Until completion, the
 operation id stays in a root-only state file inside the secrets volume. If a
 step fails, run the same command again: it resumes that operation and never
 issues a second credential. If the one-hour deadline passes before completion,
@@ -144,7 +146,11 @@ login. To run coding tasks, set `RUNNER_GIT_REMOTE` and
 `RUNNER_GIT_PUSH_REMOTE` in `.env`. Each role defaults to its own writable
 native CLI login volumes under `/home/runner`, with service uid 10001 and a
 `0700` root. `runner.env` remains the provider environment source if selected.
-Task Server does not mount either provider source. For an operator-managed
+The integration host uses Git credentials only. Grant it project access in
+Studio and give it write access through the GitHub App or its own
+`INTEGRATION_RUNNER_SSH_CREDENTIALS_DIR` or
+`INTEGRATION_RUNNER_GIT_CREDENTIALS_FILE` mount. Grant the review host only read
+access. The Task Server does not mount provider credentials. For an operator-managed
 host bind, set `RUNNER_CLAUDE_CREDENTIALS_DIR`,
 `RUNNER_CODEX_CREDENTIALS_DIR`, or `RUNNER_GEMINI_CREDENTIALS_DIR` for Coding.
 Use the corresponding `REVIEW_RUNNER_` variables for Review. Each role's
@@ -216,7 +222,7 @@ Inspect health and bounded service logs with:
 
 ```sh
 docker compose ps
-docker compose logs --tail 200 task-server orchestrator-engine orchestrator-api web agent-host-distributed agent-host-review-distributed
+docker compose logs --tail 200 task-server orchestrator-engine orchestrator-api web agent-host-distributed agent-host-review-distributed agent-host-integration-distributed
 ```
 
 Use `docker compose down` to remove containers while retaining named volumes.

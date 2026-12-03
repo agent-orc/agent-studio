@@ -1460,7 +1460,7 @@ public sealed partial class TaskServerStore
             || !request.Environment.Isolation.TryGetValue("cache", out var cache)
             || !IsContainedPath(workspace, cache)
             || !request.Environment.Isolation.TryGetValue("temp", out var temp)
-            || !IsContainedPath(workspace, temp)
+            || !IsReviewTempPath(workspace, temp)
             || string.Equals(cache, temp, StringComparison.Ordinal)
             || !request.Environment.Isolation.TryGetValue("containers", out var containers)
             || !string.Equals(containers, resourceNamespace, StringComparison.Ordinal)
@@ -2476,6 +2476,14 @@ public sealed partial class TaskServerStore
         return normalizedRoot is not null
                && normalizedPath is not null
                && normalizedPath.StartsWith(normalizedRoot + "/", StringComparison.Ordinal);
+    }
+
+    private static bool IsReviewTempPath(string workspace, string temp)
+    {
+        if (IsContainedPath(workspace, temp)) return true;
+        var normalized = NormalizeReportedPath(temp);
+        var expected = $"/{ReviewTemporaryDirectory.Name(workspace)}/{ReviewTemporaryDirectory.Candidate}";
+        return normalized is not null && normalized.EndsWith(expected, StringComparison.Ordinal);
     }
 
     private static bool WorkspaceMatchesNamespace(string workspace, string resourceNamespace)

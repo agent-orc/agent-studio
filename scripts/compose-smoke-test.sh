@@ -28,12 +28,12 @@ override="$fixture/override.yaml"
 compose=(docker compose --project-name "$project" -f "$repo_root/docker-compose.yml" -f "$override")
 if [ "$mode" = dev ]; then
     suffix=-dev
-    services=(task-server-dev orchestrator-engine-dev studio-bff-dev orchestrator-api-dev web-dev agent-host-distributed-dev agent-host-review-distributed-dev)
+    services=(task-server-dev orchestrator-engine-dev studio-bff-dev orchestrator-api-dev web-dev agent-host-distributed-dev agent-host-review-distributed-dev agent-host-integration-distributed-dev)
     profiles=(--profile dev)
     build=(--build)
 else
     suffix=""
-    services=(task-server orchestrator-engine studio-bff orchestrator-api web agent-host-distributed agent-host-review-distributed)
+    services=(task-server orchestrator-engine studio-bff orchestrator-api web agent-host-distributed agent-host-review-distributed agent-host-integration-distributed)
     profiles=()
     build=()
 fi
@@ -138,7 +138,7 @@ services:
       RUNNER_POLL_SECONDS: "1"
 OVERRIDE
 if [ "$mode" = dev ]; then
-    for built in task-server credential-manager bootstrap orchestrator-engine studio-bff orchestrator-api web; do
+    for built in task-server credential-manager bootstrap orchestrator-engine studio-bff orchestrator-api web agent-host-review-distributed agent-host-integration-distributed; do
         printf '  %s-dev:\n    build:\n%s\n' "$built" "$disposable_label"
     done >> "$override"
 fi
@@ -165,13 +165,15 @@ test "$(curl --silent --output /dev/null --write-out '%{http_code}' \
 curl --fail --silent --show-error --dump-header - --output /dev/null "http://127.0.0.1:${STUDIO_UI_PORT}/api/v1/protocol" \
     | grep -qi '^X-Studio-Backend: studio-bff'
 studio_token="$("${compose[@]}" exec -T "task-server${suffix}" cat /run/agent-studio-secrets/studio/studio_token)"
-review_registration_deadline=$((SECONDS + 30))
+role_registration_deadline=$((SECONDS + 30))
 until curl --fail --silent --show-error \
     -H "Authorization: Bearer $studio_token" -H 'X-Task-Protocol-Version: 2' \
     "http://127.0.0.1:${STUDIO_TASKSERVER_PORT}/api/v1/management/remote-hosts" \
-    | jq -e 'any(.[]; .runnerId == "distributed-review-runner")' >/dev/null; do
-    [ "$SECONDS" -lt "$review_registration_deadline" ] || {
-        echo 'review host did not register with Task Server' >&2
+    | jq -e 'any(.[]; .runnerId == "distributed-review-runner") and
+        any(.[]; .runnerId == "distributed-integration-runner" and
+            any(.capabilities[]; .key == "integration-executor" and .isFresh))' >/dev/null; do
+    [ "$SECONDS" -lt "$role_registration_deadline" ] || {
+        echo 'review or integration host did not become visible in Task Server' >&2
         exit 1
     }
     sleep 1

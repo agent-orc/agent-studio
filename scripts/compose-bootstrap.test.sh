@@ -20,7 +20,7 @@ for entry in compose-distributed-bootstrap.sh compose-runner-bootstrap.sh; do
     (cd /tmp && "$install/scripts/$entry")
     test "$before" = "$(sha256sum "$install/.env" "$install/runner.env")"
     docker compose --project-directory "$install" -f "$install/docker-compose.yml" --profile dev config --format json |
-        jq -e 'all(.services | to_entries[] | select(.key | startswith("agent-host-"));
+        jq -e 'all(.services | to_entries[] | select((.key | startswith("agent-host-")) and (.key | contains("integration") | not));
             .value.environment.ANTHROPIC_API_KEY == "fixture-only-not-a-secret" and
             .value.environment.RUNNER_MAX_PARALLELISM == "3" and
             (.value.environment.RUNNER_SERVER_URL | startswith("http://task-server")) and
@@ -40,6 +40,17 @@ for entry in compose-distributed-bootstrap.sh compose-runner-bootstrap.sh; do
             [$services[$name].volumes[] | select(.source == "secrets") | .volume.subpath] == ["runner"]) and
           all(["agent-host-review-distributed", "agent-host-review-distributed-dev"][]; . as $name |
             [$services[$name].volumes[] | select(.source == "secrets") | .volume.subpath] == ["review_runner"]) and
+          all(["", "-dev"][]; . as $suffix |
+            $services["task-server" + $suffix].environment as $server |
+            $services["agent-host-integration-distributed" + $suffix] as $publisher |
+            $publisher.environment.RUNNER_ROLE == "integration" and
+            $publisher.environment.RUNNER_ID == $server.BOOTSTRAP_INTEGRATION_RUNNER_ID and
+            $publisher.environment.RUNNER_SERVER_URL == ("http://task-server" + $suffix + ":5071") and
+            ($publisher.environment | has("ANTHROPIC_API_KEY") | not) and
+            $server.BOOTSTRAP_INTEGRATION_RUNNER_AUTH_TOKEN_FILE == "/run/agent-studio-secrets/integration_runner/integration_runner_token" and
+            any($publisher.volumes[]; .source == "secrets" and .volume.subpath == "integration_runner" and .read_only) and
+            any($publisher.volumes[]; .source == "integration-workspaces") and
+            any($services["agent-host-review-distributed" + $suffix].volumes[]; .source == "review-workspaces")) and
           all(["task-server", "task-server-dev", "orchestrator-engine", "studio-bff", "orchestrator-api", "web"][]; . as $name |
             [$services[$name].volumes[]? | .target] | all(.[]; (contains("/home/runner/.claude") or contains("/home/runner/.codex") or contains("/home/runner/.config/gemini")) | not)) and
           all(["agent-host-distributed", "agent-host-review-distributed"][]; . as $name |

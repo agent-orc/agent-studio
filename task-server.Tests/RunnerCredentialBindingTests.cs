@@ -340,7 +340,7 @@ public sealed class RunnerCredentialBindingTests
         var (alpha, _) = await server.SeedProjectsAsync();
         await server.CreateTaskAsync(alpha.ProjectId, "Completed delivery");
         await server.SetPolicyAsync("host-a", alpha.ProjectId);
-        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding);
+        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
         using var runner = server.Client(coder.Credential);
         await RegisterAsync(runner, Coding("coder", "host-a"));
         var claim = await ClaimAsync(runner, "coder");

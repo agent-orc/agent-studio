@@ -53,9 +53,13 @@ fresh host probes; **Refresh** reads them again.
    the project.
 4. **First project**: **Create project** opens the dialog in step 3 of this
    guide. Enter the **Repository clone URL** and **Integration branch** in that dialog.
-5. **Execution host**: verified when a host's heartbeat reaches the Task
-   Server. In the one-box stack, `distributed-runner` (coding) and
-   `distributed-review-runner` (review) are already running. Elsewhere, start
+5. **Execution host**: for a reviewed project, grant project access to
+   `distributed-runner` (coding), `distributed-review-runner` (review), and
+   `distributed-integration-runner` (publication) under **Execution hosts >
+   Project access**. The one-box stack starts all three. New reviewed projects
+   use a Codex code-quality review by default. Give the review host Codex
+   access and Git read access, and give the coding and integration hosts Git
+   write access. Elsewhere, start
    a runner next to the source checkout in **Workspace Settings > Execution
    Hosts > Set up agent host**
    ([host walkthrough](./linux-runner-host.md#product-onboarding-from-execution-hosts));
