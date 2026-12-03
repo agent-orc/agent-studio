@@ -94,12 +94,12 @@ export class NotificationStackComponent {
   }
 
   dismiss(id: number): void {
-    this.service.dismiss(id);
+    this.service.requestDismiss(id);
   }
 
   onAction(action: NotificationAction, toastId: number): void {
-    action.callback();
-    this.service.dismiss(toastId);
+    action.callback?.();
+    this.service.requestDismiss(toastId);
   }
 }
 
