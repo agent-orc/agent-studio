@@ -237,12 +237,7 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         Assert.False(IsAncestor(delivery, "develop"));
 
         using var factory = EndpointFactory(stack, withCheckout: true);
-        using var client = factory.CreateClient();
-        var token = factory.Services.GetRequiredService<AccessSecurityStore>()
-            .Bootstrap(new BootstrapRequest("retry.owner", "correct horse battery staple!", null)).SessionToken;
-        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
-        client.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={token}");
-        client.DefaultRequestHeaders.Add("Origin", "http://localhost");
+        using var client = CreateRetryClient(factory);
         using var response = await client.PostAsync(RetryUrl(), null);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -282,12 +277,7 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         Assert.False(failure!.ReplayAvailable);
 
         using var factory = EndpointFactory(stack, withCheckout: true);
-        using var client = factory.CreateClient();
-        var token = factory.Services.GetRequiredService<AccessSecurityStore>()
-            .Bootstrap(new BootstrapRequest("retry.owner", "correct horse battery staple!", null)).SessionToken;
-        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
-        client.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={token}");
-        client.DefaultRequestHeaders.Add("Origin", "http://localhost");
+        using var client = CreateRetryClient(factory);
         using var response = await client.PostAsync(RetryUrl(), null);
         Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
         var body = await response.Content.ReadFromJsonAsync<JsonElement>();
@@ -296,28 +286,83 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
     }
 
     [Fact]
-    public async Task Inconclusive_gate_park_offers_retry_once_review_authority_confirms_the_passed_review()
+    public async Task Inconclusive_gate_park_offers_retry_after_review_lookup_recovers()
     {
         var gate = new InconclusiveGate();
-        var stack = Build(withCheckout: true, gate: gate);
-        var delivery = SeedDelivery(stack, TaskStates.AutoReview, seedPassedReview: false);
+        var failReviewLookup = false;
+        var stack = Build(withCheckout: true, gate: gate, authorityClock: () =>
+            failReviewLookup ? throw new IOException("Review authority temporarily unavailable.") : DeliveredAt.UtcDateTime);
+        var delivery = SeedDelivery(stack, TaskStates.AutoReview);
         var job = stack.Scanner.FindJob(Id, _watchPath)!;
         var initial = await stack.Runner.RunAsync(Project, job.Id, job.FolderPath, job.WatchPath,
             "develop", CancellationToken.None, reviewedResultSha: delivery);
         Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, initial.Outcome);
 
-        // The park's receipt records no passed review, as after a failed lookup.
+        // Warm the archive index so its next history read checks the injected clock.
+        stack.Authority.WarmArchiveIndex();
+        failReviewLookup = true;
         await stack.Reconciler.RunOnceAsync();
         var parked = stack.Scanner.FindJob(Id, _watchPath)!;
         Assert.Equal(TaskStates.Escalated, parked.State);
-        Assert.Equal(GateFailureRoutingPolicy.EvidenceRetryWithoutPassedReview,
-            GateFailureRouter.ReadReceipt(parked.FolderPath)?.Route?.Reason);
-        Assert.False(stack.Integration.BuildLookup([parked])[parked.TaskKey].Failure!.ReplayAvailable);
+        var receipt = GateFailureRouter.ReadReceipt(parked.FolderPath);
+        Assert.Equal(GateFailureRoutingPolicy.EvidenceRetryWithoutPassedReview, receipt?.Route?.Reason);
+        Assert.Equal(delivery, receipt?.DeliverySha);
+        var unavailable = stack.Integration.BuildProjectionLookup([parked])[parked.TaskKey];
+        Assert.False(unavailable.Failure!.ReplayAvailable);
 
-        SeedPassedReview(stack, delivery);
-        Assert.True(stack.Integration.BuildLookup([parked])[parked.TaskKey].Failure!.ReplayAvailable);
-        var retry = await stack.Retries.RetryNowAsync(parked);
-        Assert.Equal(GateEnvironmentRetryStatus.Replayed, retry.Status);
+        failReviewLookup = false;
+        Assert.True(GitStateIndexService.ParkedGateEvidenceReviewChanged(parked, unavailable,
+            stack.Integration.HasCurrentPassedReview));
+        var recovered = stack.Integration.BuildProjectionLookup([parked])[parked.TaskKey];
+        Assert.True(recovered.Failure!.ReplayAvailable);
+        Assert.False(GitStateIndexService.ParkedGateEvidenceReviewChanged(parked, recovered,
+            stack.Integration.HasCurrentPassedReview));
+        using var factory = EndpointFactory(stack, withCheckout: true);
+        using var client = CreateRetryClient(factory);
+        using var response = await client.PostAsync(RetryUrl(), null);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(delivery, body.GetProperty("deliverySha").GetString());
+        Assert.True(body.GetProperty("reviewReused").GetBoolean());
+        Assert.Equal(2, gate.Calls);
+        Assert.Single(stack.Authority.GetTaskProjection(Id).ReviewAttempts);
+    }
+
+    [Fact]
+    public async Task Inconclusive_gate_park_with_passed_review_withdraws_retry_when_the_pass_is_overturned()
+    {
+        var gate = new InconclusiveGate();
+        var stack = Build(withCheckout: true, gate: gate);
+        var delivery = SeedDelivery(stack, TaskStates.AutoReview);
+        var job = stack.Scanner.FindJob(Id, _watchPath)!;
+        var initial = await stack.Runner.RunAsync(Project, job.Id, job.FolderPath, job.WatchPath,
+            "develop", CancellationToken.None, reviewedResultSha: delivery);
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, initial.Outcome);
+        await stack.Reconciler.RunOnceAsync();
+        Assert.Equal(1, (await stack.Retries.RunOnceAsync()).Retried);
+        await stack.Reconciler.RunOnceAsync();
+
+        var parked = stack.Scanner.FindJob(Id, _watchPath)!;
+        Assert.Equal(TaskStates.Escalated, parked.State);
+        Assert.Contains("Use Retry integration", parked.ParkedBlocker?.Reason);
+        var passed = stack.Integration.BuildProjectionLookup([parked])[parked.TaskKey];
+        Assert.True(passed.Failure!.ReplayAvailable);
+
+        var run = stack.Authority.GetTaskProjection(TaskKey(stack)).CurrentRunAttempt!;
+        SettleReview(stack, delivery, run.AttemptId, ReviewTerminalOutcome.ProductFailure);
+
+        Assert.True(GitStateIndexService.ParkedGateEvidenceReviewChanged(parked, passed,
+            stack.Integration.HasCurrentPassedReview));
+        var failure = stack.Integration.BuildProjectionLookup([parked])[parked.TaskKey].Failure;
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateEvidenceUndecidable, failure?.Code);
+        Assert.False(failure!.ReplayAvailable);
+        using var factory = EndpointFactory(stack, withCheckout: true);
+        using var client = CreateRetryClient(factory);
+        using var response = await client.PostAsync(RetryUrl(), null);
+        Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(GateEnvironmentRetryReasons.NoPassedReview, body.GetProperty("code").GetString());
+        Assert.Equal(2, gate.Calls);
     }
 
     [Theory]
@@ -355,6 +400,17 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
     }
 
     private string RetryUrl() => $"/api/tasks/{Id}/integration/retry?watchPath={Uri.EscapeDataString(_watchPath)}";
+
+    private static HttpClient CreateRetryClient(WebApplicationFactory<Program> factory)
+    {
+        var client = factory.CreateClient();
+        var token = factory.Services.GetRequiredService<AccessSecurityStore>()
+            .Bootstrap(new BootstrapRequest("retry.owner", "correct horse battery staple!", null)).SessionToken;
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        client.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={token}");
+        client.DefaultRequestHeaders.Add("Origin", "http://localhost");
+        return client;
+    }
 
     private WebApplicationFactory<Program> EndpointFactory(Stack stack, bool withCheckout)
         => new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
@@ -466,16 +522,22 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
             Outcome = "done",
             ResultSha = deliverySha,
         });
+        SettleReview(stack, deliverySha, run.AttemptId, ReviewTerminalOutcome.Pass);
+    }
+
+    private static void SettleReview(Stack stack, string deliverySha, string runAttemptId, ReviewTerminalOutcome outcome)
+    {
+        var suffix = $"{Id}-{outcome}";
         var review = stack.Authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
-            taskKey, "PROJ-002", deliverySha, run.AttemptId,
-            "requirements", "policy", [], "review-create-" + Id)).ReviewAttempt!;
+            TaskKey(stack), "PROJ-002", deliverySha, runAttemptId,
+            "requirements", "policy", [], "review-create-" + suffix)).ReviewAttempt!;
         var claimed = stack.Authority.ClaimReview(
-            review.AttemptId, "reviewer", "review-host", 600, "review-claim-" + Id).ReviewAttempt!;
+            review.AttemptId, "reviewer", "review-host", 600, "review-claim-" + suffix).ReviewAttempt!;
         var settled = stack.Authority.SettleReview(new SettleReviewAttemptRequest(
             new AttemptWriteReference(
-                claimed.AttemptId, claimed.LastFence, claimed.AuthorityEpoch, "review-settle-" + Id),
+                claimed.AttemptId, claimed.LastFence, claimed.AuthorityEpoch, "review-settle-" + suffix),
             deliverySha,
-            ReviewTerminalOutcome.Pass));
+            outcome));
         Assert.Equal(AttemptWriteStatus.Accepted, settled.Status);
     }
 
@@ -485,7 +547,8 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         return job.Key ?? job.TaskKey;
     }
 
-    private Stack Build(bool withCheckout, bool gateFails = false, IBuildTestGateRunner? gate = null)
+    private Stack Build(bool withCheckout, bool gateFails = false, IBuildTestGateRunner? gate = null,
+        Func<DateTime>? authorityClock = null)
     {
         var values = new Dictionary<string, string?>
         {
@@ -511,7 +574,8 @@ public sealed class ServerCheckoutIntegrationRecoveryTests : IDisposable
         settings.SetBuildProfile(Project, new BuildProfile { BuildCmds = ["cd ."] });
         var git = new GitService(NullLogger<GitService>.Instance, scanner, configuration);
         var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
-        var authority = new AttemptAuthorityService(configuration, NullLogger<AttemptAuthorityService>.Instance);
+        var authority = new AttemptAuthorityService(configuration, NullLogger<AttemptAuthorityService>.Instance,
+            authorityClock);
         var integration = new TaskIntegrationStatusService(
             git, settings, pipeline, NullLogger<TaskIntegrationStatusService>.Instance, attemptAuthority: authority);
         var runner = new MergeIntoDevelopRunner(

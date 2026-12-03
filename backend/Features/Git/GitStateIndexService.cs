@@ -72,6 +72,7 @@ public sealed class GitStateIndexService : BackgroundService
     private readonly GitStateIndexOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly Func<string, string> _settingsVersion;
+    private readonly Func<TaskInfo, bool>? _hasCurrentPassedReview;
     private readonly SemaphoreSlim _repoSlots;
     private readonly GitOriginStore? _originStore;
     private readonly Func<string, string?> _originRoot;
@@ -191,7 +192,8 @@ public sealed class GitStateIndexService : BackgroundService
                 GitCardFactOptions.FromConfiguration(config),
                 logger,
                 TimeProvider.System,
-                files))
+                files),
+            hasCurrentPassedReview: integrationStatus.HasCurrentPassedReview)
     {
     }
 
@@ -210,7 +212,8 @@ public sealed class GitStateIndexService : BackgroundService
         GitFactStore? factStore = null,
         Func<string, IReadOnlyList<string>>? fingerprintBranches = null,
         string? producerId = null,
-        GitCardFactProducer? cardFacts = null)
+        GitCardFactProducer? cardFacts = null,
+        Func<TaskInfo, bool>? hasCurrentPassedReview = null)
     {
         _scanner = scanner;
         _watcher = watcher;
@@ -221,6 +224,7 @@ public sealed class GitStateIndexService : BackgroundService
         _options = options;
         _timeProvider = timeProvider;
         _settingsVersion = settingsVersion ?? (_ => "");
+        _hasCurrentPassedReview = hasCurrentPassedReview;
         _originStore = originStore;
         _originRoot = originRoot ?? (_ => null);
         _factStore = factStore;
@@ -628,10 +632,11 @@ public sealed class GitStateIndexService : BackgroundService
                         state.ProjectName);
                     config = SweepConfigUnavailable;
                 }
+                TaskInfo[] repoTasks;
                 string taskSignature;
                 try
                 {
-                    var repoTasks = allTasks.Where(task =>
+                    repoTasks = allTasks.Where(task =>
                         WatchPathComparison.PathsEqual(task.WatchPath, state.WatchPath)).ToArray();
                     taskSignature = CaptureTaskInputSignature(repoTasks, _projectionCache);
                 }
@@ -645,7 +650,12 @@ public sealed class GitStateIndexService : BackgroundService
                 if (Volatile.Read(ref state.LastErrorReason) is null
                     && refs == state.LastSweepSignature && config == state.LastSweepConfig
                     && _settingsVersion(state.ProjectName) == state.LastSettingsVersion
-                    && taskSignature == state.LastPublishedInput?.Tasks) continue;
+                    && taskSignature == state.LastPublishedInput?.Tasks)
+                {
+                    if (ParkedGateEvidenceReviewChanged(repoTasks))
+                        RequestRefreshCore(state, "gate-evidence-review");
+                    continue;
+                }
                 state.LastSweepSignature = refs;
                 state.LastSweepConfig = config;
                 RequestRefreshCore(state, "sweep");
@@ -653,6 +663,22 @@ public sealed class GitStateIndexService : BackgroundService
             finally { _repoSlots.Release(); }
         }
     }
+
+    private bool ParkedGateEvidenceReviewChanged(IReadOnlyCollection<TaskInfo> tasks)
+    {
+        if (_hasCurrentPassedReview is null) return false;
+        var escalated = tasks.Where(task => task.State == TaskStates.Escalated).ToArray();
+        if (escalated.Length == 0) return false;
+        var published = _projectionCache.ReadCacheOnly(escalated).Integration;
+        return escalated.Any(task => published.TryGetValue(task.TaskKey, out var status)
+            && ParkedGateEvidenceReviewChanged(task, status, _hasCurrentPassedReview));
+    }
+
+    internal static bool ParkedGateEvidenceReviewChanged(TaskInfo task, TaskIntegrationStatus published,
+        Func<TaskInfo, bool> hasCurrentPassedReview)
+        => task.State == TaskStates.Escalated
+            && published.Failure is { Code: AcceptedIntegrationFailureCodes.GateEvidenceUndecidable } failure
+            && failure.ReplayAvailable != hasCurrentPassedReview(task);
 
     /// <summary>
     /// AGT-3083: every capture the index pays for also refreshes the shared

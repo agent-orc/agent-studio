@@ -3836,6 +3836,13 @@
           <td>The router sent inconclusive evidence to a human hold, which refused Retry integration.</td>
           <td>AGT-4615 gives the same reviewed delivery one automatic integration replay. The receipt spends the budget when a subsequent merge completion is recorded, so a stop before the merge leaves the replay due. If the evidence remains inconclusive, the card parks with the record and log named and offers Retry integration when the delivery has a passed review.</td>
         </tr>
+        <tr id="case-parked-integration-review-authority">
+          <td>2026-12-03</td>
+          <td><code>AGT-4637</code><br><span class="small">parked-integration-review-authority</span></td>
+          <td>The inconclusive gate reached <code>5e-escalated</code>. A review lookup could fail while routing the park, or a later review could overturn an earlier pass. No CLI crash was reported.</td>
+          <td>A park could keep offering Retry integration after a newer failing review, even though the endpoint refused it.</td>
+          <td>The card checks the latest review for the current delivery. The Git index refreshes the projection when the answer changes. A recovered lookup can offer Retry integration again, and an overturned pass withdraws it.</td>
+        </tr>
         <tr id="case-review-verdicts-on-missing-report">
           <td>2026-11-29</td>
           <td><code>AGT-4433</code><br><span class="small">missing-test-report-verdicts</span></td>
