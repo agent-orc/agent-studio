@@ -2,6 +2,13 @@ using AgentStudio.Security;
 
 namespace AgentStudio.Operator;
 
+// These two read routes render an installation host handoff in standalone mode.
+internal sealed class StandaloneDecisionDeskReadRoute
+{
+    internal static readonly StandaloneDecisionDeskReadRoute Instance = new();
+    private StandaloneDecisionDeskReadRoute() { }
+}
+
 internal static class DecisionDeskReadEndpoints
 {
     internal const string ReadPath = "/api/operator/attention/detail";
@@ -24,6 +31,7 @@ internal static class DecisionDeskReadEndpoints
                 return Results.StatusCode(StatusCodes.Status412PreconditionFailed);
             context.Response.Headers.CacheControl = "no-store";
             return Results.Ok(detail);
-        }).RequirePermission(IamPermissions.ProjectRead);
+        }).RequirePermission(IamPermissions.ProjectRead)
+            .WithMetadata(StandaloneDecisionDeskReadRoute.Instance);
     }
 }

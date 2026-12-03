@@ -51,7 +51,6 @@ member IamAuthorizationBurstCollection IamHandlerAccessTests
 
 process-start backend.Tests/TempRootBootstrap.cs the module initializer removes the launcher's listener configuration once, before any test runs.
 
-environment-baseline backend.Tests/BackendCrashSurfaceTests.cs 2
 environment-baseline backend.Tests/CliContextConventionsTests.cs 4
 environment-baseline backend.Tests/PtySessionEnvironmentTests.cs 4
 

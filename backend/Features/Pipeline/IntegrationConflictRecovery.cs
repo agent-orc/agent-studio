@@ -28,6 +28,8 @@ public sealed class IntegrationConflictRecovery
     private readonly Func<RemoteDeliveryIntegrationRequest, string, IReadOnlyList<string>, bool> _touches;
     private readonly Func<RemoteDeliveryIntegrationRequest, IReadOnlyList<string>?> _paths;
     private readonly Func<RemoteDeliveryIntegrationRequest, IReadOnlyList<TaskInfo>> _cards;
+    private readonly IntegrationConflictOwnership? _ownership;
+    private readonly TaskScannerService? _scanner;
 
     public IntegrationConflictRecovery(GitService git, TaskScannerService scanner)
         : this(request => git.GetBranchTip(Repository(git, request), git.IntegrationBaseRef(Repository(git, request), request.IntegrationBranch)),
@@ -36,7 +38,10 @@ public sealed class IntegrationConflictRecovery
             request => git.DeliveryChangedPaths(Repository(git, request), Sha(request), request.IntegrationBranch),
             request => string.IsNullOrWhiteSpace(request.WatchPath) ? []
                 : scanner.ScanAutomationJobsWithArchive(request.WatchPath))
-    { }
+    {
+        _ownership = new IntegrationConflictOwnership(scanner);
+        _scanner = scanner;
+    }
 
     private static string Repository(GitService git, RemoteDeliveryIntegrationRequest request)
         => git.ResolveRepoRootForWatchPath(request.WatchPath) ?? request.WatchPath ?? string.Empty;
@@ -95,6 +100,10 @@ public sealed class IntegrationConflictRecovery
 
     internal MergeIntoIntegrationResult? Replay(RemoteDeliveryIntegrationRequest request)
     {
+        if (_scanner?.FindJob(request.JobId, request.WatchPath) is { } card
+            && _ownership?.ForDelivery(card, request.IntegrationBranch) is { } conflict
+            && (conflict.Publication is not null || conflict.Candidate is not null))
+            return null;
         var receipt = Read(request.JobFolderPath, out var unreadable);
         if (unreadable)
             return MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.IntegrationError,
@@ -164,13 +173,18 @@ public sealed class IntegrationConflictRecovery
         if (Read(folder) is { } receipt) Write(folder, receipt with { RecoveryQueued = true });
     }
 
+    /// <param name="tier">
+    /// AGT-4656: the queue tier of a request, given whether it holds a conflict-recovery reservation on
+    /// its target. The result is ordered by tier first, then by recovery order; null keeps one tier.
+    /// </param>
     internal IReadOnlyList<RemoteDeliveryIntegrationRequest> Eligible(IReadOnlyList<RemoteDeliveryIntegrationRequest> queue,
-        Action<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>>? observe = null)
+        Action<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>>? observe = null,
+        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null)
     {
         if (queue.Count == 0) return [];
         var reservations = Reservations(queue[0]);
-        if (reservations.Count == 0) return queue;
-        return queue.Where(request =>
+        if (reservations.Count == 0) return ByTier(queue, reservations, tier);
+        return ByTier(queue.Where(request =>
             {
                 var paths = _paths(request);
                 var blockers = MonolithTransitionAdapter.IntegrationConflictBlockers(request.JobId,
@@ -184,17 +198,33 @@ public sealed class IntegrationConflictRecovery
                     .ToArray();
                 if (matches.Length > 0) observe(request, matches);
                 return matches.Length == 0;
-            })
-            .OrderBy(request => MonolithTransitionAdapter.IntegrationConflictOrder(request.JobId,
-                request.IntegrationBranch, request.DeliveredAtUtc, reservations)).ToArray();
+            }), reservations, tier);
     }
 
-    internal IReadOnlyList<RemoteDeliveryIntegrationRequest> Order(IReadOnlyList<RemoteDeliveryIntegrationRequest> queue)
+    internal IReadOnlyList<RemoteDeliveryIntegrationRequest> Order(IReadOnlyList<RemoteDeliveryIntegrationRequest> queue,
+        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null)
     {
         if (queue.Count == 0) return [];
-        var reservations = Reservations(queue[0]);
-        return queue.OrderBy(request => MonolithTransitionAdapter.IntegrationConflictOrder(request.JobId,
-            request.IntegrationBranch, request.DeliveredAtUtc, reservations)).ToArray();
+        return ByTier(queue, Reservations(queue[0]), tier);
+    }
+
+    // Stable: equal keys keep the caller's delivery order. Tiers apply only while a red repair waits;
+    // otherwise the reservation-time and delivery-time order holds unchanged.
+    private static RemoteDeliveryIntegrationRequest[] ByTier(IEnumerable<RemoteDeliveryIntegrationRequest> queue,
+        IReadOnlyList<IntegrationRecoveryReservation> reservations,
+        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier)
+    {
+        var items = queue.Select(request => (Request: request,
+                Placement: tier?.Invoke(request, reservations.Any(reservation => reservation.Card == request.JobId
+                    && reservation.Target == request.IntegrationBranch))))
+            .ToArray();
+        var repairWaiting = items.Any(item => item.Placement?.IsRedDevelopRepair == true);
+        return items
+            .OrderBy(item => MonolithTransitionAdapter.IntegrationQueueRank(
+                item.Placement?.Class ?? IntegrationQueueClass.Ordinary, repairWaiting))
+            .ThenBy(item => MonolithTransitionAdapter.IntegrationConflictOrder(item.Request.JobId,
+                item.Request.IntegrationBranch, item.Request.DeliveredAtUtc, reservations))
+            .Select(item => item.Request).ToArray();
     }
 
     internal static IntegrationConflictReceipt? ReadReservation(TaskInfo card)
@@ -204,6 +234,7 @@ public sealed class IntegrationConflictRecovery
     private IReadOnlyList<IntegrationRecoveryReservation> Reservations(RemoteDeliveryIntegrationRequest request)
     {
         return _cards(request)
+            .Where(card => _ownership?.ClaimHold(card, request.IntegrationBranch) is null)
             .Select(card => (Card: card, Receipt: ReadReservation(card)))
             .Where(item => item.Receipt is not null)
             .Select(item => new IntegrationRecoveryReservation(item.Card.Id, item.Receipt!.Target,

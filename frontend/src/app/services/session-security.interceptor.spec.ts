@@ -44,6 +44,16 @@ describe('sessionSecurityInterceptor', () => {
     expect(auth.studioAllowed()).toBe(false);
   });
 
+  it('only expires a standalone session on a refusal from its own authority', () => {
+    const { http, requests, auth } = configure();
+    auth.status.set({ profile: 'networked', standaloneTaskServer: true, authenticated: true, bootstrapRequired: false });
+    for (const url of ['/api/auth/iam/operator-agents', '/api/v1/projects']) {
+      http.get(url).subscribe({ error: () => undefined });
+      requests.expectOne(url).flush({}, { status: 401, statusText: 'Unauthorized' });
+      expect(auth.studioAllowed()).toBe(!url.startsWith('/api/v1/'));
+    }
+  });
+
   it.each([
     ['/api/auth/step-up', { error: 'invalid-second-factor' }],
     ['/api/v1/studio/auth/step-up', { code: 'totp-already-used' }],

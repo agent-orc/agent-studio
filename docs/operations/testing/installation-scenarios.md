@@ -55,7 +55,8 @@ with only copies of public setup documents and read-only candidate assets
 mounted. It asks Codex to follow documented Linux native steps as far as the
 container allows
 and writes a structured friction report naming guesses and blockers. CI uses
-`gpt-5.4-mini` when `AGENT_STUDIO_SIMULATED_USER_API_KEY` is configured.
+`gpt-6.2-sol` with medium reasoning effort when
+`AGENT_STUDIO_SIMULATED_USER_API_KEY` is configured.
 Otherwise the scenario JSON and HTML show `skipped`. This diagnostic report
 is separate from deterministic pass or fail evidence.
 

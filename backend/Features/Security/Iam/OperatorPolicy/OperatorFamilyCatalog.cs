@@ -18,21 +18,28 @@ internal static class OperatorFamilyCatalog
     internal const string Continuation = "diagnostic-continuation";
     internal const string ArtifactRetry = "artifact-retry";
     internal const string Restart = "service-restart";
+    internal const string Capacity = "capacity-trial";
     internal const string Testing = "testing-strategy";
+    internal const string Acceptance = "acceptance-exception";
 
     internal static readonly IReadOnlyList<OperatorFamilyDefinition> Families =
     [
         new(Continuation, "fleet.recovery", OperatorOperationIds.CardSteer, true, false,
             Read<ContinuationArguments>(args => Identity(args.Card) && Identity(args.EvidenceRevision))),
         new(ArtifactRetry, "fleet.deploy", OperatorOperationIds.OperatorArtifactRetry, true, true,
-            Read<ArtifactRetryArguments>(args => Identity(args.Host) && Identity(args.Artifact) &&
-                args.Commit is { Length: 40 } && args.Commit.All(Uri.IsHexDigit) &&
-                Identity(args.Manifest) && Identity(args.Version))),
+            Read<ArtifactRetryArguments>(args => Identity(args.Host) && Identity(args.RequestId) &&
+                args.Artifact is "engine" or "agent_host" or "gate_worker" && Identity(args.Version) &&
+                Hex(args.Commit, 40) && Hex(args.Manifest, 64) && Hex(args.Attempt, 64) &&
+                Hex(args.Recipe, 64) && Hex(args.Inputs, 64))),
         new(Restart, "fleet.gates", OperatorOperationIds.ServiceRestart, false, true,
             Read<RestartArguments>(args => Identity(args.Host) && Identity(args.Service))),
+        new(Capacity, "fleet.pressure", OperatorOperationIds.RunnerCapacityTrial, false, true,
+            Read<CapacityTrialPlan>(args => args.IsValid())),
         new(Testing, "fleet.dispatch", OperatorOperationIds.ProjectTestingSet, false, false,
             Read<TestingArguments>(args => Identity(args.Strategy) &&
                 (args.PerCard is null || Identity(args.PerCard)) && (args.Mode is null || Identity(args.Mode)))),
+        new(Acceptance, "fleet.acceptance", OperatorOperationIds.CardAcceptOverride, false, false,
+            Read<AcceptanceArguments>(args => Identity(args.Card) && Identity(args.OpportunityId))),
     ];
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -47,6 +54,9 @@ internal static class OperatorFamilyCatalog
         && text.All(character => char.IsAsciiLetterOrDigit(character) || "_.:/@+-".Contains(character))
         && OperatorCoordinationStore.Redact(text) == text;
 
+    private static bool Hex(string? value, int length) =>
+        value?.Length == length && value.All(c => char.IsAsciiDigit(c) || c is >= 'a' and <= 'f');
+
     private static Func<JsonElement, object?> Read<T>(Func<T, bool> valid) where T : class => element =>
     {
         if (element.ValueKind != JsonValueKind.Object) return null;
@@ -55,7 +65,9 @@ internal static class OperatorFamilyCatalog
     };
 
     internal sealed record ContinuationArguments(string Card, string EvidenceRevision);
-    internal sealed record ArtifactRetryArguments(string Host, string Artifact, string Commit, string Manifest, string Version);
+    internal sealed record ArtifactRetryArguments(string Host, string Artifact, string Commit, string Manifest, string Version,
+        string RequestId, string Attempt, string Recipe, string Inputs);
     internal sealed record RestartArguments(string Host, string Service);
+    internal sealed record AcceptanceArguments(string Card, string OpportunityId);
     internal sealed record TestingArguments(string Strategy, string? PerCard, string? Mode);
 }

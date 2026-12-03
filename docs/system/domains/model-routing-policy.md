@@ -359,7 +359,10 @@ the mapping.
 Superseded generations stay visible under "Older models" when a newer
 generation is advertised. Each row shows the
 current input/output list price from the TokenEconomy cost API
-(`POST /api/token-pricing/calculate`). Studio holds no rates. Token cost for
+(`POST /api/token-pricing/calculate`). Rates come from the pinned TokenEconomy
+catalog. Studio holds only the dated Fable 5.2 and GPT-6.2 seeds in
+`TokenEconomyPriceProvider` until a published release carries them; see
+[token pricing](token-pricing.md#gpt-62-reporting-coverage-agt-4388). Token cost for
 GPT-6 runs comes from the same dated TokenEconomy price snapshots. Cached
 input is priced once at the cache-read rate (AGT-2882).
 
@@ -1089,3 +1092,20 @@ reserve and catalogue version, plus missing configured equivalence. Missing
 upstream entries are explicit coverage gaps, even when the routing-rule drill
 passes. Focused tests exercise the same cases with a fixture equivalence source,
 and remote review tests cover all four aspects and grade with a sealed plan.
+
+## Scoped operator route requests
+
+The confirmed route request freezes one unclaimed card or one remote review
+aspect in one project. Its preview records the saved tuple, target revision,
+eligible runner and expiry. The Owner approves the exact apply, extend or undo
+operation through operator admission. An existing coding claim, intervening
+route edit or unsupported host route causes the request to be refused.
+
+A review canary applies to one new review occurrence on the selected runner.
+Plans built before approval keep their routes. Future plans use the baseline
+until a canary report contains matching observed CLI and model usage and the
+Owner separately confirms extension. Undo compares the saved revision before
+restoring the original values and inheritance. Review request receipts are
+available through [studio-op routing](../../operations/setup/studio-op.md#routing).
+The confirmed request writer is available on installations where Studio owns
+the card and review authorities.

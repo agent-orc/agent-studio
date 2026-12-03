@@ -28,6 +28,8 @@ public sealed class TransitionDecisionGoldenTests
         yield return Case("test block", Facts("ProductFailure", "build-tests", "block"), TransitionAction.FindingRound);
         yield return Case("budget spent", Facts("ProductFailure", "requirements", "block")
             with { Counters = new(AutomaticRounds: 4) }, TransitionAction.DegradeWithFollowUp);
+        yield return Case("reissues spent", Facts("ProductFailure", "requirements", "block")
+            with { Counters = new(AutomaticRounds: 2, Reissues: 2) }, TransitionAction.DegradeWithFollowUp);
         yield return Case("recurring block", Facts("ProductFailure", "requirements", "block")
             with { DeliveredRounds = new([new("prior-1", ["requirements"], []),
                 new("prior-2", ["requirements"], [])]) }, TransitionAction.DegradeWithFollowUp);
@@ -76,6 +78,13 @@ public sealed class TransitionDecisionGoldenTests
             Assert.Equal(TaskStates.Ready, monolith.LinkedFollowUpLane);
             Assert.NotEmpty(monolith.Findings);
             Assert.Equal(DecisionAuthority.LinkedFollowUp, monolith.Candidates[0].AuthorityFloor);
+            Assert.Contains(name switch
+            {
+                "budget spent" => "4 of 4 automatic card rounds",
+                "reissues spent" => "2 of 2 automatic reissue rounds",
+                "recurring block" => "3 of 3 consecutive requirements blocks",
+                _ => throw new ArgumentOutOfRangeException(nameof(name)),
+            }, monolith.Reason);
         }
     }
 

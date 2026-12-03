@@ -902,8 +902,15 @@ public sealed partial class TaskServerStore
         string runnerId,
         string hostId,
         IReadOnlyList<string>? requested,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool healthyOnly = false)
     {
+        if (await CodingRoleRemovalStateAsync(connection, transaction, runnerId, ct) is { } removal)
+            return CapabilityAdmission.Blocked(
+                removal == CodingRoleRemovalStates.Draining
+                    ? HostAdmissionReasons.CodingRoleDraining
+                    : HostAdmissionReasons.CodingRoleRemoved,
+                $"Coding role '{runnerId}' is {removal}; it takes no new claims.");
         var host = await ReadHostAdmissionAsync(connection, transaction, hostId, ct);
         if (host.AutomaticDrainAt is not null)
             return CapabilityAdmission.Blocked(
@@ -955,6 +962,9 @@ public sealed partial class TaskServerStore
                 return CapabilityAdmission.Blocked(
                     HostAdmissionReasons.ForCapability(key, HostAdmissionReasons.CapabilityUnavailable),
                     CapabilityMismatchMessage(key, capability));
+            if (healthyOnly && capability.HealthState != CapabilityHealthStates.Healthy)
+                return CapabilityAdmission.Blocked(HostAdmissionReasons.CapabilityDraining,
+                    $"Required capability '{key}' is not healthy.");
             if (capability.HealthState == CapabilityHealthStates.Draining)
             {
                 if (capability.CooldownUntil is null || capability.CooldownUntil > UtcNow)

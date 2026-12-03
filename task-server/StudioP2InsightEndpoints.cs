@@ -3,19 +3,18 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentStudio.TaskServer;
 
 /// <summary>
-/// The Studio P2 "operations and insight" bus, token usage, runtime event,
-/// and token pricing bundle. All twelve frontend-facing routes are project-
-/// scoped reads (project-scoped for bus/token-usage/runtime; token pricing
-/// is a stateless calculation) over durable tables fed by three additional
+/// The Studio P2 "operations and insight" bus, token usage, and runtime
+/// event bundle. All eleven frontend-facing routes are project-scoped reads
+/// over durable tables fed by three additional
 /// fenced ingestion routes that are not part of the frontend route bundle:
 /// they exist only so a Runner/engine principal has somewhere to report
 /// these events, the same way <c>/api/v1/runs/{runId}/events</c> already
 /// exists as plumbing behind the board. Ingestion is scoped
 /// <see cref="TaskServerScopes.RunsWrite"/>, matching that existing route;
-/// every read route is scoped <see cref="TaskServerScopes.TasksRead"/>
-/// except the pricing calculator, which is a POST and therefore scoped
-/// <see cref="TaskServerScopes.TasksWrite"/> per the P0 convention that POST
-/// routes require a write scope even without a persisted side effect.
+/// every read route is scoped <see cref="TaskServerScopes.TasksRead"/>.
+/// The former placeholder token-pricing calculator was retired (AGT-4388):
+/// historical prices come only from the monolith's
+/// <c>POST /api/token-pricing/calculate</c> over TokenEconomy.
 /// </summary>
 public static class StudioP2InsightEndpoints
 {
@@ -27,7 +26,6 @@ public static class StudioP2InsightEndpoints
         MapBusEndpoints(studio);
         MapTokenUsageEndpoints(studio);
         MapRuntimeEndpoints(studio);
-        MapTokenPricingEndpoints(studio);
         MapIngestionEndpoints(app);
     }
 
@@ -96,21 +94,6 @@ public static class StudioP2InsightEndpoints
         studio.MapGet("/runtime/{project}/events", async (
             string project, bool? refresh, TaskServerStore store, CancellationToken ct)
             => await TaskServerEndpoints.InvokeAsync(() => store.ListRuntimeEventsAsync(project, ct)));
-    }
-
-    private static void MapTokenPricingEndpoints(RouteGroupBuilder studio)
-    {
-        studio.MapPost("/token-pricing/calculate", (CalculateTokenPricingRequest request, TaskServerStore store) =>
-        {
-            try
-            {
-                return Results.Ok(store.CalculateTokenPricing(request));
-            }
-            catch (Exception exception)
-            {
-                return TaskServerEndpoints.MapError(exception);
-            }
-        }).RequireTaskServerScope(TaskServerScopes.TasksWrite);
     }
 
     private static void MapIngestionEndpoints(WebApplication app)

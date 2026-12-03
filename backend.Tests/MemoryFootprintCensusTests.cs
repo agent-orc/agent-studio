@@ -146,6 +146,51 @@ public sealed class MemoryFootprintCensusTests
         Assert.True(buffer.EstimatedBytes > payload.EstimatedBytes);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Census_charges_an_object_shared_by_every_list_slot_once(bool nested)
+    {
+        // 1,000 slots that all reference one 4 KiB buffer retain about 4 KiB
+        // plus the slots, not 1,000 extrapolated copies of the buffer.
+        var shared = new byte[4_096];
+        var slots = Enumerable.Repeat<object?>(shared, 1_000).ToList();
+        var owner = new SharedArrayOwner(nested ? new List<object?> { slots } : slots);
+        using var provider = new ServiceCollection().AddSingleton(owner).BuildServiceProvider();
+        provider.GetRequiredService<SharedArrayOwner>();
+
+        var report = new MemoryFootprintCensus(provider).Take(10_000);
+
+        var payload = Assert.Single(report.Largest, e => e.Owner == nameof(SharedArrayOwner) && e.Field == nameof(owner.Payload));
+        var buffer = Assert.Single(report.Largest, e => e.Owner == nameof(SharedArrayOwner) && e.Field == nameof(owner.Buffer));
+        Assert.InRange(payload.EstimatedBytes, 4_096, 60_000);
+        Assert.True(buffer.EstimatedBytes > payload.EstimatedBytes);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Census_charges_an_object_shared_by_distinct_list_items_once(bool nested)
+    {
+        // 1,000 distinct holders that all reference one 64 KiB buffer retain
+        // about 64 KiB plus small holders, not the buffer per extrapolated slot.
+        var shared = new byte[65_536];
+        var holders = Enumerable.Range(0, 1_000).Select(_ => (object?)new SharedHolder(shared)).ToList();
+        var owner = new SharedArrayOwner(nested ? new List<object?> { holders } : holders);
+        using var provider = new ServiceCollection().AddSingleton(owner).BuildServiceProvider();
+        provider.GetRequiredService<SharedArrayOwner>();
+
+        var report = new MemoryFootprintCensus(provider).Take(10_000);
+
+        var payload = Assert.Single(report.Largest, e => e.Owner == nameof(SharedArrayOwner) && e.Field == nameof(owner.Payload));
+        Assert.InRange(payload.EstimatedBytes, 65_536, 200_000);
+    }
+
+    private sealed class SharedHolder(byte[] data)
+    {
+        public readonly byte[] Data = data;
+    }
+
     private sealed class SharedArrayOwner(object payload)
     {
         public readonly object Payload = payload;

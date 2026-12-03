@@ -14,15 +14,14 @@ namespace AgentStudio.Tasks;
 public sealed class RemoteAttemptReceiptSweep : BackgroundService
 {
     public static readonly TimeSpan Interval = TimeSpan.FromMinutes(15);
-    public static readonly TimeSpan Lookback = TimeSpan.FromDays(14);
     public static readonly TimeSpan LeaseGrace = TimeSpan.FromMinutes(30);
 
     private readonly AttemptAuthorityService _authority;
     private readonly TaskScannerService _scanner;
     private readonly RemoteTokenReceiptService _receipts;
     private readonly ILogger<RemoteAttemptReceiptSweep> _logger;
-    // Attempts whose receipt is known to exist; pruned to the lookback each pass.
-    private HashSet<string> _settled = new(StringComparer.Ordinal);
+    // The durable receipt is on the card. This cache only avoids rereads until restart.
+    private readonly HashSet<string> _settled = new(StringComparer.Ordinal);
 
     public RemoteAttemptReceiptSweep(
         AttemptAuthorityService authority,
@@ -39,24 +38,18 @@ public sealed class RemoteAttemptReceiptSweep : BackgroundService
     /// <summary>One pass; returns the number of receipt rows written.</summary>
     public int RunOnce(DateTime nowUtc)
     {
-        var ended = _authority.EndedRunAttempts(nowUtc - Lookback, nowUtc - LeaseGrace);
-        var settled = new HashSet<string>(StringComparer.Ordinal);
+        var ended = _authority.EndedRunAttempts(nowUtc - LeaseGrace);
         var written = 0;
-        foreach (var group in ended.GroupBy(item => item.TaskKey, StringComparer.OrdinalIgnoreCase))
+        foreach (var group in ended.Where(item => !_settled.Contains(item.AttemptId))
+            .GroupBy(item => item.TaskKey, StringComparer.OrdinalIgnoreCase))
         {
-            var attempts = group.Select(item => item.AttemptId).ToHashSet(StringComparer.Ordinal);
-            if (attempts.All(_settled.Contains))
-            {
-                settled.UnionWith(attempts);
-                continue;
-            }
             var task = _scanner.FindJob(group.Key);
             if (task is null) continue;
+            var attempts = group.Select(item => item.AttemptId).ToHashSet(StringComparer.Ordinal);
             var (count, complete) = _receipts.PersistEndedAttemptReceipts(task, attempts);
             written += count;
-            if (complete) settled.UnionWith(attempts);
+            if (complete) _settled.UnionWith(attempts);
         }
-        _settled = settled;
         if (written > 0)
             _logger.LogInformation("remote-attempt-receipt-sweep wrote={Written}", written);
         return written;

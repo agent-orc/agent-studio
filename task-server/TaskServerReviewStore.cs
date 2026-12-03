@@ -1173,6 +1173,8 @@ public sealed partial class TaskServerStore
             }
             settledReport = ReviewFindingIdentity.Record(settledReport, subject.TaskId,
                 await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct), classified.Outcome);
+            if (_reviewPricing is not null)
+                settledReport = AgentStudio.Tokens.ReviewSettlementPricing.WithMeasuredCost(settledReport, _reviewPricing);
             var storedJson = JsonSerializer.Serialize(settledReport, ReviewJson);
             var received = UtcNow;
             await CompleteModelRouteAssignmentsAsync(connection, transaction, attemptId, (assignment, aspect) =>

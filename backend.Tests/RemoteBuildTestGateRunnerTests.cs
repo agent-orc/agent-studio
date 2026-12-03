@@ -330,6 +330,30 @@ public sealed class RemoteBuildTestGateRunnerTests
         Assert.Equal(Sha, result.TestedSha);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Oom_kill_replays_the_exact_subject_once(bool recovers)
+    {
+        var request = Request();
+        var oom = RemoteBuildTestGateRunner.Failure(request, BuildTestGateFailureKind.Environment,
+            "oom-killed: the cgroup recorded an out of memory kill during verification stage `npm run build`")
+            with { TerminationSignal = GateEnvironmentKinds.OomKilled };
+        var transport = new RecordingTransport { TransientResult = oom, Result = recovers ? Passed() : oom };
+
+        var result = await Runner(transport).RunAsync(request, [], null, PostStepMode.Fail,
+            TimeSpan.FromMinutes(1), CancellationToken.None);
+
+        Assert.Equal(2, transport.Calls);
+        Assert.Equal(2, result.GateAttempts);
+        Assert.False(transport.Requests[0].ReplayAfterOomKill);
+        Assert.True(transport.Requests[1].ReplayAfterOomKill);
+        Assert.True(transport.Requests[1].DisableVerdictCache);
+        Assert.All(transport.Requests, actual => Assert.Equal(request.ExpectedSha, actual.ExpectedSha));
+        Assert.Equal(oom.Reason, Assert.Single(result.GateRetryReasons));
+        Assert.Equal(recovers ? BuildTestGateFailureKind.None : BuildTestGateFailureKind.Environment, result.FailureKind);
+    }
+
     [Fact]
     public async Task Transport_retry_sums_measured_stages_and_records_the_second_attempt_reason()
     {

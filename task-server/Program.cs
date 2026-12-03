@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Diagnostics;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TaskServer.Recovery;
@@ -106,6 +107,7 @@ builder.Services.AddSingleton(services =>
         _ = await store.RecordStudioProviderAuthEventAsync(request, actor, ct));
 });
 builder.Services.AddHostedService<DeviceLoginAuditSweep>();
+builder.Services.AddSingleton<AgentStudio.TaskServer.Diagnostics.ManagedCpuSampler>();
 builder.Services.AddHostedService<AuthorCheckSweep>();
 builder.Services.AddSingleton<RunnerGitSetupStore>();
 builder.Services.AddHttpClient("github-app", client => client.Timeout = TimeSpan.FromSeconds(20))
@@ -355,6 +357,7 @@ app.UseMiddleware<StudioContributorMiddleware>();
 app.UseMiddleware<TaskServerProtocolMiddleware>();
 app.UseMiddleware<ArtifactRequestLimitMiddleware>();
 app.MapTaskServerEndpoints();
+app.MapCpuSampleEndpoints();
 TaskServerModelRoutingClient.MapServiceVerification(app);
 app.MapSourceFactsEndpoints();
 app.MapReleaseSuiteVerdictEndpoints();

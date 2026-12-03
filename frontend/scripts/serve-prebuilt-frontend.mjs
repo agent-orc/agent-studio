@@ -28,9 +28,12 @@ async function createFrontendHandlers(directory, backendUrl) {
   const backend = new URL(backendUrl);
   if (backend.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(backend.hostname)) throw new Error('Backend must be a loopback HTTP endpoint');
   if (!(await stat(path.join(root, 'index.html'))).isFile()) throw new Error('Frontend index.html must be a file');
+  const bff = process.env.PW_E2E_PROFILE === 'project-registration'
+    ? new URL('http://127.0.0.1:' + process.env.PW_E2E_BFF_PORT) : backend;
+  const upstreamFor = url => /^\/(api\/v1|hubs)(?:[/?]|$)/.test(url) ? bff : backend;
   const handleRequest = async (request, response) => {
     if (isProxy(request.url)) {
-      const upstream = http.request(proxyOptions(backend, request), result => {
+      const upstream = http.request(proxyOptions(upstreamFor(request.url), request), result => {
         response.writeHead(result.statusCode, result.headers);
         result.on('error', () => response.destroy());
         result.on('aborted', () => response.destroy());
@@ -71,7 +74,7 @@ async function createFrontendHandlers(directory, backendUrl) {
   };
   const handleUpgrade = (request, socket, head) => {
     if (!isProxy(request.url)) { socket.destroy(); return; }
-    const upstream = http.request(proxyOptions(backend, request));
+    const upstream = http.request(proxyOptions(upstreamFor(request.url), request));
     // Observe a client FIN while the upstream handshake is pending. Keep any
     // early frames bounded until a remote socket exists to receive them.
     const pending = head.length ? [head] : [];

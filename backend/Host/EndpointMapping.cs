@@ -127,6 +127,7 @@ public static class EndpointMapping
         AgentStudio.Personas.InstallationModelWatchEndpoints.Map(app);
         AgentStudio.Personas.InstallationDutyEndpoints.Map(app);
         AgentStudio.Personas.InstallationAssignmentEndpoints.Map(app);
+        AgentStudio.Personas.InstallationTeamEndpoints.Map(app);
         app.MapProjectSettingsEndpoints();
         app.MapDispatchEndpoints();
         app.MapOperatorBatchTriageEndpoints();
@@ -188,6 +189,7 @@ public static class EndpointMapping
         app.MapSupervisorEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapDiagnosticsEndpoints();
         app.MapApiStallEndpoints();
+        app.MapCpuSampleEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapInternalProbeEndpoints();
         app.MapTitleGenerationEndpoints();
         app.MapPromptEnhancementEndpoints();

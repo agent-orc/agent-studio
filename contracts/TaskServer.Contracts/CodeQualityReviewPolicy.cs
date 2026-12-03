@@ -16,6 +16,32 @@ public static class CodeQualityReviewPolicy
     private const string PreviousEvidenceLabel = "\n- Previous evidence: ";
     private const string PreviousFindingLabel = "\n- Previous finding: ";
     private const string Unresolved = "The previous contract has no conclusive recheck recorded.";
+    private static readonly Regex UnperformedRecheck = new(
+        """
+        \b(?:
+            (?:not|never|unable\s+to|couldn['’]t|didn['’]t|can['’]t|cannot)[\s-]+
+                (?:been\s+)?re-?check(?:ed)?
+            |(?:no|without)\s+(?:a\s+)?(?:prior\s+)?recheck
+            |recheck\s+(?:was\s+|is\s+)?(?:skipped|omitted|unperformed|not\s+(?:performed|run|done|attempted|completed))
+            |(?:^|(?:I|we)\s+(?:(?:was|were|have|had|could|did)\s+)?|(?:prior|previous)\s+[^.!?\r\n]*?\s+)
+                (?:not|never|unable\s+to|couldn['’]t|didn['’]t|can['’]t|cannot)\s+
+                (?:been\s+)?(?:
+                    check(?:ed)?|verify|verified|inspect(?:ed)?
+                    |(?:perform(?:ed)?|run|do|done|attempt(?:ed)?|complete(?:d)?)\s+
+                        (?:(?:the|a|an|this|that)\s+)?(?:(?:prior|previous)\s+)?re-?check
+                )
+            |^(?:skipped|omitted|unperformed|not\s+(?:performed|run|done|attempted|completed))
+        )\b
+        """,
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.IgnorePatternWhitespace
+        | RegexOptions.NonBacktracking);
+
+    private static readonly Regex CitationPath = new(
+        @"(?<![\w./\\-])(?:[\w.-]+[/\\])+[\w.-]+|(?:^|(?<=[,;]))\s*[\x60']?(?<bare>[\w-][\w.-]*\.\w+)",
+        RegexOptions.CultureInvariant);
+    private static readonly Regex CitationLocation = new(
+        @"^\s*[\x60']?\s*(?:(?::|#L)\s*(?<line>[1-9][0-9]*)(?:\s*-\s*L?[1-9][0-9]*)?|\s*@@ -[0-9]+(?:,[0-9]+)? \+(?<line>[1-9][0-9]*)(?:,[0-9]+)? @@)(?![\w:-])",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
 
     public static ReviewVerdictDto Normalize(ReviewVerdictDto verdict, string? prompt)
     {
@@ -34,7 +60,7 @@ public static class CodeQualityReviewPolicy
         var followUp = previous is not null;
         var rechecked = verdict.Classification == Rechecked
             && MatchesPreviousEvidence(verdict.EvidenceChecked, previous)
-            && ReviewVerdictCitationPolicy.Meaningful(verdict.Summary);
+            && HasRecheckObservation(verdict.Summary);
         if (IsHumanFeedback(verdict.Classification)
             || verdict.Classification is ReviewVerdictCitationPolicy.BlockWithoutCitation
                 or ReviewDiffEvidencePolicy.ConcernClassification)
@@ -45,7 +71,7 @@ public static class CodeQualityReviewPolicy
 
         var independent = verdict.Classification == Independent
             && MatchesPreviousEvidence(verdict.PreviousEvidenceChecked, previous)
-            && ReviewVerdictCitationPolicy.Meaningful(verdict.PreviousRecheck)
+            && HasRecheckObservation(verdict.PreviousRecheck)
             && !CitesPreviousEvidence(verdict.EvidenceChecked, previous);
         var hasEvidence = ReviewVerdictCitationPolicy.HasCitation(verdict)
             && ReviewVerdictCitationPolicy.Meaningful(verdict.Summary);
@@ -99,15 +125,58 @@ public static class CodeQualityReviewPolicy
     {
         if (evidence is null || previous?.Evidence is not { } previousEvidence) return false;
 
-        // Compare the citation terms separately so added prose cannot hide a repeated
-        // locator. Keep repository paths and qualified symbol names intact.
-        const string termPattern = @"[\w./\\-]*\w";
-        var previousTerms = Regex.Matches(previousEvidence, termPattern, RegexOptions.NonBacktracking);
-        var currentTerms = Regex.Matches(evidence, termPattern, RegexOptions.NonBacktracking)
-            .Select(match => match.Value)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return previousTerms.Count > 0 && previousTerms.All(term => currentTerms.Contains(term.Value));
+        if (MatchesPreviousEvidence(evidence, previous)) return true;
+        var current = ReadCitations(evidence).ToArray();
+        return ReadCitations(previousEvidence).Any(prior => current.Any(candidate => SameLocation(prior, candidate)));
     }
+
+    internal static bool HasRecheckObservation(string? observation)
+        => ReviewVerdictCitationPolicy.Meaningful(observation)
+           && !UnperformedRecheck.IsMatch(observation!.TrimStart());
+
+    private static IEnumerable<Citation> ReadCitations(string evidence)
+    {
+        // Bind each line or symbol to the file that precedes it.
+        var paths = CitationPath.Matches(evidence);
+        for (var index = 0; index < paths.Count; index++)
+        {
+            var match = paths[index];
+            var path = match.Groups["bare"].Success ? match.Groups["bare"].Value : match.Value;
+            var end = index + 1 < paths.Count ? paths[index + 1].Index : evidence.Length;
+            var detail = evidence[(match.Index + match.Length)..end];
+            var location = CitationLocation.Match(detail);
+            var terms = detail.AsSpan(location.Length);
+            // A comma can be part of a qualifier. The next path bounds the citation list entry.
+            var separator = terms.IndexOf(';');
+            if (separator >= 0) terms = terms[..separator];
+            yield return new Citation(path.Replace('\\', '/'), location.Groups["line"].Value,
+                Regex.Matches(terms.ToString(), @"[\w.-]*\w", RegexOptions.NonBacktracking)
+                    .Select(term => term.Value).ToArray());
+        }
+    }
+
+    private static bool SameLocation(Citation prior, Citation candidate)
+    {
+        if (!string.Equals(prior.Path, candidate.Path, StringComparison.OrdinalIgnoreCase)) return false;
+        if (prior.Line.Length > 0 && candidate.Line.Length > 0) return prior.Line == candidate.Line;
+        if (prior is { Line.Length: > 0, Terms.Length: 0 }) return candidate.Terms.Length == 0;
+        if (candidate is { Line.Length: > 0, Terms.Length: 0 }) return prior.Terms.Length == 0;
+        return SameTerms(prior.Terms, candidate.Terms);
+    }
+
+    private static bool SameTerms(string[] left, string[] right)
+    {
+        var (shorter, longer) = left.Length <= right.Length ? (left, right) : (right, left);
+        var index = 0;
+        foreach (var term in longer)
+        {
+            if (index == shorter.Length) break;
+            if (string.Equals(term, shorter[index], StringComparison.OrdinalIgnoreCase)) index++;
+        }
+        return index == shorter.Length;
+    }
+
+    private sealed record Citation(string Path, string Line, string[] Terms);
 
     public static bool IsCodeQuality(string aspect)
         => string.Equals(aspect, "code-quality", StringComparison.OrdinalIgnoreCase);

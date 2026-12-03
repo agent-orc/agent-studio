@@ -74,7 +74,11 @@ public record ReviewEvidenceEntry
     public bool Acknowledged { get; init; }
     /// <summary>Job id of a queued follow-up created from this finding (set by the "Create follow-up task" action).</summary>
     public string? FollowupJobId { get; init; }
+    public ReviewGapObligation? GapObligation { get; init; }
+    public string? SourceTaskKey { get; init; }
 }
+
+public sealed record ReviewGapObligation(string TargetId, string TargetTitle, string Work, string Criterion, string Reason);
 
 /// <summary>
 /// Allowed source slugs on <see cref="ReviewEvidenceEntry.Source"/>.

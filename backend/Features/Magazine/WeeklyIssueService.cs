@@ -128,7 +128,7 @@ public sealed class WeeklyIssueService(
     WorkspaceQuotaService quota, OpsPostureSnapshotStore watch,
     WorkspaceSettingsService settings, WorkspaceRegistry workspaces,
     MagazineStore magazine, WeeklyIssueEditor editor, PersonaReportRatingStore ratings,
-    TaskScannerService scanner, ITokenPricing pricing, ILogger<WeeklyIssueService> logger)
+    TaskScannerService scanner, ITokenPricing pricing, DailyLeadArticle dailyLead, ILogger<WeeklyIssueService> logger)
 {
     public static DateOnly PreviousCalendarMonth(DateOnly issueDate)
         => new DateOnly(issueDate.Year, issueDate.Month, 1).AddMonths(-1);
@@ -144,13 +144,18 @@ public sealed class WeeklyIssueService(
         var gate = _composeLocks.GetOrAdd(workspaceId, _ => new SemaphoreSlim(1, 1));
         await gate.WaitAsync(ct);
         try
-        {
+        { return await ComposeLockedAsync(workspaceId, nowUtc, daily, ct); }
+        finally { gate.Release(); }
+    }
+
+    private async Task<WeeklyIssue?> ComposeLockedAsync(string workspaceId, DateTime nowUtc, bool daily, CancellationToken ct)
+    {
         var zone = Zone(workspaceId);
         var local = TimeZoneInfo.ConvertTimeFromUtc(nowUtc, zone);
         var localDate = DateOnly.FromDateTime(local);
         var date = daily ? localDate : localDate.AddDays(-((int)localDate.DayOfWeek + 6) % 7);
         if (localDate == date && local.TimeOfDay < TimeSpan.FromHours(7)) return null;
-        var id = (daily ? "daily-" : "weekly-") + date.ToString("yyyy-MM-dd");
+        var id = WeeklyIssueComposer.Id(date, daily);
         if (store.Get(workspaceId, id) is { } prior) return prior;
         var entries = activations.List(workspaceId).Personas.Where(p => p.Activation is not null)
             .Select(p => new IssuePersona(p.Id, p.Title, p.Activation!.RoleId ?? p.Id,
@@ -167,7 +172,15 @@ public sealed class WeeklyIssueService(
         var issue = WeeklyIssueComposer.Compose(workspaceId, date, daily, sourceItems, reports.List(workspaceId),
             entries, watch.Get(workspaceId), zone, scheduling.Receipts(workspaceId), budget.PoolTokens, reportArticles)
             with { PoolTokensSnapshot = budget.PoolTokens };
-        if (!daily && date.Day <= 7)
+        if (daily)
+        {
+            var article = await dailyLead.PublishAsync(scope, date, zone, ct);
+            var reference = $"{article.Scope}/{article.Slug}@{article.Revision}";
+            var lead = new IssueArticle(article.Scope, article.Slug, article.Revision, article.Title, article.Summary,
+                "Workspace Magazine", null, "Daily brief") { Reference = reference, PublishedAtUtc = article.RevisionAt };
+            return store.Publish(issue with { ArticleLead = reference, Articles = [lead] });
+        }
+        if (date.Day <= 7)
         {
             var reviewMonth = PreviousCalendarMonth(date);
             var receipts = scheduling.Receipts(workspaceId);
@@ -185,26 +198,23 @@ public sealed class WeeklyIssueService(
                         PersonaValueProjection.Build(workspaceId, a, active, sourceItems, receipts,
                             recorded, cards, issue.PublishedAtUtc, monthStart, monthEnd, pricing))).ToArray() };
         }
-        if (!daily)
+        // Other workspace articles stay cited at the revision current at publication, by that revision's author.
+        var reported = reportArticles.Select(article => article.Slug).ToHashSet(StringComparer.Ordinal);
+        var published = issue.PublishedAtUtc;
+        var cited = new List<IssueArticle>();
+        foreach (var (head, revisions) in articleSnapshot)
         {
-            // Other workspace articles stay cited at the revision current at publication, by that revision's author.
-            var reported = reportArticles.Select(article => article.Slug).ToHashSet(StringComparer.Ordinal);
-            var published = issue.PublishedAtUtc;
-            var cited = new List<IssueArticle>();
-            foreach (var (head, revisions) in articleSnapshot)
+            if (reported.Contains(head.Slug) || DailyLeadArticle.ReservedSlug(head.Slug)) continue;
+            if (revisions.LastOrDefault(revision => revision.At <= published) is not { } revision) continue;
+            var author = revision.Author;
+            cited.Add(new IssueArticle(head.Scope, head.Slug, revision.Revision, revision.Title, revision.Summary,
+                author.Persona ?? author.Principal, author.PersonaId, author.RoleId ?? "Unassigned role")
             {
-                if (reported.Contains(head.Slug)) continue;
-                if (revisions.LastOrDefault(revision => revision.At <= published) is not { } revision) continue;
-                var author = revision.Author;
-                cited.Add(new IssueArticle(head.Scope, head.Slug, revision.Revision, revision.Title, revision.Summary,
-                    author.Persona ?? author.Principal, author.PersonaId, author.RoleId ?? "Unassigned role")
-                {
-                    Reference = head.Scope + "/" + head.Slug + "@" + revision.Revision,
-                    RoleId = author.RoleId, PublishedAtUtc = revision.At,
-                });
-            }
-            issue = issue with { CitedArticles = cited };
+                Reference = head.Scope + "/" + head.Slug + "@" + revision.Revision,
+                RoleId = author.RoleId, PublishedAtUtc = revision.At,
+            });
         }
+        issue = issue with { CitedArticles = cited };
         var presenter = active.FirstOrDefault(a => a.Descriptor.Kind == PersonaKinds.Presenter
             && a.State == PersonaStates.Active);
         var priorEditorTokens = store.List(workspaceId).Where(previous => previous.PeriodStart == issue.PeriodStart)
@@ -231,13 +241,19 @@ public sealed class WeeklyIssueService(
             }
         }
         return store.Publish(issue);
-        }
-        finally { gate.Release(); }
     }
 
     public async Task ComposeDueAllAsync(DateTime nowUtc, CancellationToken ct = default)
     {
-        foreach (var workspace in workspaces.List()) await ComposeDueAsync(workspace.Id, nowUtc, ct: ct);
+        foreach (var workspace in workspaces.List())
+        {
+            try { await ComposeDueAsync(workspace.Id, nowUtc, daily: true, ct: ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            { logger.LogWarning(ex, "Daily issue composition failed for {WorkspaceId}", workspace.Id); }
+            try { await ComposeDueAsync(workspace.Id, nowUtc, ct: ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            { logger.LogWarning(ex, "Weekly issue composition failed for {WorkspaceId}", workspace.Id); }
+        }
     }
 
     private TimeZoneInfo Zone(string workspaceId)

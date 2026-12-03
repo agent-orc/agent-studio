@@ -9,6 +9,9 @@ internal sealed class OperatorFamilyAuthority(AccessSecurityStore security, Pers
 
     internal void ConfirmIssue(HumanPrincipal owner) => security.ConsumePersonaActivationStepUp(owner);
 
+    internal void ConfirmCapacityTrial(HumanPrincipal owner) =>
+        security.ConsumeOwnerStepUp(owner, "Verify a second factor before changing runner capacity.");
+
     internal StandingGrant? CurrentGrant(OperatorFamilyScope scope, OperatorFamilyDefinition family, string? host, string? pinnedGrant = null,
         string? issuer = null)
     {

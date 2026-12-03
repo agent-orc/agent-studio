@@ -5,10 +5,24 @@ import { laneName } from '../../../models/lane-presentation';
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import type { DecisionDetail, DecisionLink } from './decision-detail';
 
-export type DeliveryAction = 'accept' | 'accept-with-reason' | 'send-back';
+export type DeliveryAction = 'accept' | 'accept-with-reason' | 'send-back'
+  | 'accept-and-move-gap' | 'accept-and-move-gap-with-override';
 
 export function isDeliveryAction(id: string): id is DeliveryAction {
-  return id === 'accept' || id === 'accept-with-reason' || id === 'send-back';
+  return id === 'accept' || id === 'accept-with-reason' || id === 'send-back' || isGapAction(id);
+}
+
+export function isGapAction(id: string): id is 'accept-and-move-gap' | 'accept-and-move-gap-with-override' {
+  return id === 'accept-and-move-gap' || id === 'accept-and-move-gap-with-override';
+}
+
+export interface GapCommand {
+  findingId: string;
+  targetKey: string | null;
+  targetLane: string;
+  title: string;
+  work: string;
+  criterion: string;
 }
 
 export interface DeliveryCommand {
@@ -17,6 +31,7 @@ export interface DeliveryCommand {
   idempotencyKey: string;
   reason: string;
   instruction?: string;
+  gap?: GapCommand;
 }
 
 export interface DecisionReceipt {
@@ -38,6 +53,8 @@ export interface DecisionReceipt {
   timeline?: string | null;
   evidence?: DecisionLink[];
   effect?: { lane: string; followUp?: string | null; nextRoundId?: string | null } | null;
+  gapFindingId?: string | null;
+  gap?: { findingId: string; targetKey: string; link: DecisionLink; created: boolean } | null;
   failure?: unknown;
   uncoveredPublication?: string | null;
   proofRoute?: string | null;
@@ -120,4 +137,9 @@ export function staleDecision(value: unknown): boolean {
   const code = decisionErrorCode(value);
   return code === 'stale-decision-evidence' || code === 'stale-card-revision' || code === 'stale-revision'
     || (value instanceof HttpErrorResponse && value.status === 412);
+}
+
+export function reopenDecisionReceipt(project: string, receipt: string): string {
+  const params = new URLSearchParams({ decisionProject: project, decisionReceipt: receipt });
+  return '?' + params.toString() + '#/decision-desk';
 }

@@ -61,9 +61,12 @@ public sealed class HostOrchestratorStoreTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Host_report_permit_queue_restart_reconcile_and_post_processing_form_one_fenced_flow(bool accountAdmission)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Host_report_permit_queue_restart_reconcile_and_post_processing_form_one_fenced_flow(
+        bool accountAdmission, bool handoffBeforeRestart)
     {
         using var temp = new TempDirectory();
         var routing = accountAdmission ? new PermitRoutingAuthority() : null;
@@ -171,6 +174,28 @@ public sealed class HostOrchestratorStoreTests
             default));
         Assert.Equal("host-post-processing-incomplete", incomplete.Code);
 
+        var resultSha = new string('2', 40);
+        var envelope = new ImmutableResultEnvelope(
+            "project",
+            acceptance.Run.RunId,
+            new string('1', 40),
+            resultSha,
+            FencedGitRefs.ImmutableResult(acceptance.Run.RunId, acceptance.Lease.Fence, resultSha),
+            null,
+            new string('3', 64));
+        var envelopeDigest = ResultEnvelopeDigest.Compute(envelope);
+        var handoff = new ResultHandoffRequest(
+            "runner-a",
+            "instance-a",
+            acceptance.Lease.LeaseId,
+            acceptance.Lease.Fence,
+            1,
+            $"handoff:{acceptance.Run.RunId}:{envelopeDigest}",
+            envelopeDigest,
+            envelope);
+        if (handoffBeforeRestart)
+            await first.AcknowledgeResultHandoffAsync(acceptance.Run.RunId, handoff, "runner-a", default);
+
         // Simulate a central process restart while the host process continues.
         var restarted = Store(temp.Path);
         await restarted.InitializeAsync();
@@ -186,21 +211,24 @@ public sealed class HostOrchestratorStoreTests
             work: [runningWork],
             instanceId: "instance-replacement");
         await restarted.AcceptHostReportAsync("runner-a", report3, "runner-a", default);
-        var reconciled = await restarted.ReconcileRunAsync(
-            acceptance.Run.RunId,
-            new RunReconcileRequest(
-                HostOrchestratorContract.Current,
-                "host-a",
-                "instance-replacement",
+        if (!handoffBeforeRestart)
+        {
+            var reconciled = await restarted.ReconcileRunAsync(
+                acceptance.Run.RunId,
+                new RunReconcileRequest(
+                    HostOrchestratorContract.Current,
+                    "host-a",
+                    "instance-replacement",
+                    "runner-a",
+                    acceptance.Lease.LeaseId,
+                    acceptance.Lease.Fence,
+                    3,
+                    LeaseInstanceId: "instance-a"),
                 "runner-a",
-                acceptance.Lease.LeaseId,
-                acceptance.Lease.Fence,
-                3,
-                LeaseInstanceId: "instance-a"),
-            "runner-a",
-            default);
-        Assert.Equal("reconciled", reconciled.Status);
-        Assert.Equal(acceptance.Lease.Fence, reconciled.Lease.Fence);
+                default);
+            Assert.Equal("reconciled", reconciled.Status);
+            Assert.Equal(acceptance.Lease.Fence, reconciled.Lease.Fence);
+        }
 
         await restarted.RegisterRunnerAsync("runner-b", Runner("instance-b", "host-b"), "runner-b", default);
         var duplicate = await restarted.ClaimAsync(new ClaimRequest("runner-b", "instance-b"), "runner-b", default);
@@ -302,31 +330,8 @@ public sealed class HostOrchestratorStoreTests
             "runner-a",
             default);
 
-        var envelope = new ImmutableResultEnvelope(
-            "project",
-            acceptance.Run.RunId,
-            new string('1', 40),
-            new string('2', 40),
-            FencedGitRefs.ImmutableResult(
-                acceptance.Run.RunId,
-                acceptance.Lease.Fence,
-                new string('2', 40)),
-            null,
-            new string('3', 64));
-        var envelopeDigest = ResultEnvelopeDigest.Compute(envelope);
-        await restarted.AcknowledgeResultHandoffAsync(
-            acceptance.Run.RunId,
-            new ResultHandoffRequest(
-                "runner-a",
-                "instance-a",
-                acceptance.Lease.LeaseId,
-                acceptance.Lease.Fence,
-                1,
-                $"handoff:{acceptance.Run.RunId}:{envelopeDigest}",
-                envelopeDigest,
-                envelope),
-            "runner-a",
-            default);
+        if (!handoffBeforeRestart)
+            await restarted.AcknowledgeResultHandoffAsync(acceptance.Run.RunId, handoff, "runner-a", default);
         await restarted.CompleteRunAsync(
             acceptance.Run.RunId,
             new CompleteRunRequest(
@@ -366,7 +371,7 @@ public sealed class HostOrchestratorStoreTests
         var audit = await restarted.ListAuditAsync(0, default);
         Assert.Contains(audit, item => item.Action == "host.report.accepted");
         Assert.Contains(audit, item => item.Action == "work.permit.accepted");
-        Assert.Contains(audit, item => item.Action == "run.reconciled");
+        Assert.Equal(handoffBeforeRestart ? 0 : 1, audit.Count(item => item.Action == "run.reconciled"));
         Assert.Contains(audit, item => item.Action == "post-step.completed");
     }
 

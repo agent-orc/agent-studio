@@ -65,11 +65,29 @@ legend {
 .action-field { font-weight: 600; }
 .action-field small { font-weight: 400; }
 
-textarea {
+textarea, .gap-fields input[type="text"], select {
   @include m.form-control;
 
   min-inline-size: 0;
-  resize: vertical;
+  max-inline-size: 100%;
+}
+
+textarea { resize: vertical; }
+
+.gap-fields {
+  display: grid;
+  gap: var(--studio-spacing-2);
+}
+
+.gap-preview-facts {
+  display: grid;
+  justify-items: start;
+  gap: var(--studio-spacing-1);
+}
+
+.gap-finding {
+  white-space: pre-wrap;
+  color: var(--studio-fg-muted);
 }
 
 .action-buttons {

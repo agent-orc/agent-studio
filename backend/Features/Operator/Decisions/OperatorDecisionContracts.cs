@@ -145,6 +145,7 @@ public sealed record OperatorDecisionFact(
     IReadOnlyList<OperatorOwnerOption>? OwnerOptions = null)
 {
     public string? BatchId { get; init; }
+    internal bool RequiresPersonalApproval { get; init; }
     public AcceptanceCandidate? AcceptanceCandidate { get; init; }
 }
 

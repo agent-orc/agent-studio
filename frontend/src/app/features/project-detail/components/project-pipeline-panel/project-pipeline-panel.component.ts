@@ -42,14 +42,15 @@ import { PipelineStepRowStateComponent } from './pipeline-step-row-state/pipelin
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { PipelineStepEffectiveRouteComponent } from './pipeline-step-effective-route/pipeline-step-effective-route.component';
 import { AspectModelBulkApplyComponent, type AspectAgentSelection } from './aspect-model-bulk-apply/aspect-model-bulk-apply.component';
+import { NonBlockingReviewerComponent } from './non-blocking-reviewer/non-blocking-reviewer.component';
 type StepPatch = Partial<{ enabled: boolean; economyModel: boolean; cliType: string; model: string; thinkingLevel: string | null;
-  prompt: string | null; mode: string; condition: PipelineStepCondition | null; pinMode: 'preference' | 'hard' }>;
+  nonBlockingReviewer: PipelineStepSetting['nonBlockingReviewer']; prompt: string | null; mode: string; condition: PipelineStepCondition | null; pinMode: 'preference' | 'hard' }>;
 /** Per-type project pipeline editor for ordering, activation, agents, prompts, gates, and usage. */
 @Component({
   selector: 'app-project-pipeline-panel', standalone: true,
   imports: [IntegrationConflictsComponent, FormsModule, CliModelSelectorComponent, TooltipDirective, PipelineHealthBlockComponent, GateSlotBoardComponent,
     PipelineStepExecutionComponent, PipelineTypePickerComponent, PipelineStepRowStateComponent, ModelMigrationBadgeComponent,
-    PipelineStepEffectiveRouteComponent, AspectModelBulkApplyComponent, StatusIndicatorComponent],
+    PipelineStepEffectiveRouteComponent, AspectModelBulkApplyComponent, StatusIndicatorComponent, NonBlockingReviewerComponent],
   hostDirectives: [{ directive: PipelineStepFocusDirective, inputs: ['focusStepId'] }],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-pipeline-panel.component.html',
@@ -480,6 +481,8 @@ export class ProjectPipelinePanelComponent {
       pipelineType, stepId,
       enabled: enabled === defaultEnabled ? null : enabled,
       economyModel: economyModel || null,
+      nonBlockingReviewer: patch.nonBlockingReviewer ?? undefined,
+      clearNonBlockingReviewer: patch.nonBlockingReviewer === null || undefined,
       cliType: (patch.cliType ?? cur.cliType ?? '').trim() || null,
       model: (patch.model ?? cur.model ?? '').trim() || null,
       thinkingLevel: thinkingLevel || null,
