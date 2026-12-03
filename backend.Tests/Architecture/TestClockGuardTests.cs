@@ -170,6 +170,8 @@ public sealed partial class TestClockGuardTests
     [InlineData("var stamp = start.ToString(\"HH:mm:ss.fff\");\nvar row = $\"[{stamp}] [system] Started\";", 3)]
     [InlineData("var stamp = $\"{start:HH:mm:ss.fff}\";\nvar row = $\"[{stamp}] [system] Started\";", 3)]
     [InlineData("var stamp = $\"[{start.ToString(\"HH:mm:ss.fff\", CultureInfo.InvariantCulture)}]\";\nvar row = $\"{stamp} [system] Started\";", 3)]
+    [InlineData("var stamp = $@\"[{start.ToString(\"HH:mm:ss.fff\")}]\";\nvar row = $\"{stamp} [system] Started\";", 3)]
+    [InlineData("var stamp = @$\"[{start.ToString(\"HH:mm:ss\")}]\";\nvar row = $\"{stamp} [system] Started\";", 3)]
     [InlineData("var stamp = $\"{start:HH:mm:ss}\";\nvar row = $\"{stamp} [system] Started\";", null)]
     [InlineData("var row = $\"[{start.ToString(\"HH:mm:ss.fff\")}] [system] Started\";", 2)]
     [InlineData("var row = $\"[{start:HH:mm:ss.fff}] [system] Started\";", 2)]
@@ -186,6 +188,8 @@ public sealed partial class TestClockGuardTests
     [InlineData("""var row = "[2026-11-29T23:59:31.000Z] [system] Quoted: \"[23:59:31.000] [stdout] Started\"";""", null)]
     [InlineData("""var row = "[2026-11-29T23:59:31.000Z] [system] Dated\n[23:59:31.000] [stdout] Started";""", 2)]
     [InlineData("""var row = $"[{start:O}] [system] Dated{Environment.NewLine}[23:59:31.000] [stdout] Started";""", 2)]
+    [InlineData("""var row = $"[{start:O}] [system] Quoted: {"{Environment.NewLine}[23:59:31.000] [stdout] Started"}";""", null)]
+    [InlineData(""""var row = $$"""[{{start:O}}] [system] Quoted: "{Environment.NewLine}[23:59:31.000] [stdout] Started" in the message.""";"""", null)]
     [InlineData("""var row = "[2026-11-29T23:59:31.000Z] [system] Display: \\n[23:59:31.000] [stdout] Started";""", null)]
     [InlineData("// [23:59:31.000] [system] Started", null)]
     public void Guard_flags_time_only_cli_log_fixtures_mixed_with_wall_clock_reads(string fixture, int? rowLine)
@@ -256,8 +260,10 @@ public sealed partial class TestClockGuardTests
             var usesEscapes = !prefix.Contains('@') && !literal.StartsWith("\"\"\"", StringComparison.Ordinal);
             foreach (Match row in TimeOnlyCliLogRow().Matches(literal))
             {
+                var newline = row.Groups["newline"];
+                // A newline expression inside quoted message text is masked in code.
                 if ((row.Groups["escape"].Success && !usesEscapes)
-                    || (row.Groups["newline"].Success && !prefix.Contains('$')))
+                    || (newline.Success && !code.AsSpan(start + newline.Index, newline.Length).SequenceEqual(newline.ValueSpan)))
                     continue;
 
                 var rowStart = start + row.Groups["row"].Index;
@@ -337,10 +343,11 @@ public sealed partial class TestClockGuardTests
         + LegacyFormat + @"""(?:\s*,\s*[\w.]+)?\s*\)";
     private const string InterpolatedTime = @"\{\s*(?:[\w.]+\s*:" + LegacyFormat
         + "|" + FormattedTime + @"\s*)\}";
+    private const string InterpolatedStringStart = @"(?:\$@?|@\$)""";
 
     [GeneratedRegex(
         @"(?:\A""+|(?<=\n)[ \t]*|(?<escape>(?<!\\)(?:\\\\)*\\n)"
-        + @"|(?<newline>(?<!\{)\{\s*(?:System\.)?Environment\.NewLine\s*\}))"
+        + @"|(?<!\{)\{\s*(?<newline>(?:System\.)?Environment\.NewLine)\s*\})"
         + @"(?<row>\[(?:" + LegacyTime + "|" + InterpolatedTime
         + @"|(?<bracketed>)\{\s*(?<local>[A-Za-z_]\w*)\s*\})\]|\{\s*(?<local>[A-Za-z_]\w*)\s*\})[ \t]+"
         + Channel)]
@@ -355,8 +362,8 @@ public sealed partial class TestClockGuardTests
     private static partial Regex LocalAssignment();
 
     [GeneratedRegex(
-        @"\G\s*(?:(?<bracketed>""\[" + LegacyTime + @"\]""|\$""\[" + InterpolatedTime
-        + @"\]"")|""" + LegacyTime + @"""|\$""" + InterpolatedTime + @"""|" + FormattedTime + @")\s*;")]
+        @"\G\s*(?:(?<bracketed>""\[" + LegacyTime + @"\]""|" + InterpolatedStringStart + @"\[" + InterpolatedTime
+        + @"\]"")|""" + LegacyTime + @"""|" + InterpolatedStringStart + InterpolatedTime + @"""|" + FormattedTime + @")\s*;")]
     private static partial Regex TimeOnlyTimestampValue();
 
     [GeneratedRegex(@"\b20\d\d-[01]\d-[0-3]\d|\bnew\s+(?:System\.)?Date(?:Time(?:Offset)?|Only)\s*\(\s*20\d\d\s*,")]
