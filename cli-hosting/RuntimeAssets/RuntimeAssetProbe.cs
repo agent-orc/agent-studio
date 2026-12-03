@@ -98,7 +98,7 @@ public static class RuntimeAssetProbe
                 ? checks : default;
 
         // The synthetic .NET path makes the legacy production selector open the policy.
-        apply.Invoke(null, [root, declared, selection, new[] { "backend/RuntimeAssetFixture.cs" }]);
+        apply.Invoke(null, WithDefaults(apply, root, declared, selection, new[] { "backend/RuntimeAssetFixture.cs" }));
         if (rows.ValueKind != JsonValueKind.Array) return;
         var expected = rows.EnumerateArray().Where(row => row.ValueKind == JsonValueKind.Object)
             .SelectMany(row => row.EnumerateObject())
@@ -108,13 +108,19 @@ public static class RuntimeAssetProbe
         if (expected.Count == 0) return;
 
         // An unfiltered plan must freeze every mandatory class into a proof obligation.
-        var result = apply.Invoke(null, [root, declared, selection, null])!;
+        var result = apply.Invoke(null, WithDefaults(apply, root, declared, selection, null))!;
         var observed = ((IEnumerable)Property(result, "Commands")!).Cast<object>()
             .Select(command => Property(command, "RequiredTests")).OfType<object>()
             .SelectMany(proof => (IEnumerable<string>)Property(proof, "Classes")!).ToHashSet(StringComparer.Ordinal);
         if (!expected.SetEquals(observed))
             throw new InvalidDataException("The reader did not preserve requiredClasses as test receipt obligations.");
     }
+
+    // Readers may add optional parameters; pass their declared defaults.
+    private static object?[] WithDefaults(MethodInfo method, params object?[] leading)
+        => method.GetParameters().Select((parameter, index) => index < leading.Length ? leading[index]
+            : parameter.HasDefaultValue ? parameter.DefaultValue
+            : throw new MissingMethodException($"{method.Name} requires parameter {parameter.Name}.")).ToArray();
 
     private static object? Property(object value, string name) => value.GetType().GetProperty(name)?.GetValue(value);
 

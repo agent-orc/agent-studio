@@ -20,6 +20,7 @@ public sealed class RuntimeAssetPublicationTests : IDisposable
     private const string Revision = "f2b1d3e8757e62c190c15a1eedbd812782ff2de8";
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Single_and_batch_publication_preserve_target_on_unavailable_evidence()
     {
         var (repo, origin, baseline, candidate) = Seed();
@@ -34,6 +35,7 @@ public sealed class RuntimeAssetPublicationTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Receipt_reuse_binds_the_cohort_and_exact_remote_tip()
     {
         if (OperatingSystem.IsWindows()) return; // The release fixture is a portable sh executable.
@@ -88,6 +90,7 @@ public sealed class RuntimeAssetPublicationTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Extensionless_helper_invoked_by_a_declared_script_requires_a_receipt()
     {
         var repo = _work.Directory("helper-source");
@@ -118,6 +121,7 @@ public sealed class RuntimeAssetPublicationTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Null_catalog_row_is_unavailable_evidence()
     {
         var (repo, origin, baseline, candidate) = Seed();
