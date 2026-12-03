@@ -24,7 +24,7 @@ public sealed class RemoteBuildTestGateRunnerTests
             RelocationTransportFactory = section => { sections.Add(section); return healthy; },
         };
         var request = Request() with { Project = "Fixture", JobId = "held" };
-        using (new GateEnvironmentRelocationScope("RemoteGate:ShardHosts:0", "Fixture", "held"))
+        using (new GateEnvironmentRelocationScope("RemoteGate:ShardHosts:0", "shard-0", "Fixture", "held"))
         {
             var result = await runner.RunAsync(request, [], null, PostStepMode.Fail,
                 TimeSpan.FromMinutes(1), CancellationToken.None);
@@ -50,11 +50,44 @@ public sealed class RemoteBuildTestGateRunnerTests
         {
             RelocationTransportFactory = _ => healthy,
         };
-        using var placement = new GateEnvironmentRelocationScope("RemoteGate:ShardHosts:0", "Fixture", "held");
+        using var placement = new GateEnvironmentRelocationScope("RemoteGate:ShardHosts:0", "shard-0", "Fixture", "held");
         var result = await runner.RunAsync(Request() with { Project = "Fixture", JobId = "held" },
             [], null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
         Assert.Equal(BuildTestGateFailureKind.MissingSource, result.FailureKind);
         Assert.Equal(0, primary.Calls);
+    }
+
+    [Fact]
+    public async Task RelocationRefusesASectionWhoseHostNoLongerMatchesTheReservation()
+    {
+        var healthy = new RecordingTransport();
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["RemoteGate:ShardHosts:0:SshHost"] = "replaced-gate",
+        }).Build();
+        var runner = new RemoteBuildTestGateRunner(new RecordingTransport(), NullLogger<RemoteBuildTestGateRunner>.Instance,
+            configuration: configuration)
+        {
+            RelocationTransportFactory = _ => healthy,
+        };
+        using var placement = new GateEnvironmentRelocationScope("RemoteGate:ShardHosts:0", "shard-0", "Fixture", "held");
+        var result = await runner.RunAsync(Request() with { Project = "Fixture", JobId = "held" },
+            [], null, PostStepMode.Fail, TimeSpan.FromMinutes(1), CancellationToken.None);
+        Assert.Equal(BuildTestGateFailureKind.Environment, result.FailureKind);
+        Assert.Equal(0, healthy.Calls);
+    }
+
+    [Fact]
+    public void Pinned_relocation_options_refuse_a_replaced_section_host()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["RemoteGate:WorkerPath"] = "/opt/agentstudio/worker",
+            ["RemoteGate:ShardHosts:0:SshHost"] = "replaced-gate",
+        }).Build();
+        Assert.Equal("replaced-gate", RemoteGateOptions.Read(configuration, "RemoteGate:ShardHosts:0").Host);
+        Assert.Throws<InvalidOperationException>(() =>
+            RemoteGateOptions.Read(configuration, "RemoteGate:ShardHosts:0", pinnedHost: "shard-0"));
     }
 
     [Fact]

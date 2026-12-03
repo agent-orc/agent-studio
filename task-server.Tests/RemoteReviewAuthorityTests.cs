@@ -1,5 +1,6 @@
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Tokens;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
@@ -306,6 +307,73 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
     }
 
     [Fact]
+    public async Task Code_quality_settlement_preserves_per_finding_receipts_and_prices_both_calls()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var pricing = new TokenEconomyPriceProvider();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }),
+            clock, new ApplicationResultFinalizationSummaryGenerator(), null, null, reviewPricing: pricing);
+        await store.InitializeAsync();
+        const string finderModel = "gpt-6.2-sol";
+        const string verifierModel = "claude-opus-5-5";
+        var command = new ReviewCommandDto("aspect-code-quality", "code-quality", "codex", [],
+            ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Find defects.",
+            CliType: "codex", Model: finderModel, ThinkingLevel: "high")
+        {
+            FindingVerifier = new("claude", verifierModel, "medium", true),
+        };
+        await SeedReviewSubjectAsync(store, plan: new([command], ["code-quality"], IntegrationRef: "refs/heads/develop"));
+        await RegisterReviewerAsync(store, "review-a", "instance-a", "host-a");
+        await AdvertiseCheckoutAsync(store, "review-a", "instance-a", "ready");
+        var claim = await store.ClaimReviewAsync(new("review-a", "instance-a"), "review-a", default);
+        var report = PassingReport(claim);
+        var at = clock.GetUtcNow().UtcDateTime;
+        var proposed = new ReviewFindingClaim("feature.txt", "A feature needs a header", "The first feature is skipped", "feature.txt:1");
+        var falseAlarm = new ReviewFindingClaim("feature.txt", "A feature needs a name", "The name is not validated", "feature.txt:2");
+        report = report with
+        {
+            Outcome = "ProductFailure",
+            Workspace = report.Workspace with { ChangedPaths = ["feature.txt"] },
+            Commands = [Assert.Single(report.Commands) with
+            {
+                StartedAt = at.AddSeconds(-1),
+                FinishedAt = at,
+                ModelUsage = [new(null, 1000, 200, 300, 0, false, finderModel, ModelSource: "requested-fallback")],
+            }],
+            Verdicts = [new("code-quality", "block", CodeQualityReviewPolicy.Confirmed, "Finder summary", "feature.txt:1", "header")
+            {
+                FindingVerification = new("block", CodeQualityReviewPolicy.Confirmed, "Finder summary", "feature.txt:1", "header", null,
+                    [new(proposed, "confirmed", "feature.txt:1", "The reader skips the first feature", "block"),
+                     new(falseAlarm, "unconfirmed", "feature.txt:2", "The parser checks the name", "block")],
+                    new(at, [new(verifierModel, 2000, 100, 50, 25, false)])),
+            }],
+        };
+
+        var attemptId = claim.Attempt!.AttemptId;
+        var settled = await store.ReportReviewAsync(attemptId, report, "review-a", default);
+        Assert.Equal("ProductFailure", settled.Outcome);
+        Assert.Equal(settled, await store.ReportReviewAsync(attemptId, report, "review-a", default));
+        await using var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False");
+        await connection.OpenAsync();
+        await using var sql = connection.CreateCommand();
+        sql.CommandText = "SELECT report_json FROM review_attempts WHERE id = $id";
+        sql.Parameters.AddWithValue("$id", attemptId);
+        var json = Assert.IsType<string>(await sql.ExecuteScalarAsync());
+        var stored = JsonSerializer.Deserialize<ReviewReportRequest>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var verification = Assert.Single(stored.Verdicts).FindingVerification!;
+        Assert.Equal("Finder summary", verification.FinderSummary);
+        Assert.Equal(["block", "concern"], verification.Findings.Select(finding => finding.Disposition));
+        Assert.Equal(proposed.Violation, Assert.Single(stored.FindingRound!.OpenFindings).Violation);
+        var expected = pricing.Estimate(finderModel, 1000, 200, 300, 0, at).Total
+            + pricing.Estimate(verifierModel, 2000, 100, 50, 25, at).Total;
+        Assert.True(expected > 0);
+        Assert.Equal(expected, stored.Cost?.EstimatedUsd);
+        Assert.Equal(expected, stored.Cost?.CodeQualityEstimatedUsd);
+        Assert.True(stored.Cost?.UsesPinnedModel);
+    }
+
+    [Fact]
     public async Task Stored_review_subject_limits_dotnet_test_cpu_before_it_becomes_immutable()
     {
         using var temp = _fixture.CreateDirectory();
@@ -373,6 +441,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         var claim = await store.ClaimReviewAsync(
             new ReviewClaimRequest("review-a", "review-instance-a"), "review-a", default);
         Assert.Equal(source.SubjectId, claim.Subject!.SubjectId);
+        Assert.Equal(new ReviewDeliveryRange(new string('1', 40)), claim.Subject.DeliveryRange);
         Assert.Equal(ResultSha, claim.Subject.ExpectedResultSha);
         Assert.NotEqual(source.SourceRunId, claim.Attempt!.AttemptId);
 
@@ -2501,7 +2570,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 repeatPriorDefect ? previousSummary : "Loading an existing workbench record discards its saved configuration.",
                 EvidenceChecked: repeatPriorDefect
                     ? "docs/concept/workbench.json new workbench branch of ResolveDefaultWorkspace"
-                    : "docs/concept/workbench.json",
+                    : "docs/concept/workbench.json LoadWorkspace",
                 Missing: repeatPriorDefect ? previousGap : "The reader must preserve the saved configuration on load.")
             {
                 PreviousEvidenceChecked = previousRechecked ? previousEvidence : null,
@@ -2644,7 +2713,33 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
     }
 
     [Fact]
-    public async Task Coding_agent_verdict_citing_changed_file_keeps_existing_delivery_grade()
+    public async Task Repeat_claim_recovers_the_first_accepted_range_for_the_same_delivery()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path, new ManualTimeProvider(CheckoutFixtureAt));
+        await store.InitializeAsync();
+        var first = await SeedReviewSubjectAsync(store);
+        await RegisterReviewerAsync(store, "review-a", "instance-a", "host-a");
+        var claim = await store.ClaimReviewAsync(new("review-a", "instance-a"), "review-a", default);
+        var report = PassingReport(claim);
+        var priorBase = new string('b', 40);
+        var tip = new string('c', 40);
+        report = report with { Workspace = report.Workspace with
+            { IntegrationRef = first.Plan.IntegrationRef, MergeBaseSha = priorBase, IntegrationTipSha = tip } };
+        Assert.Equal("Pass", (await store.ReportReviewAsync(claim.Attempt!.AttemptId, report, "review-a", default)).Outcome);
+        var repeat = await store.CreateReviewSubjectAsync(new(first.TaskId, first.SourceRunId, first.RepositoryId,
+            first.RepositoryUrl, first.ExpectedResultSha, first.ResultRef, null, null, first.CodingHostId,
+            first.ReviewPolicyHash, first.Plan, "repeat-review"), "orchestrator", default);
+        var fresh = await store.ClaimReviewAsync(new("review-a", "instance-a"), "review-a", default);
+        Assert.Equal(repeat.SubjectId, fresh.Subject!.SubjectId);
+        Assert.Equal(new ReviewDeliveryRange(priorBase, claim.Attempt.AttemptId, tip), fresh.Subject.DeliveryRange);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Coding_review_grades_changed_paths_or_reports_the_missing_delivery_range(bool contained, bool unavailable)
     {
         using var temp = _fixture.CreateDirectory();
         var store = Store(temp.Path, new ManualTimeProvider(CheckoutFixtureAt));
@@ -2665,7 +2760,9 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         {
             Workspace = PassingReport(claim).Workspace with
             {
-                ChangedPaths = ["docs/implementation.md"],
+                MergeBaseSha = contained ? ResultSha : new string('1', 40),
+                ChangedPaths = contained ? [] : ["docs/implementation.md"],
+                DeliveryChangedPaths = contained && !unavailable ? ["docs/implementation.md"] : null,
             },
             Verdicts = [new ReviewVerdictDto(
                 "requirements", "block", "RemoteAspectVerdict",
@@ -2674,11 +2771,15 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 Missing: "specified behavior")],
         };
 
+        if (unavailable)
+            request = request with { Outcome = "ReviewInfra", FailureClassification = ReviewDeliveryRange.Unavailable,
+                Commands = [], Artifacts = [], Verdicts = [], Summary = "Original delivery range unavailable." };
+
         var report = await store.ReportReviewAsync(
             claim.Attempt!.AttemptId, request, "review-a", default);
 
-        Assert.Equal("ProductFailure", report.Outcome);
-        Assert.Equal("ReviewFinding", report.FailureClassification);
+        Assert.Equal(unavailable ? "ReviewInfra" : "ProductFailure", report.Outcome);
+        Assert.Equal(unavailable ? ReviewDeliveryRange.Unavailable : "ReviewFinding", report.FailureClassification);
     }
 
     [Fact]

@@ -54,6 +54,14 @@ approval for one of those projects, the owner uses
 with `{ "approved": true }`; revocation uses `false`. This grant does not
 provide host, credential, merge, or promotion access.
 
+For a signed-in user, `GET /api/v1/studio/auth/status` returns two boolean
+fields. `user.hasPasskey` reports whether the account has a registered passkey.
+`user.hasFactor` reports whether it has an enrolled authenticator or a passkey.
+If `POST /api/v1/studio/auth/step-up` receives an authenticator code from an
+already accepted time step within the matching window, it returns HTTP 401
+with `code` set to `totp-already-used`. Retry with the next authenticator code
+or an unused recovery code.
+
 ## First owner
 
 1. The installer creates `owner_bootstrap_code` beside the service
@@ -136,13 +144,20 @@ Choose the coding role to let the host read and push repositories. Choose the
 review role to grant read access. The GitHub App supplies short-lived repository
 tokens automatically.
 
-Owner session required (`403 owner-role-required` for operators and viewers;
-`401` for the edge bearer without a session):
+An owner session is required. Operators and viewers receive
+`403 owner-role-required`. An edge bearer without a session receives `401`.
 
-```bash
-# From the owner's administration client, through the edge.
+Coding enrolment requires a passkey or authenticator step-up on the same
+Task Server session within five minutes. Use `POST /api/v1/studio/auth/step-up`
+and then issue the code. Each successful coding grant consumes that proof.
+This applies to coding join issuance, direct grants of coding scopes and
+additions or replacements of coding assignments in the host ledger.
+
+For terminal issuance, follow the [join-token CLI authentication prerequisites](./multi-machine.md#join-token-cli-authentication).
+
+```http
 POST /api/v1/management/enrolments
-{"principalId":"runner:build-02","kind":"runner","runnerId":"build-02","timeToLiveSeconds":900}
+{"principalId":"runner:build-02","kind":"runner","runnerId":"build-02","hostId":"build-02","role":"coding","timeToLiveSeconds":900}
 ```
 
 Copy only `enrolmentCode` into a mode-600 file on the target host over SSH.
@@ -171,12 +186,22 @@ Denials are one generic `401 enrolment-denied`; the audit log records the
 precise reason (unknown, consumed, revoked, expired, installation mismatch,
 principal exists). A consumed code therefore exposes a stolen replay.
 Issuing a new code for the same principal withdraws the earlier unused one.
-To give an existing coding runner write access, issue an enrollment for the
-same active runner principal and runner ID with `"repositoryWrite": true`.
-Redeem it into a new owner-only credential file. Redemption revokes the old
-credential, so install the new file and restart the runner service before it
-resumes work. An enrollment for a revoked principal or one with a mismatched
-identity is rejected with `409 principal-exists`.
+A coding code carries the installation, runner and host binding server-side.
+Run on the host whose configured Task Server registration host ID matches
+`hostId`. The host ID is a logical name. Transfer the file through the owner's
+trusted administration channel.
+
+After a fresh step-up, the owner can reissue a code for the same runner, host
+and role to resume an interrupted install. To give an existing coding runner
+write access, follow the same process with `"repositoryWrite": true` for the
+same active runner principal and runner ID. Redeem the replacement code into a
+new owner-only credential file. Redemption revokes the previous credential, so
+install the new file and restart the runner service before it resumes work.
+An enrolment for a revoked principal or one with a mismatched identity is
+rejected with `409 principal-exists`.
+
+Routine same-scope rotation uses `/management/principals/{id}/rotate`.
+Pending coding codes minted before this step-up requirement must be reissued.
 
 ## Loss of a host
 
@@ -248,16 +273,30 @@ It runs `git ls-remote` for the integration ref and a dry-run push
 against the **registered** origin, then posts the receipt to
 `POST /api/v1/runners/{runnerId}/project-probes/{projectId}`. The verdict is
 `admitted` only if the observed fetch and push URLs equal the registered origin
-and both succeed. A probe that passed through a runner fallback remote
+and both succeed. The review daemon fetches the registered origin and receives
+an `admitted-read` verdict. That receipt admits read access for review only.
+A probe that passed through a runner fallback remote
 (`runner.env.template` fallback Git URLs) is stored as
 `fallback-remote-only`, not admitted. Fallback remotes are diagnostic only.
-`GET /api/v1/projects/{projectId}/repository` lists the registration and
-every host's latest receipt.
 Claim admission for a registered project reads the selected runner's latest
-receipt. A missing or failed receipt denies that runner's claim. A successful
+receipt. Coding requires an admitted write receipt less than ten minutes old. A successful
 probe from another runner does not admit this host. Re-probe after a repository
 or credential change; the latest result replaces the earlier receipt. Legacy
 projects without a registration retain their existing placement behavior.
+
+### Repository status API
+
+`GET /api/v1/projects/{projectId}/repository` requires `tasks:read` and returns
+HTTP 404 when the project has no repository registration. A successful response
+includes `registration`, the latest receipt per runner in `probes`, and these
+fields for evaluating first-run readiness.
+
+| Field | Meaning |
+| --- | --- |
+| `codingPlacement` | The project placement object, or `null` when the project has no explicit placement. Match the coding runner against `requiredCapabilities` and `pinnedRunnerId` when a pin is set. The object also includes `projectId`, `maxParallelism`, `version`, and `updatedAt`. |
+| `reviewProviders` | The distinct provider keys used by agent commands in the project review plan. Each command uses its selected route's `cliType`, then its configured `cliType`, then `fileName` as a fallback. `null` means no plan exists. An empty array means a plan exists and requires no provider login. The checklist still requires a review runner for `reviewed-publication` when there is no plan. |
+| `requireDifferentHostFailureDomain` | When `true`, the review runner must be in a different host failure domain from the coding runner. Defaults to `false` when there is no review plan or the plan omits the setting. |
+| `requireHostProjectPolicy` | When `true`, each candidate host needs a project policy that allows this project. When `false`, a host may lack a policy, and any configured policy still applies. |
 
 ## Upstream failure
 

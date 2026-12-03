@@ -390,6 +390,16 @@ public sealed class PlatformRepositoryGitProof(
                 directory, environment: env, ct: ct);
             if (!(await Git("init", "-q")).Success)
                 return new(binding.Purpose, binding.Origin, false, false, binding.RequiresPush, "git-init-failed");
+            if (binding.RequireExactRemote)
+            {
+                var configured = await Git("remote", "add", "origin", remote);
+                var fetchUrl = await Git("remote", "get-url", "--all", "origin");
+                var pushUrl = binding.RequiresPush ? await Git("remote", "get-url", "--push", "--all", "origin") : null;
+                if (!configured.Success || !fetchUrl.Success || fetchUrl.StdOut.Trim() != remote
+                    || pushUrl is not null && (!pushUrl.Success || pushUrl.StdOut.Trim() != remote))
+                    return new(binding.Purpose, binding.Origin, false, false, binding.RequiresPush, "origin-mismatch");
+                remote = "origin";
+            }
             var fetch = await Git("fetch", "--no-tags", "--", remote, binding.Ref ?? "HEAD");
             if (!fetch.Success)
                 return new(binding.Purpose, binding.Origin, false, false, binding.RequiresPush, "fetch-failed");

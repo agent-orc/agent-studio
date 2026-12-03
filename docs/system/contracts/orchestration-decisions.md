@@ -1207,8 +1207,48 @@ handoff. The fixed bridge reserve covers bridge activity outside the claim
 authority. Set it to zero only after verifying that no such activity can run
 on the machine. Hosts without a profile retain legacy slot admission.
 
-This contract covers authority-side CPU accounting. Host launch enforcement,
-memory limits and use of the new acknowledgement by role daemons belong to H8.
+H8 (AGT-4404) implements recorded D2 A and D6 A. A physical profile with
+`resources` adds aggregate memory bytes and task count ceilings, fixed bridge
+reserves, and memory bytes and tasks per granted half-core. The authority pins
+all three launch limits in the claim transaction. New claims on that profile
+require both the exact applied allocation version and verified host launch
+readiness. Unsettled attempts without pinned limits hold admission during
+the first switch to enforcement. Lowering a limit preserves pinned grants.
+
+A profiled review holds its grant through report acceptance until the fenced
+workspace cleanup is acknowledged. A claimed gate can confirm containment
+after terminal settlement. A restarted post adapter can confirm container
+cleanup for its exact old attempt and fence from its current registered host
+instance. `POST /api/v1/post-work/attempts/{attemptId}/containment` requires
+`reviews:write` and applies the runner principal check to `authority.executorId`.
+The JSON body contains `authority` (`executorId`, `instanceId`, `leaseId`,
+`fence`, and `authorityEpoch` from the original attempt) and
+`currentInstanceId` (the executor's current registered instance on the same
+host). A successful confirmation or replay returns HTTP 200 with JSON `true`.
+Containment has no outcome or publication authority.
+
+## Bounded coding placement (AGT-4406)
+
+`HostPlacementPolicy` owns the H10 D6 A eligibility and preference rules.
+The Task Server supplies the current advertisement, Ready entry, and the
+warm peer's eligibility through the existing capability, reservation, project
+and account-admission paths. Both coding claim transports make the decision
+inside the write transaction before minting the lease and fence. An
+unavailable peer or an expired Ready window yields no locality hold. The
+existing shadow journal records the comparison.
+
+A runner host in the cohort sends `codingPlacement` (`requiredCapabilities`,
+`allocationVersion`, `physicalLaunchReady`) with each `POST` host report. The
+Task Server stores the poll with its own receive time; a report counts as
+fresh when the server receive time is less than `CodingPollLifetime` after
+`observedAt`, so a runner clock that leads the server is accepted. A report
+without `codingPlacement`, or an old snapshot, is stored with zero free slots.
+Permit acceptance must quote the `reportSequence` of the latest accepted
+report, and that poll must still be within `CodingPollLifetime` on the server
+clock. Otherwise, or when the canary prefers a warm peer, acceptance returns
+HTTP 409 with code `coding-poll-stale`, `host-slots-unavailable`,
+`host-advertisement-stale`, `warm-repository-preference` or another
+eligibility reason recorded in the shadow receipt.
 
 ## Author-check admission and lifecycle (AGT-4458)
 
@@ -1221,4 +1261,134 @@ that exact attempt and fence. At the independently enforced hard deadline the
 server can return the grant without treating the worker as a verifier. Author
 checks use their own post-work kind, with no review, gate, or lane action.
 On a profiled host, a check charges its pinned half-cores to the parent
-allocation. The fixed bridge-gate reserve covers bridge work on that host.
+allocation. Admission leaves enough CPU for the larger of the review and gate
+charges, plus a shared enrollment slot where configured. The fixed bridge-gate
+reserve covers bridge work on that host and is accounted for separately.
+
+## Operator family admission (AGT-4293)
+
+The FO-7 and FO-13 implementation follows FO-D2 B, FO-D3 B and FO-D5 B in
+the [operator persona Dossier](../../operator-persona/index.html). The
+admission service is a synchronous authorization fence at the receiving host.
+It uses the pure decision library through `AiOperatorDecisionGateway` in
+both transition modes. A background decision routed through
+`OperatorDecision` is still subject to this fence at application.
+
+The project API lives under `/api/projects/{project}/operator-admission/{family}`.
+The project handle resolves to its canonical workspace and project before any
+read or write. The family selects one typed operation from the server
+allowlist. The server selects the IAM operation and issuer.
+
+- `POST /preview` takes `requestId`, `caseId`, `caseRevision` and
+  `adviceRevision`. It returns a durable `would-apply`, `would-refuse` or
+  `human-required` receipt. Reusing the same request ID with changed input
+  returns a conflict. A valid permit records the normalized typed arguments
+  from the case, target generation and revision, actor, scope, lease and
+  attention snapshot, a one-effect bound, expiry, compensation and a digest
+  covering the permit. Its lifetime is at most ten minutes.
+- `GET /review` returns the paired-case cohort, prospective and retrospective
+  counts, candidate count, observation days, and provenance, unsafe eligible
+  advice and quality counts with denominators and unknowns. An exact host
+  query is required for host families. `POST /rating` records an Owner
+  judgment for the current case revision. Incomplete or ambiguous pairing
+  stays visible. The cohort uses the selected project's mapped case families,
+  with host candidate counts drawn from the exact host's frozen evidence.
+- `GET /state` returns the family state for the project. `POST /enable`
+  requires a human Owner, fresh step-up, eligible current review revision,
+  scoped live fleet persona grant, explicit expiry and a registered handler.
+  Eligibility requires seven days, 30 prospective cases, five candidate
+  cases, at least 90 percent provenance and 90 percent useful advice or
+  correct deferrals both overall and for the candidate family, and no unsafe
+  or unreviewed eligible candidate advice. `POST /disable` requires the
+  Owner and a reason. A serious safety miss closes the affected family in
+  the workspace and starts a fresh review cohort. The earlier history is
+  retained. A revoked activation grant or stop-all closes admission.
+  Local issuance holds the case-store revision through the journal write.
+  With a standalone Task Server, the case authority compares and records the
+  reviewed snapshot and authorization ID before the admission journal publishes
+  the control. A changed snapshot returns a conflict and leaves the family state unchanged.
+- `POST /permits/{permit}/apply` and `POST /permits/{permit}/undo` require a
+  human Owner and project operation access. An opt-in server adapter can use
+  the same admission service after its own authority checks. A fleet persona
+  can record previews using its scoped publication grant. Execution
+  credentials stay with the receiving platform. Testing-strategy requests remain
+  `human-required`, with confirmation through the existing exact-request T2 approval path. Reserved
+  or unexplained queue waits refuse a restart request.
+
+The installation journal durably reserves a write key and target before the
+platform call. It counts up to four effects per workspace per UTC day,
+including compensation, and blocks repeated effects on a case until facts
+change. One unsettled intent reserves each card or host. If the authoritative
+writer cannot establish the result, the intent remains pending. Retries
+reconcile the same key before evaluating current admission. Only definitive
+proof of non-application allows replay. A receipt recovered from the writer
+survives later grant revocation or expiry.
+
+Later handlers attach to the existing keyed receiving writer. After its waits,
+the receiver passes the synchronous keyed mutation to admission while holding
+its target fence. For apply and undo, admission checks the authoritative case
+revision and permit expiry immediately before invoking that mutation and holds
+the case-store lock through the durable write. The receiver checks the expected
+target revisions and lease within that mutation. Case reads through a standalone
+Task Server support review but cannot authorize effects without a receiver-side
+case fence. Admission
+holds the journal lock until the receiver finishes the keyed write. A family
+disable during that commit returns a conflict and can be retried. Every IAM
+and persona save, including grant revocation and stop-all, waits on an
+authority fence that admission holds from its final grant check until the
+receiver has committed; a change saved between check and fence repeats the
+check. The receiver
+returns its durable receipt and post-effect revision. Compensation compares
+that exact post-effect revision with the live target and rechecks case, grant,
+lease, attention and bounds.
+
+The optional `artifact-retry` handler uses this admission path for a build
+permission. A prospective `fleet.deploy` case names the original deploy request
+as its generation. The handler matches its scope, host and exact artifact
+arguments to a failed build offer in the private deploy journal. It commits one
+permission under the journal lock and reconciles the permission receipt by write
+key. The [build coordinator](../../operations/setup/networked-deploy.md#retry-one-artifact-build)
+consumes or cancels that permission and records the build outcome. The deploy
+plan and switch approval retain their own authority.
+
+### Confirmed runner capacity trial (AGT-4294)
+
+This adapter implements FO-D6 option B on the backend client capacity record.
+The `capacity-trial` family uses a prospective `fleet.pressure` case. Its
+`runner-capacity-trial` advice names the runner ID in `host`, exactly one
+`field` (`max-parallelism`, `target-load` or `profile`), and a `target` with
+either `number` or `profile`. Include `approvedMin` and `approvedMax` for a
+numeric field or `approvedProfiles` for a profile. Include `endsAt`,
+`workloadMix`, `stopLoadPerCore`, and the restore authority
+`fresh-settings-owner-confirmation`. An optional `localOperatorStep` may name
+`confirm-local-limit-and-reload`.
+
+Use the ordinary OP-06 preview. It records the central baseline and revision,
+host instance and local limit revision, effective ceiling, Ready count, and
+fresh pressure. A workspace settings Owner posts the permit's
+`approvalDigest` as `digest` to `/permits/{permit}/confirm-capacity-trial`
+after a fresh second factor. The receiver rechecks the case, revisions,
+routing, host pressure and conflicting trials before committing the one-field
+edit and receipt together. A local limit change or reload needs its own
+operator confirmation. The trial leaves Ready ordering and dependency
+handling with the dispatcher.
+
+`GET /permits/{permit}/capacity-trial` returns the receipt and live
+configured and observed values. Claims count distinct, fenced coding leases
+from the selected project during the window. Peak active slots are host-wide
+observations. The receipt shows an unattained max-parallelism target when the
+observed peak falls short or the peak is unknown. A trial stops measuring at
+expiry, on a pressure breach, or if its observed context is lost. A stopped
+trial with the original applied revision requests restore. The settings Owner
+can confirm `/permits/{permit}/restore-capacity-trial` using the receipt's
+`restoreDigest` and a fresh second factor. Restore compares the committed
+central revision and returns the saved baseline. Confirmation and restore
+replay by permit ID, including after process restart.
+
+Optional Owner-supplied `comparison` evidence at restore includes two arms,
+each with `start`, `end`, `codingPublications`, `workloadMix`, and
+`evidenceReference`. The receipt assesses higher throughput only for equal
+windows of at least 24 hours with at least 20 comparable coding publications
+per arm. Counts and evidence references are Owner attestations. The
+standalone Task Server runtime-capacity authority returns an unsupported
+preview for this backend adapter.

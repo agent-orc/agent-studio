@@ -88,7 +88,7 @@ export WatchPaths__0__RootPath="${PW_E2E_CHECKOUT}"
 export WatchPaths__0__RepositoryPath="${PW_E2E_CHECKOUT}"
 
 case "${PW_E2E_PROFILE:-standard}" in
-  standard) ;;
+  standard|project-registration) ;;
   # operator-cli: a fresh networked monolith of its own, so the studio-op spec
   # bootstraps its Owner and API token without sharing first-run state.
   # networked-checkout: a networked monolith whose project is URL-registered,

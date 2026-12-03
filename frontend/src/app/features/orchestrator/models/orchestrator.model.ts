@@ -48,6 +48,27 @@ export interface OrchestratorLogEntry {
   startedAt?: string | null;
   finishedAt?: string | null;
   userOverride?: { at: string; newDirection: string } | null;
+  /** ED-11: present on a Magazine owner-attention row. */
+  magazine?: MagazineOwnerAttention | null;
+}
+
+/**
+ * The Magazine article revision a Feed row cites because it asks the owner to
+ * act. Mirrors backend `MagazineOwnerAttentionLink`. `status` is `open` only
+ * while the request is actionable; the article remains the authority.
+ */
+export interface MagazineOwnerAttention {
+  eventId: string;
+  scope: string;
+  slug: string;
+  revision: number;
+  currentRevision: number;
+  title: string;
+  score: number | null;
+  ownerItems: number;
+  reason: 'first' | 'changed' | 'reopened';
+  status: 'open' | 'superseded' | 'cleared' | 'archived';
+  closedAtRevision: number | null;
 }
 
 export interface OrchestratorTokenUsage {
@@ -68,6 +89,8 @@ export interface OrchestratorLogResponse {
 export interface GlobalOrchestratorFeedResponse {
   entries: OrchestratorLogEntry[];
   ownerEntries?: OrchestratorLogEntry[];
+  /** ED-11: scope-checked Magazine owner-attention rows, newest first. */
+  magazineEntries?: OrchestratorLogEntry[];
 }
 
 export interface OperationalStallCase {

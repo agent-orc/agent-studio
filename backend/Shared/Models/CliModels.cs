@@ -168,7 +168,7 @@ public static class ContinueModes
 /// <summary>Canonical model id constants. Call sites should reference these instead of repeated literals.</summary>
 public static class ModelIds
 {
-    public const string ClaudeOpus55 = "claude-opus-5-5";
+    public const string ClaudeOpus55 = ClaudeCliRelease.Opus55;
     public const string ClaudeOpus5 = "claude-opus-5";
     public const string ClaudeFable52 = "claude-fable-5-2";
     public const string ClaudeFable51 = "claude-fable-5-1";
@@ -177,10 +177,10 @@ public static class ModelIds
     public const string ClaudeOpus46 = "claude-opus-4-6";
     public const string ClaudeOpus45 = "claude-opus-4-5";
     public const string ClaudeSonnet5 = "claude-sonnet-5";
-    public const string ClaudeSonnet55 = "claude-sonnet-5-5";
+    public const string ClaudeSonnet55 = ClaudeCliRelease.Sonnet55;
     public const string ClaudeSonnet46 = "claude-sonnet-4-6";
     public const string ClaudeSonnet45 = "claude-sonnet-4-5";
-    public const string ClaudeHaiku55 = "claude-haiku-5-5";
+    public const string ClaudeHaiku55 = ClaudeCliRelease.Haiku55;
     public const string ClaudeHaiku45 = "claude-haiku-4-5";
     /// <summary>Current default Codex/OpenAI model. codex-cli 0.143 on a
     /// ChatGPT account rejects the older <c>gpt-5-codex</c> with a 400
@@ -256,8 +256,7 @@ public static class ModelFamilies
 /// a member that catalogue actually reported is returned.</item>
 /// <item>Static registry fallback: the family's members in declared order
 /// (already newest-first) filtered to <c>Available &amp;&amp; !Deprecated</c>. Used
-/// when discovery has not run yet (process just started) or reported nothing
-/// useful for the family.</item>
+/// when discovery has not run yet (process just started) or no eligible member is known.</item>
 /// </list>
 /// The Codex flagship and legacy support-family IDs both resolve to Studio's standard route.
 /// </summary>
@@ -267,10 +266,10 @@ public static class ModelFamilyResolver
     private static readonly IReadOnlyDictionary<string, string[]> StaticMembers =
         new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
-            [ModelFamilies.ClaudeHaiku] = [ModelIds.ClaudeHaiku45],
-            [ModelFamilies.ClaudeSonnet] = [ModelIds.ClaudeSonnet5, ModelIds.ClaudeSonnet46, ModelIds.ClaudeSonnet45],
+            [ModelFamilies.ClaudeHaiku] = [ModelIds.ClaudeHaiku55, ModelIds.ClaudeHaiku45],
+            [ModelFamilies.ClaudeSonnet] = [ModelIds.ClaudeSonnet55, ModelIds.ClaudeSonnet5, ModelIds.ClaudeSonnet46, ModelIds.ClaudeSonnet45],
             [ModelFamilies.ClaudeOpus] =
-                [ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus48, ModelIds.ClaudeOpus47, ModelIds.ClaudeOpus46, ModelIds.ClaudeOpus45],
+                [ModelIds.ClaudeOpus55, ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus48, ModelIds.ClaudeOpus47, ModelIds.ClaudeOpus46, ModelIds.ClaudeOpus45],
         };
 
     private static readonly IReadOnlyDictionary<string, string> VendorForFamily =
@@ -335,12 +334,12 @@ public static class ModelMetadataRegistry
 
     private static readonly ModelMetadata[] Entries =
     [
-        // Studio defaults Opus 5.5 to high like Opus 5; the provider default is medium.
-        Claude(ModelIds.ClaudeOpus55, "Claude Opus 5.5", context: 1_000_000,
+        // Current Claude Code effort defaults for the 5.5 family.
+        Claude(ModelIds.ClaudeOpus55, "Claude Opus 5.5", isDefault: true, context: 1_000_000,
             aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus55),
             thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
-            defaultThinkingLevel: "high", minimumCliVersion: "2.1.281") with { Available = false },
-        Claude(ModelIds.ClaudeOpus5, "Claude Opus 5", isDefault: true, context: 1_000_000,
+            defaultThinkingLevel: "medium", minimumCliVersion: ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus55)),
+        Claude(ModelIds.ClaudeOpus5, "Claude Opus 5", context: 1_000_000,
             aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus5),
             thinkingLevels: ["low", "medium", "high", "xhigh", "max"], defaultThinkingLevel: "high"),
         Claude(ModelIds.ClaudeFable52, "Claude Fable 5.2", context: 1_000_000,
@@ -354,7 +353,7 @@ public static class ModelMetadataRegistry
         Claude(ModelIds.ClaudeSonnet55, "Claude Sonnet 5.5", context: 1_000_000,
             aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeSonnet55),
             thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
-            defaultThinkingLevel: "medium", minimumCliVersion: "2.1.284") with { Available = false },
+            defaultThinkingLevel: "medium", minimumCliVersion: ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeSonnet55)),
         Claude(ModelIds.ClaudeOpus48, "Claude Opus 4.8", context: 200_000, aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus48)),
         Claude(ModelIds.ClaudeOpus47, "Claude Opus 4.7", context: 200_000, aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus47)),
         Claude(ModelIds.ClaudeOpus46, "Claude Opus 4.6", context: 200_000, aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus46)),
@@ -364,7 +363,7 @@ public static class ModelMetadataRegistry
         Claude(ModelIds.ClaudeHaiku55, "Claude Haiku 5.5", context: 1_000_000,
             aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeHaiku55),
             thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
-            defaultThinkingLevel: "medium", minimumCliVersion: "2.1.293"),
+            defaultThinkingLevel: "medium", minimumCliVersion: ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeHaiku55)),
         Claude(ModelIds.ClaudeHaiku45, "Claude Haiku 4.5", context: 200_000,
             aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeHaiku45)),
         new(ModelIds.Gpt55, "GPT-5.5", "openai", IsDefault: false, Deprecated: false, Available: true,
@@ -557,6 +556,8 @@ public static class ModelMetadataRegistry
     {
         if (CliTypes.IsValid(cliType) && CliTypes.Normalize(cliType) == CliTypes.Codex)
             return CodexRoutingPolicy.StandardModel;
+        if (CliTypes.IsValid(cliType) && CliTypes.Normalize(cliType) == CliTypes.Claude)
+            return ModelFamilyResolver.Resolve(ModelFamilies.ClaudeOpus);
 
         var vendor = VendorForCli(cliType);
         if (vendor == null) return null;

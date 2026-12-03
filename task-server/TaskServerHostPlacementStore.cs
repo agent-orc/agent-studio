@@ -57,9 +57,12 @@ public sealed partial class TaskServerStore
                     ct, transaction, ("$project", repositoryId)) is not null;
                 if (hasRegisteredRepository && await ScalarAsync(connection, """
                     SELECT 1 FROM project_repository_probes
-                     WHERE project_id = $project AND runner_id = $runner AND admitted = 1;
+                     WHERE project_id = $project AND runner_id = $runner AND admitted = 1
+                       AND (verdict = $write OR $reviewOnly = 1) AND observed_at > $fresh;
                     """, ct, transaction, ("$project", repositoryId),
-                    ("$runner", request.RunnerId)) is null)
+                    ("$runner", request.RunnerId), ("$write", ProjectRepositoryProbeVerdicts.Admitted),
+                    ("$reviewOnly", request.Roles.All(role => role == HostRoles.Review) ? 1 : 0),
+                    ("$fresh", Iso(UtcNow - ProjectRepositoryPolicy.ProbeLifetime))) is null)
                     throw new TaskServerConflictException("repository-proof-required",
                         "Registered repository access requires an admitted runner probe.");
             }
@@ -141,45 +144,207 @@ public sealed partial class TaskServerStore
               LEFT JOIN runners r ON r.id = p.runner_id AND r.instance_id = p.instance_id
              WHERE (repo.project_id IS NULL AND $legacy = 1)
                 OR (r.host_id = $host AND r.instance_id = $instance AND r.status = 'active'
-                    AND p.admitted = 1 AND p.observed_at > $cutoff AND p.observed_at <= $advertised)
+                    AND p.admitted = 1 AND (p.verdict = $write OR $reviewOnly = 1)
+                    AND p.observed_at > $cutoff AND p.observed_at <= $advertised)
              ORDER BY requested.value;
             """, transaction, ("$runner", host.RunnerId), ("$host", host.HostId), ("$instance", host.InstanceId),
             ("$cutoff", Iso(now - HostPlacementProtocol.RepositoryProofLifetime)),
             ("$advertised", Iso(host.UpdatedAt)), ("$warm", JsonSerializer.Serialize(host.WarmRepositoryIds)),
-            ("$legacy", host.RunnerObserved ? 0 : 1));
+            ("$legacy", host.RunnerObserved ? 0 : 1), ("$write", ProjectRepositoryProbeVerdicts.Admitted),
+            ("$reviewOnly", host.Roles.All(role => role == HostRoles.Review) ? 1 : 0));
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct)) warm.Add(reader.GetString(0));
         return host with { WarmRepositoryIds = warm };
     }
 
-    private async Task<HostPlacementDecision> EvaluateHostPlacementAsync(
-        SqliteConnection connection, SqliteTransaction transaction,
-        string hostId, string runnerId, string instanceId, string repositoryId,
-        IReadOnlyList<string> requirements, DateTime queuedAt,
-        bool allocationAcknowledged, bool grantAvailable, CancellationToken ct)
+    private bool IsCodingPlacementHost(string hostId)
+    {
+        var hosts = _options.DynamicPlacementCanaryHostIds;
+        return !string.IsNullOrWhiteSpace(_options.DynamicPlacementCanaryProjectId)
+            && hosts is [var first, var second]
+            && !string.IsNullOrWhiteSpace(first) && !string.IsNullOrWhiteSpace(second)
+            && first != second && (hostId == first || hostId == second);
+    }
+
+    private bool IsCodingPlacementCohort(string hostId, string projectId)
+        => IsCodingPlacementHost(hostId) && projectId == _options.DynamicPlacementCanaryProjectId;
+
+    private static Task SaveCodingPollAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string runnerId, string instanceId, int availableSlots, IReadOnlyList<string>? required,
+        long? appliedVersion, bool physicalLaunchReady, DateTime now, CancellationToken ct, long? reportSequence = null)
+        => ExecuteAsync(connection, """
+            INSERT INTO coding_placement_polls(runner_id, instance_id, observed_at, available_slots,
+                required_json, allocation_version, physical_launch_ready, report_sequence)
+            VALUES ($runner, $instance, $now, $slots, $required, $allocation, $launch, $report)
+            ON CONFLICT(runner_id) DO UPDATE SET instance_id = excluded.instance_id,
+                observed_at = excluded.observed_at, available_slots = excluded.available_slots,
+                required_json = excluded.required_json, allocation_version = excluded.allocation_version,
+                physical_launch_ready = excluded.physical_launch_ready, report_sequence = excluded.report_sequence;
+            """, ct, transaction, ("$runner", runnerId), ("$instance", instanceId),
+            ("$now", Iso(now)), ("$slots", availableSlots),
+            ("$required", JsonSerializer.Serialize(required ?? [])),
+            ("$allocation", appliedVersion), ("$launch", physicalLaunchReady), ("$report", reportSequence));
+
+    private sealed record CodingPoll(DateTime ObservedAt, int AvailableSlots,
+        string[] Required, long? AppliedVersion, bool PhysicalLaunchReady, long? ReportSequence);
+
+    private static async Task<CodingPoll?> ReadCodingPollAsync(SqliteConnection connection,
+        SqliteTransaction transaction, string hostId, string runnerId, string instanceId, CancellationToken ct)
+    {
+        await using var command = Command(connection, """
+            SELECT p.observed_at, p.available_slots, p.required_json, p.allocation_version, p.physical_launch_ready, p.report_sequence
+              FROM coding_placement_polls p JOIN runners r ON r.id = p.runner_id AND r.instance_id = p.instance_id
+             WHERE r.id = $runner AND r.instance_id = $instance AND r.host_id = $host AND r.status = 'active';
+            """, transaction, ("$host", hostId), ("$runner", runnerId), ("$instance", instanceId));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct) ? new CodingPoll(Parse(reader.GetString(0)), reader.GetInt32(1),
+            JsonSerializer.Deserialize<string[]>(reader.GetString(2)) ?? [],
+            reader.IsDBNull(3) ? null : reader.GetInt64(3), reader.GetBoolean(4), reader.IsDBNull(5) ? null : reader.GetInt64(5)) : null;
+    }
+
+    private static Task ConsumeCodingPollSlotAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string runnerId, CancellationToken ct)
+        => ExecuteAsync(connection, """
+            UPDATE coding_placement_polls SET available_slots = available_slots - 1
+             WHERE runner_id = $runner AND available_slots > 0;
+            """, ct, transaction, ("$runner", runnerId));
+
+    private static async Task<bool> IsEnrolledCodingRoleAsync(SqliteConnection connection,
+        SqliteTransaction transaction, string hostId, string runnerId, CancellationToken ct)
+        => await ReadHostEnrolmentAsync(connection, transaction, hostId, ct) is
+            { Status: HostEnrolmentStatuses.Enrolled } enrollment
+            && enrollment.Roles.Any(role => role.Role == HostRoles.Coding && role.PrincipalId == runnerId)
+            && await ScalarAsync(connection, """
+                SELECT 1 FROM principals WHERE principal_id = $id AND revoked_at IS NOT NULL;
+                """, ct, transaction, ("$id", runnerId)) is null;
+
+    private async Task<(HostPlacementDecision Decision, CodingPlacementEvidence? Evidence)> EvaluateHostPlacementAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string hostId, string runnerId, string instanceId,
+        IReadOnlyList<string>? hostRequirements, string taskId, string projectId, ProjectPlacementDto? projectPlacement,
+        bool allocationAcknowledged, CancellationToken ct, string? baselineRefusal = null)
     {
         var current = await ReadHostPlacementAsync(connection, transaction, hostId, ct);
         if (current?.RunnerId != runnerId || current?.InstanceId != instanceId) current = null;
-        var warmWindow = TimeSpan.FromSeconds(Math.Clamp(
-            _options.DynamicPlacementWarmPreferenceSeconds, 0, 300));
-        var anotherWarm = false;
-        foreach (var other in await ReadPlacementCandidatesAsync(connection, transaction, hostId, ct))
+        var now = UtcNow;
+        var projectRequirements = projectPlacement?.RequiredCapabilities ?? [];
+        var scoped = IsCodingPlacementCohort(hostId, projectId);
+        if (!scoped)
         {
-            if (!other.Host.WarmRepositoryIds.Contains(repositoryId, StringComparer.Ordinal)) continue;
-            var capacity = await ReadPhysicalCapacityAsync(connection, transaction, other.Host.HostId, ct);
-            if (capacity is null) continue;
-            var physical = capacity.PhysicalReservation is not null;
-            var occupied = await ReadHostReservationsAsync(connection, transaction, capacity.HostId, physical, ct);
-            var reservation = await EvaluateHostReservationAsync(connection, transaction, other.Host.HostId,
-                other.Host.RunnerId, ReservationRole.Coding, other.AppliedVersion, capacity, occupied, ct);
-            var verdict = HostPlacementPolicy.Decide(other.Host, "coding", repositoryId,
-                requirements, queuedAt, UtcNow, TimeSpan.Zero, false,
-                other.AppliedVersion == capacity.AllocationVersion, reservation.Admission.Admitted);
-            if (verdict.Eligible) { anotherWarm = true; break; }
+            var legacyRequirements = (hostRequirements ?? []).Concat(projectRequirements).ToArray();
+            return (HostPlacementPolicy.Decide(current, HostRoles.Coding, projectId, legacyRequirements,
+                now, allocationAcknowledged, true), null);
         }
-        return HostPlacementPolicy.Decide(current, "coding", repositoryId,
-            requirements, queuedAt, UtcNow, warmWindow, anotherWarm,
-            allocationAcknowledged, grantAvailable);
+
+        var readyAt = await ScalarAsync(connection, "SELECT placement_ready_at FROM tasks WHERE id = $task;",
+            ct, transaction, ("$task", taskId)) is string timestamp ? Parse(timestamp) : (DateTime?)null;
+        var window = TimeSpan.FromSeconds(Math.Clamp(_options.DynamicPlacementWarmPreferenceSeconds, 0, 30));
+        var requirements = (hostRequirements ?? []).Select(NormalizeCapability)
+            .Concat(projectRequirements).ToArray();
+        var decision = HostPlacementPolicy.Decide(current, HostRoles.Coding, projectId, requirements,
+            now, allocationAcknowledged, true, validateCodingAdvertisement: true);
+        var refusal = baselineRefusal;
+        if (!await IsEnrolledCodingRoleAsync(connection, transaction, hostId, runnerId, ct))
+            refusal ??= "coding-role-not-enrolled";
+        else if (_modelRouteAdmission is null)
+            refusal ??= "account-routing-unavailable";
+        else if (projectPlacement is null)
+            refusal ??= "project-placement-required";
+        var warmLocally = current?.WarmRepositoryIds.Contains(projectId, StringComparer.Ordinal) == true;
+        string? peerId = null, peerReason = null;
+        if (refusal is null && HostPlacementPolicy.CanPreferWarmPeer(decision, warmLocally, readyAt, now, window))
+        {
+            peerId = _options.DynamicPlacementCanaryHostIds.Single(id => id != hostId);
+            peerReason = await WarmPeerRefusalAsync(connection, transaction, peerId, taskId, projectId,
+                projectRequirements, now, ct);
+        }
+        return HostPlacementPolicy.CompleteCodingPlacement(decision, refusal, warmLocally, readyAt,
+            _options.DynamicPlacementMode == "canary", peerId, peerReason);
+    }
+
+    private async Task<string?> WarmPeerRefusalAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string hostId, string taskId, string projectId, IReadOnlyList<string> projectRequirements, DateTime now, CancellationToken ct)
+    {
+        var host = await ReadHostPlacementAsync(connection, transaction, hostId, ct);
+        if (host is null) return "host-advertisement-missing";
+        if (!HostPlacementPolicy.IsFresh(host.UpdatedAt, now, HostPlacementPolicy.AdvertisementLifetime))
+            return "host-advertisement-stale";
+        if (!host.WarmRepositoryIds.Contains(projectId, StringComparer.Ordinal)) return "repository-cold";
+        if (!await IsEnrolledCodingRoleAsync(connection, transaction, hostId, host.RunnerId, ct))
+            return "coding-role-not-enrolled";
+        var poll = await ReadCodingPollAsync(connection, transaction, hostId, host.RunnerId, host.InstanceId, ct);
+        if (poll is null || !HostPlacementPolicy.IsFresh(poll.ObservedAt, now, HostPlacementPolicy.CodingPollLifetime))
+            return "coding-poll-stale";
+        var (_, refusal) = await EvaluatePlacementPollAsync(connection, transaction,
+            hostId, host.RunnerId, projectId, poll, ct);
+        if (refusal is not null) return refusal;
+        var requirements = poll.Required.Select(NormalizeCapability).Concat(projectRequirements).ToArray();
+        var placement = HostPlacementPolicy.Decide(host, HostRoles.Coding, projectId, requirements,
+            now, true, true, validateCodingAdvertisement: true);
+        if (!placement.Eligible) return string.Join(",", placement.Rejected);
+
+        string? routeReason = null;
+        var modelRefusal = await ModelAcceptanceRefusalAsync(connection, transaction, taskId,
+            host.RunnerId, ct, result => routeReason = result.Rule, requirePrimaryProvider: true);
+        return modelRefusal is null ? null : routeReason ?? "host-model-unavailable";
+    }
+
+    private async Task<(ProjectPlacementDto? Placement, string? Refusal)> EvaluatePlacementPollAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string hostId, string runnerId,
+        string projectId, CodingPoll poll, CancellationToken ct)
+    {
+        if (poll.AvailableSlots <= 0) return (null, "host-slots-unavailable");
+        var policy = await ReadHostProjectPolicyAsync(connection, transaction, hostId, ct);
+        if (policy is null ? RequiresHostProjectPolicy :
+            !policy.AllowAllProjects && !policy.AllowedProjectIds.Contains(projectId, StringComparer.Ordinal))
+            return (null, "host-project-policy-refused");
+
+        var capacity = await ReadPhysicalCapacityAsync(connection, transaction, hostId, ct);
+        if (capacity is null) return (null, "host-capacity-missing");
+        if (poll.AppliedVersion != capacity.AllocationVersion) return (null, "allocation-version-mismatch");
+        var occupied = await ReadHostReservationsAsync(connection, transaction, capacity.HostId,
+            capacity.PhysicalReservation is not null, ct);
+        var reservation = await EvaluateHostReservationAsync(connection, transaction, hostId, runnerId,
+            ReservationRole.Coding, poll.AppliedVersion, capacity, occupied, ct, physicalLaunchReady: poll.PhysicalLaunchReady);
+        if (!reservation.Admission.Admitted) return (null, reservation.Admission.Reason);
+        if (!await AuthorCheckHostHasRoomAsync(connection, transaction, hostId, ct, reserved: 1))
+            return (null, "host-capacity-full");
+
+        var capability = await EvaluateCapabilityAdmissionAsync(connection, transaction, runnerId,
+            hostId, poll.Required, ct, healthyOnly: true);
+        if (!capability.Eligible) return (null, capability.Reason);
+        var project = await EvaluateCodingProjectAsync(connection, transaction, projectId, hostId,
+            runnerId, poll.Required, capability, capacity, true,
+            await ReadCodingCpuPercentAsync(connection, transaction, runnerId, ct), null, ct, healthyOnly: true);
+        return (project.Placement, project.Admission is null ? project.Reason : null);
+    }
+
+    private static async Task ApplyCodingPlacementMigrationAsync(SqliteConnection connection, CancellationToken ct)
+    {
+        await EnsureColumnAsync(connection, "tasks", "placement_ready_at", "TEXT", ct);
+        await EnsureColumnAsync(connection, "placement_shadow_receipts", "coding_evaluation_json", "TEXT", ct);
+        await ExecuteAsync(connection, """
+            CREATE TABLE IF NOT EXISTS coding_placement_polls(
+                runner_id TEXT PRIMARY KEY REFERENCES runners(id) ON DELETE CASCADE,
+                instance_id TEXT NOT NULL,
+                observed_at TEXT NOT NULL,
+                available_slots INTEGER NOT NULL,
+                required_json TEXT NOT NULL,
+                allocation_version INTEGER,
+                physical_launch_ready INTEGER NOT NULL,
+                report_sequence INTEGER
+            );
+            CREATE TRIGGER IF NOT EXISTS placement_ready_insert AFTER INSERT ON tasks
+            WHEN NEW.state = '2-ready'
+            BEGIN
+                UPDATE tasks SET placement_ready_at = NEW.updated_at WHERE id = NEW.id;
+            END;
+            CREATE TRIGGER IF NOT EXISTS placement_ready_move AFTER UPDATE OF state ON tasks
+            WHEN NEW.state <> OLD.state
+            BEGIN
+                UPDATE tasks SET placement_ready_at = CASE WHEN NEW.state = '2-ready' THEN NEW.updated_at END
+                WHERE id = NEW.id;
+            END;
+            """, ct);
     }
 
     private async Task<List<(HostPlacementAdvertisement Host, long? AppliedVersion)>> ReadPlacementCandidatesAsync(
@@ -215,7 +380,7 @@ public sealed partial class TaskServerStore
         await using var command = Command(connection, """
             SELECT id, task_id, runner_id, host_id, actual_status, shadow_status,
                    matched_json, rejected_json, allocation_version, grant_half_cores,
-                   lease_id, fence, authority_epoch, observed_at
+                   lease_id, fence, authority_epoch, observed_at, coding_evaluation_json
               FROM placement_shadow_receipts
              WHERE $task IS NULL OR task_id = $task
              ORDER BY id DESC LIMIT $limit;
@@ -230,7 +395,8 @@ public sealed partial class TaskServerStore
                 reader.GetInt64(8), reader.GetInt32(9),
                 reader.IsDBNull(10) ? null : reader.GetString(10),
                 reader.IsDBNull(11) ? null : reader.GetInt64(11), reader.GetInt64(12),
-                Parse(reader.GetString(13))));
+                Parse(reader.GetString(13)), reader.IsDBNull(14) ? null :
+                    JsonSerializer.Deserialize<CodingPlacementEvidence>(reader.GetString(14))));
         return result;
     }
 
@@ -238,18 +404,18 @@ public sealed partial class TaskServerStore
         SqliteConnection connection, SqliteTransaction transaction, string taskId,
         string runnerId, string hostId, string actualStatus, HostPlacementDecision shadow,
         long allocationVersion, int grantHalfCores, string? leaseId, long? fence,
-        DateTime now, CancellationToken ct)
+        DateTime now, CancellationToken ct, CodingPlacementEvidence? evidence = null)
         => ExecuteAsync(connection, """
             INSERT INTO placement_shadow_receipts(task_id, runner_id, host_id, actual_status,
                 shadow_status, matched_json, rejected_json, allocation_version, grant_half_cores,
-                lease_id, fence, authority_epoch, observed_at)
+                lease_id, fence, authority_epoch, observed_at, coding_evaluation_json)
             VALUES ($task, $runner, $host, $actual, $shadow, $matched, $rejected,
-                $allocation, $grant, $lease, $fence, $epoch, $now);
+                $allocation, $grant, $lease, $fence, $epoch, $now, $evidence);
             """, ct, transaction, ("$task", taskId), ("$runner", runnerId), ("$host", hostId),
             ("$actual", actualStatus), ("$shadow", shadow.Status),
             ("$matched", JsonSerializer.Serialize(shadow.Matched)),
             ("$rejected", JsonSerializer.Serialize(shadow.Rejected)),
             ("$allocation", allocationVersion), ("$grant", grantHalfCores),
             ("$lease", leaseId), ("$fence", fence), ("$epoch", fence ?? 0),
-            ("$now", Iso(now)));
+            ("$now", Iso(now)), ("$evidence", evidence is null ? null : JsonSerializer.Serialize(evidence)));
 }

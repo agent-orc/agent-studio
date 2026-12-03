@@ -21,7 +21,8 @@ public sealed record QuotaAdmissionRequest(
     string? StepId = null,
     string? TaskKey = null,
     string? WorkClass = null,
-    AgentStudio.TaskServer.Contracts.SelectionPinMode PinMode = AgentStudio.TaskServer.Contracts.SelectionPinMode.Preference);
+    AgentStudio.TaskServer.Contracts.SelectionPinMode PinMode = AgentStudio.TaskServer.Contracts.SelectionPinMode.Preference,
+    IReadOnlyList<AgentStudio.TaskServer.Contracts.SelectionAccountBinding>? AccountBindings = null);
 
 /// <summary>
 /// Legacy admission boundary, now a thin adapter over

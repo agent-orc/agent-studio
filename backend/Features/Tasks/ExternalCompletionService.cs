@@ -2,7 +2,9 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Git;
+using AgentStudio.Persistence;
 using AgentStudio.Pipeline;
+using AgentStudio.Security;
 using Microsoft.Extensions.Configuration;
 
 namespace AgentStudio.Tasks;
@@ -36,6 +38,7 @@ public sealed class ExternalCompletionService
     private readonly IConfiguration _configuration;
     private readonly ILogger<ExternalCompletionService> _logger;
     private readonly ResultVersionStore? _resultVersions;
+    private readonly SemaphoreSlim _assignmentPublications = new(1, 1);
 
     public ExternalCompletionService(
         TaskScannerService scanner,
@@ -75,6 +78,65 @@ public sealed class ExternalCompletionService
         string actor,
         CancellationToken ct = default)
     {
+        if (string.Equals(request?.Source?.Trim(), Personas.InstallationAssignmentRunner.ResultSource,
+            StringComparison.OrdinalIgnoreCase))
+            return new(ExternalCompletionStatus.InvalidRequest, "This evidence source is reserved for the assignment runner.");
+        if (_scanner.FindJob(jobId, watchPath) is not { } card ||
+            !AgentStudio.Runner.MonolithTransitionAdapter.IsInstallationAssignment(card.CreationSource))
+            return await CompleteCoreAsync(jobId, watchPath, request!, actor, null, null, ct);
+
+        await _assignmentPublications.WaitAsync(ct);
+        try { return await CompleteCoreAsync(jobId, watchPath, request!, actor, null, null, ct); }
+        finally { _assignmentPublications.Release(); }
+    }
+
+    internal async Task<ExternalCompletionOutcome> PublishAssignmentAsync(string jobId, string watchPath,
+        string report, Func<bool> authorised, Func<IDisposable?> acquirePublicationGuard, CancellationToken ct)
+    {
+        const string source = Personas.InstallationAssignmentRunner.ResultSource;
+        await _assignmentPublications.WaitAsync(ct);
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            if (!authorised() || _scanner.FindJob(jobId, watchPath) is not { } card ||
+                !AgentStudio.Runner.MonolithTransitionAdapter.IsInstallationAssignment(card.CreationSource))
+                return new(ExternalCompletionStatus.MoveConflict, "Assignment publication authority is unavailable.");
+
+            // A restart after the lane move retries the evidence commit using the saved report.
+            if (card.State != TaskStates.Backlog)
+            {
+                var reportPath = ReportDeliverable.ResearchReportFile(card.FolderPath);
+                if (card.ExternalCompletion?.Source != source ||
+                    !FilesystemPathBoundary.IsPathUnderWithoutLinks(card.WatchPath, reportPath) ||
+                    !File.Exists(reportPath) || File.ReadAllText(reportPath) != CredentialRedactor.Redact(report))
+                    return new(ExternalCompletionStatus.MoveConflict, "The assignment card already has other evidence.");
+                var before = Path.Combine(Path.GetDirectoryName(Path.GetDirectoryName(card.FolderPath))!,
+                    TaskStates.Backlog, Path.GetFileName(card.FolderPath));
+                var commit = _artifactCommits.TryCommitExternalCompletion(
+                    _configuration["TaskRepository"], jobId, before, card.FolderPath, source);
+                return AssignmentCommitSucceeded(commit)
+                    ? new(ExternalCompletionStatus.Success, JobId: jobId, TargetState: card.State, EvidenceCommitSha: commit.Sha)
+                    : new(ExternalCompletionStatus.MoveFailed, "The assignment evidence commit is pending.", jobId);
+            }
+
+            return await CompleteCoreAsync(jobId, watchPath, new ExternalCompletionRequest
+            {
+                Summary = "Installation assignment research report. The report includes the attempt's usage receipt.",
+                Source = source,
+                AssignmentReportHtml = report,
+            }, card.CreatedBy, authorised, acquirePublicationGuard, ct);
+        }
+        finally { _assignmentPublications.Release(); }
+    }
+
+    private static bool AssignmentCommitSucceeded(WorkspaceArtifactCommitResult commit) =>
+        commit.Success && !commit.EvidenceDurabilityIncomplete && !commit.Deferred &&
+        (commit.DidCommit || commit.Error == "nothing-to-commit");
+
+    private async Task<ExternalCompletionOutcome> CompleteCoreAsync(
+        string jobId, string? watchPath, ExternalCompletionRequest request, string actor,
+        Func<bool>? assignmentAuthority, Func<IDisposable?>? acquirePublicationGuard, CancellationToken ct)
+    {
         if (request is null || string.IsNullOrWhiteSpace(request.Summary))
             return new ExternalCompletionOutcome(ExternalCompletionStatus.InvalidRequest, "summary is required.");
 
@@ -89,6 +151,16 @@ public sealed class ExternalCompletionService
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null)
             return new ExternalCompletionOutcome(ExternalCompletionStatus.NotFound);
+        var assignment = AgentStudio.Runner.MonolithTransitionAdapter.IsInstallationAssignment(info.CreationSource);
+        if (assignment
+            && (targetState != TaskStates.HumanReview || info.State is not (TaskStates.Backlog or TaskStates.HumanReview)))
+            return new ExternalCompletionOutcome(ExternalCompletionStatus.InvalidRequest,
+                "Submit external evidence while the assignment card is in Backlog or Human Review. Review the evidence before accepting the card.");
+        if (assignment && (request.AssignmentReportHtml is not { } report
+            || Encoding.UTF8.GetByteCount(report) > BoundedFileRead.EvidenceTextBytes
+            || !ReportDeliverable.IsResearchReportHtml(report)))
+            return new ExternalCompletionOutcome(ExternalCompletionStatus.InvalidRequest,
+                "Provide the assignment's complete HTML report (up to 4 MiB) in assignmentReportHtml.");
 
         var attemptBaseSha = string.IsNullOrWhiteSpace(request.BaseSha)
             ? info.Provenance?.Base
@@ -131,6 +203,27 @@ public sealed class ExternalCompletionService
                 jobId, watchPath, info, request, source, summary, decisionReason, verification, now, ct);
         }
 
+        if (assignment)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (assignmentAuthority is not null && (info.State != TaskStates.Backlog || !assignmentAuthority()))
+                return new(ExternalCompletionStatus.MoveConflict, "Assignment publication authority is unavailable.");
+            try
+            {
+                var reportPath = ReportDeliverable.ResearchReportFile(beforeFolder);
+                if (!FilesystemPathBoundary.IsPathUnderWithoutLinks(info.WatchPath, reportPath))
+                    return new ExternalCompletionOutcome(ExternalCompletionStatus.InvalidRequest,
+                        "The assignment report path is unavailable.");
+                new AtomicJsonFileWriter().Write(reportPath, CredentialRedactor.Redact(request.AssignmentReportHtml!));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Could not store external assignment report for {JobId}", jobId);
+                return new ExternalCompletionOutcome(ExternalCompletionStatus.MoveFailed,
+                    "The assignment report could not be stored.", jobId);
+            }
+        }
+
         // §3 order: write the reconciled evidence into the current folder, then
         // move the lane LAST, then commit the workspace snapshot. Every write
         // is best-effort-logged but the endpoint treats a hard failure of the
@@ -138,15 +231,17 @@ public sealed class ExternalCompletionService
         // caller is not told a half-reconciled card is done.
         // Replace status first so the archived result keeps the deliverables
         // that belonged to it, then publish this completion's deliverables.
-        WriteStatus(beforeFolder, info.State, summary, source, now, decisionReason);
-        WriteDeliverables(beforeFolder, summary, source, now, request.Deliverables, decisionReason);
+        WriteStatus(beforeFolder, info.State, summary, source, now, decisionReason, assignmentAuthority is not null);
+        WriteDeliverables(beforeFolder, summary, source, now, request.Deliverables, decisionReason, assignmentAuthority is not null);
         WriteGateItems(beforeFolder, request.GateItems);
-        _mutations.SetExternalCompletionOnFolder(beforeFolder, new ExternalCompletionInfo
+        var recorded = _mutations.SetExternalCompletionOnFolder(beforeFolder, new ExternalCompletionInfo
         {
             Source = source,
             Summary = summary,
             CompletedAt = now,
         });
+        if (assignmentAuthority is not null && !recorded)
+            return new(ExternalCompletionStatus.MoveFailed, "The assignment evidence metadata could not be stored.", jobId);
 
         // A proven delivery also earns its commits[]: the attribution runs
         // through the same primitive as the live runner completion path
@@ -196,7 +291,13 @@ public sealed class ExternalCompletionService
                 ct)
             : await _transitions.MoveAsync(
                 jobId, targetState, watchPath, ct, cause: moveCause,
-                transitionCause: LaneChangeCauses.ExternalCompletion, transitionDetail: source);
+                transitionCause: LaneChangeCauses.ExternalCompletion, transitionDetail: source,
+                expectedSourceState: assignmentAuthority is null ? null : TaskStates.Backlog,
+                acquireMoveGuard: acquirePublicationGuard is null ? null : _ =>
+                {
+                    ct.ThrowIfCancellationRequested();
+                    return acquirePublicationGuard();
+                });
         var afterFolder = beforeFolder;
         switch (move.Status)
         {
@@ -216,6 +317,7 @@ public sealed class ExternalCompletionService
                     ExternalCompletionStatus.MoveFailed, "Task disappeared before the lane move.", jobId);
             case MoveJobStatus.TargetFolderExists:
             case MoveJobStatus.DirectoryLocked:
+            case MoveJobStatus.SourceStateMismatch when acquirePublicationGuard is not null:
                 return new ExternalCompletionOutcome(ExternalCompletionStatus.MoveConflict, move.Message, jobId);
             default:
                 return new ExternalCompletionOutcome(ExternalCompletionStatus.MoveFailed, move.Message, jobId);
@@ -229,6 +331,9 @@ public sealed class ExternalCompletionService
                 "external-completion-evidence-commit-failed project={Project} job={JobId} error={Error}",
                 info.ProjectName, jobId, commit.Error);
         }
+
+        if (assignmentAuthority is not null && !AssignmentCommitSucceeded(commit))
+            return new(ExternalCompletionStatus.MoveFailed, "The assignment evidence commit is pending.", jobId);
 
         _logger.LogInformation(
             "external-completion project={Project} job={JobId} source={Source} targetState={TargetState} evidenceSha={Sha}",
@@ -484,7 +589,8 @@ public sealed class ExternalCompletionService
         string source,
         DateTime now,
         IReadOnlyList<ExternalDeliverable>? deliverables,
-        string verificationNote)
+        string verificationNote,
+        bool requireWrite)
     {
         try
         {
@@ -531,7 +637,7 @@ public sealed class ExternalCompletionService
 
             File.WriteAllText(Path.Combine(resultsDir, "deliverables.md"), sb.ToString(), Encoding.UTF8);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!requireWrite)
         {
             _logger.LogWarning(ex, "external-completion: failed to write deliverables.md for {Folder}", folderPath);
         }
@@ -545,7 +651,7 @@ public sealed class ExternalCompletionService
     /// corpse.
     /// </summary>
     private void WriteStatus(
-        string folderPath, string lane, string summary, string source, DateTime now, string verificationNote)
+        string folderPath, string lane, string summary, string source, DateTime now, string verificationNote, bool requireWrite)
     {
         try
         {
@@ -560,7 +666,7 @@ public sealed class ExternalCompletionService
             sb.Append("- See `results/deliverables.md` for what was delivered and where.\n");
             WriteResult(folderPath, sb.ToString(), ResultProducer.ExternalCompletion(source), lane, now);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!requireWrite)
         {
             _logger.LogWarning(ex, "external-completion: failed to write status.md for {Folder}", folderPath);
         }

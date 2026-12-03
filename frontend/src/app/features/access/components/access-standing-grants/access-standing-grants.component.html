@@ -114,12 +114,10 @@
         <label class="grants__wide">Reason
           <input data-testid="access-grant-reason" placeholder="Why the operator agent needs this" [value]="reason()" (input)="reason.set($any($event.target).value)" />
         </label>
-        <label>Second factor code
-          <input data-testid="access-grant-code" autocomplete="one-time-code" placeholder="Empty to use a passkey" [value]="code()" (input)="code.set($any($event.target).value)" />
-        </label>
+        <app-owner-step-up [disabled]="grantsService.busy()" inputTestId="access-grant-code" />
         <button type="button" data-testid="access-grant-issue" [disabled]="!canIssue() || grantsService.busy()" (click)="issue()">Issue grant</button>
       </div>
-      <p class="access-hint">Issuing or renewing a grant asks for a fresh second factor. Renew uses the lifetime above and the code entered here.</p>
+      <p class="access-hint">Issuing or renewing a grant asks for a fresh second factor. Renew uses the lifetime above.</p>
     </section>
   }
 </div>

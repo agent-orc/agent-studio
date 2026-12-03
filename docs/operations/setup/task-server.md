@@ -740,6 +740,9 @@ The Studio BFF (`studio-bff`) reads two settings of its own:
 - `GET /api/v1/protocol` publishes the compatibility range. Every versioned
   resource request must carry `X-Task-Protocol-Version`. An unsupported or
   missing version gets HTTP 426 with a structured reason before any mutation.
+- Task Server exposes project-scoped reads for aged review capability blockers
+  and an operator replan action for the same delivery.
+  [Standalone Task Server blocker API](../review-lane-runbook.md#standalone-task-server-blocker-api)
 - `GET /api/v1/projects/{projectId}/tasks/{taskIdentity}/history?after={cursor}`
   is the canonical reconnect projection. It includes every run, cursor-ordered
   typed events after the requested cursor, artifacts, related audit records,
@@ -796,6 +799,12 @@ deployment may pin the Task Server leaf certificate by SHA-256 through
 `TaskServer:TlsServerCertificateSha256` on the BFF and
 `RUNNER_TLS_CERTIFICATE_SHA256` on the Runner. Public deployments should use
 the operating-system trust store.
+
+When central model routing is enabled, an upgrade from
+`TaskServer:ModelSelectionBearerToken` uses the existing Studio-to-Task-Server
+connection. Keep the installed peer URLs and Studio principal configuration.
+The Task Server provisions its routing key under its private data directory
+as needed. See the [model routing policy](../../system/domains/model-routing-policy.md#pipeline-classes-quota-reserve-and-provider-switches-agt-4035).
 
 For a zero-argument local profile, set `TASK_SERVER_PROFILE=local-compatibility`.
 The service listens on `127.0.0.1:5031` and uses the current user's application
