@@ -2735,6 +2735,11 @@ public class ProjectRunner
         {
             var info = _scanner.FindJob(jobId, Entry.Path);
             if (info == null) return RunOutcome.Reject(new RunRejection(RunRejectReason.TaskNotFound, "Job not found"));
+            using var cardAdmission = LeaseEndpoints.TryEnterCardAdmission(info, "local run claim", out _);
+            if (cardAdmission is null)
+                return RunOutcome.Reject(new RunRejection(RunRejectReason.ProjectBusy, "Card admission is busy."));
+            info = _scanner.FindJob(jobId, Entry.Path);
+            if (info is null) return RunOutcome.Reject(new RunRejection(RunRejectReason.TaskNotFound, "Job not found"));
             var location = ProjectExecutionPolicy.ResolveExecutionLocation(_projectSettings.Get(ProjectName));
             if (_networked && location != ExecutionLocations.Local)
                 return RunOutcome.Reject(new RunRejection(
@@ -3763,6 +3768,16 @@ public class ProjectRunner
                 execution.StartedAt,
                 _logger);
 
+            try
+            {
+                if (admissionPlan.CliType == cli.CliType)
+                    _modelSelection?.RecordCodingStart(admissionPlan.SelectionEventId, execution.StartedAt);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Recording the quota start receipt failed for {JobId}", jobId);
+            }
+
             // Mirror run-start onto the bus. Existing canonical signals
             // (session-events.jsonl + cli-output.log "[taskboard] Started ..."
             // marker) stay; the bus message is a typed projection so the
@@ -3844,12 +3859,18 @@ public class ProjectRunner
         bool explicitlyPinned,
         CancellationToken ct)
     {
-        if (!explicitlyPinned || string.IsNullOrWhiteSpace(model))
+        if (string.IsNullOrWhiteSpace(model))
+            return ModelPinAdmissionDecision.Allowed;
+
+        var isCodex = string.Equals(cli.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase);
+        var isVersionGatedClaude = string.Equals(cli.CliType, CliTypes.Claude, StringComparison.OrdinalIgnoreCase)
+            && ClaudeCliRelease.MinimumVersionForModel(model) is not null;
+        if (!explicitlyPinned && !isVersionGatedClaude)
             return ModelPinAdmissionDecision.Allowed;
 
         var probe = cli.TestCliPath();
         IReadOnlyCollection<string>? supportedModels = null;
-        if (string.Equals(cli.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase))
+        if (isCodex || isVersionGatedClaude)
         {
             try
             {
@@ -3859,11 +3880,8 @@ public class ProjectRunner
                     .Select(item => item.Id)
                     .ToArray();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                // Discovery failures are already visible through the catalogue
-                // source. Fail open here and let post-run observation catch a
-                // provider substitution rather than falsely rejecting a pin.
                 SilentCatch.Note(ex, "ProjectRunner: model catalogue unavailable during pin admission");
             }
         }

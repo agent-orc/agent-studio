@@ -1,0 +1,185 @@
+@if (currentReceipt(); as entry) {
+  <div class="action-receipt">
+    <app-decision-receipt [entry]="entry" [linkTemplate]="linkTemplate()" (refreshRequested)="receiptUpdated()" />
+  </div>
+}
+@if (mode(); as kind) {
+  <div class="decision-action" data-testid="decision-action">
+    <h3 #actionHeading tabindex="-1">Record a decision</h3>
+    @if (kind === 'native') { <p>Required decider · {{ decider() }}</p> }
+    @if (stale()) {
+      <p role="alert">{{ staleMessage }}</p>
+      <button type="button" class="btn" (click)="refreshDetail()">Refresh decision evidence</button>
+    }
+    @if (heldGap() && !stale() && !preview() && gapTransfer()) {
+      <button type="button" class="btn" [disabled]="busy()" (click)="refreshDetail()">Refresh and retry gap transfer</button>
+    }
+    @if (error(); as message) { <p role="alert">{{ message }}</p> }
+
+    @if (preview(); as confirmation) {
+      @if (outdated()) {
+        <p role="status">The evidence changed. Review a new preview before submitting.</p>
+        <button type="button" class="btn" [disabled]="busy()" (click)="cancel()">Close outdated preview</button>
+      } @else if (pendingReceipt()) {
+        @if (pendingReceipt()?.approvedBy) {
+          <button type="button" class="btn btn--primary" [disabled]="busy()"
+            (click)="confirm(pendingReceipt()?.approvalId ?? undefined)">Submit approved request</button>
+        }
+      } @else {
+        <section class="action-preview" aria-labelledby="decision-preview-title" data-testid="decision-action-preview">
+          <h4 id="decision-preview-title" #previewHeading tabindex="-1">
+            {{ confirmation.gap ? 'Confirm gap transfer' : 'Confirm decision' }}
+          </h4>
+          @if (!confirmation.gap) {
+            <ul>
+              @for (id of confirmation.draft.ids; track id) { <li><strong>{{ label(id) }}</strong></li> }
+            </ul>
+          }
+          <dl>
+            @if (confirmation.gap; as gap) {
+              @let finding = gap.finding;
+              @let target = gap.target;
+              <div><dt>Finding · {{ finding.aspect }} · {{ finding.status }}</dt><dd>{{ finding.finding }}</dd></div>
+              <div>
+                <dt>Reviewed delivery</dt>
+                <dd class="gap-preview-facts">
+                  <span>Run {{ finding.runAttemptId }} · Review {{ finding.reviewAttemptId }}</span>
+                  <span>Result <code>{{ finding.result }}</code></span>
+                  @if (finding.report; as report) {
+                    <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: report }" />
+                  }
+                </dd>
+              </div>
+              <div>
+                <dt>Follow-up destination</dt>
+                <dd class="gap-preview-facts">
+                  <strong>{{ target ? target.key + ' · ' + target.title : gap.command.title }}</strong>
+                  <span>{{ confirmation.detail.project }} · {{ laneName(gap.command.targetLane) }}</span>
+                </dd>
+              </div>
+              <div><dt>Remaining work</dt><dd>{{ gap.command.work }}</dd></div>
+              <div><dt>Acceptance criterion</dt><dd>{{ gap.command.criterion }}</dd></div>
+              @if (finding.requiresOverride) {
+                <div><dt>Acceptance authority</dt><dd>Operator override confirmed for {{ finding.aspect }}</dd></div>
+              }
+            }
+            <div><dt>Reason to record</dt><dd>{{ confirmation.draft.reason }}</dd></div>
+            @if (confirmation.draft.ids.includes('send-back') && kind === 'delivery') {
+              <div><dt>Round instruction</dt><dd>{{ confirmation.draft.instruction }}</dd></div>
+            }
+          </dl>
+          <div class="action-buttons">
+            <button type="button" class="btn btn--primary" data-testid="decision-action-confirm"
+              [disabled]="busy() || stale() || confirmation.detail.revision !== detail().revision"
+              (click)="confirm()">{{ busy() ? 'Submitting…' : 'Confirm and submit' }}</button>
+            <button type="button" class="btn" [disabled]="busy()" (click)="cancel()">Cancel preview</button>
+          </div>
+        </section>
+      }
+    } @else if (!pendingReceipt() && !stale()) {
+      <form aria-label="Decision response" (submit)="$event.preventDefault(); review()">
+        <fieldset [disabled]="busy()">
+          <legend>{{ multi() ? 'Select one or more choices' : 'Select a choice' }}</legend>
+          @for (option of options(); track option.id) {
+            <label class="action-choice">
+              <input [type]="multi() ? 'checkbox' : 'radio'" name="decision-option" [value]="option.id"
+                [checked]="draft().ids.includes(option.id)" (change)="choose(option.id, $any($event.target).checked)" />
+              <span>
+                <strong>{{ option.label }}</strong>
+                @if (recommendation()?.optionId === option.id) { <small>Recommended</small> }
+                @if (option.consequences) { <span>{{ option.consequences }}</span> }
+                @if (option.effort) { <small>Effort · {{ option.effort }}</small> }
+                @if (option.risk) { <small>Risk · {{ option.risk }}</small> }
+              </span>
+            </label>
+          }
+        </fieldset>
+        @if (movingGap() && gapTransfer(); as transfer) {
+          <fieldset class="gap-fields" [disabled]="busy()">
+            <legend>Follow-up obligation</legend>
+            <label class="action-field">
+              <span>Review finding</span>
+              <select [value]="draft().gap?.findingId" (change)="selectFinding($any($event.target).value)">
+                @for (finding of transfer.findings; track finding.id) {
+                  <option [value]="finding.id">
+                    {{ finding.aspect }} · {{ finding.status }}
+                    @if (transfer.findings.length > 1) { · {{ finding.finding.split('\n')[0].slice(0, 100) }} }
+                  </option>
+                }
+              </select>
+            </label>
+            @if (gapFinding(); as finding) {
+              <p class="gap-finding">{{ finding.finding }}</p>
+              @let gap = draft().gap!;
+              @if (finding.targetFixed) {
+                @if (finding.target; as target) {
+                  <p>Follow-up selected · {{ target.key }} · {{ target.title }}</p>
+                } @else {
+                  <p role="status">The reserved follow-up is unavailable. Refresh to check the destination.</p>
+                }
+              } @else {
+                <label class="action-field">
+                  <span>Destination</span>
+                  <select [value]="gap.targetKey" (change)="updateGap('targetKey', $event)">
+                    <option value="">Create in Preparation</option>
+                    @for (target of targets(); track target.key) {
+                      <option [value]="target.key">{{ target.key }} · {{ target.title }} · {{ laneName(target.lane) }}</option>
+                    }
+                  </select>
+                </label>
+                @if (!gap.targetKey) {
+                  <label class="action-field">
+                    <span>Follow-up title</span>
+                    <input type="text" maxlength="200" [value]="gap.title" [readOnly]="!!finding.saved"
+                      (input)="updateGap('title', $event)" />
+                  </label>
+                }
+              }
+              <label class="action-field">
+                <span>Remaining work</span>
+                <textarea rows="2" maxlength="4000" [value]="gap.work" [readOnly]="!!finding.saved"
+                  (input)="updateGap('work', $event)"></textarea>
+              </label>
+              <label class="action-field">
+                <span>Measurable acceptance criterion</span>
+                <textarea rows="2" maxlength="4000" [value]="gap.criterion" [readOnly]="!!finding.saved"
+                  (input)="updateGap('criterion', $event)"></textarea>
+              </label>
+              @if (finding.requiresOverride) {
+                <label class="action-choice">
+                  <input type="checkbox" [checked]="gap.override" (change)="updateGap('override', $event)" />
+                  <span>Use an operator override for this {{ finding.aspect }} exception</span>
+                </label>
+              }
+            }
+          </fieldset>
+        }
+        <div class="action-field">
+          <label for="desk-action-reason">{{ movingGap() ? 'Reason for accepting now' : 'Reason' }}</label>
+          @let needsException = kind === 'delivery' && (draft().ids.includes('accept-with-reason') || movingGap() && gapFinding()?.requiresOverride);
+          <textarea id="desk-action-reason" rows="3" [maxLength]="reasonLength()" [value]="draft().reason" [disabled]="busy()" [readOnly]="movingGap() && !!gapFinding()?.saved"
+            [attr.aria-describedby]="needsException ? 'desk-action-reason-help' : null"
+            (input)="setText('reason', $event)"></textarea>
+          @if (needsException) {
+            <small id="desk-action-reason-help">Enter at least eight characters describing the exception.</small>
+          }
+        </div>
+        @if (sendBack()) {
+          <label class="action-field">
+            <span>Instruction for the next round</span>
+            <textarea rows="3" maxlength="4000" [value]="draft().instruction" [disabled]="busy()"
+              (input)="setText('instruction', $event)"></textarea>
+          </label>
+        }
+        <div class="action-buttons">
+          <button type="submit" class="btn btn--primary" #reviewButton [disabled]="!canReview()">
+            {{ busy() ? 'Preparing…' : 'Review decision' }}
+          </button>
+          @if (draft().ids.length) {
+            <button type="button" class="btn" [disabled]="busy()" (click)="clear()">Clear draft</button>
+          }
+        </div>
+      </form>
+    }
+  </div>
+}

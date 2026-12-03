@@ -168,6 +168,35 @@ public sealed class OperatorBatchTriageTests : IDisposable
                 .Select(step => step.GetProperty("kind").GetString()));
     }
 
+    [Fact]
+    public async Task Deploy_plan_attaches_named_request_and_marks_missing_upstream_proof()
+    {
+        using var factory = BuildFactory();
+        using var client = BearerClient(factory, CreateToken(factory, StudioRoles.Operator, ["*"]));
+        using var response = await client.PostAsJsonAsync("/api/operator/deploy/plan", new
+        {
+            targetVersion = CandidateSha,
+            operatorRequest = new
+            {
+                requestId = "request-64",
+                manifestSha256 = new string('a', 64),
+                environment = "production",
+                candidate = new { commit = CandidateSha, apiImage = "api@sha256:" + new string('b', 64),
+                    webImage = "web@sha256:" + new string('c', 64) },
+                liveIdentities = new { server = new { commit = BaseSha } },
+                rollbackCommit = BaseSha,
+                healthDeadlineSeconds = 150,
+                runnerMode = "auto",
+            },
+        });
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        using var body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.StartsWith("dpl_", body.RootElement.GetProperty("id").GetString());
+        Assert.Equal("request-64", body.RootElement.GetProperty("operatorRequest").GetProperty("requestId").GetString());
+        Assert.Contains(body.RootElement.GetProperty("evidenceGaps").EnumerateArray(),
+            item => item.GetString() == "unverified-startup-preflight");
+    }
+
     private const string Password = "correct horse battery staple!";
     private const int AlertMinutes = 5;
     private static readonly string BaseSha = new('b', 40);

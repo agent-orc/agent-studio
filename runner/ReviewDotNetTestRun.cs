@@ -29,12 +29,18 @@ internal static class ReviewDotNetTestRun
             var ns = root.Name.Namespace;
             var definitions = root.Element(ns + "TestDefinitions")?.Elements(ns + "UnitTest") ?? [];
             var methods = definitions.ToLookup(test => (string?)test.Attribute("id"),
-                test => (string?)test.Element(ns + "TestMethod")?.Attribute("className"));
+                test => test.Element(ns + "TestMethod"));
             var cases = (root.Element(ns + "Results")?.Elements(ns + "UnitTestResult") ?? [])
-                .Select(result => new ReviewTestCaseEvidenceDto(
-                    methods[(string?)result.Attribute("testId")].SingleOrDefault() ?? "",
-                    (string?)result.Attribute("testName") ?? "",
-                    (string?)result.Attribute("outcome") ?? "")).ToArray();
+                .Select(result =>
+                {
+                    var method = methods[(string?)result.Attribute("testId")].SingleOrDefault();
+                    var className = (string?)method?.Attribute("className") ?? "";
+                    return new ReviewTestCaseEvidenceDto(className,
+                        (string?)result.Attribute("testName") ?? "", (string?)result.Attribute("outcome") ?? "")
+                    {
+                        FilterFullyQualifiedName = FilterFullyQualifiedName(method, className),
+                    };
+                }).ToArray();
             var summary = root.Element(ns + "ResultSummary");
             var counters = summary?.Element(ns + "Counters");
             var failures = cases.Where(test => test.Outcome == "Failed").Select(test => test.Name)
@@ -58,5 +64,17 @@ internal static class ReviewDotNetTestRun
         {
             return receipt with { IncompleteReason = $"VSTest report unavailable ({exception.GetType().Name})." };
         }
+    }
+
+    private static string? FilterFullyQualifiedName(XElement? method, string className)
+    {
+        if ((string?)method?.Attribute("name") is not { Length: > 0 } methodName
+            || className.Length == 0 || className == "DefaultClassName"
+            || methodName.Contains("::", StringComparison.Ordinal))
+            return null;
+
+        // The TRX logger can supply a synthetic class from the source assembly.
+        var codeBase = ((string?)method?.Attribute("codeBase"))?.Replace('\\', '/');
+        return className == Path.GetFileNameWithoutExtension(codeBase) ? null : className + "." + methodName;
     }
 }

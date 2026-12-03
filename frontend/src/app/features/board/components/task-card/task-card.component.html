@@ -9,7 +9,7 @@
      data-token-popover-anchor-card data-testid="task-card"
      [attr.data-project]="job().projectName" [attr.data-running]="isRunning() ? 'true' : null"
      [attr.data-stalled]="stalledState()?.reason ?? null" [attr.data-compact]="compact() ? 'true' : null"
-     tabindex="0" (contextmenu)="openCardContextMenu($event)"
+     tabindex="-1" (contextmenu)="openCardContextMenu($event)"
      (keydown)="onCardKeyDown($event)">
   <div class="task-card__header">
     <app-copyable-task-key variant="card" [key]="job().key" [label]="issueLabel()" testId="task-card-key" />
@@ -66,7 +66,8 @@
     @if (job().dossier; as dossier) {
       <span class="task-card__subtask-chip" data-testid="task-card-dossier"><app-dossier-slice-link [dossier]="dossier" [projectName]="job().projectName" testId="task-card-dossier-link" /></span>
     }
-    <span class="task-card__title-text" data-truncatable>{{ job().title || job().id }}</span>
+    <button type="button" #openTask class="task-card__title-text" data-truncatable data-testid="task-card-open"
+            [attr.aria-label]="'Open ' + (job().title ? issueLabel() + ' ' + job().title : job().id)">{{ job().title || job().id }}</button>
     @if (compact()) {
       <span class="task-card__compact-time" [cacTooltip]="'Last activity: ' + relativeActivity()">{{ relativeActivity() }}</span>
     }
@@ -237,6 +238,7 @@
         [explicit]="job().modelExplicit === true"
         [jobId]="job().id" [project]="job().projectName"
         [watchPath]="job().watchPath"
+        [pinMode]="job().pinMode"
         testId="task-card-model-migration" />
       <app-run-disposition-badges [execution]="displayedExecutionLocation()" [hostNamedElsewhere]="statusNamesHost()" [state]="job().state" [olderBriefPending]="job().olderBriefDelivery?.status === 'pending'" />
       @if (integrationStatus(); as integ) {

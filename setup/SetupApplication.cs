@@ -92,6 +92,8 @@ internal static class SetupApplication
         if (mode == SetupMode.AgentHost)
         {
             var payload = ReadJoinPayload(options);
+            var fingerprint = payload.Attachment is null ? null : CodingRoleAttachment.ValidateTarget(payload, options,
+                File.ReadAllText(CodingRoleAttachment.MachineIdPath));
             var route = await PreflightProbe.AuthorityAsync(new Uri(payload.ServerUrl), cancellationToken);
             if (route.Reachable != true || route.Trusted == false)
                 throw new InvalidOperationException("The selected Task Server route did not pass the reachability and TLS probe; no package was installed.");
@@ -107,6 +109,15 @@ internal static class SetupApplication
                 options.ReleaseDirectory);
             var hostRelease = await hostArtifacts.ExtractHostAsync(cancellationToken);
             NativeInstaller.ValidateHostRelease(hostRelease);
+            if (fingerprint is not null)
+            {
+                await CodingRoleAttachment.InstallAsync(payload, options, paths, hostRelease, fingerprint, processes, cancellationToken);
+                return;
+            }
+            using var codingLock = options.Role == CodingRoleAttachment.Role && !options.DryRun
+                ? CodingRoleAttachment.Lock(paths) : null;
+            if (codingLock is not null && File.Exists(Path.Combine(paths.HostConfig, CodingRoleAttachment.ReceiptName)))
+                throw new InvalidOperationException("This coding service has an attachment receipt. Resume it with its original join file.");
             await releaseVerified();
             await ConfigureAndInstallHostAsync(
                 options,
@@ -289,7 +300,8 @@ internal static class SetupApplication
         var runnerId = SetupValidation.RequireSimpleName(
             options.Role == "coding" ? runnerName : $"{runnerName}-review",
             "Runner id");
-        if (payload.SchemaVersion == 2 && !string.Equals(payload.RunnerId, runnerId, StringComparison.Ordinal))
+        if (payload.SchemaVersion == 2 && (!string.Equals(payload.RunnerId, runnerId, StringComparison.Ordinal)
+            || payload.HostId is not null && options.Role != "coding"))
             throw new InvalidOperationException($"This join token is bound to Runner '{payload.RunnerId}'. Select the matching host name and role.");
         // Keep the one-time enrolment code unused until local CLI and Git checks pass.
         var runnerCredential = new string('0', 64);
@@ -343,7 +355,8 @@ internal static class SetupApplication
             gitRemote,
             gitPushRemote,
             options.MaxParallelism,
-            sshKeyFile);
+            sshKeyFile,
+            HostId: payload.HostId);
         var native = new NativeInstaller(paths, processes, options.DryRun);
 
         if (gitRemote is not null)
@@ -444,7 +457,7 @@ internal static class SetupApplication
                         | UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) == 0;
     }
 
-    private static void WriteJoinSecret(string path, string content)
+    internal static void WriteJoinSecret(string path, string content)
     {
         if (!OperatingSystem.IsLinux())
             throw new PlatformNotSupportedException("Agent Host join credentials require Linux.");
@@ -459,7 +472,11 @@ internal static class SetupApplication
                        UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite,
                    }))
             using (var writer = new StreamWriter(file))
+            {
                 writer.WriteLine(content);
+                writer.Flush();
+                file.Flush(flushToDisk: true);
+            }
             File.Move(temporary, path, overwrite: true);
         }
         finally
@@ -473,7 +490,8 @@ internal static class SetupApplication
         string runnerId,
         CancellationToken cancellationToken,
         HttpClient? client = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null,
+        CodingRoleAttachmentProof? attachment = null)
     {
         var ownsClient = client is null;
         client ??= new HttpClient
@@ -491,17 +509,24 @@ internal static class SetupApplication
                 client.DefaultRequestHeaders.Add("X-Client-Id", "agent-orchestrator-setup");
             if (payload.SchemaVersion == 2)
             {
-                if (payload.ExpiresAtUtc is { } expiresAt && expiresAt <= (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime)
+                if (attachment is null && payload.ExpiresAtUtc is { } expiresAt && expiresAt <= (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime)
                     throw new InvalidOperationException("Join token expired. Issue a new token on the Task Server.");
                 using var exchange = await client.PostAsJsonAsync("/api/v1/enrolments/exchange",
-                    new ExchangeEnrolmentRequest(payload.EnrolmentCode ?? payload.Credential, payload.InstallationId!), cancellationToken);
+                    new ExchangeEnrolmentRequest(payload.EnrolmentCode ?? payload.Credential, payload.InstallationId!, attachment), cancellationToken);
                 if (!exchange.IsSuccessStatusCode)
+                {
+                    if (attachment is not null)
+                        throw new InvalidOperationException($"Coding enrolment {attachment.EnrolmentId} was refused ({(int)exchange.StatusCode}). "
+                            + "Have the owner inspect its enrolment and audit receipt before replacing any local files.");
                     throw new InvalidOperationException($"Task Server denied the single-use join token ({(int)exchange.StatusCode}). Issue a new token and retry.");
+                }
                 var enrolled = await exchange.Content.ReadFromJsonAsync<ExchangedEnrolment>(cancellationToken: cancellationToken)
                     ?? throw new InvalidOperationException("Task Server returned an empty enrolment response.");
                 if (enrolled.InstallationId != payload.InstallationId
                     || enrolled.Issued.Principal.RunnerId != runnerId
                     || payload.RunnerId != runnerId
+                    || payload.HostId is not null && enrolled.Issued.Principal.BoundHostId != payload.HostId
+                    || attachment is not null && enrolled.Issued.Principal.Role != CodingRoleAttachment.Role
                     || enrolled.Issued.Principal.Kind != TaskServerPrincipalKinds.Runner)
                     throw new InvalidOperationException("Task Server returned an unexpected installation or Runner identity.");
                 return enrolled.Issued.Credential

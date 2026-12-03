@@ -110,7 +110,8 @@ public sealed record OperatorSweepGuardFacts(
 public sealed record OperatorSweepTrigger(
     string SubjectKey,
     bool AlreadyHandled,
-    string? FailureDomain = null);
+    string? FailureDomain = null,
+    string? ReviewBudgetReason = null);
 
 public sealed record OperatorSweepDecision(OperatorSweepAction Action, string Reason)
 {
@@ -175,7 +176,8 @@ public static class OperatorSweepPolicy
                 return new(OperatorSweepAction.WaitForPerson, OperatorSweepReasons.UnclassifiedFailure);
         }
 
-        if (facts.Budget.Exhausted)
+        if (facts.Budget.Exhausted
+            || (sweep == OperatorSweepKinds.FixRounds && trigger.ReviewBudgetReason is not null))
             return new(OperatorSweepAction.WaitForPerson, OperatorSweepReasons.BudgetExhausted);
 
         return new(OperatorSweepAction.Act, sweep switch

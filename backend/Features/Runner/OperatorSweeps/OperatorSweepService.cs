@@ -379,7 +379,8 @@ public sealed class OperatorSweepService : IOperatorSweepRunner
             if (decision.Action == OperatorSweepAction.Act && string.IsNullOrWhiteSpace(workspace))
                 decision = new OperatorSweepDecision(OperatorSweepAction.Hold, OperatorSweepReasons.JournalUnavailable);
 
-            string? detail = null;
+            var detail = decision.Reason == OperatorSweepReasons.BudgetExhausted
+                ? trigger?.ReviewBudgetReason : null;
             if (decision.Action == OperatorSweepAction.Act)
             {
                 var result = await ActAsync(sweep, job, trigger!, latestReview, fixRoundReport, salvage, budget, ct)

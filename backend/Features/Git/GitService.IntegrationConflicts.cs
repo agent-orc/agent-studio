@@ -142,9 +142,12 @@ public partial class GitService
     }
 
     // Evidence must never interrupt merge abort or temporary-worktree cleanup.
-    private void TryCaptureIntegrationConflict(string worktreePath, IReadOnlyList<string> paths)
+    // A conflictTree (AGT-4657) is the merge-tree result whose blobs carry the
+    // markers; without one the markers are read from the worktree files.
+    private void TryCaptureIntegrationConflict(string worktreePath, IReadOnlyList<string> paths,
+        string? conflictTree = null)
     {
-        try { CaptureIntegrationConflict(worktreePath, paths); }
+        try { CaptureIntegrationConflict(worktreePath, paths, conflictTree); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
             _logger.LogWarning(ex, "Integration conflict evidence could not be captured for {CardKey} at {Path}",
@@ -152,7 +155,7 @@ public partial class GitService
         }
     }
 
-    private void CaptureIntegrationConflict(string worktreePath, IReadOnlyList<string> paths)
+    private void CaptureIntegrationConflict(string worktreePath, IReadOnlyList<string> paths, string? conflictTree)
     {
         if (IntegrationConflictCapture.Active is not { Tip: not null } context || paths.Count == 0) return;
         var (mergeBase, baseError, baseCode) = RunGitArgs(worktreePath, "merge-base", context.DeliverySha, context.Tip);
@@ -162,20 +165,24 @@ public partial class GitService
         if (countCode != 0 || !int.TryParse(count.Trim(), out var commits))
             throw new IOException($"Conflict commit count unavailable: {countError}");
         var files = new List<IntegrationConflictFile>();
+        var treeFiles = conflictTree is null ? null : ReadFilesAtRevision(worktreePath, conflictTree, paths);
         foreach (var path in paths)
         {
             // Binary, delete/modify and mode conflicts have no textual hunk count.
             int? hunks = null;
+            string? text = null;
             var full = Path.Combine(worktreePath, path);
-            if (File.Exists(full))
+            if (treeFiles is not null)
+                text = treeFiles.Files.GetValueOrDefault(path) is { } content && !content.Contains('\0') ? content : null;
+            else if (File.Exists(full))
             {
                 var bytes = File.ReadAllBytes(full);
-                if (Array.IndexOf(bytes, (byte)0) < 0)
-                {
-                    var text = Encoding.UTF8.GetString(bytes);
-                    var countHunks = text.Split('\n').Count(line => line.StartsWith("<<<<<<<", StringComparison.Ordinal));
-                    if (countHunks > 0) hunks = countHunks;
-                }
+                if (Array.IndexOf(bytes, (byte)0) < 0) text = Encoding.UTF8.GetString(bytes);
+            }
+            if (text is not null)
+            {
+                var countHunks = text.Split('\n').Count(line => line.StartsWith("<<<<<<<", StringComparison.Ordinal));
+                if (countHunks > 0) hunks = countHunks;
             }
             var (log, logError, logCode) = RunGitArgs(worktreePath, "log", "--full-history", "--format=%H%x00%s%x00", $"{baseSha}..{context.Tip}", "--", path);
             if (logCode != 0) throw new IOException($"Conflict attribution unavailable: {logError}");

@@ -308,8 +308,8 @@ public static class ClientEndpoints
         // Central host capacity (AGT-2302 / AGT-2376). Capacity is a host fact:
         // one ceiling, one target load, one ramp strategy per execution host,
         // shared by every project that host claims for. Reads stay open like the
-        // rest of /api/clients; the write is a mutation and therefore already
-        // behind the X-Client-Id registration boundary.
+        // rest of /api/clients. Confirmed trials use the same capacity writer
+        // through the project operator-admission routes.
         clients.MapGet("/{id}/runner-capacity", (string id, ClientIdentityStore store) =>
         {
             var record = store.Find(id);

@@ -1598,6 +1598,49 @@ describe('buildTokenBubble', () => {
       'Claude Haiku 4.5',
     ]);
   });
+
+  it('keeps a run that ended without usage visible as an unpriced marker (AGT-4660)', () => {
+    const marker = {
+      ts: '2026-11-29T14:34:23Z',
+      model: 'gpt-6.2-sol',
+      participantId: 'agent:remote-runner:run_1',
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      estimatedApiCostUsd: 0,
+      modelPriced: false,
+      unpricedReason: 'no-usage-reported',
+    };
+    const onlyMarker = buildTokenBubble({
+      calls: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0,
+      totalTokens: 0, estimatedApiCostUsd: 0, allModelsPriced: false,
+      lastModel: null, lastUpdate: '2026-11-29T14:34:23Z', entries: [marker],
+    });
+    expect(onlyMarker).not.toBeNull();
+    expect(onlyMarker?.costLine).toBe('no usage reported');
+    expect(onlyMarker?.costTooltip).toContain('Incomplete: 1 run without price.');
+    expect(onlyMarker?.entries[0].costLabel).toBe('no usage reported (no-usage-reported)');
+
+    const mixed = buildTokenBubble({
+      calls: 2, inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheCreationTokens: 0,
+      totalTokens: 1100, estimatedApiCostUsd: 0.5, allModelsPriced: false,
+      lastModel: 'GPT-6.2 Sol', lastUpdate: '2026-11-29T15:00:00Z',
+      entries: [marker, {
+        ts: '2026-11-29T15:00:00Z', model: 'gpt-6.2-sol', participantId: 'agent:remote-runner:run_2:usage:turn:1',
+        inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheCreationTokens: 0,
+        estimatedApiCostUsd: 0.5, modelPriced: true,
+      }],
+    });
+    expect(mixed?.costTooltip).toContain('Incomplete: 1 run without price.');
+  });
+
+  it('still hides the bubble for an empty, fully priced summary', () => {
+    expect(buildTokenBubble({
+      calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0,
+      totalTokens: 0, allModelsPriced: true, lastModel: null, lastUpdate: null, entries: [],
+    })).toBeNull();
+  });
 });
 
 describe('buildModeBadge', () => {

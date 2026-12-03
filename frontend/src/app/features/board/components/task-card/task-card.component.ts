@@ -5,7 +5,7 @@ import { HostAliasService } from '../../../../components/identity-chip/host-alia
 import { IdentityChipComponent } from '../../../../components/identity-chip/identity-chip.component';
 import { commitEmptyTone, decisionTone, dependencyTone, executionTone, gradeTone, issueTone, loopTone, mergeTone, phaseTone, reviewTone } from './task-card-status-tones';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, OnInit, computed, effect, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, OnInit, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
 import { TaskState, isTerminalTaskState, type AutoLoopSnapshot, type TaskExecutionLocation, type TaskInfo, type PendingIntent } from '../../../../models/task.model';
 import { readyWaitReason } from '../../../../models/ready-wait-reason';
 import { RemoteDispatchRejectionComponent } from '../../../../components/remote-dispatch-rejection/remote-dispatch-rejection.component';
@@ -143,6 +143,7 @@ export class TaskCardComponent implements OnInit, OnDestroy {
    */
   readonly pickNextRequested = output<TaskInfo>();
   private readonly hostRef = inject(ElementRef<HTMLElement>);
+  private readonly openTask = viewChild<ElementRef<HTMLButtonElement>>('openTask');
   /** True when this card should render the just-created highlight. */
   readonly isJustCreated = computed(() => this.highlightJobId() === this.job().id);
   /** Scroll a newly created card into view; take the focus the closed create dialog dropped or handed back to its opener (AGT-3834). */
@@ -151,7 +152,9 @@ export class TaskCardComponent implements OnInit, OnDestroy {
     queueMicrotask(() => {
       try {
         const active = document.activeElement;
-        if (!active || active === document.body || holdsReturnedFocus(active)) ((this.hostRef.nativeElement as HTMLElement).querySelector('.task-card') as HTMLElement | null)?.focus({ preventScroll: true });
+        if (!active || active === document.body || holdsReturnedFocus(active)) {
+          this.openTask()?.nativeElement.focus({ preventScroll: true });
+        }
         this.hostRef.nativeElement.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
       } catch { /* SSR / detached DOM — ignore */ }
     });

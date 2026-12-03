@@ -74,15 +74,17 @@ python3 "$repo_root/scripts/release/installation-first-use.py" \
   --studio-token-file "$install_root/studio.token" \
   --owner-code-file "$install_root/owner.code" \
   --owner-session-file "$install_root/owner.session" \
+  --owner-factor-file "$install_root/owner.factor" \
   --repository-url "$repository_url" >/dev/null
 python3 "$repo_root/scripts/release/installation-card.py" prepare \
   --server-url http://127.0.0.1:5071 \
   --studio-token-file "$install_root/studio.token" \
   --owner-session-file "$install_root/owner.session" \
+  --owner-factor-file "$install_root/owner.factor" \
   --repository-url "$repository_url" --card-file "$install_root/card.json" \
   --review-token-file "$install_root/review.token" \
   --integration-token-file "$install_root/integration.token" >/dev/null
-rm -f -- "$install_root/owner.session" "$install_root/owner.code"
+rm -f -- "$install_root/owner.session" "$install_root/owner.factor" "$install_root/owner.code"
 cp "$repo_root/testsupport/scenario/scenario-coding-agent.sh" "$install_root/scenario-coding-agent.sh"
 cat >"$install_root/codex" <<'CODEX'
 #!/usr/bin/env sh
@@ -98,13 +100,16 @@ mkdir -p "$install_root/results"
 runner_image="$("${compose[@]}" images --quiet agent-host-distributed)"
 [[ -n "$runner_image" ]]
 for role in coding review integration; do
+  host_options=()
   case "$role" in
     coding) runner_id=distributed-runner; runner_token="$install_root/runner.token";
       "${compose[@]}" exec -T task-server cat /run/agent-studio-secrets/runner/runner_token >"$runner_token" ;;
     review) runner_id=scenario-install-review; runner_token="$install_root/review.token" ;;
-    integration) runner_id=scenario-install-integration; runner_token="$install_root/integration.token" ;;
+    integration) runner_id=scenario-install-integration; runner_token="$install_root/integration.token"
+      host_options=(-e RUNNER_HOSTNAME=scenario-integration-host) ;;
   esac
   docker run -d --name "agent-studio-install-$role" --network host \
+    "${host_options[@]}" \
     --user "$(id -u):$(id -g)" -v "$install_root:/scenario" \
     -e HOME=/scenario -e RUNNER_SERVER_URL=http://127.0.0.1:5071 \
     -e RUNNER_ALLOW_INSECURE_HTTP=1 -e RUNNER_AUTH_TOKEN_FILE="/scenario/$(basename "$runner_token")" \

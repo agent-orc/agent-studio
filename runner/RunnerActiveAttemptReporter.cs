@@ -29,7 +29,7 @@ public static class RunnerActiveAttemptReporter
                 observed = recovered;
             }
             var observation = DurableAgentProcess.InspectForReattach(observed);
-            if (!observation.IsLive && observation.Result is null) continue;
+            if (!observation.IsLive && observation.Result is null && slot.PendingCompletion is null) continue;
             var attemptId = observed.RunId ?? observed.Lease.AttemptId ?? observed.AttemptId;
             if (string.IsNullOrWhiteSpace(attemptId)) continue;
             active.Add(new Contract.RunnerActiveAttempt(

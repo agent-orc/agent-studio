@@ -174,6 +174,8 @@ public sealed record IntegrationAgentRoundStartResult(
 public sealed class IntegrationAgentRoundService
 {
     public const string AttributionAmbiguousReason = "delivery-attribution-ambiguous";
+    /// <summary>Written when a card's automatic conflict rounds are spent and its delivery is quarantined.</summary>
+    public const string QuarantineFileName = IntegrationConflictOwnership.QuarantineFile;
     private static readonly object RepairGate = new();
 
     private readonly TaskScannerService _scanner;

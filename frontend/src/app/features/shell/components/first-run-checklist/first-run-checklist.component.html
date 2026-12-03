@@ -47,7 +47,8 @@
     <li data-testid="first-run-providers" [attr.data-state]="providersReady() ? 'ready' : 'pending'">
       <span class="first-run__number">2</span>
       <div><h3>Provider login on an execution host</h3>
-        <p>Each listed Codex and Claude CLI needs a fresh ok probe and a host with a fresh heartbeat. A degraded host can still meet this check. Device sign-in completes on that host.</p>
+        <p>The sample uses {{ selectedProvider()?.providerLabel ?? 'a working provider' }} for coding. Review needs the providers named in the project plan.</p>
+        @for (reason of readiness().providerReasons; track reason) { <p>{{ reason }}</p> }
         @for (badge of providerBadges(); track badge.id) {
           <div class="first-run__subrow" [attr.data-testid]="'first-run-provider-' + badge.id">
             <span>{{ badge.hostName }} · {{ badge.providerLabel }}:</span>
@@ -86,14 +87,15 @@
       <span class="first-run__number">3</span>
       <div><h3>GitHub read and write access</h3>
         <p data-testid="first-run-github-app">Recommended: <a href="#/workspace/settings/github">connect the GitHub App</a>. Every host then receives short-lived tokens and nothing below is needed.</p>
-        <p>{{ gitReady() ? 'The registered repository has admitted read and write proof from each connected execution host.' : 'Give each execution host access to the registered GitHub repository. Verification fetches and pushes a temporary ref.' }}</p>
+        <p>Coding verifies fetch and push to the registered origin. Review verifies fetch with read-only access.</p>
+        @for (reason of readiness().gitReasons; track reason) { <p>{{ reason }}</p> }
         @if (repository().value?.registration?.repositoryUrl) {
           <div class="first-run__form" data-testid="first-run-git-setup">
-            @if (!localProfile()) { <label>Execution host
+            @if (!localProfile()) { <label>Coding host
               <select data-testid="first-run-git-host" [value]="gitRunnerId()"
                 (change)="gitRunnerId.set($any($event.target).value)">
                 <option value="">Choose a host</option>
-                @for (host of activeHosts(); track host.id) {
+                @for (host of readiness().codingHosts; track host.id) {
                   <option [value]="host.clientId || host.id">{{ host.name }}</option>
                 }
               </select>
@@ -165,30 +167,47 @@
       <app-status-indicator class="first-run__state" [tone]="repositoryReady() ? 'success' : 'neutral'"
         [label]="repositoryReady() ? 'Verified' : 'Pending'" testId="first-run-step-state" />
     </li>
-    <li data-testid="first-run-host" [attr.data-state]="activeHosts().length ? 'ready' : 'pending'">
+    <li data-testid="first-run-host" [attr.data-state]="readiness().hostsReady ? 'ready' : 'pending'">
       <span class="first-run__number">5</span>
       <div><h3>Execution host</h3>
-        <p>{{ activeHosts().length ? activeHosts().length + ' host(s) have a fresh heartbeat.' : 'Start the local runner or join a remote Linux host. A host is ready after its heartbeat reaches the Task Server.' }}</p>
+        <p>{{ readiness().hostsReady ? 'The required execution roles have connected hosts.' : 'Connect a host for each required project role and grant it project access.' }}</p>
         <button type="button" (click)="openHosts()">Manage execution hosts</button>
-        @if (!localProfile()) {
+        @if (monolithWithoutTaskServer()) {
+          <div class="first-run__form" data-testid="first-run-join-monolith">
+            <p>This installation has no standalone Task Server, so join tokens are not issued here. Enroll a runner from Settings, Access, Runners, New enrollment code.</p>
+            <button type="button" data-testid="first-run-open-runner-enrollment" (click)="openRunnerEnrollment()">Open Access, Runners</button>
+          </div>
+        } @else if (!localProfile() && ownerReady() && !taskServerUnavailable()) {
           <div class="first-run__form" data-testid="first-run-join-host">
             <label>Reachable Task Server HTTPS URL
-              <input data-testid="first-run-join-url" type="url" autocomplete="off" [value]="joinServerUrl()"
-                (input)="joinServerUrl.set($any($event.target).value)" />
+              <input data-testid="first-run-join-url" type="url" autocomplete="off" [value]="joinServerUrl()" [disabled]="joining()"
+                (input)="joinServerUrl.set($any($event.target).value); joinToken.set(null)" />
             </label>
             <label>Linux host name
-              <input data-testid="first-run-join-name" autocomplete="off" [value]="joinRunnerName()"
-                (input)="joinRunnerName.set($any($event.target).value)" />
+              <input data-testid="first-run-join-name" autocomplete="off" [value]="joinRunnerName()" [disabled]="joining()"
+                (input)="joinRunnerName.set($any($event.target).value); joinToken.set(null)" />
             </label>
             <label>Runner role
-              <select data-testid="first-run-join-role" [value]="joinRole()"
-                (change)="joinRole.set($any($event.target).value)">
+              <select data-testid="first-run-join-role" [value]="joinRole()" [disabled]="joining()"
+                (change)="joinRole.set($any($event.target).value); joinToken.set(null); joinFactorCode.set('')">
                 <option value="coding">Coding</option><option value="review">Review</option>
               </select>
             </label>
             <p data-testid="first-run-join-run-host-hint">A run host that deploys environments enrolls from Hosts, Add host, Run host (deploy).</p>
-            <button type="button" data-testid="first-run-generate-join" [disabled]="!joinValid() || joining()"
-              (click)="generateJoinToken()">{{ joining() ? 'Issuing…' : 'Generate one-time join token' }}</button>
+            @if (joinRole() === 'coding') {
+              <p>Verify a second factor to issue a coding join token for this host.</p>
+              <button type="button" data-testid="first-run-join-passkey" [disabled]="!joinValid() || joining()"
+                (click)="generateJoinToken(true)">Use passkey and issue token</button>
+              <label>Authenticator code
+                <input data-testid="first-run-join-factor" type="password" maxlength="6" inputmode="numeric"
+                  autocomplete="one-time-code" [value]="joinFactorCode()" [disabled]="joining()"
+                  (input)="joinFactorCode.set($any($event.target).value)" />
+              </label>
+            }
+            <button type="button" data-testid="first-run-generate-join"
+              [disabled]="!joinValid() || joining() || (joinRole() === 'coding' && !joinFactorValid())"
+              (click)="generateJoinToken()">{{ joining() ? 'Issuing…' : joinRole() === 'coding'
+                ? 'Use code and issue token' : 'Generate one-time join token' }}</button>
             @if (joinToken(); as issued) {
               <p>The token expires at {{ issued.expiresAt }} and appears only here. Transfer the downloaded file to the Linux host with owner-only permissions.</p>
               <button type="button" data-testid="first-run-download-join" (click)="downloadJoinToken()">Download join.token</button>
@@ -199,8 +218,8 @@
           </div>
         }
       </div>
-      <app-status-indicator class="first-run__state" [tone]="activeHosts().length ? 'success' : 'neutral'"
-        [label]="activeHosts().length ? 'Verified' : 'Pending'" testId="first-run-step-state" />
+      <app-status-indicator class="first-run__state" [tone]="readiness().hostsReady ? 'success' : 'neutral'"
+        [label]="readiness().hostsReady ? 'Verified' : 'Pending'" testId="first-run-step-state" />
     </li>
     <li data-testid="first-run-proof" [attr.data-state]="proofIntegrated() && proofReviewed() && proofRan() ? 'ready' : 'pending'">
       <span class="first-run__number">6</span>
