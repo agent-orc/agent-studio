@@ -3822,6 +3822,13 @@
           <td>The deployed Task Server reader rejected the required test selector in the repository inventory.</td>
           <td>The three attempts remained terminal without successors in the export. Review planning now retains the retry and releases undelivered claims when a required class selector is unsupported or invalid, or when its routine suite does not resolve. A held attempt waits for Fast selection before probing compatibility again.</td>
         </tr>
+        <tr id="case-agt-4631-review-definition-snapshot">
+          <td>2026-12-03</td>
+          <td><code>AGT-4631</code><br><span class="small">review-definition-snapshot</span></td>
+          <td>Review hand-out could lease a fallback plan without the required tests. A temporary project definition could also substitute a test invocation while a hold was being cleared.</td>
+          <td>The fallback skipped the inventory reader, and suite resolution reopened the project definition after its revision was captured.</td>
+          <td>In regression tests, an unresolved suite or unavailable definition leaves the claim pending without a lease and preserves the scheduled retry. Repair allows one successor and hands out the required checks from the captured definition.</td>
+        </tr>
         <tr id="case-decision-desk-magazine-integration">
           <td>2026-11-29</td>
           <td><code>AGT-4305</code><br><span class="small">decision-desk-magazine-integration</span></td>

@@ -301,10 +301,17 @@ public sealed class VerifyDefinitionPolicyTests : IDisposable
         Assert.Contains("./scripts/test.sh", proposal.Definition);
     }
 
-    [Fact]
-    public void Fast_review_reports_fixed_checks_as_unreadable_when_verify_planning_falls_back()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Fast_review_holds_required_checks_and_warns_for_optional_checks_when_verify_planning_falls_back(
+        bool required)
     {
         ReviewRepositoryCompatibilityFixture.Write(_repo, "futureOption");
+        if (!required)
+            File.WriteAllText(Path.Combine(_repo, ReviewBaseChecks.InventoryPath), """
+                [{ "suite": "checks", "paths": ["*"], "category": "ReviewBase" }]
+                """);
         File.Delete(Path.Combine(_repo, ".agent-studio", "prepare"));
         var settings = new ProjectSettings
         {
@@ -312,6 +319,13 @@ public sealed class VerifyDefinitionPolicyTests : IDisposable
             Testing = new ProjectTestingSettings { Strategy = TestingStrategies.Fast },
         };
         Assert.Equal(VerifyPlan.SourceBuildProfile, VerifyCommandPlanner.Plan(_repo, settings.BuildProfile).Source);
+
+        if (required)
+        {
+            var failure = Assert.Throws<ReviewPlanReaderIncompatibleException>(() => Plan(["src/App.cs"], settings));
+            Assert.Equal("review-base:project-definition", failure.RequiredCapability);
+            return;
+        }
 
         var plan = Plan(["src/App.cs"], settings);
 

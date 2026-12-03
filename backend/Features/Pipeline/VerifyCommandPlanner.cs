@@ -216,9 +216,12 @@ public static class VerifyCommandPlanner
     /// auto-discovery entirely.
     /// </summary>
     public static VerifyPlan Plan(string repositoryPath, BuildProfile? profile)
+        => Plan(repositoryPath, profile, ProjectDefinitionReader.ReadWorkspace(repositoryPath));
+
+    internal static VerifyPlan Plan(string repositoryPath, BuildProfile? profile,
+        ProjectDefinitionReadResult? repositoryDefinition)
     {
-        var repositoryDefinition = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
-        if (repositoryDefinition.IsValid && repositoryDefinition.Definition is { } definition)
+        if (repositoryDefinition is { IsValid: true, Definition: { } definition })
         {
             var commands = new List<VerifyCommand>();
             commands.AddRange(definition.Commands.Build.Select(command =>

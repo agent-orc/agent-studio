@@ -78,54 +78,50 @@ internal static class ReviewBaseChecks
     }
 
     /// <summary>The inventory bytes and the project definition that resolves its suites.</summary>
-    internal sealed class InventorySnapshot(string content, string? definition = null)
+    internal sealed class InventorySnapshot(string repositoryPath, string content, string? definition)
     {
+        private readonly Lazy<ProjectDefinitionReadResult?> _projectDefinition = new(() => definition is null
+            ? null
+            : ProjectDefinitionReader.ParseForRuntime(definition, ProjectDefinitionValidator.WorkspaceFiles(repositoryPath)));
+
         internal string Content { get; } = content;
         internal string Revision { get; } = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(
             definition is null ? content : content + "\0" + definition)));
+        internal ProjectDefinitionReadResult? ProjectDefinition => _projectDefinition.Value;
     }
 
     internal static StagedVerifyPlan Apply(string repositoryPath, VerifyPlan declared,
         StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles, int readerVersion = ReaderVersion,
-        InventorySnapshot? heldInventory = null, List<Warning>? diagnostics = null)
+        InventorySnapshot? inventory = null, List<Warning>? diagnostics = null, bool resumingHold = false)
     {
         var touchesDotNet = changedFiles is null || DotNetWorkPackagePlanner.TouchesDotNet(changedFiles);
-        if (heldInventory is null && !touchesDotNet) return selection;
-        if (declared.Source != VerifyPlan.SourceProjectDefinition)
-        {
-            if (heldInventory is not null) throw new ReviewPlanInputUnconfirmedException();
-            if (File.Exists(Path.Combine(repositoryPath, InventoryPath)))
-            {
-                var unreadable = new Warning(RepositoryReaderWarning.Describe(InventoryPath,
-                    "Fixed check set unreadable. Fixed checks require a valid project definition."), true);
-                diagnostics?.Add(unreadable);
-                selection = PruneClassSelections(repositoryPath, selection);
-                return DeterministicTestScope.WithDigest(selection with
-                {
-                    Audit = selection.Audit with { Reasons = [.. selection.Audit.Reasons, unreadable.Message] },
-                });
-            }
-            return PruneClassSelections(repositoryPath, selection);
-        }
+        if (inventory is null && !touchesDotNet) return selection;
         var warnings = new List<Warning>();
         void Warn(string detail) => warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, detail), false));
-        InventorySnapshot? inventory = heldInventory;
         try
         {
             inventory ??= ReadInventory(repositoryPath);
             if (inventory is null) return PruneClassSelections(repositoryPath, selection);
             CheckReaderContract(inventory, readerVersion);
             var checks = Parse(inventory.Content, Warn);
-            selection = Select(repositoryPath, declared, selection, changedFiles, checks, touchesDotNet, heldInventory);
+            if (declared.Source != VerifyPlan.SourceProjectDefinition
+                || inventory.ProjectDefinition is not { IsValid: true, Definition: { } definition })
+            {
+                if (checks.Any(check => check.RequiredClasses is { Length: > 0 }))
+                    throw new ReviewPlanReaderIncompatibleException(readerVersion, inventory.Revision,
+                        "review-base:project-definition");
+                throw new InvalidDataException($"{InventoryPath} requires a valid project definition.");
+            }
+            selection = Select(repositoryPath, declared, selection, changedFiles, checks, touchesDotNet, definition);
         }
         catch (Exception ex) when (ex is (JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
             and not ReviewPlanReaderIncompatibleException and not ReviewPlanInputUnconfirmedException)
         {
             // A declared required check that this reader cannot resolve is a hold,
             // never a warning that drops the check from a green plan.
-            if (inventory is not null && (heldInventory is not null || DeclaresRequiredClasses(inventory)))
+            if (inventory is not null && (resumingHold || DeclaresRequiredClasses(inventory)))
                 throw new ReviewPlanReaderIncompatibleException(readerVersion, inventory.Revision,
-                    ex.Data.Contains(SuiteFailure) ? "review-base:suite" : "review-base:requiredclasses");
+                    ex.Data.Contains(SuiteFailure) ? SuiteFailure : "review-base:requiredclasses");
             selection = PruneClassSelections(repositoryPath, selection);
             warnings.Add(new(RepositoryReaderWarning.Describe(InventoryPath, $"Fixed check set unreadable. {ex.Message}"), true));
         }
@@ -138,15 +134,9 @@ internal static class ReviewBaseChecks
 
     private static StagedVerifyPlan Select(string repositoryPath, VerifyPlan declared,
         StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles, Check[] checks, bool touchesDotNet,
-        InventorySnapshot? heldInventory)
+        ProjectExecutionDefinition definition)
     {
         if (changedFiles is null && !checks.Any(check => check.RequiredClasses is { Length: > 0 })) return selection;
-        var read = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
-        if (!read.IsValid || read.Definition is not { } definition)
-        {
-            if (heldInventory is not null) throw new ReviewPlanInputUnconfirmedException();
-            throw new InvalidDataException($"{InventoryPath} requires a valid project definition.");
-        }
         var fixedFilters = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var requiredClasses = new Dictionary<string, List<string>>(StringComparer.Ordinal);
         var fixedClasses = new List<string>();
@@ -209,9 +199,10 @@ internal static class ReviewBaseChecks
                 SelectionReason = "fast review: applicable guards and repository fixed checks",
             };
         }).ToArray();
-        if (heldInventory is not null && requiredClasses.Keys.Any(command => !coverage.Any(replacement =>
+        if (requiredClasses.Keys.Any(command => !coverage.Any(replacement =>
                 replacement.Invocation.Command == command && replacement.RequiredClasses.Length > 0)))
-            throw new ReviewPlanInputUnconfirmedException();
+            throw new InvalidDataException("A required routine suite has no matching verify command.")
+                { Data = { [SuiteFailure] = true } };
         var commands = selection.Commands.Where(command => command.Kind != VerifyCommandKind.Test).ToList();
         commands.AddRange(requiredCommands);
         commands.AddRange(bounded);
@@ -289,9 +280,20 @@ internal static class ReviewBaseChecks
         if (new FileInfo(path).Length > 64_000)
             throw new InvalidDataException($"{InventoryPath} exceeds 64000 bytes.");
         // Suite resolution reads the definition, so a repaired definition is a new input revision.
-        var definition = Path.Combine(repositoryPath,
+        var content = File.ReadAllText(path);
+        var definitionPath = Path.Combine(repositoryPath,
             ProjectPreparationPaths.Definition.Replace('/', Path.DirectorySeparatorChar));
-        return new(File.ReadAllText(path), File.Exists(definition) ? File.ReadAllText(definition) : null);
+        string? definition;
+        try
+        {
+            definition = File.Exists(definitionPath) ? File.ReadAllText(definitionPath) : null;
+        }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException)
+        {
+            // A readable inventory can still declare required tests when its definition is unavailable.
+            definition = null;
+        }
+        return new(repositoryPath, content, definition);
     }
 
     private static bool DeclaresRequiredClasses(InventorySnapshot inventory)

@@ -163,10 +163,10 @@ public static class PerCardVerifyPlanner
         StagedVerifyPlan selection, IReadOnlyList<string>? changedFiles,
         IReadOnlyDictionary<string, string>? frontendTree = null, List<ReviewBaseChecks.Warning>? warnings = null,
         int reviewBaseReaderVersion = ReviewBaseChecks.ReaderVersion,
-        ReviewBaseChecks.InventorySnapshot? heldInventory = null)
+        ReviewBaseChecks.InventorySnapshot? inventory = null, bool resumingHold = false)
     {
         selection = ReviewBaseChecks.Apply(repositoryPath, declared, selection, changedFiles, reviewBaseReaderVersion,
-            heldInventory, warnings);
+            inventory, warnings, resumingHold);
         var angular = FrontendWorkPackagePlanner.Plan(repositoryPath, changedFiles ?? [], frontendTree)
             is { } slice ? slice with { TestScope = FrontendWorkPackagePlanner.ReviewScope } : null;
         if (angular is null)

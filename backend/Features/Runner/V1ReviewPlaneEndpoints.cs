@@ -757,13 +757,15 @@ public static class V1ReviewPlaneEndpoints
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(
                         Contract.ReviewClaimEmptyReasons.QueueEmpty, "The reserved review could not be handed out."));
                 }
-                catch (ReviewPlanInputUnconfirmedException)
+                catch (ReviewPlanInputUnconfirmedException failure)
                 {
                     if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId,
                             fence: review.LastFence))
                         return AttemptError(new AttemptWriteResult(AttemptWriteStatus.StaleFence, review.AttemptId));
                     deferredAttempts.Add(review.AttemptId);
-                    return PlanReaderRefusal(review, review.PlanReaderHold!.RequiredCapability);
+                    return review.PlanReaderHold is { } hold
+                        ? PlanReaderRefusal(review, hold.RequiredCapability)
+                        : PlanUnavailable(review, failure.Message);
                 }
                 if (review.Subject.Plan is null
                     && (review.PlanReaderHold is not null || subject.Plan.Commands.Any(command => command.RequiredTests is not null))
@@ -3442,9 +3444,10 @@ public static class V1ReviewPlaneEndpoints
         string? integrationRef,
         IReadOnlyList<string>? changedFiles = null,
         VerifyPlan? verifyOverride = null,
-        IReadOnlyList<string>? dotNetReviewReasons = null)
+        IReadOnlyList<string>? dotNetReviewReasons = null,
+        VerifyPlan? declaredOverride = null)
     {
-        var declared = VerifyCommandPlanner.Plan(repositoryPath ?? string.Empty, profile);
+        var declared = declaredOverride ?? VerifyCommandPlanner.Plan(repositoryPath ?? string.Empty, profile);
         var shared = ProjectAffectedVerifyPlanner.TryPlan(repositoryPath ?? string.Empty,
             declared, changedFiles, "remote-review", TestExecutionLevels.WorkPackage);
         var fixedChecks = verifyOverride?.Commands.Any(command => command.TestScope
