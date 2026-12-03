@@ -14,8 +14,6 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
     OperatorCoordinationStore coordination, TaskScannerService scanner, ProjectRegistry projects, BatchIsolationGuard isolation,
     ActiveBatchMemberGuard batchMembers, TimeProvider clock, CapacityTrialAdapter? capacity = null)
 {
-    private static readonly TimeSpan PermitLifetime = TimeSpan.FromMinutes(10);
-
     internal async Task<OperatorPreviewReceipt> PreviewAsync(OperatorFamilyScope scope, string familyId,
         OperatorPreviewRequest request, OperatorRequestActor actor, CancellationToken ct)
     {
@@ -72,8 +70,8 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
         OperatorPreviewRequest request, OperatorRequestActor actor, string generation, string factDigest,
         JsonElement normalized, TargetEvidence? evidence, OperatorFamilyAuthorization? issued, DateTimeOffset now)
     {
-        var expires = issued is not null && issued.ExpiresAt < now + PermitLifetime
-            ? issued.ExpiresAt : now + PermitLifetime;
+        var expires = issued is not null && issued.ExpiresAt < now + OperatorAdmissionPolicy.PermitLifetime
+            ? issued.ExpiresAt : now + OperatorAdmissionPolicy.PermitLifetime;
         var permit = new OperatorAdmissionPermit(Guid.NewGuid(), family.Id, scope, family.OperationId,
             family.Operation.Tier, request.CaseId, request.CaseRevision, request.AdviceRevision, factDigest, generation,
             normalized, actor, evidence?.Facts, evidence?.Attention, 1, expires, issued?.Id, issued?.Owner,
@@ -272,7 +270,8 @@ internal sealed class OperatorAdmissionService(OperatorAdmissionJournal journal,
         var facts = await handler.ReadAsync(scope, arguments, ct);
         if (facts is null) return null;
         var card = facts.Card is null ? null : scanner.ScanAllJobs().FirstOrDefault(candidate =>
-            candidate.TaskKey == facts.Card && projects.FindByIdOrDisplayName(candidate.ProjectName)?.Id == scope.Project);
+            (candidate.TaskKey == facts.Card || TaskIdentity.AuthorityKey(candidate) == facts.Card)
+                && projects.FindByIdOrDisplayName(candidate.ProjectName)?.Id == scope.Project);
         var attention = card is null ? null : coordination.Current(card.TaskKey);
         var isolating = card is not null && (isolation.Find(card) is not null || batchMembers.Find(card, TaskStates.Ready) is not null);
         var available = (facts.Card is null || card is not null) &&

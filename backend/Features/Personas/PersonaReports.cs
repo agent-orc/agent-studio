@@ -13,6 +13,8 @@ public sealed record PersonaReportRecordV1(string Id, string PersonaId, string R
     long TokensUsed, int SessionsUsed)
 {
     public IReadOnlyList<string> Coverage { get; init; } = [];
+    /// <summary>Published article refs (<c>magazine:scope/slug@revision</c>) this report contributes to the team issue.</summary>
+    public IReadOnlyList<string> ReportRefs { get; init; } = [];
     internal bool IsCompleted => State is "published" or "shadow";
 }
 
@@ -23,6 +25,7 @@ public sealed class PersonaReportStore
     private readonly object _gate = new();
     private readonly string? _root;
     private readonly Dictionary<string, IReadOnlyList<PersonaReportRecordV1>> _states = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, IReadOnlyList<OperatorWeeklyAggregate>> _weeks = new(StringComparer.Ordinal);
 
     public PersonaReportStore(IConfiguration configuration) : this(
         string.IsNullOrWhiteSpace(configuration["TaskRepository"]) ? null
@@ -106,6 +109,16 @@ public sealed class PersonaReportStore
             receipt.Tokens, 1) { Coverage = coverage };
     }
 
+    /// <summary>The operator's contribution to the team issue: brief items plus the published article ref.</summary>
+    internal static PersonaReportRecordV1 BuildOperatorBrief(PersonaOccurrenceReceipt receipt,
+        OperatorBriefDocument brief, string reportRef, DateTime now)
+        => new("prp_" + Guid.CreateVersion7().ToString("N"), receipt.PersonaId, FleetOperatorPolicy.RoleId,
+            receipt.Key, FleetOperatorPolicy.ReportTemplate, "published", brief.NoCall ? "no-call" : "completed", now,
+            brief.Items, [.. brief.Sources.Select(s => s.Kind + ":" + s.Ref)], [], receipt.Tokens, 1)
+        {
+            ReportRefs = [reportRef],
+        };
+
     internal PersonaReportRecordV1 SaveCompleted(string workspaceId, PersonaReportRecordV1 report)
     {
         lock (_gate)
@@ -122,6 +135,35 @@ public sealed class PersonaReportStore
             else
                 Save(workspaceId, [.. reports, report]);
             return report;
+        }
+    }
+
+    /// <summary>Folds one published night into the workspace's retained weekly operator aggregates.</summary>
+    internal IReadOnlyList<OperatorWeeklyAggregate> FoldOperatorWeek(string workspaceId,
+        Func<IReadOnlyList<OperatorWeeklyAggregate>, IReadOnlyList<OperatorWeeklyAggregate>> fold)
+    {
+        lock (_gate)
+        {
+            var path = PathFor(workspaceId) is { } reports ? Path.ChangeExtension(reports, ".operator-weeks.json") : null;
+            IReadOnlyList<OperatorWeeklyAggregate> weeks = _weeks.TryGetValue(workspaceId, out var cached) ? cached
+                : path is not null && File.Exists(path)
+                    ? JsonSerializer.Deserialize<List<OperatorWeeklyAggregate>>(File.ReadAllText(path), Json) ?? [] : [];
+            var next = fold(weeks);
+            if (path is not null)
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                try
+                {
+                    File.WriteAllText(temp, JsonSerializer.Serialize(next, Json));
+                    File.Move(temp, path, true);
+                }
+                finally
+                {
+                    File.Delete(temp);
+                }
+            }
+            return _weeks[workspaceId] = next;
         }
     }
 

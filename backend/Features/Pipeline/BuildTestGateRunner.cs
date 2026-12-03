@@ -108,6 +108,8 @@ public sealed record BuildTestGateRequest(
     /// <summary>Integration compile checks use the reserved cross-process merge slot.</summary>
     public bool IntegrationPriority { get; init; }
     public bool ReplayAfterOomKill { get; init; }
+    /// <summary>Stacked candidates use ordinary host slots and isolated workspaces.</summary>
+    public bool StackedIntegration { get; init; }
     /// <summary>Worker-owned persistent repository, serialized by its integration workspace lease.</summary>
     public bool WarmIntegrationWorkspace { get; init; }
     public string? BackendGuardTree { get; init; }
@@ -606,7 +608,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                             fallbackCollision = true;
                             request.OnMachineGateWaiting?.Invoke();
                             request.OnMachineGateSlotWaiting?.Invoke(busy, total);
-                        }, ct, request.DurationClass, request.ReserveBatchSlot, request.IntegrationPriority).ConfigureAwait(false);
+                        }, ct, request.DurationClass, request.ReserveBatchSlot,
+                        request.IntegrationPriority && !request.StackedIntegration).ConfigureAwait(false);
                     fallbackQueueWaitMs = queueWatch.ElapsedMilliseconds;
                     if (lease is null)
                     {

@@ -27,6 +27,7 @@ export class ProjectBasicsFormComponent {
   readonly mode = input<'create' | 'edit'>('create');
   readonly testidPrefix = input('project-basics');
   readonly disabled = input(false);
+  readonly registration = input(false);
   readonly showCodeLocation = input(true);
   readonly showValidation = input(false);
   readonly allowAgentInheritance = input(false);
@@ -65,6 +66,7 @@ export class ProjectBasicsFormComponent {
   }));
 
   readonly validation = computed(() => validateProjectBasics(this.value(), {
+    registration: this.registration(),
     workspaces: this.workspaces(),
     projects: this.projects(),
     currentProjectId: this.currentProjectId(),

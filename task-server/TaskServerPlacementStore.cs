@@ -40,6 +40,18 @@ public sealed partial class TaskServerStore
         CancellationToken ct)
     {
         RequireWritable();
+        ProjectPlacementDto? updated = null;
+        await InWriteTransactionAsync(async (connection, transaction) =>
+        {
+            updated = await SetProjectPlacementAsync(connection, transaction, projectId, request, actorId, ct);
+        }, ct);
+        return updated!;
+    }
+
+    private async Task<ProjectPlacementDto> SetProjectPlacementAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string projectId,
+        UpdateProjectPlacementRequest request, string actorId, CancellationToken ct)
+    {
         if (request.ExpectedVersion < 0 || request.MaxParallelism is < 1 or > 256)
             throw new ArgumentException("Placement expectedVersion must be nonnegative and maxParallelism must be between 1 and 256.");
         if (request.RequiredCapabilities?.Count > 16)
@@ -57,52 +69,48 @@ public sealed partial class TaskServerStore
             throw new ArgumentException($"Unsupported placement requirement '{unsupported}'.");
         var pin = string.IsNullOrWhiteSpace(request.PinnedRunnerId)
             ? null : request.PinnedRunnerId.Trim();
-        ProjectPlacementDto? updated = null;
-        await InWriteTransactionAsync(async (connection, transaction) =>
+        var projectExists = await ScalarAsync(connection,
+            "SELECT 1 FROM projects WHERE id = $project;", ct, transaction, ("$project", projectId));
+        if (projectExists is null)
+            throw new KeyNotFoundException("Project was not found.");
+        if (pin is not null)
         {
-            var projectExists = await ScalarAsync(connection,
-                "SELECT 1 FROM projects WHERE id = $project;", ct, transaction, ("$project", projectId));
-            if (projectExists is null)
-                throw new KeyNotFoundException("Project was not found.");
-            if (pin is not null)
-            {
-                var registeredCapabilities = Convert.ToString(await ScalarAsync(connection, """
-                    SELECT capabilities_json FROM runners
-                     WHERE id = $runner AND status = 'active';
-                    """, ct, transaction, ("$runner", pin)), CultureInfo.InvariantCulture);
-                if (registeredCapabilities is null
-                    || !(JsonSerializer.Deserialize<string[]>(registeredCapabilities) ?? [])
-                        .Contains(ReviewCapabilities.CodingExecutor, StringComparer.Ordinal))
-                    throw new ArgumentException("Pinned runner must be an active coding registration.");
-            }
-            var existing = await ReadProjectPlacementAsync(connection, transaction, projectId, ct);
-            var currentVersion = existing?.Version ?? 0;
-            if (currentVersion != request.ExpectedVersion)
-                throw new TaskServerConflictException(
-                    "resource-version-mismatch",
-                    $"Expected project placement version {request.ExpectedVersion}, current version is {currentVersion}.");
-            var version = currentVersion + 1;
-            var now = UtcNow;
-            await ExecuteAsync(connection, """
-                INSERT INTO project_placements(project_id, required_capabilities_json, pinned_runner_id,
-                                               max_parallelism, version, updated_at)
-                VALUES ($project, $required, $pin, $parallelism, $version, $now)
-                ON CONFLICT(project_id) DO UPDATE SET
-                    required_capabilities_json = excluded.required_capabilities_json,
-                    pinned_runner_id = excluded.pinned_runner_id,
-                    max_parallelism = excluded.max_parallelism,
-                    version = excluded.version,
-                    updated_at = excluded.updated_at;
-                DELETE FROM project_placement_admissions WHERE project_id = $project;
-                """, ct, transaction,
-                ("$project", projectId), ("$required", JsonSerializer.Serialize(required)),
-                ("$pin", pin), ("$parallelism", request.MaxParallelism),
-                ("$version", version), ("$now", Iso(now)));
-            updated = new ProjectPlacementDto(projectId, required, pin, request.MaxParallelism, version, now);
-            await AuditAsync(connection, transaction, actorId, "project-placement.updated", "project",
-                projectId, JsonSerializer.Serialize(updated), ct);
-        }, ct);
-        return updated!;
+            var registeredCapabilities = await ScalarAsync(connection, """
+                SELECT capabilities_json FROM runners
+                 WHERE id = $runner AND status = 'active';
+                """, ct, transaction, ("$runner", pin)) as string;
+            if (registeredCapabilities is null
+                || !(JsonSerializer.Deserialize<string[]>(registeredCapabilities) ?? [])
+                    .Contains(ReviewCapabilities.CodingExecutor, StringComparer.Ordinal))
+                throw new ArgumentException("Pinned runner must be an active coding registration.");
+        }
+        var existing = await ReadProjectPlacementAsync(connection, transaction, projectId, ct);
+        var currentVersion = existing?.Version ?? 0;
+        if (currentVersion != request.ExpectedVersion)
+            throw new TaskServerConflictException(
+                "resource-version-mismatch",
+                $"Expected project placement version {request.ExpectedVersion}, current version is {currentVersion}.");
+        var version = currentVersion + 1;
+        var now = UtcNow;
+        await ExecuteAsync(connection, """
+            INSERT INTO project_placements(project_id, required_capabilities_json, pinned_runner_id,
+                                           max_parallelism, version, updated_at)
+            VALUES ($project, $required, $pin, $parallelism, $version, $now)
+            ON CONFLICT(project_id) DO UPDATE SET
+                required_capabilities_json = excluded.required_capabilities_json,
+                pinned_runner_id = excluded.pinned_runner_id,
+                max_parallelism = excluded.max_parallelism,
+                version = excluded.version,
+                updated_at = excluded.updated_at;
+            DELETE FROM project_placement_admissions WHERE project_id = $project;
+            """, ct, transaction,
+            ("$project", projectId), ("$required", JsonSerializer.Serialize(required)),
+            ("$pin", pin), ("$parallelism", request.MaxParallelism),
+            ("$version", version), ("$now", Iso(now)));
+        var updated = new ProjectPlacementDto(projectId, required, pin, request.MaxParallelism, version, now);
+        await AuditAsync(connection, transaction, actorId, "project-placement.updated", "project",
+            projectId, JsonSerializer.Serialize(updated), ct);
+        return updated;
     }
 
     private static async Task<ProjectPlacementDto?> ReadProjectPlacementAsync(

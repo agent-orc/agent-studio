@@ -64,6 +64,7 @@ public sealed class GateFailureRouter
     private readonly TaskRunnerService? _continuations;
     private readonly Func<TaskInfo, string, CancellationToken, Task>? _fixRoundStarter;
     private readonly TimeProvider _time;
+    private readonly GateEnvironmentRetryService? _retries;
 
     public GateFailureRouter(
         TaskIntegrationStatusService integrationStatus,
@@ -76,7 +77,8 @@ public sealed class GateFailureRouter
         FailureInterventionService? interventions = null,
         TaskRunnerService? continuations = null,
         TimeProvider? time = null,
-        Func<TaskInfo, string, CancellationToken, Task>? fixRoundStarter = null)
+        Func<TaskInfo, string, CancellationToken, Task>? fixRoundStarter = null,
+        GateEnvironmentRetryService? retries = null)
     {
         _integrationStatus = integrationStatus;
         _pipelineLog = pipelineLog;
@@ -89,6 +91,7 @@ public sealed class GateFailureRouter
         _continuations = continuations;
         _fixRoundStarter = fixRoundStarter;
         _time = time ?? TimeProvider.System;
+        _retries = retries;
     }
 
     /// <summary>
@@ -97,6 +100,7 @@ public sealed class GateFailureRouter
     /// </summary>
     public static bool Handles(TaskIntegrationStatus? status)
         => status?.Failure?.Code is AcceptedIntegrationFailureCodes.BuildGateFailed
+            or AcceptedIntegrationFailureCodes.GateEvidenceUndecidable
             or AcceptedIntegrationFailureCodes.GateEnvironmentFailure
             or AcceptedIntegrationFailureCodes.GateInterrupted
             or AcceptedIntegrationFailureCodes.GitCredentialUnavailable;
@@ -113,6 +117,7 @@ public sealed class GateFailureRouter
         ArgumentNullException.ThrowIfNull(status);
 
         var deliverySha = DeliverySha(card);
+        var step = _integrationStatus.ReadLatestMergeStep(card);
         var newest = HasNoGateLog(status) ? null : NewestGateLog(card.FolderPath);
         var logName = LogName(status, newest);
         var receipt = ReadReceipt(card.FolderPath);
@@ -123,12 +128,26 @@ public sealed class GateFailureRouter
                 || !string.IsNullOrWhiteSpace(receipt.CauseKey));
         // The receipt already holds the verdict for this exact log, so a
         // reconciler tick does not re-read a 100 KB log every 30 seconds.
-        var triage = settled ? receipt!.Triage! : Classify(status, newest);
+        var triage = settled && receipt!.Triage!.Class != GateFailureClasses.Undecidable
+            ? receipt!.Triage!
+            : Classify(status.Failure?.Code, newest, step);
         // A side-effecting route already ran for this exact log; repeat its answer.
         // An environment replay is re-decided every time, because the ladder may
         // have spent its last rung since.
-        if (settled && receipt!.Route!.Action != GateFailureRouteAction.ReplayGate)
+        if (settled && triage.Class != GateFailureClasses.Undecidable
+            && receipt!.Route!.Action != GateFailureRouteAction.ReplayGate)
             return new GateFailureRouting(receipt.Triage!, receipt.Route, receipt.ParkReason, receipt.CauseKey);
+
+        var ledger = GateEnvironmentRetryReceipts.Read(_timeline, card.FolderPath, deliverySha, step?.CompletedAt);
+        if (triage.Class == GateFailureClasses.Undecidable && ledger.EvidenceReplaySpent)
+            triage = triage with { AfterEvidenceReplay = true };
+
+        if ((triage.CanReplayEvidence || GateEnvironmentRetryFactsReader.IsGateEvidenceFailure(status))
+            && (_retries?.IsReplayInFlight(card) == true
+                || IntegrationGateJournal.Read(card.FolderPath) is not null
+                || _integrationStatus.ReadLatestMergeStep(card)?.CompletedAt != step?.CompletedAt))
+            return new GateFailureRouting(triage,
+                new GateFailureRoute(GateFailureRouteAction.WaitForGate, null, "gate-evidence-in-flight"), null);
 
         var cardKey = card.Key ?? card.Id;
         IReadOnlyList<string>? cards = null;
@@ -142,13 +161,15 @@ public sealed class GateFailureRouter
             .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
         var facts = new GateFailureRoutingFacts(
-            ReplayBudgetLeft(card, deliverySha, status),
+            ReplayBudgetLeft(card, deliverySha, status, triage, ledger),
             otherCards?.Length,
             FixRoundsSpent(card, deliverySha),
             _settings.Get(card.ProjectName).AutomaticFailureContinuationsEnabled,
-            FixRoundsSpentForFingerprint(card, triage.Fingerprint));
+            FixRoundsSpentForFingerprint(card, triage.Fingerprint),
+            EvidenceRetryHasPassedReview: triage.CanReplayEvidence && deliverySha is not null
+                && _retries?.HasPassedReview(card.Key ?? card.TaskKey, deliverySha).Passed == true);
         var route = GateFailureRoutingPolicy.Decide(triage, facts);
-        RetypeMergeStep(card, triage);
+        RetypeMergeStep(card, step, triage);
 
         string? causeKey = null;
         switch (route.Action)
@@ -174,7 +195,7 @@ public sealed class GateFailureRouter
         }
 
         var parkReason = route.Parks ? GateFailureRoutingPolicy.ParkReason(triage, route, causeKey) : null;
-        if (!settled || receipt!.Route!.Action != route.Action)
+        if (!settled || receipt!.Route != route || receipt.Triage?.ReasonLine != triage.ReasonLine)
         {
             WriteReceipt(card.FolderPath, new GateFailureTriageReceipt
             {
@@ -207,15 +228,33 @@ public sealed class GateFailureRouter
     /// The newest merge-gate evidence log, classified. An interrupted gate wrote
     /// no verdict, so its class comes from the typed failure code instead.
     /// </summary>
-    internal static GateFailureTriage Classify(TaskIntegrationStatus status, string? newest)
+    internal static GateFailureTriage Classify(string? failureCode, string? newest, PipelineStepExecution? step)
     {
-        if (status.Failure?.Code == AcceptedIntegrationFailureCodes.GateInterrupted)
+        if (failureCode == AcceptedIntegrationFailureCodes.GateInterrupted)
             return GateFailureTriagePolicy.Interrupted();
-        if (status.Failure?.Code == AcceptedIntegrationFailureCodes.GitCredentialUnavailable)
+        if (failureCode == AcceptedIntegrationFailureCodes.GitCredentialUnavailable)
             return GateFailureTriagePolicy.CredentialUnavailable();
         if (newest is null) return GateFailureTriagePolicy.NoLog();
-        try { return GateFailureTriagePolicy.Classify(File.ReadAllText(newest)); }
-        catch (IOException) { return GateFailureTriagePolicy.NoLog(); }
+        try
+        {
+            var triage = GateFailureTriagePolicy.Classify(File.ReadAllText(newest));
+            if (!triage.CanReplayEvidence) return triage;
+            var record = step?.CompletedAt is { } completed ? $" at {completed.ToUniversalTime():O}" : string.Empty;
+            var log = $"post-steps/{Path.GetFileName(newest)}";
+            var logEvidence = triage.Kind == GateUndecidableKinds.GreenLog
+                ? "records verdict Ok"
+                : "records a failure without any named failing items";
+            return triage with
+            {
+                ReasonLine = $"{PipelineExecutionLog.FileName} records {PipelineCatalogue.MergeIntoDevelopStepId} as failed{record}. "
+                    + $"The newest merge-gate log ({log}) {logEvidence}.",
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            SilentCatch.Note(ex, "GateFailureRouter: the newest gate log is unavailable");
+            return GateFailureTriagePolicy.NoLog();
+        }
     }
 
     internal static string? NewestGateLog(string folder)
@@ -229,7 +268,8 @@ public sealed class GateFailureRouter
             .FirstOrDefault();
     }
 
-    private bool ReplayBudgetLeft(TaskInfo card, string? deliverySha, TaskIntegrationStatus status)
+    private bool ReplayBudgetLeft(TaskInfo card, string? deliverySha, TaskIntegrationStatus status,
+        GateFailureTriage triage, GateEnvironmentRetryLedger ledger)
     {
         var options = GateEnvironmentRetryOptions.FromConfiguration(_configuration);
         // The ladder sweep skips projects without automatic continuations, so a
@@ -239,7 +279,8 @@ public sealed class GateFailureRouter
             return false;
         // A gate the service's own stop interrupted resumes without spending a rung.
         if (GateEnvironmentRetryFactsReader.IsServiceShutdownInterruption(status)) return true;
-        var ledger = GateEnvironmentRetryReceipts.Read(_timeline, card.FolderPath, deliverySha);
+        if (triage.CanReplayEvidence)
+            return !ledger.EvidenceReplaySpent;
         return !ledger.Parked && ledger.AttemptsSpent < options.MaxAttempts;
     }
 
@@ -260,22 +301,23 @@ public sealed class GateFailureRouter
     /// <summary>
     /// Makes the durable failure code agree with the class: an environment class
     /// becomes <c>gate-environment-failure</c>, which the bounded replay ladder
-    /// owns, and any other class becomes <c>build-gate-failed</c>, which the
-    /// ladder leaves alone. The raw reason stays, prefixed by the triage line.
+    /// owns. An inconclusive failure eligible for evidence replay receives
+    /// its own code. The raw reason stays, prefixed by the triage line.
     /// </summary>
-    private void RetypeMergeStep(TaskInfo card, GateFailureTriage triage)
+    private void RetypeMergeStep(TaskInfo card, PipelineStepExecution? step, GateFailureTriage triage)
     {
-        var step = _integrationStatus.ReadLatestMergeStep(card);
         if (step is null || step.Status != PipelineStepStatus.Failed) return;
         if (step.FailureCode is AcceptedIntegrationFailureCodes.GateInterrupted
             or AcceptedIntegrationFailureCodes.GitCredentialUnavailable) return;
         var (code, verdict) = triage.IsEnvironment
             ? (AcceptedIntegrationFailureCodes.GateEnvironmentFailure, "gate-environment-failure")
-            : (AcceptedIntegrationFailureCodes.BuildGateFailed, "gate-failed");
+            : (triage.CanReplayEvidence
+                ? AcceptedIntegrationFailureCodes.GateEvidenceUndecidable
+                : AcceptedIntegrationFailureCodes.BuildGateFailed, "gate-failed");
         // A new gate run records a new merge step, so a step that already
         // carries a triage line was typed for exactly this log.
         var reason = step.Reason ?? string.Empty;
-        if (reason.StartsWith("[gate-triage ", StringComparison.Ordinal)) return;
+        if (step.FailureCode == code && reason.StartsWith("[gate-triage ", StringComparison.Ordinal)) return;
         _pipelineLog.RecordStep(card.FolderPath, step with
         {
             FailureCode = code,
@@ -362,7 +404,7 @@ public sealed class GateFailureRouter
         }
     }
 
-    private static string? DeliverySha(TaskInfo card)
+    internal static string? DeliverySha(TaskInfo card)
     {
         var subject = ReviewSubjectStore.Read(card.FolderPath);
         return ReviewSubjectStore.IsValidResultSha(subject?.ResultSha) ? subject!.ResultSha : null;

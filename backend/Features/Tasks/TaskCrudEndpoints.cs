@@ -1078,234 +1078,6 @@ public static class TaskCrudEndpoints
             };
         }).WithDescription("Deletes an unstarted draft. Execution or delivery evidence returns 409 and must be retained through the guarded archive move. A DELETE reason does not bypass that protection.");
 
-        async Task<IResult> CreateTask(
-            CreateTaskRequest req,
-            HttpContext ctx,
-            TaskMutationService mutations,
-            AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Registry.ComponentRoutingService routing,
-            AgentStudio.Areas.AreaRegistryService areas,
-            ModelRoutingPolicyRegistry modelRouting,
-            IModelRoutingModeProvider routingMode,
-            CliRouter cliRouter,
-            QuotaAdmissionService quotaAdmission,
-            AgentStudio.Tags.AutoTagCreationWorker autoTag,
-            IConfiguration configuration,
-            CancellationToken ct)
-        {
-            if (req.CompatibilityFields?.Keys.Any(key =>
-                string.Equals(key, "epicId", StringComparison.OrdinalIgnoreCase)) == true)
-            {
-                ctx.Response.Headers["Deprecation"] = "true";
-                ctx.Response.Headers.Warning = "299 - \"epicId is deprecated and ignored\"";
-            }
-            // The Product role's lane and run-control limits apply per project:
-            // a Developer binding elsewhere does not lift them here.
-            var requestedProject = string.IsNullOrWhiteSpace(req.Project) ? req.WatchPath : req.Project;
-            var productUser = ProjectAccessAuthorization.IsProductRoleIn(ctx, requestedProject)
-                ? (ctx.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User
-                : null;
-            if (productUser is not null)
-            {
-                if (req.MagazineDeliverable is not null) return Results.StatusCode(StatusCodes.Status403Forbidden);
-                var effectiveState = string.IsNullOrWhiteSpace(req.TargetState)
-                    ? TaskKinds.IsDecision(req.Kind) ? TaskStates.Preparation : TaskStates.Backlog
-                    : req.TargetState;
-                if (effectiveState is not (TaskStates.Backlog or TaskStates.Ready))
-                    return Results.StatusCode(StatusCodes.Status403Forbidden);
-                req = ContributorAccessPolicy.ForProductCreate(req, productUser.Id);
-            }
-            if (!AgentStudio.Dispatch.DispatchSourceMetadata.Valid(req))
-                return Results.BadRequest(new { error = "Use a nonempty wave id of at most 200 characters and at most 200 repository-relative cited paths." });
-            if (string.IsNullOrWhiteSpace(req.Title))
-                return Results.BadRequest("Title is required");
-            if (req.Kind is not null && !TaskKinds.All.Contains(req.Kind.Trim(), StringComparer.OrdinalIgnoreCase))
-                return Results.BadRequest(new { error = "kind must be task or decision." });
-            if (TaskKinds.IsDecision(req.Kind))
-            {
-                var errors = DecisionCardPolicy.ValidateContent(req.Decision);
-                if (errors.Count > 0)
-                    return Results.BadRequest(new { error = "Invalid decision card", errors });
-                if (req.TargetState is not null && req.TargetState != TaskStates.Preparation)
-                    return Results.BadRequest(new { error = "Decision cards must start in 1-preparation." });
-            }
-            if (configuration.GetValue("DeliveryChain:Guarded", true)
-                && AcceptanceIntegrationPolicy.IsIntegrationRequiredAtCreation(req)
-                && req.TargetState is (TaskStates.HumanReview or TaskStates.Completed or TaskStates.Archive))
-                return Results.BadRequest(new { error = "Create the card in an earlier lane, then complete its integration and review before entering a protected lane." });
-
-            // A networked human principal is the initiating identity. The
-            // attribution header must never override the authenticated user.
-            if (ctx.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human)
-            {
-                if (!ProjectAccessAuthorization.AllowsTasks(ctx, [requestedProject], IamPermissions.ProjectCardsWrite, projects))
-                    return Results.Json(new { error = "project-scope-denied", message = "This account is not a member of the requested project." }, statusCode: StatusCodes.Status403Forbidden);
-                req = req with { OwnerClientId = human.User.Id };
-            }
-            else if (string.IsNullOrWhiteSpace(req.OwnerClientId))
-            {
-                var headerOwner = ctx.Request.Headers["X-Client-Id"].FirstOrDefault();
-                if (!string.IsNullOrWhiteSpace(headerOwner))
-                {
-                    req = req with { OwnerClientId = headerOwner };
-                }
-            }
-
-
-            AgentStudio.Registry.ComponentRoutingResolution? resolvedRouting = null;
-            if (req.Routing != null)
-            {
-                var routingRequest = req.Routing with
-                {
-                    NavigationProjectId = string.IsNullOrWhiteSpace(req.Routing.NavigationProjectId)
-                        ? req.Project
-                        : req.Routing.NavigationProjectId,
-                };
-                resolvedRouting = routing.Resolve(routingRequest);
-                if (resolvedRouting.RequiresQuestion || resolvedRouting.PrimaryProject == null)
-                {
-                    return Results.Conflict(new
-                    {
-                        error = "Task ownership must be resolved before creation.",
-                        routing = resolvedRouting,
-                    });
-                }
-                if (productUser is not null
-                    && !ProjectAccessAuthorization.Allows(productUser, resolvedRouting.StorageProjectId, projects))
-                    return Results.Json(new { error = "project-scope-denied", message = "This account is not a member of the destination project." }, statusCode: StatusCodes.Status403Forbidden);
-                if (!string.IsNullOrWhiteSpace(req.RequestedTaskPrefix)
-                    && !string.Equals(req.RequestedTaskPrefix, resolvedRouting.AllowedTicketPrefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    return Results.BadRequest(new
-                    {
-                        error = $"Task prefix '{req.RequestedTaskPrefix}' is not valid for destination project {resolvedRouting.StorageProjectId}; expected '{resolvedRouting.AllowedTicketPrefix}'.",
-                        routing = resolvedRouting,
-                    });
-                }
-
-                // Routing may move the card to another project; that one must
-                // grant the same permission and lane limit.
-                if (ctx.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal
-                    && (!ProjectAccessAuthorization.AllowsTasks(ctx, [resolvedRouting.StorageProjectId], IamPermissions.ProjectCardsWrite, projects)
-                        || (ProjectAccessAuthorization.IsProductRoleIn(ctx, resolvedRouting.StorageProjectId)
-                            && req.TargetState is not (null or TaskStates.Backlog or TaskStates.Ready))))
-                    return Results.Json(new { error = "project-scope-denied", message = "This account cannot create cards in the routed project." }, statusCode: StatusCodes.Status403Forbidden);
-                var prompt = AppendDeliveryAcceptanceCriteria(req.PromptMarkdown, resolvedRouting);
-                req = req with
-                {
-                    Project = resolvedRouting.StorageProjectId,
-                    WatchPath = "",
-                    PromptMarkdown = prompt,
-                    RequestedTaskPrefix = resolvedRouting.AllowedTicketPrefix,
-                };
-            }
-
-            var destination = mutations.ResolveCreationProject(req);
-            if (destination is not null && req.Tags is { Count: > 0 })
-            {
-                var validation = areas.ValidateTags(destination.Name, req.Tags);
-                var unknown = validation.Unknown.ToHashSet(StringComparer.OrdinalIgnoreCase);
-                req = req with { Tags = validation.TagIds.Where(id => !unknown.Contains(id)).ToList() };
-            }
-
-            var modelExplicit = req.ModelExplicit ?? !string.IsNullOrWhiteSpace(req.Model);
-            var thinkingExplicit = req.ThinkingLevelExplicit ?? !string.IsNullOrWhiteSpace(req.ThinkingLevel);
-            var requestedCli = mutations.ResolveCreationCli(req);
-            var clientRoute = mutations.ResolveCreationClientRoute(req, requestedCli);
-            if (clientRoute.Model is not null && !modelExplicit
-                && (!thinkingExplicit || req.ThinkingLevel is not null))
-            {
-                req = req with
-                {
-                    Model = clientRoute.Model,
-                    ThinkingLevel = thinkingExplicit ? req.ThinkingLevel : clientRoute.ThinkingLevel,
-                    ModelExplicit = false,
-                    ThinkingLevelExplicit = thinkingExplicit,
-                };
-            }
-            else if ((!modelExplicit || !thinkingExplicit)
-                && CliTypes.IsValid(requestedCli))
-            {
-                try
-                {
-                    // AGT-3709: a cold catalogue starts the CLI in a PTY; create
-                    // never waits for that and answers from the registry instead.
-                    var catalogue = await RequestPathModelCatalogue.GetAsync(cliRouter, requestedCli!, ct);
-                    var estimatedSize = modelRouting.EstimateSizeFromSavedTags(req.Tags) == ModelRoutingPolicyRegistry.LargeEstimate
-                        ? TaskComplexity.Large
-                        : TaskComplexity.Small;
-                    var recommendation = modelRouting.Recommend(
-                        req.TaskType,
-                        catalogue,
-                        routingMode.EconomyMode,
-                        req.Title,
-                        req.PromptMarkdown,
-                        estimatedSize);
-                    var effectiveModel = modelExplicit ? req.Model : recommendation.Model;
-                    var effectiveThinking = thinkingExplicit
-                        ? req.ThinkingLevel
-                        : string.Equals(effectiveModel, recommendation.Model, StringComparison.OrdinalIgnoreCase)
-                            ? recommendation.ThinkingLevel
-                            : ModelMetadataRegistry.ResolveThinkingLevel(
-                                requestedCli,
-                                effectiveModel,
-                                recommendation.ThinkingLevel);
-                    req = req with
-                    {
-                        Model = effectiveModel,
-                        ThinkingLevel = effectiveThinking,
-                        ModelExplicit = modelExplicit,
-                        ThinkingLevelExplicit = thinkingExplicit,
-                    };
-                    if (!modelExplicit)
-                    {
-                        var selection = quotaAdmission.Plan(new QuotaAdmissionRequest(
-                            requestedCli, req.Model, req.ThinkingLevel,
-                            req.Project, 0, "card-creation"));
-                        if (selection is { ShouldLaunch: true, IsFallback: true })
-                            req = req with
-                            {
-                                CliType = selection.CliType,
-                                Model = selection.Model,
-                                ThinkingLevel = selection.ThinkingLevel,
-                            };
-                    }
-                }
-                catch (Exception ex)
-                {
-                    // Creation stays available when a live CLI catalogue is
-                    // temporarily unavailable. The pre-run qualification step
-                    // retries the same policy before execution.
-                    SilentCatch.Note(ex, "TaskCrudEndpoints: create-time model policy preview unavailable");
-                }
-            }
-
-            MagazineDeliverableDeclaration? declaration = null;
-            if (req.MagazineDeliverable is { } magazine)
-            {
-                if (!MagazineDeliverableContract.IsResearch(req.Mode, req.Kind)
-                    || req.TargetState is TaskStates.Completed or TaskStates.Archive)
-                    return Results.BadRequest(new { error = "Declare a Magazine destination on a research card before acceptance." });
-                var destinationProject = string.IsNullOrWhiteSpace(req.Project) ? req.WatchPath : req.Project;
-                if (!ProjectAccessAuthorization.AllowsTasks(ctx, [destinationProject], IamPermissions.ProjectCardsWrite, projects))
-                    return Results.StatusCode(StatusCodes.Status403Forbidden);
-                var resolved = ResearchMagazineDeliverable.Authorize(ctx, magazine, projects,
-                    ctx.RequestServices.GetRequiredService<AgentStudio.Registry.WorkspaceRegistry>(),
-                    ctx.RequestServices.GetRequiredService<AgentStudio.Personas.PersonaCatalogue>());
-                if (resolved.Refusal is { } refusal) return refusal;
-                declaration = new(resolved.Scope!.ToString(), magazine.Slug ?? "", magazine.PersonaId,
-                    magazine.RoleId, magazine.ReportingWindow, ResearchMagazineDeliverable.Actor(ctx), DateTimeOffset.UtcNow)
-                {
-                    ExpectedRevision = magazine.ExpectedRevision, MatchRevision = magazine.MatchRevision,
-                };
-            }
-            var jobId = destination is null ? null : mutations.CreateJobWithMagazineDeclaration(req, declaration, destination);
-            if (jobId is not null) autoTag.Wake();
-            return jobId is null
-                ? Results.Conflict("Job already exists or invalid input")
-                : Results.Ok(new { id = jobId, routing = resolvedRouting });
-        }
-
         group.MapPost("/", CreateTask);
         ResearchMagazineDeliverable.MapAttachment(group);
 
@@ -1444,31 +1216,35 @@ public static class TaskCrudEndpoints
             return success ? Results.Ok() : Results.BadRequest("Failed to change project");
         });
 
-        group.MapPut("/{jobId}/model", (string jobId, string? project, string? watchPath, SetJobModelRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        static IResult RoutingWriteResult(bool applied, string jobId, string? watchPath, TaskScannerService scanner)
+            => applied ? Results.Ok()
+                : scanner.FindJob(jobId, watchPath) is null ? Results.NotFound()
+                : Results.Conflict(new { error = "Card routing could not be changed in its current state." });
+
+        group.MapPut("/{jobId}/model", (string jobId, string? project, string? watchPath, SetJobModelRequest req, TaskMutationService mutations, TaskScannerService scanner, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req.PinMode is not ("preference" or "hard")) return Results.BadRequest(new { error = "pinMode must be preference or hard." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var success = mutations.SetJobModel(jobId, req.Model, watchPath, req.PinMode, req.ThinkingLevel);
-            return success ? Results.Ok() : Results.NotFound();
+            return RoutingWriteResult(success, jobId, watchPath, scanner);
         });
 
-        group.MapPut("/{jobId}/thinking-level", (string jobId, string? project, string? watchPath, SetJobThinkingLevelRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPut("/{jobId}/thinking-level", (string jobId, string? project, string? watchPath, SetJobThinkingLevelRequest req, TaskMutationService mutations, TaskScannerService scanner, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req.PinMode is not ("preference" or "hard")) return Results.BadRequest(new { error = "pinMode must be preference or hard." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var success = mutations.SetJobThinkingLevel(jobId, req.ThinkingLevel, watchPath, req.PinMode);
-            return success ? Results.Ok() : Results.NotFound();
+            return RoutingWriteResult(success, jobId, watchPath, scanner);
         });
 
-        group.MapPut("/{jobId}/cli-type", (string jobId, string? project, string? watchPath, SetJobCliTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPut("/{jobId}/cli-type", (string jobId, string? project, string? watchPath, SetJobCliTypeRequest req, TaskMutationService mutations, TaskScannerService scanner, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req is null || !CliTypes.IsValid(req.CliType))
                 return Results.BadRequest(new { error = $"cliType must be one of {string.Join(", ", CliTypes.All)}" });
             if (req.PinMode is not ("preference" or "hard")) return Results.BadRequest(new { error = "pinMode must be preference or hard." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var ok = mutations.SetJobCliType(jobId, req.CliType, watchPath, req.PinMode, req.UseOwnSession);
-            if (!ok) return Results.NotFound();
-            return Results.Ok();
+            return RoutingWriteResult(ok, jobId, watchPath, scanner);
         });
 
         group.MapPut("/{jobId}/dossier", (string jobId, string? project, string? watchPath,
@@ -2060,6 +1836,234 @@ public static class TaskCrudEndpoints
         }),
         _ => Results.StatusCode(500),
     };
+
+    internal static async Task<IResult> CreateTask(
+        CreateTaskRequest req,
+        HttpContext ctx,
+        TaskMutationService mutations,
+        AgentStudio.Registry.ProjectRegistry projects,
+        AgentStudio.Registry.ComponentRoutingService routing,
+        AgentStudio.Areas.AreaRegistryService areas,
+        ModelRoutingPolicyRegistry modelRouting,
+        IModelRoutingModeProvider routingMode,
+        CliRouter cliRouter,
+        QuotaAdmissionService quotaAdmission,
+        AgentStudio.Tags.AutoTagCreationWorker autoTag,
+        IConfiguration configuration,
+        CancellationToken ct)
+    {
+        if (req.CompatibilityFields?.Keys.Any(key =>
+            string.Equals(key, "epicId", StringComparison.OrdinalIgnoreCase)) == true)
+        {
+            ctx.Response.Headers["Deprecation"] = "true";
+            ctx.Response.Headers.Warning = "299 - \"epicId is deprecated and ignored\"";
+        }
+        // The Product role's lane and run-control limits apply per project:
+        // a Developer binding elsewhere does not lift them here.
+        var requestedProject = string.IsNullOrWhiteSpace(req.Project) ? req.WatchPath : req.Project;
+        var productUser = ProjectAccessAuthorization.IsProductRoleIn(ctx, requestedProject)
+            ? (ctx.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User
+            : null;
+        if (productUser is not null)
+        {
+            if (req.MagazineDeliverable is not null) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            var effectiveState = string.IsNullOrWhiteSpace(req.TargetState)
+                ? TaskKinds.IsDecision(req.Kind) ? TaskStates.Preparation : TaskStates.Backlog
+                : req.TargetState;
+            if (effectiveState is not (TaskStates.Backlog or TaskStates.Ready))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            req = ContributorAccessPolicy.ForProductCreate(req, productUser.Id);
+        }
+        if (!AgentStudio.Dispatch.DispatchSourceMetadata.Valid(req))
+            return Results.BadRequest(new { error = "Use a nonempty wave id of at most 200 characters and at most 200 repository-relative cited paths." });
+        if (string.IsNullOrWhiteSpace(req.Title))
+            return Results.BadRequest("Title is required");
+        if (req.Kind is not null && !TaskKinds.All.Contains(req.Kind.Trim(), StringComparer.OrdinalIgnoreCase))
+            return Results.BadRequest(new { error = "kind must be task or decision." });
+        if (TaskKinds.IsDecision(req.Kind))
+        {
+            var errors = DecisionCardPolicy.ValidateContent(req.Decision);
+            if (errors.Count > 0)
+                return Results.BadRequest(new { error = "Invalid decision card", errors });
+            if (req.TargetState is not null && req.TargetState != TaskStates.Preparation)
+                return Results.BadRequest(new { error = "Decision cards must start in 1-preparation." });
+        }
+        if (configuration.GetValue("DeliveryChain:Guarded", true)
+            && AcceptanceIntegrationPolicy.IsIntegrationRequiredAtCreation(req)
+            && req.TargetState is (TaskStates.HumanReview or TaskStates.Completed or TaskStates.Archive))
+            return Results.BadRequest(new { error = "Create the card in an earlier lane, then complete its integration and review before entering a protected lane." });
+
+        // A networked human principal is the initiating identity. The
+        // attribution header must never override the authenticated user.
+        if (ctx.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human)
+        {
+            if (!ProjectAccessAuthorization.AllowsTasks(ctx, [requestedProject], IamPermissions.ProjectCardsWrite, projects))
+                return Results.Json(new { error = "project-scope-denied", message = "This account is not a member of the requested project." }, statusCode: StatusCodes.Status403Forbidden);
+            req = req with { OwnerClientId = human.User.Id };
+        }
+        else if (string.IsNullOrWhiteSpace(req.OwnerClientId))
+        {
+            var headerOwner = ctx.Request.Headers["X-Client-Id"].FirstOrDefault();
+            if (!string.IsNullOrWhiteSpace(headerOwner))
+            {
+                req = req with { OwnerClientId = headerOwner };
+            }
+        }
+
+
+        AgentStudio.Registry.ComponentRoutingResolution? resolvedRouting = null;
+        if (req.Routing != null)
+        {
+            var routingRequest = req.Routing with
+            {
+                NavigationProjectId = string.IsNullOrWhiteSpace(req.Routing.NavigationProjectId)
+                    ? req.Project
+                    : req.Routing.NavigationProjectId,
+            };
+            resolvedRouting = routing.Resolve(routingRequest);
+            if (resolvedRouting.RequiresQuestion || resolvedRouting.PrimaryProject == null)
+            {
+                return Results.Conflict(new
+                {
+                    error = "Task ownership must be resolved before creation.",
+                    routing = resolvedRouting,
+                });
+            }
+            if (productUser is not null
+                && !ProjectAccessAuthorization.Allows(productUser, resolvedRouting.StorageProjectId, projects))
+                return Results.Json(new { error = "project-scope-denied", message = "This account is not a member of the destination project." }, statusCode: StatusCodes.Status403Forbidden);
+            if (!string.IsNullOrWhiteSpace(req.RequestedTaskPrefix)
+                && !string.Equals(req.RequestedTaskPrefix, resolvedRouting.AllowedTicketPrefix, StringComparison.OrdinalIgnoreCase))
+            {
+                return Results.BadRequest(new
+                {
+                    error = $"Task prefix '{req.RequestedTaskPrefix}' is not valid for destination project {resolvedRouting.StorageProjectId}; expected '{resolvedRouting.AllowedTicketPrefix}'.",
+                    routing = resolvedRouting,
+                });
+            }
+
+            // Routing may move the card to another project; that one must
+            // grant the same permission and lane limit.
+            if (ctx.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal
+                && (!ProjectAccessAuthorization.AllowsTasks(ctx, [resolvedRouting.StorageProjectId], IamPermissions.ProjectCardsWrite, projects)
+                    || (ProjectAccessAuthorization.IsProductRoleIn(ctx, resolvedRouting.StorageProjectId)
+                        && req.TargetState is not (null or TaskStates.Backlog or TaskStates.Ready))))
+                return Results.Json(new { error = "project-scope-denied", message = "This account cannot create cards in the routed project." }, statusCode: StatusCodes.Status403Forbidden);
+            var prompt = AppendDeliveryAcceptanceCriteria(req.PromptMarkdown, resolvedRouting);
+            req = req with
+            {
+                Project = resolvedRouting.StorageProjectId,
+                WatchPath = "",
+                PromptMarkdown = prompt,
+                RequestedTaskPrefix = resolvedRouting.AllowedTicketPrefix,
+            };
+        }
+
+        var destination = mutations.ResolveCreationProject(req);
+        if (destination is not null && req.Tags is { Count: > 0 })
+        {
+            var validation = areas.ValidateTags(destination.Name, req.Tags);
+            var unknown = validation.Unknown.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            req = req with { Tags = validation.TagIds.Where(id => !unknown.Contains(id)).ToList() };
+        }
+
+        var modelExplicit = req.ModelExplicit ?? !string.IsNullOrWhiteSpace(req.Model);
+        var thinkingExplicit = req.ThinkingLevelExplicit ?? !string.IsNullOrWhiteSpace(req.ThinkingLevel);
+        var requestedCli = mutations.ResolveCreationCli(req);
+        var clientRoute = mutations.ResolveCreationClientRoute(req, requestedCli);
+        if (clientRoute.Model is not null && !modelExplicit
+            && (!thinkingExplicit || req.ThinkingLevel is not null))
+        {
+            req = req with
+            {
+                Model = clientRoute.Model,
+                ThinkingLevel = thinkingExplicit ? req.ThinkingLevel : clientRoute.ThinkingLevel,
+                ModelExplicit = false,
+                ThinkingLevelExplicit = thinkingExplicit,
+            };
+        }
+        else if ((!modelExplicit || !thinkingExplicit)
+            && CliTypes.IsValid(requestedCli))
+        {
+            try
+            {
+                // AGT-3709: a cold catalogue starts the CLI in a PTY; create
+                // never waits for that and answers from the registry instead.
+                var catalogue = await RequestPathModelCatalogue.GetAsync(cliRouter, requestedCli!, ct);
+                var estimatedSize = modelRouting.EstimateSizeFromSavedTags(req.Tags) == ModelRoutingPolicyRegistry.LargeEstimate
+                    ? TaskComplexity.Large
+                    : TaskComplexity.Small;
+                var recommendation = modelRouting.Recommend(
+                    req.TaskType,
+                    catalogue,
+                    routingMode.EconomyMode,
+                    req.Title,
+                    req.PromptMarkdown,
+                    estimatedSize);
+                var effectiveModel = modelExplicit ? req.Model : recommendation.Model;
+                var effectiveThinking = thinkingExplicit
+                    ? req.ThinkingLevel
+                    : string.Equals(effectiveModel, recommendation.Model, StringComparison.OrdinalIgnoreCase)
+                        ? recommendation.ThinkingLevel
+                        : ModelMetadataRegistry.ResolveThinkingLevel(
+                            requestedCli,
+                            effectiveModel,
+                            recommendation.ThinkingLevel);
+                req = req with
+                {
+                    Model = effectiveModel,
+                    ThinkingLevel = effectiveThinking,
+                    ModelExplicit = modelExplicit,
+                    ThinkingLevelExplicit = thinkingExplicit,
+                };
+                if (!modelExplicit)
+                {
+                    var selection = quotaAdmission.Plan(new QuotaAdmissionRequest(
+                        requestedCli, req.Model, req.ThinkingLevel,
+                        req.Project, 0, "card-creation"));
+                    if (selection is { ShouldLaunch: true, IsFallback: true })
+                        req = req with
+                        {
+                            CliType = selection.CliType,
+                            Model = selection.Model,
+                            ThinkingLevel = selection.ThinkingLevel,
+                        };
+                }
+            }
+            catch (Exception ex)
+            {
+                // Creation stays available when a live CLI catalogue is
+                // temporarily unavailable. The pre-run qualification step
+                // retries the same policy before execution.
+                SilentCatch.Note(ex, "TaskCrudEndpoints: create-time model policy preview unavailable");
+            }
+        }
+
+        MagazineDeliverableDeclaration? declaration = null;
+        if (req.MagazineDeliverable is { } magazine)
+        {
+            if (!MagazineDeliverableContract.IsResearch(req.Mode, req.Kind)
+                || req.TargetState is TaskStates.Completed or TaskStates.Archive)
+                return Results.BadRequest(new { error = "Declare a Magazine destination on a research card before acceptance." });
+            var destinationProject = string.IsNullOrWhiteSpace(req.Project) ? req.WatchPath : req.Project;
+            if (!ProjectAccessAuthorization.AllowsTasks(ctx, [destinationProject], IamPermissions.ProjectCardsWrite, projects))
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            var resolved = ResearchMagazineDeliverable.Authorize(ctx, magazine, projects,
+                ctx.RequestServices.GetRequiredService<AgentStudio.Registry.WorkspaceRegistry>(),
+                ctx.RequestServices.GetRequiredService<AgentStudio.Personas.PersonaCatalogue>());
+            if (resolved.Refusal is { } refusal) return refusal;
+            declaration = new(resolved.Scope!.ToString(), magazine.Slug ?? "", magazine.PersonaId,
+                magazine.RoleId, magazine.ReportingWindow, ResearchMagazineDeliverable.Actor(ctx), DateTimeOffset.UtcNow)
+            {
+                ExpectedRevision = magazine.ExpectedRevision, MatchRevision = magazine.MatchRevision,
+            };
+        }
+        var jobId = destination is null ? null : mutations.CreateJobWithMagazineDeclaration(req, declaration, destination);
+        if (jobId is not null) autoTag.Wake();
+        return jobId is null
+            ? Results.Conflict("Job already exists or invalid input")
+            : Results.Ok(new { id = jobId, routing = resolvedRouting });
+    }
 
     internal static string? AppendDeliveryAcceptanceCriteria(
         string? prompt,

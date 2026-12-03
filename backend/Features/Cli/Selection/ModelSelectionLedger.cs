@@ -6,6 +6,7 @@ public interface IModelSelectionLedger
 {
     void Record(SelectionLedgerEntry entry);
     bool RecordExecution(string id, bool providerFailure = false) => false;
+    void RecordCodingStart(string id, DateTime startedAt) { }
     SelectionLedgerEntry? GetActive(SelectionRequest request) => null;
     IReadOnlyList<SelectionLedgerEntry> Active() => [];
 }
@@ -34,6 +35,8 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
         .Select(FromEvent).ToArray();
 
     public bool RecordExecution(string id, bool providerFailure = false) => _ledger.RecordExecution(id, providerFailure);
+
+    public void RecordCodingStart(string id, DateTime startedAt) => _ledger.RecordCodingStart(id, startedAt);
 
     public void Record(SelectionLedgerEntry entry)
     {

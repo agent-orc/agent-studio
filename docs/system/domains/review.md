@@ -87,6 +87,41 @@ the retry time for failed hand-outs, successor plans and missing-attempt
 recovery. After retries at one and three minutes, the scheduler parks the
 card with the last failure reason.
 
+## Review plan reader holds (AGT-4511)
+
+A `requiredClasses` member that this reader version or value shape cannot read holds plan
+construction at the Task Server. Additive members still produce a versioned warning and keep the
+known checks. The attempt authority records the reader version and the
+digest of the inventory that was rejected. It keeps the immutable review
+subject and any due infrastructure retry, and releases the reservation when
+the claim has yet to deliver the plan. An inventory that declares required
+classes but fails validation, for example with an invalid selector or a routine
+suite that the project definition does not resolve, holds the same way instead of
+dropping its required checks with a warning. The hold digest covers the inventory
+and the project definition, so repairing either one counts as a new revision.
+Unchanged inventory, project definition and reader version
+skip plan construction on claim polls and retry ticks. An unavailable inventory
+keeps an existing hold in place.
+
+The review claim endpoint returns HTTP 200 with status `empty` and reason
+`plan-reader-incompatible` when it reports a reader hold. `MissingCapabilities`
+contains the capability the Task Server reader needs. `UnclaimableAttempts`
+identifies the affected attempt and card, gives the attempt creation time, and
+repeats the required capability for that attempt.
+
+Operations groups affected cards by the required capability, with the Task
+Server as the repair owner. On a reader upgrade or an inventory revision,
+the existing builder must enforce the checks from the same inventory snapshot
+it used to evaluate compatibility for the still-current delivery. A fallback
+verify plan leaves the hold in place until a valid project definition is available.
+An eligible pending attempt keeps its identity and freezes the resulting
+plan. A scheduled infrastructure retry creates one linked successor. A new
+delivery supersedes the old hold. Required tests in a frozen plan still
+require their execution receipts at settlement.
+
+When adding support for an inventory member or value shape, advance the reader
+contract version and update the supported contract in `ReviewBaseChecks`.
+
 ## Deterministic measurement dispositions (AGT-4099)
 
 `ReviewMeasurementPolicy` in `orchestration-decisions` owns the typed
@@ -803,13 +838,17 @@ REVIEW_FINDING_RECHECK {"id":"rfi_0123456789abcdef0123456789abcdef0123456789abcd
 [[TASK_DONE]]
 ```
 
-Omit unchecked items. A `still-present` recheck with insufficient evidence
-leaves the finding open with its previous evidence unless a valid finding
-record confirms it. Settlement marks these unconfirmed or omitted claims and
+Omit unchecked items. A disposition whose evidence explicitly says that the
+recheck did not happen leaves the finding open. A `still-present` recheck with
+insufficient evidence leaves the finding open with its previous evidence unless
+a valid finding record confirms it. Settlement marks these unconfirmed or omitted claims and
 carried-over claims as `not-rechecked`. Infra attempts leave the last delivered
 finding record in place. A structured block with zero admitted claims retains
 its aspect evidence for inspection and contributes no automatic fix work or
-blocking aspect to the round history.
+blocking aspect to the round history. While a prior finding is open, a
+Code Quality block requires an admitted finding with an ID to route automatic
+fix work. A block that omits all finding records keeps the open findings
+marked as `not-rechecked`.
 
 The Remote Review settlement stores the finding record, and the next claim
 supplies its open findings to Code Quality. Coding starts record the IDs routed
@@ -1809,15 +1848,18 @@ A follow-up prompt includes the previous attempt, finding and citation. For a
 `quality-rechecked` pass or block, the evidence must match the previous citation
 in full and the summary must describe the current observation. A repeated block
 still needs a shipping consequence and the citation must identify a changed
-delivery path. An inconclusive or omitted recheck becomes a concern that retains
+delivery path. When local Git cannot resolve the delivery diff, a code-quality
+block becomes a concern, including with a custom prompt. An explicitly
+unperformed, inconclusive or omitted recheck becomes a concern that retains
 the prior attempt, finding, and citation for human review. A different defect may
 block with `quality-independent` when its own delivery citation is accompanied
 by `previous_evidence_checked` matching the full prior citation and
-`previous_recheck` recording the current observation. The same citation in
-`evidence_checked` uses the same-contract route. The worker and report
-admission enforce the fields and citation match. The observations are reviewer
-statements. Frozen prompts without the code-quality evidence section retain
-the earlier marker format.
+`previous_recheck` recording the current observation. A repeated location in
+`evidence_checked` uses the same-contract route even if whitespace or qualifiers
+change. The comparison binds a line or symbol to its own file in a citation list.
+The worker and report admission enforce the fields and citation match. The
+observations are reviewer statements. Frozen prompts without the code-quality
+evidence section retain the earlier marker format.
 
 Deterministic build and test verdicts are not model opinions. A failed command
 needs the diagnosis evidence below before its verdict can block the card.
@@ -1976,7 +2018,7 @@ then read the gate log and queued a redelivery or a fix round. The product now
 makes that call itself before the card may park.
 
 `DeliveryChainReconciler` hands every `build-gate-failed`,
-`gate-environment-failure`, and `gate-interrupted` card to `GateFailureRouter`
+`gate-environment-failure`, `gate-evidence-undecidable`, and `gate-interrupted` card to `GateFailureRouter`
 (`backend/Features/Pipeline/GateFailureTriage/`). The router reads the newest
 `post-steps/pre-develop-build-gate-N.log` (or `pre-main-test-gate-N.log`) and
 the pure `GateFailureTriagePolicy` assigns one class:
@@ -1986,7 +2028,8 @@ the pure `GateFailureTriagePolicy` assigns one class:
 | `environment` | `Worker exited unexpectedly`, `JavaScript heap out of memory`, `violated gate-run budget` / `budget=gate-run`, `ECONNRESET`, `ETIMEDOUT`, `unable to access`, `Could not resolve host`, a gate-typed toolchain failure, an interrupted gate, or an AGT-2916 clean repeat that passed on the same tree | Transport retries the same exact-subject gate at most three times. Other environment failures stay in Auto Review while the bounded gate-environment ladder replays integration with the passed review |
 | `product` | Failing test or build-error names, no environment marker | One fix round per delivery SHA, whose prompt carries the failing items and the reason line |
 | `integration-branch` | AGT-2916 diagnosis `baseline=red` | Opens or joins the cause card for the fingerprint; the card waits on it |
-| `undecidable` | No gate log, a green newest log, conflicting markers (an environment marker and failing items), or a flake label without a re-run | Parks with `[gate-undecidable]`, stating the missing evidence |
+| `undecidable` | A failed merge record paired with an `Ok` newest gate log, or a failure with no named items and no other class | Replays integration once per delivery SHA with a passed review. If the evidence is still inconclusive, parks with `[gate-undecidable]` and offers Retry integration when the delivery has a passed review. The reason names the failed merge record and the gate log |
+| `undecidable` | No gate log, conflicting markers (an environment marker and failing items), or a flake label without a re-run | Parks with `[gate-undecidable]`, stating the missing evidence |
 
 A merge whose gate ran no check because the repository defines no verify
 commands never reaches this table: it carries `verify-definition-missing`
@@ -2041,8 +2084,11 @@ applies to failures inferred to be flaky during this run.
 parks with a typed category rather than `operator-decision`:
 `gate-environment-exhausted` (ladder spent, or automatic continuations
 disabled) and `gate-product` (fix round spent, disabled, or unable to start).
-Only `gate-undecidable` asks a person to judge the failure. The gate itself is
-unchanged, and a failed delivery is never accepted. The last routing per gate
+An inconclusive evidence replay retains the passed review and uses its own
+budget. A merge completion newer than the retry receipt spends that budget.
+A restart that finds only the triggering failure can still replay it. Other
+`gate-undecidable` failures ask a person to judge the evidence.
+A delivery still needs a verified gate result to integrate. The last routing per gate
 log is kept in `post-steps/gate-triage.json`, so a reconciler tick repeats a
 side effect at most once per log. Cause-card creation must succeed before an
 `AttachToCause` receipt is saved. A failed creation leaves the card in place
@@ -2336,10 +2382,17 @@ unit-test executor. Revisit compilation reuse when Angular exposes a supported
 way to run those artifacts again with a fresh Vitest configuration.
 
 Exit 0 means green, exit 1 means red, and exit 2 means incomplete. A caught
-interrupt uses the conventional signal exit code and records an incomplete
-receipt. An attempt that ends before finalization still has its last incomplete
-receipt checkpoint. An aborted test host, missing report, stale Vitest report,
-or empty selection is incomplete, even if a report contains some passing cases.
+interrupt before the atomic receipt rename uses the conventional signal exit
+code and records an incomplete receipt when terminal publication succeeds.
+The verifier defers interrupts during the rename. A successful rename commits
+the verdict. A failed rename leaves the last incomplete checkpoint at
+`receipt.json`, and the verifier attempts to remove the terminal log record.
+An interrupt deferred during a failed rename still determines the exit code.
+Accept an archived terminal verdict only when `receipt.json` agrees with the
+log's terminal record. A `receipt.checkpoint` left by an older verifier marks
+that archive incomplete.
+An aborted test host, missing report, stale Vitest report, or empty selection
+is incomplete, even if a report contains some passing cases.
 
 Gate wall time comes from one monotonic interval. Child wall times and summed
 case times are available for attribution. Host snapshots include CPU affinity,

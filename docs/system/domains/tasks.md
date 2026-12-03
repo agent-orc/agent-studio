@@ -1109,6 +1109,18 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   lock for the lifetime of the batch, and an item failure does not stop later
   items. Completed job snapshots also expose batch-local lane-lock, scanner,
   and Git timings for operational diagnosis.
+- A previewed group (AGT-4309, Decision Desk) first calls
+  `POST /api/tasks/batch-move/preview` with up to 100 `{ jobId, project,
+  correlation }` items. Each member returns its revision, AGT-3564 readiness
+  class, refusal subtype and authority: `routine` (batch move),
+  `approval-sheet` (the AGT-4018 operator approval sheet), `human-only` or
+  `refused`. Items that send `expectedRevision` are compare-and-apply: an
+  unknown card or a revision that differs at submission refuses the whole
+  request with `409 batch-members-stale` and queues nothing; a change after
+  submission is caught inside the lane lock and reports that item as
+  `skipped` (`revision-changed`), counted in `skipped`. Item results echo
+  `reason` and `correlation`. Resubmitting the same `idempotencyKey` as the
+  same actor returns the job already queued.
 - Accepted integration commits that already exist in the project repository
   can be appended through
   `POST /api/tasks/{id}/commits/integration?watchPath=...` with
@@ -2190,6 +2202,17 @@ scheduling (PT-3) read these records.
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
+- **One-off research cards.** In Team’s Persona catalogue, select **Run as
+  research card** for an inactive built-in persona. The project picker
+  (`GET .../personas/research-card-projects`) lists writable projects in the
+  selected workspace. `POST .../personas/{personaId}/research-card` takes
+  `projectId`, inclusive `start` and `end` dates, and a UUID `requestId`. It
+  requires normal card creation and workspace Magazine publication authority.
+  The response contains the Ready research card’s `taskKey`. Reuse the request
+  ID with the same selection to recover that key after a lost response. A new
+  commission uses a new request ID. The card inherits the research pipeline
+  and declares the ED-02 Magazine bundle. Commissioning leaves persona
+  activations, grants, and schedules untouched.
 - **Audit.** Every change appends `persona.activate`, `persona.pause`,
   `persona.resume`, `persona.deactivate`, `persona.fork` or `persona.adopt` to
   the IAM audit with target `persona:<workspace>/<personaId>`.

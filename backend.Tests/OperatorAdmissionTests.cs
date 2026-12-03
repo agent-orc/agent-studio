@@ -546,8 +546,8 @@ public sealed partial class OperatorAdmissionTests
         internal OperatorAdmissionService ProxiedAdmission(IHttpClientFactory proxy)
             => MakeAdmission(ProxiedCases(proxy));
 
-        private OperatorAdmissionService MakeAdmission(OperatorAdmissionCases cases)
-            => new(Journal, cases, _authority, new([ArtifactWriter, CardWriter]), _gateway, Coordination, _scanner, _projects,
+        private OperatorAdmissionService MakeAdmission(OperatorAdmissionCases cases, IOperatorFamilyEffect? artifact = null)
+            => new(Journal, cases, _authority, new([artifact ?? ArtifactWriter, CardWriter]), _gateway, Coordination, _scanner, _projects,
                 new BatchIsolationGuard(_batch, activeFlight: _ => true), new ActiveBatchMemberGuard(_batch), Clock, Capacity);
 
         private OperatorAdmissionCases ProxiedCases(IHttpClientFactory proxy)
@@ -645,8 +645,7 @@ public sealed partial class OperatorAdmissionTests
             }));
             var arguments = family.Id switch
             {
-                OperatorFamilyCatalog.ArtifactRetry => (object)new { host = Host, artifact = "backend",
-                    commit = new string('a', 40), manifest = "manifest-1", version = "1.0" },
+                OperatorFamilyCatalog.ArtifactRetry => ExactArtifactArguments(),
                 OperatorFamilyCatalog.Continuation => new { card = Card.TaskKey, evidenceRevision = "new-evidence" },
                 OperatorFamilyCatalog.Capacity => capacityArguments ?? TrialPlan(),
                 OperatorFamilyCatalog.Restart => new { host = Host, service = "api" },

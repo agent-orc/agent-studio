@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -17,9 +18,11 @@ import threading
 import time
 import uuid
 
+from artifact_retry import BUILD_ARTIFACTS, build_inputs, digest, json_digest, request_journal, retry_config
 from deploy_proof import DeployError, hex_value, identifier, load_plan, private_json, require
 
-ARTIFACTS = ("api", "web", "engine", "agent_host", "gate_worker")
+ARTIFACTS = ("api", "web", *BUILD_ARTIFACTS)
+ARCHIVES = ("agent_host", "gate_worker")
 ROLES = ("server", "gate", "engine", "coding", "review")
 ORDER = ("drain", "task-server", "readiness", "engine", "hosts")
 STEPS = (
@@ -122,6 +125,11 @@ def save_json(path, value):
             os.fsync(file.fileno())
         os.chmod(temporary, 0o600)
         os.replace(temporary, path)
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -174,6 +182,7 @@ def validate(manifest):
             raise DeployError(f"{host['id']} services must list agent-runner.service "
                               "and optionally agent-runner-review.service")
     quiet_policy(manifest)
+    retry_config(manifest)
     if "availability_probe" in manifest["commands"]:
         command(manifest, "availability_probe")
         interval = manifest.get("availabilityIntervalSeconds", 1)
@@ -212,14 +221,21 @@ def render(argv, values):
         raise DeployError(f"invalid command placeholder: {error}") from error
 
 
-def invoke(argv, values, timeout=None):
-    rendered = render(argv, values)
+class CommandFailed(DeployError):
+    def __init__(self, message, receipt):
+        super().__init__(message)
+        self.receipt = receipt
+
+
+def invoke(argv, values, timeout=None, extra_args=()):
+    rendered = [*render(argv, values), *extra_args]
     try:
         result = subprocess.run(rendered, text=True, capture_output=True, check=False, timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise DeployError(f"command exceeded its deadline: {rendered[0]}") from error
     if result.returncode:
         detail = ""
+        failure = None
         try:
             failure = json.loads(result.stdout)
             blockers = failure.get("blockers") or failure.get("answer", {}).get("blockers") or []
@@ -231,14 +247,14 @@ def invoke(argv, values, timeout=None):
                 detail = ": " + str(failure["error"])
         except (json.JSONDecodeError, AttributeError, TypeError):
             pass
-        raise DeployError(f"command exited {result.returncode}: {rendered[0]}{detail}")
+        raise CommandFailed(f"command exited {result.returncode}: {rendered[0]}{detail}", failure)
     try:
         return json.loads(result.stdout)
     except json.JSONDecodeError as error:
         raise DeployError(f"command did not return JSON: {rendered[0]}") from error
 
 
-def artifact(result, commit, name):
+def artifact(result, commit, name, require_local=False):
     require(result, "commit", commit)
     ref = result.get("ref")
     digest = result.get("sha256")
@@ -259,6 +275,8 @@ def artifact(result, commit, name):
                 actual.update(chunk)
         if actual.hexdigest() != digest:
             raise DeployError(f"{name} local artifact digest mismatch")
+    elif require_local:
+        raise DeployError(f"{name} local artifact is missing")
     return {"ref": ref, "sha256": digest, "commit": commit}
 
 
@@ -456,73 +474,213 @@ def initial_state(args):
             "hostVersions": {}, "reviewHostsRolled": []}
 
 
+def read_plan(args, manifest, state):
+    plan, plan_digest = private_json(args.plan_file)
+    request = plan.get("operatorRequest") if isinstance(plan, dict) else None
+    if isinstance(plan, dict) and identifier(plan.get("id")):
+        state["planId"] = plan["id"]
+    if isinstance(request, dict):
+        state["preflightReceipt"] = request.get("preflight")
+        state["requestId"] = request.get("requestId")
+        state["fromCommit"] = request.get("rollbackCommit")
+    accepted_at = utc()
+    state["operatorRequest"] = load_plan(args, manifest, state, check_plan, parse_utc,
+                                         accepted_at, plan, plan_digest)
+    state["planAcceptedAtUtc"] = accepted_at.isoformat()
+    state["evidenceStatus"] = "verified"
+
+
+def build_identity(manifest, state, name, build_values):
+    adapter = Path(build_values["adapter"])
+    expected = ["python3", str(adapter), "--config", state["manifest"],
+                "build-" + name.replace("_", "-"), state["commit"]]
+    if render(command(manifest, "build", name), build_values) != expected:
+        raise DeployError("artifactRetry requires the repository-owned build command")
+    return build_inputs(manifest, state["manifestSha256"], adapter, state["manifest"],
+                        name, state["commit"], state["planSha256"])
+
+
+def build_one(manifest, state, name, build_values, record, deadline=None):
+    extra = ()
+    try:
+        if "identity" in record:
+            staged = {**record["identity"], "plan": state["planSha256"],
+                      "stage": "op-build-" + digest(state["requestId"].encode())}
+            if deadline is not None:
+                staged["deadline"] = deadline.timestamp()
+            extra = (json.dumps(staged),)
+        item = artifact(invoke(command(manifest, "build", name), build_values, extra_args=extra),
+                        state["commit"], name, require_local=bool(extra) and name in ARCHIVES)
+        record.update(status="passed", artifactSha256=item["sha256"])
+        return item, None
+    except Exception as error:
+        record.update(status="failed", error=str(error))
+        if extra and isinstance(error, CommandFailed) and isinstance(error.receipt, dict):
+            evidence = error.receipt.get("buildFailure")
+            if isinstance(evidence, dict) and hex_value(evidence.get("logSha256"), 64):
+                record["logSha256"] = evidence["logSha256"]
+                record["classification"] = ("transient-download" if
+                    evidence.get("classification") == "transient-download" else "unclassified")
+        return None, error
+    finally:
+        record["endedAtUtc"] = timestamp()
+        record["durationSeconds"] = round((parse_utc(record["endedAtUtc"]) -
+                                           parse_utc(record["startedAtUtc"])).total_seconds(), 3)
+
+
+def build_artifacts(manifest, state, journal):
+    config = retry_config(manifest)
+    if config is not None and journal != request_journal(config, state["requestId"]):
+        raise DeployError("deployment must use the canonical retry journal for the verified request")
+    candidate = state["operatorRequest"]["candidate"]
+    for name in ("api", "web"):
+        ref = candidate[name + "Image"]
+        state["artifacts"][name] = artifact(
+            {"ref": ref, "commit": state["commit"], "sha256": ref.rsplit("@sha256:", 1)[1]}, state["commit"], name)
+    build_values = values(state)
+    attempts = {}
+    identities = {name: build_identity(manifest, state, name, build_values)
+                  for name in BUILD_ARTIFACTS} if config is not None else {}
+    for name in BUILD_ARTIFACTS:
+        record = {"step": f"build:{name}", "startedAtUtc": timestamp(), "status": "running"}
+        if name in identities:
+            record["identity"] = identities[name]
+        attempts[name] = record
+        state["steps"].append(record)
+    save_json(journal, state)
+
+    errors = {}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(attempts)) as pool:
+        # Workers own their copies so an unrelated journal write cannot record a partial result.
+        def one(name, record):
+            item, error = build_one(manifest, state, name, build_values, record)
+            return record, item, error
+
+        futures = {pool.submit(one, name, dict(record)): name for name, record in attempts.items()}
+        for future in concurrent.futures.as_completed(futures):
+            name = futures[future]
+            record, item, error = future.result()
+            attempts[name].update(record)
+            if error is not None:
+                errors[name] = error
+            else:
+                state["artifacts"][name] = item
+            save_json(journal, state)
+    if not errors:
+        state["builtAtUtc"] = timestamp()
+        return
+
+    if config is not None and len(errors) == 1:
+        name = next(iter(errors))
+        failure = attempts[name]
+        if failure.get("classification") == "transient-download":
+            assert_window(state)
+            state["artifactRetry"] = {
+                "status": "offered", "expiresAt": state["planExpiresAtUtc"],
+                "scope": {key: config[key] for key in ("workspace", "project")},
+                "arguments": {"host": config["host"], "requestId": state["requestId"],
+                              "artifact": name, "commit": state["commit"], "manifest": state["manifestSha256"],
+                              "attempt": json_digest(failure), **identities[name]},
+            }
+            raise DeployError(f"request {state['requestId']}: exact {name} build retry awaits admission")
+    raise next(errors[name] for name in BUILD_ARTIFACTS if name in errors)
+
+
+def retry_build(args, manifest, journal, state):
+    config = retry_config(manifest)
+    if config is None or not identifier(state.get("requestId")) \
+            or journal.resolve() != request_journal(config, state["requestId"]) \
+            or state.get("commit") != args.commit or state.get("evidenceStatus") != "verified":
+        raise DeployError("retry-build requires the original verified build request")
+    retry = state.get("artifactRetry", {})
+    status = retry.get("status")
+    if (status == "passed" and not args.cancel_retry) or (status == "cancelled" and args.cancel_retry):
+        return
+    if status == "running":
+        retry["status"] = "unknown"
+        next(step for step in state["steps"] if step["step"] == retry["intent"]["step"])["status"] = "unknown"
+        finish_record(state, journal)
+    if status != "offered" or state.get("status") != "failed":
+        raise DeployError(f"request {state['requestId']}: no retry is available ({retry.get('status', 'unavailable')})")
+    if args.cancel_retry:
+        retry.update(status="cancelled", reason="operator-cancelled")
+        finish_record(state, journal)
+        return
+
+    arguments = retry["arguments"]
+    name = arguments["artifact"]
+    failure = next((step for step in state["steps"] if step["step"] == f"build:{name}"), None)
+    if name not in BUILD_ARTIFACTS or failure is None or failure.get("status") != "failed" \
+            or failure.get("classification") != "transient-download" or json_digest(failure) != arguments["attempt"] \
+            or set(state["artifacts"]) != set(ARTIFACTS) - {name}:
+        raise DeployError("original build outcome is unavailable")
+    permission_path = journal.with_suffix(".permit.json")
+    permission, _ = private_json(permission_path, private_directory=True) if permission_path.exists() else ({}, None)
+    if not permission:
+        raise DeployError(f"request {state['requestId']}: artifact retry permission is required")
+    expiry = parse_utc(permission.get("expiresAt"))
+    try:
+        assert_window(state)
+        if permission.get("scope") != retry["scope"] or permission.get("arguments") != arguments \
+                or not identifier(permission.get("writeKey")) or expiry is None or expiry <= utc():
+            raise DeployError("artifact retry permission is stale or mismatched")
+        if args.manifest_sha256 != state["manifestSha256"] or str(Path(args.manifest).resolve()) != state["manifest"]:
+            raise DeployError("manifest changed during the release window")
+        build_values = values(state)
+        identity = build_identity(manifest, state, name, build_values)
+        if identity != failure["identity"]:
+            raise DeployError("verified build inputs changed")
+        for sibling, item in state["artifacts"].items():
+            artifact(item, state["commit"], sibling, require_local=sibling in ARCHIVES)
+        if expiry <= utc():
+            raise DeployError("artifact retry permission expired during validation")
+    except (DeployError, OSError, ValueError, KeyError) as error:
+        retry.update(status="cancelled", reason=str(error))
+        finish_record(state, journal)
+        raise
+    record = {"step": f"build:{name}:retry", "startedAtUtc": timestamp(), "status": "running", "identity": identity}
+    retry.update(status="running", intent={"step": record["step"], "writeKey": permission["writeKey"]})
+    state["steps"].append(record)
+    save_json(journal, state)
+    item, error = build_one(manifest, state, name, build_values, record, expiry)
+    retry["status"] = record["status"]
+    if error is None:
+        state["artifacts"][name] = item
+        state.update(builtAtUtc=timestamp(), status="build-ready")
+    finish_record(state, journal)
+    if error is not None:
+        raise DeployError(f"request {state['requestId']}: artifact retry failed: {error}") from error
+
+
 def deploy(args, manifest, journal):
     state = initial_state(args)
+    build_complete = False
     if journal.exists():
-        raise DeployError(f"journal already exists: {journal}")
+        if retry_config(manifest) is None:
+            raise DeployError(f"journal already exists: {journal}")
+        state, _ = private_json(journal)
+        if state.get("status") != "build-ready" or state.get("artifactRetry", {}).get("status") != "passed":
+            raise DeployError(f"journal already exists: {journal}")
+        verified = initial_state(args)
+        read_plan(args, manifest, verified)
+        if any(state.get(key) != verified[key] for key in
+               ("commit", "manifest", "manifestSha256", "planSha256", "requestId", "rollbackApproved")):
+            raise DeployError("deployment requires the original approved plan")
+        for name in ARTIFACTS:
+            artifact(state["artifacts"][name], args.commit, name, require_local=name in ARCHIVES)
+        build_complete = True
+        state["status"] = "running"
     try:
-        run_deploy(args, manifest, state, journal)
+        run_deploy(args, manifest, state, journal, build_complete)
     finally:
         finish_record(state, journal)
 
 
-def run_deploy(args, manifest, state, journal):
-    def build():
-        def build_one(name):
-            started = utc()
-            record = {"step": f"build:{name}", "startedAtUtc": started.isoformat().replace("+00:00", "Z")}
-            try:
-                item = artifact(invoke(command(manifest, "build", name), values(state)), args.commit, name)
-                record["status"] = "passed"
-                return item, record, None
-            except Exception as error:
-                record["status"] = "failed"
-                record["error"] = str(error)
-                return None, record, error
-            finally:
-                ended = utc()
-                record["endedAtUtc"] = ended.isoformat().replace("+00:00", "Z")
-                record["durationSeconds"] = round((ended - started).total_seconds(), 3)
-
-        with concurrent.futures.ThreadPoolExecutor(max_workers=len(ARTIFACTS)) as pool:
-            candidate = state["operatorRequest"]["candidate"]
-            for name in ("api", "web"):
-                ref = candidate[name + "Image"]
-                state["artifacts"][name] = artifact(
-                    {"ref": ref, "commit": args.commit, "sha256": ref.rsplit("@sha256:", 1)[1]}, args.commit, name)
-            futures = {name: pool.submit(build_one, name) for name in ARTIFACTS if name not in ("api", "web")}
-            first_error = None
-            for name, future in futures.items():
-                item, record, error = future.result()
-                state["steps"].append(record)
-                if item is not None:
-                    state["artifacts"][name] = item
-                if first_error is None and error is not None:
-                    first_error = error
-            if first_error is None:
-                # The review image stamps this as RUNNER_RELEASE_BUILT_AT (AGT-3689).
-                state["builtAtUtc"] = timestamp()
-            save_json(journal, state)
-            if first_error is not None:
-                raise first_error
-
-    def read_plan():
-        plan, digest = private_json(args.plan_file)
-        request = plan.get("operatorRequest") if isinstance(plan, dict) else None
-        if isinstance(plan, dict) and identifier(plan.get("id")):
-            state["planId"] = plan["id"]
-        if isinstance(request, dict):
-            state["preflightReceipt"] = request.get("preflight")
-            state["requestId"] = request.get("requestId")
-            state["fromCommit"] = request.get("rollbackCommit")
-        accepted_at = utc()
-        state["operatorRequest"] = load_plan(args, manifest, state, check_plan, parse_utc, accepted_at, plan, digest)
-        state["planAcceptedAtUtc"] = accepted_at.isoformat()
-        state["evidenceStatus"] = "verified"
-
-    state["evidenceStatus"] = "unverified"
-    run_step(state, journal, "plan", read_plan)
-    run_step(state, journal, "build", build)
+def run_deploy(args, manifest, state, journal, build_complete=False):
+    if not build_complete:
+        state["evidenceStatus"] = "unverified"
+        run_step(state, journal, "plan", lambda: read_plan(args, manifest, state))
+        run_step(state, journal, "build", lambda: build_artifacts(manifest, state, journal))
 
     def capture():
         snapshot(manifest, state)
@@ -952,8 +1110,9 @@ def finish_record(state, journal, close=True):
         "outcome": outcome, "machines": list(state["previous"]),
         "externalAvailability": state.get("externalAvailability"), "hostConvergence": state.get("hostConvergence"),
         "steps": [{"name": step["step"], "startedAtUtc": step["startedAtUtc"], "endedAtUtc": step.get("endedAtUtc"),
-                   "outcome": {"passed": "succeeded", "running": "skipped"}.get(step["status"], step["status"]),
-                   "note": step.get("error")} for step in state["steps"]],
+                   "outcome": {"passed": "succeeded", "running": "skipped", "unknown": "skipped"}.get(
+                       step["status"], step["status"]),
+                   "note": "Build outcome unknown" if step["status"] == "unknown" else step.get("error")} for step in state["steps"]],
         "rollout": {"planId": state.get("planId"), "requestId": state.get("requestId"),
                     "durationSeconds": state["durationSeconds"], "evidenceStatus": state.get("evidenceStatus"),
                     "preflightResult": receipt.get("result") if isinstance(receipt, dict)
@@ -998,15 +1157,18 @@ def print_dry_run(commit, manifest):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("snapshot", "deploy", "rollback", "observe"))
+    parser.add_argument("operation", choices=("snapshot", "deploy", "rollback", "observe", "retry-build"))
     parser.add_argument("commit", help="full Git commit SHA")
     parser.add_argument("--manifest", required=True, help="operator-owned local JSON manifest")
     parser.add_argument("--journal", help="owner-only duration and rollback JSON")
     parser.add_argument("--plan-file", help="private copy of the exact operator deploy plan")
     parser.add_argument("--approval", help="private human approval of the plan SHA-256")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--cancel-retry", action="store_true", help="cancel an unused artifact retry")
     args = parser.parse_args()
     try:
+        if (args.cancel_retry and args.operation != "retry-build") or (args.dry_run and args.operation == "retry-build"):
+            raise DeployError("retry-build runs only with a real journal and accepts optional --cancel-retry")
         if not re.fullmatch(r"[0-9a-f]{40}", args.commit):
             raise DeployError("commit must be a full lowercase Git SHA")
         payload = Path(args.manifest).read_bytes()
@@ -1024,14 +1186,32 @@ def main():
         else:
             if not args.journal:
                 raise DeployError("--journal is required")
-            journal = Path(args.journal)
+            journal = Path(args.journal).absolute()
+            config = retry_config(manifest)
+            if config is not None and args.operation in ("deploy", "retry-build"):
+                directory = Path(config["directory"]).resolve()
+                metadata = directory.stat()
+                if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
+                    raise DeployError("artifact retry directory must be owned by the operator and private")
+                if args.operation == "deploy":
+                    plan, _ = private_json(args.plan_file)
+                    request = plan.get("operatorRequest") if isinstance(plan, dict) else None
+                    request_id = request.get("requestId") if isinstance(request, dict) else None
+                    if not identifier(request_id) or journal.resolve() != request_journal(config, request_id):
+                        raise DeployError("deployment must use the canonical retry journal for the request")
+                elif journal.resolve().parent != directory:
+                    raise DeployError("retry journal must be in the configured directory")
+                journal = journal.resolve()
             journal.parent.mkdir(parents=True, exist_ok=True)
             with journal.with_name(journal.name + ".lock").open("a") as lock:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError as error:
                     raise DeployError("the journal is in use") from error
-                if args.operation == "rollback":
+                if args.operation == "retry-build":
+                    state, _ = private_json(journal)
+                    retry_build(args, manifest, journal, state)
+                elif args.operation == "rollback":
                     rollback(args, manifest, journal)
                 elif args.operation == "observe":
                     state, _ = private_json(journal)
