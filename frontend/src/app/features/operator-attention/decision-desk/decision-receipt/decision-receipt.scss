@@ -1,0 +1,10 @@
+@use '../../../../../styles/mixins' as m;
+:host { @include m.action-buttons; display: block; }
+.receipt, dl { display: grid; gap: var(--studio-spacing-2); }
+.receipt { overflow-wrap: anywhere; }
+h3, p, dl, dd { margin: 0; }
+h3 { font-size: var(--studio-font-size-lg); }
+dt { color: var(--studio-fg-muted); font-size: var(--studio-font-size-sm); }
+dd { white-space: pre-wrap; }
+.receipt-links { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2) var(--studio-spacing-3); }
+a { color: var(--studio-link-ink); }

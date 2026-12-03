@@ -1,10 +1,41 @@
 # Model Routing Policy
 
-Version: 2026-11-29
+Version: 2026-12-01
 
 Status: Canonical policy, initial hypothesis based on the 2026-07-23 historical benchmark
 
 Owner: Pipeline and CLI domains
+
+## Coding routes since 1 December 2026 (AGT-4659)
+
+Research AGT-4646 compared 293 coding cards finished 27-30 November 2026.
+With the same reviewer, GPT-6.2 Astra high code was blocked no less often
+than GPT-6.2 Sol code, and cost 6 to 8 times more per finished card (mean
+14.49 USD against 1.75 USD for Sol medium and 2.94 USD for Sol high). Sol
+medium cost less than Sol high on cards up to about 800 changed lines with
+similar first-round acceptance. Policy 2026-12-01 therefore routes coding as
+follows:
+
+| Card | Tier | Codex route |
+|---|---|---|
+| Chore, small | `luna-medium` | GPT-6.2 Sol / medium |
+| Bug or feature, small | `sol-medium` | GPT-6.2 Sol / medium |
+| Chore, bug or feature marked large by intake | `sol-high` | GPT-6.2 Sol / high |
+| Correctness-critical (hard floor) | `sol-high` | GPT-6.2 Sol / high |
+
+Creation normalizes the submitted tag ids and keeps those registered for
+the destination project. Its policy recommendation uses the tags it saves.
+When they include the policy's `largeCardTag` (`size-large`), creation can
+recommend Sol high. Intake estimates size from the saved tags and writes
+`estimatedSize` (`small` or `large`) before recording the verdict.
+Run qualification reads that field and uses the task type's `largeCardTier`
+for a large estimate. Qualification treats a missing estimate as small.
+
+`astra-high` is listed in `pinOnlyTiers`. It stays in the tier ladder so an
+explicit owner pin on `gpt-6.2-astra` keeps working and still clears the
+`sol-high` floor, but no task-type default, hard or economy floor, large-card
+route or economy step may select it. The loader rejects a policy that does.
+Provider-rejection and quota fallbacks are unchanged.
 
 ## Codex defaults since 28 November 2026
 
@@ -13,7 +44,8 @@ The Studio owner selected GPT-6.2 Sol as the standard Codex model on
 decision. New Codex cards, unconfigured Codex review and orchestrator
 routes, repair cards, and follow-ups without a parent route use
 `gpt-6.2-sol` at `medium`. Correctness-critical cards use Sol at `high`.
-`gpt-6.2-astra` is the strong tier, available by explicit selection.
+`gpt-6.2-astra` is the strong tier, available only by explicit selection
+(pin-only since policy 2026-12-01).
 Older generations are superseded for automatic routing and remain selectable
 as pins where an execution host advertises them. Explicit installation
 settings for reviews, client and legacy profiles, and the orchestrator take
@@ -291,7 +323,8 @@ model.
 | `terra-medium` | GPT-6.2 Sol / medium | Sonnet 5.5 / medium | Bug correctness floor and eligible economy downgrade |
 | `sol-medium` | GPT-6.2 Sol / medium | Sonnet 5.5 / medium | Default for feature and bug cards |
 | `sol-high` | GPT-6.2 Sol / high | Opus 5.5 / high | Correctness-critical work, including fencing, distributed authority, security boundaries and data-loss prevention |
-| `astra-high` | GPT-6.2 Astra / high | | Explicit strong-tier route |
+| `sol-high` (large) | GPT-6.2 Sol / high | Opus 5.5 / high | Any card the intake marks `size-large` |
+| `astra-high` | GPT-6.2 Astra / high | | Pin-only: reached only by an explicit owner pin, never by a default, floor or escalation |
 
 Unpinned review aspects, grades, report checks, review decisions, drift analysis,
 task spawning and conflict resolution use GPT-6.2 Sol at medium. Commit message
@@ -1056,3 +1089,20 @@ reserve and catalogue version, plus missing configured equivalence. Missing
 upstream entries are explicit coverage gaps, even when the routing-rule drill
 passes. Focused tests exercise the same cases with a fixture equivalence source,
 and remote review tests cover all four aspects and grade with a sealed plan.
+
+## Scoped operator route requests
+
+The confirmed route request freezes one unclaimed card or one remote review
+aspect in one project. Its preview records the saved tuple, target revision,
+eligible runner and expiry. The Owner approves the exact apply, extend or undo
+operation through operator admission. An existing coding claim, intervening
+route edit or unsupported host route causes the request to be refused.
+
+A review canary applies to one new review occurrence on the selected runner.
+Plans built before approval keep their routes. Future plans use the baseline
+until a canary report contains matching observed CLI and model usage and the
+Owner separately confirms extension. Undo compares the saved revision before
+restoring the original values and inheritance. Review request receipts are
+available through [studio-op routing](../../operations/setup/studio-op.md#routing).
+The confirmed request writer is available on installations where Studio owns
+the card and review authorities.

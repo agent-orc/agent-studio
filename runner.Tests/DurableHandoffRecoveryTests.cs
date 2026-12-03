@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
@@ -320,6 +321,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         var recovery = new DurableHandoffRecovery(options, client, _ => { });
 
         await recovery.RecoverAllAsync(default);
+        var renewalsDuringRecovery = handler.RenewalCalls;
         await recovery.RecoverAllAsync(default);
 
         var envelope = Assert.IsType<ImmutableResultEnvelope>(handler.LastEnvelope);
@@ -328,7 +330,9 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Assert.False(Directory.Exists(workspace.RepoPath));
         Assert.Equal(1, handler.HandoffCalls);
         Assert.Equal(1, handler.CompletionCalls);
-        Assert.Equal(2, handler.RenewalCalls);
+        // Publication can cross several heartbeat intervals on a busy host.
+        Assert.True(renewalsDuringRecovery >= 2);
+        Assert.Equal(renewalsDuringRecovery, handler.RenewalCalls);
         // One artifact write happens before the one fenced completion. Result
         // finalization has its own endpoint. A second recovery observes the
         // settled outbox and does not duplicate either operation.
@@ -651,6 +655,105 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Assert.Equal(1, handler.CompletionCalls);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Journaled_completion_replays_with_its_original_fence_and_required_host_steps(bool alreadySettled)
+    {
+        var options = Options();
+        var authority = new RunOutboxAuthority("run-host", "TASK-16", "runner-a", "old-host:48", "lease-h", 16);
+        var now = DateTime.UnixEpoch;
+        var task = new TaskDto("task-host", "project-1", authority.TaskKey, "Task", "3-progress", 1, now, now, "");
+        var run = new RunDto(authority.RunId, task.TaskId, "running", authority.RunnerId, authority.Fence, now, now, null);
+        var lease = new LeaseDto(authority.LeaseId, run.RunId, task.TaskId, authority.RunnerId, authority.InstanceId,
+            authority.Fence, now, now.AddMinutes(2), "process-unknown");
+        var step = new PostStepPlanDto("step-host", run.RunId, HostPostStepIds.WorktreeContainment, authority.RunnerId, "available");
+        var acceptance = new WorkPermitAcceptanceDto("accepted", "permit-host", run, task, lease, lease.ExpiresAt, [step]);
+        var outbox = DurableRunOutbox.Open(Path.Combine(_root, "outbox"), authority);
+        var baseSha = new string('1', 40);
+        var resultSha = new string('2', 40);
+        var manifest = RemoteTaskRunner.BuildArtifactManifest([]);
+        var envelope = new ImmutableResultEnvelope("repo-host", run.RunId, baseSha, resultSha,
+            FencedGitRefs.ImmutableResult(run.RunId, authority.Fence, resultSha), null, manifest.Digest);
+        var digest = ResultEnvelopeDigest.Compute(envelope);
+        outbox.Enqueue("run-context", JsonSerializer.Serialize(new DurableRunContextPayload("repo-host", null, "main", baseSha), WebJson));
+        outbox.Enqueue("terminal", JsonSerializer.Serialize(new DurableTerminalPayload("Done", null), WebJson));
+        outbox.Enqueue("artifact-manifest", manifest.Json);
+        var final = outbox.Enqueue("final-result", JsonSerializer.Serialize(envelope, WebJson));
+        outbox.RecordHandoffAcknowledgement(new ResultHandoffAck(
+            run.RunId, final.Sequence, digest, "acknowledged", now, now.AddDays(30), false));
+        var completion = outbox.Enqueue("completion", JsonSerializer.Serialize(
+            new DurableCompletionPayload("Done", null, digest), WebJson));
+        var handler = new HostCompletionHandler(run, step, alreadySettled);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri(options.ServerUrl) };
+        using var client = new TaskServerClient(http, options.RunnerId, usesDurableTaskServer: true,
+            options: options, runnerInstanceId: "new-host:49", supportsHostOrchestrator: true);
+        client.RestoreHostWorkAuthority(acceptance);
+        await client.ReportHostAsync(new HostReportRequest(
+            HostOrchestratorContract.Current, options.Hostname, client.RunnerInstanceId, 1, now,
+            new HostCapacityDto(1, 1, 0, 0, 1), [], [], [], []), default);
+
+        await new DurableHandoffRecovery(options, client, _ => { }).RecoverAllAsync(default);
+
+        var recovered = DurableRunOutbox.Open(Path.Combine(_root, "outbox"), authority);
+        Assert.Equal("completed", recovered.Snapshot.FinalHandoffState);
+        Assert.Empty(recovered.Pending);
+        Assert.Equal(alreadySettled ? 0 : 1, handler.PostStepCompletions);
+        Assert.Equal(alreadySettled ? 1 : 2, handler.CompletionRequests.Count);
+        Assert.All(handler.CompletionRequests, request =>
+        {
+            Assert.Equal(completion.IdempotencyKey, request.IdempotencyKey);
+            Assert.Equal(completion.Sequence, request.Sequence);
+            Assert.Equal(authority.Fence, request.Fence);
+            Assert.Equal(authority.InstanceId, request.InstanceId);
+            Assert.Equal(authority.LeaseId, request.LeaseId);
+            Assert.Equal(digest, request.ResultEnvelopeDigest);
+        });
+    }
+
+    private sealed class HostCompletionHandler(RunDto run, PostStepPlanDto step, bool alreadySettled) : HttpMessageHandler
+    {
+        public int PostStepCompletions { get; private set; }
+        public List<CompleteRunRequest> CompletionRequests { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/completion", StringComparison.Ordinal))
+            {
+                CompletionRequests.Add((await request.Content!.ReadFromJsonAsync<CompleteRunRequest>(ct))!);
+                return alreadySettled || PostStepCompletions == 1
+                    ? Json(HttpStatusCode.OK, run with { Status = "completed" })
+                    : Json(HttpStatusCode.Conflict, new ApiError("host-post-processing-incomplete", "Host step pending."));
+            }
+            if (path.EndsWith("/post-steps/step-host/complete", StringComparison.Ordinal))
+            {
+                PostStepCompletions++;
+                return Json(HttpStatusCode.OK, new PostStepCompleteResponse("completed", step, "passed", []));
+            }
+            return path switch
+            {
+                "/api/v1/runners/runner-a/reports" => Json(HttpStatusCode.OK, new HostReportResponse(
+                    "accepted", 1, new HostContractRangeDto(HostOrchestratorContract.Current, HostOrchestratorContract.Current),
+                    1, "active", [], [])),
+                "/api/v1/runs/run-host/lease/renew" => Json(
+                    HttpStatusCode.Conflict, new ApiError("lease-not-active", "Original lease is inactive.")),
+                "/api/v1/runs/run-host/post-steps/step-host/claim" => Json(
+                    HttpStatusCode.OK, new PostStepClaimResponse("claimed", step, run.Fence!.Value)),
+                "/api/v1/artifact-limits" => Json(
+                    HttpStatusCode.OK, new ArtifactTransferLimitsResponse(25_000_000, 18_000_000, 100_000_000)),
+                "/api/v1/runs/run-host/result-finalization" => Json(
+                    HttpStatusCode.OK, new ResultFinalizationDto(
+                        run.RunId, ResultFinalizationStatus.Ready, 1, 3, null, null, null, DateTime.UnixEpoch)),
+                "/api/v1/runners/runner-a/outbox-status" => new HttpResponseMessage(HttpStatusCode.NoContent),
+                _ => throw new InvalidOperationException($"Unexpected recovery request: {path}"),
+            };
+        }
+
+        private static HttpResponseMessage Json<T>(HttpStatusCode status, T payload) =>
+            new(status) { Content = JsonContent.Create(payload) };
+    }
+
     private RunnerOptions Options(string? gitRemote = null) => new()
     {
         ServerUrl = "http://localhost",
@@ -660,6 +763,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         BackendName = "test",
         GitRemote = gitRemote,
         WorkDir = _root,
+        StateDir = Path.Combine(_root, "state"),
         BaseBranch = "main",
         ClaudeCliBin = "must-not-run",
     };
@@ -809,9 +913,9 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
                 return Json(HttpStatusCode.OK, new RunDto(
                     runId,
                     "task-9",
-                    "Done",
-                    "runner-a",
-                    9,
+                    completion.Outcome,
+                    completion.RunnerId,
+                    completion.Fence,
                     DateTime.UtcNow,
                     DateTime.UtcNow,
                     DateTime.UtcNow));

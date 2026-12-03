@@ -24,6 +24,8 @@
         reverse_proxy api:5031 {
             header_up X-Forwarded-Proto https
             header_up X-Forwarded-For {client_ip}
+            # Stream SignalR and server-sent responses without buffering.
+            flush_interval -1
         }
     }
 
@@ -39,8 +41,34 @@
             Referrer-Policy same-origin
             X-Content-Type-Options nosniff
         }
-        root * /srv/studio
-        try_files {path} /index.html
-        file_server
+        # Hashed bundles of earlier releases stay available to open tabs
+        # (AGT-4548). The deploy adapter stages them in the read-only
+        # retained directory. Shared URLs have identical bytes in both roots,
+        # and index.html always comes from this release.
+        @current file {
+            root /srv/studio
+            try_files {path}
+        }
+        @retained {
+            not path /index.html
+            file {
+                root /srv/retained
+                try_files {path}
+            }
+        }
+        route {
+            root * /srv/studio
+            handle @current {
+                file_server
+            }
+            handle @retained {
+                root * /srv/retained
+                file_server
+            }
+            handle {
+                rewrite * /index.html
+                file_server
+            }
+        }
     }
 }

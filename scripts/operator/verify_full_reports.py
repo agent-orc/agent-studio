@@ -36,7 +36,7 @@ def unexpected_run_error(info, failed_cases):
     return match is None or match[1] not in failed_cases
 
 
-def trx_report(path, *, recorded_at, host, host_load, exit_code):
+def trx_report(path, *, recorded_at, host, host_load, exit_code, allow_skipped_only=False):
     try:
         content = report_bytes(path)
         # VSTest writes UTF-8. Disallow entity expansion and keep the same size bound as review.
@@ -107,7 +107,7 @@ def trx_report(path, *, recorded_at, host, host_load, exit_code):
                      "pending", "inProgress"))
             and not any(unexpected_run_error(info, failed_cases)
                         for info in summary.findall(f"{ns}RunInfos/{ns}RunInfo"))
-            and counts["Passed"] + counts["Failed"] > 0
+            and (allow_skipped_only or counts["Passed"] + counts["Failed"] > 0)
             and exit_code == (1 if counts["Failed"] else 0)
         )
         return timing, None if complete else "VSTest report does not account for a completed test selection."
@@ -118,6 +118,13 @@ def trx_report(path, *, recorded_at, host, host_load, exit_code):
 def frontend_report(path, step, code):
     try:
         report = json.loads(report_bytes(path))
+        started = report.get("startTime")
+        if type(started) is not int or not (
+            round(datetime.fromisoformat(step["startedAtUtc"]).timestamp() * 1000)
+            <= started
+            <= round(datetime.fromisoformat(step["finishedAtUtc"]).timestamp() * 1000)
+        ):
+            return "Vitest report was not started during this verification step.", False
         total = {name: report.get(key) for name, key in (
             ("tests", "numTotalTests"), ("passed", "numPassedTests"), ("failed", "numFailedTests"),
             ("pending", "numPendingTests"), ("todo", "numTodoTests"),

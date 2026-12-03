@@ -43,6 +43,34 @@ public sealed class NetworkedCutoverContractTests
     }
 
     [Fact]
+    public void Edge_routes_api_and_web_independently_during_a_switch()
+    {
+        var stack = Path.Combine(FindRepositoryRoot(), "deploy", "compose", "monolith-networked");
+        foreach (var edge in new[] { "Caddyfile.public", "Caddyfile.private", "Caddyfile.cloudflare" })
+        {
+            var text = File.ReadAllText(Path.Combine(stack, edge));
+            Assert.Contains("@api path /healthz /api /api/* /hubs /hubs/* /.well-known/agent-studio/*", text);
+            Assert.Contains("handle @api {", text);
+            Assert.Equal(1, CountOf(text, "reverse_proxy api:5031 {"));
+            Assert.Equal(1, CountOf(text, "reverse_proxy frontend:8080 {"));
+            Assert.Equal(2, CountOf(text, "lb_try_duration 85s"));
+            Assert.Contains("keepalive off", text);
+            Assert.DoesNotContain("retry_match", text);
+            Assert.Contains("header @health {", text);
+            Assert.Contains("-X-Agent-Studio-Tag", text);
+            Assert.Contains("-X-Agent-Studio-Commit", text);
+        }
+        var frontendCaddy = File.ReadAllText(Path.Combine(stack, "Caddyfile.frontend"));
+        Assert.Contains("root /srv/retained", frontendCaddy);
+        Assert.Contains("not path /index.html", frontendCaddy);
+        Assert.Contains("${STUDIO_DATA_DIR}/web-assets/${STUDIO_WEB_ASSET_PATH:-files}:/srv/retained:ro",
+            File.ReadAllText(Path.Combine(stack, "compose.yaml")));
+    }
+
+    private static int CountOf(string text, string value) =>
+        (text.Length - text.Replace(value, "", StringComparison.Ordinal).Length) / value.Length;
+
+    [Fact]
     public void Firewall_covers_the_subnet_and_starts_before_the_edge_container()
     {
         var stack = Path.Combine(FindRepositoryRoot(), "deploy", "compose", "monolith-networked");

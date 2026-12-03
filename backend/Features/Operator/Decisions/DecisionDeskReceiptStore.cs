@@ -6,16 +6,25 @@ using AgentStudio.Tasks;
 namespace AgentStudio.Operator;
 
 internal sealed record DecisionDeskActionRequest(string? OccurrenceId, string? Revision, string? Reason,
-    string? IdempotencyKey, string? Instruction = null);
+    string? IdempotencyKey, string? Instruction = null, AcceptanceException? Acceptance = null,
+    DeskGapRequest? Gap = null);
 
 internal sealed record DecisionDeskIntent(string Project, string SubjectKey, string OccurrenceId,
-    string SourceRevision, string CardRevision, string Action, string Reason, string? Instruction);
+    string SourceRevision, string CardRevision, string Action, string Reason, string? Instruction)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AcceptanceException? Acceptance { get; init; }
+}
 
 internal sealed record DecisionDeskEffect(string Lane, string? FollowUp = null, string? NextRoundId = null);
 
 internal sealed record DecisionDeskReceipt(string Id, DecisionDeskIntent Intent, string Actor, DateTimeOffset RecordedAtUtc)
 {
     public string Status { get; init; } = "recorded";
+    public string? Subject { get; init; }
+    public bool JournalProjected { get; init; }
+    public string? GapFindingId { get; init; }
+    public DeskGapReceipt? Gap { get; init; }
     public string? TargetLane { get; init; }
     public string? SourceLane { get; init; }
     public string? ApprovalId { get; init; }
@@ -26,6 +35,7 @@ internal sealed record DecisionDeskReceipt(string Id, DecisionDeskIntent Intent,
     public string? Operation { get; init; }
     public long? AuditSequence { get; init; }
     public string? Timeline { get; init; }
+    public IReadOnlyList<OperatorEvidenceLink> Evidence { get; init; } = [];
     public IReadOnlyList<string> SourceDecisionIds { get; init; } = [];
     public string? SourceTaskId { get; init; }
     public HumanReviewDecisionEndpoints.ReviewerIdentity? Reviewer { get; init; }
@@ -60,6 +70,15 @@ internal sealed class DecisionDeskReceiptStore(IConfiguration configuration, IAt
     }
 
     internal void Save(DecisionDeskReceipt receipt) => writer.WriteJson(PathFor(receipt.Id), receipt);
+
+    internal IEnumerable<string> ReceiptIds()
+    {
+        if (string.IsNullOrWhiteSpace(configuration["TaskRepository"])) return [];
+        var folder = Path.GetDirectoryName(PathFor(""))!;
+        return Directory.Exists(folder)
+            ? Directory.GetFiles(folder, "*.json").Select(Path.GetFileNameWithoutExtension).OfType<string>()
+            : [];
+    }
 
     private string PathFor(string id) => Path.Combine(configuration["TaskRepository"]
         ?? throw new InvalidOperationException("TaskRepository is required."), ".operator", "decision-desk", id + ".json");

@@ -366,6 +366,97 @@ public sealed class IdentityBootstrapTests
     }
 
     [Fact]
+    public async Task Coding_attachment_resumes_the_same_operation_and_shares_the_observed_allocation()
+    {
+        using var temp = new TempDirectory();
+        await using var factory = new IdentityFactory(temp.Path, OwnerCode);
+        using var edge = Client(factory, StudioToken);
+        var owner = await BootstrapOwnerAsync(edge, factory);
+        using var ownerClient = Client(factory, StudioToken, owner.SessionToken);
+        var store = factory.Services.GetRequiredService<TaskServerStore>();
+        var reviewEnrolment = await store.CreateEnrolmentAsync(new CreateEnrolmentRequest("runner:review-b",
+            TaskServerPrincipalKinds.Runner, "review-b", Role: RunnerCredentialRoles.Review), "fixture", default);
+        var review = (await store.ExchangeEnrolmentAsync(
+            new(reviewEnrolment.EnrolmentCode, reviewEnrolment.InstallationId), default)).Issued;
+        await store.RegisterRunnerAsync("review-b", new("review-b", "review-container", "review-instance", "1.0.0",
+            TaskServerProtocol.Current, [ReviewCapabilities.ReviewExecutor]), "fixture", default);
+        await store.RegisterRunnerAsync("gate-b", new("gate-b", "gate-container", "gate-instance", "1.0.0",
+            TaskServerProtocol.Current, []), "fixture", default);
+        var profile = new PhysicalReservationProfile(24, 4, ["review-container", "gate-container"],
+            Resources: new PhysicalResourceProfile(128L << 20, 200, 1 << 20, 4, 8 << 20, 12));
+        var approved = await store.UpdateRuntimeCapacitySettingsAsync("physical-b", new(1, 80, "balanced", 0, profile),
+            "fixture", default);
+        var existingRoles = new[] { new HostRolePrincipalDto(HostRoles.Review, "physical-b-review") };
+        var existingHost = await store.EnrolHostAsync("physical-b", new("linux", existingRoles,
+            new HostEnvelopeDto(2, 0, 1), 0), "fixture", default);
+
+        const string join = "/api/v1/management/host-join-tokens";
+        const string exchange = "/api/v1/enrolments/exchange";
+        var target = new CodingRoleAttachmentTarget("review-b", new string('a', 64));
+        var request = new CreateHostJoinTokenRequest("https://tasks.example.test", "physical-b", "coding", target);
+        Assert.Equal("step-up-required", await ErrorCodeAsync(await ownerClient.PostAsJsonAsync(join, request), HttpStatusCode.Forbidden));
+        await StepUpAsync(factory, ownerClient);
+        Assert.Equal("coding-attachment-host-mismatch", await ErrorCodeAsync(await ownerClient.PostAsJsonAsync(join,
+            request with { RunnerName = "physical-c" }), HttpStatusCode.Conflict));
+        using var created = await ownerClient.PostAsJsonAsync(join, request);
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var issued = (await created.Content.ReadFromJsonAsync<IssuedHostJoinToken>())!;
+        var enrolmentId = Assert.IsType<string>(issued.EnrolmentId);
+        var body = issued.JoinToken.Split('.')[1].Replace('-', '+').Replace('_', '/');
+        using var payload = System.Text.Json.JsonDocument.Parse(Convert.FromBase64String(
+            body.PadRight(body.Length + (4 - body.Length % 4) % 4, '=')));
+        var code = payload.RootElement.GetProperty("enrolmentCode").GetString()!;
+        var installationId = payload.RootElement.GetProperty("installationId").GetString()!;
+        var proof = new CodingRoleAttachmentProof(enrolmentId, target.MachineFingerprint, new string('b', 64));
+        var redeem = new ExchangeEnrolmentRequest(code, installationId, proof);
+        using var anonymous = Client(factory, credential: null);
+        foreach (var refused in new[] { redeem with { Attachment = null },
+                     redeem with { Attachment = proof with { MachineFingerprint = new string('c', 64) } } })
+            Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsJsonAsync(exchange, refused)).StatusCode);
+        using var first = await anonymous.PostAsJsonAsync(exchange, redeem);
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        var original = (await first.Content.ReadFromJsonAsync<ExchangedEnrolment>())!.Issued;
+        Assert.Equal("physical-b-coding", original.Principal.RunnerId);
+        Assert.Equal("physical-b", original.Principal.BoundHostId);
+        Assert.DoesNotContain(TaskServerScopes.RepositoriesWrite, original.Principal.Scopes);
+
+        factory.Clock.Advance(TimeSpan.FromMinutes(16));
+        using var replay = await anonymous.PostAsJsonAsync(exchange, redeem);
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.Equal(original.Credential, (await replay.Content.ReadFromJsonAsync<ExchangedEnrolment>())!.Issued.Credential);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await anonymous.PostAsJsonAsync(exchange,
+            redeem with { Attachment = proof with { ResumeKey = new string('c', 64) } })).StatusCode);
+        await StepUpAsync(factory, ownerClient);
+        Assert.Equal("coding-attachment-exists", await ErrorCodeAsync(await ownerClient.PostAsJsonAsync(join, request),
+            HttpStatusCode.Conflict));
+
+        using var coding = Client(factory, original.Credential);
+        var register = new RegisterRunnerRequest("coding", "review-container", "coding-instance", "1.0.0",
+            TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]);
+        const string registration = "/api/v1/runners/physical-b-coding";
+        Assert.Equal("runner-host-mismatch", await ErrorCodeAsync(await coding.PutAsJsonAsync(registration, register),
+            HttpStatusCode.Forbidden));
+        (await coding.PutAsJsonAsync(registration, register with { HostId = "physical-b" })).EnsureSuccessStatusCode();
+        foreach (var host in new[] { "physical-b", "review-container", "gate-container" })
+        {
+            var allocation = (await store.GetRuntimeCapacitySettingsAsync(host, default))!;
+            Assert.Equal("physical-b", allocation.PhysicalHostId);
+            Assert.Equal(approved.AllocationVersion, allocation.AllocationVersion);
+            Assert.Equal(profile.Resources, allocation.PhysicalReservation!.Resources);
+        }
+        var attachedHost = Assert.Single(await store.ListHostEnrolmentsAsync(default));
+        Assert.Equal(existingHost.Generation + 1, attachedHost.Generation);
+        Assert.Equal(existingHost.Envelope with { CodingSlots = 1 }, attachedHost.Envelope);
+        Assert.Contains(existingRoles[0], attachedHost.Roles);
+        Assert.Contains(new HostRolePrincipalDto(HostRoles.Coding, "physical-b-coding"), attachedHost.Roles);
+        Assert.NotNull(await store.AuthenticatePrincipalAsync(review.Credential!, default));
+        var audit = await store.ListAuditAsync(0, default);
+        Assert.Single(audit, row => row.Action == "enrolment.exchanged"
+            && row.DetailJson.Contains(enrolmentId, StringComparison.Ordinal));
+        Assert.DoesNotContain(audit, row => row.DetailJson.Contains(proof.ResumeKey, StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Coding_role_addition_consumes_the_same_step_up_and_preserves_non_privileged_host_updates()
     {
         using var temp = new TempDirectory();
@@ -987,6 +1078,45 @@ public sealed class IdentityBootstrapTests
     }
 
     [Fact]
+    public async Task Review_origin_read_is_admitted_without_granting_a_coding_claim_or_write_credentials()
+    {
+        using var temp = new TempDirectory();
+        await using var factory = new IdentityFactory(temp.Path, OwnerCode);
+        using var edge = Client(factory, StudioToken);
+        var owner = await BootstrapOwnerAsync(edge, factory);
+        using var ownerClient = Client(factory, StudioToken, owner.SessionToken);
+        var workspace = await (await ownerClient.PostAsJsonAsync("/api/v1/workspaces",
+            new CreateWorkspaceRequest("Main"))).Content.ReadFromJsonAsync<WorkspaceDto>();
+        const string origin = "https://github.com/org/demo.git";
+        (await ownerClient.PostAsJsonAsync("/api/v1/projects/registrations",
+            Registration("demo", origin, workspace!.WorkspaceId))).EnsureSuccessStatusCode();
+        var enrolment = await EnrolAsync(factory, ownerClient, "runner:review", "review", role: RunnerCredentialRoles.Review);
+        using var bootstrap = Client(factory, null);
+        var exchanged = await (await bootstrap.PostAsJsonAsync("/api/v1/enrolments/exchange",
+            new ExchangeEnrolmentRequest(enrolment.EnrolmentCode, enrolment.InstallationId)))
+            .Content.ReadFromJsonAsync<ExchangedEnrolment>();
+        using var review = Client(factory, exchanged!.Issued.Credential);
+        const string route = "/api/v1/runners/review/project-probes/demo";
+        var read = new ProjectRepositoryProbeRequest(origin, null, true, false, false);
+        foreach (var (probe, verdict) in new[] {
+            (read, ProjectRepositoryProbeVerdicts.AdmittedRead),
+            (read with { ObservedFetchUrl = origin + "-other" }, ProjectRepositoryProbeVerdicts.OriginMismatch),
+            (read with { UsedFallbackRemote = true }, ProjectRepositoryProbeVerdicts.FallbackRemoteOnly),
+            (read with { FetchSucceeded = false }, ProjectRepositoryProbeVerdicts.FetchFailed),
+        })
+        {
+            var result = await (await review.PostAsJsonAsync(route, probe)).Content.ReadFromJsonAsync<ProjectRepositoryProbeDto>();
+            Assert.Equal(verdict, result!.Verdict);
+            Assert.Equal(verdict == ProjectRepositoryProbeVerdicts.AdmittedRead, result.Admitted);
+            Assert.Equal(ProjectRepositoryPolicy.ProbeDenied, ProjectRepositoryPolicy.ClaimRefusal(true, result.Verdict));
+        }
+        var denied = await review.PostAsJsonAsync("/api/v1/runners/review/repository-credentials", new { access = "write" });
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        var error = await denied.Content.ReadFromJsonAsync<System.Text.Json.JsonElement>();
+        Assert.Equal("write-access-denied", error.GetProperty("error").GetString());
+    }
+
+    [Fact]
     public async Task Deleting_a_registered_project_releases_its_repository_and_drops_stale_probe_receipts()
     {
         using var temp = new TempDirectory();
@@ -1198,11 +1328,11 @@ public sealed class IdentityBootstrapTests
 
     private static async Task<IssuedEnrolment> EnrolAsync(
         IdentityFactory factory, HttpClient owner, string principalId, string? runnerId,
-        string kind = TaskServerPrincipalKinds.Runner, int? ttl = null, string? hostId = null)
+        string kind = TaskServerPrincipalKinds.Runner, int? ttl = null, string? hostId = null, string? role = null)
     {
         if (kind == TaskServerPrincipalKinds.Runner) await StepUpAsync(factory, owner);
         var response = await owner.PostAsJsonAsync("/api/v1/management/enrolments",
-            new CreateEnrolmentRequest(principalId, kind, runnerId, ttl, HostId: hostId));
+            new CreateEnrolmentRequest(principalId, kind, runnerId, ttl, Role: role, HostId: hostId));
         Assert.Equal(HttpStatusCode.Created, response.StatusCode);
         return (await response.Content.ReadFromJsonAsync<IssuedEnrolment>())!;
     }

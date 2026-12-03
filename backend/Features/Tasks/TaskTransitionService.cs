@@ -211,10 +211,13 @@ public sealed class TaskTransitionService
         AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
         string? operationId = null,
         bool requireCoveringPublicationProof = false,
+        bool requireVerifiedPublication = false,
         Func<TaskInfo, IDisposable?>? acquireMoveGuard = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
+        if (!AgentStudio.Runner.MonolithTransitionAdapter.AssignmentAllowsLane(info.CreationSource, targetState))
+            return new MoveJobOutcome(MoveJobStatus.Failure, AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal);
         if (ActiveBatchMemberRefusal(info, targetState, cause, batchWithdrawalId) is { } batchRefusal)
             return batchRefusal;
         if (reissueInstructions is not null
@@ -327,14 +330,17 @@ public sealed class TaskTransitionService
         }
 
         var fromState = info.State;
-        var acceptsIntegratedDelivery = (_guardedDelivery || !suppressIntegrationTrigger
+        var queuedAcceptance = requireCoveringPublicationProof && fromState == TaskStates.Ready
+            && info.PendingIntent is not null && targetState == TaskStates.Completed;
+        var acceptsIntegratedDelivery = (requireCoveringPublicationProof || _guardedDelivery || !suppressIntegrationTrigger
                 && !suppressProductExecution && !operatorOverride)
             && integrationRequired
-            && fromState == TaskStates.HumanReview
+            && (fromState == TaskStates.HumanReview || queuedAcceptance)
             && targetState == TaskStates.Completed;
         var admission = AdmitTransition(info, jobId, watchPath, targetState, settings, integrationRequired,
             acceptsIntegratedDelivery, operatorOverride, reason, cause, preview: false, ct,
-            requireCoveringPublicationProof: requireCoveringPublicationProof);
+            requireCoveringPublicationProof: requireCoveringPublicationProof,
+            requireVerifiedPublication: requireVerifiedPublication, queuedRound: queuedAcceptance);
         if (admission.Refusal is not null) return admission.Refusal;
         info = admission.Info;
         var projectName = info.ProjectName;
@@ -345,7 +351,7 @@ public sealed class TaskTransitionService
         var boundCompletionClaim = admission.BoundClaim;
 
         var checksOperatorAcceptance = operatorOverride
-            && fromState == TaskStates.HumanReview
+            && (fromState == TaskStates.HumanReview || queuedAcceptance)
             && targetState == TaskStates.Completed
             && integrationRequired;
         var operatorAcceptance = checksOperatorAcceptance
@@ -1715,6 +1721,9 @@ public sealed class TaskTransitionService
     internal CompletionAdmissionPreview PreviewCandidateCompletion(TaskInfo info, CancellationToken ct)
         => PreviewCompletion(info, overrideReason: null, ct, includeQueuedRound: true);
 
+    internal CompletionAdmissionPreview PreviewCandidateCompletion(TaskInfo info, string overrideReason, CancellationToken ct)
+        => PreviewCompletion(info, overrideReason, ct, includeQueuedRound: true);
+
     internal CompletionAdmissionPreview PreviewCompletion(TaskInfo info, string? overrideReason, CancellationToken ct)
         => PreviewCompletion(info, overrideReason, ct, includeQueuedRound: false);
 
@@ -1733,7 +1742,7 @@ public sealed class TaskTransitionService
         var integrationRequired = IsCompletionIntegrationRequired(info, TaskStates.Completed);
         var admission = AdmitTransition(info, info.Id, info.WatchPath, TaskStates.Completed,
             _settings.Get(info.ProjectName), integrationRequired, acceptsIntegratedDelivery: integrationRequired,
-            operatorOverride, reason: overrideReason, cause: null, preview: true, ct, previewQueuedRound: queuedRound);
+            operatorOverride, reason: overrideReason, cause: null, preview: true, ct, queuedRound: queuedRound);
         // The verification names the merged tree an admitted card or an
         // integration refusal is about; an integrated delivery that the check
         // still refuses lacks a gate on that tree.
@@ -1809,7 +1818,8 @@ public sealed class TaskTransitionService
         bool preview,
         CancellationToken ct,
         bool requireCoveringPublicationProof = false,
-        bool previewQueuedRound = false)
+        bool requireVerifiedPublication = false,
+        bool queuedRound = false)
     {
         var fromState = info.State;
         var acceptanceLineage = acceptsIntegratedDelivery
@@ -1857,7 +1867,7 @@ public sealed class TaskTransitionService
         }
         var recordedContainment = false;
         if ((targetState == TaskStates.HumanReview && fromState == TaskStates.AutoReview
-             || targetState == TaskStates.Completed && (fromState == TaskStates.HumanReview || previewQueuedRound))
+             || targetState == TaskStates.Completed && (fromState == TaskStates.HumanReview || queuedRound))
             && BatchGateReleaseFailure(info, ct, out recordedContainment,
                 repairContainedFallback: !preview && fromState == TaskStates.HumanReview, preview) is { } batchFailure)
             return Refuse(CompletionAdmissionStages.BatchGate,
@@ -1873,7 +1883,8 @@ public sealed class TaskTransitionService
         // branch. This check retains current-attempt lineage validation and
         // refuses a stale, failed, or pending delivery without invoking Git.
         if (acceptsIntegratedDelivery
-            && ValidateIntegratedAcceptance(info, settings, operatorOverride, acceptanceLineage, preview, requireCoveringPublicationProof) is { } integrationRefusal)
+            && ValidateIntegratedAcceptance(info, settings, operatorOverride, acceptanceLineage, preview, requireCoveringPublicationProof,
+                requireVerifiedPublication) is { } integrationRefusal)
             return Refuse(acceptanceLineage?.Admission == AcceptanceLineageAdmission.Refuse
                     ? CompletionAdmissionStages.Lineage : CompletionAdmissionStages.IntegrationMissing,
                 integrationRefusal);
@@ -2031,7 +2042,7 @@ public sealed class TaskTransitionService
         bool operatorOverride,
         AcceptanceLineageDecision? lineage,
         bool preview,
-        bool requireCoveringPublicationProof)
+        bool requireCoveringPublicationProof, bool requireVerifiedPublication)
     {
         // A lineage refusal is a decision about this card, never a server
         // fault: it answers 409 with the reason.
@@ -2053,7 +2064,8 @@ public sealed class TaskTransitionService
             if ((!operatorOverride || requireCoveringPublicationProof) && verification?.UncoveredPublication is { } uncovered)
                 return new MoveJobOutcome(MoveJobStatus.IntegrationFailed, verification.Reason, reviewed.FolderPath)
                 { UncoveredPublication = uncovered };
-            if (operatorOverride || IntegrationVerificationStates.PermitsCompletion(verification))
+            if (operatorOverride && !requireCoveringPublicationProof && !requireVerifiedPublication
+                || IntegrationVerificationStates.PermitsCompletion(verification))
                 return null;
             return new MoveJobOutcome(
                 MoveJobStatus.IntegrationFailed,
@@ -2811,6 +2823,18 @@ public sealed class TaskTransitionService
         }
 
         MoveJobOutcome outcome;
+        // AGT-4309: compare-and-apply. The revision is compared on the lane-locked
+        // recheck, right before the move writes, so a change after the caller's
+        // preview skips this item instead of applying a stale answer.
+        var revisionChanged = false;
+        Func<TaskInfo, IDisposable?>? revisionGuard = string.IsNullOrWhiteSpace(item.ExpectedRevision) ? null : card =>
+        {
+            if (string.Equals(AgentStudio.Operator.OperatorCoordinationStore.Revision(card.FolderPath),
+                    item.ExpectedRevision, StringComparison.Ordinal))
+                return RevisionMatched.Instance;
+            revisionChanged = true;
+            return null;
+        };
         try
         {
             outcome = await MoveAsync(
@@ -2820,7 +2844,8 @@ public sealed class TaskTransitionService
                 ct,
                 item.TargetIndex,
                 cause: string.IsNullOrWhiteSpace(cause) ? TimelineActors.Human("") : cause,
-                reason: item.Reason).ConfigureAwait(false);
+                reason: item.Reason,
+                acquireMoveGuard: revisionGuard).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -2832,6 +2857,14 @@ public sealed class TaskTransitionService
                 Message = ex.Message
             };
         }
+
+        if (revisionChanged && outcome.Status == MoveJobStatus.SourceStateMismatch)
+            return new BatchMoveItemResult
+            {
+                JobId = item.JobId,
+                Status = BatchMoveItemStatuses.Skipped,
+                Message = $"{BatchMoveItemStatuses.RevisionChanged}: The card changed after the preview; nothing was applied.",
+            };
 
         return outcome.Status switch
         {
@@ -2855,6 +2888,12 @@ public sealed class TaskTransitionService
             _ =>
                 new BatchMoveItemResult { JobId = item.JobId, Status = "failed", Message = outcome.Message }
         };
+    }
+
+    private sealed class RevisionMatched : IDisposable
+    {
+        public static readonly RevisionMatched Instance = new();
+        public void Dispose() { }
     }
 
     private void ReleaseCliOutputResourcesBeforeMove(TaskInfo info)

@@ -3815,6 +3815,13 @@
           <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
           <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
         </tr>
+        <tr id="case-agt-4511-review-plan-reader-hold">
+          <td>2026-11-29</td>
+          <td><code>AGT-4511</code><br><span class="small">review-plan-reader-hold</span></td>
+          <td>Deploy 67 logged 428 retry-fire failures for three terminal review attempts. The same error could interrupt claim hand-out after reservation.</td>
+          <td>The deployed Task Server reader rejected the required test selector in the repository inventory.</td>
+          <td>The three attempts remained terminal without successors in the export. Review planning now retains the retry and releases undelivered claims when a required class selector is unsupported or invalid, or when its routine suite does not resolve. A held attempt waits for Fast selection before probing compatibility again.</td>
+        </tr>
         <tr id="case-decision-desk-magazine-integration">
           <td>2026-11-29</td>
           <td><code>AGT-4305</code><br><span class="small">decision-desk-magazine-integration</span></td>
@@ -3835,6 +3842,13 @@
           <td>Review claims, run completion and pipeline settings returned HTTP 500 after the project checkout acquired a new fixed-check selector. Executors went idle until the operator restored the previous inventory.</td>
           <td>The deployed reader rejected an additive JSON field. Legacy hand-out built the plan after claiming the attempt. Failed successor builds remained due on every scheduler tick.</td>
           <td>Compatible checks now run with a versioned warning. Failed hand-outs release their fenced lease. Persistent planning failures retry after one and three minutes, then reach Escalated with the plan error. Claim polls reuse the recorded failure during backoff before reading a pinned recovery plan again.</td>
+        </tr>
+        <tr id="case-agt-4478-author-check-checkpoint">
+          <td>2026-11-30</td>
+          <td><code>AGT-4478</code><br><span class="small">author-check-checkpoint</span></td>
+          <td>The KORI daemon could stall during restart recovery after an author check completed and its settlement response was lost.</td>
+          <td>A checkpoint read error stopped recovery before it could try another copy or confirm containment. A successful rename left only one populated copy.</td>
+          <td>The restart fixture recovers the original failed build report from a readable copy, or confirms containment when all copies of an already settled report are unreadable. The daemon resumes polling in both cases.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
@@ -4070,6 +4084,13 @@
           <td>No CLI crashed. Review reproduced a pending relocation after a replay-start receipt could not be written.</td>
           <td>After restart, a newly eligible host sorted ahead of the reserved destination. Both replay paths refused and left the reservation pending.</td>
           <td>Both paths now resume on the recorded destination while it remains eligible, using the original replay ID and budget charge. If that destination is unavailable, the reservation stays pending.</td>
+        </tr>
+        <tr id="case-agt-4545-completion-custody">
+          <td>2026-11-29</td>
+          <td><code>AGT-4361 / AGT-4545</code><br><span class="small">completion-custody</span></td>
+          <td>Deploy 67 returned HTTP 502 after the detached worker finished and secured its result ref. Inactivity recovery returned the card to Ready, where a second coding run started. The worker did not crash.</td>
+          <td>The compatibility runner could lose the exact completion between Git cleanup and acknowledgement. Recovery treated the expired lease and finished process as an inactive attempt.</td>
+          <td>The compatibility slot and the v1 outbox keep the fenced completion through settlement. Both preserve per-file results or record partial evidence explicitly. A freshly claimed worker confirms its fence before launch. The recovered successful delivery reaches Auto Review.</td>
         </tr>
         <tr id="case-reviewed-attribution-before-merge">
           <td>2026-11-27</td>

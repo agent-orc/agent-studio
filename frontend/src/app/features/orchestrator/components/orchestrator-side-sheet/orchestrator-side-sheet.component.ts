@@ -26,6 +26,7 @@ import type {
 import {
   buildChatNavigationContext,
 } from '../../../../features/orchestrator';
+import { AssignmentPanelComponent } from '../../../persona-team';
 import { ChatComponent } from 'coding-agent-chat/composer';
 import { ConversationViewComponent } from 'coding-agent-chat/conversation';
 import {
@@ -81,7 +82,7 @@ import { ConversationScrollFocusDirective } from '../../../../directives/convers
   selector: 'app-orchestrator-side-sheet',
   standalone: true,
   imports: [
-    ChatComponent,
+    ChatComponent, AssignmentPanelComponent,
     ConversationViewComponent,
     ConversationScrollFocusDirective,
     SidesheetComponent,
@@ -366,6 +367,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   /** Project scope may explicitly omit context once. Task and Dossier scope are mandatory. */
   readonly contextDismissed = signal(false);
   readonly contextAttachments = signal<OrchestratorContextSourceOption[]>([]);
+  private readonly assignments = viewChild(AssignmentPanelComponent);
   private readonly contextPicker = viewChild<OrchestratorContextPickerComponent>('contextPicker');
 
   readonly automaticContextPresentation = computed(() => buildContextChipPresentation({
@@ -877,6 +879,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
   private readonly bugEventTargets = new Map<string, { jobId: string; watchPath: string }>();
 
   async onSubmit(event: ChatSubmitEvent): Promise<void> {
+    if (this.assignments()?.command(event.text)) return;
     if (this.loading() || this.executionReadiness()?.ready === false) return;
     const proj = this.effectiveProject();
     if (!proj) return;
@@ -901,12 +904,7 @@ export class OrchestratorSideSheetComponent implements OnInit, OnDestroy {
     const text = event.text.trim();
     if (!text) return;
 
-    // Slice E: chat-level slash directive. The parser lives here in the
-    // chat host (not a global registry) because the directive borrows
-    // the chat's X-Client-Id (via the HttpClient interceptor) and the
-    // active-project watch-path lookup, and routes its outcome into the
-    // existing `events` stream so the confirmation card appears in the
-    // chat at the user's turn position.
+    // The bug directive uses the active project and appends to this chat's events.
     if (text === '/bug' || text.startsWith('/bug ') || text.startsWith('/bug\n')) {
       this.handleBugDirective(text, proj);
       return;
