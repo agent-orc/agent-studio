@@ -25,7 +25,7 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         await workspace.PrepareAsync(CancellationToken.None);
         await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "retained.txt"), "finished work");
         var hook = Path.Combine(origin, "hooks", "pre-receive");
-        await File.WriteAllTextAsync(hook, "#!/bin/sh\nexit 1\n");
+        await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n");
         if (OperatingSystem.IsLinux())
             File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
 
