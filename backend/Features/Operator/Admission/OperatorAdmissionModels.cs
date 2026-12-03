@@ -34,7 +34,9 @@ internal sealed record OperatorTargetRevision(string Generation, string Revision
     string? AttemptId = null, long AttemptFence = 0, long AuthorityEpoch = 0);
 
 internal sealed record OperatorEffectFacts(OperatorTargetRevision Revision, string? Card, string? Host,
-    string Lease, bool LeaseCurrent, int Remaining, string Compensation, bool RecoveryOwned = false);
+    string Lease, bool LeaseCurrent, int Remaining, string Compensation, bool RecoveryOwned = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    CapacityTrialBaseline? Capacity = null);
 
 internal sealed record OperatorAdmissionPermit(
     Guid Id, string Family, OperatorFamilyScope Scope, string Operation, OperatorTier Tier,

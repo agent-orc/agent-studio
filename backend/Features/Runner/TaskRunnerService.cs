@@ -895,6 +895,37 @@ public class TaskRunnerService : BackgroundService
         return await ConfirmStartedRunAsync(response, info, jobId, watchPath, startedFrom, ct);
     }
 
+    internal ContinueJobResponse QueueSettledDiagnostic(TaskInfo info, string prompt, string? resultRef, string operationId)
+    {
+        _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
+        var decision = FollowUpAdmissionPolicy.Decide(BuildFollowUpAdmissionFacts(info));
+        var existingBase = ContinuationBaseStore.Read(info.FolderPath);
+        var (fixRound, round, live) = DecideContinueBase(info, decision, resultRef);
+        if (live || decision.Action != FollowUpAdmissionAction.Queue || info.State == TaskStates.Progress)
+            throw new TaskOperationException("The diagnostic must wait for the attempt to settle.", 409);
+        if (existingBase?.RecoveryOperation != operationId &&
+            round.Action is ContinueRoundBaseAction.RejectUnknownRef or ContinueRoundBaseAction.RejectNotClaimed)
+            throw new TaskOperationException(round.Message!, 409, round.Code);
+
+        var chosen = (existingBase?.RecoveryOperation == operationId && existingBase.Ref == resultRef ? existingBase : null)
+            ?? fixRound ?? round.Base
+            ?? throw new TaskOperationException("The diagnostic requires the retained delivery base.", 409);
+        if (existingBase is not null && (existingBase.Ref != chosen.Ref || existingBase.CommitSha != chosen.CommitSha))
+            throw new TaskOperationException("Another recovery owns the continuation base.", 409);
+
+        decision = decision with { QueueReason = AgentStudio.TaskServer.Contracts.FollowUpDeliveryDto.DiagnosticRecoveryReason };
+        var trigger = new RunTriggerMetadata(RunTriggers.OperatorContinue, "operator recovery",
+            "A reviewed diagnostic was requested after settlement.", RunTriggerMetadata.PromptPreview(prompt));
+        return QueueFollowUp(info, info.Id, info.WatchPath, ContinueModes.Extend, prompt, decision,
+            triggerMetadata: trigger, operationId: operationId, beforePromote: () =>
+            {
+                if (!ContinuationBaseStore.TrySaveWhen(info.FolderPath, existingBase,
+                    existingBase ?? chosen with { RecoveryOperation = operationId },
+                    () => Directory.Exists(info.FolderPath)))
+                    throw new TaskOperationException("The diagnostic continuation base changed before queueing.", 409);
+            });
+    }
+
     /// <summary>
     /// Records the follow-up in the transcript and extend history. A follow-up
     /// queued behind a live run leaves its brief intact and travels through the
@@ -1224,7 +1255,7 @@ public class TaskRunnerService : BackgroundService
         FollowUpAdmissionDecision decision,
         string? author = null,
         RunTriggerMetadata? triggerMetadata = null,
-        string? operationId = null)
+        string? operationId = null, Action? beforePromote = null)
     {
         var reason = decision.QueueReason ?? FollowUpQueueReasons.LaneNotRunnable;
         var hasPrompt = !string.IsNullOrWhiteSpace(prompt);
@@ -1236,10 +1267,12 @@ public class TaskRunnerService : BackgroundService
                 activeJobId: null,
                 watchPath: watchPath,
                 author: author,
-                triggerMetadata: triggerMetadata, intentId: operationId);
+                triggerMetadata: triggerMetadata, intentId: operationId, protectExisting: beforePromote is not null);
             if (savedIntent is null)
                 throw new TaskOperationException("Could not save the follow-up intent.", 500);
         }
+
+        beforePromote?.Invoke();
 
         var fromState = info.State;
         var position = _states.PromoteToReadyTop(

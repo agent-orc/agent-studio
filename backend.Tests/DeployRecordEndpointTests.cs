@@ -27,6 +27,26 @@ public sealed class DeployRecordEndpointTests : IDisposable
     };
 
     [Fact]
+    public async Task Partial_rollout_and_recovery_evidence_round_trip_through_history()
+    {
+        var report = Open with
+        {
+            EndedAtUtc = Open.StartedAtUtc.AddSeconds(150), Outcome = "partial",
+            Rollout = new("plan-64", "request-64", 150, "verified", "healthy", 30, "ownership-lost",
+                new() { ["gate"] = Open.ToCommit }, [], "pending", null, null, null, null, null, "pending"),
+        };
+        await using var host = Factory();
+        using var client = LocalClient(host);
+        using var result = await client.PostAsJsonAsync(Route + "/import", new[] { report });
+        result.EnsureSuccessStatusCode();
+        var row = Assert.Single((await Page(client)).Items);
+        Assert.Equal("partial", row.Outcome);
+        Assert.Equal("ownership-lost", row.Rollout?.RollbackState);
+        Assert.Equal(report.ToCommit, row.Rollout?.HostVersions?["gate"]);
+        Assert.Equal("pending", row.Rollout?.FirstPostMergeReceipt);
+    }
+
+    [Fact]
     public async Task Only_workspace_operator_token_can_report_and_its_other_installation_writes_stay_forbidden()
     {
         await using var host = Factory(networked: true);

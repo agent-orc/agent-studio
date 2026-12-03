@@ -385,7 +385,10 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
     }
 
     public sealed record Session(string Token, string Csrf);
-    public sealed record Reply(HttpStatusCode Status, string Body, string? Etag);
+    public sealed record Reply(HttpStatusCode Status, string Body, string? Etag)
+    {
+        public string? CacheControl { get; init; }
+    }
 
     /// <summary>
     /// One networked host for the class: two workspaces with one generated
@@ -487,7 +490,10 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
             if (bearer is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearer);
             if (ifMatch is not null) request.Headers.TryAddWithoutValidation("If-Match", ifMatch);
             using var response = await _client.SendAsync(request);
-            return new Reply(response.StatusCode, await response.Content.ReadAsStringAsync(), response.Headers.ETag?.Tag);
+            return new Reply(response.StatusCode, await response.Content.ReadAsStringAsync(), response.Headers.ETag?.Tag)
+            {
+                CacheControl = response.Headers.CacheControl?.ToString(),
+            };
         }
 
         public void Dispose()

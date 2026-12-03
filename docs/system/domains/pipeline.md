@@ -467,6 +467,10 @@ coding hosts with free capacity. It can issue placement-only grants when a
 connected gate can take work from a busy coding host. A coding host already
 handling a suite requests placement-only grants for other eligible projects
 so it can observe their windows even when the gate is offline.
+When placement sends a due window back to coding capacity, an active local
+nightly yields its slot. The next poll handles windows before recovering the
+nightly from its journal. Placement on a connected gate lets the nightly
+continue.
 See the [after-merge API contract](../contracts/post-merge-api.md).
 The window still closes on its merge-count
 or age threshold. The fallback runs sequentially inside the existing worker
@@ -557,6 +561,31 @@ its own compile-only gate. A card that turned the train red also runs its own
 compile, so its evidence is its own build log. Only the combined tip is
 compiled; an intermediate merge commit of a green train is not compiled on its
 own, and the merge-window run is what tests develop.
+
+**Stacked integration queue.** A project can enable parallel exact-candidate
+gates for reviewed remote deliveries with direct publication to `develop`.
+Set `{"enabled":true,"width":4}` through
+`PUT /api/projects/{projectName}/stacked-integration-queue` with
+`project.settings.write`. `GET /api/projects/settings` exposes the effective
+setting. Width defaults to 4, accepts 1 through 64, and is capped by observed
+free gate capacity. Projects with the setting off use the serial lane and its
+existing post-merge train.
+
+The coordinator uses the existing red-repair and conflict-reservation order.
+Each candidate starts on the preceding candidate and uses the project's
+integration gate level. Gates share ordinary host slots and use isolated
+workspaces. Publication follows that order and pushes the exact approved SHA
+by fast-forward. A failed gate invalidates the suffix, and a conflict stops
+preparation at that delivery until the earlier candidates settle. A moved
+publication base triggers a bounded rebuild. The precheck still examines
+waiting deliveries after each publication.
+
+The review settlement is the restart queue. A published prefix is recognized
+through origin and its gate receipts. Pending deliveries are reconstructed
+from the current tip, so gates for an unfinished suffix can run again after a
+restart. The hourly lane endpoint includes `peakConcurrentStackedGates` where
+the gate host returned execution timestamps. Lane events carry the candidate
+SHA and gate start and finish timestamps, with fresh rows for rebuilt candidates.
 
 After a green integration gate in `fast` or `balanced` the card records
 `post-merge-window-coverage.json` and a `post-merge-window` lane event: the
@@ -5406,6 +5435,24 @@ runs and envelopes whose result equals their base, so an empty NeedsInput attemp
 cannot displace that delivery. Historical review rows and review-subject sidecars
 outlive integration and do not establish this protection on their own. Without a
 retained pin, newer salvage remains eligible for an operator continuation.
+
+AGT-4539: queuing a continuation prepares the ownership record before the
+original card becomes claimable. The quarantine attaches its explicit repair
+to that record before the repair becomes claimable. Both cards use the same
+record for the original review attempt, immutable result, target branch and
+conflict tip. The first admitted run owns the conflict, including a run
+admitted before the repair was linked. Its attempt and fence authorize recording the
+verified resolution. A later claim on the owner card resumes on the recorded
+resolution when one exists. The linked card waits and retains its lane. A
+different reviewed delivery or a new target conflict that changes a conflicting
+file goes through recovery on its own evidence.
+
+The individual integration lane requires matching gate evidence and a durable
+candidate before it can publish the resolution. After a restart it can confirm
+that candidate from the remote target. Batch release uses
+the batch's durable passing publication. Both cards project the same confirmed
+receipt while it still applies to their pinned delivery. Human Review and
+operator holds remain in force. A passing candidate alone grants no acceptance.
 
 Operators can read daily UTC counts through
 `GET /api/projects/{projectName}/token-usage/integration-conflict-rounds?day=YYYY-MM-DD`.

@@ -388,6 +388,24 @@ one environment with signals, last use, expiry and state, creates a token whose
 endpoint, protocol and headers it shows once, labels the deploy-managed token,
 and revokes a token after a confirming click.
 
+## Execution monitor
+
+Open **Settings → Operations** for the installation Execution monitor. It shows
+review claim gaps, queue age and reasons, refusal coverage, repairs with their
+observed follow-up claims, and delivered rounds for waiting and recently
+claimed cards. Queue rows show work from projects the caller can read. A
+workspace-wide watchdog count requires workspace-wide project read access.
+
+The monitor reads the sampled Structure execution history and the queue
+evidence projection every 30 seconds while visible. CPU is displayed as
+whole-host percent or container cores, with separate timestamps. Advertised
+limits, occupied slots and visible work use their own samples. The queue
+projection reads the canonical review round budget for up to 20 cards, with
+legacy review evidence fallback. Weekly quota forecasts come from recorded
+provider history every five minutes. A quota sample older than ten minutes
+or past its recorded reset is labelled stale. The monitor renders its last
+successful sample if a refresh fails.
+
 ## Workspace deployment dashboard
 
 The Structure view opens at `#/workspace/operations/structure` from

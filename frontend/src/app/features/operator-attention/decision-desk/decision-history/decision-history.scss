@@ -1,0 +1,41 @@
+.journal-entry {
+  margin-block-start: var(--studio-spacing-4);
+  padding-block-start: var(--studio-spacing-3);
+  border-block-start: 1px solid var(--studio-border);
+}
+
+:host { display: block; }
+
+h3, p, dl, dd { margin: 0; }
+h3 { color: var(--studio-fg-strong); font-size: var(--studio-font-size-lg); font-weight: 600; }
+.muted, dt { color: var(--studio-fg-muted); }
+time, code { font-variant-numeric: tabular-nums; }
+a { color: var(--studio-link-ink); }
+
+.journal-heading, .journal-publication, .journal-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-1) var(--studio-spacing-4);
+}
+
+.journal-heading { justify-content: space-between; }
+
+.journal-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: var(--studio-spacing-2) var(--studio-spacing-4);
+  margin-block-start: var(--studio-spacing-2);
+}
+
+.journal-facts dt { font-size: var(--studio-font-size-sm); }
+.journal-prose { grid-column: 1 / -1; }
+.journal-text { white-space: pre-wrap; }
+
+.journal-publication, .journal-links {
+  margin-block-start: var(--studio-spacing-2);
+  font-size: var(--studio-font-size-sm);
+}
+
+@media (max-width: 760px) {
+  .journal-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

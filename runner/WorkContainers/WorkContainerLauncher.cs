@@ -33,7 +33,7 @@ public sealed record WorkContainerLauncherContext(IReadOnlySet<string> WorkZoneN
 public static class WorkContainerLauncherPolicy
 {
     private static readonly Regex AttemptName = new("^agent-work-[a-z0-9][a-z0-9._-]{0,120}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
-    private static readonly Regex CacheName = new("^agent-cache-(npm|nuget|repo)-[a-z0-9][a-z0-9._-]{0,127}-v[0-9]{1,9}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex CacheName = new("^agent-seed-(npm|nuget|playwright|repo)-[a-z0-9][a-z0-9._-]{0,127}-v[0-9]{1,9}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex LabelPair = new("^agent-studio\\.[a-z0-9.-]{1,64}=[^\\n]{0,512}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex LabelFilter = new("^label=agent-studio\\.[a-z0-9.-]{1,64}=[^\\n]{0,512}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
@@ -258,7 +258,8 @@ public static class WorkContainerLauncherPolicy
                 }
                 else
                 {
-                    var prefix = "agent-cache-" + mount.Target["/cache/".Length..] + "-";
+                    if (preparation) return "mount-refused: the ownership step may only mount /work.";
+                    var prefix = "agent-seed-" + mount.Target["/cache/".Length..] + "-";
                     if (!CacheName.IsMatch(mount.Source) || !mount.Source.StartsWith(prefix, StringComparison.Ordinal))
                         return "mount-refused: cache volume must match its fixed target.";
                     var suffix = mount.Source[prefix.Length..];
@@ -267,7 +268,8 @@ public static class WorkContainerLauncherPolicy
                 }
             }
         }
-        return new[] { "/work", "/cache/npm", "/cache/nuget", "/cache/repo" }.All(targets.Contains)
+        return targets.Contains("/work") && (preparation
+            || WorkContainerLaunchPlanner.SeedNames.All(name => targets.Contains($"/cache/{name}")))
             ? null : "mount-refused: the complete attempt and cache volume set is required.";
     }
 
@@ -363,7 +365,7 @@ public sealed record WorkContainerAttemptCapability(
     public string Container => $"agent-work-{WorkContainerLaunchPlanner.Sanitize(Attempt.AttemptId)}-f{Attempt.Fence.ToString(CultureInfo.InvariantCulture)}";
     public string PrepareContainer => Container + "-prepare";
     public IReadOnlySet<string> Volumes => new HashSet<string>(new[] { Container }.Concat(
-        new[] { "npm", "nuget", "repo" }.Select(cache => WorkContainerLaunchPlanner.CacheVolume(cache, Attempt.RepositoryKey, CacheVersion))), StringComparer.Ordinal);
+        WorkContainerLaunchPlanner.SeedNames.Select(cache => WorkContainerLaunchPlanner.CacheVolume(cache, Attempt.RepositoryKey, CacheVersion))), StringComparer.Ordinal);
 
     public static WorkContainerAttemptCapability For(WorkContainerAttempt attempt, WorkContainerLaunchPlan plan, int cacheVersion)
         => new(attempt, cacheVersion, plan.Labels,
@@ -423,9 +425,17 @@ public sealed record WorkContainerAttemptCapability(
             != Labels[WorkContainerIdentity.UidLabel] + ":" + WorkContainerIdentity.GroupId.ToString(CultureInfo.InvariantCulture))
             return "identity-outside-capability.";
         if (args[0] == "run" && args[^1] != Labels[WorkContainerIdentity.UidLabel]) return "identity-outside-capability.";
-        foreach (var env in WorkContainerLauncherPolicy.Values(args, "--env"))
-            if (env.StartsWith("AGENT_REPOSITORY_KEY=", StringComparison.Ordinal) && env != "AGENT_REPOSITORY_KEY=" + Attempt.RepositoryKey)
-                return "repository-outside-capability.";
+        if (args[0] == "create")
+        {
+            var source = Path.IsPathRooted(Attempt.RepositorySource) ? WorkContainerLaunchPlanner.SourceMountTarget : Attempt.RepositorySource;
+            var environment = WorkContainerLauncherPolicy.Values(args, "--env").ToArray();
+            foreach (var (key, value) in WorkContainerLaunchPlanner.CheckoutEnvironment(Attempt, source))
+            {
+                var matches = environment.Where(entry => entry.StartsWith(key + "=", StringComparison.Ordinal)).ToArray();
+                if (matches is not [var match] || match != $"{key}={value}")
+                    return "checkout-environment-outside-capability.";
+            }
+        }
         return null;
     }
 }

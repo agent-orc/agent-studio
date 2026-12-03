@@ -39,15 +39,24 @@ public sealed class ReviewCapabilityBlockerService(
             }.Where(pair => pair.Value is not null));
             return await client.GetFromJsonAsync<HostModelAcceptanceDto[]>("/api/v1/host-model-acceptance" + query, ct) ?? [];
         }
+        return LocalModelAcceptance(provider, model, project, executor, visual);
+    }
+
+    internal IReadOnlyList<HostModelAcceptanceDto> LocalModelAcceptance(
+        string provider, string? model, string? project, string? executor, bool visual)
+    {
+        project = projects.FindByIdOrDisplayName(project)?.Id ?? project;
         var now = clock.GetUtcNow().UtcDateTime;
         return registry.ListCapabilitySnapshots()
-            .Where(host => executor is null || Eligible(host, executor, now, visual))
+            .Where(host => executor is null || Eligible(host, executor, now, visual, project))
             .Select(host => HostModelAcceptance.Project(host, provider, model, now)).ToArray();
     }
 
-    private bool Eligible(RunnerCapabilitySnapshotDto host, string executor, DateTime now, bool visual = false)
-        => HostModelAcceptance.Eligible(host, executor, now, visual: visual,
-            registered: registry.RegisteredReviewCapabilities(host.RunnerId, host.InstanceId));
+    private bool Eligible(RunnerCapabilitySnapshotDto host, string executor, DateTime now, bool visual = false,
+        string? project = null)
+        => HostModelAcceptance.Eligible(host, executor, now, projectId: project, visual: visual,
+            registered: executor == CapabilityProtocol.CodingExecutor
+                ? null : registry.RegisteredReviewCapabilities(host.RunnerId, host.InstanceId));
 
     public async Task<IReadOnlyList<ReviewCapabilityBlockerDto>> ListAsync(string project, CancellationToken ct)
     {
@@ -123,12 +132,24 @@ public sealed class ReviewCapabilityBlockerService(
             if (!ReviewCommandKinds.IsAgent(command.ExecutionKind)
                 || catalogue[command.StepId].FirstOrDefault() is not { } step) continue;
             var (route, _) = PipelineStepModelDefaults.ResolveRoute(projectSettings, step, configuration);
+            ReviewFindingVerifierRoute? verifier = null;
+            var verifierStep = PipelineCatalogue.CodeQualityVerifierStep;
+            if (step.Id == PipelineCatalogue.CodeQualityFinderStepId
+                && PipelineStepConfigResolver.IsEnabled(projectSettings, verifierStep))
+            {
+                var (verificationRoute, _) = PipelineStepModelDefaults.ResolveRoute(
+                    projectSettings, verifierStep, configuration);
+                var enabled = command.FindingVerifier?.Enabled
+                    ?? PipelineStepConfigResolver.ResolveCondition(projectSettings, verifierStep) is null;
+                verifier = new(verificationRoute.CliType, verificationRoute.Model, verificationRoute.ThinkingLevel, enabled);
+            }
             routes.Add(command with
             {
                 CliType = route.CliType,
                 FileName = route.CliType,
                 Model = route.Model,
                 ThinkingLevel = route.ThinkingLevel,
+                FindingVerifier = verifier,
             });
         }
         return routes.Count == 0 ? null : plan with { Commands = routes };

@@ -71,7 +71,24 @@ public sealed partial class MergeIntoDevelopRunner
         {
             var range = _git.InspectRemoteDeliveryCommitRange(
                 root, proof.SourceRef, subject.ResultSha, branch, proof.BaseSha, ct);
-            if (!range.Success || !SameAttributionValue(range.MergeBaseSha, proof.BaseSha)
+            // AGT-4695: an unchanged redelivery's pickup range is empty or holds
+            // only the round's develop sync merge. The card's own earlier
+            // commits on the delivery are then the basis of the restored chain.
+            var continuation = false;
+            if (range.Success && SameAttributionValue(range.MergeBaseSha, proof.BaseSha)
+                && RemoteCommitAttributionGuard.NeedsContinuationRange(range.Commits, chain))
+            {
+                var widened = _git.InspectRemoteDeliveryCommitRange(
+                    root, proof.SourceRef, subject.ResultSha, branch, expectedBaseSha: null, ct,
+                    taskKey: subject.TaskKey);
+                if (widened.Success && widened.Commits.Count > 0)
+                {
+                    range = widened;
+                    continuation = true;
+                }
+            }
+            if (!range.Success
+                || !continuation && !SameAttributionValue(range.MergeBaseSha, proof.BaseSha)
                 || range.Commits.Count == 0 || !SameAttributionValue(range.TipSha, subject.ResultSha)
                 || !range.Commits.Any(commit => SameAttributionValue(commit.Sha, subject.ResultSha)))
                 return Hold(range.Warning ?? "The immutable source ref and pickup base did not prove a non-empty commit chain.");
@@ -81,9 +98,12 @@ public sealed partial class MergeIntoDevelopRunner
 
             var attribution = RemoteCommitAttributionGuard.Attribute(subject.TaskKey, proof.SourceRef,
                 range.Commits, origin, RemoteCommitAttributionGuard.CardReferencedKeys(task),
-                mergeParentOnIntegration: parent => _git.IsAncestor(root, parent, published));
+                mergeParentOnIntegration: parent => _git.IsAncestor(root, parent, published),
+                continuationRange: continuation);
             if (!attribution.Accepted)
                 return Hold(attribution.Warning ?? "The immutable range could not be attributed to the reviewed task.");
+            if (attribution.Commits.Count == 0)
+                return Hold("The delivery carries no task-owned commit outside the integration branch; a sync merge alone cannot be attributed.");
             commits = attribution.Commits.ToList();
         }
         else

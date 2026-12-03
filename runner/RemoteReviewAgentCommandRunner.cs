@@ -264,6 +264,7 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
                 ? perModel[0].InputIncludesCached : null)
         {
             PinnedModel = model,
+            ObservedCliType = perModel.Any(row => row.ModelSource == "observed") ? cliType : null,
             ModelMismatch = perModel.Any(row => row.ModelMismatch),
             ModelSource = sources.Length == 1 && models.Length == 1 ? sources[0]
                 : perModel.Length > 1 ? "per-model" : "requested-fallback",

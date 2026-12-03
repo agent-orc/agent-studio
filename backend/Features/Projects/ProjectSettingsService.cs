@@ -11,7 +11,7 @@ namespace AgentStudio.Projects;
 /// the task repository; falls back to LocalAppData when the repository path is
 /// not configured so the file always lives on a writable disk.
 /// </summary>
-public class ProjectSettingsService
+public partial class ProjectSettingsService
 {
     private readonly ILogger<ProjectSettingsService> _logger;
     private readonly IConfiguration _config;
@@ -201,7 +201,7 @@ public class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var stored) ? stored : new ProjectSettings();
-            _cache[key] = WithModelSelectionStepOverride(current, pipelineType, stepId, value);
+            _cache[key] = WithReviewRouteRevision(WithModelSelectionStepOverride(current, pipelineType, stepId, value), pipelineType, stepId);
             Persist();
             return _cache[key];
         }
@@ -1355,6 +1355,8 @@ public class ProjectSettingsService
                 };
             }
             _cache[key] = current with { PipelineSteps = map.Count == 0 ? null : map };
+            foreach (var type in PipelineTypes.LegacyCodingTypes)
+                _cache[key] = WithReviewRouteRevision(_cache[key], type, stepId);
             Persist();
         }
         _logger.LogInformation("Pipeline step '{StepId}' config updated for project {Project}", stepId, projectName);
@@ -1381,11 +1383,6 @@ public class ProjectSettingsService
             var key = ResolveAliasLocked(projectName);
             var existed = _cache.TryGetValue(key, out var stored);
             var current = stored ?? new ProjectSettings();
-            var byType = ClonePipelineStepsByType(current.PipelineStepsByType);
-            var map = byType.TryGetValue(type, out var existing)
-                ? new Dictionary<string, PipelineStepSetting>(existing, StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, PipelineStepSetting>(StringComparer.OrdinalIgnoreCase);
-
             if (preserveNonBlockingReviewer && setting is not null)
                 setting = setting with
                 {
@@ -1394,17 +1391,7 @@ public class ProjectSettingsService
                 };
 
             var normalized = NormalizePipelineStepSetting(setting);
-            if (normalized is null)
-                map.Remove(stepId.Trim());
-            else
-                map[stepId.Trim()] = normalized;
-
-            if (map.Count == 0)
-                byType.Remove(type);
-            else
-                byType[type] = map;
-
-            var updated = current with { PipelineStepsByType = byType.Count == 0 ? null : byType };
+            var updated = WithTypedPipelineStep(current, type, stepId, normalized);
             if (synchronizeModelRoute)
             {
                 var route = normalized is null || normalized.Model is null && normalized.CliType is null
@@ -1419,6 +1406,7 @@ public class ProjectSettingsService
                 updated = WithModelSelectionStepOverride(updated, type, stepId, route);
             }
 
+            updated = WithReviewRouteRevision(updated, type, stepId);
             _cache[key] = updated;
             try { Persist(requireDurability: synchronizeModelRoute); }
             catch
@@ -1432,6 +1420,27 @@ public class ProjectSettingsService
         _logger.LogInformation(
             "Pipeline step '{StepId}' config updated for project {Project}, type {PipelineType}",
             stepId, projectName, type);
+    }
+
+    private static ProjectSettings WithTypedPipelineStep(ProjectSettings current, string type, string stepId,
+        PipelineStepSetting? normalized)
+    {
+        var byType = ClonePipelineStepsByType(current.PipelineStepsByType);
+        var source = byType.GetValueOrDefault(type) ?? (type == PipelineTypes.Planning ? null : current.PipelineSteps);
+        var map = source is null ? new Dictionary<string, PipelineStepSetting>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, PipelineStepSetting>(source, StringComparer.OrdinalIgnoreCase);
+
+        if (normalized is null)
+            map.Remove(stepId.Trim());
+        else
+            map[stepId.Trim()] = normalized;
+
+        if (map.Count == 0)
+            byType.Remove(type);
+        else
+            byType[type] = map;
+
+        return current with { PipelineStepsByType = byType.Count == 0 ? null : byType };
     }
 
     /// <summary>
@@ -1925,6 +1934,28 @@ public class ProjectSettingsService
         }
         _logger.LogInformation("Staged test policy {Action} for project {Project}",
             policy is null ? "cleared" : "updated", projectName);
+    }
+
+    public StackedIntegrationQueueSettings SetStackedIntegrationQueue(
+        string projectName, StackedIntegrationQueueSettings value)
+    {
+        if (value.Width is < 1 or > StackedIntegrationQueueSettings.MaxWidth)
+            throw new ArgumentOutOfRangeException(nameof(value), "Stacked integration queue width must be between 1 and 64.");
+        EnsureLoaded();
+        lock (_lock)
+        {
+            var key = ResolveAliasLocked(projectName);
+            var prior = _cache.GetValueOrDefault(key);
+            _cache[key] = (prior ?? new ProjectSettings()) with { StackedIntegrationQueue = value };
+            try { Persist(requireDurability: true); }
+            catch
+            {
+                if (prior is null) _cache.Remove(key);
+                else _cache[key] = prior;
+                throw;
+            }
+        }
+        return value;
     }
 
     /// <summary>

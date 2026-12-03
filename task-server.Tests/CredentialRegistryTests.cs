@@ -383,8 +383,68 @@ public sealed class CredentialRegistryTests
         Assert.Equal(registryIdentifiesAccount ? "owner-confirmed" : "unknown",
             Assert.Single(await reopened.ListProviderAccountBindingsAsync(default)).Confidence);
         Assert.Equal(expectedKey, await reopened.ObserveProviderAccountAsync("credential-source", replacement, default));
-        Assert.Equal(canonical, await reopened.ObserveProviderAccountAsync("credential-source",
-            replacement with { Account = new(canonical, replacement.Account.Generation) }, default));
+        if (registryIdentifiesAccount && alias is not null)
+        {
+            var record = Assert.Single(await reopened.ListCredentialRegistryAsync(default));
+            clock.Advance(TimeSpan.FromSeconds(1));
+            await reopened.UpsertCredentialRegistryAsync(new(record with { AccountRef = alias }, "instance-b",
+                record.Generation, clock.GetUtcNow().UtcDateTime), "test", default);
+            Assert.Equal(fallback, await reopened.ReadBoundProviderQuotaKeyAsync("credential-source", "instance-b",
+                "claude", default));
+            Assert.True(Assert.Single(await reopened.ListProviderAccountBindingsAsync(default)).RequiresReconfirmation);
+        }
+        else
+            Assert.Equal(canonical, await reopened.ObserveProviderAccountAsync("credential-source",
+                replacement with { Account = new(canonical, replacement.Account.Generation) }, default));
+    }
+
+    [Fact]
+    public async Task Generationless_claim_at_handoff_cannot_let_an_older_claim_bypass_the_current_registry()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
+        await store.InitializeAsync();
+        await RegisterSourceAsync(store, "instance-a");
+        var original = ProviderAccountDigest.Create("claude", "fixture-original");
+        var currentDigest = ProviderAccountDigest.Create("claude", "fixture-current");
+        var fallback = ProviderAccountDigest.Create("claude", null);
+        var record = Fixture("claude_native_login") with
+        {
+            Provider = "claude", Generation = "native-cli-store:100", AccountRef = original,
+        };
+        await store.UpsertCredentialRegistryAsync(new(record, "instance-a", null, clock.GetUtcNow().UtcDateTime),
+            "test", default);
+        var claim = new HostQuotaClaimRequest("instance-a", "claude", fallback, new(null, record.Generation));
+        Assert.Equal(fallback, await store.ObserveProviderAccountAsync("credential-source", claim, default));
+        Assert.True(Assert.Single(await store.ListProviderAccountBindingsAsync(default)).RegistryMatched);
+
+        await RegisterSourceAsync(store, "instance-b");
+        clock.Advance(TimeSpan.FromSeconds(1));
+        var successor = record with
+        {
+            AccountRef = currentDigest, Generation = "native-cli-store:200", Supersedes = record.Generation,
+        };
+        await store.UpsertCredentialRegistryAsync(new(successor, "instance-b", record.Generation,
+            clock.GetUtcNow().UtcDateTime), "test", default);
+        var replacement = claim with { InstanceId = "instance-b" };
+        Assert.Equal(fallback, await store.ObserveProviderAccountAsync("credential-source",
+            replacement with { Account = new(null, null) }, default));
+        Assert.Equal(fallback, await store.ObserveProviderAccountAsync("credential-source", replacement, default));
+        var (session, _) = await StepUpOwnerAsync(store, clock);
+        var pending = Assert.Single(await store.ListProviderAccountBindingsAsync(default));
+        var rejected = await Assert.ThrowsAsync<TaskServerConflictException>(() => store.ConfirmProviderAccountAsync(
+            "credential-source", "claude", new(pending.Revision, original), session, default));
+        Assert.Equal("account-confirmation-unavailable", rejected.Code);
+
+        Assert.Equal(fallback, await store.ObserveProviderAccountAsync("credential-source",
+            replacement with { Account = new(null, successor.Generation) }, default));
+        pending = Assert.Single(await store.ListProviderAccountBindingsAsync(default));
+        Assert.True(pending.RegistryMatched);
+        Assert.Equal(successor.Generation, pending.Generation);
+        var confirmed = await store.ConfirmProviderAccountAsync("credential-source", "claude",
+            new(pending.Revision, currentDigest), session, default);
+        Assert.Equal(currentDigest, confirmed.SubscriptionKey);
     }
 
     [Theory]

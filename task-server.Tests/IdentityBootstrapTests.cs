@@ -963,6 +963,26 @@ public sealed class IdentityBootstrapTests
     }
 
     [Fact]
+    public async Task Invalid_runner_rolls_back_the_entire_registration()
+    {
+        using var temp = new TempDirectory();
+        await using var factory = new IdentityFactory(temp.Path, OwnerCode);
+        using var edge = Client(factory, StudioToken);
+        var owner = await BootstrapOwnerAsync(edge, factory);
+        using var client = Client(factory, StudioToken, owner.SessionToken);
+        var workspace = await (await client.PostAsJsonAsync("/api/v1/workspaces",
+            new CreateWorkspaceRequest("Workspace"))).Content.ReadFromJsonAsync<WorkspaceDto>();
+        var request = new
+        {
+            projectId = "demo", workspaceId = workspace!.WorkspaceId, name = "Demo", taskKeyPrefix = "DEM",
+            repositoryUrl = "https://example.org/demo.git", integrationRef = "main", pinnedRunnerId = "unknown"
+        };
+        var rejected = await client.PostAsJsonAsync("/api/v1/projects/registrations", request);
+        Assert.Equal("invalid-request", await ErrorCodeAsync(rejected, HttpStatusCode.BadRequest));
+        Assert.Empty((await client.GetFromJsonAsync<List<ProjectDto>>("/api/v1/projects"))!);
+    }
+
+    [Fact]
     public async Task Project_registration_owns_one_canonical_repository_and_a_fallback_probe_never_admits_it()
     {
         using var temp = new TempDirectory();

@@ -13,6 +13,29 @@ public sealed record DeployRecordAvailability(string Window, DateTimeOffset Star
 public sealed record DeployRecordConvergence(string Window, DateTimeOffset StartedAtUtc, DateTimeOffset EndedAtUtc,
     double Seconds);
 
+/// <summary>Exact plan and fleet observations from a networked deploy journal.</summary>
+public sealed record DeployRecordRollout(
+    string? PlanId, string? RequestId, double DurationSeconds, string? EvidenceStatus,
+    string? PreflightResult, int? PreflightSeconds, string? RollbackState,
+    Dictionary<string, string>? HostVersions, string[]? ReviewHostsRolled, string? RecoveryStatus,
+    string? RunnerMode, string? Strategy, int? DispatchRejections, string[]? Reattachments,
+    string[]? FirstClaims, string? FirstPostMergeReceipt)
+{
+    internal DeployRecordRollout Redact() => this with
+    {
+        PlanId = Clean(PlanId), RequestId = Clean(RequestId), EvidenceStatus = Clean(EvidenceStatus),
+        PreflightResult = Clean(PreflightResult), RollbackState = Clean(RollbackState), RecoveryStatus = Clean(RecoveryStatus),
+        RunnerMode = Clean(RunnerMode), Strategy = Clean(Strategy), FirstPostMergeReceipt = Clean(FirstPostMergeReceipt),
+        ReviewHostsRolled = CleanList(ReviewHostsRolled), Reattachments = CleanList(Reattachments),
+        FirstClaims = CleanList(FirstClaims),
+        HostVersions = HostVersions?.GroupBy(pair => CredentialRedactor.Redact(pair.Key), StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => Clean(group.Last().Value) ?? "", StringComparer.Ordinal),
+    };
+
+    private static string? Clean(string? value) => value is null ? null : CredentialRedactor.Redact(value);
+    private static string[]? CleanList(string[]? values) => values?.Select(value => Clean(value) ?? "").ToArray();
+}
+
 /// <summary>The cumulative observations supplied by the chain or by one import row.</summary>
 public record DeployRecordReport
 {
@@ -30,6 +53,7 @@ public record DeployRecordReport
     public string[]? Machines { get; init; }
     public string[]? Components { get; init; }
     public string? Note { get; init; }
+    public DeployRecordRollout? Rollout { get; init; }
 
     internal string? Validate()
     {
@@ -39,8 +63,11 @@ public record DeployRecordReport
         if (!IsSha(ToCommit) || FromCommit is not null && !IsSha(FromCommit))
             return "toCommit and any supplied fromCommit must be full Git commit SHAs.";
         if (EndedAtUtc < StartedAtUtc) return "endedAtUtc precedes startedAtUtc.";
-        if (Outcome is not (null or "succeeded" or "rolled-back" or "stopped-before-switch"))
-            return "outcome must be succeeded, rolled-back or stopped-before-switch.";
+        if (Outcome is not (null or "succeeded" or "rolled-back" or "stopped-before-switch" or "partial"))
+            return "outcome must be succeeded, rolled-back, stopped-before-switch or partial.";
+        if (Rollout is { } rollout && (!(rollout.DurationSeconds >= 0)
+                || rollout.PreflightSeconds < 0 || rollout.DispatchRejections < 0))
+            return "Rollout observations need nonnegative durations and counts.";
         if ((Outcome is null) != (EndedAtUtc is null)) return "Supply endedAtUtc and outcome together.";
         if (OutageSeconds < 0) return "outageSeconds must be nonnegative.";
         if (Machines?.Any(string.IsNullOrWhiteSpace) == true || Components?.Any(string.IsNullOrWhiteSpace) == true)
@@ -92,6 +119,7 @@ public sealed record DeployRecord : DeployRecordReport
     internal DeployRecord RedactNotes() => this with
     {
         Note = Note is null ? null : CredentialRedactor.Redact(Note),
+        Rollout = Rollout?.Redact(),
         Steps = Steps?.Select(step => step?.Note is { } note
             ? step with { Note = CredentialRedactor.Redact(note) }
             : step).ToArray(),

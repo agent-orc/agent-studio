@@ -1,11 +1,11 @@
 """Fake-host checks for the repository-owned networked adapter."""
 
-import importlib.util
 import io
 import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -14,16 +14,11 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def module(name):
-    spec = importlib.util.spec_from_file_location(name, ROOT / f"{name}.py")
-    loaded = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(loaded)
-    return loaded
+sys.path.insert(0, str(ROOT))
 
-
-adapter = module("host_adapter")
-remote = module("remote_host")
-deploy = module("deploy")
+import deploy
+import host_adapter as adapter
+import remote_host as remote
 
 
 def rendered_stack(env_file, generation=None):
@@ -547,12 +542,15 @@ class HostAdapterTests(unittest.TestCase):
             images = {"api": "repo/api", "web": "repo/web"}
             mounted, web_release, api_release = live / "files", "c", "c"
             fail_frontend = True
+            frontend_healthy = True
 
             def fake_run(argv, cwd=None, timeout=None):
-                nonlocal mounted, web_release, api_release
+                nonlocal mounted, web_release, api_release, frontend_healthy
                 if argv[:2] == ["docker", "inspect"]:
                     if argv[3] == "{{json .Mounts}}":
                         return json.dumps([{"Destination": "/srv/retained", "Source": str(mounted)}])
+                    if argv[3] == "{{.State.Health.Status}}":
+                        return "healthy" if argv[-1] != "frontend" or frontend_healthy else "unhealthy"
                     return "sha256:" + (web_release if argv[-1] == "frontend" else api_release) * 64
                 if argv[:3] == ["docker", "image", "inspect"]:
                     return "sha256:" + argv[-1][-64:]
@@ -572,6 +570,7 @@ class HostAdapterTests(unittest.TestCase):
                     else:
                         mounted = retained / config[remote.WEB_ASSET_PATH]
                         web_release = config["STUDIO_WEB_DIGEST"][0]
+                        frontend_healthy = not fail_frontend
                         if fail_frontend:
                             raise RuntimeError("frontend unhealthy")
                     return ""
@@ -579,12 +578,16 @@ class HostAdapterTests(unittest.TestCase):
                     return ""
                 raise AssertionError(argv)
 
+            previous = {"apiDigest": "c" * 64, "webDigest": "c" * 64,
+                        "apiImageId": "sha256:" + "c" * 64, "webImageId": "sha256:" + "c" * 64,
+                        "gateSshHost": None, "workerPath": None}
+            fence = {"owner": "deploy-d", "deadlineUtc": 150, "expiresUtc": 300, "previous": previous}
             request = {"action": "rollback_server", "host": host, "settings": {"images": images},
-                       "fields": [json.dumps({"apiDigest": "c" * 64, "webDigest": "c" * 64,
-                                              "apiImageId": "sha256:" + "c" * 64,
-                                              "webImageId": "sha256:" + "c" * 64,
-                                              "gateSshHost": None, "workerPath": None})]}
+                       "fields": [json.dumps(previous), json.dumps(fence)]}
             with patch.object(remote, "verify_edge_proxy"), \
+                    patch.object(remote.time, "time", return_value=200), \
+                    patch.object(remote, "owns_candidate", return_value=True), \
+                    patch.object(remote, "running_images_allow_restore", return_value=True), \
                     patch.object(remote, "compose_ps", side_effect=lambda *args, **kwargs: args[2]), \
                     patch.object(remote, "run", side_effect=fake_run), \
                     patch.object(remote.subprocess, "run"):
@@ -746,6 +749,8 @@ class HostAdapterTests(unittest.TestCase):
                     if argv[-1] in old.values():
                         repository = "repo/api" if argv[-1] == old["api"] else "repo/web"
                     return json.dumps([repository + "@sha256:" + "a" * 64])
+                if "org.opencontainers.image.revision" in argv[-2]:
+                    return "a" * 40
                 if ".Config.Image" in argv[-2]:
                     return old[argv[-1]]
                 if ".Image" in argv[-2]:
@@ -763,18 +768,37 @@ class HostAdapterTests(unittest.TestCase):
             def fake_run(argv, cwd=None, timeout=None):
                 if argv[1:3] == ["compose", "--env-file"] and argv[4] == "config":
                     return rendered_stack(argv[3])
+                if argv[:3] == ["docker", "image", "inspect"]:
+                    if "org.opencontainers.image.revision" in argv[-2]:
+                        return "b" * 40
+                    return ids["api" if "repo/api" in argv[-1] else "frontend"]
                 if argv[:2] == ["docker", "inspect"] and ".Image" in argv[-2]:
                     return ids[argv[-1]]
+                if "{{.State.Health.Status}}" in argv:
+                    return "healthy"
                 return ""
+            fence = {"owner": "deploy-64", "deadlineUtc": 150, "expiresUtc": 300,
+                     "commit": "b" * 40, "previous": before, "workerPath": "/new/worker",
+                     "apiImage": f"repo/api@sha256:{digest}", "webImage": f"repo/web@sha256:{digest}"}
             with patch.object(remote, "run", side_effect=fake_run) as commands, \
+                 patch.object(remote, "server_snapshot", return_value=before), \
+                 patch.object(remote.time, "time", return_value=100) as clock, \
                  patch.object(remote, "verify_edge_proxy"), \
                  patch.object(remote, "stage_switch_web_assets", side_effect=make_snapshot) as stage, \
-                 patch.object(remote, "compose_ps", side_effect=lambda _dir, _env, service: service):
-                request.update(action="server_switch", fields=[f"repo/api@sha256:{digest}",
-                                                               f"repo/web@sha256:{digest}", "/new/worker"])
+                 patch.object(remote, "compose_ps", side_effect=lambda _dir, _env, service, **_: service):
+                request.update(action="server_switch", fields=[fence["apiImage"], fence["webImage"],
+                                                               fence["workerPath"], json.dumps(fence)])
                 self.assertTrue(remote.main(request)["switched"])
                 self.assertEqual(remote.env_read(env)["STUDIO_GATE_WORKER_PATH"], "/new/worker")
-                request.update(action="rollback_server", fields=[json.dumps(before)])
+                request.update(action="rollback_server", fields=[json.dumps(before), json.dumps(fence)])
+                with self.assertRaisesRegex(RuntimeError, "approved window"):
+                    remote.main(request)
+                clock.return_value = 150
+                remote.env_set(env, {remote.SERVER_OWNER: "newer-switch"})
+                self.assertEqual(remote.main(request), {"owned": False, "restored": False})
+                self.assertEqual(remote.env_read(env)[remote.SERVER_OWNER], "newer-switch")
+                remote.env_set(env, {remote.SERVER_OWNER: fence["owner"]})
+                self.assertTrue(remote.main(request)["restored"])
                 self.assertTrue(remote.main(request)["restored"])
             pulls = [call.args[0][-1] for call in commands.call_args_list
                      if call.args[0][:2] == ["docker", "pull"]]
@@ -785,6 +809,77 @@ class HostAdapterTests(unittest.TestCase):
             self.assertEqual(remote.env_read(env)["STUDIO_API_DIGEST"], "a" * 64)
             self.assertNotIn("STUDIO_GATE_SSH_HOST", remote.env_read(env))
             self.assertNotIn("STUDIO_GATE_WORKER_PATH", remote.env_read(env))
+
+    def test_confirmed_candidate_lease_refuses_a_newer_switch(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / "server.env"
+            env.touch()
+            remote.lease_path(env).write_text(json.dumps({"owner": "deploy-64", "untilUtc": 300}))
+            with patch.object(remote.time, "time", return_value=200):
+                remote.require_no_foreign_lease(env, "deploy-64")
+                with self.assertRaisesRegex(RuntimeError, "still holds the server"):
+                    remote.require_no_foreign_lease(env, "deploy-65")
+            with patch.object(remote.time, "time", return_value=300):
+                remote.require_no_foreign_lease(env, "deploy-65")
+
+    def test_interrupted_rollback_retry_reactivates_captured_release(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / "server.env"
+            previous = {"apiDigest": "a" * 64, "webDigest": "b" * 64, "apiImageId": "sha256:" + "c" * 64,
+                        "webImageId": "sha256:" + "d" * 64, "gateSshHost": "gate", "workerPath": "/old"}
+            fence = {"owner": "deploy-64", "deadlineUtc": 150, "expiresUtc": 300, "previous": previous}
+            env.touch()
+            remote.env_set(env, {"STUDIO_API_DIGEST": "a" * 64, "STUDIO_WEB_DIGEST": "b" * 64,
+                                 "STUDIO_GATE_SSH_HOST": "gate", "STUDIO_GATE_WORKER_PATH": "/old",
+                                 remote.SERVER_OWNER: "rollback:deploy-64"})
+            host = {"envFile": str(env), "composeDir": folder, "healthUrl": "http://fake/health"}
+            config = {"images": {"api": "repo/api", "web": "repo/web"}}
+            ids = {"api": "c" * 64, "web": "d" * 64}
+            activated = []
+            with patch.object(remote, "run", side_effect=lambda argv, cwd=None: "") , \
+                 patch.object(remote, "image_identity", side_effect=lambda ref: ids["api" if "api" in ref else "web"]), \
+                 patch.object(remote.time, "time", return_value=200), \
+                 patch.object(remote, "compose_ps", side_effect=RuntimeError("api is down")), \
+                 patch.object(remote, "switch_server_locked",
+                              side_effect=lambda *args: activated.append(args[5](args[4]))):
+                with self.assertRaisesRegex(RuntimeError, "api is down"):
+                    remote.restore_server(host, config, fence)
+            self.assertEqual(1, len(activated))
+
+    def test_healthy_generic_probe_cannot_confirm_old_or_unready_candidate(self):
+        with tempfile.TemporaryDirectory() as folder:
+            env = Path(folder) / "server.env"
+            env.touch()
+            host = {"envFile": str(env), "healthUrl": "http://fake/health",
+                    "composeProject": "studio", "gateSshHost": "gate"}
+            fence = {"owner": "deploy-64", "commit": "b" * 40, "workerPath": "/worker", "expiresUtc": 300,
+                     "apiImage": "repo/api@sha256:" + "a" * 64, "webImage": "repo/web@sha256:" + "c" * 64}
+            remote.env_set(env, remote.candidate_settings(host, fence))
+            health = "starting"
+            revision = fence["commit"]
+
+            def observe(argv):
+                if argv[0] == "curl":
+                    return "ok"
+                if remote.IMAGE_REVISION in argv:
+                    return revision
+                if "{{.State.Health.Status}}" in argv:
+                    return health
+                if "{{.Image}}" in argv:
+                    return "sha256:" + "d" * 64
+                raise AssertionError(argv)
+
+            with patch.object(remote, "run", side_effect=observe), \
+                 patch.object(remote, "running_compose_service", side_effect=lambda _, service: service), \
+                 patch.object(remote, "image_identity", return_value="d" * 64):
+                self.assertFalse(remote.observe_candidate(host, fence)["healthy"])
+                health = "healthy"
+                revision = "a" * 40
+                self.assertFalse(remote.observe_candidate(host, fence)["matched"])
+                revision = fence["commit"]
+                self.assertTrue(remote.observe_candidate(host, fence)["matched"])
+            self.assertEqual({"owner": "deploy-64", "untilUtc": 300},
+                             json.loads(remote.lease_path(env).read_text()))
 
     def test_engine_switch_and_rollback_restore_previous_image(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -138,3 +138,8 @@ export function staleDecision(value: unknown): boolean {
   return code === 'stale-decision-evidence' || code === 'stale-card-revision' || code === 'stale-revision'
     || (value instanceof HttpErrorResponse && value.status === 412);
 }
+
+export function reopenDecisionReceipt(project: string, receipt: string): string {
+  const params = new URLSearchParams({ decisionProject: project, decisionReceipt: receipt });
+  return '?' + params.toString() + '#/decision-desk';
+}

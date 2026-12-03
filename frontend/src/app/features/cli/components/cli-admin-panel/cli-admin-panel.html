@@ -37,7 +37,8 @@
     <app-cli-models-panel />
   </section>
 
-  <section class="cli-admin__section" data-testid="cli-admin-quota-forecast">
+  <section class="cli-admin__section" data-testid="cli-admin-quota-forecast" tabindex="-1"
+    [appEvidenceTarget]="evidenceRoute.at('/workspace/settings/caps', 'quota-forecast')">
     <header class="cli-admin__section-head">
       <h3>Quota forecast</h3>
       <span class="cli-admin__hint">last 48 h · rate over the last 3 h · time of 100% before reset</span>

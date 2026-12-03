@@ -275,7 +275,7 @@ public sealed class AspectRunnerService
         var pending = new List<(int Index, string AspectId, AspectDefinition Def)>();
         foreach (var entry in resolved)
         {
-            var verdict = TryReadRestartCheckpoint(inputs.JobFolderPath, entry.Def, ct);
+            var verdict = TryReadRestartCheckpoint(inputs, entry.Def, ct);
             if (verdict is null) pending.Add(entry);
             else checkpointed.Add((entry.Index, verdict));
         }
@@ -328,10 +328,11 @@ public sealed class AspectRunnerService
     }
 
     private AspectVerdict? TryReadRestartCheckpoint(
-        string jobFolderPath,
+        AspectRunInputs inputs,
         AspectDefinition definition,
         CancellationToken ct)
     {
+        var jobFolderPath = inputs.JobFolderPath;
         var step = _pipelineLog?.ReadRestartCheckpoint(
             jobFolderPath,
             $"aspect-{definition.Id}");
@@ -365,10 +366,10 @@ public sealed class AspectRunnerService
             missing = marker?.Missing;
         }
 
-        var finding = ReviewVerdictCitationPolicy.Normalize(new ReviewVerdictDto(
+        var finding = NormalizeLocalCitation(new ReviewVerdictDto(
             definition.Id, AspectVerdictParsing.StatusToken(status),
             document.ReviewClassification ?? "local-aspect",
-            document.Summary, document.EvidenceChecked, missing), semanticAspect: true);
+            document.Summary, document.EvidenceChecked, missing), inputs.ChangedPaths);
         var downgraded = status == AspectStatus.Block && ReviewGradingPolicy.IsConcernToken(finding.Status);
         var verdict = new AspectVerdict(
             definition.Id,
@@ -403,7 +404,8 @@ public sealed class AspectRunnerService
 
         // The JSON can already be repaired if the previous host stopped before
         // updating the pipeline row. Use the original step identity and cost.
-        if (verdict.ReviewClassification == ReviewVerdictCitationPolicy.BlockWithoutCitation
+        if (verdict.ReviewClassification is ReviewVerdictCitationPolicy.BlockWithoutCitation
+                or ReviewDiffEvidencePolicy.ConcernClassification
             && verdict.Status == AspectStatus.Concerns && ReviewGradingPolicy.IsBlockingToken(step.Verdict))
         {
             _pipelineLog!.RecordStep(jobFolderPath, step with
@@ -951,9 +953,9 @@ public sealed class AspectRunnerService
             PreviousRecheck = marker?.PreviousRecheck,
         };
         finding = CodeQualityReviewPolicy.Normalize(finding, prompt);
-        finding = ReviewVerdictCitationPolicy.Normalize(finding, semanticAspect: true);
-        if (quality && (changedPaths is not null || CodeQualityReviewPolicy.UsesProtocol(prompt)))
-            finding = ReviewDiffEvidencePolicy.Normalize(finding, changedPaths ?? []);
+        finding = NormalizeLocalCitation(finding, changedPaths);
+        if (finding.Classification == ReviewDiffEvidencePolicy.ConcernClassification)
+            finding = CodeQualityReviewPolicy.Normalize(finding, prompt);
 
         if (ReviewGradingPolicy.IsConcernToken(finding.Status)) status = AspectStatus.Concerns;
         return new AspectVerdict(
@@ -968,6 +970,14 @@ public sealed class AspectRunnerService
             ReviewClassification = quality || finding.Classification != defaultClassification
                 ? finding.Classification : null,
         };
+    }
+
+    private static ReviewVerdictDto NormalizeLocalCitation(ReviewVerdictDto finding, IReadOnlyList<string>? changedPaths)
+    {
+        finding = ReviewVerdictCitationPolicy.Normalize(finding, semanticAspect: true);
+        return CodeQualityReviewPolicy.IsCodeQuality(finding.Aspect)
+            ? ReviewDiffEvidencePolicy.Normalize(finding, changedPaths ?? [])
+            : finding;
     }
 
     private static AspectVerdict BuildUnparseableVerdict(AspectDefinition def, string response)

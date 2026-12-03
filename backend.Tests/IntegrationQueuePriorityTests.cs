@@ -154,6 +154,22 @@ public sealed class IntegrationQueuePriorityTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task Repair_whose_reservation_already_leads_reports_no_priority_reordering()
+    {
+        var store = RedStore(developState: "red", resolved: false, "holder");
+        // Reserved at minute 0, before old-1 was delivered: the reservation order alone runs it first,
+        // even though its redelivery at minute 10 is later than old-1.
+        var (holder, recovery) = Holder(0);
+
+        var lane = await Drain(Facts(store),
+            [Request("old-1", 1), holder with { ReviewedResultSha = "resolved", DeliveredAtUtc = At.AddMinutes(10) }],
+            recovery);
+
+        Assert.Equal(["running", "holder", "old-1"], lane);
+        Assert.Null(IntegrationLaneEvents.Read(holder.JobFolderPath).Single(row => row.Kind == "dequeued").Reason);
+    }
+
     private (RemoteDeliveryIntegrationRequest Request, IntegrationConflictRecovery Recovery) Holder(int minute)
     {
         var holder = Request("holder", minute);

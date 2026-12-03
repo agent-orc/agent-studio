@@ -63,21 +63,23 @@
         }
       </label>
 
-      <div class="pbf__field">
-        <span class="pbf__label">Project color</span>
-        <div class="pbf__swatches" [attr.data-testid]="fieldTestid('color')">
-          @for (swatch of swatches; track swatch) {
-            <button type="button"
-                    class="pbf__swatch"
-                    [class.pbf__swatch--selected]="color() === swatch"
-                    [style.background]="swatch"
-                    [disabled]="disabled()"
-                    [attr.aria-label]="'Use project color ' + swatch"
-                    [attr.aria-pressed]="color() === swatch"
-                    (click)="color.set(swatch)"></button>
-          }
+      @if (!registration()) {
+        <div class="pbf__field">
+          <span class="pbf__label">Project color</span>
+          <div class="pbf__swatches" [attr.data-testid]="fieldTestid('color')">
+            @for (swatch of swatches; track swatch) {
+              <button type="button"
+                      class="pbf__swatch"
+                      [class.pbf__swatch--selected]="color() === swatch"
+                      [style.background]="swatch"
+                      [disabled]="disabled()"
+                      [attr.aria-label]="'Use project color ' + swatch"
+                      [attr.aria-pressed]="color() === swatch"
+                      (click)="color.set(swatch)"></button>
+            }
+          </div>
         </div>
-      </div>
+      }
     </div>
   </section>
 
@@ -151,40 +153,42 @@
   </section>
   }
 
-  <section class="pbf__section" [attr.aria-labelledby]="fieldTestid('agent-title')">
-    <header class="pbf__section-head">
-      <span class="pbf__step" aria-hidden="true">3</span>
-      <div>
-        <h3 class="pbf__section-title" [id]="fieldTestid('agent-title')">Default coding agent</h3>
-        <p class="pbf__section-desc">The CLI and model new tasks use unless a task overrides them.</p>
-      </div>
-    </header>
-    @if (allowAgentInheritance()) {
-      <label class="pbf__inherit">
-        <input type="checkbox"
-               [attr.data-testid]="fieldTestid('agent-override')"
-               [disabled]="disabled()"
-               [ngModel]="agentOverrideEnabled()"
-               (ngModelChange)="agentOverrideEnabled.set($event)" />
-        <span>Use a project-specific default agent</span>
-      </label>
-    }
-    @if (agentOverrideEnabled() || !allowAgentInheritance()) {
-      <div class="pbf__agent">
-        <app-cli-model-selector
-          [cliType]="cliDefault()"
-          [model]="modelDefault()"
-          [availableModels]="availableModels()"
-          [disabled]="disabled()"
-          eyebrow="Project default agent"
-          [triggerTestid]="fieldTestid('agent')"
-          [pickerTestidPrefix]="fieldTestid('agent-picker')"
-          (commit)="onAgentCommit($event)" />
-      </div>
-    } @else {
-      <p class="pbf__inherited" [attr.data-testid]="fieldTestid('agent-inherited')">
-        This project inherits the workspace default agent.
-      </p>
-    }
-  </section>
+  @if (!registration()) {
+    <section class="pbf__section" [attr.aria-labelledby]="fieldTestid('agent-title')">
+      <header class="pbf__section-head">
+        <span class="pbf__step" aria-hidden="true">3</span>
+        <div>
+          <h3 class="pbf__section-title" [id]="fieldTestid('agent-title')">Default coding agent</h3>
+          <p class="pbf__section-desc">The CLI and model new tasks use unless a task overrides them.</p>
+        </div>
+      </header>
+      @if (allowAgentInheritance()) {
+        <label class="pbf__inherit">
+          <input type="checkbox"
+                 [attr.data-testid]="fieldTestid('agent-override')"
+                 [disabled]="disabled()"
+                 [ngModel]="agentOverrideEnabled()"
+                 (ngModelChange)="agentOverrideEnabled.set($event)" />
+          <span>Use a project-specific default agent</span>
+        </label>
+      }
+      @if (agentOverrideEnabled() || !allowAgentInheritance()) {
+        <div class="pbf__agent">
+          <app-cli-model-selector
+            [cliType]="cliDefault()"
+            [model]="modelDefault()"
+            [availableModels]="availableModels()"
+            [disabled]="disabled()"
+            eyebrow="Project default agent"
+            [triggerTestid]="fieldTestid('agent')"
+            [pickerTestidPrefix]="fieldTestid('agent-picker')"
+            (commit)="onAgentCommit($event)" />
+        </div>
+      } @else {
+        <p class="pbf__inherited" [attr.data-testid]="fieldTestid('agent-inherited')">
+          This project inherits the workspace default agent.
+        </p>
+      }
+    </section>
+  }
 </div>
