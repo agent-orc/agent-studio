@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using System.Net.Http.Json;
 using AgentStudio.Host;
+using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
@@ -14,7 +15,12 @@ public sealed record OperatorLogRequest(string? Project, string? Kind, string? T
     IReadOnlyList<string>? CardKeys, IReadOnlyList<string>? AuditIds);
 
 public sealed record OperatorLogEntry(long Cursor, string Actor, DateTime TimeUtc, string Project,
-    string Kind, string Text, IReadOnlyList<string> CardKeys, IReadOnlyList<string> AuditIds);
+    string Kind, string Text, IReadOnlyList<string> CardKeys, IReadOnlyList<string> AuditIds)
+{
+    public OperatorJournalDecision? Decision { get; init; }
+    public OperatorJournalArticle? Article { get; init; }
+    public bool ArticleRestricted { get; init; }
+}
 
 public sealed record CardAttentionLease(string CardKey, string Holder, DateTime ExpiresAtUtc);
 
@@ -51,7 +57,7 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
 
         var path = $"{OperatorCaseEndpoints.TaskServerPrefix}/{Uri.EscapeDataString(project)}/{OperatorCaseEndpoints.Segment}";
         if (request.CaseId is { } id) path += $"/{id:D}";
-        if (request.Operation is "export" or "revisions" or "reviews" or "hold") path += "/" + request.Operation;
+        if (request.Operation is "export" or "revisions" or "reviews" or "hold" or "family-issuance") path += "/" + request.Operation;
         if (request.Family is not null) path = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(path, "family", request.Family);
         if (request.Provenance is not null) path = Microsoft.AspNetCore.WebUtilities.QueryHelpers.AddQueryString(path, "provenance", request.Provenance);
         using var outbound = new HttpRequestMessage(request.IsWrite ? HttpMethod.Post : HttpMethod.Get, path);
@@ -73,9 +79,9 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
     }
 
     internal async Task<T> ExecuteCaseAsync<T>(OperatorCaseRequest request, string workspace,
-        string actor, CancellationToken ct)
+        string actor, CancellationToken ct, bool owner = false)
     {
-        var result = await DispatchCaseAsync(request, workspace, request.Project, actor, owner: false, ct);
+        var result = await DispatchCaseAsync(request, workspace, request.Project, actor, owner, ct);
         if (result is IStatusCodeHttpResult { StatusCode: >= 400 } failed)
             throw new OperatorCaseException(failed.StatusCode.Value, "operator-case-unavailable");
         if (result is IValueHttpResult { Value: T value }) return value;
@@ -120,11 +126,45 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
             ?? throw new IOException("The Task Server returned an empty operator log entry.");
     }
 
-    public async Task<IReadOnlyList<OperatorLogEntry>> ReadAsync(string? project, long after,
-        CancellationToken ct = default, string? canonicalProject = null)
+    internal async Task ProjectDecisionAsync(TaskServerOperatorLogEntry entry, string? projectName, CancellationToken ct)
     {
-        if (clients is null || !UsesTaskServer) return Read(project, after, canonicalProject: canonicalProject);
+        if (UsesTaskServer)
+        {
+            using var response = await clients!.CreateClient(TaskServerPlaneProxy.ClientName)
+                .PostAsJsonAsync(OperatorDecisionJournal.AuthorityPath + "/project-decision",
+                    entry with { Project = projectName ?? entry.Project }, ct);
+            response.EnsureSuccessStatusCode();
+            return;
+        }
+
+        lock (_gate) OperatorDecisionJournal.Project(LogPath, entry);
+    }
+
+    internal async Task<OperatorJournalAttachmentResult> AttachArticleAsync(
+        ProjectRecord? project, OperatorJournalTargets targets, OperatorJournalArticle article, CancellationToken ct)
+    {
+        if (UsesTaskServer)
+        {
+            using var response = await clients!.CreateClient(TaskServerPlaneProxy.ClientName)
+                .PostAsJsonAsync(OperatorDecisionJournal.AuthorityPath + "/attach-article",
+                    new OperatorJournalArticleAttachment(project?.DisplayName ?? "*", targets, article), ct);
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadFromJsonAsync<OperatorJournalAttachmentResult>(cancellationToken: ct);
+        }
+
+        lock (_gate)
+            return OperatorDecisionJournal.Attach(LogPath,
+                label => project is null ? label == "*" : ProjectAccessAuthorization.Matches(project, label),
+                targets, article);
+    }
+
+    public async Task<IReadOnlyList<OperatorLogEntry>> ReadAsync(string? project, long after,
+        CancellationToken ct = default, ProjectRecord? registered = null, string? kind = null)
+    {
+        if (clients is null || !UsesTaskServer) return Read(project, after, registered: registered, kind: kind);
+        project = registered?.DisplayName ?? project;
         var query = $"?after={after}" + (project is null ? "" : "&project=" + Uri.EscapeDataString(project));
+        if (kind is not null) query += "&kind=" + Uri.EscapeDataString(kind);
         using var response = await clients.CreateClient(TaskServerPlaneProxy.ClientName)
             .GetAsync("/api/v1/studio/operator-log" + query, ct);
         response.EnsureSuccessStatusCode();
@@ -155,17 +195,17 @@ public sealed class OperatorCoordinationStore(IConfiguration configuration, Time
         }
     }
 
-    public IReadOnlyList<OperatorLogEntry> Read(string? project, long after, int limit = 200, string? canonicalProject = null)
+    public IReadOnlyList<OperatorLogEntry> Read(string? project, long after, int limit = 200, ProjectRecord? registered = null, string? kind = null)
     {
         lock (_gate)
         {
             if (!File.Exists(LogPath)) return [];
             return File.ReadLines(LogPath)
                 .Select(line => JsonSerializer.Deserialize<OperatorLogEntry>(line))
-                .Where(entry => entry is not null && entry.Cursor > after
+                .Where(entry => entry is not null && entry.Cursor > after && (kind is null || entry.Kind == kind)
                     && (project is null || entry.Project == "*"
                         || string.Equals(entry.Project, project, StringComparison.OrdinalIgnoreCase)
-                        || entry.Actor == OperatorCaseJournal.ProjectionActor && entry.Project == canonicalProject))
+                        || registered is not null && ProjectAccessAuthorization.Matches(registered, entry.Project)))
                 .Take(Math.Clamp(limit, 1, 1000)).Cast<OperatorLogEntry>().ToArray();
         }
     }

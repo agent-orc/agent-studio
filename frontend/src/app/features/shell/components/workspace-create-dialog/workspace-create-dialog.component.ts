@@ -97,7 +97,8 @@ export class WorkspaceCreateDialogComponent implements AfterViewInit {
 
 function formatError(err: unknown): string {
   if (err instanceof HttpErrorResponse) {
-    const body = err.error as { error?: string } | null;
+    const body = err.error as { message?: string; error?: string } | null;
+    if (body?.message) return body.message;
     if (body?.error) return body.error;
     if (err.status === 0) return 'Backend unreachable. Try again in a moment.';
     return `Create failed (HTTP ${err.status}).`;

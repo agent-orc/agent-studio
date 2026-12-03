@@ -42,7 +42,7 @@ internal static class SessionContinuationEvidence
             slot.ResumeDecision ?? "fresh-run",
             slot.ResumeRejectionReason,
             slot.MechanicalDelta is not null,
-            Math.Min(1, (slot.PreviousSession?.MechanicalResumesUsed ?? 0) + (resumed ? 1 : 0)),
+            Math.Min(1, (slot.PreviousSession?.MechanicalResumesUsed ?? 0) + (resumed && slot.MechanicalDelta is not null ? 1 : 0)),
             null,
             null,
             null,

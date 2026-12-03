@@ -2,8 +2,11 @@
   @if (view() === 'jobs') {
     <section class="proj-detail__group">
       <h3>Runner mode</h3>
-      <app-segmented-control [options]="segmentedModes" [value]="effectiveMode()" ariaLabel="Runner mode" (valueChange)="setMode($event)" />
+      <app-segmented-control [options]="segmentedModes" [value]="effectiveMode()" [disabled]="settingsDisabled('runnerMode')" ariaLabel="Runner mode" (valueChange)="setMode($event)" />
       <p class="proj-detail__hint">{{ modeHint() }}</p>
+      @if (settingsError('runnerMode'); as message) {
+        <p class="proj-detail__hint" role="alert">{{ message }}</p>
+      }
     </section>
 
     <section class="proj-detail__group">
@@ -80,63 +83,75 @@
       [contextModeRows]="cliEnvironmentContextModeRows()" />
 
     <app-project-workspace-section [projectName]="projectName()" [currentWatchPath]="paths().path" />
-
     <section class="proj-detail__group">
       <h3>Orchestrator model</h3>
       <div class="proj-detail__model-row">
         <select class="proj-detail__model-select"
                 data-testid="project-detail-orch-model"
-                [(ngModel)]="orchModelDraft"
-                (ngModelChange)="onOrchModelChange()">
+                #orchModel="ngModel"
+                [ngModel]="displayedSettings().orchestratorModel ?? ''"
+                [disabled]="settingsDisabled('orchestratorModel')"
+                (ngModelChange)="onOrchModelChange($event, orchModel)">
           @for (opt of orchModelOptions(); track opt.id) {
             <option [value]="opt.id">{{ opt.label }}</option>
           }
         </select>
         <span class="proj-detail__hint proj-detail__hint--inline">Used when the orchestrator decides on your behalf in auto mode.</span>
       </div>
+      @if (settingsError('orchestratorModel'); as message) {
+        <p class="proj-detail__hint" role="alert">{{ message }}</p>
+      }
     </section>
-
     <section class="proj-detail__group">
       <app-autonomy-slider [projectName]="projectName()" />
     </section>
-
     <section class="proj-detail__group">
       <h3>Auto-commit</h3>
       <label class="proj-detail__toggle"
              [cacTooltip]="'Auto-Commit: when on, the orchestrator commits after each 3-progress -> 4-auto-review transition and stamps the SHA on TaskInfo.Commit. Changes apply immediately to the next job transition.'">
         <input type="checkbox"
                data-testid="project-detail-auto-commit"
-               [(ngModel)]="autoCommitDraft"
-               (ngModelChange)="onAutoCommitChange()">
+               #autoCommit="ngModel"
+               [ngModel]="displayedSettings().autoCommit"
+               [disabled]="settingsDisabled('autoCommit')"
+               (ngModelChange)="onAutoCommitChange($event, autoCommit)">
         <span>Auto-commit on transition <code>3-progress -> 4-auto-review</code></span>
       </label>
       <p class="proj-detail__hint">
         When enabled, the orchestrator commits after each transition and stamps the SHA on <code>TaskInfo.Commit</code>. Changes apply immediately to the next job transition.
       </p>
+      @if (settingsError('autoCommit'); as message) {
+        <p class="proj-detail__hint" role="alert">{{ message }}</p>
+      }
     </section>
-
     <section class="proj-detail__group">
       <h3>Crash recovery</h3>
       <label class="proj-detail__toggle"
              [cacTooltip]="'Crash recovery scans this project on backend startup. Orphan working-tree commits never happen automatically; the startup modal asks for confirmation before committing.'">
         <input type="checkbox"
                data-testid="project-detail-crash-recovery"
-               [(ngModel)]="crashRecoveryDraft"
-               (ngModelChange)="onCrashRecoveryChange()">
+               #crashRecovery="ngModel"
+               [ngModel]="displayedSettings().crashRecoveryEnabled"
+               [disabled]="settingsDisabled('crashRecoveryEnabled')"
+               (ngModelChange)="onCrashRecoveryChange($event, crashRecovery)">
         <span>Scan this project on startup recovery</span>
       </label>
       <p class="proj-detail__hint">
         Enabled by default. When orphan changes are found, the app opens a confirmation dialog and commits only after approval.
       </p>
+      @if (settingsError('crashRecoveryEnabled'); as message) {
+        <p class="proj-detail__hint" role="alert">{{ message }}</p>
+      }
     </section>
-
     <section class="proj-detail__group">
       <h3>Failure continuations</h3>
       <label class="proj-detail__toggle">
         <input type="checkbox"
                data-testid="project-detail-automatic-failure-continuations"
-               [(ngModel)]="automaticFailureContinuationsDraft"
-               (ngModelChange)="onAutomaticFailureContinuationsChange()">
+               #failureContinuations="ngModel"
+               [ngModel]="displayedSettings().automaticFailureContinuationsEnabled"
+               [disabled]="settingsDisabled('automaticFailureContinuationsEnabled')"
+               (ngModelChange)="onAutomaticFailureContinuationsChange($event, failureContinuations)">
         <span>Continue classified integration and review failures automatically</span>
       </label>
       <p class="proj-detail__hint">
@@ -148,8 +163,12 @@
                class="proj-detail__model-select studio-measure studio-measure--tabular"
                data-testid="project-detail-review-round-limit"
                type="number" min="1" max="20"
-               [(ngModel)]="maxDeliveredReviewRoundsDraft"
-               (change)="onReviewRoundBudgetsChange('rounds', $event)" />
+               #reviewRounds="ngModel"
+               [readOnly]="settingsDisabled('reviewRoundBudgets')"
+               [ngModel]="numberDraft('maxDeliveredReviewRounds')"
+               (ngModelChange)="editNumber('maxDeliveredReviewRounds', $event)"
+               (change)="saveNumber('maxDeliveredReviewRounds', $event, reviewRounds)"
+               (blur)="discardUnchangedNumber('maxDeliveredReviewRounds')" />
         <span class="proj-detail__hint proj-detail__hint--inline">Default 4. Operator continuations use the same lifetime budget.</span>
       </div>
       <div class="proj-detail__model-row">
@@ -158,20 +177,31 @@
                class="proj-detail__model-select studio-measure studio-measure--tabular"
                data-testid="project-detail-review-reissue-limit"
                type="number" min="0" max="20"
-               [(ngModel)]="maxAutoReissueAttemptsDraft"
-               (change)="onReviewRoundBudgetsChange('reissues', $event)" />
+               #reviewReissues="ngModel"
+               [readOnly]="settingsDisabled('reviewRoundBudgets')"
+               [ngModel]="numberDraft('maxAutoReissueAttempts')"
+               (ngModelChange)="editNumber('maxAutoReissueAttempts', $event)"
+               (change)="saveNumber('maxAutoReissueAttempts', $event, reviewReissues)"
+               (blur)="discardUnchangedNumber('maxAutoReissueAttempts')" />
         <span class="proj-detail__hint proj-detail__hint--inline">Default 2 across operator epochs.</span>
       </div>
+      @if (settingsError('automaticFailureContinuationsEnabled'); as message) {
+        <p class="proj-detail__hint" role="alert">{{ message }}</p>
+      }
+      @if (settingsError('reviewRoundBudgets'); as message) {
+        <p class="proj-detail__hint" role="alert">{{ message }}</p>
+      }
     </section>
-
     <section class="proj-detail__group">
       <h3>Auto-push</h3>
-      <app-segmented-control data-testid="project-detail-auto-push" [options]="segmentedAutoPushOptions" [value]="autoPushStrategyDraft" ariaLabel="Auto-push" (valueChange)="setAutoPushStrategy($event)" />
+      <app-segmented-control data-testid="project-detail-auto-push" [options]="segmentedAutoPushOptions" [value]="displayedSettings().autoPushStrategy" [disabled]="settingsDisabled('autoPushStrategy')" ariaLabel="Auto-push" (valueChange)="setAutoPushStrategy($event)" />
       <p class="proj-detail__hint" data-testid="project-detail-auto-push-hint">
         Accepted work integrates into {{ integrationBranch() || 'the repository default branch' }}. Completed auto-push targets main and never force-pushes. Immediate mode also pushes after auto-commit, before final review.
       </p>
+      @if (settingsError('autoPushStrategy'); as message) {
+        <p class="proj-detail__hint" role="alert">{{ message }}</p>
+      }
     </section>
-
     <section class="proj-detail__group">
       <h3>Integration gate</h3>
       <div class="proj-detail__model-row">
@@ -179,8 +209,10 @@
                 data-testid="project-detail-integration-gate-reuse"
                 aria-label="Reuse the remote review verdict in the local integration gate"
                 [cacTooltip]="'Reuse requires the same integration tip and tested tree recorded by the remote review. A moved tip, changed tree, conflict resolution, replayed delivery, or missing proof runs the full gate.'"
-                [(ngModel)]="integrationGateReuseDraft"
-                (ngModelChange)="onIntegrationGateReuseChange()">
+                #gateReuse="ngModel"
+                [ngModel]="integrationGateReuseDraft()"
+                [disabled]="settingsDisabled('integrationGateReviewReuse')"
+                (ngModelChange)="onIntegrationGateReuseChange($event, gateReuse)">
           <option value="inherit">
             Default ({{ settings()?.integrationGateReviewReuseEffective ? 'reuse on' : 'reuse off' }})
           </option>
@@ -195,14 +227,16 @@
         The default is on for projects that run remote review and off for projects that do not.
         The integration tip and tested tree must match. The gate always compiles the merge result.
       </p>
+      @if (settingsError('integrationGateReviewReuse'); as message) {
+        <p class="proj-detail__hint" role="alert">{{ message }}</p>
+      }
     </section>
-
     <section class="proj-detail__group" data-testid="project-detail-testing-strategy">
       <h3>Testing strategy</h3>
       <app-segmented-control data-testid="project-detail-testing-strategy-control"
                              [options]="segmentedTestingStrategyOptions()"
-                             [value]="testingStrategyDraft()"
-                             [disabled]="testingStrategySaving()"
+                             [value]="displayedSettings().testingStrategy"
+                             [disabled]="settingsDisabled('testingStrategy')"
                              ariaLabel="Testing strategy"
                              (valueChange)="setTestingStrategy($event)" />
       <ul class="proj-detail__strategy-list">
@@ -216,7 +250,7 @@
       <p class="proj-detail__hint">
         The model review aspects run before integration in every strategy. The Owner and project Admins can change it.
       </p>
-      @if (testingStrategyError(); as message) {
+      @if (settingsError('testingStrategy'); as message) {
         <p class="proj-detail__hint" role="alert" data-testid="project-detail-testing-strategy-error">{{ message }}</p>
       }
       @if (settings()?.postMergeCoverage; as coverage) {
@@ -230,7 +264,6 @@
         }
       }
     </section>
-
     <section class="proj-detail__group">
       <h3>Review follow-up</h3>
       <div class="proj-detail__model-row">
@@ -238,19 +271,23 @@
         <input id="review-concern-rounds"
                class="proj-detail__model-select studio-measure studio-measure--tabular"
                data-testid="project-detail-review-concern-rounds"
-               type="number"
-               min="0"
-               max="10"
-               [(ngModel)]="maxReviewConcernRoundsDraft"
-               (change)="onReviewFollowUpChange()" />
+               type="number" min="0" max="10"
+               #concernRounds="ngModel"
+               [readOnly]="settingsDisabled('reviewFollowUp')"
+               [ngModel]="numberDraft('maxReviewConcernRounds')"
+               (ngModelChange)="editNumber('maxReviewConcernRounds', $event)"
+               (change)="saveNumber('maxReviewConcernRounds', $event, concernRounds)"
+               (blur)="discardUnchangedNumber('maxReviewConcernRounds')" />
         <span class="proj-detail__hint proj-detail__hint--inline">0 disables; default 1.</span>
       </div>
       <div class="proj-detail__model-row">
         <label>
           <input type="checkbox"
                  data-testid="project-detail-scoped-review"
-                 [(ngModel)]="scopedReviewAfterFindingDraft"
-                 (change)="onReviewFollowUpChange()" />
+                 #scopedReview="ngModel"
+                 [ngModel]="displayedSettings().scopedReviewAfterFinding"
+                 [disabled]="settingsDisabled('reviewFollowUp')"
+                 (ngModelChange)="onScopedReviewChange($event, scopedReview)" />
           Carry over unaffected aspects
         </label>
       </div>
@@ -259,17 +296,21 @@
         <input id="scoped-review-delta"
                class="proj-detail__model-select studio-measure studio-measure--tabular"
                data-testid="project-detail-scoped-review-delta"
-               type="number"
-               min="0"
-               max="1000"
-               [(ngModel)]="scopedReviewMaximumDeltaFilesDraft"
-               (change)="onReviewFollowUpChange()" />
+               type="number" min="0" max="1000"
+               #scopedDelta="ngModel"
+               [readOnly]="settingsDisabled('reviewFollowUp')"
+               [ngModel]="numberDraft('scopedReviewMaximumDeltaFiles')"
+               (ngModelChange)="editNumber('scopedReviewMaximumDeltaFiles', $event)"
+               (change)="saveNumber('scopedReviewMaximumDeltaFiles', $event, scopedDelta)"
+               (blur)="discardUnchangedNumber('scopedReviewMaximumDeltaFiles')" />
       </div>
       <p class="proj-detail__hint">
         Build, tests, and lint always run again. The finding aspect always reruns; unaffected semantic aspects can be carried over only while the reviewed tree identity and evidence rules still match.
       </p>
+      @if (settingsError('reviewFollowUp'); as message) {
+        <p class="proj-detail__hint" role="alert">{{ message }}</p>
+      }
     </section>
-
   }
 
   @if (view() === 'workflow') {

@@ -1578,6 +1578,106 @@ public class TaskIndexCacheTests : IDisposable
     }
 
     [Fact]
+    public async Task PublicationIdentityLookup_PreservesOrderAndFreshnessAcrossMoveDeleteAndWrite()
+    {
+        var path = _watchPath + Path.DirectorySeparatorChar;
+        var moved = new TaskInfo
+        {
+            Id = "duplicate", Key = "LIVE-1", TaskKey = "path-alias", State = TaskStates.Backlog,
+            WatchPath = _watchPath, FolderPath = Path.Combine(_watchPath, "z"),
+            References = new TaskReferences { DependsOn = ["DONE-1"] },
+        };
+        var fixture = moved with
+        {
+            Key = "FIX-1", TaskKey = "fixture-alias", FolderPath = Path.Combine(_watchPath, "a"),
+            Fixture = true,
+        };
+        var laterLane = fixture with
+        {
+            Key = "READY-1", TaskKey = "ready-alias", FolderPath = Path.Combine(_watchPath, "b"),
+            Fixture = false, State = TaskStates.Ready,
+        };
+        var duplicateInOtherProject = fixture with
+        {
+            WatchPath = _watchPath + "-other", FolderPath = Path.Combine(_watchPath, "other"),
+        };
+        var archived = laterLane with
+        {
+            Id = "prerequisite", Key = "DONE-1", TaskKey = "archived-alias",
+            FolderPath = Path.Combine(_watchPath, "done"), State = TaskStates.Archive,
+        };
+        var movedToArchive = moved with
+        {
+            State = TaskStates.Archive, FolderPath = Path.Combine(_watchPath, "moved"),
+        };
+        var gate = new GatedScan
+        {
+            Produce = scan => scan == 1
+                ? [laterLane, moved, fixture, duplicateInOtherProject, archived]
+                : [laterLane, movedToArchive, duplicateInOtherProject, archived],
+        };
+        var cache = NewCache(gate);
+        _scanner.SetIndexCache(cache);
+        var original = cache.GetSnapshotPublication();
+        Assert.Same(moved, _scanner.FindJobInPublication("duplicate", path));
+        Assert.Same(fixture, _scanner.FindJobInPublication("fix-1", path));
+        Assert.True(original.References.EvaluateWaitsOn(moved).Items.Single().Fulfilled);
+        Compare(original);
+
+        gate.Hold();
+        cache.Invalidate(TaskIndexCache.InvalidationSource.External);
+        var refresh = Task.Run(() => cache.GetSnapshotPublication());
+        try
+        {
+            Assert.True(gate.Entered.Wait(TimeSpan.FromSeconds(10)));
+            Assert.Same(moved, _scanner.FindJobInPublication("PATH-ALIAS", path));
+            Assert.Same(fixture, _scanner.FindJobInPublication("fixture-alias", path));
+        }
+        finally
+        {
+            gate.Release.Set();
+        }
+
+        var current = await refresh;
+        Assert.NotSame(original, current);
+        Compare(current);
+        Assert.Same(movedToArchive, _scanner.FindJobInPublication("PATH-ALIAS", path));
+        Assert.Null(_scanner.FindJobInPublication("fixture-alias", path));
+        Assert.Same(laterLane, _scanner.FindJobInPublication("duplicate", path));
+
+        var edited = laterLane with { Title = "Written before the lookup" };
+        cache.PublishRoutingMutation(edited);
+        Assert.Same(edited, _scanner.FindJobInPublication("ready-alias", path));
+        Compare(cache.GetSnapshotPublication());
+
+        using (_scanner.PinBoardRead(original))
+        {
+            Assert.Same(moved, _scanner.FindJobInPublication("PATH-ALIAS", path));
+            Assert.Same(fixture, _scanner.FindJobInPublication("fixture-alias", path));
+            Compare(original);
+        }
+
+        void Compare(TaskIndexPublication publication)
+        {
+            foreach (var identity in new[] { "duplicate", "PATH-ALIAS", "LIVE-1", "fixture-alias",
+                         "DONE-1", "archived-alias", "missing" })
+            {
+                foreach (var watchPath in new[] { null, path, duplicateInOtherProject.WatchPath })
+                {
+                    Assert.Equal(TaskScannerService.FindMatches(publication.Live, identity, watchPath),
+                        TaskScannerService.FindMatches(publication.IdentityCandidates(identity, archived: false),
+                            identity, watchPath));
+                    Assert.Equal(TaskScannerService.FindMatches(publication.Archive, identity, watchPath),
+                        TaskScannerService.FindMatches(publication.IdentityCandidates(identity, archived: true),
+                            identity, watchPath));
+                    Assert.Same(_scanner.FindJob(identity, watchPath),
+                        _scanner.FindJobInPublication(identity, watchPath));
+                }
+            }
+        }
+    }
+
+    [Fact]
     public async Task Pin_ServesEveryNestedIndexReadFromOneGeneration_WithoutEnteringTheRefreshPath()
     {
         var gate = new GatedScan

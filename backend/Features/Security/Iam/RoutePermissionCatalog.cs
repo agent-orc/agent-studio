@@ -277,6 +277,7 @@ public static class RoutePermissionCatalog
         // a project scope is requested. Runner credentials do not call it.
         Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure");
         Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure/work-placement");
+        Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure/execution");
         Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure/library");
         Add("POST", IamPermissions.WorkspaceOperate, "/api/v1/operations/structure/library/refresh");
 
@@ -397,7 +398,18 @@ public static class RoutePermissionCatalog
         AddProjectChecked("W", IamPermissions.ProjectRunsOperate,
             "/api/operator/attention/dismiss", "/api/operator/watcher/lease", "/api/operator/watcher/lease/{}", "/api/operator/watcher/lease/{}/heartbeat");
         Add("R", IamPermissions.ProjectRead, "/api/operator/log");
-        AddProjectChecked("POST", IamPermissions.ProjectCardsWrite, "/api/operator/log");
+        AddProjectChecked("POST", IamPermissions.ProjectCardsWrite, "/api/operator/log", "/api/operator/log/article");
+        Under("R", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-admission/{}", "review", "state");
+        Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-admission/{}", "preview");
+        Under("POST", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-admission/{}", "rating");
+        Under("POST", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/operator-admission/{}", "enable", "disable");
+        Under("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-recovery", "observe", "{}/withdraw");
+        Under("W", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-admission/route-change", "requests", "requests/{}/{}");
+        Under("R", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-admission/route-change", "requests/{}");
+        Under("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-admission/{}", "permits/{}/apply", "permits/{}/undo");
+        Under("R", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/operator-admission/{}", "permits/{}/capacity-trial");
+        Under("POST", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/operator-admission/{}",
+            "permits/{}/confirm-capacity-trial", "permits/{}/restore-capacity-trial");
         Under("R", IamPermissions.ProjectRead, "/api/projects/{}/operator-cases", "", "export", "{}");
         Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-cases", "", "{}/revisions", "{}/hold");
         Add("POST", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-cases/{}/reviews");
@@ -409,6 +421,8 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.WorkspaceAdminister, "/api/projects/path-import");
         Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/projects");
         Add("R", IamPermissions.WorkspaceSettingsWrite, "/api/model-selection/policy/pace");
+        Add("R", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
+        Add("POST", IamPermissions.WorkspaceSettingsWrite, "/api/cli/quota/changes/**");
         Add("W", IamPermissions.WorkspaceSettingsWrite,
             "/api/workspaces/**", "/api/watch-paths/**", "/api/tags/**", "/api/admin/**",
             "/api/cli/quota/caps", "/api/cli/quota/fallback-preference", "/api/cli/quota/model-routes",
@@ -460,7 +474,7 @@ public static class RoutePermissionCatalog
             "/api/workspaces/**", "/api/workspace/**", "/api/tags/**", "/api/search/**", "/api/usage/**",
             "/api/token-pricing/**", "/api/admin/**", "/api/agent-rules", "/api/adhoc-usage/**", "/api/diagnostics/**",
             "/api/devtools/**", "/api/orchestration/rollout/**", "/api/cause-breakers/**",
-            "/api/gate-economics", "/api/develop-states", "/api/watcher/**", "/api/crash-recovery/**", "/api/git/branch-sweep/**",
+            "/api/gate-economics", "/api/gate-economics/lane-hours", "/api/develop-states", "/api/watcher/**", "/api/crash-recovery/**", "/api/git/branch-sweep/**",
             "/api/git/cleanup/**", "/api/auto-review/**", "/api/runner/status", "/api/runner/orchestrator-feed",
             "/api/runner/token-summary-aggregate/**", "/api/runner/queue-starvation", "/api/runner/auto-review-queue",
             "/api/runner/auto-review-parallelism-recommendation", "/api/runner/coding-yield-recommendation",
@@ -481,6 +495,8 @@ public static class RoutePermissionCatalog
         // Creation, reorder, and batch-move check every affected project in
         // the handler; title and prompt helpers touch no project.
         AddProjectChecked("POST", IamPermissions.ProjectCardsWrite, "/api/tasks", "/api/tasks/batch", "/api/tasks/reorder", "/api/tasks/batch-move",
+            // AGT-4309: the desk batch preview checks write access to every member it reads.
+            "/api/tasks/batch-move/preview",
             "/api/title/generate", "/api/prompt/enhance");
         Add("DELETE", IamPermissions.ProjectCardsWrite, "/api/tasks/{}");
         Under("W", IamPermissions.ProjectCardsWrite, "/api/tasks/{}",

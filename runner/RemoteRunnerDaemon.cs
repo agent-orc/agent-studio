@@ -114,6 +114,7 @@ public sealed class RemoteRunnerDaemon
         using var startupAuthorityWatch = CancellationTokenSource.CreateLinkedTokenSource(
             shutdown);
         var startupAuthorityTasks = persistedAtStartup
+            .Where(slot => !RemoteTaskRunner.HasTerminalDelivery(slot))
             .Select(slot => EnforcePersistedAuthorityDeadlineAsync(
                 slot,
                 state,
@@ -144,6 +145,7 @@ public sealed class RemoteRunnerDaemon
         var recoveredHostWork = _client.UsesHostOrchestrator
             ? hostJournal.RecoverAcceptedWork()
             : [];
+        var startupOutboxes = CodingFinalizationReconciler.OpenOutboxes(_options, _client);
         foreach (var persisted in state.LoadAll())
         {
             var slot = await RecoverLaunchingIdentityAsync(persisted, state);
@@ -160,7 +162,13 @@ public sealed class RemoteRunnerDaemon
                     item.Task.TaskKey,
                     slot.TaskKey,
                     StringComparison.OrdinalIgnoreCase));
-            if (observation.Result is not null || observation.IsLive)
+            if (CodingFinalizationReconciler.OutboxFor(slot, startupOutboxes) is { } outbox
+                && DurableHandoffRecovery.OwnsFinalization(outbox))
+            {
+                _log($"coding-slot-reconciliation scope=startup task={slot.TaskKey} attempt={slot.AttemptId} outcome=outbox-owned");
+                continue;
+            }
+            if (RemoteTaskRunner.HasTerminalDelivery(slot) || observation.IsLive)
             {
                 if (accepted is not null
                     && !string.Equals(
@@ -279,6 +287,7 @@ public sealed class RemoteRunnerDaemon
                     hostJournal.AcknowledgeReport(response.AcceptedSequence);
                     foreach (var accepted in recoveredHostWork)
                     {
+                        if (IsTerminalHostWork(accepted, state)) continue;
                         await _client.ReconcileHostRunAsync(
                             accepted,
                             response.AcceptedSequence,
@@ -291,7 +300,7 @@ public sealed class RemoteRunnerDaemon
                 shutdown);
             hostReconciliationRequired = false;
         }
-        await handoffRecovery.RecoverAllAsync(shutdown);
+        await handoffRecovery.RecoverAllAsync(shutdown, state.LoadAll());
         await resultPushOutbox.ReplayAsync(shutdown);
 
         // Recover heartbeats before the potentially slow fallback-remote probe.
@@ -534,7 +543,7 @@ public sealed class RemoteRunnerDaemon
 
             try
             {
-                await handoffRecovery.RecoverAllAsync(shutdown);
+                await handoffRecovery.RecoverAllAsync(shutdown, state.LoadAll());
                 await resultPushOutbox.ReplayAsync(shutdown);
                 // AGT-2869: re-drive a finalization the Task Server was too busy
                 // restarting to accept. This runs before the claim path so a
@@ -550,6 +559,9 @@ public sealed class RemoteRunnerDaemon
                     admittedCardKeys.TryAdd(redrive.TaskKey, 0);
                     idleWatchdog.RecordActiveSlots(active.Count);
                 }
+                foreach (var accepted in hostJournal.RecoverRunningWork())
+                    if (!_client.HasAcceptedHostWork(accepted.Task.TaskKey))
+                        hostJournal.Complete(accepted.Task.TaskId);
                 // The migration marker is checked after every in-flight claim has
                 // returned to this loop and after durable finalization recovery.
                 // Acknowledgement is the barrier the host agent waits for.
@@ -733,11 +745,12 @@ public sealed class RemoteRunnerDaemon
                                 "ready",
                                 ObservedAt: DateTime.UtcNow),
                         ],
-                        effectiveCapacity: loadDecision.Throttle
+                        effectiveCapacity: draining || loadDecision.Throttle
                             ? active.Count
                             : Math.Max(active.Count,
                                 _client.HostMaxParallelism - interactiveChat.HeavyCount),
-                        occupiedCapacity: active.Count);
+                        occupiedCapacity: active.Count,
+                        codingPlacement: _client.CodingPlacementReport());
                     hostReport = await _client.ReportHostAsync(report, shutdown);
                     hostJournal.AcknowledgeReport(hostReport.AcceptedSequence);
 
@@ -745,6 +758,7 @@ public sealed class RemoteRunnerDaemon
                     {
                         foreach (var accepted in hostJournal.RecoverAcceptedWork())
                         {
+                            if (IsTerminalHostWork(accepted, state)) continue;
                             await _client.ReconcileHostRunAsync(
                                 accepted,
                                 hostReport.AcceptedSequence,
@@ -760,8 +774,12 @@ public sealed class RemoteRunnerDaemon
                             interactiveChat.HeavyCount) - hostJournal.QueuedCount);
                     if (!draining && !loadDecision.Throttle && availableQueueSlots > 0)
                     {
-                        foreach (var permit in hostReport.AvailableWork.Take(availableQueueSlots))
+                        string? deferredPlacementProject = null;
+                        foreach (var permit in hostReport.AvailableWork)
                         {
+                            if (availableQueueSlots == 0) break;
+                            if (permit.Task.ProjectId == deferredPlacementProject) continue;
+                            availableQueueSlots--;
                             try
                             {
                                 await salvageAdmissionGate.WaitAsync(shutdown);
@@ -787,6 +805,12 @@ public sealed class RemoteRunnerDaemon
                             }
                             catch (TaskServerException ex) when (ex.StatusCode == 409)
                             {
+                                if (deferredPlacementProject is null
+                                    && ex.ErrorCode is "warm-repository-preference" or "coding-placement-refused")
+                                {
+                                    deferredPlacementProject = permit.Task.ProjectId;
+                                    availableQueueSlots++;
+                                }
                                 // Permit lists are snapshots shared across hosts.
                                 // Losing an acceptance race is expected.
                                 _log(
@@ -897,7 +921,7 @@ public sealed class RemoteRunnerDaemon
                                     permitClaim.MechanicalDelta,
                                     permitClaim.FreshRunReason,
                                     continuationBaseReason: permitClaim.ContinuationBaseReason,
-                                    claimSubjectId: permitClaim.JobId))));
+                                    claimSubjectId: permitClaim.JobId, physicalGrant: permitClaim.PhysicalGrant))));
                         idleWatchdog.RecordActiveSlots(active.Count);
                         continue;
                     }
@@ -994,7 +1018,7 @@ public sealed class RemoteRunnerDaemon
                                 claim.FreshRunReason,
                                 claim.RequiredCapabilities,
                                 claim.ContinuationBaseReason,
-                                claimSubjectId: claim.JobId)));
+                                claimSubjectId: claim.JobId, physicalGrant: claim.PhysicalGrant)));
                         admittedCardKeys.TryAdd(claim.TaskKey, 0);
                         idleWatchdog.RecordActiveSlots(active.Count);
                     }
@@ -1073,6 +1097,12 @@ public sealed class RemoteRunnerDaemon
             throw new InvalidOperationException(
                 "The slot-free daemon stopped polling and was terminated by its idle watchdog.");
     }
+
+    private static bool IsTerminalHostWork(
+        AgentStudio.TaskServer.Contracts.WorkPermitAcceptanceDto accepted,
+        RunnerStateStore state)
+        => state.LoadAll().Any(slot => slot.RunId == accepted.Run.RunId
+            && RemoteTaskRunner.HasTerminalDelivery(slot));
 
     private static async Task<int> RunAcceptedPermitAsync(
         HostOrchestratorJournal journal,

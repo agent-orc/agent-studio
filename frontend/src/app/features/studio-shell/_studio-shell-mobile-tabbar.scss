@@ -1,14 +1,16 @@
 @mixin stacked-actions {
   height: auto;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
 
   .studio-tabbar__list {
-    flex: 1 1 0;
+    grid-column: 1;
     height: var(--studio-tabbar-h);
   }
 
   .studio-tabbar__actions {
-    flex: 1 1 100%;
+    grid-column: 1 / -1;
+    grid-row: 2;
     min-width: 0;
     min-height: var(--studio-tabbar-h);
     flex-wrap: wrap;

@@ -1,3 +1,5 @@
+import { normalizeProjectRegistryEntries, type ProjectRegistryRead } from '../../../models/project-registry';
+export { normalizeProjectRegistryEntries, type ProjectRegistryEntry, type ProjectRegistryRead } from '../../../models/project-registry';
 import type { RemoteHost } from './remote-host.model';
 
 export interface InstallationIdentity {
@@ -10,34 +12,6 @@ export interface RegisteredProject {
   projectId: string;
   workspaceId: string;
   name: string;
-}
-
-export interface ProjectRegistryEntry {
-  id: string;
-  displayName: string;
-  shortCode: string | null;
-  workspaceId: string;
-  archived: boolean;
-  storageLocation?: string;
-  repositoryUrl?: string | null;
-  repositoryPath?: string | null;
-}
-
-/** The standalone authority uses resource names; the local registry uses UI names. */
-export interface TaskServerProjectRegistryEntry {
-  projectId: string;
-  workspaceId: string;
-  name: string;
-  taskKeyPrefix: string;
-}
-
-export type ProjectRegistryRead = ProjectRegistryEntry | TaskServerProjectRegistryEntry;
-
-export function normalizeProjectRegistryEntries(entries: readonly ProjectRegistryRead[]): ProjectRegistryEntry[] {
-  return entries.map(entry => 'projectId' in entry
-    ? { id: entry.projectId, workspaceId: entry.workspaceId, displayName: entry.name,
-      shortCode: entry.taskKeyPrefix, archived: false }
-    : entry);
 }
 
 export function activeRegisteredProjects(entries: readonly ProjectRegistryRead[]): RegisteredProject[] {
@@ -53,6 +27,10 @@ export interface ProjectPlacement {
 }
 
 export interface RepositoryStatus {
+  codingPlacement?: ProjectPlacement | null;
+  reviewProviders?: readonly string[] | null;
+  requireDifferentHostFailureDomain?: boolean;
+  requireHostProjectPolicy?: boolean;
   registration: {
     projectId: string;
     repositoryUrl: string;
