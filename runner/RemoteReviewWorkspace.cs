@@ -3260,17 +3260,9 @@ public sealed class RemoteReviewWorkspace
                         repeat = local.LastOrDefault(item => item.StepId == command.StepId);
                         repeatFingerprint = ReviewTestFailureAttribution.AssertionFingerprint(
                             AttemptRoot, command.StepId, test, measured.Execution.Process);
-                        if (ReviewTestFailureAttribution.TestHostAborted(measured.Execution.Process.StdOut + measured.Execution.Process.StdErr))
-                            reason = "candidate exact-test repeat aborted its test host";
-                        else if (measured.BlockedByBuild || repeat is null
-                            || measured.Execution.Signal is not null
-                            || measured.Execution.Process.ExitCode is not (> 0 and < 124)
-                            || (required ? !ReviewRequiredTestPolicy.ObservedExactCase(repeat, test, "Failed")
-                                : !ParsedTestFailures(measured.Execution.Process).SequenceEqual([test], StringComparer.Ordinal)))
-                            reason = "candidate exact-test repeat did not complete with only the selected failure";
-                        else if (fingerprint != repeatFingerprint)
-                            reason = "candidate exact-test repeat has a different assertion fingerprint";
-                        else
+                        if (ReviewTestFailureAttribution.TryObserveExactCandidateRepeat(
+                            measured.Execution, measured.BlockedByBuild, repeat,
+                            required, test, fingerprint, repeatFingerprint, out reason))
                         {
                             // Like the class repeat, retain the frozen arguments and record the narrowing separately.
                             repeat = repeat with { RepeatFilter = filter, Arguments = command.Arguments };

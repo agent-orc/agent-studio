@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -74,6 +75,29 @@ internal static partial class ReviewTestFailureAttribution
             ? []
             : candidate.Intersect(repeat, StringComparer.Ordinal).Except(baseline, StringComparer.Ordinal)
                 .Order(StringComparer.Ordinal).ToArray();
+
+    internal static bool TryObserveExactCandidateRepeat(
+        CommandExecution execution, bool blockedByBuild, [NotNullWhen(true)] ReviewCommandEvidenceDto? repeat,
+        bool required, string test, string fingerprint, string? repeatFingerprint, out string? refusalReason)
+    {
+        var process = execution.Process;
+        if (TestHostAborted(process.StdOut + process.StdErr))
+            refusalReason = "candidate exact-test repeat aborted its test host";
+        else if (blockedByBuild || repeat is null || execution.Signal is not null
+            || process.ExitCode is not (> 0 and < 124)
+            || (required ? !ReviewRequiredTestPolicy.ObservedExactCase(repeat, test, "Failed")
+                : !RemoteReviewWorkspace.ParsedTestFailures(process).SequenceEqual([test], StringComparer.Ordinal)))
+            refusalReason = "candidate exact-test repeat did not complete with only the selected failure";
+        else if (fingerprint != repeatFingerprint)
+            refusalReason = "candidate exact-test repeat has a different assertion fingerprint";
+        else
+        {
+            refusalReason = null;
+            return true;
+        }
+
+        return false;
+    }
 
     internal static string? AssertionFingerprint(
         string attemptRoot, string stepId, string test, ProcessResult process)
