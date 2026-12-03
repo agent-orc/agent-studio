@@ -974,6 +974,8 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.False(result.Succeeded);
         Assert.Contains("write probe failed", result.Detail, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("permission denied", result.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(_workDir, "PROJ-042", ".git-probe-cleanup"),
+            "*.pending", SearchOption.AllDirectories));
     }
 
     [Fact]

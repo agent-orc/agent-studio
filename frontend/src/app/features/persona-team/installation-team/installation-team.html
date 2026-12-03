@@ -1,0 +1,223 @@
+<header class="installation-header">
+  <button type="button" class="link-button" (click)="back.emit()">← Team</button>
+  <h1>Installation team</h1>
+</header>
+
+@if (loading()) { <app-loading-surface kind="list" label="Loading installation personas…" /> }
+@if (error()) {
+  <p role="alert">{{ error() }} <button type="button" class="link-button" (click)="retry()">Retry</button></p>
+}
+
+@if (data(); as view) {
+  <div class="installation-layout">
+    <nav aria-label="Installation roster">
+      @for (role of view.roster; track role.id) {
+        <button type="button" class="roster-link" [attr.aria-current]="selected() === role.id ? 'page' : null"
+          (click)="changeRole(role.id)">
+          <strong>{{ role.title }}</strong>
+          @let state = status(role.grantState === 'expired' && role.state === 'blocked' ? 'expired' : role.state);
+          <app-status-indicator [tone]="state.tone" [label]="state.label" [compact]="true" />
+        </button>
+      }
+    </nav>
+
+    @if (view.detail.role.id === selected()) {
+      @let detail = view.detail;
+      @let role = detail.role;
+      <article class="persona" aria-labelledby="installation-persona-title">
+        <header class="persona-heading">
+          <div class="heading-line">
+            <h2 id="installation-persona-title">{{ role.title }}</h2>
+            @let roleStatus = status(role.state);
+            <app-status-indicator [tone]="roleStatus.tone" [label]="roleStatus.label" />
+          </div>
+          <p>{{ role.charter }}</p>
+          <details>
+            <summary>Authority and audit</summary>
+            <p>Charter {{ role.charterRevision }}
+              @if (role.revision !== null) { · Activation {{ role.revision }} }
+            </p>
+            @if (role.grantExpiresUtc) {
+              <p>{{ label(role.grantState) }} grant · {{ date(role.grantExpiresUtc) }}</p>
+            } @else {
+              <p>No standing grant.</p>
+            }
+            @if (role.operations.length) { <p>Authorized operations · {{ role.operations.join(', ') }}</p> }
+            @if (role.id === 'cost-controller') { <p>Model watch records observations and proposals. Route changes require a separate exact grant.</p> }
+            @if (!role.available) { <p>Decision watch and installation issues are pending.</p> }
+            @if (owner() && role.available) {
+              <div class="authority-controls">
+                @if (role.state === 'inactive') {
+                  @if (verification()) {
+                    <app-owner-step-up [disabled]="!!pending()" (verified)="changeAuthority('activate')" />
+                  } @else {
+                    <button type="button" (click)="changeAuthority('activate')">Activate in shadow</button>
+                  }
+                } @else {
+                  @if (role.state === 'paused' && role.grantState !== 'expired') {
+                    <button type="button" [disabled]="!!pending()" [appPendingButton]="pending() === 'resume'" (click)="changeAuthority('resume')">Resume</button>
+                  } @else if (role.state === 'shadow' || role.state === 'live') {
+                    <button type="button" [disabled]="!!pending()" [appPendingButton]="pending() === 'pause'" (click)="changeAuthority('pause')">Pause</button>
+                  }
+                  <button type="button" [disabled]="!!pending()" [appPendingButton]="pending() === 'stop'" (click)="changeAuthority('stop')">Revoke and deactivate</button>
+                }
+              </div>
+            }
+            @if (actionError()) { <p role="alert">{{ actionError() }}</p> }
+            @if (detail.authorityHistory.length) {
+              <ul>
+                @for (event of detail.authorityHistory; track $index) {
+                  <li>{{ date(event.at) }} · {{ event.actor }} · {{ label(event.action) }} · {{ label(event.state) }} · Revision {{ event.activationRevision }}</li>
+                }
+              </ul>
+            }
+          </details>
+        </header>
+
+        <section aria-labelledby="installation-goals">
+          <h3 id="installation-goals">Goals</h3>
+          <p class="section-context">Latest recorded cutoffs · Europe/Berlin</p>
+          @for (goal of detail.goals; track goal.id) {
+            @let measurement = goal.measurement;
+            @let rule = goal.rule;
+            @let goalStatus = status(measurement?.status ?? 'unknown');
+            <details class="goal" [class.goal-missed]="measurement?.status === 'missed'">
+              <summary class="goal-summary">
+                <span class="goal-name">
+                  <strong>{{ goal.title }}</strong>
+                  <span>{{ rule.cadence === 'daily' ? 'Daily cut' : measurement?.period?.provisional ? 'Week to date' : 'Weekly' }}</span>
+                  @if (measurement) { <time [attr.datetime]="measurement.period.cutoffUtc">{{ date(measurement.period.cutoffUtc) }}</time> }
+                </span>
+                <span class="goal-cell"><span class="metric-label">Current</span>
+                  @let value = measurement?.value ?? null;
+                  <strong>{{ value === null ? 'Unknown' : (value | number:'1.0-2') + unit(rule.unit) }}</strong>
+                </span>
+                <span class="goal-cell"><span class="metric-label">Target</span>
+                  <strong>
+                    @if (rule.target === null) { Collecting baseline }
+                    @else { {{ rule.comparator === 'atLeast' ? '≥' : '≤' }} {{ rule.target | number:'1.0-2' }}{{ unit(rule.unit) }} }
+                  </strong>
+                  <app-status-indicator [tone]="goalStatus.tone" [label]="goalStatus.label" [compact]="true" />
+                </span>
+                <span class="goal-cell"><span class="metric-label">Trend</span>
+                  @let trend = measurement?.trend ?? null;
+                  <strong>
+                    @if (trend === null) { Unavailable }
+                    @else { {{ trend > 0 ? '+' : '' }}{{ trend | number:'1.0-2' }}{{ trendUnit(rule.unit) }} }
+                  </strong>
+                </span>
+                <span class="goal-cell"><span class="metric-label">Coverage</span>
+                  @if (measurement && measurement.denominator > 0) {
+                    <strong>{{ measurement.sample | number }} / {{ measurement.denominator | number }}</strong>
+                    <span>{{ measurement.missing | number }} missing</span>
+                  } @else { <strong>Unknown</strong> }
+                </span>
+              </summary>
+              <div class="goal-evidence">
+                <p>{{ rule.factSource }} · {{ rule.population }} · Rule v{{ rule.version }}</p>
+                @if (measurement) {
+                  <p>Window {{ date(measurement.period.startUtc) }} to {{ date(measurement.period.endUtc) }} · Observed {{ date(measurement.observedAtUtc) }}</p>
+                  @if (measurement.numerator !== null) { <p>{{ measurement.numerator | number }} recorded in the numerator.</p> }
+                } @else { <p>No measurement is available.</p> }
+                <p>Requires {{ rule.minimumCoverage * 100 | number:'1.0-2' }}% coverage and {{ rule.minimumSample | number }} minimum samples.</p>
+                @if (goal.gaps.length) {
+                  <ul>@for (gap of goal.gaps; track $index) { <li>{{ label(gap) }}</li> }</ul>
+                }
+                @if (goal.receiptKey; as key) { <a [href]="receipt(key)" target="_blank" rel="noopener">Open measurement receipt</a> }
+                @if (measurement?.evidence?.length) {
+                  <details>
+                    <summary>Source references ({{ measurement!.evidence.length }})</summary>
+                    <ul>
+                      @for (source of measurement!.evidence; track $index) {
+                        <li>
+                          @if (goal.duty === 'model-watch') {
+                            <a [href]="receipt(source)" target="_blank" rel="noopener">{{ source }}</a>
+                          } @else { {{ source }} }
+                        </li>
+                      }
+                    </ul>
+                  </details>
+                }
+              </div>
+            </details>
+          }
+        </section>
+
+        <div class="work-grid">
+          <div>
+            <section aria-labelledby="installation-duties">
+              <h3 id="installation-duties">Open duties</h3>
+              @for (duty of detail.duties; track duty.id) {
+                @let dutyStatus = status(duty.state);
+                <div class="detail-row">
+                  <strong>{{ duty.title }}</strong>
+                  <app-status-indicator [tone]="dutyStatus.tone" [label]="dutyStatus.label" [compact]="true" />
+                  <p>{{ duty.nextDueUtc ? 'Next due ' + date(duty.nextDueUtc) : 'No run scheduled' }}</p>
+                  @if (duty.reason) { <p>{{ label(duty.reason) }}</p> }
+                  @if (duty.receiptKey; as key) { <a [href]="receipt(key)" target="_blank" rel="noopener">Latest duty receipt</a> }
+                </div>
+              }
+            </section>
+            <section aria-labelledby="installation-assignments">
+              <h3 id="installation-assignments">Individual assignments</h3>
+              @for (assignment of detail.assignments; track assignment.id) {
+                @let assignmentStatus = status(assignment.state);
+                <div class="detail-row">
+                  <strong>{{ assignment.title }}</strong>
+                  <app-status-indicator [tone]="assignmentStatus.tone" [label]="assignmentStatus.label" [compact]="true" />
+                  <p>{{ assignment.cadence === 'once' ? 'One-off' : label(assignment.cadence) }} · USD {{ assignment.capUsd | number:'1.2-6' }} cap</p>
+                  @if (assignment.nextDueUtc) { <p>Due {{ date(assignment.nextDueUtc) }}</p> }
+                  @if (assignment.reason) { <p>{{ label(assignment.reason) }}</p> }
+                  @if (assignment.card; as key) { <button type="button" class="link-button" (click)="card(key)">Open assignment card</button> }
+                </div>
+              } @empty { <p class="section-context">No open assignments.</p> }
+              @if (role.available) { <app-assignment-panel [defaultPersona]="role.id" (changed)="retry()" /> }
+            </section>
+          </div>
+
+          <section aria-labelledby="installation-actions">
+            <h3 id="installation-actions">Last actions</h3>
+            @for (action of detail.actions; track action.id) {
+              <div class="detail-row">
+                <strong>{{ action.kind }}</strong>
+                <p><time [attr.datetime]="action.atUtc">{{ date(action.atUtc) }}</time> · {{ action.actor }}</p>
+                <p>{{ action.result }}</p>
+                @if (action.receiptKey; as key) { <a [href]="receipt(key)" target="_blank" rel="noopener">Open action receipt</a> }
+                @if (action.card; as key) {
+                  <button type="button" class="link-button" (click)="card(key)">Open card</button>
+                  @if (action.resultVersion; as version) {
+                    <a [href]="result(key, version)" target="_blank" rel="noopener">Accepted result {{ version }}</a>
+                  }
+                } @else if (action.resultVersion) {
+                  <p>Accepted result {{ action.resultVersion }}</p>
+                }
+              </div>
+            } @empty { <p class="section-context">No evidence-backed actions recorded.</p> }
+          </section>
+        </div>
+
+        <section aria-labelledby="installation-cost">
+          <h3 id="installation-cost">Cost and tokens</h3>
+          <p class="section-context">Trailing seven days · {{ date(detail.budgetStartUtc) }} to {{ date(detail.asOfUtc) }} · {{ detail.model }} · {{ detail.thinking }}</p>
+          @for (cost of detail.costs; track cost.id) {
+            <ng-container *ngTemplateOutlet="costRow; context: { $implicit: cost }" />
+          }
+          <div class="cost-total"><ng-container *ngTemplateOutlet="costRow; context: { $implicit: detail.total }" /></div>
+          <p class="section-context">Remaining uses the persona or duty ceiling. Missing price and unreconciled usage are shown separately.</p>
+        </section>
+      </article>
+    }
+  </div>
+}
+
+<ng-template #costRow let-cost>
+  <div class="cost-row">
+    <div><strong>{{ cost.title }}</strong><p>{{ cost.ceilingTokens | number }} tokens · USD {{ cost.ceilingUsd | number:'1.2-6' }} ceiling</p></div>
+    <div><span class="metric-label">Spent</span><strong>{{ cost.spentTokens | number }} tokens</strong><p>USD {{ cost.pricedUsd | number:'1.2-6' }} priced</p></div>
+    <div><span class="metric-label">Reserved</span><strong>{{ cost.reservedTokens | number }} tokens</strong><p>USD {{ cost.reservedUsd | number:'1.2-6' }}</p></div>
+    <div><span class="metric-label">Remaining</span><strong>{{ cost.remainingTokens === null ? 'Unknown tokens' : (cost.remainingTokens | number) + ' tokens' }}</strong>
+      <p>{{ cost.remainingUsd === null ? 'Unknown USD' : 'USD ' + (cost.remainingUsd | number:'1.2-6') }}</p>
+    </div>
+    <div><span class="metric-label">Evidence gaps</span><strong>{{ cost.missingPrice | number }} missing price</strong><p>{{ cost.missingUsage | number }} unreconciled usage</p></div>
+  </div>
+</ng-template>

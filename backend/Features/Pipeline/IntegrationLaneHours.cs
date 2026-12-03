@@ -26,7 +26,7 @@ public sealed record LaneHourRow(string Project, DateTimeOffset HourUtc,
     IReadOnlyList<LaneDeliveryRef> ConflictAfterGate,
     IReadOnlyList<LaneDeliveryRef> GateRed,
     IReadOnlyList<LaneDeliveryRef> TrainMembers, double? TrainShare,
-    IReadOnlyList<LaneStageHour> Stages);
+    IReadOnlyList<LaneStageHour> Stages, int? PeakConcurrentStackedGates = null);
 
 public sealed record LaneHoursResponse(DateTimeOffset AsOfUtc, DateTimeOffset FromUtc, int Hours,
     IReadOnlyList<LaneHourRow> Rows);
@@ -66,7 +66,7 @@ public static class IntegrationLaneHours
                 .ToArray();
             rows.AddRange(deliveries.GroupBy(delivery => HourOf(delivery.EndedAtUtc))
                 .OrderBy(hour => hour.Key)
-                .Select(hour => Row(project, hour.Key, hour.OrderBy(d => d.EndedAtUtc).ToArray())));
+                .Select(hour => Row(project, hour.Key, hour.OrderBy(d => d.EndedAtUtc).ToArray(), events)));
         }
         return rows;
     }
@@ -77,7 +77,8 @@ public static class IntegrationLaneHours
         return new DateTimeOffset(utc.Year, utc.Month, utc.Day, utc.Hour, 0, 0, TimeSpan.Zero);
     }
 
-    private static LaneHourRow Row(string project, DateTimeOffset hour, DeliveryFacts[] deliveries)
+    private static LaneHourRow Row(string project, DateTimeOffset hour, DeliveryFacts[] deliveries,
+        IReadOnlyList<IntegrationLaneEvent> events)
     {
         static IReadOnlyList<LaneDeliveryRef> Refs(IEnumerable<DeliveryFacts> rows)
             => rows.Select(row => row.Ref).ToArray();
@@ -98,7 +99,29 @@ public static class IntegrationLaneHours
             Refs(conflicts.Where(d => !d.GateBeforeEnd)), Refs(conflicts.Where(d => d.GateBeforeEnd)),
             Refs(deliveries.Where(d => !d.Published && d.Outcome == "GateFailed")),
             Refs(train), integrated.Length == 0 ? null : (double)train.Length / integrated.Length,
-            stages);
+            stages, PeakConcurrentStackedGates(events, hour));
+    }
+
+    private static int? PeakConcurrentStackedGates(IReadOnlyList<IntegrationLaneEvent> events, DateTimeOffset hour)
+    {
+        var endOfHour = hour.AddHours(1);
+        var edges = events
+            .Where(row => row.GateStartedAtUtc is { } start && row.GateCompletedAtUtc is { } end
+                && start < end && start < endOfHour && end > hour)
+            .SelectMany(row => new[]
+            {
+                (At: row.GateStartedAtUtc!.Value < hour ? hour : row.GateStartedAtUtc.Value, Delta: 1),
+                (At: row.GateCompletedAtUtc!.Value > endOfHour ? endOfHour : row.GateCompletedAtUtc.Value, Delta: -1),
+            })
+            .OrderBy(edge => edge.At).ThenBy(edge => edge.Delta);
+        var peak = 0;
+        var active = 0;
+        foreach (var edge in edges)
+        {
+            active += edge.Delta;
+            peak = Math.Max(peak, active);
+        }
+        return peak == 0 ? null : peak;
     }
 
     private sealed record DeliveryFacts(LaneDeliveryRef Ref, DateTimeOffset EndedAtUtc, bool Published,

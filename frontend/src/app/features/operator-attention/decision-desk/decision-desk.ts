@@ -12,10 +12,12 @@ import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-ic
 import { attentionActionLabel, attentionCard, attentionTarget } from '../models/operator-attention.model';
 import { OperatorAttentionService, attentionReadDenied } from '../services/operator-attention.service';
 import { DecisionActionComponent } from './decision-action/decision-action';
-import { DecisionReceiptComponent } from './decision-receipt/decision-receipt';
+import { PersonRequiredStepComponent } from './person-required-step/person-required-step';
+import { DecisionBatchComponent } from './decision-batch/decision-batch';
 import { DecisionActionService, decisionError } from './decision-action.service';
+import { DecisionHistoryComponent } from './decision-history/decision-history';
 import { DecisionDetailComponent } from '../decision-detail/decision-detail';
-import { decisionQueue, reconcileDecision, type DecisionQueueRow } from './decision-queue';
+import { decisionBatchCandidates, decisionQueue, hasStoredDecisionBatch, reconcileDecision, type DecisionQueueRow } from './decision-queue';
 import {
   decisionChoiceEffect, decisionDetailQuery, decisionOptions, decisionSubject, decisionTaskLink, evidenceHref, evidenceValue,
   type DecisionDetail, type DecisionDetailQuery, type DecisionLink, type DecisionTaskLink,
@@ -78,7 +80,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionReceiptComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
+  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -92,6 +94,8 @@ export class DecisionDeskComponent {
   readonly attention = inject(OperatorAttentionService);
   private readonly reads = inject(DecisionDeskReads);
   readonly actions = inject(DecisionActionService);
+  readonly journalEmpty = signal(false);
+  protected readonly openedReceipt = signal<string | null>(null);
   readonly receiptError = signal<string | null>(null);
   readonly receiptLoading = signal(false);
   private readonly injector = inject(Injector);
@@ -113,6 +117,10 @@ export class DecisionDeskComponent {
   ]);
   readonly queue = computed(() => decisionQueue(this.allowed() ? this.attention.decisions() : []));
   readonly notices = computed(() => decisionQueue(this.allowed() ? this.attention.notices() : []));
+  /** AGT-4309: two or more Human Review occurrences can be answered as a group. */
+  readonly batchable = computed(() => decisionBatchCandidates(this.queue()).length >= 2);
+  /** A submitted group reconnects after a reload even when its occurrences have cleared. */
+  readonly batchPending = signal(hasStoredDecisionBatch());
   readonly selectedId = linkedSignal({
     source: this.queue,
     computation: reconcileDecision,
@@ -130,7 +138,7 @@ export class DecisionDeskComponent {
     const dossier = this.dossier()?.read;
     return dossier?.state === 'ready' ? dossier.detail.decisionPoints ?? [] : [];
   });
-  private readonly retry = signal(0);
+  protected readonly retry = signal(0);
   private readonly selection = computed(() => {
     const row = this.selected();
     return row ? JSON.stringify([row.item.id, this.point()]) : null;
@@ -178,7 +186,9 @@ export class DecisionDeskComponent {
       const id = params.get('decisionReceipt');
       const project = params.get('decisionProject');
       if (!id || !project) return;
+      this.openedReceipt.set(id);
       this.view.set('answered');
+      this.receiptError.set(null);
       this.receiptLoading.set(true);
       const subscription = untracked(() => this.actions.read(project, id).subscribe({
         next: () => this.receiptLoading.set(false),

@@ -1,0 +1,26 @@
+using System.Runtime.CompilerServices;
+using AgentStudio.Diagnostics;
+using AgentStudio.TaskServer.Contracts;
+using AgentStudio.TestSupport;
+
+namespace AgentStudio.Isolated.Tests;
+
+/// <summary>
+/// The same process setup backend.Tests runs in its module initializers
+/// (TempRootBootstrap, DiskProbeBootstrap): a per-process temp root, the pinned
+/// disk probe, and no inherited listener configuration for the hosts under test.
+/// </summary>
+internal static class IsolatedTestBootstrap
+{
+    [ModuleInitializer]
+    internal static void Prepare()
+    {
+        TestTempRoot.Redirect();
+        HostFilesystemProbes.Default = FixedHostFilesystemProbe.Healthy;
+        foreach (var name in Environment.GetEnvironmentVariables().Keys.OfType<string>()
+                     .Where(HostListenerEnvironment.Carries).ToArray())
+        {
+            Environment.SetEnvironmentVariable(name, null);
+        }
+    }
+}

@@ -53,6 +53,10 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         const string planPath = ModelRouteAuthorityPaths.Plan;
         const string eventsPath = "/api/model-selection/events";
         const string project = "routing-demo";
+        const string executor = "coding";
+        const string host = "coding-host";
+        const string generation = "native-cli-store:100";
+        var account = ProviderAccountDigest.Create("claude", "routing-fixture");
         var clock = new Clock(new DateTimeOffset(2030, 11, 4, 12, 0, 0, TimeSpan.Zero));
         var secret = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
         var settings = new Dictionary<string, string?>
@@ -88,7 +92,7 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
         var now = clock.GetUtcNow().UtcDateTime;
         new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance).Write([
-            new QuotaSnapshot { CliType = "claude", SubscriptionKey = "account", FetchedAt = now,
+            new QuotaSnapshot { CliType = "claude", SubscriptionKey = account, FetchedAt = now,
                 Windows = [new() { Label = "Weekly", UsedPct = 10, ResetAt = now.AddDays(3) }] },
         ]);
         using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
@@ -175,41 +179,31 @@ public sealed class ProviderRoutingHealthTests : IDisposable
         Assert.Empty(ledger.ExecutionUsage(clock.GetUtcNow(), new HashSet<string> { project }));
 
         var clients = new StudioClients(factory, options);
-        await using var remoteFactory = legacyRemoteConfiguration
-            ? new RemoteTaskServerFactory(serverOptions.Value, enrollment.Secret, clients, clock) : null;
-        StandaloneTaskServer.HttpModelRouteAdmission admission;
-        StandaloneTaskServer.TaskServerStore store;
-        if (remoteFactory is not null)
-        {
-            remote.SetResult(remoteFactory.Server);
-            store = remoteFactory.Services.GetRequiredService<StandaloneTaskServer.TaskServerStore>();
-            admission = remoteFactory.Services.GetRequiredService<StandaloneTaskServer.HttpModelRouteAdmission>();
-        }
-        else
-        {
-            var routingClient = new StandaloneTaskServer.TaskServerModelRoutingClient(clients, serverOptions);
-            admission = new StandaloneTaskServer.HttpModelRouteAdmission(routingClient, clock);
-            var publisher = new StandaloneTaskServer.TaskServerModelSelectionPoster(routingClient, serverOptions,
-                NullLogger<StandaloneTaskServer.TaskServerModelSelectionPoster>.Instance);
-            store = new StandaloneTaskServer.TaskServerStore(serverOptions, clock,
-                new StandaloneTaskServer.ApplicationResultFinalizationSummaryGenerator(), null, null,
-                selectionPoster: publisher, modelRouteAdmission: admission);
-            await store.InitializeAsync();
-        }
+        await using var remoteFactory = new RemoteTaskServerFactory(serverOptions.Value, enrollment.Secret, clients, clock);
+        remote.SetResult(remoteFactory.Server);
+        var store = remoteFactory.Services.GetRequiredService<StandaloneTaskServer.TaskServerStore>();
+        var admission = remoteFactory.Services.GetRequiredService<StandaloneTaskServer.HttpModelRouteAdmission>();
         var workspace = await store.CreateWorkspaceAsync(new AgentStudio.TaskServer.Contracts.CreateWorkspaceRequest("Routing"), "test", default);
         var cardProject = await store.CreateProjectAsync(new CreateProjectRequest(workspace.WorkspaceId, project, "ROUTE"),
             "test", default);
-        const string executor = "coding";
-        const string host = "coding-host";
         await store.RegisterRunnerAsync(executor,
             new RegisterRunnerRequest(executor, host, executor, "1.0.0", TaskServerProtocol.Current,
                 [ReviewCapabilities.CodingExecutor]), "test", default);
         await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(executor, executor,
             CapabilityProtocol.CurrentSchemaVersion, now, 300, 1,
             [new(CapabilityProtocol.CodingExecutor, "executor"),
-             new(CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth"),
+             new(CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth",
+                 CredentialGeneration: generation, EffectiveSource: "native-cli-store"),
              new(CapabilityProtocol.CliExecution("claude"), "cli-execution"),
              new(CapabilityProtocol.ModelAcceptance("claude", "claude-sonnet-5"), "model-acceptance")]), executor, default);
+        var principal = await store.EnsureBootstrapPrincipalAsync(executor, TaskServerPrincipalKinds.Runner, null, executor, default);
+        using var quotaClient = remoteFactory.CreateClient(new WebApplicationFactoryClientOptions
+            { BaseAddress = new Uri("https://task-server.test"), HandleCookies = false });
+        quotaClient.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+        quotaClient.DefaultRequestHeaders.Authorization = new("Bearer", principal!.Credential);
+        using var quotaClaim = await quotaClient.PostAsJsonAsync($"/api/v1/runners/{executor}/quota/claim",
+            new HostQuotaClaimRequest(executor, "claude", account, new(account, generation)));
+        quotaClaim.EnsureSuccessStatusCode();
 
         for (var index = 0; index < 5; index++)
         {
@@ -221,6 +215,7 @@ public sealed class ProviderRoutingHealthTests : IDisposable
             var claim = await store.ClaimAsync(new ClaimRequest(executor, executor), executor, default);
             Assert.True(claim.Status == "claimed", claim.Message);
             Assert.NotNull(claim.ModelSelection?.LedgerId);
+            Assert.Equal(account, claim.ModelSelection.AccountQuota?.Binding.SubscriptionKey);
             var runId = claim.Run!.RunId;
             var lease = claim.Lease!;
             var facts = ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(runId, ExecutionAttemptKind.Coding,
@@ -261,6 +256,7 @@ public sealed class ProviderRoutingHealthTests : IDisposable
             {
                 ["TaskServer:DataDirectory"] = options.DataDirectory,
                 ["TaskServer:QuotaAdmissionBaseUrl"] = options.QuotaAdmissionBaseUrl,
+                ["TaskServer:QuotaAdmissionBearerToken"] = options.QuotaAdmissionBearerToken,
                 ["TaskServer:ModelRouteAdmissionEnabled"] = "true",
                 ["TaskServer:ModelSelectionBearerToken"] = legacyToken,
                 ["TaskServer:RequireHostProjectPolicy"] = "false",

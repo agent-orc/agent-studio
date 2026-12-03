@@ -216,12 +216,8 @@ public sealed class RepositoryCredentialSync(
                 ? "This host key may only read repositories."
                 : "This host requires a valid repository host key.";
             detail = $"{problem} Check {RunnerOptions.RepositoryKeyFileVariable} for a host key with permission to {required}.";
-            // Local hosts also poll on installations that use Git credentials outside the App.
-            // Older servers omit the App state, so use the host's key configuration there.
-            if (readOnly || exception.RepositoryAppConnected == true || !string.IsNullOrWhiteSpace(options.RepositoryKeyFile))
-                _accessRefusal = detail;
-            else if (exception.RepositoryAppConnected == false)
-                _accessRefusal = null;
+            // The host opts in through its key file. The server's App connection can serve other hosts.
+            _accessRefusal = readOnly || !string.IsNullOrWhiteSpace(options.RepositoryKeyFile) ? detail : null;
         }
         else if (refusal is not null)
         {

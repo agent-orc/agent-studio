@@ -74,11 +74,23 @@ def prepare(args, token):
         if not credential:
             raise RuntimeError(f"Task Server did not issue {runner_id} credential")
         private_write(target, credential)
-    card = api(args.server_url, token, f"/api/v1/projects/{PROJECT_ID}/tasks", "POST",
+    tasks_path = f"/api/v1/projects/{PROJECT_ID}/tasks"
+    card = api(args.server_url, token, tasks_path, "POST",
                {"title": "Installed first-use fixture", "body": "Run both fixture checks and commit their result log.",
-                "state": "2-ready"})
-    if card.get("state") != "2-ready" or not card.get("taskId") or not card.get("taskKey"):
-        raise RuntimeError("Task Server did not create the ready fixture card")
+                "state": "0-backlog", "cliType": "codex"})
+    if card.get("state") != "0-backlog" or not card.get("taskId") or not card.get("taskKey"):
+        raise RuntimeError("Task Server did not create the fixture card in Backlog")
+    card_path = f"{tasks_path}/{parse.quote(card['taskKey'], safe='')}"
+    # Creating the card with a CLI initializes the studio fields at version 1.
+    # Publish it to Ready only after the runner route is complete.
+    fields = api(args.server_url, token, f"{card_path}/model", "PUT",
+                 {"model": "gpt-6.2-sol", "expectedVersion": 1})
+    api(args.server_url, token, f"{card_path}/thinking-level", "PUT",
+        {"thinkingLevel": "medium", "expectedVersion": fields["version"]})
+    ready = api(args.server_url, token, card_path, "PUT",
+                {"state": "2-ready", "expectedVersion": card["version"]})
+    if ready.get("state") != "2-ready":
+        raise RuntimeError("Task Server did not move the fixture card to Ready")
     private_write(args.card_file, json.dumps({"taskId": card["taskId"], "taskKey": card["taskKey"]}))
     print("Installed first-use card prepared.")
 

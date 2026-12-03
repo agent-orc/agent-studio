@@ -9,6 +9,8 @@ import { SNAPSHOT, FIXTURE_NOW } from '../../src/mockups/usage-chips/app/usage-c
  * lists the Ready cards whose configured model would fall back at the current
  * quota, from GET /api/operator/capacity. A card pinned to a model the
  * installed CLI does not offer is flagged as not offered.
+ * AGT-4653: the same section shows the live review raise threshold beside its
+ * default and one adaptive parallelism recommendation per review executor.
  */
 const shots = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'capacity');
 const NOT_OFFERED = 'Not offered by the installed claude-code 2.1.300.';
@@ -38,6 +40,18 @@ const capacity = {
     queuedCard('SAMPLE-11', 'claude-opus-5', 'Split the import parser'),
     queuedCard('SAMPLE-12', 'claude-opus-4-8', 'Repair the export retry'),
   ],
+  reviewParallelism: {
+    evaluatedAt: '2026-09-25T14:58:00Z', queueDepth: 34, queueStagnant: false, baselineParallelism: 2,
+    raiseQueueDepthThreshold: 1000, defaultRaiseQueueDepthThreshold: 5, raiseOnStagnation: true, gateReserveCores: 4,
+    hosts: [
+      { runnerId: 'runner_5fcea8', hostId: 'kori-review-2', machineKey: 'kernel:kori', action: 'hold',
+        recommendedParallelism: 3, reason: 'queue depth 34 below the raise threshold (1000)',
+        gateColocated: true, planeCpuCores: 24, loadPerCore: 0.74 },
+      { runnerId: 'runner_01', hostId: 'agent-runner-01', machineKey: 'runner:runner_01', action: 'hold',
+        recommendedParallelism: 2, reason: 'raise refused: host saturated: load/core 9.40 at or above 1.00',
+        gateColocated: false, planeCpuCores: 12, loadPerCore: 9.4 },
+    ],
+  },
 };
 
 const claudeCatalog = {
@@ -96,6 +110,17 @@ test('near-exhausted window shows what is left and the two Ready cards that woul
   await expect(retired.getByTestId('usage-detail-capacity-not-offered')).toHaveText('Not offered');
   await expect(section).not.toContainText('update available');
   expect(capacityReads).toBeGreaterThan(0);
+
+  await expect(section.getByTestId('usage-detail-review-parallelism-settings'))
+    .toContainText('Raise threshold 1000 (default 5) · baseline 2 · queue 34');
+  await expect(section.getByTestId('usage-detail-review-parallelism-threshold-warning')).toBeVisible();
+  const reviewHosts = section.getByTestId('usage-detail-review-parallelism-host');
+  await expect(reviewHosts).toHaveCount(2);
+  const kori = section.locator('[data-runner-id="runner_5fcea8"]');
+  await expect(kori.getByTestId('usage-detail-review-parallelism-recommended')).toHaveText('3 slots');
+  await expect(kori).toContainText('gate reserve 4 cores');
+  await expect(section.locator('[data-runner-id="runner_01"]').getByTestId('usage-detail-review-parallelism-reason'))
+    .toContainText('host saturated');
 
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);

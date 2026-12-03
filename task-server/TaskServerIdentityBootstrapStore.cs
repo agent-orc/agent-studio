@@ -75,12 +75,15 @@ public sealed partial class TaskServerStore
                 verdict TEXT NOT NULL,
                 detail TEXT,
                 observed_at TEXT NOT NULL,
+                instance_id TEXT,
                 PRIMARY KEY(project_id, runner_id)
             );
             """, ct);
         await AddColumnIfMissingAsync(connection, "studio_invitations", "invited_by", "TEXT", ct);
         await AddColumnIfMissingAsync(connection, "project_repositories", "repository_visibility", "TEXT", ct);
+        await AddColumnIfMissingAsync(connection, "project_repository_probes", "instance_id", "TEXT", ct);
         await AddColumnIfMissingAsync(connection, "service_enrolments", "repository_write", "INTEGER NOT NULL DEFAULT 0", ct);
+        await AddColumnIfMissingAsync(connection, "service_enrolments", "coding_attachment_json", "TEXT", ct);
         if (await ReadMetaAsync(connection, null, InstallationIdKey, ct) is null)
         {
             await SetMetaAsync(connection, null, InstallationIdKey,
@@ -414,6 +417,12 @@ public sealed partial class TaskServerStore
         var requestedHost = request.HostId is null ? null : RequireIdentifier(request.HostId, "Host id");
         if (requestedHost is not null && !grantsCoding)
             throw new ArgumentException("Host id is supported for coding runner enrolments.");
+        var attachment = request.Attachment;
+        if (attachment is not null && (role != RunnerCredentialRoles.Coding || requestedHost is null
+            || runnerId != $"{requestedHost}-coding" || principalId != $"runner:{runnerId}"
+            || request.RepositoryWrite || !IsAttachmentDigest(attachment.MachineFingerprint)
+            || RequireIdentifier(attachment.ObservedRunnerId, "Observed runner id") == runnerId))
+            throw new ArgumentException("Coding attachment requires a distinct coding identity and a verified machine fingerprint.");
         var ttl = request.TimeToLiveSeconds ?? DefaultEnrolmentTimeToLiveSeconds;
         if (ttl < 30 || ttl > MaximumEnrolmentTimeToLiveSeconds)
             throw new ArgumentException($"TimeToLiveSeconds must be between 30 and {MaximumEnrolmentTimeToLiveSeconds}.");
@@ -433,6 +442,21 @@ public sealed partial class TaskServerStore
                 hostId = await ResolveCodingRoleHostAsync(connection, transaction, runnerId!, requestedHost, ct);
             }
             var existing = await ReadPrincipalAsync(connection, transaction, principalId, ct);
+            if (attachment is not null)
+            {
+                if (!await IsCodingAttachmentHostAsync(connection, transaction, hostId!, runnerId!, attachment, ct))
+                    throw new TaskServerConflictException("coding-attachment-host-mismatch",
+                        "Select an observed review or gate runner in the approved physical CPU and memory allocation.");
+                if (existing is not null || await ScalarAsync(connection, """
+                    SELECT 1 FROM runners WHERE id = $runner
+                    UNION ALL
+                    SELECT 1 FROM service_enrolments WHERE runner_id = $runner AND coding_attachment_json IS NOT NULL
+                       AND (consumed_at IS NOT NULL OR (revoked_at IS NULL AND expires_at > $now))
+                    LIMIT 1;
+                    """, ct, transaction, ("$runner", runnerId), ("$now", Iso(now))) is not null)
+                    throw new TaskServerConflictException("coding-attachment-exists",
+                        "Resume the original coding enrolment operation.");
+            }
             if (existing is not null && (kind != TaskServerPrincipalKinds.Runner
                                          || existing.Kind != kind || existing.RunnerId != runnerId
                                          || existing.RevokedAt is not null))
@@ -451,17 +475,18 @@ public sealed partial class TaskServerStore
                  WHERE principal_id = $principal AND consumed_at IS NULL AND revoked_at IS NULL;
                 INSERT INTO service_enrolments(
                     enrolment_id, code_hash, principal_id, kind, runner_id, created_by, created_at, expires_at,
-                    repository_write, role, bound_host_id)
-                VALUES ($id, $hash, $principal, $kind, $runner, $actor, $now, $expires, $repositoryWrite, $role, $host);
+                    repository_write, role, bound_host_id, coding_attachment_json)
+                VALUES ($id, $hash, $principal, $kind, $runner, $actor, $now, $expires, $repositoryWrite, $role, $host, $attachment);
                 """, ct, transaction, ("$role", role), ("$host", hostId),
+                ("$attachment", attachment is null ? null : JsonSerializer.Serialize(attachment)),
                 ("$id", enrolmentId), ("$hash", HashOneTimeSecret(code)), ("$principal", principalId),
                 ("$kind", kind), ("$runner", runnerId), ("$actor", actorId), ("$now", Iso(now)),
                 ("$expires", Iso(expires)), ("$repositoryWrite", request.RepositoryWrite && kind == TaskServerPrincipalKinds.Runner ? 1 : 0));
             await AuditAsync(connection, transaction, actorId, "enrolment.created", "principal", principalId,
                 JsonSerializer.Serialize(new { enrolmentId, installationId, kind, runnerId, hostId, ttl,
-                    role = grantsCoding ? RunnerCredentialRoles.Coding : role }), ct);
+                    role = grantsCoding ? RunnerCredentialRoles.Coding : role, observedRunnerId = attachment?.ObservedRunnerId }), ct);
         }, ct);
-        return new IssuedEnrolment(enrolmentId, principalId, kind, runnerId, installationId, code, expires, hostId);
+        return new IssuedEnrolment(enrolmentId, principalId, kind, runnerId, installationId, code, expires, hostId, attachment);
     }
 
     public async Task<IReadOnlyList<EnrolmentDto>> ListEnrolmentsAsync(CancellationToken ct)
@@ -510,7 +535,6 @@ public sealed partial class TaskServerStore
             || !request.EnrolmentCode.Trim().StartsWith("enr_", StringComparison.Ordinal))
             throw new StudioAuthenticationException("enrolment-denied", "The enrolment code was not accepted.");
         var codeHash = HashOneTimeSecret(request.EnrolmentCode.Trim());
-        var credential = GenerateCredential();
         var now = UtcNow;
         ExchangedEnrolment? result = null;
         EnrolmentExchangePolicy.Decision decision = EnrolmentExchangePolicy.Decision.Unknown;
@@ -520,7 +544,7 @@ public sealed partial class TaskServerStore
             var installationId = await ReadMetaAsync(connection, transaction, InstallationIdKey, ct) ?? string.Empty;
             await using var command = Command(connection, """
                 SELECT enrolment_id, principal_id, kind, runner_id, expires_at, consumed_at, revoked_at, repository_write,
-                       role, bound_host_id
+                       role, bound_host_id, coding_attachment_json
                   FROM service_enrolments WHERE code_hash = $hash;
                 """, transaction, ("$hash", codeHash));
             await using var reader = await command.ExecuteReaderAsync(ct);
@@ -535,22 +559,49 @@ public sealed partial class TaskServerStore
             var repositoryWrite = found && reader.GetInt64(7) != 0;
             var role = found && !reader.IsDBNull(8) ? reader.GetString(8) : null;
             var hostId = found && !reader.IsDBNull(9) ? reader.GetString(9) : null;
+            var attachment = found && !reader.IsDBNull(10)
+                ? JsonSerializer.Deserialize<CodingRoleAttachmentTarget>(reader.GetString(10)) : null;
             await reader.DisposeAsync();
             var existing = found ? await ReadPrincipalAsync(connection, transaction, principalId, ct) : null;
-            var replaceRunner = existing is not null && kind == TaskServerPrincipalKinds.Runner
+            var installationMatches = string.Equals(installationId, request.ExpectedInstallationId?.Trim(), StringComparison.Ordinal);
+            var hostMatches = hostId is null || runnerId is not null &&
+                (await AssignedRunnerHostAsync(connection, transaction, runnerId, ct) is not { } assigned || assigned == hostId);
+            string credential;
+            if (attachment is not null)
+            {
+                var proof = request.Attachment;
+                hostMatches = hostMatches && proof is not null && proof.EnrolmentId == enrolmentId
+                    && proof.MachineFingerprint == attachment.MachineFingerprint && IsAttachmentDigest(proof.ResumeKey)
+                    && await IsCodingAttachmentHostAsync(connection, transaction, hostId!, runnerId!, attachment, ct);
+                credential = hostMatches
+                    ? AttachmentCredential(enrolmentId!, request.EnrolmentCode, proof!.ResumeKey)
+                    : string.Empty;
+                if (consumed && !revoked && hostMatches && installationMatches
+                    && existing?.BoundHostId == hostId
+                    && await ResumeCodingAttachmentAsync(connection, transaction, existing, credential, now, ct) is { } resumed)
+                {
+                    result = new ExchangedEnrolment(installationId, resumed);
+                    return;
+                }
+            }
+            else
+            {
+                // A legacy token must never be treated as an attachment.
+                hostMatches &= request.Attachment is null;
+                credential = GenerateCredential();
+            }
+            var replaceRunner = attachment is null && existing is not null && kind == TaskServerPrincipalKinds.Runner
                                 && existing.Kind == kind && existing.RunnerId == runnerId
                                 && existing.RevokedAt is null;
             var principalExists = found && !replaceRunner
                 && (existing is not null || runnerId is not null && await ScalarAsync(connection,
                     "SELECT 1 FROM principals WHERE runner_id = $runner;", ct, transaction, ("$runner", runnerId)) is not null);
-            var hostMatches = hostId is null || runnerId is not null &&
-                (await AssignedRunnerHostAsync(connection, transaction, runnerId, ct) is not { } assigned || assigned == hostId);
             if (runnerId is not null && (hostId is not null || role is not null))
                 principalExists |= !await RunnerRoleMatchesAsync(connection, transaction,
                     runnerId, existing?.Role, hostId is not null ? RunnerCredentialRoles.Coding : role!, ct);
             decision = EnrolmentExchangePolicy.Decide(
                 found, consumed, revoked, expiresAt, now,
-                string.Equals(installationId, request.ExpectedInstallationId?.Trim(), StringComparison.Ordinal),
+                installationMatches,
                 principalExists, hostMatches);
             if (decision != EnrolmentExchangePolicy.Decision.Issue)
             {
@@ -585,6 +636,8 @@ public sealed partial class TaskServerStore
             else
                 await InsertPrincipalAsync(connection, transaction, principalId, kind, scopes, runnerId, credential, now, ct,
                     role, credentialExpiresAt, hostId);
+            if (attachment is not null)
+                await AddCodingAttachmentToHostEnrolmentAsync(connection, transaction, hostId!, runnerId!, now, ct);
             await ExecuteAsync(connection,
                 "UPDATE service_enrolments SET consumed_at = $now WHERE enrolment_id = $id;",
                 ct, transaction, ("$now", Iso(now)), ("$id", enrolmentId));
@@ -621,6 +674,7 @@ public sealed partial class TaskServerStore
         if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.TaskKeyPrefix)
             || string.IsNullOrWhiteSpace(request.WorkspaceId))
             throw new ArgumentException("Workspace id, project name and task key prefix are required.");
+        var pin = request.PinnedRunnerId is null ? null : RequireIdentifier(request.PinnedRunnerId, "Pinned runner id");
         var url = ProjectRepositoryPolicy.Canonicalize(request.RepositoryUrl);
         var repositoryId = RepositoryIdentityContract.FromUrl(url)!;
         var integrationRef = ProjectRepositoryPolicy.RequireRef(request.IntegrationRef, "Integration ref");
@@ -663,7 +717,8 @@ public sealed partial class TaskServerStore
             {
                 if (projectMatches && existing.RepositoryUrl == url && existing.IntegrationRef == integrationRef
                     && existing.ReleaseRef == releaseRef && existing.DeliveryPolicy == policy
-                    && existing.RepositoryVisibility == visibility)
+                    && existing.RepositoryVisibility == visibility
+                    && (pin is null || (await ReadProjectPlacementAsync(connection, transaction, projectId, ct))?.PinnedRunnerId == pin))
                     return;
                 throw new TaskServerConflictException(
                     "project-repository-registered",
@@ -676,9 +731,20 @@ public sealed partial class TaskServerStore
                     "repository-owned-by-other-project",
                     $"Repository is already registered to project '{owner}'.");
             if (!projectExists)
+            {
+                if (await ScalarAsync(connection, "SELECT 1 FROM workspaces WHERE id = $workspace;",
+                    ct, transaction, ("$workspace", request.WorkspaceId)) is null)
+                    throw new ArgumentException("The selected workspace no longer exists.");
+                if (await ScalarAsync(connection, "SELECT 1 FROM projects WHERE task_key_prefix = $prefix OR name = $name;",
+                    ct, transaction, ("$prefix", request.TaskKeyPrefix.Trim().ToUpperInvariant()), ("$name", request.Name.Trim())) is not null)
+                    throw new TaskServerConflictException("project-identity-in-use", "Project name or short code is already in use.");
                 await CreateProjectInTransactionAsync(connection, transaction,
                     new CreateProjectRequest(request.WorkspaceId, request.Name, request.TaskKeyPrefix, projectId),
                     projectId, actorId, Iso(now), ct);
+            }
+            if (pin is not null)
+                await SetProjectPlacementAsync(connection, transaction, projectId,
+                    new UpdateProjectPlacementRequest([], pin, 1, 0), actorId, ct);
             await ExecuteAsync(connection, """
                 INSERT INTO project_repositories(
                     project_id, repository_id, repository_url, integration_ref, release_ref,
@@ -762,26 +828,28 @@ public sealed partial class TaskServerStore
         var verdict = string.Empty;
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
+            if (probe.InstanceId is not null)
+                await ValidateRunnerAsync(connection, transaction, runner, probe.InstanceId, ct);
             // Judge the receipt against the registration read in the same write
             // transaction, so a concurrently deleted project cannot leave a receipt behind.
             var registration = await ReadProjectRepositoryAsync(connection, transaction, projectId, ct)
                                ?? throw new KeyNotFoundException("Project has no registered repository.");
             verdict = ProjectRepositoryPolicy.DecideProbe(registration.RepositoryUrl, probe, readOnly);
             await ExecuteAsync(connection, """
-                INSERT INTO project_repository_probes(project_id, runner_id, admitted, verdict, detail, observed_at)
-                VALUES ($project, $runner, $admitted, $verdict, $detail, $now)
+                INSERT INTO project_repository_probes(project_id, runner_id, admitted, verdict, detail, observed_at, instance_id)
+                VALUES ($project, $runner, $admitted, $verdict, $detail, $now, $instance)
                 ON CONFLICT(project_id, runner_id) DO UPDATE SET
                     admitted = excluded.admitted, verdict = excluded.verdict,
-                    detail = excluded.detail, observed_at = excluded.observed_at;
+                    detail = excluded.detail, observed_at = excluded.observed_at, instance_id = excluded.instance_id;
                 """, ct, transaction,
                 ("$project", projectId), ("$runner", runner),
                 ("$admitted", ProjectRepositoryProbeVerdicts.IsAdmitted(verdict) ? 1 : 0),
-                ("$verdict", verdict), ("$detail", detail), ("$now", Iso(now)));
+                ("$verdict", verdict), ("$detail", detail), ("$now", Iso(now)), ("$instance", probe.InstanceId));
             await AuditAsync(connection, transaction, $"runner:{runner}", "project.repository-probed", "project", projectId,
                 JsonSerializer.Serialize(new { runner, verdict }), ct);
         }, ct);
         return new ProjectRepositoryProbeDto(
-            projectId, runner, ProjectRepositoryProbeVerdicts.IsAdmitted(verdict), verdict, detail, now);
+            projectId, runner, ProjectRepositoryProbeVerdicts.IsAdmitted(verdict), verdict, detail, now, probe.InstanceId);
     }
 
     public async Task<IReadOnlyList<ProjectRepositoryProbeDto>> ListProjectRepositoryProbesAsync(
@@ -789,7 +857,7 @@ public sealed partial class TaskServerStore
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
-            SELECT project_id, runner_id, admitted, verdict, detail, observed_at
+            SELECT project_id, runner_id, admitted, verdict, detail, observed_at, instance_id
               FROM project_repository_probes WHERE project_id = $project ORDER BY runner_id;
             """, ("$project", projectId));
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -797,7 +865,8 @@ public sealed partial class TaskServerStore
         while (await reader.ReadAsync(ct))
             result.Add(new ProjectRepositoryProbeDto(
                 reader.GetString(0), reader.GetString(1), reader.GetInt64(2) != 0, reader.GetString(3),
-                reader.IsDBNull(4) ? null : reader.GetString(4), Parse(reader.GetString(5))));
+                reader.IsDBNull(4) ? null : reader.GetString(4), Parse(reader.GetString(5)),
+                reader.IsDBNull(6) ? null : reader.GetString(6)));
         return result;
     }
 

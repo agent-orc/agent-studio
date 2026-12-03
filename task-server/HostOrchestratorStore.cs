@@ -88,6 +88,18 @@ public sealed partial class TaskServerStore
                     ("$observed", Iso(request.ObservedAt)),
                     ("$received", Iso(receivedAt)),
                     ("$json", reportJson));
+                if (IsCodingPlacementHost(request.HostId))
+                {
+                    var coding = request.CodingPlacement;
+                    // Age is judged on the Task Server clock: a runner clock that leads the
+                    // server must not zero the slots, and the stored poll ages from receipt.
+                    var fresh = coding is not null
+                        && receivedAt - request.ObservedAt < HostPlacementPolicy.CodingPollLifetime;
+                    var free = fresh ? Math.Max(0, request.Capacity.Free - request.Capacity.Queued) : 0;
+                    await SaveCodingPollAsync(connection, transaction, runnerId, request.InstanceId, free,
+                        coding?.RequiredCapabilities, coding?.AllocationVersion, coding?.PhysicalLaunchReady ?? false,
+                        receivedAt, ct, request.Sequence);
+                }
                 acceptedSequence = request.Sequence;
                 await AuditAsync(connection, transaction, actorId, "host.report.accepted", "runner", runnerId,
                     JsonSerializer.Serialize(new
@@ -160,6 +172,7 @@ public sealed partial class TaskServerStore
         RequireAdmission();
         ValidateHostContract(request.SchemaVersion);
         WorkPermitAcceptanceDto? response = null;
+        string? codingPlacementRefusal = null;
 
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
@@ -273,6 +286,36 @@ public sealed partial class TaskServerStore
                 grant = reservation.Grant;
             }
 
+            HostPlacementDecision? codingDecision = null;
+            CodingPlacementEvidence? codingEvidence = null;
+            if (IsCodingPlacementCohort(request.HostId, projectId))
+            {
+                var poll = await ReadCodingPollAsync(connection, transaction, request.HostId,
+                    request.RunnerId, request.InstanceId, ct);
+                ProjectPlacementDto? placement = null;
+                string? refusal = "coding-poll-stale";
+                var allocationAcknowledged = capacity is not null
+                    && request.RuntimeCapacityAppliedVersion == capacity.AllocationVersion;
+                if (poll?.ReportSequence == request.ReportSequence && HostPlacementPolicy.IsFresh(
+                    poll.ObservedAt, UtcNow, HostPlacementPolicy.CodingPollLifetime))
+                {
+                    (placement, refusal) = await EvaluatePlacementPollAsync(connection, transaction, request.HostId,
+                        request.RunnerId, projectId, poll, ct);
+                }
+                (codingDecision, codingEvidence) = await EvaluateHostPlacementAsync(connection, transaction,
+                    request.HostId, request.RunnerId, request.InstanceId, poll?.Required,
+                    taskId, projectId, placement, allocationAcknowledged, ct, refusal);
+                if (codingEvidence is { CanaryEnforced: true }
+                    && (!codingDecision.Eligible || codingDecision.WarmPreferenceActive))
+                {
+                    codingPlacementRefusal = codingEvidence.Reason;
+                    await RecordPlacementShadowAsync(connection, transaction, taskId, request.RunnerId,
+                        request.HostId, "empty", codingDecision, capacity?.AllocationVersion ?? 0,
+                        0, null, null, UtcNow, ct, codingEvidence);
+                    return;
+                }
+            }
+
             var fence = Convert.ToInt64(await ScalarAsync(connection,
                 "SELECT last_fence FROM fence_counters WHERE task_id = $task;", ct, transaction, ("$task", taskId))
                 ?? 0L, CultureInfo.InvariantCulture) + 1;
@@ -346,10 +389,20 @@ public sealed partial class TaskServerStore
                     projectId,
                     hostProjectPolicyVersion = hostProjectPolicy?.Version,
                 }), ct);
+            if (IsCodingPlacementHost(request.HostId))
+                await ConsumeCodingPollSlotAsync(connection, transaction, request.RunnerId, ct);
+            if (codingDecision is not null)
+                await RecordPlacementShadowAsync(connection, transaction, taskId, request.RunnerId, request.HostId,
+                    "claimed", codingDecision, capacity?.AllocationVersion ?? 0, grant?.HalfCores
+                        ?? PhysicalHostReservationPolicy.LegacyCodingHalfCores, leaseId, fence, now, ct, codingEvidence);
             response = await ReadPermitAcceptanceAsync(
                 connection, transaction, permitId, createdRunId, "accepted", ct);
         }, ct);
 
+        if (codingPlacementRefusal is not null)
+            throw new TaskServerConflictException(
+                codingPlacementRefusal == "warm-repository-preference" ? codingPlacementRefusal : "coding-placement-refused",
+                $"Host placement refused: {codingPlacementRefusal}.");
         return response!;
     }
 
@@ -398,6 +451,17 @@ public sealed partial class TaskServerStore
         return response!;
     }
 
+    private async Task EnsureHostPostStepLeaseCurrentAsync(
+        SqliteConnection connection, SqliteTransaction transaction, LeaseDto lease, CancellationToken ct)
+    {
+        // Each caller validates the exact lease before checking handoff custody.
+        // A replacement host can finish post-processing for a secured result.
+        if (await ReadResultHandoffAsync(connection, transaction, lease.RunId, ct) is not null)
+            await EnsureOutboxLeaseCurrentAsync(connection, transaction, lease, ct);
+        else
+            await EnsureLeaseCurrentAsync(connection, transaction, lease, ct);
+    }
+
     public async Task<PostStepClaimResponse> ClaimPostStepAsync(
         string runId,
         string stepExecutionId,
@@ -422,7 +486,7 @@ public sealed partial class TaskServerStore
                 request.LeaseInstanceId ?? request.InstanceId,
                 request.LeaseId,
                 request.RunFence);
-            await EnsureLeaseCurrentAsync(connection, transaction, lease, ct);
+            await EnsureHostPostStepLeaseCurrentAsync(connection, transaction, lease, ct);
 
             var step = await ReadPostStepAsync(connection, transaction, runId, stepExecutionId, ct);
             if (!string.Equals(step.EligibleRunnerId, request.RunnerId, StringComparison.Ordinal))
@@ -499,7 +563,7 @@ public sealed partial class TaskServerStore
                 request.LeaseInstanceId ?? request.InstanceId,
                 request.LeaseId,
                 request.RunFence);
-            await EnsureLeaseCurrentAsync(connection, transaction, lease, ct);
+            await EnsureHostPostStepLeaseCurrentAsync(connection, transaction, lease, ct);
             var step = await ReadPostStepAsync(connection, transaction, runId, stepExecutionId, ct);
 
             if (step.Status == "completed")

@@ -1,0 +1,53 @@
+@let r = readiness();
+<section class="coding-readiness" data-testid="coding-readiness" [attr.data-claims]="r.claims" aria-labelledby="coding-readiness-title">
+  <header class="coding-readiness__head">
+    <h4 id="coding-readiness-title">Coding readiness</h4>
+    <app-status-indicator [tone]="r.claims === 'open' ? 'success' : 'warning'"
+      [label]="r.claims === 'open' ? 'Coding claims open' : 'Coding claims closed'" [detail]="r.claimsDetail"
+      [compact]="true" testId="coding-readiness-claims" />
+    <span class="coding-readiness__reason" data-testid="coding-readiness-claims-detail">{{ r.claimsDetail }}</span>
+  </header>
+  @if (r.nextOwnerStep; as step) {
+    <div class="coding-readiness__next" data-testid="coding-readiness-next">
+      @if (owner()) {
+        <span>Next Owner step</span>
+        @switch (step.ownerAction!.kind) {
+          @case ('link') {
+            <a class="btn btn--primary" data-testid="coding-readiness-next-action"
+               [attr.href]="$any(step.ownerAction).href">{{ step.ownerAction!.label }}</a>
+          }
+          @case ('sign-in') {
+            <button type="button" class="btn btn--primary" data-testid="coding-readiness-next-action"
+                    (click)="openSignIn(step.ownerAction!)">{{ step.ownerAction!.label }}</button>
+          }
+        }
+      } @else {
+        <span data-testid="coding-readiness-waits-for-owner">Waits for the Owner: {{ step.ownerAction!.label }}.</span>
+      }
+    </div>
+  }
+  <dl class="coding-readiness__proofs">
+    @for (proof of r.proofs; track proof.key) {
+      <div [attr.data-testid]="'coding-proof-' + proof.key" [attr.data-state]="proof.state">
+        <dt>{{ proof.label }}</dt>
+        <dd>
+          <app-status-indicator [tone]="tone(proof.state)" [label]="proof.state" [compact]="true"
+            [testId]="'coding-proof-state-' + proof.key" />
+          <span class="coding-readiness__detail">{{ proof.detail }}</span>
+          @if (proof.checkedAt) {
+            <span class="coding-readiness__checked" [attr.title]="proof.checkedAt">Checked {{ proof.checkedAt | date:'short' }}</span>
+          }
+          @if (owner() && proof.ownerAction && proof !== r.nextOwnerStep) {
+            @if (proof.ownerAction.kind === 'link') {
+              <a class="btn btn--ghost" [attr.data-testid]="'coding-proof-action-' + proof.key"
+                 [attr.href]="proof.ownerAction.href">{{ proof.ownerAction.label }}</a>
+            } @else {
+              <button type="button" class="btn btn--ghost" [attr.data-testid]="'coding-proof-action-' + proof.key"
+                      (click)="openSignIn(proof.ownerAction)">{{ proof.ownerAction.label }}</button>
+            }
+          }
+        </dd>
+      </div>
+    }
+  </dl>
+</section>

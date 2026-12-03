@@ -67,6 +67,8 @@ internal sealed record ProjectUrlLocalPreviewPermission(string ProjectId, string
             && IPAddress.IsLoopback(address.IsIPv4MappedToIPv6 ? address.MapToIPv4() : address);
 }
 
+internal sealed class ProjectUrlDestinationDeniedException() : HttpRequestException("Project URL destination is not allowed.");
+
 /// <summary>
 /// Shared transport for Project URL preview and readiness. Resolve once per
 /// connection and pass only checked IP endpoints to the socket, never a host
@@ -125,22 +127,28 @@ internal sealed class ProjectUrlDestinationConnector
         if (!request.Options.TryGetValue(ProjectUrlOption, out var owner)
             || string.IsNullOrWhiteSpace(owner.ProjectId) || string.IsNullOrWhiteSpace(owner.UrlId)
             || request.RequestUri is not { } target) return null;
-        var project = findProject(owner.ProjectId);
-        var url = project?.Urls.FirstOrDefault(row => row.Id == owner.UrlId);
+        return ResolvePermission(findProject(owner.ProjectId), owner.UrlId, target, getProcess);
+    }
+
+    internal static ProjectUrlLocalPreviewPermission? ResolvePermission(ProjectRecord? project, string urlId, Uri target,
+        Func<string, string, ProjectUrlProcessSnapshot?> getProcess)
+    {
+        var url = project?.Urls.FirstOrDefault(row => row.Id == urlId);
         return project is null || url is null ? null
-            : LocalPermission(project, url, getProcess(owner.ProjectId, owner.UrlId), target);
+            : LocalPermission(project, url, getProcess(project.Id, urlId), target);
     }
 
     internal async Task<Stream> ConnectAsync(Uri target, ProjectUrlLocalPreviewPermission? permission,
         CancellationToken cancellationToken)
     {
         if (target.Scheme is not ("http" or "https") || !string.IsNullOrEmpty(target.UserInfo))
-            throw new HttpRequestException("Project URL destination is not allowed.");
+            throw new ProjectUrlDestinationDeniedException();
         var host = target.IdnHost.Trim('[', ']');
         var addresses = IPAddress.TryParse(host, out var literal) ? [literal] : await _resolve(host, cancellationToken);
         SocketException? last = null;
         foreach (var address in addresses)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!HealthCheckAddressPolicy.Allows(address, allowPrivateNetwork: false)
                 && permission?.Allows(target, address) != true) continue;
             try
@@ -153,7 +161,9 @@ internal sealed class ProjectUrlDestinationConnector
                 last = ex;
             }
         }
-        throw new HttpRequestException("Project URL destination is blocked or unreachable.", last);
+        if (last is null && addresses.Length > 0)
+            throw new ProjectUrlDestinationDeniedException();
+        throw new HttpRequestException("Project URL destination is unreachable.", last);
     }
 
     internal SocketsHttpHandler CreateHandler(Func<HttpRequestMessage, ProjectUrlLocalPreviewPermission?> permission) => new()

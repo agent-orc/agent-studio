@@ -68,7 +68,7 @@ public sealed class StructureRuntimeSampler(IConfiguration config, StudioSelfObs
                 {
                     var card = index?.Resolve(lease.CardKey);
                     var project = card is null ? null : projects.FindByIdOrDisplayName(card.ProjectName);
-                    return lease with { ProjectId = project?.Id, CardId = card?.Id };
+                    return lease with { ProjectId = project?.Id, CardId = card?.Id, CardReference = card?.Key ?? card?.Id };
                 }).ToArray()
             };
         }

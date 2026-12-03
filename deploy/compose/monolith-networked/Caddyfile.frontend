@@ -16,16 +16,6 @@
             header_up Host {$STUDIO_DOMAIN}
             header_down -X-Agent-Studio-Tag
             header_down -X-Agent-Studio-Commit
-            # Hold new requests while the API container is replaced (AGT-4548).
-            # Caddy retries only requests it could not dial, so a write that
-            # reached the API is never sent twice. 90s covers the adapter's
-            # 10s stop grace plus 70s health wait (EDGE_HOLD_SECONDS) and
-            # stays below the 100s Cloudflare origin timeout.
-            lb_try_duration 90s
-            lb_try_interval 250ms
-            transport http {
-                dial_timeout 2s
-            }
         }
     }
 
@@ -34,16 +24,6 @@
         reverse_proxy api:5031 {
             header_up X-Forwarded-Proto https
             header_up X-Forwarded-For {client_ip}
-            # Hold new requests while the API container is replaced (AGT-4548).
-            # Caddy retries only requests it could not dial, so a write that
-            # reached the API is never sent twice. 90s covers the adapter's
-            # 10s stop grace plus 70s health wait (EDGE_HOLD_SECONDS) and
-            # stays below the 100s Cloudflare origin timeout.
-            lb_try_duration 90s
-            lb_try_interval 250ms
-            transport http {
-                dial_timeout 2s
-            }
             # Stream SignalR and server-sent responses without buffering.
             flush_interval -1
         }
@@ -63,7 +43,8 @@
         }
         # Hashed bundles of earlier releases stay available to open tabs
         # (AGT-4548). The deploy adapter stages them in the read-only
-        # retained directory; index.html always comes from this release.
+        # retained directory. Shared URLs have identical bytes in both roots,
+        # and index.html always comes from this release.
         @current file {
             root /srv/studio
             try_files {path}

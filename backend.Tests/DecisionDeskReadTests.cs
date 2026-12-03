@@ -17,7 +17,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class DecisionDeskReadTests : IDisposable
+public sealed partial class DecisionDeskReadTests : IDisposable
 {
     private const string Project = "alpha";
     private const string Route = "/api/operator/attention/detail";
@@ -221,6 +221,12 @@ public sealed class DecisionDeskReadTests : IDisposable
         Assert.Equal(uncovered, Value(proof, "uncoveredPublication"));
         Assert.Equal(Value(proof, "reason"), Value(delivery["stop"]!, "reason"));
         Assert.Contains("No covering gate", Value(proof, "reason"));
+        var step = detail["personStep"]!;
+        Assert.Equal("publication-proof", Value(step, "kind"));
+        Assert.Equal(uncovered, Value(step, "subject"));
+        Assert.Equal($"POST /api/projects/{Value(detail, "project")}/operator-candidate-verifications", Value(step, "request"));
+        Assert.Equal(key, StepEvidence(step, "Affected cards"));
+        Assert.False(step["canAct"]!.GetValue<bool>());
         Assert.DoesNotContain(detail["permittedActions"]!.AsArray(), action => Value(action!, "id").StartsWith("accept"));
 
         explanation = "The covering gate reported a failure on the later publication.";
@@ -392,7 +398,8 @@ public sealed class DecisionDeskReadTests : IDisposable
         ];
     }
 
-    private WebApplicationFactory<Program> Build(bool networked = false)
+    private WebApplicationFactory<Program> Build(bool networked = false,
+        Action<IConfigurationBuilder>? configure = null, Action<IServiceCollection>? servicesForTest = null)
     {
         Directory.CreateDirectory(Repository);
         var factory = new TestHostFactory().WithWebHostBuilder(builder =>
@@ -403,21 +410,23 @@ public sealed class DecisionDeskReadTests : IDisposable
                 ["TaskRepository"] = _root,
                 ["Security:Profile"] = networked ? "networked" : "local",
                 ["AllowedHosts"] = "studio.test",
-                ["Secrets:KeyFile"] = Path.Combine(_root, "secrets.kek"),
+                ["Secrets:KeyFile"] = _root + ".kek",
                 ["WatchPaths:0:Name"] = Project,
                 ["WatchPaths:0:Path"] = Store,
                 ["WatchPaths:0:RootPath"] = Repository,
                 ["WatchPaths:0:RepositoryPath"] = Repository,
             }));
+            if (configure is not null) builder.ConfigureAppConfiguration((_, config) => configure(config));
             builder.ConfigureTestServices(services =>
             {
                 TestHostFactory.RemoveBackgroundHostedServices(services);
                 services.Replace(ServiceDescriptor.Singleton<TimeProvider>(new FakeTimeProvider(new DateTimeOffset(At))));
                 services.AddSingleton<IOperatorDecisionFactSource>(new FixtureNotice());
+                servicesForTest?.Invoke(services);
             });
         });
         var projects = factory.Services.GetRequiredService<ProjectRegistry>();
-        projects.EnsureProjectForStorage(Store, Project, "default");
+        projects.EnsureProjectForStorage(Store, Project, DefaultWorkspace.Id);
         if (networked) projects.EnsureProjectForStorage(Path.Combine(_root, "beta-tasks"), "beta", "default");
         factory.Services.GetRequiredService<TaskScannerService>().ScanAllJobs();
         return factory;
@@ -481,5 +490,6 @@ public sealed class DecisionDeskReadTests : IDisposable
     public void Dispose()
     {
         if (Directory.Exists(_root)) Directory.Delete(_root, recursive: true);
+        File.Delete(_root + ".kek");
     }
 }

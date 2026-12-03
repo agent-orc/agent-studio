@@ -397,8 +397,7 @@ public sealed partial class TaskServerStore
             bridge.Queued != 0 || Convert.ToBoolean(protectedQueued), held is not null,
             physical is not null || AuthorCheckPolicy.HasGrantRoom(legacyBudget.Occupied, legacyBudget.Limit, reserved: 1));
         var placement = HostPlacementPolicy.Decide(host, "post", pilot.ProjectId,
-            ["os:linux", "executor:container", "toolchain:" + profile.Image], now, now,
-            TimeSpan.Zero, false, capacity.AllocationVersion == request.RuntimeCapacityAppliedVersion, room);
+            ["os:linux", "executor:container", "toolchain:" + profile.Image], now, capacity.AllocationVersion == request.RuntimeCapacityAppliedVersion, room);
         if (!placement.Eligible) return null;
 
         var reservations = physical is null

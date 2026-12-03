@@ -9,6 +9,12 @@ public static class RemoteRunRequeuePolicy
 {
     public static RemoteRunRequeueDecision Decide(RemoteRunRequeueFacts facts)
     {
+        if (facts.CompletionPending)
+            return new RemoteRunRequeueDecision(
+                RemoteRunRequeueAction.KeepProgress,
+                "remote-completion-pending",
+                "the current fenced attempt owns pending completion");
+
         if (facts.SecondsSinceLastAuthorityActivity < facts.GraceSeconds)
             return new RemoteRunRequeueDecision(
                 RemoteRunRequeueAction.WaitForGrace,
@@ -26,7 +32,7 @@ public static class RemoteRunRequeuePolicy
             return new RemoteRunRequeueDecision(
                 RemoteRunRequeueAction.KeepProgress,
                 "remote-runner-still-active",
-                "the assigned runner reports that the original run process is still active");
+                "the assigned runner reports that the original attempt still has work or a result to deliver");
 
         return new RemoteRunRequeueDecision(
             RemoteRunRequeueAction.Requeue,
@@ -39,7 +45,8 @@ public sealed record RemoteRunRequeueFacts(
     double SecondsSinceLastAuthorityActivity,
     double GraceSeconds,
     bool RunnerRespondedWithActiveSet,
-    bool RunnerReportsTaskActive);
+    bool RunnerReportsTaskActive,
+    bool CompletionPending = false);
 
 public sealed record RemoteRunRequeueDecision(
     RemoteRunRequeueAction Action,

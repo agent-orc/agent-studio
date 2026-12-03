@@ -356,6 +356,7 @@ export class RemoteHostsService {
               capabilityHealth: snapshot.capabilities,
               pinnedCodingProviders: snapshot.pinnedCodingProviders ?? [],
               heldCapabilities: snapshot.heldCapabilities ?? [],
+              providerAuthorizationVetoes: snapshot.providerAuthorizationVetoes ?? [],
               capabilities: snapshot.capabilities.map(capability =>
                 capability.version ? `${capability.key} ${capability.version}` : capability.key),
               gitPushStatus,

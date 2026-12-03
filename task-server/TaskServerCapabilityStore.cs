@@ -614,6 +614,17 @@ public sealed partial class TaskServerStore
                     ReadReleaseIdentity(reader, 13)));
         }
 
+        var vetoes = new List<(string HostId, string Provider)>();
+        await using (var command = Command(connection, $"""
+            SELECT DISTINCT failed.host_id, capability.capability_key
+            {ActiveProviderAuthorizationVetoSql}
+            ORDER BY failed.host_id, capability.capability_key;
+            """, ("$now", Iso(UtcNow))))
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+            while (await reader.ReadAsync(ct))
+                vetoes.Add((reader.GetString(0), reader.GetString(1)["provider-auth:".Length..]));
+        var vetoesByHost = vetoes.ToLookup(veto => veto.HostId, veto => veto.Provider, StringComparer.Ordinal);
+
         var result = new List<RunnerCapabilitySnapshotDto>();
         foreach (var runner in runners)
         {
@@ -819,6 +830,7 @@ public sealed partial class TaskServerStore
                 Release: runner.Release,
                 ActiveGateCount: activeGateCount,
                 Containers: telemetry?.Containers,
+                ProviderAuthorizationVetoes: vetoesByHost[runner.HostId].ToArray(),
                 PinnedCodingProviders: pinnedCodingProviders));
         }
         return result;
@@ -912,8 +924,15 @@ public sealed partial class TaskServerStore
         string runnerId,
         string hostId,
         IReadOnlyList<string>? requested,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool healthyOnly = false)
     {
+        if (await CodingRoleRemovalStateAsync(connection, transaction, runnerId, ct) is { } removal)
+            return CapabilityAdmission.Blocked(
+                removal == CodingRoleRemovalStates.Draining
+                    ? HostAdmissionReasons.CodingRoleDraining
+                    : HostAdmissionReasons.CodingRoleRemoved,
+                $"Coding role '{runnerId}' is {removal}; it takes no new claims.");
         var host = await ReadHostAdmissionAsync(connection, transaction, hostId, ct);
         if (host.AutomaticDrainAt is not null)
             return CapabilityAdmission.Blocked(
@@ -965,6 +984,9 @@ public sealed partial class TaskServerStore
                 return CapabilityAdmission.Blocked(
                     HostAdmissionReasons.ForCapability(key, HostAdmissionReasons.CapabilityUnavailable),
                     CapabilityMismatchMessage(key, capability));
+            if (healthyOnly && capability.HealthState != CapabilityHealthStates.Healthy)
+                return CapabilityAdmission.Blocked(HostAdmissionReasons.CapabilityDraining,
+                    $"Required capability '{key}' is not healthy.");
             if (capability.HealthState == CapabilityHealthStates.Draining)
             {
                 if (capability.CooldownUntil is null || capability.CooldownUntil > UtcNow)
