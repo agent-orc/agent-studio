@@ -43,15 +43,19 @@ public sealed partial class TaskServerStore
             if (requiresReconfirmation && observation.Generation is null)
                 return;
 
-            var registry = await ReadProviderAccountEvidenceAsync(connection, transaction, host,
-                request.InstanceId, provider, observation.Generation, ct);
             var claimedGeneration = observation.Generation;
+            var evidence = await ReadProviderAccountEvidenceAsync(connection, transaction, host,
+                request.InstanceId, provider, ct);
+            var registry = evidence.Where(record => record.Generation == claimedGeneration).ToList();
+            if (claimedGeneration is not null && registry.Count == 0
+                && evidence.Any(record => SupersedesProviderAccountGeneration(record, claimedGeneration)))
+                return;
+
             if (sameInstance
                 && previous is { Confidence: "unknown" or "owner-confirmed" }
                 && previous.Generation is { } currentGeneration && currentGeneration != claimedGeneration)
             {
-                var currentEvidence = await ReadProviderAccountEvidenceAsync(connection, transaction, host,
-                    request.InstanceId, provider, currentGeneration, ct);
+                var currentEvidence = evidence.Where(record => record.Generation == currentGeneration).ToList();
                 // A claim cannot replace the registry generation awaiting confirmation.
                 if (claimedGeneration is null)
                 {
@@ -59,9 +63,7 @@ public sealed partial class TaskServerStore
                         return;
                 }
                 else if (requiresReconfirmation ? currentEvidence.Count > 0 || registry.Count == 0
-                    : currentEvidence.Any(record => record.Supersedes == claimedGeneration)
-                        || (currentEvidence.Count > 0
-                            && IsOlderNativeAccountGeneration(claimedGeneration, currentGeneration)))
+                    : currentEvidence.Any(record => SupersedesProviderAccountGeneration(record, claimedGeneration)))
                     return;
             }
 
@@ -74,7 +76,8 @@ public sealed partial class TaskServerStore
             var confidence = "unknown";
             if (sameHost && previous!.Confidence == "owner-confirmed" && observation.Generation is not null)
             {
-                requiresReconfirmation = registry.Any(record => ContradictsConfirmation(prior!, record,
+                var priorIdentity = sameInstance || sameIdentity ? prior : null;
+                requiresReconfirmation = registry.Any(record => ContradictsConfirmation(priorIdentity, record,
                     previous.SubscriptionKey));
                 var digestlessRefresh = observation.Digest is null
                     && (sameInstance || registry.Any(record => record.AccountRef == previous.SubscriptionKey));
@@ -95,9 +98,9 @@ public sealed partial class TaskServerStore
             var binding = new ProviderAccountBindingDto(host, runnerId, provider, observation.Digest,
                 observation.Generation, confidence, key, registry.Count > 0,
                 previous?.Revision ?? "", previous?.ObservedAt ?? UtcNow, requiresReconfirmation);
-            var keepIdentity = observation.Digest is null && sameHost
+            var keepIdentity = observation.Digest is null && sameInstance
                 && (confidence == "owner-confirmed" || requiresReconfirmation
-                    || (sameInstance && previous!.Generation == observation.Generation));
+                    || previous!.Generation == observation.Generation);
             var isAlias = observation.IsAlias || (keepIdentity && prior!.IsAlias);
             var rememberedDigest = keepIdentity ? prior!.LastIdentifiedDigest : null;
             if (binding != previous || prior is null || prior.InstanceId != request.InstanceId
@@ -194,13 +197,17 @@ public sealed partial class TaskServerStore
                     """, ct, transaction, ("$runner", runnerId), ("$instance", prior.InstanceId),
                     ("$host", prior.Binding.HostId), ("$cutoff", Iso(UtcNow - AccountBindingFreshness))) is null)
                 throw new TaskServerConflictException("stale-account-binding", "The provider account observation is no longer current.");
-            var registry = await ReadProviderAccountEvidenceAsync(connection, transaction, prior.Binding.HostId,
-                prior.InstanceId, provider, prior.Binding.Generation, ct);
             var replay = prior.Binding is { Confidence: "owner-confirmed" }
                 && prior.Binding.SubscriptionKey == request.AccountDigest;
             if (!replay && prior.Binding is not { Confidence: "unknown", Generation: not null })
                 throw new TaskServerConflictException("account-confirmation-unavailable",
                     "Confirmation requires an unresolved observation of a native login generation.");
+            var evidence = await ReadProviderAccountEvidenceAsync(connection, transaction, prior.Binding.HostId,
+                prior.InstanceId, provider, ct);
+            var registry = evidence.Where(record => record.Generation == prior.Binding.Generation).ToList();
+            if (registry.Count == 0 && prior.Binding.Generation is { } generation
+                && evidence.Any(record => SupersedesProviderAccountGeneration(record, generation)))
+                throw new TaskServerConflictException("stale-account-binding", "The provider account observation is no longer current.");
             if (registry.Any(record => ContradictsConfirmation(prior, record, request.AccountDigest)))
                 throw new TaskServerConflictException(replay ? "stale-account-binding" : "account-confirmation-conflict",
                     "The account digest must match the current registry evidence.");
@@ -297,15 +304,18 @@ public sealed partial class TaskServerStore
         }
     }
 
-    private static bool ContradictsConfirmation(StoredProviderAccount account, CredentialRegistryRecordDto record,
+    private static bool ContradictsConfirmation(StoredProviderAccount? account, CredentialRegistryRecordDto record,
         string confirmedKey)
         // A registry observation of the same alias adds no canonical account evidence.
         => HasProviderAccountDigest(record) && record.AccountRef != confirmedKey
-            && (!account.IsAlias || record.AccountRef != account.LastIdentifiedDigest);
+            && (account is not { IsAlias: true } || record.AccountRef != account.LastIdentifiedDigest);
 
     private static bool HasProviderAccountDigest(CredentialRegistryRecordDto record)
         => HostQuotaCoordinator.Valid(record.Provider, record.AccountRef)
             && record.AccountRef != ProviderAccountDigest.Create(record.Provider, null);
+
+    private static bool SupersedesProviderAccountGeneration(CredentialRegistryRecordDto record, string generation)
+        => record.Supersedes == generation || IsOlderNativeAccountGeneration(generation, record.Generation);
 
     // Native generations contain the store's write time in Unix milliseconds.
     private static bool IsOlderNativeAccountGeneration(string candidate, string current)
@@ -323,14 +333,13 @@ public sealed partial class TaskServerStore
 
     private static async Task<List<CredentialRegistryRecordDto>> ReadProviderAccountEvidenceAsync(
         SqliteConnection connection, SqliteTransaction transaction, string host, string instance,
-        string provider, string? generation, CancellationToken ct)
+        string provider, CancellationToken ct)
     {
         var records = new List<CredentialRegistryRecordDto>();
-        if (generation is null) return records;
         await using var command = Command(connection, """
             SELECT payload_json FROM credential_registry
-             WHERE host_id = $host AND source_instance_id = $instance AND generation = $generation;
-            """, transaction, ("$host", host), ("$instance", instance), ("$generation", generation));
+             WHERE host_id = $host AND source_instance_id = $instance;
+            """, transaction, ("$host", host), ("$instance", instance));
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
         {

@@ -24,6 +24,14 @@ public static class PerCardVerifyPlanner
             return selection;
 
         var reasons = new List<string>();
+        var candidates = DotNetReviewCandidates(repositoryPath, declared, changedFiles, referenceSelection, reasons);
+        return WithDotNetReviewCandidates(declared, selection, changedFiles, candidates, reasons, useBudgetedScope);
+    }
+
+    internal static IReadOnlyList<DotNetFastReviewCandidates> DotNetReviewCandidates(string repositoryPath,
+        VerifyPlan declared, IReadOnlyList<string>? changedFiles, DotNetReferenceSelection? referenceSelection,
+        List<string> reasons, bool recordMatches = false)
+    {
         IReadOnlyList<DotNetFastReviewCandidates> candidates = [];
         if (changedFiles is null || referenceSelection is null)
             reasons.Add("fast .NET review: immutable delivery diff unavailable; post-merge verification required");
@@ -38,14 +46,23 @@ public static class PerCardVerifyPlanner
             if (unmapped.Length > 0)
                 reasons.Add($"fast .NET review: no project owns {string.Join(", ", unmapped)}; post-merge verification required");
             candidates = DotNetReferenceSelectionPlanner.Prepare(repositoryPath, [], paths, referenceSelection, exactPaths: true)
-                .FastReviewCandidates(map, reasons);
+                .FastReviewCandidates(map, reasons, recordMatches);
         }
 
+        return candidates;
+    }
+
+    internal static StagedVerifyPlan WithDotNetReviewCandidates(VerifyPlan declared, StagedVerifyPlan selection,
+        IReadOnlyList<string>? changedFiles, IReadOnlyList<DotNetFastReviewCandidates> candidates,
+        List<string> reasons, bool useBudgetedScope, bool measurement = false)
+    {
         var optionalFiles = candidates.SelectMany(project => project.OptionalClassFiles.Values)
             .SelectMany(paths => paths).Distinct(StringComparer.OrdinalIgnoreCase)
             .Order(StringComparer.Ordinal).ToArray();
         var broad = optionalFiles.Length > OptionalDotNetFileBudget;
-        var commands = selection.Commands.ToList();
+        var commands = selection.Commands.Where(command => !measurement || command.Kind != VerifyCommandKind.Test
+            || !GateFlakyRerunPolicy.IsTargetableDotNetTest(command.Command)
+            || !ReviewBaseChecks.HasWholeProjectFilter(command.Command)).ToList();
         var selectedClasses = selection.Audit.SelectedTestClasses.ToHashSet(StringComparer.Ordinal);
         var omittedFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var canReplace = useBudgetedScope && reasons.Count == 0;
@@ -64,7 +81,7 @@ public static class PerCardVerifyPlanner
                 .ToArray();
             if (existing.Length == 0) legacy = [];
 
-            var trial = project.MandatoryClasses.Concat(broad ? [] : project.OptionalClassFiles.Keys)
+            var trial = project.MandatoryClasses.Concat(broad || measurement ? [] : project.OptionalClassFiles.Keys)
                 .Order(StringComparer.Ordinal).ToArray();
             var legacyOnly = legacy.Except(trial, StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             var trialOnly = trial.Except(legacy, StringComparer.Ordinal).ToArray();
@@ -74,7 +91,7 @@ public static class PerCardVerifyPlanner
             // Keep the exact prior invocation in shadow so matching immutable
             // receipts can still be reused. Run only the missing class filters.
             var classes = trialOnly;
-            if (canReplace && legacyOnly.Length > 0
+            if (measurement || canReplace && legacyOnly.Length > 0
                 && (trial.Length == 0 || DeterministicTestScope.DotNetProjectCommand(
                     declared, project.TestProject, trial, excludeMachineBound: true) is not null))
             {
@@ -82,7 +99,8 @@ public static class PerCardVerifyPlanner
                 selectedClasses.ExceptWith(legacyOnly);
                 classes = trial;
                 legacy = [];
-                reasons.Add($"fast .NET review: post-merge routine suite obligation for prior reference coverage in "
+                if (legacyOnly.Length > 0)
+                    reasons.Add($"fast .NET review: post-merge routine suite obligation for prior reference coverage in "
                     + $"{project.TestProject}: {string.Join(", ", legacyOnly)}");
             }
             if (broad)
@@ -124,7 +142,7 @@ public static class PerCardVerifyPlanner
                     + $"to the post-merge routine suite (trial budget: {OptionalDotNetFileBudget} files): "
                     + string.Join(", ", omittedFiles.Order(StringComparer.Ordinal)));
         }
-        if (reasons.Count == 0) return selection;
+        if (reasons.Count == 0 && !measurement) return selection;
 
         var tests = commands.Where(command => command.Kind == VerifyCommandKind.Test).ToArray();
         return DeterministicTestScope.WithDigest(selection with
