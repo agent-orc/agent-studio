@@ -52,6 +52,16 @@ public static class WorkContainerCommand
             return await WorkContainerLauncherCommand.RunAsync(args[1..], Console.In, output, error, ct);
         if (args[0] == "prepare-and-run")
             return await PrepareAndRunAsync(args[1..], Environment.CurrentDirectory, "/work", output, error, ct);
+        if (args is ["stage-result", var exportRole, var sha])
+        {
+            try { await WorkContainerResultStaging.StageAsync("/work", exportRole, sha, ct); }
+            catch (Exception ex) when (ex is IOException or InvalidDataException or JsonException or UnauthorizedAccessException)
+            {
+                error.WriteLine("Could not stage the typed container result.");
+                return 1;
+            }
+            return 0;
+        }
         Dictionary<string, string> options;
         try { options = ParseOptions(args[1..]); }
         catch (ArgumentException ex)
@@ -78,7 +88,7 @@ public static class WorkContainerCommand
                         ?? throw new InvalidDataException("Attempt inventory is empty.");
                     // The host-agent inventory lists only attempts that still hold a lease.
                     var authority = inventory.Attempts
-                        .Select(item => new WorkAttemptAuthority(item.AttemptId, item.LeaseId, item.Fence, true)).ToArray();
+                        .Select(item => new WorkAttemptAuthority(item.AttemptId, item.LeaseId, item.Fence, true, item.AuthorityEpoch)).ToArray();
                     var actions = await executor.ReconcileAsync(Required(options, "host"), authority, ct);
                     output.WriteLine(JsonSerializer.Serialize(actions, Json));
                     return 0;
@@ -119,6 +129,8 @@ public static class WorkContainerCommand
                     var attempt = JsonSerializer.Deserialize<WorkContainerAttempt>(
                         await File.ReadAllTextAsync(Required(options, "attempt"), ct), Json)
                         ?? throw new InvalidDataException("Attempt file is empty.");
+                    if (attempt.ExportResult && settings.Launcher is null)
+                        throw new InvalidOperationException("Typed container results require the restricted launcher.");
                     if (settings.Mode != WorkContainerMode.Canary)
                     {
                         // SM-11: contained mode runs the attempt only when the host proves every prerequisite.

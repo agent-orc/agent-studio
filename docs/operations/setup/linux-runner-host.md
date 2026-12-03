@@ -3180,6 +3180,42 @@ lease and fence. The broker requests one registered repository with
 `contents:read`, records issuance metadata, and revokes on teardown; an
 unavailable issuer leaves at most the token's one-hour expiry backstop.
 
+#### Verify fenced container result export
+
+Run this canary only after AGT-4106, AGT-4107, AGT-4113 and AGT-4147 are
+integrated and proven, using the enrolled role identity and its restricted
+launcher. Managed coding and review container launch remains opt-in work for
+the role launch adapter. The ordinary detached process route remains the
+default.
+
+Prepare an authority-bearing attempt JSON with `exportResult: true`, an exact
+input SHA, and `sourceLineage` for coding. The command must write the existing
+detached-worker terminal schema to `$AGENT_WORKER_DIR/result.json` for coding or
+`$AGENT_WORKER_DIR/review-result.json` for review. Coding writes artifact files
+under `$JOB_RESULTS_DIR`. The stage returns a Git patch and tree ID along with
+the coding sentinel. The bound is 256 artifact files, 8 MiB per artifact,
+16 MiB for coding artifact and patch bytes combined, and 32 MiB for the
+serialized export. Review artifacts travel in the existing typed review result.
+Use an approved bare repository for this no-provider canary.
+
+Set `ATTEMPT_JSON`, `GRANT_HALF_CORES`, and `ALLOCATION_VERSION` from the
+current claim and the runner's acknowledged allocation. Use the same command
+and inputs to resume a pending canary export under the original lease.
+
+```bash
+: "${ATTEMPT_JSON:?}" "${GRANT_HALF_CORES:?}" "${ALLOCATION_VERSION:?}"
+agent-host work-container run --attempt "$ATTEMPT_JSON" \
+  --grant-half-cores "$GRANT_HALF_CORES" --allocation-version "$ALLOCATION_VERSION" \
+  --acknowledged-version "$ALLOCATION_VERSION"
+```
+
+Check the receipt's `exactSha`, `sourceLineage` and `cleanupVerified` against
+the attempt. The host keeps pending result custody under
+`$RUNNER_STATE_DIR/work-containers/result-spool`. For an enrolled role's durable
+slot, check the Task Server's coding handoff and artifact acknowledgement or
+its review report acknowledgement. A stale claim must obtain new authority
+through the Task Server's existing recovery path.
+
 #### Publish and verify prepared checkout seeds
 
 On the maintenance host, use the following commands after the four launcher

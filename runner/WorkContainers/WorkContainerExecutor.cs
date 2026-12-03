@@ -102,20 +102,140 @@ public sealed class WorkContainerExecutor(
         WorkContainerAttempt attempt, string image, WorkContainerGrant grant, CancellationToken ct)
     {
         using var session = new WorkContainerLauncherSession(settings.Launcher);
-        try { return await RunCoreAsync(attempt, image, grant, session, ct); }
+        WorkContainerLaunchPlanner.Validate(attempt, image);
+        var spool = attempt.ExportResult ? new WorkContainerResultSpool(settings.StateDirectory, WorkResultOwner.From(attempt)) : null;
+        await using var exportLock = spool is null ? null : await spool.LockAsync(ct);
+        WorkContainerReceipt? receipt = null;
+        try
+        {
+            receipt = spool is not null && (spool.IsPending || spool.IsExported || spool.IsAcknowledged)
+                ? await ResumeExportAsync(attempt, image, spool, session, ct)
+                : await RunCoreAsync(attempt, image, grant, session, spool, ct);
+            return receipt;
+        }
         finally
         {
-            try { await session.RevokeAsync(); }
-            catch (Exception ex) when (ex is InvalidDataException or OperationCanceledException)
-            {
-                _log($"work-container launcher reservation release pending reconciliation attempt={attempt.AttemptId}");
-            }
+            if (spool?.IsPending != true || receipt?.CleanupVerified == true)
+                await ReleaseExportReservationAsync(session, spool, attempt.AttemptId);
         }
+    }
+
+    private async Task ReleaseExportReservationAsync(WorkContainerLauncherSession session,
+        WorkContainerResultSpool? spool, string attemptId)
+    {
+        try
+        {
+            await session.RevokeAsync();
+            spool?.FinishCleanup();
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or OperationCanceledException)
+        {
+            _log($"work-container launcher reservation release pending reconciliation attempt={attemptId}");
+        }
+    }
+
+    /// <summary>Recovers the already-started result under the role daemon's renewed claim.</summary>
+    internal static async Task RecoverPendingResultAsync(string runnerState, WorkResultOwner owner,
+        string? inputSha, CancellationToken ct)
+    {
+        var state = WorkContainerResultSpool.StateDirectory(runnerState);
+        var spool = new WorkContainerResultSpool(state, owner);
+        if (!spool.IsPending) return;
+        var settings = WorkContainerSettings.FromEnvironment(Environment.GetEnvironmentVariable,
+            WorkContainerSettings.HostCores(), HostMemory.Read().TotalBytes, state);
+        if (!OperatingSystem.IsLinux() || settings.Launcher is not { Length: > 0 } launcher)
+            throw new InvalidDataException("A pending container export requires the restricted launcher.");
+        await using var held = await spool.LockAsync(ct);
+        var intent = spool.ReadIntent();
+        if (intent is null) return;
+        if (intent.Owner != owner || intent.InputSha != inputSha || intent.Capability is null)
+            throw new InvalidDataException("Pending container export does not match the renewed claim.");
+        var executor = new WorkContainerExecutor(new CliWorkContainerRuntime(settings.Runtime, launcher), settings);
+        // Replay derives the runtime resource name from the persisted owner.
+        // No checkout or worker command can execute from this path.
+        var attempt = new WorkContainerAttempt(owner.Host, owner.Role, owner.Attempt, owner.Lease,
+            owner.Fence, owner.Epoch, intent.RepositoryKey, "https://invalid.invalid", intent.InputSha, ["/bin/true"])
+        {
+            ExportResult = true,
+            SourceLineage = intent.SourceLineage,
+        };
+        using var session = new WorkContainerLauncherSession(launcher);
+        using var recovery = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        recovery.CancelAfter(TimeSpan.FromMinutes(2));
+        var receipt = await executor.ResumeExportAsync(attempt, intent.Image, spool, session, recovery.Token);
+        if (receipt.CleanupVerified)
+            await executor.ReleaseExportReservationAsync(session, spool, owner.Attempt);
+        if (spool.IsExported && spool.IsPending)
+            throw new IOException("Container cleanup is still pending for the exported result.");
+    }
+
+    private async Task<WorkContainerReceipt> ResumeExportAsync(WorkContainerAttempt attempt, string image,
+        WorkContainerResultSpool spool, WorkContainerLauncherSession session, CancellationToken ct)
+    {
+        var started = _clock.GetUtcNow();
+        var exported = spool.ReadExport();
+        var pending = spool.ReadIntent();
+        var input = pending ?? exported?.Input;
+        if (input is null && spool.IsAcknowledged)
+            return Finish(attempt, image, "", "result-acknowledged", "Container result was already acknowledged.",
+                null, null, new(null, null, null, null, Elapsed(started)), Empty, true, null, true, [], started);
+        if (input is null || input.Owner != WorkResultOwner.From(attempt) || input.InputSha != attempt.ExactSha
+            || input.Image != image || input.SourceLineage != attempt.SourceLineage || input.RepositoryKey != attempt.RepositoryKey)
+            throw new InvalidDataException("Container export replay does not match the admitted attempt.");
+
+        session.Resume(pending?.Capability);
+        var plan = WorkContainerLaunchPlanner.Plan(attempt, image, input.Limits, settings,
+            credentialRequired: credentials is not null, uid: input.Uid);
+        var exitCode = exported?.ExitCode;
+        if (exported is null && !spool.IsAcknowledged)
+        {
+            var inventory = await runtime.ListManagedAsync(attempt.HostId, attempt.AttemptId, ct);
+            bool Owns(ManagedWorkResource resource) => resource.AttemptId == attempt.AttemptId
+                && resource.Fence == attempt.Fence && resource.LeaseId == attempt.LeaseId
+                && resource.AuthorityEpoch == attempt.AuthorityEpoch;
+            var container = inventory.Containers.SingleOrDefault(item => item.Resource.Name == plan.ContainerName);
+            if ((container is not null && !Owns(container.Resource))
+                || inventory.Volumes.Any(volume => volume.Name == plan.AttemptVolume && !Owns(volume)))
+                throw new InvalidDataException("Runtime resource belongs to another container result owner.");
+            if (container is null || container.State is not ("exited" or "running") || !File.Exists(spool.StartedPath))
+            {
+                ct.ThrowIfCancellationRequested();
+                var remaining = await CleanupAsync(plan, attempt, CancellationToken.None);
+                return Finish(attempt, image, plan.ContainerName, "runtime-lost",
+                    "Container export cannot resume without its started, fenced resource.", null, input.Limits,
+                    new(null, null, null, null, Elapsed(started)), Empty, false, null, remaining.Count == 0, remaining, started);
+            }
+            exitCode = await runtime.WaitAsync(plan.ContainerName, ct);
+            if (exitCode is null) throw new InvalidDataException("Runtime did not provide the container result exit code.");
+            await ExportAsync(attempt, plan, spool, input, exitCode.Value, ct);
+        }
+
+        IReadOnlyList<string> residue = [];
+        if (pending is not null)
+        {
+            spool.ConfirmExportDurable();
+            residue = await CleanupAsync(plan, attempt, CancellationToken.None);
+        }
+        var outcome = spool.IsAcknowledged ? "result-acknowledged" : exitCode == 0 ? "succeeded" : "failed";
+        return Finish(attempt, image, plan.ContainerName, outcome, "Replayed durable container result.", exitCode,
+            input.Limits, new(null, null, null, null, Elapsed(started)), Empty, true, null, residue.Count == 0, residue, started);
+    }
+
+    private async Task ExportAsync(WorkContainerAttempt attempt, WorkContainerLaunchPlan plan,
+        WorkContainerResultSpool spool, WorkContainerResultSpool.Intent input, int exitCode, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        deadline.CancelAfter(TimeSpan.FromMinutes(2));
+        var exported = await runtime.ExportResultAsync(plan.ContainerName, deadline.Token);
+        if (!exported.Ok) throw new InvalidDataException($"Typed result export unavailable for attempt {attempt.AttemptId}.");
+        ct.ThrowIfCancellationRequested();
+        spool.Store(input, exitCode, exported.Output);
     }
 
     private async Task<WorkContainerReceipt> RunCoreAsync(
         WorkContainerAttempt attempt, string image, WorkContainerGrant grant,
-        WorkContainerLauncherSession session, CancellationToken ct)
+        WorkContainerLauncherSession session, WorkContainerResultSpool? spool, CancellationToken ct)
     {
         var started = _clock.GetUtcNow();
         WorkContainerLaunchPlanner.Validate(attempt, image);
@@ -140,6 +260,7 @@ public sealed class WorkContainerExecutor(
         if (settings.Launcher is null && await EnsureImageAsync() is { } missingImage) return missingImage;
 
         WorkContainerLaunchPlan plan;
+        WorkContainerResultSpool.Intent? exportInput = null;
         DateTimeOffset grantedAt;
         WorkContainerReceipt? launchFailure = null;
         Directory.CreateDirectory(settings.StateDirectory);
@@ -160,12 +281,21 @@ public sealed class WorkContainerExecutor(
             {
                 return Denied(attempt, image, "launcher-attempt-capability-unavailable: " + ex.Message, started);
             }
+            if (spool is not null)
+            {
+                exportInput = new(WorkResultOwner.From(attempt), attempt.ExactSha, image,
+                    attempt.SourceLineage, attempt.RepositoryKey, plan.Uid, plan.Limits, session.Token);
+                spool.Begin(exportInput);
+            }
             grantedAt = _clock.GetUtcNow();
             if (settings.Launcher is null) launchFailure = await MaterializeAsync(plan);
         }
         if (settings.Launcher is not null)
         {
-            if (await EnsureImageAsync() is { } missingReservedImage) return missingReservedImage;
+            if (await EnsureImageAsync() is { } missingReservedImage)
+            {
+                return missingReservedImage;
+            }
             grantedAt = _clock.GetUtcNow();
             launchFailure = await MaterializeAsync(plan);
         }
@@ -203,12 +333,14 @@ public sealed class WorkContainerExecutor(
         LogMarkers markers = new(null, null, null, Empty, false);
         IReadOnlyList<string> cleanupResidue = [];
         string? deletionStatus = null;
+        var exportSaved = false;
         using var renewalStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task renewalTask = Task.CompletedTask;
         try
         {
             if (credentials is not null)
                 credential = await credentials.AcquireAsync(attempt, ct);
+            spool?.RecordStart();
             var start = await runtime.StartAsync(plan.ContainerName, ct);
             if (start.Ok && reportStarted is not null)
             {
@@ -254,15 +386,23 @@ public sealed class WorkContainerExecutor(
                 try { revocationStatus = await credentials.RevokeAsync(attempt, credential, CancellationToken.None); }
                 catch (Exception) { revocationStatus = "expiry-backstop"; }
             }
-            // Flush first, but a failed log write must still remove the private
-            // volume and record observed deletion.
+            // The export owns the private volume until the payload is durable.
+            // A cancelled or failed export leaves the exact resource for replay.
+            if (spool is not null && exitCode is { } code && !ct.IsCancellationRequested)
+            {
+                await ExportAsync(attempt, plan, spool, exportInput!, code, ct);
+                exportSaved = true;
+            }
             try
             {
                 (logPath, markers) = await FlushLogAsync(plan, attempt, credentials is not null, CancellationToken.None);
             }
             finally
             {
-                cleanupResidue = await CleanupAsync(plan, attempt, CancellationToken.None);
+                var retain = spool is not null && !exportSaved && File.Exists(spool.StartedPath)
+                    && failure is not { Outcome: "launch-failed" or "credential-unavailable" or "stopped" };
+                cleanupResidue = retain ? [$"volume:{plan.AttemptVolume}"]
+                    : await CleanupAsync(plan, attempt, CancellationToken.None);
                 deletionStatus = cleanupResidue.Count == 0 ? "container-tmpfs-removed" : "cleanup-residue";
                 if (credential is not null && credentials is not null && cleanupResidue.Count == 0)
                 {
@@ -338,7 +478,15 @@ public sealed class WorkContainerExecutor(
         foreach (var container in inventory.Containers)
         {
             var resource = container.Resource;
-            var verdict = WorkContainerReconciliationPolicy.Decide(resource, byAttempt.GetValueOrDefault(resource.AttemptId));
+            var live = byAttempt.GetValueOrDefault(resource.AttemptId);
+            var verdict = WorkContainerReconciliationPolicy.Decide(resource, live);
+            if (container.State == "exited" && live is { Live: true, AuthorityEpoch: > 0 }
+                && live.LeaseId == resource.LeaseId && live.Fence == resource.Fence
+                && live.AuthorityEpoch == resource.AuthorityEpoch
+                && new[] { "coding", "review" }.Any(role =>
+                    new WorkContainerResultSpool(settings.StateDirectory,
+                        new(hostId, role, resource.AttemptId, resource.LeaseId, resource.Fence, resource.AuthorityEpoch)).IsPending))
+                verdict = new(WorkResourceAction.Keep, "live-fence-result-export-pending.");
             if (verdict.Action == WorkResourceAction.FlushAndRemove)
             {
                 var logs = await runtime.LogsAsync(resource.Name, ct);

@@ -131,7 +131,8 @@ internal sealed class ReviewSlotReconciler
         _state = state;
         _getAttempt = getAttempt;
         _observeProcess = observeProcess ?? ObserveProcess;
-        _hasDurableResult = hasDurableResult ?? DurableReviewProcess.HasCompleted;
+        _hasDurableResult = hasDurableResult ?? (slot => DurableReviewProcess.HasCompleted(slot)
+            || WorkContainers.WorkContainerResultSpool.For(slot).IsPending);
         _log = log ?? (_ => { });
     }
 
@@ -169,7 +170,10 @@ internal sealed class ReviewSlotReconciler
                 try
                 {
                     var serverAttempt = await _getAttempt(slot.AttemptId, shutdown);
-                    if (holdsGrant && serverAttempt is not null
+                    var containerSpool = WorkContainers.WorkContainerResultSpool.For(slot);
+                    var acceptedContainerReport = serverAttempt?.Status == "reported"
+                        && (containerSpool.IsExported || containerSpool.IsAcknowledged);
+                    if ((holdsGrant || acceptedContainerReport) && serverAttempt is not null
                         && ReviewSlotRecoveryPolicy.MatchesFence(slot.Claim.Attempt!, slot.Claim.Lease!, serverAttempt)
                         && (serverAttempt.Status is "reported" or "process-unknown"
                             || (serverAttempt.Status == "leased" && slot.Claim.Lease!.ExpiresAt <= utcNow)))
