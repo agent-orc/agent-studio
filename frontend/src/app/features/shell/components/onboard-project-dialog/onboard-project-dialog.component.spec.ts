@@ -31,6 +31,7 @@ describe('OnboardProjectDialogComponent', () => {
         provideZonelessChangeDetection(),
         { provide: WorkspaceManagerService, useValue: manager },
         { provide: TaskService, useValue: {
+          standaloneRegistry: signal(false),
           createRegistryProject: (body: CreateRegistryProjectRequest) => {
             submitted = body;
             return of({ id: 'PROJ-2', displayName: body.displayName, repositoryPath: body.repositoryPath ?? null });

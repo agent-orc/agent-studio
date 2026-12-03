@@ -206,6 +206,11 @@ builder.Services.AddSingleton<AgentStudio.Personas.InstallationSpendSources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationQualitySources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationResearchCards>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignments>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignmentModel>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignmentFacts>();
+builder.Services.AddHttpClient(AgentStudio.Personas.InstallationAssignmentModel.ClientName, client =>
+    client.Timeout = TimeSpan.FromMinutes(3))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchInventory>();
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchSources>();
 builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClientName, client =>
@@ -626,7 +631,14 @@ builder.Services.AddSingleton<AgentStudio.Registry.OrchestratorDefaultsProvider>
 // Project URLs: read-only repo scan for suggestions + minimal dev-server spawn.
 builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlDetectionService>();
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlPortInspector, AgentStudio.Registry.ProjectUrlPortInspector>();
-builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlProcessService>();
+builder.Services.AddSingleton<ProjectUrlDestinationConnector>();
+builder.Services.AddSingleton(services => new AgentStudio.Registry.ProjectUrlProcessService(
+    services.GetRequiredService<ILogger<AgentStudio.Registry.ProjectUrlProcessService>>(),
+    services.GetRequiredService<IHttpClientFactory>(),
+    services.GetRequiredService<ProjectUrlDestinationConnector>(),
+    services.GetRequiredService<ProjectRegistry>().FindById,
+    services.GetRequiredService<AgentStudio.Registry.IProjectUrlPortInspector>(),
+    services.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStarter>(provider =>
     provider.GetRequiredService<AgentStudio.Registry.ProjectUrlProcessService>());
 builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStopper>(provider =>
@@ -634,7 +646,6 @@ builder.Services.AddSingleton<AgentStudio.Registry.IProjectUrlProcessStopper>(pr
 builder.Services.AddSingleton<AgentStudio.Registry.ProjectUrlReadinessService>();
 // AGT-2180: bounded HTTP client shared by the readiness probe and the URL
 // diagnostics (an unconfigured named client would wait 100 s per probe).
-builder.Services.AddSingleton<ProjectUrlDestinationConnector>();
 builder.Services.AddHttpClient("project-url-readiness", client =>
 {
     client.Timeout = TimeSpan.FromSeconds(3);
@@ -766,6 +777,7 @@ builder.Services.AddSingleton<ProjectGitGraphService>();
 // Git state index and read by every integration lookup.
 builder.Services.AddSingleton<GitOriginStore>();
 builder.Services.AddSingleton<TaskIntegrationStatusService>();
+builder.Services.AddSingleton<AgentStudio.TaskServer.Diagnostics.ManagedCpuSampler>();
 builder.Services.AddSingleton<TaskIntegrationRecoveryService>();
 builder.Services.AddSingleton<SupersededCommitSweep>();
 builder.Services.AddSingleton<RemoteTokenReceiptService>();
@@ -1125,6 +1137,8 @@ builder.Services.AddTelemetryIntake(builder.Configuration.GetValue<bool?>("Telem
 // the task's .metadata/prompts.jsonl when the call site sets JobFolderPath +
 // StepId. ICliOneShot resolves to the decorator; the registry enumerates it.
 builder.Services.AddSingleton<AgentStudio.Cli.StepPromptLog>();
+if (!TaskServerPlaneProxy.IsConfigured(builder.Configuration))
+    builder.Services.AddSingleton<AgentStudio.Runner.TaskServerCpuMonitor>();
 builder.Services.AddSingleton<AgentStudio.Runner.SystemLoadThrottle>();
 builder.Services.AddSingleton<AgentStudio.Runner.ILoadThrottleGate>(sp =>
     sp.GetRequiredService<AgentStudio.Runner.SystemLoadThrottle>());
@@ -1626,14 +1640,17 @@ builder.Services.AddSingleton<AgentStudio.Watcher.IWatcherSignalProbe, AgentStud
 builder.Services.AddSingleton<AgentStudio.Watcher.IWatcherSignalProbe, AgentStudio.Watcher.OperationalStallProbe>();
 builder.Services.AddSingleton<AgentStudio.Watcher.WatcherHostedService>();
 if (!publicDemoExecutionProfile)
+{
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Watcher.WatcherHostedService>());
+    builder.Services.AddHostedService<AgentStudio.Personas.InstallationAssignmentRunner>();
+}
 // Operator agent level OP-2: the decision stream publishes facts the
 // sources below already hold as typed events, and keeps the installation's
 // one watcher lease. It moves no card; transition rules stay in
 // orchestration-decisions.
 builder.Services.AddSingleton(sp => OperatorDecisionOptions.FromConfiguration(sp.GetRequiredService<IConfiguration>()));
 builder.Services.AddSingleton<OperatorCoordinationStore>();
-builder.Services.AddOperatorAdmission();
+builder.Services.AddOperatorAdmission(builder.Configuration);
 builder.Services.AddHostedService(sp => new AgentStudio.TaskServer.OperatorCaseRetentionService(
     () => sp.GetRequiredService<OperatorCoordinationStore>().LocalOperatorCases,
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AgentStudio.TaskServer.OperatorCaseRetentionService>>()));
@@ -1720,8 +1737,12 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorEnv
 builder.Services.AddSingleton<OperatorAttentionDismissals>();
 builder.Services.AddSingleton<OperatorAttentionReadModel>();
 builder.Services.AddSingleton<DecisionDeskReadModel>();
+builder.Services.AddSingleton<DecisionDeskPersonSteps>();
+builder.Services.AddSingleton<DecisionDeskGapTransfer>();
 builder.Services.AddSingleton<DecisionDeskReceiptStore>();
+builder.Services.AddSingleton<DecisionDeskJournal>();
 builder.Services.AddSingleton<DecisionDeskActions>();
+builder.Services.AddSingleton<AcceptanceDispositionAdapter>();
 builder.Services.AddSingleton<OperatorDecisionPublisher>();
 if (!publicDemoExecutionProfile)
 {
@@ -2111,8 +2132,8 @@ app.Use(async (context, next) =>
 // handlers still use TaskRepository; keep them closed. Studio's receipt reads,
 // runner decision-job routes and the rule routes (which answer a typed 409)
 // stay on the Studio receipt plane. Model routing is also Studio-owned.
-// Case and review capability routes use their own permission checks before
-// calling the standalone authority.
+// Case, journal and review capability routes use their own permission checks
+// before calling the standalone authority. Magazine reads stay on Studio.
 // The operator-intent POST moves cards
 // through TaskRepository and stays closed.
 if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
@@ -2131,7 +2152,10 @@ if (TaskServerPlaneProxy.IsConfigured(app.Configuration))
             && !context.Request.Path.StartsWithSegments("/api/v1")
             && !studioDecisionPath
             && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorCaseRoute>() is null
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorJournalRoute>() is null
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.OperatorAdmissionRoute>() is null
+            && endpoint?.Metadata.GetMetadata<AgentStudio.Operator.StandaloneDecisionDeskReadRoute>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Cli.ModelSelectionServiceEndpoint>() is null
             && endpoint?.Metadata.GetMetadata<AgentStudio.Runner.StandaloneReviewRoute>() is null)
         {

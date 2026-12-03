@@ -43,13 +43,18 @@ public sealed class CompletedPushBackstopHostedService : BackgroundService
         var skippedIntegrated = 0;
         // One cycle object: each repository fetches its integration branch at
         // most once per sweep, not once per card (AGT-3337).
-        var cycle = new CompletedPushCycle();
+        var strategies = completed.Select(job => job.ProjectName).Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(project => project,
+                project => AutoPushStrategies.Normalize(_settings.Get(project).AutoPushStrategy),
+                StringComparer.OrdinalIgnoreCase);
+        var eligible = completed.Where(job => strategies[job.ProjectName] != AutoPushStrategies.Never).ToArray();
+        ct.ThrowIfCancellationRequested();
+        var cycle = _transitions.PrepareCompletedPushCycle(eligible);
 
-        foreach (var job in completed)
+        foreach (var job in eligible)
         {
             ct.ThrowIfCancellationRequested();
-            var strategy = AutoPushStrategies.Normalize(_settings.Get(job.ProjectName).AutoPushStrategy);
-            if (strategy == AutoPushStrategies.Never) continue;
+            var strategy = strategies[job.ProjectName];
             var result = await _transitions.PushCompletedJobCommitsDetailedAsync(job, strategy, ct, cycle);
             pushed += result.Pushed;
             skippedSuperseded += result.SkippedSuperseded;

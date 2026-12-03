@@ -1,5 +1,6 @@
 using System.Text;
 using AgentStudio.Pipeline;
+using AgentStudio.Operator;
 using Contract = AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Tasks;
@@ -32,6 +33,33 @@ internal static class DeliveryFailureEvidence
         foreach (var test in BatchBaseRedPolicy.FailedTests(gate).Where(test => !reported.Contains(test)))
             text.AppendLine($"- {test}: {FirstError(gate.Output, test)}");
         return text.ToString();
+    }
+
+    internal static string Recovery(FailureRecoveryEvidence evidence)
+    {
+        var text = new StringBuilder(Heading + "\n");
+        foreach (var (label, value) in new (string, string?)[]
+        {
+            ("Tested SHA", evidence.TestedSha), ("Command", evidence.Command), ("Test", evidence.Test),
+            ("Error", evidence.Error), ("Baseline", evidence.Baseline), ("Envelope", evidence.Envelope),
+            ("Latest result", evidence.ResultRef), ("Cause confidence", evidence.Confidence),
+            ("Dependency", evidence.Dependency),
+        })
+            text.AppendLine($"{label}: {value ?? "unavailable"}");
+        return text.ToString();
+    }
+
+    internal static FailureRecoveryEvidence ForDevelop(Contract.PostMergeRunRecord run, string test,
+        string? baseline, string? dependency)
+    {
+        var verdict = run.Verdicts.FirstOrDefault(item =>
+            item.FailedTests?.Contains(test) == true || item.FailureMessages?.ContainsKey(test) == true);
+        return new(run.TipSha, verdict?.Command, test,
+            verdict?.FailureMessages?.GetValueOrDefault(test)
+                ?? FirstError(verdict?.OutputTail ?? run.Failure?.LogExcerpt ?? "", test),
+            run.Failure?.Attribution?.LastGreenSha ?? baseline,
+            run.Envelope is null ? null : System.Text.Json.JsonSerializer.Serialize(run.Envelope),
+            run.Id, "confirmed red on develop", dependency);
     }
 
     internal static string FirstError(string output, string? test)

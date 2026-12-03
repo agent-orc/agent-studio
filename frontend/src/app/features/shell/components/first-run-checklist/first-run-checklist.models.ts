@@ -48,18 +48,7 @@ export function deviceLoginTone(state: DeviceLoginStatusResponse['state']): Stat
   return state === 'failed' ? 'danger' : 'running';
 }
 
-export function credentialFreeRepositoryUrl(value: string): boolean {
-  const trimmed = value.trim();
-  if (/^git@[A-Za-z0-9.-]+:[A-Za-z0-9._/-]+$/.test(trimmed)
-      && !trimmed.includes('..')) return true;
-  try {
-    const url = new URL(trimmed);
-    return ['https:', 'ssh:'].includes(url.protocol)
-      && !!url.hostname && !!url.pathname.replaceAll('/', '')
-      && (url.protocol !== 'ssh:' ? !url.username : !url.username || url.username === 'git')
-      && !url.password && !url.search && !url.hash;
-  } catch { return false; }
-}
+export { credentialFreeRepositoryUrl } from '../../../../models/project-registry';
 
 /** AGT-3809: the checklist's chosen project, else the first active one. */
 export function pickProject(projects: readonly ProjectRegistryEntry[], id: string | null): ProjectRegistryEntry | null {
@@ -80,4 +69,16 @@ export function downloadTextFile(name: string, text: string): void {
   link.download = name;
   link.click();
   URL.revokeObjectURL(blobUrl);
+}
+
+/** Names the server's error code for the statuses the join-token route answers with a reason. */
+export function joinTokenErrorMessage(failure: unknown): string {
+  const status = (failure as { status?: number } | null)?.status;
+  const body = (failure as { error?: unknown } | null)?.error as { code?: unknown; error?: unknown } | null | undefined;
+  const raw = body && typeof body === 'object' ? (body.code ?? body.error) : null;
+  const code = typeof raw === 'string' && raw.trim() ? raw.trim() : null;
+  if ((status === 400 || status === 403 || status === 409) && code) {
+    return `The join token could not be issued (${status}: ${code}).`;
+  }
+  return 'The join token could not be issued. Check the host name and owner session.';
 }

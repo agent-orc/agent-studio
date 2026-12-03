@@ -255,7 +255,7 @@ public sealed class MonolithOrchestrationApplier(
                 task.FolderPath, task.WatchPath,
                 TaskIntegrationBranch.Resolve(task, project.IntegrationBranch),
                 project.IntegrationStrategy, PipelineTypes.Resolve(task),
-                subject?.CompletedAtUtc ?? DateTimeOffset.UtcNow,
+                subject?.CompletedAtUtc ?? new DateTimeOffset(review.TerminalAt ?? occurrence.Run.CreatedAt),
                 review.AttemptId, review.Subject.ExpectedResultSha);
             var journal = RemoteDeliverySettlementStore.Read(task.FolderPath);
             if (journal?.ReviewAttemptId != review.AttemptId)
@@ -286,6 +286,7 @@ public sealed class MonolithOrchestrationApplier(
             // net-change publication after develop moved on. Integrating it
             // again would publish a second, empty net change.
             if (settlement?.Stage < RemoteDeliverySettlementStage.IntegrationSettled
+                && !integration.HoldsDelivery(request.Project, request.JobId)
                 && services.GetService<TaskIntegrationStatusService>()?.BuildLookup([task])
                     .Values.FirstOrDefault()?.Status == IntegrationStatuses.Integrated)
             {
@@ -298,8 +299,19 @@ public sealed class MonolithOrchestrationApplier(
             {
                 // A retry the stranding watchdog reopened must not get the
                 // failed result of the same delivery back from the replay cache.
-                var result = await integration.EnqueueAsync(request,
-                    discardCompletedReplay: settlement.DiscardCompletedReplay);
+                request = request with
+                {
+                    DeliveredAtUtc = settlement.DeliveredAtUtc,
+                    IntegrationBranch = string.IsNullOrWhiteSpace(settlement.IntegrationBranch)
+                        ? request.IntegrationBranch : settlement.IntegrationBranch,
+                    IntegrationStrategy = string.IsNullOrWhiteSpace(settlement.IntegrationStrategy)
+                        ? request.IntegrationStrategy : settlement.IntegrationStrategy,
+                    PipelineType = string.IsNullOrWhiteSpace(settlement.PipelineType)
+                        ? request.PipelineType : settlement.PipelineType,
+                };
+                var result = await WaitForIntegrationAsync(integration.EnqueueAsync(request,
+                    discardReplayCompletedBefore: settlement.DiscardCompletedReplay ? settlement.RecordedAtUtc : null),
+                    time, ct);
                 // The integration can move the card, an agent round to Ready,
                 // and its folder with it; read the card it left.
                 scanner.InvalidateCache();
@@ -539,6 +551,18 @@ public sealed class MonolithOrchestrationApplier(
         scanner.PublishCoreFromKnownFolder(task.FolderPath);
     }
 
+    internal static async Task<MergeIntoIntegrationResult> WaitForIntegrationAsync(
+        Task<MergeIntoIntegrationResult> result, TimeProvider time, CancellationToken ct)
+    {
+        using var budget = new CancellationTokenSource(MonolithOrchestrationStore.IntegrationWaitBudget, time);
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
+        try { return await result.WaitAsync(wait.Token); }
+        catch (OperationCanceledException) when (budget.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            throw new OrchestrationIntegrationPendingException();
+        }
+    }
+
     private bool HandedToAgentRound(AgentStudio.Shared.TaskInfo task, MonolithOrchestrationOccurrence occurrence,
         AgentStudio.Git.MergeIntoIntegrationResult? firstPass)
         => authority.GetReview(occurrence.AuthorityAttemptId) is { } review
@@ -640,6 +664,8 @@ public sealed class MonolithOrchestrationApplier(
                 {
                     ["orchestrationRunId"] = occurrence.Run.RunId,
                     ["followUpTaskKey"] = followUpKey,
+                    ["reviewAttemptId"] = occurrence.AuthorityAttemptId,
+                    ["reason"] = decision.Reason,
                 }))
             throw new IOException("The engine follow-up routing receipt could not be written.");
     }
@@ -655,6 +681,15 @@ public sealed class MonolithOrchestrationApplier(
             throw new InvalidDataException("Engine sweep decision is missing.");
         var decision = element.Deserialize<OperatorSweepDecision>(Json)
             ?? throw new InvalidDataException("Engine sweep decision is invalid.");
+        if (decision.Action == OperatorSweepAction.Act && payload.Sweep == OperatorSweepKinds.FixRounds
+            && task.State == TaskStates.HumanReview && payload.ReviewAttemptId is { } reviewAttemptId
+            && payload.Trigger is { } fixTrigger
+            && OperatorSweepTriggers.ReadReviewBudgetReason(timeline.ReadAll(task.FolderPath), reviewAttemptId)
+                is { } budgetReason)
+        {
+            decision = MonolithTransitionAdapter.Sweep(payload.Sweep,
+                fixTrigger with { ReviewBudgetReason = budgetReason }, payload.Guard);
+        }
         if (decision.Action == OperatorSweepAction.Act)
         {
             var trigger = payload.Trigger

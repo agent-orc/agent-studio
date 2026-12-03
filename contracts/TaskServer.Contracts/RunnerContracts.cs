@@ -17,7 +17,10 @@ public sealed record FollowUpDeliveryDto(
     DateTime SavedAt,
     string SavedReason,
     string? Author = null,
-    string? ClaimId = null);
+    string? ClaimId = null)
+{
+    public const string DiagnosticRecoveryReason = "operator-diagnostic";
+}
 
 public static class FollowUpPromptDigest
 {

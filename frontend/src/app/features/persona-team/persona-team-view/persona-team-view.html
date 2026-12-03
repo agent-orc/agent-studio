@@ -9,17 +9,20 @@
       @if (personaId()) { <button type="button" class="team-link" (click)="open(null)">← Team</button> }
       <p class="team-kicker">Workspace personas</p>
       <h1>{{ pageTitle() }}</h1>
+      @if (personaId() === 'magazine') {
+        @if (selectedWorkspaces()[0]; as workspace) { <p>{{ workspace.displayName }}</p> }
+      }
       @if (current(); as person) { <p>{{ person.activation?.roleId ? roleLabel(person.activation!.roleId!) : roleLabel(person.aspect) }} · {{ person.id }}</p> }
     </div>
     <div class="team-actions">
       @if (!personaId()) {
-        <label>Workspace <select data-testid="team-workspace" [value]="workspaceId()" (change)="selectWorkspace($any($event.target).value)">
+        <label>Workspace <select data-testid="team-workspace" [value]="workspaceId()" (change)="changeWorkspace($any($event.target).value)">
           @for (workspace of workspaces(); track workspace.id) { <option [value]="workspace.id">{{ workspace.displayName }}</option> }
         </select></label>
         @if (tab() !== 'charter') { <ng-container *ngTemplateOutlet="verification" /> }
         <button type="button" [appPendingButton]="busy() === 'Renew team grants'" [disabled]="!!busy()" (click)="action('renew-grants', 'Renew team grants')">Renew team grants</button>
         <button type="button" [appPendingButton]="busy() === 'Stop all personas'" [disabled]="!!busy()" (click)="stopAll()" data-testid="team-stop-all">Stop all personas</button>
-        <button type="button" class="team-primary" (click)="tab.set('charter')" data-testid="team-activate">Activate persona</button>
+        <button type="button" class="team-primary" (click)="tab.set('charter')" data-testid="team-activate">Persona catalogue</button>
       } @else if (current(); as person) {
         <button type="button" (click)="ask()" data-testid="persona-ask">Ask</button>
         @if (person.activation?.state !== 'retired') { <button type="button" [disabled]="!!busy()" (click)="change(person, 'run-now')">Run now</button> }
@@ -32,14 +35,18 @@
       }
     </div>
   </header>
-  @if (loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
-  @if (error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Reload team</button></p> }
+  @if (personaId() !== 'magazine' && loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
+  @if (personaId() !== 'magazine' && error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Reload team</button></p> }
   @if (personaId() === 'line-guardian') {
     <app-guardian-review [projects]="guardianProjects()" />
   } @else if (dispatchProject(); as project) {
     <app-dispatch-review [workspaces]="workspaces()" [projectId]="project" />
   } @else if (personaId() === 'magazine') {
-    @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" /> }
+    @if (selectedWorkspaces().length) {
+      <app-weekly-issue-view [workspaceId]="workspaceId()" [issueId]="issueId()" />
+    } @else if (requestedWorkspaceId() && workspaces().length) {
+      <p class="team-message">This workspace is unavailable.</p>
+    }
   } @else if (!personaId()) {
     <app-assignment-panel />
     @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" [compact]="true" /> }
@@ -56,11 +63,17 @@
       <div><span>Workspace pool limit</span><strong data-testid="team-pool">{{ totals().pool | number }}</strong></div>
     </section>
     @if (tab() === 'charter') {
-      <section class="team-catalogue"><h2>Activate a persona</h2><p>Activation requires Owner verification.</p><ng-container *ngTemplateOutlet="verification" />
+      <section class="team-catalogue"><h2>Persona catalogue</h2><p>Activation requires Owner verification.</p><ng-container *ngTemplateOutlet="verification" />
         @for (entry of entries(); track entry.id) {
           @if (!entry.activation || entry.activation.state === 'inactive') {
             <div class="team-row"><div><strong>{{ entry.title }}</strong><small>{{ roleLabel(entry.aspect) }} · {{ entry.descriptor.charter }}</small></div>
-              <button type="button" [disabled]="!!busy()" (click)="change(entry, 'activate')">Activate</button></div>
+              <div class="team-actions">
+                @if (entry.source === 'catalogue') {
+                  <button type="button" (click)="researchPersona.set(entry)">Run as research card</button>
+                }
+                <button type="button" [disabled]="!!busy()" (click)="change(entry, 'activate')">Activate</button>
+              </div>
+            </div>
           }
         }
         <button type="button" (click)="tab.set('feed')">Close</button>
@@ -84,6 +97,9 @@
     }
     @if (!loading() && cards().length === 0) { <p class="team-message">No personas are active in this workspace.</p> }
   } @else if (current(); as person) {
+    @if (person.activation?.roleId === 'fleet-operator') {
+      <button type="button" class="team-link" (click)="openOperatorBrief()" data-testid="operator-brief-open">Night decision brief</button>
+    }
     <nav class="team-tabs" aria-label="Persona sections" data-testid="persona-tabs">
       <app-segmented-control [options]="tabOptions" [value]="tab()" ariaLabel="Persona sections" (valueChange)="tab.set($event)" />
     </nav>
@@ -100,9 +116,21 @@
         } @empty { <p class="team-message">No matching items.</p> }</div>
       }
       @case ('reports') { <div class="team-list">@for (report of personaReports(); track report.id) {
-        <article class="team-row"><div><h2>{{ report.template }} · {{ report.publishedAtUtc | date:'medium' }}</h2><p>{{ report.state }} · {{ report.reason }}</p><small>Sources read: {{ report.sourcesRead.join(', ') || 'None' }} · Missing: {{ report.sourcesMissing.join(', ') || 'None' }}</small>
+        <article class="team-row" [attr.data-testid]="'persona-report-' + report.id"><div>
+          <h2>{{ report.template }} · {{ report.publishedAtUtc | date:'medium' }}</h2>
+          <app-status-indicator tone="neutral" [label]="report.state === 'stub' ? 'No model call' : report.state === 'shadow' ? 'Shadow report' : 'Published report'" />
+          @if (report.reason !== 'completed') { <p>{{ report.reason === 'workspace-quota-warning' ? 'Workspace quota warning' : report.reason }}</p> }
+          @if (report.state !== 'stub') { <p class="team-report-usage">{{ report.tokensUsed | number }} tokens
+            @if (report.sessionsUsed === 1) { · 1 session }
+          </p> }
+          <small>Sources read: {{ report.sourcesRead.join(', ') || 'None' }} · Missing: {{ report.sourcesMissing.join(', ') || 'None' }}</small>
+          @if (report.openItems.length) {
+            <ul class="team-report-items">@for (item of report.openItems; track item.itemId) {
+              <li><strong>{{ item.title }}</strong>@if (item.body) { <p>{{ item.body }}</p> }</li>
+            }</ul>
+          }
           @if (ratingFor(report.id); as rating) { <p>Owner rating: {{ rating === 'useful' ? 'Useful' : 'Not useful' }}</p> }
-          @else if (person.activation?.state !== 'retired') { <div><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'useful')">Useful</button><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'not-useful')">Not useful</button></div> }
+          @else if (person.activation?.state !== 'retired') { <div class="team-actions"><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'useful')">Useful</button><button type="button" [disabled]="!!busy()" (click)="rateReport(report, 'not-useful')">Not useful</button></div> }
         </div></article>
       } @empty { <p class="team-message">No reports yet.</p> }</div> }
       @case ('proposals') { <div class="team-list">@for (item of proposals(); track item.id) {
@@ -181,3 +209,10 @@
     }
   } @else if (!loading()) { <p class="team-message">Persona not found in this workspace.</p> }
 </main>
+
+@if (researchPersona(); as persona) {
+  <app-persona-report-card [persona]="persona" [workspaceId]="workspaceId()"
+    [workspaceName]="selectedWorkspaces()[0]?.displayName ?? workspaceId()"
+    [pendingRequestIds]="pendingResearchRequestIds"
+    (closed)="researchPersona.set(null)" />
+}

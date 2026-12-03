@@ -24,6 +24,7 @@ from verify_full_reports import frontend_report, trx_report
 
 
 GUARD_FILTER = "FullyQualifiedName~.Architecture.|Category=Guard"
+INTERRUPT_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 NPM = ("bash", "scripts/npm-frontend.sh", "run")
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 FAILURE = re.compile(
@@ -122,10 +123,14 @@ def host_sample():
 
 def write_json(path, value):
     temporary = path.with_suffix(".tmp")
+    stage_json(temporary, value)
+    temporary.replace(path)
+
+
+def stage_json(temporary, value):
     with temporary.open("w", encoding="utf-8") as stream:
         json.dump(value, stream, indent=2, ensure_ascii=False)
         stream.write("\n")
-    temporary.replace(path)
 
 
 def git(repo, *args):
@@ -307,6 +312,9 @@ class Attempt:
                     if timer is not None:
                         timer.cancel()
                         self.kill_child(process, step.lane)
+                if timer is not None:
+                    # The verifier must be single-threaded when it masks signals to commit.
+                    timer.join()
         result.update(exitCode=code, finishedAtUtc=utc_now(), wallSeconds=round(time.monotonic() - start, 3))
         self.emit(f"=== STEP {step.name} rc={code} duration={result['wallSeconds']}s", step.lane)
 
@@ -436,12 +444,9 @@ class Attempt:
 
     def finalize(self, final_reason, completed_status, host_at_finish):
         receipt_path = self.directory / "receipt.json"
-        backup = self.directory / "receipt.checkpoint"
+        temporary = receipt_path.with_suffix(".tmp")
         log_end = self.log.tell()
-        published = False
         try:
-            # Keep the incomplete checkpoint available if a late signal forces a second publication.
-            backup.hardlink_to(receipt_path)
             while True:
                 interruption = self.interruption
                 reason = f"Received {signal.Signals(interruption).name}." if interruption is not None else final_reason
@@ -455,30 +460,20 @@ class Attempt:
                         f"duration={self.receipt['wallSeconds']}s receipt={receipt_path}\n")
                 self.log.write(line)
                 self.log.flush()
-                if interruption == self.interruption:
-                    self.checkpoint()
-                    published = True
-                    self.finalized = True
+                stage_json(temporary, self.receipt)
+                # Defer interrupts across the atomic rename. If it fails, unmasking lets
+                # a pending signal decide the exit code while the checkpoint is still public.
+                previous_mask = signal.pthread_sigmask(signal.SIG_BLOCK, INTERRUPT_SIGNALS)
+                try:
                     if interruption == self.interruption:
+                        temporary.replace(receipt_path)
+                        self.finalized = True
                         break
-                    # Withdraw the superseded verdict before removing its terminal log line.
-                    backup.replace(receipt_path)
-                    published = False
+                finally:
+                    signal.pthread_sigmask(signal.SIG_SETMASK, previous_mask)
                 self.log.seek(log_end)
                 self.log.truncate()
         except OSError as error:
-            if published:
-                try:
-                    backup.replace(receipt_path)
-                except OSError:
-                    if self.interruption is None:
-                        raise
-                    # Withdraw the superseded verdict when its incomplete checkpoint cannot be restored.
-                    with suppress(OSError):
-                        receipt_path.unlink(missing_ok=True)
-            else:
-                with suppress(OSError):
-                    backup.unlink(missing_ok=True)
             try:
                 self.log.seek(log_end)
                 self.log.truncate()
@@ -487,15 +482,13 @@ class Attempt:
                     raise
             if self.interruption is None:
                 raise
-            # The incomplete checkpoint stays published; the caught signal still decides the exit code.
+            # The caught signal still decides the exit code after rollback.
             with suppress(OSError):
                 os.write(sys.stderr.fileno(), f"verify-full: terminal publication failed: {error}\n".encode("utf-8"))
             return 128 + self.interruption
         finally:
             with suppress(OSError):
-                receipt_path.with_suffix(".tmp").unlink(missing_ok=True)
-        with suppress(OSError):
-            backup.unlink(missing_ok=True)
+                temporary.unlink(missing_ok=True)
         # The archived log is authoritative. A closed console cannot change the published verdict.
         with suppress(OSError):
             os.write(sys.stdout.fileno(), line.encode("utf-8"))
@@ -531,7 +524,7 @@ def main():
         with (directory / f"verify-full-{candidate}.log").open("w", buffering=1, encoding="utf-8") as log:
             attempt = Attempt(repo, directory, candidate, tree, log, args.schedule, args.capacity_root,
                               (trial_lock.fileno(), lock.fileno()))
-            for sig in (signal.SIGINT, signal.SIGTERM):
+            for sig in INTERRUPT_SIGNALS:
                 signal.signal(sig, attempt.interrupt)
             attempt.emit(f"=== CANDIDATE {candidate} tree={tree}")
             return attempt.run(candidate)

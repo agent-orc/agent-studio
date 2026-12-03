@@ -281,8 +281,11 @@ Usage rows already saved for the attempt are never replaced by a marker,
 and a later receipt with usage replaces the marker. Each remote completion
 also writes the receipt of every earlier finished attempt of the card that
 has none, such as a run closed as superseded by its successor's start
-(`PersistMissingAttemptReceipts`). The project receipt ledger
-(`ProjectTokenReceiptReader`) skips zero-token rows, so project token totals
+(`PersistMissingAttemptReceipts`). The receipt sweep also checks terminal
+authority attempts, including those in the authority archive, and leases
+expired by more than 30 minutes. It retries missing receipts without an age
+cutoff and checks the card's stored receipts after restart. The project
+receipt ledger (`ProjectTokenReceiptReader`) skips zero-token rows, so project token totals
 are unchanged. The board card shows the
 token bubble with "no usage reported" when markers are its only rows.
 Rows written before markers have no `unpricedReason` and load unchanged.

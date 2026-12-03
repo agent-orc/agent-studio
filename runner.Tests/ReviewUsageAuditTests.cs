@@ -24,6 +24,7 @@ public sealed class ReviewUsageAuditTests
         Assert.Equal(canonical.ModelMismatch, row.ModelMismatch);
         Assert.True(usage.ModelMismatch);
         Assert.Equal(observed, usage.Model);
+        Assert.Equal(cli, usage.ObservedCliType);
         Assert.Equal("observed", row.ModelSource);
         Assert.Equal(canonical.Input, usage.InputTokens);
         Assert.Equal(canonical.CacheRead, usage.CacheReadTokens);
@@ -115,6 +116,7 @@ public sealed class ReviewUsageAuditTests
         var usage = RemoteReviewAgentCommandRunner.ParseUsage(
             """{"type":"result","usage":{"input_tokens":10,"output_tokens":2}}""", "requested-model", cli);
         Assert.Null(usage.Model);
+        Assert.Null(usage.ObservedCliType);
         Assert.Equal("requested-model", usage.PinnedModel);
         Assert.Equal("requested-fallback", usage.ModelSource);
         Assert.False(usage.ModelMismatch);

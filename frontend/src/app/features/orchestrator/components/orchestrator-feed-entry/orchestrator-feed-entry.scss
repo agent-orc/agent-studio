@@ -120,6 +120,12 @@
 .feed-entry__disclosure { color: var(--studio-fg-muted); font-size: var(--studio-compat-type-31); line-height: 1; }
 .feed-entry__actions { display: inline-flex; align-items: center; gap: var(--studio-spacing-2); }
 .feed-entry__undo-error { grid-column: 1 / -1; }
+.feed-entry__owner-meta {
+  color: var(--studio-fg-muted);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 
 @media (min-width: 681px) and (max-width: 1450px) {
   .feed-entry {

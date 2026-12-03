@@ -191,6 +191,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (compatibility?.Supported != true || compatibility.Server.Current < RunnerOptions.ProtocolVersion)
             throw new TaskServerException(426, compatibility?.Reason ?? "Task Server protocol is not compatible.");
         var serverCapabilities = compatibility.Server.Capabilities ?? [];
+        SupportsHostPlacementObservation = serverCapabilities.Contains(Contract.HostPlacementProtocol.Capability, StringComparer.Ordinal);
         UsesStandaloneTaskServer = serverCapabilities.Contains("management-plane", StringComparer.Ordinal);
         _supportsCredentialObservationV2 = serverCapabilities.Contains("credential-observation-v2", StringComparer.Ordinal);
         _supportsCredentialHealthV2 = _supportsCredentialObservationV2
@@ -407,6 +408,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
 
     public bool UsesDurableTaskServer => _useV1;
     internal bool UsesStandaloneTaskServer { get; private set; }
+    internal bool SupportsHostPlacementObservation { get; private set; }
 
     internal long AcknowledgedWorkAllocationVersion => _restoredCapacityFromCache
         ? 0 : AppliedAllocationVersion() ?? 0;
@@ -432,6 +434,13 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         1,
         256);
     internal long? RuntimeCapacityVersion => _centralRuntimeCapacityVersion;
+
+    internal Contract.CodingPlacementReport CodingPlacementReport()
+    {
+        var options = _options ?? throw new InvalidOperationException("Runner options are unavailable.");
+        var allocation = AppliedAllocationVersion();
+        return new(RunnerCapabilityProbe.CodingRequirements(options), allocation, PhysicalLaunchReady(allocation));
+    }
 
     public async Task<Contract.HostReportResponse> ReportHostAsync(
         Contract.HostReportRequest request,
@@ -1258,6 +1267,24 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                request, ct)
            ?? throw new TaskServerException(500, "Empty repository probe response.");
 
+    private static string HostPlacementPath(string hostId)
+        => $"/api/v1/hosts/{Uri.EscapeDataString(hostId)}/placement-advertisement";
+
+    internal async Task<long> GetHostPlacementVersionAsync(string hostId, CancellationToken ct)
+    {
+        using var response = await _http.GetAsync(HostPlacementPath(hostId), ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return 0;
+        response.EnsureSuccessStatusCode();
+        var current = await response.Content.ReadFromJsonAsync<Contract.HostPlacementAdvertisement>(
+            TaskServerContractJson, ct);
+        return current?.Version ?? throw new TaskServerException(500, "Empty host placement response.");
+    }
+
+    internal Task<Contract.HostPlacementAdvertisement?> AdvertiseHostPlacementAsync(
+        string hostId, Contract.UpsertHostPlacementRequest request, CancellationToken ct)
+        => SendJsonAsync<Contract.UpsertHostPlacementRequest, Contract.HostPlacementAdvertisement>(
+            HttpMethod.Put, HostPlacementPath(hostId), request, ct);
+
     public async Task<Contract.RunnerGitSetupWork?> ClaimGitSetupAsync(string runnerId, CancellationToken ct)
     {
         using var response = await _http.PostAsJsonAsync(
@@ -1650,6 +1677,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     }
 
     private double? _advertisementRoundTripMs;
+    private IReadOnlyList<Contract.AdvertisedCapabilityDto> _placementCapabilities = [];
+    internal IReadOnlyList<Contract.AdvertisedCapabilityDto> PlacementCapabilities
+        => Volatile.Read(ref _placementCapabilities);
     private readonly LinuxStructureCollector? _structureCollector = OperatingSystem.IsLinux() ? LinuxStructureCollector.Local() : null;
 
     public async Task AdvertiseCapabilitiesAsync(
@@ -1716,6 +1746,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         }
         if (snapshot?.ConfiguredModelRoutes is { } configuredRoutes)
             RunnerModelAcceptanceProbe.Shared.UseConfiguredModels(configuredRoutes);
+        if (SupportsHostPlacementObservation && options.Role == "coding")
+            Volatile.Write(ref _placementCapabilities, capabilities);
     }
 
     public async Task<Contract.HostQuotaClaimResponse?> ClaimHostQuotaAsync(
@@ -2423,30 +2455,48 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             {
                 var payload = JsonSerializer.Deserialize<DurableCompletionPayload>(item.PayloadJson, Json)
                               ?? throw new InvalidDataException("Durable completion payload is empty.");
-                await CompleteHostPostProcessingAsync(
-                    authority.TaskKey,
+                var request = new Contract.CompleteRunRequest(
+                    authority.RunnerId,
+                    authority.InstanceId,
+                    authority.LeaseId,
+                    authority.Fence,
+                    payload.Outcome,
+                    payload.Summary,
                     payload.ResultEnvelopeDigest,
-                    ct);
-                await SendJsonAsync<Contract.CompleteRunRequest, Contract.RunDto>(
-                    HttpMethod.Post,
-                    $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/completion",
-                    new Contract.CompleteRunRequest(
-                        authority.RunnerId,
-                        authority.InstanceId,
-                        authority.LeaseId,
-                        authority.Fence,
-                        payload.Outcome,
-                        payload.Summary,
-                        payload.ResultEnvelopeDigest,
-                        item.IdempotencyKey,
-                        item.Sequence,
-                        payload.OutcomeDecision,
-                        payload.NeedsInputMessage,
-                        payload.SalvageBranch,
-                        payload.SalvageCommitSha,
-                        payload.GateItems,
-                        payload.SessionContinuation),
-                    ct);
+                    item.IdempotencyKey,
+                    item.Sequence,
+                    payload.OutcomeDecision,
+                    payload.NeedsInputMessage,
+                    payload.SalvageBranch,
+                    payload.SalvageCommitSha,
+                    payload.GateItems,
+                    payload.SessionContinuation);
+                var path = $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/completion";
+                Contract.RunDto? receipt;
+                try
+                {
+                    receipt = await SendJsonAsync<Contract.CompleteRunRequest, Contract.RunDto>(
+                        HttpMethod.Post, path, request, ct);
+                }
+                catch (TaskServerException ex) when (
+                    ex.StatusCode == 409 && ex.ErrorCode == "host-post-processing-incomplete"
+                    && _hostAcceptedWork.TryGetValue(authority.TaskKey, out var acceptance)
+                    && acceptance.Run.RunId == authority.RunId
+                    && acceptance.Lease.LeaseId == authority.LeaseId
+                    && acceptance.Lease.Fence == authority.Fence
+                    && acceptance.Lease.InstanceId == authority.InstanceId
+                    && acceptance.Lease.RunnerId == authority.RunnerId)
+                {
+                    // Older journals could contain a completion before its host
+                    // steps ran. A settled replay returns the receipt directly.
+                    await CompleteHostPostProcessingAsync(authority.TaskKey, payload.ResultEnvelopeDigest, ct);
+                    receipt = await SendJsonAsync<Contract.CompleteRunRequest, Contract.RunDto>(
+                        HttpMethod.Post, path, request, ct);
+                }
+                if (receipt is null || !string.Equals(receipt.RunId, authority.RunId, StringComparison.Ordinal)
+                    || receipt.Fence != authority.Fence)
+                    throw new TaskServerException(502, "Task Server returned no matching completion acknowledgement.");
+                _v1CompletedLeases[authority.TaskKey] = authority.LeaseId;
                 return;
             }
             default:
@@ -2592,7 +2642,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (!resp.IsSuccessStatusCode)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
-            var errorCode = TryReadApiErrorCode(text);
+            var errorCode = TryReadApiErrorCode(text)
+                ?? (url == "/api/runner/completion"
+                    ? TryReadError<RemoteRunCompletionResponse>(text)?.FailureClassification
+                    : null);
             throw new TaskServerException(
                 (int)resp.StatusCode,
                 $"POST {url} -> {(int)resp.StatusCode}: {(resp.StatusCode == HttpStatusCode.RequestEntityTooLarge ? text : Trim(text))}",

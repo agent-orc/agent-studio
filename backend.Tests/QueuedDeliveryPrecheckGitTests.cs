@@ -184,19 +184,6 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
         Assert.Equal(QueuedDeliveryPrecheckVerdict.Undecided, check.Verdict);
     }
 
-    [Fact]
-    [Trait("Category", "MachineBound")]
-    public void RerereConflictId_MatchesGitForNestedAndAncestorSections()
-    {
-        const string text = "a\n<<<<<<< ours\nz\n||||||| base\nb\n=======\ny\n>>>>>>> theirs\nc\n";
-        // Sides are sorted, the base is dropped: SHA-1 of "y\n\0z\n\0".
-        var expected = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(
-            System.Text.Encoding.UTF8.GetBytes("y\n\0z\n\0"))).ToLowerInvariant();
-        Assert.Equal(expected, GitService.RerereConflictId(text));
-        Assert.Null(GitService.RerereConflictId("no conflict\n"));
-        Assert.Null(GitService.RerereConflictId("<<<<<<< ours\nunterminated\n"));
-    }
-
     private string Branch(string name, string path, string content)
     {
         Git(_repo, "checkout", "-q", "-b", name);
@@ -246,5 +233,20 @@ public sealed class QueuedDeliveryPrecheckGitTests : IDisposable
         if (process.ExitCode != 0 && !allowFailure)
             throw new InvalidOperationException($"git {string.Join(' ', args)} failed: {error}");
         return output.Result.Trim();
+    }
+}
+
+public sealed class QueuedDeliveryRerereTests
+{
+    [Fact]
+    public void RerereConflictId_MatchesGitForNestedAndAncestorSections()
+    {
+        const string text = "a\n<<<<<<< ours\nz\n||||||| base\nb\n=======\ny\n>>>>>>> theirs\nc\n";
+        // Sides are sorted and the base is dropped before hashing "y\n\0z\n\0".
+        var expected = Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(
+            System.Text.Encoding.UTF8.GetBytes("y\n\0z\n\0"))).ToLowerInvariant();
+        Assert.Equal(expected, GitService.RerereConflictId(text));
+        Assert.Null(GitService.RerereConflictId("no conflict\n"));
+        Assert.Null(GitService.RerereConflictId("<<<<<<< ours\nunterminated\n"));
     }
 }

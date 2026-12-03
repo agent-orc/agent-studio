@@ -9,6 +9,32 @@ compares the role's commit and image with Stable. An idle role still uses the
 host release watchdog's grace period. A fresh heartbeat reporting the expected
 commit and image clears the attention fact.
 
+## Installation assignment execution
+
+Studio's installation assignment runner consumes one linked Backlog card at a
+time. Configure the Studio server secret
+`InstallationPersonas__AssignmentOpenAiApiKey` with access to the approved
+GPT-6.2 Sol route to enable claims. Without it, linked cards can still receive
+independently produced reports through external completion.
+
+The claim carries the Owner-confirmed research scope, persona project scope,
+card identity, and original token and USD limits. The runner sends redacted
+retained facts for the approved area to the Responses API without tools.
+It counts prompt tokens and sets the provider's output limit before dispatch.
+The ledger reserves the maximum charge before dispatch and records actual
+measured usage on reply. An interrupted request with no usage receipt keeps its
+maximum charge reserved. The Assignments API exposes measured and unreconciled
+usage separately.
+
+The runner checks the confirming Owner, admitted persona activation and live
+grant, scope, and linked card before each step and before report publication.
+It checks those conditions once a second during provider work and cancels the
+request when authority is withdrawn. Pausing an assignment stops new claims.
+The Owner can retry a held execution with the same card and remaining allowance.
+A restart holds an interrupted execution for retry. A saved report can resume
+the evidence commit without another model call. Human Review and the Owner's
+finish-condition receipt still govern acceptance.
+
 ## Per-project orchestrator decision history
 
 In an artifact checkout, read `<project>/.orchestrator-journal/index-v1` to
@@ -210,7 +236,13 @@ persona item store, then the Agent Message Bus as `Persona` messages. The
 importance service owns factor scoring, confidence caps, floors and urgency
 history. Admission refusals publish an immutable stub report with coverage,
 budget use and open items plus typed fact floors without a model call. The
-persona instance id and role id remain separate in the lease,
+stub keeps its own report ID and rating when a later sweep admits the same
+occurrence. A valid completion records its usage on that occurrence and
+publishes a separate report with its own findings, sources and rating. Pending
+publication resumes on the Watcher sweep or a repeat delivery of the same
+lease. Team Reports shows both records. Only completed reports count toward
+punctuality, and the weekly issue keeps refusal notices in the colophon.
+The persona instance id and role id remain separate in the lease,
 receipt, item and bus participant.
 Weekly investigation leases require thoroughness 4 or 5, one in-scope local
 repository checkout and a 15-minute cap. The runner clones into a fresh
@@ -2772,7 +2804,7 @@ unreported claim expires with its lease and is queued again.
   `$RUNNER_WORKDIR/outbox/<run-attempt-id>/`. `runner/GitWorkspace` first commits
   dirty work, preserves the moving salvage ref without force push, and publishes
   the exact result to
-  `refs/heads/agent-studio/results/<run-attempt-id>/<result-sha>`. Cleanup then requires
+  `refs/heads/agent-studio/results/<run-attempt-id>/fence-<fence>/<result-sha>`. Cleanup then requires
   the Task Server acknowledgement for the matching canonical envelope digest.
   Git retries remote refusals such as `[remote rejected] (failed)` and transient
   server faults for each salvage or result ref after 30 seconds, 2 minutes,
@@ -2794,13 +2826,22 @@ unreported claim expires with its lease and is queued again.
   standalone Task Server parks it in Human Review using the recovery message.
   Other transfer failures stay `transfer-recovery` and consume no coding or
   completion budget.
-- Compatibility remote teardown is fail-closed at the older artifact-upload
-  boundary too. Git salvage protects source changes only; it does not collect
-  the runner's external `JOB_RESULTS_DIR` or the Studio task folder. Therefore
-  the final recursive result upload, exact path acknowledgement, and server-side
-  `status.md` generation all precede `GitWorkspace` teardown. A transfer error
-  retains the checkout instead of converting missing evidence into a normal
-  completion.
+- On the compatibility route, the runner reserves completion under the
+  current fence, saves the verified teardown before removing the checkout, and
+  transfers bounded evidence per file. It records a partial outcome if any
+  file cannot transfer. The slot then stores the exact request to
+  `/api/runner/completion` before sending it. The server holds that attempt
+  through its card disposition and durably records the response. A replacement
+  daemon can replay the request after the running lease expires or the server
+  drops its reply. Inactivity recovery waits while the attempt owns completion.
+- On v1, the outbox takes over when it journals the immutable result. The
+  replacement daemon sends the original completion or reconstructs it from the
+  saved completion details. It keeps pending artifact evidence for replay
+  under the original fence. While completion is pending after an acknowledged
+  result handoff, lease release and both unknown-attempt resolutions
+  (`requeue` and human review) return HTTP 409 with code `completion-pending`.
+  Recovery must replay the original fenced completion. Both routes confirm
+  current authority before launching a worker for a fresh claim.
 - The compatibility Remote completion boundary also fails closed when an older
   Runner reports any coding terminal without a complete `ResultSha`, `BaseSha`,
   `ImmutableResultRef`, and `ArtifactManifestDigest` envelope. This includes
@@ -3103,6 +3144,11 @@ epoch-scoped count sees it as well. A requeue, a `/continue`, or a sweep never
 refills the budget. Every orchestrator path that starts a new reissue checks
 this lifetime budget at its common Ready move, including deterministic gates.
 Remote Review checks it before settling a finding or concern continuation.
+The fix-round sweep honors an engine `DegradeWithFollowUp` decision for the
+same settled review attempt, including when a review limit is reached before
+the card-wide cap. It displays the engine's reason with the used and allowed
+rounds for the limit that was reached. A later review attempt has its own
+disposition.
 At exhaustion, non-test findings move to one linked follow-up and test or
 evidence blocks move to Escalated with a timeline receipt that names used and
 allowed rounds and the open aspects. The local aspect path uses the same

@@ -55,7 +55,12 @@ public sealed record CreateEnrolmentRequest(
     int? TimeToLiveSeconds = null,
     bool RepositoryWrite = false,
     string? Role = null,
-    string? HostId = null);
+    string? HostId = null,
+    CodingRoleAttachmentTarget? Attachment = null);
+
+public sealed record CodingRoleAttachmentTarget(string ObservedRunnerId, string MachineFingerprint);
+
+public sealed record CodingRoleAttachmentProof(string EnrolmentId, string MachineFingerprint, string ResumeKey);
 
 /// <summary>
 /// The enrolment code is short-lived and single-use. Transfer it over the
@@ -70,7 +75,8 @@ public sealed record IssuedEnrolment(
     string InstallationId,
     string EnrolmentCode,
     DateTime ExpiresAt,
-    string? HostId = null);
+    string? HostId = null,
+    CodingRoleAttachmentTarget? Attachment = null);
 
 public sealed record EnrolmentDto(
     string EnrolmentId,
@@ -87,7 +93,8 @@ public sealed record EnrolmentDto(
 /// Host-side exchange. The host names the installation it expects so two
 /// installations cannot silently share one identity.
 /// </summary>
-public sealed record ExchangeEnrolmentRequest(string EnrolmentCode, string ExpectedInstallationId);
+public sealed record ExchangeEnrolmentRequest(string EnrolmentCode, string ExpectedInstallationId,
+    CodingRoleAttachmentProof? Attachment = null);
 
 public sealed record ExchangedEnrolment(
     string InstallationId,
@@ -116,7 +123,10 @@ public sealed record RegisterProjectRepositoryRequest(
     string IntegrationRef,
     string? ReleaseRef = null,
     string DeliveryPolicy = ProjectDeliveryPolicies.ReviewedPublication,
-    string? RepositoryVisibility = null);
+    string? RepositoryVisibility = null)
+{
+    public string? PinnedRunnerId { get; init; }
+}
 
 /// <summary>Updates visibility for an already registered repository from the project setting.</summary>
 public sealed record SetProjectRepositoryVisibilityRequest(string RepositoryUrl, string? Visibility);
@@ -143,7 +153,8 @@ public sealed record ProjectRepositoryProbeRequest(
     bool FetchSucceeded,
     bool PushSucceeded,
     bool UsedFallbackRemote,
-    string? Detail = null);
+    string? Detail = null,
+    string? InstanceId = null);
 
 public sealed record ProjectRepositoryProbeDto(
     string ProjectId,
@@ -151,7 +162,8 @@ public sealed record ProjectRepositoryProbeDto(
     bool Admitted,
     string Verdict,
     string? Detail,
-    DateTime ObservedAt);
+    DateTime ObservedAt,
+    string? InstanceId = null);
 
 public sealed record ProjectRepositoryStatusDto(
     ProjectRepositoryDto Registration,

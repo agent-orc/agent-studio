@@ -36,6 +36,13 @@ public sealed record OperatorCapacityResponse(IReadOnlyList<CapacityQuota> Quota
 {
     public IReadOnlyList<CapacityQueuedCard> QueuedCards { get; init; } = [];
     public CapacityPressureSnapshot? Pressure { get; init; }
+
+    /// <summary>
+    /// AGT-4653: the live adaptive review-parallelism settings (raise threshold
+    /// first) and the recommendation for each review executor. Absent for a
+    /// project-scoped reader and on a backend without the advisor.
+    /// </summary>
+    public AdaptiveReviewParallelismSnapshot? ReviewParallelism { get; init; }
 }
 
 /// <summary>The configured route of a card and the admission plan its next pickup would get.</summary>
@@ -84,7 +91,13 @@ public static class OperatorCapacityEndpoints
                 task => forecasts[task]);
             var evidence = await pressure.ReadAsync(now, scoped, report, routing, tasks, projectSettings,
                 task => forecasts[task], active, ct);
-            return Results.Ok((scoped ? Scope(response) : response) with { Pressure = evidence });
+            var reviewParallelism = scoped ? null
+                : context.RequestServices.GetService<AdaptiveReviewParallelismAdvisor>()?.Current;
+            return Results.Ok((scoped ? Scope(response) : response) with
+            {
+                Pressure = evidence,
+                ReviewParallelism = reviewParallelism,
+            });
         }).RequirePermission(IamPermissions.ProjectRead);
     }
 

@@ -352,7 +352,7 @@ public sealed partial class TaskServerStore
                     continue;
                 }
                 var placement = HostPlacementPolicy.Decide(host, "post", subject.ProjectId,
-                    subject.RequiredCapabilities, subject.CreatedAt, now, TimeSpan.Zero, false,
+                    subject.RequiredCapabilities, now,
                     acknowledged, grantFree);
                 if (!placement.Eligible)
                 {
@@ -888,8 +888,7 @@ public sealed partial class TaskServerStore
             var occupied = await ReadHostReservationsAsync(connection, transaction, capacity.HostId, physical, ct);
             var reservation = await EvaluateHostReservationAsync(connection, transaction, host.Host.HostId, host.Host.RunnerId,
                 ReservationRole.Post, host.AppliedVersion, capacity, occupied, ct);
-            var decision = HostPlacementPolicy.Decide(host.Host, "post", projectId, requirements, now, now,
-                TimeSpan.Zero, false, host.AppliedVersion == capacity.AllocationVersion,
+            var decision = HostPlacementPolicy.Decide(host.Host, "post", projectId, requirements, now, host.AppliedVersion == capacity.AllocationVersion,
                 reservation.Admission.Admitted || reservation.Admission.Reason == "allocation-version-mismatch");
             if (decision.Eligible) return ("eligible", ["host:" + host.Host.HostId]);
             if (firstRejection.Count == 0) firstRejection = decision.Rejected;

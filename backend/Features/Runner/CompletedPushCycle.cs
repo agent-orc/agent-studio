@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Runner;
 
@@ -10,6 +11,8 @@ namespace AgentStudio.Runner;
 /// </summary>
 public sealed class CompletedPushCycle
 {
+    internal IReadOnlyDictionary<string, TaskIntegrationStatus>? IntegrationStatuses { get; init; }
+
     private readonly ConcurrentDictionary<string, byte> _fetched = new(
         OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 

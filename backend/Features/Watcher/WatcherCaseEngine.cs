@@ -84,7 +84,8 @@ public sealed class WatcherCaseEngine
             updated.Add(updatedCase);
 
             var alreadyHasProposal = updatedCase.ProposalId != null;
-            if (!suppressed && !alreadyHasProposal && updatedCase.SweepCount >= options.PersistenceSweepsBeforeProposal)
+            if (!obs.RepairOwned && !suppressed && !alreadyHasProposal
+                && updatedCase.SweepCount >= options.PersistenceSweepsBeforeProposal)
                 readyForProposal.Add(updatedCase);
         }
 

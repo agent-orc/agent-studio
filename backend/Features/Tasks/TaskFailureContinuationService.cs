@@ -101,6 +101,13 @@ public sealed class TaskFailureContinuationService
         }
     }
 
+    internal ContinueJobResponse QueueDiagnostic(TaskInfo job, Operator.FailureRecoveryRequest request, string key)
+    {
+        var prompt = $"## Diagnostic continuation\n\n{request.Question ?? "Investigate the new failure evidence."}\n\n"
+            + DeliveryFailureEvidence.Recovery(request.Evidence);
+        return _runner.QueueSettledDiagnostic(job, prompt, request.Evidence.ResultRef, key);
+    }
+
     /// <summary>
     /// The refusal <see cref="ContinueAsync"/> would answer for this card, or
     /// null when the card has a current delivery failure to continue. Reads
@@ -123,6 +130,9 @@ public sealed class TaskFailureContinuationService
 
     private FailureCheck Evaluate(TaskInfo job, Func<TaskIntegrationStatus?> readStatus)
     {
+        if (TaskModes.IsReportOnly(job.Mode))
+            return new("Use Review results to recover the review of the retained report.");
+
         if (job.State is not (TaskStates.HumanReview or TaskStates.Escalated or TaskStates.AutoReview
                               or TaskStates.Completed or TaskStates.Archive))
             return new("A failure continuation requires a delivered task.");
