@@ -5436,6 +5436,24 @@ cannot displace that delivery. Historical review rows and review-subject sidecar
 outlive integration and do not establish this protection on their own. Without a
 retained pin, newer salvage remains eligible for an operator continuation.
 
+AGT-4539: queuing a continuation prepares the ownership record before the
+original card becomes claimable. The quarantine attaches its explicit repair
+to that record before the repair becomes claimable. Both cards use the same
+record for the original review attempt, immutable result, target branch and
+conflict tip. The first admitted run owns the conflict, including a run
+admitted before the repair was linked. Its attempt and fence authorize recording the
+verified resolution. A later claim on the owner card resumes on the recorded
+resolution when one exists. The linked card waits and retains its lane. A
+different reviewed delivery or a new target conflict that changes a conflicting
+file goes through recovery on its own evidence.
+
+The individual integration lane requires matching gate evidence and a durable
+candidate before it can publish the resolution. After a restart it can confirm
+that candidate from the remote target. Batch release uses
+the batch's durable passing publication. Both cards project the same confirmed
+receipt while it still applies to their pinned delivery. Human Review and
+operator holds remain in force. A passing candidate alone grants no acceptance.
+
 Operators can read daily UTC counts through
 `GET /api/projects/{projectName}/token-usage/integration-conflict-rounds?day=YYYY-MM-DD`.
 Omit `day` for the current UTC date. Starts count the fenced worker receipt

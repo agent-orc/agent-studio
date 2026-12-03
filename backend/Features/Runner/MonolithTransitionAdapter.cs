@@ -107,6 +107,13 @@ public static class MonolithTransitionAdapter
     public static int IntegrationQueueRank(IntegrationQueueClass placement, bool redRepairWaiting)
         => IntegrationQueuePriorityPolicy.Rank(placement, redRepairWaiting);
 
+    internal static ConflictClaimAction ClaimIntegrationConflict(ConflictOwner? owner, ConflictOwner claimant,
+        bool previousAttemptRetired, bool hasPublication, bool usesRecordedResolution)
+        => IntegrationConflictPolicy.Claim(owner, claimant, previousAttemptRetired, hasPublication, usesRecordedResolution);
+
+    internal static bool OwnsIntegrationConflict(ConflictOwner? owner, string cardId, string attemptId, long fence)
+        => IntegrationConflictPolicy.Owns(owner, cardId, attemptId, fence);
+
     public static int DispatchWaveOrder(int requested, int allocated, string? wave)
         => DispatchWavePolicy.InitialOrder(requested, allocated, wave);
     public static bool DispatchNeedsWave(int count) => DispatchWavePolicy.NeedsWave(count);

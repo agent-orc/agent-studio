@@ -3861,6 +3861,13 @@
           <td>The deployed reader rejected an additive JSON field. Legacy hand-out built the plan after claiming the attempt. Failed successor builds remained due on every scheduler tick.</td>
           <td>Compatible checks now run with a versioned warning. Failed hand-outs release their fenced lease. Persistent planning failures retry after one and three minutes, then reach Escalated with the plan error. Claim polls reuse the recorded failure during backoff before reading a pinned recovery plan again.</td>
         </tr>
+        <tr id="case-agt-4539-linked-conflict-ownership">
+          <td>2026-11-30</td>
+          <td><code>AGT-4539</code><br><span class="small">linked-conflict-ownership</span></td>
+          <td>Both AGT-4364 and AGT-4489 reached publication. The repair's publication had the same tree as its parent.</td>
+          <td>The original's operator continuation and the linked repair could both claim the original reviewed conflict.</td>
+          <td>The first fenced claim owns the conflict. Both cards can reuse the exact verified publication. After a restart the target confirms a push whose receipt has yet to be recorded.</td>
+        </tr>
         <tr id="case-agt-4478-author-check-checkpoint">
           <td>2026-11-30</td>
           <td><code>AGT-4478</code><br><span class="small">author-check-checkpoint</span></td>
