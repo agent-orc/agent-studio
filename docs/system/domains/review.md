@@ -2095,6 +2095,15 @@ side effect at most once per log. Cause-card creation must succeed before an
 for the next reconciler sweep, and a legacy receipt without a cause key is
 retried rather than treated as completed.
 
+When the gate-environment ladder quarantines a host, it records every parked
+delivery under the host and fault fingerprint. A completed repair permits one
+replay of each held delivery, including deliveries parked after completion.
+The park receipt records that the fault recurred and names the completed
+repair. The first successful replay on the repaired host clears its quarantine
+for that fingerprint and resets the host's bounded ladder for future failures.
+A refused Retry integration response with code `gate-host-quarantined`
+includes `repairTaskKey` and `repairTaskState` when available.
+
 Transport failures are retried by `RemoteBuildTestGateRunner` at most three
 times against the identical gate request and exact commit, before the delivery
 router sees a terminal result. A failure naming product test items is not

@@ -3868,6 +3868,13 @@
           <td>A checkpoint read error stopped recovery before it could try another copy or confirm containment. A successful rename left only one populated copy.</td>
           <td>The restart fixture recovers the original failed build report from a readable copy, or confirms containment when all copies of an already settled report are unreadable. The daemon resumes polling in both cases.</td>
         </tr>
+        <tr id="case-agt-4699-completed-gate-repair-quarantine">
+          <td>2026-12-02</td>
+          <td><code>AGT-4699</code><br><span class="small">completed-gate-repair-quarantine</span></td>
+          <td>The integration gate for AGT-4310 exhausted its run budget on kori-gate. The delivery reached <span class="lane">5e-escalated</span> with <code>gate-environment-exhausted</code>. No CLI crashed.</td>
+          <td>The host record was still quarantined after AGT-4650 completed. Parking skipped the held delivery write when the repair was already complete, so Retry integration returned <code>gate-host-quarantined</code>.</td>
+          <td>The operator added the held identity to recover AGT-4310. Parking now records the returning fault and grants held deliveries one replay with the completed repair. A successful replay on the repaired host clears quarantine and resets its ladder. A refusal names the repair card and state.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
