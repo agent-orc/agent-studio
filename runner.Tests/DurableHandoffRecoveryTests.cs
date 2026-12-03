@@ -786,6 +786,42 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         Assert.Empty(state.LoadAll());
     }
 
+    [Fact]
+    public async Task Missing_container_coding_result_releases_the_original_fence()
+    {
+        var origin = Path.Combine(_root, "origin.git");
+        var options = Options(origin);
+        const string taskKey = "TASK-CONTAINER";
+        const string runId = "run-container";
+        var lease = new RunLeaseInfoDto(taskKey, options.RunnerId, options.RunnerName, options.Hostname, 0,
+            options.BackendName, "lease-container", 9, DateTime.UnixEpoch, DateTime.MaxValue, runId, 17);
+        var state = new RunnerStateStore(options.StateDir);
+        var slot = state.Save(state.Create(taskKey, lease, Path.Combine(_root, "missing-worktree"), runId,
+            "new-host:1", "repository-container", origin, "main") with { BaseSha = new string('a', 40) });
+        var spool = WorkContainerResultSpool.For(slot);
+        await using (await spool.LockAsync(default))
+        {
+            var input = new WorkContainerResultSpool.Intent(WorkResultOwner.From(slot),
+                slot.BaseSha!, "image", null, "example", 10001, new(2, 1L << 30, 32), null);
+            spool.RecordMissing(input, 137);
+        }
+
+        var handler = new RecordingHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
+        using var client = new TaskServerClient(http, options.RunnerId, usesDurableTaskServer: true, options: options);
+        client.RestoreRunAuthority(taskKey, runId, slot.LeaseInstanceId, lease);
+        var runner = new RemoteTaskRunner(options, client, _ => { }, state);
+
+        Assert.Equal(3, await runner.ReattachAsync(slot, default));
+        var release = Assert.Single(handler.Releases);
+        Assert.Equal(lease.LeaseId, release.LeaseId);
+        Assert.Equal(lease.FencingToken, release.Fence);
+        Assert.Equal(WorkContainerResultSpool.MissingResultReason, release.Detail);
+        Assert.Equal(0, handler.HandoffCalls);
+        Assert.Equal(0, handler.CompletionCalls);
+        Assert.Empty(state.LoadAll());
+    }
+
     private sealed class HostCompletionHandler(RunDto run, PostStepPlanDto step, bool alreadySettled) : HttpMessageHandler
     {
         public int PostStepCompletions { get; private set; }
@@ -921,6 +957,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         public int OutboxStatusCalls { get; private set; }
         public int CodingProcessCalls { get; private set; }
         public LeaseRenewRequest? LastRenewal { get; private set; }
+        public List<LeaseReleaseRequest> Releases { get; } = [];
         public ImmutableResultEnvelope? LastEnvelope { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
@@ -954,6 +991,12 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
                         DateTime.UtcNow,
                         DateTime.UtcNow.AddMinutes(15),
                         "active")));
+            }
+            if (path.EndsWith("/lease/release", StringComparison.Ordinal))
+            {
+                var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+                Releases.Add(JsonSerializer.Deserialize<LeaseReleaseRequest>(body, WebJson)!);
+                return Json(HttpStatusCode.OK, new LeaseResponse("Released", null));
             }
             if (path.EndsWith("/result-handoff", StringComparison.Ordinal))
             {

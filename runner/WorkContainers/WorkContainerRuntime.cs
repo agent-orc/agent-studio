@@ -7,6 +7,7 @@ namespace AgentRunner.WorkContainers;
 public sealed record WorkRuntimeResult(bool Ok, string Output)
 {
     public static readonly WorkRuntimeResult Success = new(true, "");
+    internal bool ResultMissing { get; init; }
 }
 
 /// <summary>A managed container with the grant it reserves while not exited.</summary>
@@ -262,6 +263,9 @@ public sealed class CliWorkContainerRuntime(string runtime, string? launcher = n
         }
         if (result.Success) return new(true, mergeStdErr ? result.StdOut + result.StdErr : result.StdOut);
         var detail = result.StdErr.Trim();
-        return new(false, $"{runtime} {arguments[0]} exited {result.ExitCode}: {(detail.Length <= 400 ? detail : detail[^400..])}");
+        return new(false, $"{runtime} {arguments[0]} exited {result.ExitCode}: {(detail.Length <= 400 ? detail : detail[^400..])}")
+        {
+            ResultMissing = arguments[0] == "export-result" && result.ExitCode == WorkContainerResultStaging.MissingExportExitCode,
+        };
     }
 }

@@ -108,7 +108,7 @@ public sealed class WorkContainerExecutor(
         WorkContainerReceipt? receipt = null;
         try
         {
-            receipt = spool is not null && (spool.IsPending || spool.IsExported || spool.IsAcknowledged)
+            receipt = spool is not null && (spool.IsPending || spool.IsExported || spool.IsMissing || spool.IsAcknowledged)
                 ? await ResumeExportAsync(attempt, image, spool, session, ct)
                 : await RunCoreAsync(attempt, image, grant, session, spool, ct);
             return receipt;
@@ -165,8 +165,8 @@ public sealed class WorkContainerExecutor(
         var receipt = await executor.ResumeExportAsync(attempt, intent.Image, spool, session, recovery.Token);
         if (receipt.CleanupVerified)
             await executor.ReleaseExportReservationAsync(session, spool, owner.Attempt);
-        if (spool.IsExported && spool.IsPending)
-            throw new IOException("Container cleanup is still pending for the exported result.");
+        if ((spool.IsExported || spool.IsMissing) && spool.IsPending)
+            throw new IOException("Container cleanup is still pending for the terminal export state.");
     }
 
     private async Task<WorkContainerReceipt> ResumeExportAsync(WorkContainerAttempt attempt, string image,
@@ -174,8 +174,9 @@ public sealed class WorkContainerExecutor(
     {
         var started = _clock.GetUtcNow();
         var exported = spool.ReadExport();
+        var missing = spool.ReadMissing();
         var pending = spool.ReadIntent();
-        var input = pending ?? exported?.Input;
+        var input = pending ?? exported?.Input ?? missing?.Input;
         if (input is null && spool.IsAcknowledged)
             return Finish(attempt, image, "", "result-acknowledged", "Container result was already acknowledged.",
                 null, null, new(null, null, null, null, Elapsed(started)), Empty, true, null, true, [], started);
@@ -186,8 +187,9 @@ public sealed class WorkContainerExecutor(
         session.Resume(pending?.Capability);
         var plan = WorkContainerLaunchPlanner.Plan(attempt, image, input.Limits, settings,
             credentialRequired: credentials is not null, uid: input.Uid);
-        var exitCode = exported?.ExitCode;
-        if (exported is null && !spool.IsAcknowledged)
+        var exitCode = exported?.ExitCode ?? missing?.ExitCode;
+        var resultMissing = missing is not null;
+        if (exported is null && !resultMissing && !spool.IsAcknowledged)
         {
             var inventory = await runtime.ListManagedAsync(attempt.HostId, attempt.AttemptId, ct);
             bool Owns(ManagedWorkResource resource) => resource.AttemptId == attempt.AttemptId
@@ -207,30 +209,46 @@ public sealed class WorkContainerExecutor(
             }
             exitCode = await runtime.WaitAsync(plan.ContainerName, ct);
             if (exitCode is null) throw new InvalidDataException("Runtime did not provide the container result exit code.");
-            await ExportAsync(attempt, plan, spool, input, exitCode.Value, ct);
+            resultMissing = !await TryExportAsync(plan, spool, input, exitCode.Value, ct);
         }
 
         IReadOnlyList<string> residue = [];
+        string? logPath = null;
+        LogMarkers markers = new(null, null, null, Empty, false);
         if (pending is not null)
         {
             spool.ConfirmExportDurable();
-            residue = await CleanupAsync(plan, attempt, CancellationToken.None);
+            try
+            {
+                if (resultMissing)
+                    (logPath, markers) = await FlushLogAsync(plan, attempt, safeMarkersOnly: true, CancellationToken.None);
+            }
+            finally { residue = await CleanupAsync(plan, attempt, CancellationToken.None); }
         }
-        var outcome = spool.IsAcknowledged ? "result-acknowledged" : exitCode == 0 ? "succeeded" : "failed";
-        return Finish(attempt, image, plan.ContainerName, outcome, "Replayed durable container result.", exitCode,
-            input.Limits, new(null, null, null, null, Elapsed(started)), Empty, true, null, residue.Count == 0, residue, started);
+        var outcome = spool.IsAcknowledged ? "result-acknowledged" : resultMissing ? "runtime-lost"
+            : exitCode == 0 ? "succeeded" : "failed";
+        var reason = resultMissing ? WorkContainerResultSpool.MissingResultReason : "Replayed durable container result.";
+        return Finish(attempt, image, plan.ContainerName, outcome, reason, exitCode,
+            input.Limits, new(null, null, null, null, Elapsed(started)), markers.Cache, !resultMissing || markers.ShaVerified,
+            logPath, residue.Count == 0, residue, started);
     }
 
-    private async Task ExportAsync(WorkContainerAttempt attempt, WorkContainerLaunchPlan plan,
+    private async Task<bool> TryExportAsync(WorkContainerLaunchPlan plan,
         WorkContainerResultSpool spool, WorkContainerResultSpool.Intent input, int exitCode, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(2));
         var exported = await runtime.ExportResultAsync(plan.ContainerName, deadline.Token);
-        if (!exported.Ok) throw new InvalidDataException($"Typed result export unavailable for attempt {attempt.AttemptId}.");
         ct.ThrowIfCancellationRequested();
+        if (exported.ResultMissing)
+        {
+            spool.RecordMissing(input, exitCode);
+            return false;
+        }
+        if (!exported.Ok) throw new InvalidDataException($"Typed result export unavailable for attempt {input.Owner.Attempt}.");
         spool.Store(input, exitCode, exported.Output);
+        return true;
     }
 
     private async Task<WorkContainerReceipt> RunCoreAsync(
@@ -333,7 +351,7 @@ public sealed class WorkContainerExecutor(
         LogMarkers markers = new(null, null, null, Empty, false);
         IReadOnlyList<string> cleanupResidue = [];
         string? deletionStatus = null;
-        var exportSaved = false;
+        var exportStateSaved = false;
         using var renewalStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
         Task renewalTask = Task.CompletedTask;
         try
@@ -386,12 +404,12 @@ public sealed class WorkContainerExecutor(
                 try { revocationStatus = await credentials.RevokeAsync(attempt, credential, CancellationToken.None); }
                 catch (Exception) { revocationStatus = "expiry-backstop"; }
             }
-            // The export owns the private volume until the payload is durable.
-            // A cancelled or failed export leaves the exact resource for replay.
+            // Keep the private volume until the payload or its confirmed absence is durable.
             if (spool is not null && exitCode is { } code && !ct.IsCancellationRequested)
             {
-                await ExportAsync(attempt, plan, spool, exportInput!, code, ct);
-                exportSaved = true;
+                if (!await TryExportAsync(plan, spool, exportInput!, code, ct))
+                    failure = ("runtime-lost", WorkContainerResultSpool.MissingResultReason);
+                exportStateSaved = true;
             }
             try
             {
@@ -399,7 +417,7 @@ public sealed class WorkContainerExecutor(
             }
             finally
             {
-                var retain = spool is not null && !exportSaved && File.Exists(spool.StartedPath)
+                var retain = spool is not null && !exportStateSaved && File.Exists(spool.StartedPath)
                     && failure is not { Outcome: "launch-failed" or "credential-unavailable" or "stopped" };
                 cleanupResidue = retain ? [$"volume:{plan.AttemptVolume}"]
                     : await CleanupAsync(plan, attempt, CancellationToken.None);

@@ -174,11 +174,12 @@ public class AttemptContainmentTests
     }
 
     [Theory]
-    [InlineData("exited", false, true)]
-    [InlineData("running", false, false)]
-    [InlineData("exited", true, false)]
+    [InlineData("exited", false, true, 0)]
+    [InlineData("running", false, false, 0)]
+    [InlineData("exited", true, false, 0)]
+    [InlineData("exited", false, true, WorkContainerResultStaging.MissingExportExitCode)]
     public async Task Result_export_requires_the_exited_attempt_and_its_exact_read_only_volume(
-        string status, bool staleVolume, bool allowed)
+        string status, bool staleVolume, bool allowed, int helperExit)
     {
         var scope = Capability(WorkContainerPolicyTests.Attempt() with { Role = "review", ExportResult = true });
         var context = LauncherContext() with
@@ -194,7 +195,7 @@ public class AttemptContainmentTests
             calls.Add(args);
             var volumeLabels = new Dictionary<string, string>(labels);
             if (staleVolume) volumeLabels[WorkContainerLaunchPlanner.EpochLabel] = "99";
-            return Task.FromResult(new ProcessResult(0, args switch
+            return Task.FromResult(new ProcessResult(args[0] == "run" ? helperExit : 0, args switch
             {
                 ["inspect", "--format", "{{.State.Status}}", _] => status,
                 ["inspect", ..] => JsonSerializer.Serialize(labels),
@@ -219,7 +220,8 @@ public class AttemptContainmentTests
             Assert.DoesNotContain(calls, call => call[0] == "run");
             return;
         }
-        Assert.Equal("checked export", result.StdOut);
+        Assert.Equal(helperExit, result.ExitCode);
+        Assert.Equal(helperExit == 0 ? "checked export" : "", result.StdOut);
         var helper = Assert.Single(calls.Where(call => call[0] == "run"));
         Assert.Equal(new[] { $"type=volume,source={scope.Container},target=/work,readonly" },
             WorkContainerLauncherPolicy.Values(helper, "--mount"));

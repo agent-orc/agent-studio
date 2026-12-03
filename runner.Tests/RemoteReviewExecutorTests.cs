@@ -141,9 +141,10 @@ public sealed class RemoteReviewExecutorTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Reattach_with_durable_result_reports_it_without_starting_a_worker(bool container)
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Reattach_with_durable_result_reports_it_without_starting_a_worker(bool container, bool missing)
     {
         var handler = new InterruptedArtifactHandler();
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
@@ -170,8 +171,13 @@ public sealed class RemoteReviewExecutorTests : IDisposable
             await using var held = await spool.LockAsync(default);
             var input = new WorkContainerResultSpool.Intent(WorkResultOwner.From(slot), slot.Claim.Subject!.ExpectedResultSha,
                 "image", null, "example", 10001, new(2, 1L << 30, 32), null);
-            var payload = new WorkResultPayload(input.InputSha, null, null, null, result, []);
-            spool.Store(input, 0, JsonSerializer.Serialize(payload, WorkResultPayload.Json));
+            if (missing)
+                spool.RecordMissing(input, 137);
+            else
+            {
+                var payload = new WorkResultPayload(input.InputSha, null, null, null, result, []);
+                spool.Store(input, 0, JsonSerializer.Serialize(payload, WorkResultPayload.Json));
+            }
         }
         else
             await File.WriteAllTextAsync(Path.Combine(slot.WorkerDirectory, "review-result.json"),
@@ -181,13 +187,16 @@ public sealed class RemoteReviewExecutorTests : IDisposable
             .ReattachAsync(slot, CancellationToken.None);
 
         Assert.Equal(3, exitCode); // The fixture acknowledges every report as ReviewInfra.
-        Assert.Equal("Pass", Assert.Single(handler.Reports).Outcome);
+        var report = Assert.Single(handler.Reports);
+        Assert.Equal(missing ? "ReviewInfra" : "Pass", report.Outcome);
+        Assert.Equal(missing ? "ExecutorRestarted" : null, report.FailureClassification);
         Assert.DoesNotContain(logs, line => line.Contains(
             "detached review worker started",
             StringComparison.Ordinal));
         Assert.Empty(state.LoadAll());
         Assert.Equal(container, spool.IsAcknowledged);
         Assert.False(spool.IsExported);
+        Assert.False(spool.IsMissing);
 
     }
 

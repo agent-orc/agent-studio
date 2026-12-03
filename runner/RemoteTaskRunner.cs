@@ -224,6 +224,7 @@ public sealed class RemoteTaskRunner
         => slot.PendingCompletion is not null
            || DurableAgentProcess.InspectForReattach(slot).Result is not null
            || WorkContainerResultSpool.For(slot).IsExported
+           || WorkContainerResultSpool.For(slot).IsMissing
            || WorkContainerResultSpool.For(slot).IsPending;
 
     private async Task<int> ReplayLegacyCompletionAsync(
@@ -630,6 +631,7 @@ public sealed class RemoteTaskRunner
         string? infrastructureFailureDetail = null;
         var daemonHandedOff = false;
         var lostWorker = LostWorkerHandoff.None;
+        var missingContainerResult = false;
         // AGT-2869: a finalization that could not reach a restarting Task
         // Server is deferred, not abandoned. The slot stays persisted in
         // "finalizing" and the daemon's poll loop re-drives this exact attempt.
@@ -661,13 +663,16 @@ public sealed class RemoteTaskRunner
                 + $"fileBytes={artifactLimits.TransferFileLimitBytes} totalBytes={artifactLimits.MaxTotalBytes} "
                 + $"requestBytes={artifactLimits.MaxRequestBodyBytes}");
             var containerSpool = WorkContainerResultSpool.For(slot);
-            if (containerSpool.IsPending && authority is not null)
+            if ((containerSpool.IsPending || containerSpool.IsMissing) && authority is not null)
             {
                 await authority.WaitForConfirmedAsync(stopRun.Token);
                 await WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir,
                     WorkResultOwner.From(slot), slot.BaseSha, stopRun.Token);
                 if (!containerSpool.IsExported && !containerSpool.IsAcknowledged)
-                    throw new DetachedWorkerLostException("Container stopped before producing a recoverable export.");
+                {
+                    missingContainerResult = containerSpool.IsMissing;
+                    throw new DetachedWorkerLostException(WorkContainerResultSpool.MissingResultReason);
+                }
             }
             var exported = containerSpool.ReadExport();
             var execution = exported is not null
@@ -1206,7 +1211,7 @@ public sealed class RemoteTaskRunner
         {
             stopRun.Cancel();
             await SafeAwait(heartbeatTask);
-            if (!handedBack && !finalizationDeferred
+            if (!handedBack && !finalizationDeferred && !missingContainerResult
                 && _state.LoadAll().FirstOrDefault(item => item.AttemptId == slot.AttemptId) is { } pendingSlot
                 && HasTerminalDelivery(pendingSlot))
             {
@@ -1299,7 +1304,7 @@ public sealed class RemoteTaskRunner
             // Completion is fenced by the live lease, so release only after the
             // normal or fail-closed handoff has finished.
             if (!daemonHandedOff && !finalizationDeferred && !workspace.HasUnretainedResultPushReceipt
-                && (outbox is null || handedBack))
+                && (outbox is null || handedBack || missingContainerResult))
             {
                 if (slot.PhysicalGrant is not null)
                 {
@@ -1313,13 +1318,19 @@ public sealed class RemoteTaskRunner
                             ? LostWorkerRecoveryPolicy.ReleaseOutcome
                             : "runner-process-missing"),
                         lostWorker,
-                        infrastructureFailureDetail)
+                        missingContainerResult ? WorkContainerResultSpool.MissingResultReason : infrastructureFailureDetail)
                     : await ReleaseAsync(lease, CancellationToken.None);
                 if (released)
                 {
                     if (infrastructureFailureCode is not null)
                         outbox?.RecordHandoffState("abandoned-prelaunch");
                     _state.Delete(slot);
+                }
+                else if (missingContainerResult)
+                {
+                    var latest = _state.LoadAll().FirstOrDefault(item => item.AttemptId == slot.AttemptId) ?? slot;
+                    DeferFinalization(latest, securedTeardown,
+                        new InvalidOperationException("Lost container release has no acknowledgement."));
                 }
             }
         }

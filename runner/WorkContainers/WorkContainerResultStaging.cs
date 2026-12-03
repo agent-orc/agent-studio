@@ -6,10 +6,12 @@ namespace AgentRunner.WorkContainers;
 /// <summary>Packages only declared worker outputs and a staged Git delta inside the work container.</summary>
 internal static class WorkContainerResultStaging
 {
-    internal const string ExportScript = """
+    internal const int MissingExportExitCode = 76;
+    internal static readonly string ExportScript = $$"""
         set -eu -o pipefail
-        test ! -L /work/terminal-export.json
-        test -f /work/terminal-export.json
+        if [[ -L /work/terminal-export.json || ! -f /work/terminal-export.json ]]; then
+            exit {{MissingExportExitCode}}
+        fi
         head -c 33554433 /work/terminal-export.json | base64 -w0 | tr '+/' '-_'
         """;
 

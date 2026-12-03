@@ -94,6 +94,8 @@ internal sealed class WorkContainerResultSpool(string stateDirectory, WorkResult
     internal sealed record Intent(WorkResultOwner Owner, string InputSha, string Image,
         WorkContainerSourceLineage? SourceLineage, string RepositoryKey, int Uid, WorkContainerLimits Limits, string? Capability);
     internal sealed record Export(Intent Input, int ExitCode, WorkResultPayload Payload);
+    internal sealed record MissingExport(Intent Input, int ExitCode);
+    internal const string MissingResultReason = "Container stopped before producing a recoverable export.";
 
     private const UnixFileMode PrivateDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     private readonly string _directory = Path.Combine(stateDirectory, "result-spool",
@@ -108,9 +110,11 @@ internal sealed class WorkContainerResultSpool(string stateDirectory, WorkResult
 
     internal bool IsPending => File.Exists(IntentPath);
     internal bool IsExported => File.Exists(ExportPath);
+    internal bool IsMissing => File.Exists(MissingPath);
     internal bool IsAcknowledged => File.Exists(AckPath);
     private string IntentPath => Path.Combine(_directory, "intent.json");
     private string ExportPath => Path.Combine(_directory, "export.json");
+    private string MissingPath => Path.Combine(_directory, "missing-export.json");
     private string AckPath => Path.Combine(_directory, "acknowledged");
     internal string StartedPath => Path.Combine(_directory, "start-requested");
 
@@ -122,6 +126,7 @@ internal sealed class WorkContainerResultSpool(string stateDirectory, WorkResult
     }
 
     internal Intent? ReadIntent() => Read<Intent>(IntentPath, 64 * 1024);
+    internal MissingExport? ReadMissing() => Read<MissingExport>(MissingPath, 64 * 1024);
     internal Export? ReadExport()
     {
         var exported = Read<Export>(ExportPath, WorkResultPayload.WireLimit + 64 * 1024);
@@ -164,6 +169,12 @@ internal sealed class WorkContainerResultSpool(string stateDirectory, WorkResult
         if (OperatingSystem.IsLinux()) SyncDirectory(_directory);
     }
 
+    internal void RecordMissing(Intent input, int exitCode)
+    {
+        Write(MissingPath, new MissingExport(input with { Capability = null }, exitCode));
+        ConfirmExportDurable();
+    }
+
     internal void FinishCleanup()
     {
         File.Delete(IntentPath);
@@ -173,10 +184,11 @@ internal sealed class WorkContainerResultSpool(string stateDirectory, WorkResult
     // Keep an acknowledgement tombstone so a repeated executor call cannot launch again.
     internal void Acknowledge()
     {
-        if (!IsExported && !IsAcknowledged) return;
+        if (!IsExported && !IsMissing && !IsAcknowledged) return;
         Write(AckPath, true);
         if (OperatingSystem.IsLinux()) SyncDirectory(_directory);
         File.Delete(ExportPath);
+        File.Delete(MissingPath);
     }
 
     private static void SyncDirectory(string path)

@@ -113,7 +113,7 @@ public sealed class RemoteReviewExecutor
         slot = DurableReviewProcess.WithWorkerProvenance(slot);
         var provenance = DurableReviewProcess.Provenance(slot);
         if (slot.Phase == "report-accepted" && (slot.Claim.PhysicalGrant?.Limits is not null
-            || WorkContainerResultSpool.For(slot) is { IsExported: true } or { IsAcknowledged: true }))
+            || WorkContainerResultSpool.For(slot) is { IsExported: true } or { IsMissing: true } or { IsAcknowledged: true }))
         {
             BindAuthority(slot);
             return await RetryAcceptedReviewCleanupAsync(slot, cancellationToken: shutdown);
@@ -233,7 +233,7 @@ public sealed class RemoteReviewExecutor
         ValidateClaim(slot.Claim);
         BindAuthority(slot);
         if (slot.Phase == "report-accepted" && (slot.Claim.PhysicalGrant?.Limits is not null
-            || WorkContainerResultSpool.For(slot) is { IsExported: true } or { IsAcknowledged: true }))
+            || WorkContainerResultSpool.For(slot) is { IsExported: true } or { IsMissing: true } or { IsAcknowledged: true }))
             return await RetryAcceptedReviewCleanupAsync(slot, cancellationToken: shutdown);
         slot = SaveSlot(slot with
         {
@@ -279,7 +279,7 @@ public sealed class RemoteReviewExecutor
         var subject = slot.Claim.Subject!;
         var lease = slot.Claim.Lease!;
         var workerStarted = slot.ProcessId is not null || DurableReviewProcess.HasCompleted(slot)
-            || WorkContainerResultSpool.For(slot).IsPending;
+            || WorkContainerResultSpool.For(slot) is { IsPending: true } or { IsMissing: true };
 
         // Adoption verifies before the first heartbeat. A handed-off lease that
         // the Task Server no longer honours must be repaired now, while the
@@ -307,7 +307,7 @@ public sealed class RemoteReviewExecutor
             // daemon generation. Reporting it must never materialize or launch
             // another worker under the adopted fence.
             var containerSpool = WorkContainerResultSpool.For(slot);
-            if (containerSpool.IsPending)
+            if (containerSpool.IsPending || containerSpool.IsMissing)
             {
                 await _authorityOperationGate.WaitAsync(shutdown);
                 try
@@ -320,7 +320,7 @@ public sealed class RemoteReviewExecutor
                     WorkResultOwner.From(slot), subject.ExpectedResultSha, shutdown);
                 if (!containerSpool.IsExported && !containerSpool.IsAcknowledged)
                     return await FinalizeInfrastructureAsync(slot, workspace, "ExecutorRestarted",
-                        "Container stopped before producing a recoverable export.", shutdown, WorkResultOwner.From(slot));
+                        WorkContainerResultSpool.MissingResultReason, shutdown, WorkResultOwner.From(slot));
             }
             if (containerSpool.ReadExport() is { } exported)
             {

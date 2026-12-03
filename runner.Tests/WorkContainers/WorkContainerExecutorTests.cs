@@ -273,6 +273,81 @@ public class WorkContainerExecutorTests : IDisposable
     }
 
     [Fact]
+    public async Task Exited_worker_without_staged_result_flushes_logs_and_cleans_up()
+    {
+        var attempt = WorkContainerPolicyTests.Attempt() with
+        {
+            Role = "coding", ExportResult = true, SourceLineage = new("task", "refs/heads/main", null, null),
+        };
+        var spool = new WorkContainerResultSpool(_state, WorkResultOwner.From(attempt));
+        var runtime = new FakeRuntime
+        {
+            ExitCode = 89,
+            OnExport = () => new(false, "") { ResultMissing = true },
+            BeforeRemoveVolume = () => Assert.True(spool.IsMissing),
+        };
+        var executor = new WorkContainerExecutor(runtime, Settings, () => Memory);
+
+        var receipt = await executor.RunAsync(attempt, WorkContainerPolicyTests.Digest, new(1, 1, 2), default);
+
+        Assert.Equal("runtime-lost", receipt.Outcome);
+        Assert.Equal(89, receipt.ExitCode);
+        Assert.Equal(WorkContainerResultSpool.MissingResultReason, receipt.Reason);
+        Assert.True(File.Exists(receipt.LogPath));
+        Assert.True(receipt.CleanupVerified);
+        Assert.False(spool.IsPending);
+        Assert.False(spool.IsExported);
+        Assert.Empty(runtime.Containers);
+        Assert.Empty(runtime.Volumes);
+    }
+
+    [Fact]
+    public async Task Missing_result_survives_interrupted_cleanup_and_is_acknowledged_without_reexport()
+    {
+        var attempt = WorkContainerPolicyTests.Attempt() with { Role = "review", ExportResult = true };
+        var spool = new WorkContainerResultSpool(_state, WorkResultOwner.From(attempt));
+        var calls = 0;
+        var runtime = new FakeRuntime
+        {
+            ExitCode = 137,
+            OnExport = () => ++calls == 1
+                ? new(false, "launcher unavailable")
+                : new(false, "") { ResultMissing = true },
+        };
+        var grant = new WorkContainerGrant(1, 1, 2);
+        var digest = WorkContainerPolicyTests.Digest;
+        Task<WorkContainerReceipt> Run() =>
+            new WorkContainerExecutor(runtime, Settings, () => Memory).RunAsync(attempt, digest, grant, default);
+
+        await Assert.ThrowsAsync<InvalidDataException>(Run);
+        Assert.True(spool.IsPending);
+        Assert.False(spool.IsMissing);
+        Assert.Single(runtime.Volumes);
+
+        runtime.BeforeRemoveVolume = () => throw new IOException("cleanup interrupted");
+        await Assert.ThrowsAsync<IOException>(Run);
+        Assert.True(spool.IsPending);
+        Assert.True(spool.IsMissing);
+        Assert.Single(runtime.Volumes);
+
+        runtime.BeforeRemoveVolume = null;
+        var receipt = await Run();
+        Assert.Equal("runtime-lost", receipt.Outcome);
+        Assert.Equal(137, receipt.ExitCode);
+        Assert.True(receipt.CleanupVerified);
+        Assert.Empty(runtime.Containers);
+        Assert.Empty(runtime.Volumes);
+        Assert.False(spool.IsPending);
+        Assert.Equal("runtime-lost", (await Run()).Outcome);
+
+        spool.Acknowledge();
+        Assert.Equal("result-acknowledged", (await Run()).Outcome);
+        Assert.False(spool.IsMissing);
+        Assert.Equal(2, calls);
+        Assert.Single(runtime.Calls.Where(call => call.StartsWith("start ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
     public async Task Crash_after_spooling_does_not_export_again_on_cleanup_replay()
     {
         var attempt = WorkContainerPolicyTests.Attempt() with { Role = "review", ExportResult = true };

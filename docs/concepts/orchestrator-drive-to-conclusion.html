@@ -3882,6 +3882,13 @@
           <td>The launch paths relied on an exit code or attachment receipt without sufficient evidence of container startup or the effective ceilings at launch.</td>
           <td>Detached coding and gate commands recheck the effective ceilings before launch. A confirmed container refusal uses the allocation hold. An unconfirmed refusal preserves exit 125 in the normal step or author-check settlement.</td>
         </tr>
+        <tr id="case-agt-4450-missing-container-export">
+          <td>2026-12-03</td>
+          <td><code>AGT-4450</code><br><span class="small">missing-container-export</span></td>
+          <td>Review found that a worker stopped before staging its result could leave the container, volume and reservation held on every replay.</td>
+          <td>The executor treated the export helper's confirmed absence of a staged result as a retryable launcher failure.</td>
+          <td>The runner records the missing result under the exact claim before cleanup. Replay resumes cleanup and reaches the existing lost-worker release for coding or the infrastructure failure report for review.</td>
+        </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
           <td>2026-11-27</td>
