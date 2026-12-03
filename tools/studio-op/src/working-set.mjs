@@ -1,7 +1,7 @@
 // The board-oriented operator commands share the existing client and write fence.
 import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { cardWrite, readCard, watchPathFor } from './commands.mjs';
+import { cardWrite, previewRoute, readCard, watchPathFor } from './commands.mjs';
 import { usage, positiveInteger } from './args.mjs';
 import { OperationError } from './studio.mjs';
 import { acquireLocalLock } from './watch.mjs';
@@ -340,16 +340,14 @@ export function workingSetCommands(existing) {
         return batch(keys, key => existing.move.run(ctx, [key, lane], options).then(answer => answer.data));
       } },
     top: command('top KEY...: put cards first in Ready in the given order.', (ctx, keys, options) => top(ctx, keys, options.project), { project: 'string' }),
-    route: command('route CLI MODEL LEVEL KEY...: set card routing.', async (ctx, args, options) => {
-      const [cliType, model, thinkingLevel, ...keys] = args;
-      needKeys(keys);
-      return batch(keys, async key => {
-        const answers = [];
-        for (const [route, body] of [['cli-type', { cliType }], ['model', { model }], ['thinking-level', { thinkingLevel }]])
-          answers.push(await cardWrite(ctx, key, options.project, 'PUT', `/${route}`, body));
-        return answers;
+    route: command('route CLI MODEL LEVEL KEY: preview a scoped card route.', async (ctx, args, options) => {
+      const [cli, model, thinking, target] = args;
+      if (args.length !== 4 || !options.project || !options.host)
+        throw usage('missing-argument', 'route CLI MODEL LEVEL KEY --project PROJECT --host HOST');
+      return previewRoute(ctx, options.project, {
+        kind: 'card', target, cli, model, thinking, pin: options.pinMode ?? 'preference', host: options.host,
       });
-    }, { project: 'string' }),
+    }, { project: 'string', host: 'string', pinMode: 'string' }),
     depends: command('depends KEY DEP...: replace dependencies and preserve other relations.', async (ctx, [key, ...deps], options) => {
       needKeys([key]);
       const answer = await dependencies(ctx, key, deps, options.project);

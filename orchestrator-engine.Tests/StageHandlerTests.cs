@@ -77,6 +77,19 @@ public sealed class StageHandlerTests
     }
 
     [Fact]
+    public async Task Delivery_merge_conflict_selects_bounded_integration_recovery()
+    {
+        var result = await new ReviewDecisionOrchestratorLoop().ExecuteAsync(Run("""
+            {"reviewOutcome":"DeliveryMergeConflict","infrastructureRetryAvailable":true,
+             "reviewSummary":"The delivery conflicts with the integration branch in these files: product.txt."}
+            """), default);
+        using var output = JsonDocument.Parse(result.OutputJson);
+        var transition = output.RootElement.GetProperty("transition").Deserialize<TransitionDecision>();
+        Assert.Equal(TransitionAction.IntegrationConflictRound, transition?.Action);
+        Assert.Contains("product.txt", transition?.Reason);
+    }
+
+    [Fact]
     public async Task Review_decision_output_preserves_the_attempt_envelope()
     {
         var decision = await new ReviewDecisionOrchestratorLoop().ExecuteAsync(

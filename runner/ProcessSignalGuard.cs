@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace AgentRunner;
 
@@ -210,6 +211,12 @@ public static class ProcessSignalPolicy
 /// </summary>
 internal static class ProcessSignalGuard
 {
+    private const int SigKill = 9;
+    private const int OpenCloseOnExec = 0x80000;
+    // Linux x64 and arm64 use the same syscall number. Use the syscall directly
+    // so the runner also works with the libc shipped on Ubuntu 22.04.
+    private const int PidFdSendSignal = 424;
+
     /// <summary>The daemon's own pid, and the pid that started it. Read once.</summary>
     private static readonly int OwnPid = Environment.ProcessId;
 
@@ -240,6 +247,34 @@ internal static class ProcessSignalGuard
         DateTime? expectedStartUtc = null,
         Action<string>? log = null)
         => TryKill(pid, context, expectedStartUtc, entireProcessTree: false, log);
+
+    /// <summary>
+    /// Verify Linux process ownership and signal through the same open /proc
+    /// directory. The descriptor continues to refer to the original process
+    /// if the kernel recycles its numeric PID during or after verification.
+    /// </summary>
+    internal static bool TryKillLinuxProcess(int pid, Func<string, bool> ownsProcess, string context, Action<string>? log = null)
+    {
+        var verdict = ProcessSignalPolicy.ForPid(pid, OwnPid, OwnParentPid.Value);
+        if (!verdict.IsAllowed)
+        {
+            Refuse(context, verdict, log);
+            return false;
+        }
+
+        if (!OperatingSystem.IsLinux()) return false;
+        var fd = open($"/proc/{pid}", OpenCloseOnExec);
+        if (fd < 0) return false;
+        using var process = new SafeFileHandle(fd, ownsHandle: true);
+        if (!ownsProcess($"/proc/self/fd/{fd}")) return false;
+        if (pidfd_send_signal(PidFdSendSignal, process, SigKill, 0, 0) == 0) return true;
+
+        const int NoSuchProcess = 3;
+        var error = Marshal.GetLastPInvokeError();
+        if (error != NoSuchProcess)
+            log?.Invoke($"[runner] signal-failed context={context} pid={pid} errno={error}");
+        return false;
+    }
 
     /// <summary>
     /// Send <paramref name="signal"/> to one process, unless policy refuses the
@@ -423,4 +458,10 @@ internal static class ProcessSignalGuard
 
     [DllImport("libc", SetLastError = true)]
     private static extern int getpgid(int pid);
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [DllImport("libc", EntryPoint = "syscall", SetLastError = true)]
+    private static extern nint pidfd_send_signal(nint number, SafeFileHandle fd, int signal, nint info, uint flags);
 }

@@ -817,7 +817,7 @@
   --studio-status-neutral: var(--studio-fg-dim);
   // Compact labels have no opaque chip canvas, so they clear elevated/tinted surfaces directly.
   --studio-status-compact-success: var(--color-green-800);
-  --studio-status-compact-warning: var(--color-amber-800);
+  --studio-status-compact-warning: var(--studio-status-warning);
   --studio-status-compact-info: var(--color-teal-800);
   --studio-status-compact-danger: var(--color-red-900);
   --studio-status-chip-surface: var(--studio-bg-surface);

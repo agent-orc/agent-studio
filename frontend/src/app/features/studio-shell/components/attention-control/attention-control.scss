@@ -37,6 +37,8 @@
   text-align: center;
 }
 
+.attention-control__notices { color: var(--studio-fg-dim); }
+
 .attention-control__drift {
   color: var(--studio-status-warning);
   font-size: var(--studio-compat-type-6);

@@ -282,6 +282,7 @@ public static class AccessSecurityEndpoints
                 RequireOwner(context, store);
                 RequireKnownProjects(request.Projects, projects);
                 var created = store.CreateEnrollment(request);
+                context.Response.Headers.CacheControl = "no-store";
                 return Results.Ok(new OneTimeEnrollmentResponse(created.Code, created.Enrollment.Name, created.Enrollment.Scopes,
                     created.Enrollment.ExpiresAt, created.Enrollment.Projects));
             }));
@@ -382,6 +383,7 @@ public static class AccessSecurityEndpoints
             {
                 RequireOwner(context, store);
                 var rotated = store.RotateRunner(id, request);
+                context.Response.Headers.CacheControl = "no-store";
                 return Results.Ok(new OneTimeSecretResponse(rotated.Runner.Id, rotated.Runner.Name, rotated.Credential.Id,
                     rotated.Secret, rotated.Credential.Scopes, rotated.Credential.ExpiresAt));
             }));
@@ -497,7 +499,8 @@ public static class AccessSecurityEndpoints
     internal static AuthUserResponse ToResponse(StudioUser user)
         => new(user.Id, user.Username, user.DisplayName, user.Role, user.Projects, user.Disabled, user.MustChangePassword,
             user.ProductionApprovalProjects, user.TotpSecret is not null || user.Passkeys.Count > 0,
-            user.FactorChangedAt ?? user.Passkeys.OrderByDescending(passkey => passkey.CreatedAt).FirstOrDefault()?.CreatedAt);
+            user.FactorChangedAt ?? user.Passkeys.OrderByDescending(passkey => passkey.CreatedAt).FirstOrDefault()?.CreatedAt,
+            HasPasskey: user.Passkeys.Count > 0);
 
     /// <summary>
     /// The signed-in user's own record, with the projects where it reviews

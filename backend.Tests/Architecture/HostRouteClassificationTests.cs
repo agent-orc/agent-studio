@@ -110,6 +110,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/integrations/claims", Monolith.TaskServerOnly),
         new("POST", "/api/v1/integrations/{}/lease/renew", Monolith.TaskServerOnly),
         new("POST", "/api/v1/integrations/{}/report", Monolith.TaskServerOnly),
+        new("POST", "/api/v1/post-work/attempts/{}/containment", Monolith.TaskServerOnly),
         new("POST", "/api/v1/post-work/attempts/{}/renew", Monolith.TaskServerOnly),
         new("POST", "/api/v1/post-work/attempts/{}/report", Monolith.TaskServerOnly),
         new("POST", "/api/v1/post-work/claims", Monolith.TaskServerOnly),

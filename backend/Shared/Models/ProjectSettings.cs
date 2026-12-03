@@ -7,8 +7,24 @@ public static class CauseBreakerSettingsDefaults
     public const int WindowHours = 24;
 }
 
+public sealed record StackedIntegrationQueueSettings(bool Enabled = false, int Width = 4)
+{
+    public const int MaxWidth = 64;
+}
+
 public record ProjectSettings
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, ReviewRouteCanary>? ReviewRouteCanaries { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, ReviewRouteUsageReceipt?>? ReviewRouteWrites { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, Guid>? ReviewRouteRevisions { get; init; }
+    /// <summary>Opt-in exact-candidate gating for reviewed deliveries to develop.</summary>
+    public StackedIntegrationQueueSettings? StackedIntegrationQueue { get; init; }
+
     /// <summary>Null uses the default dispatch hubs; an empty list excludes no files.</summary>
     public IReadOnlyList<string>? DispatchHubFiles { get; init; }
 
@@ -78,6 +94,9 @@ public record ProjectSettings
 
     /// <summary>Project override for the coding process emergency stop, in seconds.</summary>
     public int? CodingEmergencyLimitSeconds { get; init; }
+
+    /// <summary>Minimum interval between identical Bash status commands. Zero disables the worker guard.</summary>
+    public int? StatusCommandIntervalSeconds { get; init; }
 
     /// <summary>
     /// AGT-3011: operator sweeps (<c>fix-rounds</c>, <c>gate-triage</c>,
@@ -667,8 +686,13 @@ public sealed record ModelSelectionOverride
     public Dictionary<string, ModelSelectionOverride>? ByStep { get; init; }
 }
 
+public sealed record NonBlockingReviewerSetting(string CliType, string Model, string? ThinkingLevel = null);
+
 public record PipelineStepSetting
 {
+    /// <summary>Optional additional reviewer for a delivery review aspect.</summary>
+    public NonBlockingReviewerSetting? NonBlockingReviewer { get; init; }
+
     /// <summary>Built-in prompt-enrichment block ids explicitly adopted by this project.</summary>
     public List<string>? EnrichmentBlockIds { get; init; }
     /// <summary>

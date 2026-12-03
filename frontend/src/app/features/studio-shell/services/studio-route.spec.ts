@@ -7,6 +7,7 @@ import {
   replaceStudioRouteQuery,
   replaceTaskViewRoute,
   studioRouteForTab,
+  teamHref,
 } from './studio-route';
 
 describe('persona team routes', () => {
@@ -20,6 +21,29 @@ describe('Studio route contract', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     history.replaceState(null, '', '/');
+  });
+
+  it('round-trips the Decision Desk while keeping the board filter segment', () => {
+    history.replaceState(null, '', '/#/board&filters=type%3Abug');
+    const route = studioRouteForTab({ kind: 'decision-desk' });
+    expect(route).toBe('/decision-desk');
+    navigateStudioRoute(route!);
+    expect(location.hash).toBe('#/decision-desk&filters=type%3Abug');
+    expect(parseStudioRoute(location.hash)).toEqual({ kind: 'decision-desk' });
+  });
+
+  it('updates dated issue routes and round-trips the return link of a frozen article', () => {
+    const fromIssue = { workspaceId: 'ws & review', issueId: 'weekly-2026-11-30' };
+    const team = { kind: 'team', personaId: 'magazine', ...fromIssue } as const;
+    history.replaceState(null, '', '/#/workspace/team/magazine?workspace=other&issue=weekly-2026-11-23&filters=type%3Abug');
+    navigateStudioRoute(studioRouteForTab(team)!);
+    expect(parseStudioRoute(location.hash)).toEqual(team);
+    expect(location.hash).toBe('#/workspace/team/magazine?workspace=ws+%26+review&issue=weekly-2026-11-30&filters=type%3Abug');
+
+    const article = { scope: 'workspace:ws & review', slug: 'security', revision: 2, fromIssue };
+    const link = magazineHref(article, location.hash);
+    expect(parseStudioRoute(link)).toEqual({ kind: 'magazine', ...article });
+    expect(teamHref(team, link)).toBe(location.hash);
   });
 
   it('parses every state-bearing primary surface', () => {

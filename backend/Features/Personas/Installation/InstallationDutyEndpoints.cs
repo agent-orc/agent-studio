@@ -23,5 +23,15 @@ internal static class InstallationDutyEndpoints
             InstallationModelWatch installation) => AccessSecurityEndpoints.Execute(() => Results.Ok(
             installation.Stop(AccessSecurityEndpoints.RequireHuman(context, security), InstallationMeasurements.QualityRole))))
             .RequirePermission(IamPermissions.WorkspaceAdminister);
+
+        group.MapPost("/operations-warden/activate", (HttpContext context, AccessSecurityStore security,
+            InstallationModelWatch installation) => AccessSecurityEndpoints.Execute(() => Results.Ok(
+            installation.Activate(AccessSecurityEndpoints.RequireHuman(context, security), InstallationMeasurements.OperationsRole))))
+            .RequirePermission(IamPermissions.WorkspaceAdminister);
+
+        group.MapPost("/operations-warden/stop", (HttpContext context, AccessSecurityStore security,
+            InstallationModelWatch installation) => AccessSecurityEndpoints.Execute(() => Results.Ok(
+            installation.Stop(AccessSecurityEndpoints.RequireHuman(context, security), InstallationMeasurements.OperationsRole))))
+            .RequirePermission(IamPermissions.WorkspaceAdminister);
     }
 }

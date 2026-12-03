@@ -106,7 +106,8 @@ public sealed class ConceptPromotionService
                     Dossier = TaskDossierProvenance.FromImplementation(
                         plan.Source.RepoRelativePath, item, index, plan.Items.Count),
                 },
-                predecessors[index].Select(predecessor => ReasonFor(plan.Source.RepoRelativePath, predecessor)).ToList());
+                predecessors[index].Select(predecessor => ReasonFor(plan.Source.RepoRelativePath, predecessor)).ToList(),
+                item.ExternalDependsOn);
         }).ToList();
 
         lock (_gate)
@@ -206,7 +207,7 @@ public sealed class ConceptPromotionService
             Dossier = TaskDossierProvenance.FromImplementation(plan.Source.RepoRelativePath, item, 0)
                 with { ImplementationIndex = null },
         };
-        return CreateCards(source, [new ConceptCardSpawn(reason, request)]).Single();
+        return CreateCards(source, [new ConceptCardSpawn(reason, request, ExternalCardKeys: item.ExternalDependsOn)]).Single();
     }
 
     // The Dossier lifecycle follows concept acceptance, never card creation.
@@ -315,10 +316,15 @@ public sealed class ConceptPromotionService
         var promoted = new List<PromotedConceptTask>();
         lock (_gate)
         {
+            var external = TaskReferenceValidator.NormalizeList(spawns.SelectMany(spawn => spawn.ExternalCardKeys ?? []))
+                .ToDictionary(key => key, key => ResolveExternalKey(key, source), StringComparer.OrdinalIgnoreCase);
             foreach (var (spawn, position) in spawns.Select((spawn, position) => (spawn, position)))
             {
                 var title = spawn.Request.Title?.Trim() ?? "";
                 var ledger = SpawnedTaskLedger.Read(source.FolderPath, _logger);
+                var dependencies = PredecessorKeys(ledger, spawn);
+                dependencies.AddRange(TaskReferenceValidator.NormalizeList(spawn.ExternalCardKeys)
+                    .Select(key => new TaskDependencyReference(external[key])));
                 var existing = ledger
                     .FirstOrDefault(record => string.Equals(record.Reason, spawn.Reason, StringComparison.Ordinal));
                 if (existing != null)
@@ -329,7 +335,7 @@ public sealed class ConceptPromotionService
                         && prior.Dossier is null
                         && !_mutations.SetJobDossier(prior.Id, dossier, prior.WatchPath))
                         throw new IOException("The implementation card's Dossier relation could not be persisted.");
-                    EnsureRelations(source, prior, PredecessorKeys(ledger, spawn));
+                    EnsureRelations(source, prior, dependencies);
                     promoted.Add(new PromotedConceptTask
                     {
                         JobId = prior.Id,
@@ -370,7 +376,7 @@ public sealed class ConceptPromotionService
                     throw new InvalidOperationException("The implementation card could not be verified for recovery.");
                 if (created != null)
                 {
-                    EnsureRelations(source, created, PredecessorKeys(ledger, spawn));
+                    EnsureRelations(source, created, dependencies);
                     created = _scanner.FindJob(jobId, source.WatchPath) ?? created;
                 }
 
@@ -400,6 +406,16 @@ public sealed class ConceptPromotionService
         return promoted;
     }
 
+    private string ResolveExternalKey(string key, TaskInfo source)
+    {
+        var producer = _scanner.GetReferenceIndex().Resolve(key);
+        if (producer?.Key is not { } stable || !string.Equals(key, stable, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Required producer card {key} could not be resolved by its stable key.");
+        if (string.Equals(source.Key, stable, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Implementation cards cannot depend on their source concept {stable}.");
+        return stable;
+    }
+
     private void EnsureRelations(TaskInfo source, TaskInfo card, IReadOnlyList<TaskDependencyReference> predecessors)
     {
         var sourceKey = source.Key ?? source.Id;
@@ -412,7 +428,12 @@ public sealed class ConceptPromotionService
             RelatedTo = missingSource ? [.. card.References.RelatedTo, sourceKey] : card.References.RelatedTo,
             DependsOn = [.. card.References.DependsOn, .. missingPredecessors],
         };
-        if (!_mutations.SetTaskReferences(card.Id, updated, card.WatchPath))
+        var index = _scanner.GetReferenceIndex();
+        var validation = TaskReferenceValidator.Validate(card.Key ?? "", updated, index.KnownKeys,
+            index.DependsOnGraph, updated.Workbenches.ToHashSet(StringComparer.OrdinalIgnoreCase));
+        if (!validation.IsValid)
+            throw new InvalidDataException($"Invalid relations for implementation card {card.Key ?? card.Id}.");
+        if (!_mutations.SetTaskReferences(card.Id, updated, card.WatchPath, card.References))
             throw new IOException($"Could not record relations for implementation card {card.Key ?? card.Id}.");
     }
 
@@ -535,4 +556,5 @@ public sealed class ConceptPromotionService
 /// <paramref name="DependsOnReasons"/> names the ledger reasons of the cards this one depends on.
 /// </summary>
 public sealed record ConceptCardSpawn(
-    string Reason, CreateTaskRequest Request, IReadOnlyList<string>? DependsOnReasons = null);
+    string Reason, CreateTaskRequest Request, IReadOnlyList<string>? DependsOnReasons = null,
+    IReadOnlyList<string>? ExternalCardKeys = null);

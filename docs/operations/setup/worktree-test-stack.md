@@ -28,26 +28,49 @@ Because each worktree allocates its own ports and its own temp workspace,
 
 ## Usage
 
+### Routine task verification
+
+From the worktree root, pass the spec path relative to `frontend/`.
+
 ```sh
-# Backend only (most integration / REST-driven specs need just this):
-bash scripts/worktree-test-stack.sh up
-
-# Backend + Angular dev server (full UI E2E), proxy auto-points at the backend:
-bash scripts/worktree-test-stack.sh up --with-frontend
-
-# Make the ports available to your test runner:
-eval "$(bash scripts/worktree-test-stack.sh env)"
-
-# Run tests (Playwright + the REST helper both read these env vars):
-npm --prefix frontend run e2e            # uses PW_BASE_URL / PW_BACKEND_URL
-
-# Health / teardown:
-bash scripts/worktree-test-stack.sh status
-bash scripts/worktree-test-stack.sh down
+scripts/agent-check.sh frontend-e2e e2e/system/base-product-start.spec.ts
 ```
 
-`env` prints `export KEY=VALUE` lines; `eval` them (or `source` the file at
-`.worktree-test-stack/stack.env`) into the shell that runs your tests.
+The check calls `npm run e2e` with that path. Its prebuilt runner allocates
+fresh ports and an isolated workspace, then sets `PW_BASE_URL` to its frontend
+for browser navigation and `PW_BACKEND_URL` to its backend for REST calls.
+It replaces any previously exported URLs. With no spec or other arguments,
+`npm run e2e` runs the full profile matrix by default.
+
+### Test a manually prepared stack
+
+To inspect a specific workspace in the browser, start the manual stack with
+a frontend from the worktree root.
+
+```sh
+bash scripts/worktree-test-stack.sh up --with-frontend
+```
+
+Once the stack is ready, load its exported URLs and run `e2e:external`.
+This package script calls Playwright directly.
+
+```sh
+(
+  . .worktree-test-stack/stack.env &&
+    npm --prefix frontend run e2e:external -- e2e/system/probe-mainpage-health.spec.ts
+)
+```
+
+The browser uses `PW_BASE_URL=http://127.0.0.1:$FRONTEND_PORT` and the REST
+helper uses `PW_BACKEND_URL=http://127.0.0.1:$BACKEND_PORT`. For REST-only
+work, omit `--with-frontend` at startup. The stack then exports the backend
+URL for both targets.
+
+Stop the stack when you finish inspecting it.
+
+```sh
+bash scripts/worktree-test-stack.sh down
+```
 
 ## What the env file exports
 

@@ -107,25 +107,7 @@ public sealed class RemoteReviewDaemon
         var nextSlotHygieneLog = DateTime.MinValue;
         var nextSlotReconciliation = DateTime.MinValue;
 
-        void StartModelAcceptanceProbe()
-        {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await RunnerModelAcceptanceProbe.Shared.RefreshAsync(
-                        RunnerCapabilityProbe.ModelCandidates(_options), shutdown);
-                }
-                catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
-                {
-                    _log("model acceptance probe stopped with the review daemon");
-                }
-                catch (Exception exception)
-                {
-                    _log($"model acceptance probe failed: {exception.Message}");
-                }
-            }, shutdown);
-        }
+        await using var modelProbes = new ModelAcceptanceProbeRefresh(_options, _log, shutdown);
 
         // AGT-2820: the workspaces this daemon still owns, in the shape the
         // orphan sweep compares against. A durable worker survives a daemon
@@ -363,7 +345,8 @@ public sealed class RemoteReviewDaemon
                             _options,
                             gitPushReady: false,
                             connectivity: connectivity.Snapshot,
-                            codexReviewSandbox: codexReviewSandbox),
+                            codexReviewSandbox: codexReviewSandbox,
+                            repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
                         RunnerCapabilityProbe.Telemetry(
                             TakeTelemetry(force: true),
                             planeBudget,
@@ -450,7 +433,7 @@ public sealed class RemoteReviewDaemon
             await AdvertiseCapabilitiesWithControlAsync(capabilityGeneration, shutdown);
             if (!string.IsNullOrWhiteSpace(_options.AuthToken))
                 quotaPoll = new HostQuotaPoller(_client, _options, _log).PollAsync(auxiliaryStop.Token);
-            StartModelAcceptanceProbe();
+            modelProbes.Start();
 
             var nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
             var admissionClosed = false;
@@ -603,7 +586,7 @@ public sealed class RemoteReviewDaemon
                         await RunnerCapabilityProbe.RefreshDueCanariesAsync(_options, _client, _log, shutdown);
                         var generation = ++capabilityGeneration;
                         await AdvertiseCapabilitiesWithControlAsync(generation, shutdown);
-                        StartModelAcceptanceProbe();
+                        modelProbes.Start();
                         observedServer = true;
                         nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
                         // The concurrent control observer may have acknowledged a

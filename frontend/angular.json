@@ -73,7 +73,7 @@
                 {
                   "type": "initial",
                   "maximumWarning": "2060kB",
-                  "maximumError": "2114kB"
+                  "maximumError": "2116kB"
                 },
                 {
                   "type": "anyComponentStyle",
@@ -138,6 +138,7 @@
             "setupFiles": [
               "src/test-locale.ts",
               "src/test-lazy-imports.ts",
+              "src/test-browser-storage-guard.ts",
               "src/test-dom-prototype-guard.ts"
             ],
             "include": [

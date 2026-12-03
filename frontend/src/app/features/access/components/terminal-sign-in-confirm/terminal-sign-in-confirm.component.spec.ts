@@ -1,10 +1,10 @@
+import { provideHttpClient } from '@angular/common/http';
 import { provideZonelessChangeDetection, signal } from '@angular/core';
 import { TestBed, type ComponentFixture } from '@angular/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TerminalSignInConfirmation, TerminalSignInLookup } from '../../models/terminal-sign-in.model';
 import { TerminalSignInRouteService } from '../../services/terminal-sign-in-route.service';
 import { TerminalSignInService, type TerminalSignInChoice } from '../../services/terminal-sign-in.service';
-import type { GrantStepUp } from '../../services/standing-grants.service';
 import { TerminalSignInConfirmComponent } from './terminal-sign-in-confirm.component';
 
 function lookup(overrides: Partial<TerminalSignInLookup> = {}): TerminalSignInLookup {
@@ -36,8 +36,7 @@ function fakeSignIn(found: TerminalSignInLookup | null = lookup()) {
       service.lookup.set(found);
       return found;
     }),
-    confirm: vi.fn(async (choice: TerminalSignInChoice, ...rest: [GrantStepUp]) => {
-      void rest;
+    confirm: vi.fn(async (choice: TerminalSignInChoice) => {
       const done = { signInId: 'sign-in-1', operatorAgentId: choice.operatorAgentId, sessionId: 'ses_1',
         actor: `operator-agent:${choice.operatorAgentId}/session:ses_1`, expiresAt: '2026-11-23T17:00:00Z', classes: choice.classes };
       service.confirmed.set(done);
@@ -60,7 +59,7 @@ describe('TerminalSignInConfirmComponent', () => {
     await TestBed.configureTestingModule({
       imports: [TerminalSignInConfirmComponent],
       providers: [
-        provideZonelessChangeDetection(),
+        provideZonelessChangeDetection(), provideHttpClient(),
         { provide: TerminalSignInService, useValue: service },
         { provide: TerminalSignInRouteService, useValue: route },
       ],
@@ -104,7 +103,7 @@ describe('TerminalSignInConfirmComponent', () => {
     expect(byTestId<HTMLButtonElement>('terminal-sign-in-confirm')!.disabled).toBe(false);
   });
 
-  it('confirms with the kept classes, the lifetime and the entered code, never adding a class', async () => {
+  it('confirms with the kept classes, the selected lifetime, never adding a class', async () => {
     await render('WDJBMJHT');
     const tick = byTestId<HTMLInputElement>('terminal-sign-in-code-match')!;
     tick.checked = true;
@@ -115,19 +114,15 @@ describe('TerminalSignInConfirmComponent', () => {
     const lifetime = byTestId<HTMLSelectElement>('terminal-sign-in-lifetime')!;
     lifetime.value = '2';
     lifetime.dispatchEvent(new Event('change'));
-    const code = String(100_000 + Math.floor(Math.random() * 899_999));
-    const factor = byTestId<HTMLInputElement>('terminal-sign-in-factor')!;
-    factor.value = code;
-    factor.dispatchEvent(new Event('input'));
     fixture.detectChanges();
 
     await click('terminal-sign-in-confirm');
     expect(service.confirm).toHaveBeenCalledWith(
-      { code: 'WDJBMJHT', operatorAgentId: 'opa_ops', classes: ['cards.accept-override'], lifetimeHours: 2 }, { code });
+      { code: 'WDJBMJHT', operatorAgentId: 'opa_ops', classes: ['cards.accept-override'], lifetimeHours: 2 });
     expect(byTestId('terminal-sign-in-confirmed')?.textContent).toContain('operator-agent:opa_ops/session:ses_1');
   });
 
-  it('uses a passkey when no code is entered and shows a known device on the same network quietly', async () => {
+  it('shows a known device on the same network quietly', async () => {
     await render(null, lookup({ knownForAgentIds: ['opa_ops'], addressMatches: true, requestedClasses: [] }));
     expect(byTestId('terminal-sign-in-facts')).toBeNull();
     const input = byTestId<HTMLInputElement>('terminal-sign-in-code-input')!;
@@ -142,7 +137,7 @@ describe('TerminalSignInConfirmComponent', () => {
     expect(byTestId<HTMLButtonElement>('terminal-sign-in-confirm')!.disabled).toBe(false);
 
     await click('terminal-sign-in-confirm');
-    expect(service.confirm.mock.calls[0][1]).toEqual({ passkey: true });
+    expect(service.confirm).toHaveBeenCalledOnce();
   });
 
   it('shows the refusal of an unknown code and offers code entry after a link', async () => {

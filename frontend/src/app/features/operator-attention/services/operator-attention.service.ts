@@ -1,4 +1,4 @@
-import { HttpClient } from '@angular/common/http';
+import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { Injectable, computed, effect, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import { groupAttention, isAttentionDecision, type OperatorAttentionItem, type OperatorAttentionResponse } from '../models/operator-attention.model';
@@ -9,7 +9,7 @@ import { ProjectDocsService } from '../../../services/project-docs.service';
 
 const POLL_INTERVAL_MS = 15_000;
 type ReadSource = 'attention' | 'backups' | 'dossiers' | 'credentials';
-type CoverageState = 'pending' | 'current' | 'unavailable' | 'stale';
+type CoverageState = 'pending' | 'current' | 'unavailable' | 'stale' | 'denied';
 
 /**
  * The attention list (AGT-3576): the open facts of the operator decision
@@ -63,9 +63,12 @@ export class OperatorAttentionService {
     { source: 'Dossiers', state: this._coverage().dossiers },
     { source: 'Credentials', state: this._coverage().credentials },
   ]);
+  readonly decisionsPending = computed(() => this._coverage().attention === 'pending' || this._coverage().dossiers === 'pending');
+  readonly decisionsDenied = computed(() => this._coverage().attention === 'denied' || this._coverage().dossiers === 'denied');
+  readonly decisionCoverageIncomplete = computed(() => this._coverage().attention !== 'current' || this._coverage().dossiers !== 'current');
   readonly complete = computed(() => this.coverage().every(source => source.state === 'current'));
   readonly coverageLabel = computed(() => this.complete() ? ''
-    : this.coverage().some(source => source.state === 'stale' || source.state === 'unavailable')
+    : this.coverage().some(source => ['stale', 'unavailable', 'denied'].includes(source.state))
       ? 'Partial coverage' : 'Checking coverage');
   readonly coverageDetail = computed(() => this.coverage().filter(source => source.state !== 'current')
     .map(source => `${source.source}: ${source.state}`).join('; '));
@@ -74,10 +77,11 @@ export class OperatorAttentionService {
   readonly error = this._error.asReadonly();
   readonly decisions = computed(() => this.items().filter(isAttentionDecision));
   readonly count = computed(() => this.decisions().length);
-  readonly noticeCount = computed(() => this.items().length - this.count());
+  readonly notices = computed(() => this.items().filter(item => !isAttentionDecision(item)));
+  readonly noticeCount = computed(() => this.notices().length);
   readonly sections = computed(() => [
     { label: 'Decisions', groups: groupAttention(this.decisions()) },
-    { label: 'Notices', groups: groupAttention(this.items().filter(item => !isAttentionDecision(item))) },
+    { label: 'Notices', groups: groupAttention(this.notices()) },
   ]);
   readonly reviewCount = computed(() => this._facts().filter(item => item.type === 'human-review.ready'
     && (!item.project || !this._archivedProjects().has(item.project.toLowerCase()))).length);
@@ -157,8 +161,8 @@ export class OperatorAttentionService {
     this.setReadinessActive(false);
   }
 
-  refresh(): void {
-    if (!this.dossierInFlight && Date.now() - this.lastDossierRead >= 30_000) {
+  refresh(forceDossiers = false): void {
+    if (!this.dossierInFlight && (forceDossiers || Date.now() - this.lastDossierRead >= 30_000)) {
       this.dossierInFlight = true;
       this.lastDossierRead = Date.now();
       this.docs.getWorkbenchOverview().subscribe({
@@ -170,7 +174,7 @@ export class OperatorAttentionService {
             return;
           }
           this.recordRead('dossiers', true);
-          this._dossiers.set(overview.items
+          const dossiers = overview.items
             .filter(({ workbench }) => workbench.status === 'decision-pending'
               && (workbench.openDecisionCount ?? 1) > 0)
             .map(({ projectName, workbench }) => {
@@ -183,11 +187,13 @@ export class OperatorAttentionService {
                   : `${count} open ${count === 1 ? 'decision' : 'decisions'}`,
                 observedAt: workbench.updatedAtUtc, suggestedOperations: [],
               };
-            }));
+            });
+          if (!sameRows(this._dossiers(), dossiers)) this._dossiers.set(dossiers);
         },
-        error: () => {
+        error: (error: unknown) => {
+          if (attentionReadDenied(error)) this._dossiers.set([]);
           this.dossierInFlight = false;
-          this.recordRead('dossiers', false);
+          this.recordRead('dossiers', false, attentionReadDenied(error));
           this.lastDossierRead = 0;
         },
       });
@@ -232,16 +238,17 @@ export class OperatorAttentionService {
         this._loaded.set(true);
         this._error.set(false);
       },
-      error: () => {
+      error: (error: unknown) => {
+        if (attentionReadDenied(error)) this._facts.set([]);
         this.inFlight = false;
         this._error.set(true);
-        this.recordRead('attention', false);
+        this.recordRead('attention', false, attentionReadDenied(error));
       },
     });
   }
 
-  private recordRead(source: ReadSource, success: boolean): void {
-    this._coverage.update(coverage => ({ ...coverage, [source]: success ? 'current'
+  private recordRead(source: ReadSource, success: boolean, denied = false): void {
+    this._coverage.update(coverage => ({ ...coverage, [source]: success ? 'current' : denied ? 'denied'
       : coverage[source] === 'current' || coverage[source] === 'stale' ? 'stale' : 'unavailable' }));
   }
 
@@ -302,8 +309,9 @@ function readinessKey(project: string, card: string): string {
 
 function sameRows(current: readonly OperatorAttentionItem[], next: readonly OperatorAttentionItem[]): boolean {
   return current.length === next.length
-    && current.every((item, index) => item.id === next[index].id && item.reason === next[index].reason
-      && item.title === next[index].title && item.observedAt === next[index].observedAt
-      && item.isDecision === next[index].isDecision && item.canDismiss === next[index].canDismiss
-      && JSON.stringify(item.ownerOptions ?? []) === JSON.stringify(next[index].ownerOptions ?? []));
+    && current.every((item, index) => JSON.stringify(item) === JSON.stringify(next[index]));
+}
+
+export function attentionReadDenied(error: unknown): boolean {
+  return error instanceof HttpErrorResponse && (error.status === 401 || error.status === 403);
 }

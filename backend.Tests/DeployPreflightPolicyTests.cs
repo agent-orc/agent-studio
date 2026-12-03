@@ -41,4 +41,31 @@ public sealed class DeployPreflightPolicyTests
         Assert.False(DeployPlanPolicy.IsExpired(plan, now.AddMinutes(29)));
         Assert.True(DeployPlanPolicy.IsExpired(plan, now.AddMinutes(30)));
     }
+
+    [Fact]
+    public void Deploy_request_distinguishes_observed_canary_failure_from_missing_proof()
+    {
+        var now = new DateTimeOffset(2026, 11, 27, 8, 0, 0, TimeSpan.Zero);
+        var target = new string('a', 40);
+        var digest = new string('b', 64);
+        var candidate = new DeployCandidate(target, $"repo/api@sha256:{digest}", $"repo/web@sha256:{digest}");
+        var request = new DeployOperatorRequest("request-64", digest, "production", candidate,
+            System.Text.Json.JsonSerializer.SerializeToElement(new { server = new { version = "previous" } }),
+            new string('c', 40), 150, "auto",
+            new(target, digest, digest, now, "observed", "passed"),
+            new("production", "server", candidate, digest, now, "observed", "healthy", 30, 0));
+        Assert.Empty(request.EvidenceGaps(target, now));
+        Assert.Contains("startup-preflight-failed", (request with
+        {
+            Preflight = request.Preflight! with { Result = "unhealthy", Seconds = 150, ExitCode = 1 },
+        }).EvidenceGaps(target, now));
+        Assert.Contains("unverified-startup-preflight", (request with
+        {
+            Preflight = request.Preflight! with { Source = "fixture" },
+        }).EvidenceGaps(target, now));
+        Assert.Contains("unverified-clean-verification", (request with
+        {
+            Verification = request.Verification! with { CheckedAtUtc = now.AddHours(-3) },
+        }).EvidenceGaps(target, now));
+    }
 }

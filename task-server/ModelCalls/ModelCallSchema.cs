@@ -2,6 +2,8 @@ namespace AgentStudio.TaskServer;
 
 internal static class ModelCallSchema
 {
+    internal const int Version = 2;
+
     public const string Create = """
         CREATE TABLE IF NOT EXISTS model_call_import (
             workspace_id TEXT NOT NULL,
@@ -57,6 +59,53 @@ internal static class ModelCallSchema
             call_id TEXT NOT NULL UNIQUE REFERENCES model_call (id),
             PRIMARY KEY (workspace_id, project_id, provider, response_alias)
         );
+        CREATE TABLE IF NOT EXISTS codex_call_stream (
+            id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            project_id TEXT NOT NULL,
+            run_id TEXT NOT NULL,
+            host_id TEXT NOT NULL,
+            runner_id TEXT NOT NULL,
+            manifest_hash TEXT NOT NULL,
+            cli_version TEXT,
+            cgroup_ref TEXT,
+            started_ms INTEGER NOT NULL,
+            received_ms INTEGER NOT NULL,
+            through_sequence INTEGER NOT NULL DEFAULT 0,
+            quarantined INTEGER NOT NULL DEFAULT 0,
+            observed_ms INTEGER NOT NULL DEFAULT 0,
+            last_source_ms INTEGER,
+            rejected_frames INTEGER NOT NULL DEFAULT 0,
+            gap_from_ms INTEGER,
+            gap_until_ms INTEGER,
+            state TEXT NOT NULL DEFAULT 'open'
+        );
+        CREATE INDEX IF NOT EXISTS ix_codex_stream_scope_time
+            ON codex_call_stream (workspace_id, project_id, started_ms);
+        CREATE TABLE IF NOT EXISTS codex_call_delivery (
+            stream_id TEXT NOT NULL REFERENCES codex_call_stream (id),
+            sequence INTEGER NOT NULL,
+            event_hash TEXT NOT NULL,
+            disposition TEXT NOT NULL,
+            PRIMARY KEY (stream_id, sequence)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS codex_call_conflict (
+            stream_id TEXT NOT NULL REFERENCES codex_call_stream (id),
+            sequence INTEGER NOT NULL,
+            event_hash TEXT NOT NULL,
+            PRIMARY KEY (stream_id, sequence, event_hash)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS codex_live_call (
+            call_id TEXT PRIMARY KEY REFERENCES model_call (id),
+            stream_id TEXT NOT NULL REFERENCES codex_call_stream (id),
+            fence INTEGER NOT NULL,
+            session_ref TEXT NOT NULL,
+            classification_reason TEXT NOT NULL,
+            usage_hash TEXT NOT NULL,
+            response_alias TEXT,
+            historical_id TEXT UNIQUE REFERENCES model_call (id)
+        );
+        CREATE INDEX IF NOT EXISTS ix_codex_live_stream ON codex_live_call (stream_id);
         CREATE TABLE IF NOT EXISTS model_call_wait_evidence (
             call_id TEXT NOT NULL,
             revision INTEGER NOT NULL,

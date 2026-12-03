@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, Injector, afterNextRender, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, Injector, afterNextRender, computed, effect, inject, input, output, signal } from '@angular/core';
 import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-badge.component';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 import { DialogComponent } from '@studio/ui/components/dialog/dialog.component';
@@ -7,6 +7,8 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
+import { ProjectLookupService } from '../../../../services/project-lookup.service';
+import { withRouteSegment } from '../../../../services/url-hash.util';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { BatchPanelComponent } from '../../../batch-gate/batch-panel/batch-panel';
 import { readinessPresentation } from '../../../acceptance-readiness';
@@ -17,6 +19,7 @@ import {
   attentionCard,
   attentionTarget,
   type AttentionClassSpec,
+  type DecisionTaskLink,
   type OperatorAttentionItem,
 } from '../../../operator-attention';
 import { WorkspaceOverlaysService, type WorkspaceSettingsSection } from '../../../shell';
@@ -24,12 +27,7 @@ import { StudioPanelStateService } from '../../services/studio-panel-state.servi
 import { StudioTabStateService } from '../../services/studio-tab-state.service';
 import { nameWithVisibleText } from '@studio/ui/utils/accessible-name';
 
-/**
- * The header entry that answers "what needs me" (AGT-3576). It opens one list
- * of the open decision-stream facts, grouped by class; each row names its
- * cause and offers one action that opens the card or the surface owning it.
- * Each trigger count is the number of rows in its section (R3).
- */
+/** The Needs you entry and the existing attention shortcuts. */
 @Component({
   selector: 'app-attention-control',
   standalone: true,
@@ -50,8 +48,11 @@ export class AttentionControlComponent {
   private readonly panels = inject(StudioPanelStateService);
   private readonly modalStack = inject(ModalStackService);
   private readonly injector = inject(Injector);
-  private readonly trigger = viewChild<ElementRef<HTMLButtonElement>>('trigger');
-  private cancelBackupHandoff: (() => void) | null = null;
+  private readonly projects = inject(ProjectLookupService);
+  private returnFocus: HTMLElement | null = null;
+  private cancelHandoff: (() => void) | null = null;
+  readonly deskActive = input(false);
+  readonly deskOpened = output<void>();
   private releaseModal: (() => void) | null = null;
 
   readonly overlapPending = signal<string | null>(null);
@@ -90,9 +91,16 @@ export class AttentionControlComponent {
     });
     inject(DestroyRef).onDestroy(() => {
       this.attention.stop();
-      this.cancelBackupHandoff?.();
+      this.cancelHandoff?.();
       this.releaseModal?.();
     });
+  }
+
+  openDesk(): void {
+    this.attention.refresh();
+    this.tabs.open({ kind: 'decision-desk' });
+    this.panels.noteEditorActivation();
+    this.deskOpened.emit();
   }
 
   toggle(): void {
@@ -100,7 +108,8 @@ export class AttentionControlComponent {
       this.close();
       return;
     }
-    this.cancelBackupHandoff?.();
+    this.cancelHandoff?.();
+    this.returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     this.dismissalError.set(false);
     this.openedAt.set(Date.now());
     this.attention.setReadinessActive(true);
@@ -110,12 +119,13 @@ export class AttentionControlComponent {
       { injector: this.injector });
   }
 
-  /** Closing by Escape or the close button returns focus to the trigger; a row action hands it on. */
+  /** Closing by Escape or the close button returns focus to the opener. */
   close(restoreFocus = true): void {
     if (!this.open()) return;
     this.open.set(false);
     this.attention.setReadinessActive(false);
-    if (restoreFocus) this.trigger()?.nativeElement.focus();
+    if (restoreFocus) this.returnFocus?.focus();
+    this.returnFocus = null;
   }
 
   card(item: OperatorAttentionItem): string | null {
@@ -161,11 +171,12 @@ export class AttentionControlComponent {
     }
   }
 
-  act(item: OperatorAttentionItem, spec: AttentionClassSpec): void {
+  act(item: OperatorAttentionItem, spec: AttentionClassSpec, task?: DecisionTaskLink): void {
     const target = attentionTarget(item, spec);
     this.close(false);
     switch (target) {
       case 'card':
+        if (task && this.openLinkedTask(task, item.type !== 'environment.incident-open')) return;
         this.references.openReferenceOrNotify(attentionCard(item)!,
           { focusDecision: item.type !== 'environment.incident-open' });
         return;
@@ -173,7 +184,7 @@ export class AttentionControlComponent {
         this.openSettings('access');
         if (item.type === 'operator-approval.pending') {
           const href = item.evidence?.[0]?.href;
-          if (href?.startsWith('/workspace/settings/access?')) window.location.hash = `#${href}`;
+          if (href?.startsWith('/workspace/settings/access?')) window.location.hash = withRouteSegment(window.location.hash, href);
         }
         return;
       case 'operations':
@@ -203,7 +214,7 @@ export class AttentionControlComponent {
         this.openSettings('remote-hosts');
         if (item.type === 'review-host.drift') {
           const href = item.evidence?.find(link => link.label === 'Review host')?.href;
-          if (href?.startsWith('/workspace/settings/environment?host=')) window.location.hash = `#${href}`;
+          if (href?.startsWith('/workspace/settings/environment?host=')) window.location.hash = withRouteSegment(window.location.hash, href);
         }
         return;
       case 'activity':
@@ -225,25 +236,50 @@ export class AttentionControlComponent {
     this.panels.noteEditorActivation();
   }
 
-  /** Operations and its backup block are deferred; wait for their DOM, with bounded cleanup. */
+  openLinkedTask(task: DecisionTaskLink, focusDecision = false): boolean {
+    const project = this.projects.allProjects().find(entry => entry.id === task.project);
+    if (!project) return false;
+    this.references.openCreatedTask(project.storageLocation, task.id, { focusDecision });
+    return true;
+  }
+
+  followDecisionTask(task: DecisionTaskLink, event: MouseEvent): void {
+    if (this.openLinkedTask(task)) event.preventDefault();
+  }
+
+  openStandingGrants(): void {
+    this.openSettings('access');
+    this.revealDestination(() => {
+      const destination = document.getElementById('access-grants-title')
+        ?? document.querySelector<HTMLElement>('[data-testid="access-owner-sign-in"] button');
+      if (!destination) return false;
+      destination.focus();
+      return true;
+    });
+  }
+
   private revealBackups(): void {
-    this.cancelBackupHandoff?.();
-    const reveal = (): boolean => {
+    this.revealDestination(() => {
       const panel = document.querySelector<HTMLElement>('[data-testid="operations-backups"]');
       if (!panel) return false;
       panel.scrollIntoView({ block: 'start' });
       // Security loads above this block; reveal it again after that layout settles.
       return !panel.closest('[data-testid="workspace-operations"]')?.querySelector('app-loading-surface');
-    };
+    });
+  }
+
+  /** Settings sections can render after their tab opens. */
+  private revealDestination(reveal: () => boolean): void {
+    this.cancelHandoff?.();
     if (reveal()) return;
     const observer = new MutationObserver(() => {
-      if (reveal()) this.cancelBackupHandoff?.();
+      if (reveal()) this.cancelHandoff?.();
     });
-    const timeout = setTimeout(() => this.cancelBackupHandoff?.(), 15_000);
-    this.cancelBackupHandoff = () => {
+    const timeout = setTimeout(() => this.cancelHandoff?.(), 15_000);
+    this.cancelHandoff = () => {
       observer.disconnect();
       clearTimeout(timeout);
-      this.cancelBackupHandoff = null;
+      this.cancelHandoff = null;
     };
     observer.observe(document.body, { childList: true, subtree: true });
   }

@@ -89,6 +89,84 @@ describe('ExecutionAssignmentCardComponent', () => {
     http.verify();
   });
 
+  it('offers Any Linux host, lists qualifying hosts, probes per host and switches back to one host', async () => {
+    TestBed.configureTestingModule({
+      imports: [ExecutionAssignmentCardComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting()],
+    });
+    const fixture = TestBed.createComponent(ExecutionAssignmentCardComponent);
+    fixture.componentRef.setInput('projectName', 'Agent Studio');
+    fixture.detectChanges();
+
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/projects/settings').flush({
+      'Agent Studio': { pickupMode: 'auto', executionLocation: 'run-host-a', maxParallelism: 2 },
+    });
+    flushHostRegistryFailure(http);
+    const linux = (id: string, fresh = true) => ({
+      id, name: id, role: 'remote', serviceRole: 'coding', status: 'online', os: 'Linux',
+      address: null, clientId: id, lastHeartbeatAt: null, uptimeLabel: null, stats: null, cliQuotas: [],
+      capabilities: ['platform:linux'],
+      capabilityHealth: [{ key: 'platform:linux', isFresh: fresh }],
+    }) as unknown as RemoteHost;
+    TestBed.inject(RemoteHostsService).hosts.set([
+      linux('run-host-a'),
+      { ...linux('kori'), projectPreflights: [{
+        projectId: 'PROJ-001', projectName: 'Agent Studio', targetBranch: 'main', status: 'ready', detail: 'ok',
+      }] } as unknown as RemoteHost,
+      linux('stale-host', false),
+      { ...linux('no-health'), capabilityHealth: [] } as unknown as RemoteHost,
+      { ...linux('review-only'), serviceRole: 'review' } as RemoteHost,
+    ]);
+    fixture.detectChanges();
+
+    const select: HTMLSelectElement = fixture.nativeElement.querySelector('[data-testid="project-execution-host-select"]');
+    const option = select.querySelector<HTMLOptionElement>('option[value="class:linux"]');
+    expect(option?.textContent?.trim()).toBe('Any Linux host');
+
+    fixture.componentInstance.assign('class:linux');
+    const save = http.expectOne('/api/projects/Agent%20Studio/execution-runner');
+    expect(save.request.body).toEqual({ executionLocation: 'class:linux' });
+    save.flush({ pickupMode: 'auto', executionLocation: 'class:linux' });
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.selectedHostId()).toBe('class:linux');
+    expect(fixture.nativeElement.querySelector('[data-testid="project-execution-class-limit"]')?.textContent)
+      .toContain('up to 2 parallel runs');
+    expect(fixture.componentInstance.qualifyingHosts().map(host => host.id)).toEqual(['run-host-a', 'kori']);
+    expect(fixture.nativeElement.querySelector('[data-testid="project-execution-selected-host"]')).toBeNull();
+
+    fixture.componentInstance.selectProbeHost('kori');
+    fixture.detectChanges();
+    expect(fixture.nativeElement.querySelector('[data-testid="project-delivery-preflight"]')?.textContent)
+      .toContain('Delivery preflight passed');
+    const probe = fixture.componentInstance.runProbe();
+    const probeRequest = http.expectOne('/api/projects/Agent%20Studio/execution-readiness-probe');
+    expect(probeRequest.request.body).toEqual({ hostId: 'kori' });
+    const passed = ['code', 'branch', 'toolchain', 'noop'].map(key => ({ key, label: key, detail: 'ok', passed: true }));
+    probeRequest.flush(passed);
+    await probe;
+    expect(fixture.componentInstance.probePassed()).toBe(true);
+
+    // kori drops out: the fallback host must not inherit kori's result.
+    const hosts = TestBed.inject(RemoteHostsService).hosts;
+    hosts.set(hosts().filter(host => host.id !== 'kori'));
+    fixture.detectChanges();
+    expect(fixture.componentInstance.probeHost()?.id).toBe('run-host-a');
+    expect(fixture.componentInstance.probePassed()).toBe(false);
+
+    fixture.componentInstance.assign('run-host-a');
+    const back = http.expectOne('/api/projects/Agent%20Studio/execution-runner');
+    expect(back.request.body).toEqual({ executionLocation: 'run-host-a' });
+    back.flush({ pickupMode: 'auto', executionLocation: 'run-host-a' });
+    fixture.detectChanges();
+    expect(fixture.componentInstance.selectedClass()).toBeNull();
+    expect(fixture.nativeElement.querySelector('[data-testid="project-execution-class"]')).toBeNull();
+    expect(fixture.componentInstance.probeHost()?.id).toBe('run-host-a');
+    flushRunnerInfrastructureFailures(http);
+    http.verify();
+  });
+
   it('changes pickup mode without changing a remote execution location', () => {
     TestBed.configureTestingModule({
       imports: [ExecutionAssignmentCardComponent],

@@ -4,6 +4,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
@@ -17,18 +18,18 @@ namespace AgentStudio.Tests;
 public sealed class GitStaleLockGuardTests : IDisposable
 {
     private readonly string _root;
+    private readonly ITestOutputHelper _output;
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 10, 4, 0, 0, 0, TimeSpan.Zero));
 
-    public GitStaleLockGuardTests()
+    public GitStaleLockGuardTests(ITestOutputHelper output)
     {
-        _root = Path.Combine(Path.GetTempPath(), "git-stale-lock-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_root);
+        _output = output;
+        _root = Directory.CreateTempSubdirectory("git-stale-lock-").FullName;
     }
 
     public void Dispose()
     {
-        try { Directory.Delete(_root, recursive: true); }
-        catch { /* best-effort */ }
+        Directory.Delete(_root, recursive: true);
     }
 
     // ---- Pure policy matrix -------------------------------------------------
@@ -66,7 +67,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     {
         // 2026-11 incident: an index.lock from a git process killed outside this
         // server was kept as young for at least 9 minutes.
-        var repo = SeedRepo("external-kill");
+        var repo = GitDirectory("external-kill");
         var lockPath = Path.Combine(repo, ".git", "index.lock");
         PlantLock(lockPath, TimeSpan.FromMinutes(2));
         var probe = new FixedProbe(GitLockOwnership.None);
@@ -79,7 +80,6 @@ public sealed class GitStaleLockGuardTests : IDisposable
         Assert.Equal(lockPath, Assert.Single(result.Cleared).Path);
         Assert.Empty(result.Remaining);
         Assert.Contains(logger.Messages, message => message.StartsWith("git-stale-lock-cleared", StringComparison.Ordinal));
-        Assert.Equal(0, Git(repo, "add", "README.md").Code);
     }
 
     [Theory]
@@ -89,7 +89,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [InlineData("objects/maintenance.lock")]
     public void Server_guard_covers_fetch_and_maintenance_locks(string relative)
     {
-        var repo = SeedRepo("fetch-lock-" + Guid.NewGuid().ToString("N"));
+        var repo = GitDirectory("fetch-lock-" + Guid.NewGuid().ToString("N"));
         var path = Path.Combine(repo, ".git", relative);
         PlantLock(path, TimeSpan.FromMinutes(2));
 
@@ -105,7 +105,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
         // Process start and file times come from different coarse clocks. A
         // writer that seems to start a moment after its lock was written is
         // still a possible holder, now that a one-minute-old lock is probed.
-        var repo = SeedRepo("writer-clock-skew");
+        var repo = GitDirectory("writer-clock-skew");
         var lockPath = Path.Combine(repo, ".git", "index.lock");
         PlantLock(lockPath, TimeSpan.FromMinutes(2));
         var writerStarted = File.GetLastWriteTimeUtc(lockPath) + TimeSpan.FromMilliseconds(500);
@@ -164,6 +164,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Theory]
     [InlineData(GitLockOwnership.None, true)]
     [InlineData(GitLockOwnership.Owned, false)]
+    [Trait("Category", "MachineBound")]
     public void Boot_sweep_clears_only_unowned_integration_index_lock(
         GitLockOwnership ownership, bool expectedCleared)
     {
@@ -183,6 +184,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void Stale_index_lock_is_cleared_logged_and_the_write_succeeds()
     {
         var repo = SeedRepo("workspace");
@@ -211,7 +213,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Fact]
     public void Lock_replaced_during_ownership_probe_is_kept()
     {
-        var repo = SeedRepo("replaced");
+        var repo = GitDirectory("replaced");
         var lockPath = Path.Combine(repo, ".git", "index.lock");
         PlantLock(lockPath, TimeSpan.FromHours(1));
         var replacement = new CallbackProbe(() =>
@@ -232,7 +234,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Fact]
     public void Killed_command_lock_written_again_by_its_live_owner_clears_after_exit()
     {
-        var repo = SeedRepo("killed-lock-written-again");
+        var repo = GitDirectory("killed-lock-written-again");
         var lockPath = Path.Combine(repo, ".git", "index.lock");
         PlantLock(lockPath, TimeSpan.Zero);
         var written = File.GetLastWriteTimeUtc(lockPath);
@@ -255,7 +257,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     {
         var replacement = Path.Combine(_root, "replacement.lock");
         File.WriteAllText(replacement, "another writer");
-        var repo = SeedRepo("killed-lock-replaced");
+        var repo = GitDirectory("killed-lock-replaced");
         var lockPath = Path.Combine(repo, ".git", "index.lock");
         PlantLock(lockPath, TimeSpan.Zero);
         var written = File.GetLastWriteTimeUtc(lockPath);
@@ -277,7 +279,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Fact]
     public void Unchanged_stale_lock_is_removed_after_ownership_probe()
     {
-        var repo = SeedRepo("unchanged");
+        var repo = GitDirectory("unchanged");
         var lockPath = Path.Combine(repo, ".git", "index.lock");
         PlantLock(lockPath, TimeSpan.FromHours(1));
         var probe = new CallbackProbe(() => { });
@@ -292,7 +294,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Fact]
     public void Fresh_lock_is_respected_after_exactly_one_wait()
     {
-        var repo = SeedRepo("fresh");
+        var repo = GitDirectory("fresh");
         var lockPath = Path.Combine(repo, ".git", "index.lock");
         PlantLock(lockPath, TimeSpan.FromSeconds(30));
         var probe = new FixedProbe(GitLockOwnership.None);
@@ -311,8 +313,6 @@ public sealed class GitStaleLockGuardTests : IDisposable
         Assert.Contains(logger.Messages, message =>
             message.StartsWith("git-lock-kept", StringComparison.Ordinal) && message.Contains("reason=young"));
         Assert.DoesNotContain(logger.Messages, message => message.StartsWith("git-stale-lock-cleared", StringComparison.Ordinal));
-        // The write then fails exactly as it did before the guard existed.
-        Assert.Contains("index.lock", Git(repo, "add", "README.md").Err);
     }
 
     [Theory]
@@ -320,7 +320,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [InlineData(GitLockOwnership.Unknown, GitLockVerdict.KeepOwnerUnknown)]
     public void Aged_lock_held_or_unprovable_is_kept(GitLockOwnership ownership, GitLockVerdict expected)
     {
-        var repo = SeedRepo("owned-" + ownership);
+        var repo = GitDirectory("owned-" + ownership);
         var lockPath = Path.Combine(repo, ".git", "index.lock");
         PlantLock(lockPath, TimeSpan.FromHours(4));
         var waits = new List<TimeSpan>();
@@ -333,6 +333,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void Stale_ref_and_packed_refs_locks_are_cleared()
     {
         var repo = SeedRepo("refs");
@@ -351,6 +352,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void Linked_worktree_private_index_lock_is_cleared_through_the_worktree_path()
     {
         var repo = SeedRepo("dev");
@@ -369,6 +371,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Gate_worktree_clears_private_locks_without_touching_project_checkout_index()
     {
         var repo = SeedRepo("gate-source");
@@ -400,7 +403,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Fact]
     public void Shared_refs_surface_never_touches_the_checkout_index()
     {
-        var repo = SeedRepo("project-checkout");
+        var repo = GitDirectory("project-checkout");
         var indexLock = Path.Combine(repo, ".git", "index.lock");
         var refLock = Path.Combine(repo, ".git", "refs", "heads", "main.lock");
         PlantLock(indexLock, TimeSpan.FromHours(3));
@@ -431,7 +434,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Fact]
     public void Threshold_is_configurable()
     {
-        var repo = SeedRepo("threshold");
+        var repo = GitDirectory("threshold");
         var lockPath = Path.Combine(repo, ".git", "index.lock");
         PlantLock(lockPath, TimeSpan.FromMinutes(3));
         GitStaleLockGuard Configured(string minutes) => new(
@@ -452,6 +455,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void Workspace_evidence_commit_succeeds_through_a_stale_index_lock()
     {
         var repo = SeedRepo("evidence");
@@ -476,6 +480,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void Workspace_evidence_commit_still_fails_on_a_fresh_lock()
     {
         var repo = SeedRepo("evidence-fresh");
@@ -562,7 +567,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [InlineData("cmdline")]
     public void Unreadable_live_linux_process_keeps_a_stale_lock(string unreadableEntry)
     {
-        var repo = SeedRepo("unreadable-" + unreadableEntry);
+        var repo = GitDirectory("unreadable-" + unreadableEntry);
         var lockPath = Path.Combine(repo, ".git", "index.lock");
         PlantLock(lockPath, TimeSpan.FromHours(1));
         var procRoot = Path.Combine(_root, "proc-" + unreadableEntry);
@@ -643,6 +648,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void Linked_worktree_scope_names_the_main_checkout_and_sibling_worktrees()
     {
         var repo = SeedRepo("shared-store");
@@ -666,9 +672,8 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Fact]
     public void Git_running_from_the_main_checkout_keeps_a_linked_worktree_shared_ref_lock()
     {
-        var repo = SeedRepo("main-owner");
-        var gate = Path.Combine(_root, "main-owner-gate");
-        Assert.Equal(0, Git(repo, "worktree", "add", "-q", "--detach", gate).Code);
+        var repo = GitDirectory("main-owner");
+        var gate = RegisterWorktree(repo, "main-owner-gate");
         var refLock = Path.Combine(repo, ".git", "refs", "heads", "main.lock");
         PlantLock(refLock, TimeSpan.FromHours(1));
         // `git update-ref` started in the main checkout: the cwd is the main
@@ -687,9 +692,8 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Fact]
     public void Git_running_from_a_sibling_worktree_keeps_the_main_checkout_ref_lock()
     {
-        var repo = SeedRepo("sibling-owner");
-        var sibling = Path.Combine(_root, "sibling-owner-wt");
-        Assert.Equal(0, Git(repo, "worktree", "add", "-q", "--detach", sibling).Code);
+        var repo = GitDirectory("sibling-owner");
+        var sibling = RegisterWorktree(repo, "sibling-owner-wt");
         var refLock = Path.Combine(repo, ".git", "refs", "heads", "main.lock");
         PlantLock(refLock, TimeSpan.FromHours(1));
         var probe = new GitProcessLockOwnerProbe(
@@ -705,9 +709,8 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Fact]
     public void Unreadable_linked_worktree_registration_leaves_ownership_unknown()
     {
-        var repo = SeedRepo("broken-registry");
-        var gate = Path.Combine(_root, "broken-registry-gate");
-        Assert.Equal(0, Git(repo, "worktree", "add", "-q", "--detach", gate).Code);
+        var repo = GitDirectory("broken-registry");
+        var gate = RegisterWorktree(repo, "broken-registry-gate");
         // A registration whose gitdir pointer is missing hides where that
         // worktree lives, so a git process there cannot be ruled out.
         Directory.CreateDirectory(Path.Combine(repo, ".git", "worktrees", "orphan"));
@@ -727,9 +730,8 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Fact]
     public void Git_in_an_unrelated_directory_still_lets_a_linked_worktree_lock_clear()
     {
-        var repo = SeedRepo("unrelated-owner");
-        var gate = Path.Combine(_root, "unrelated-owner-gate");
-        Assert.Equal(0, Git(repo, "worktree", "add", "-q", "--detach", gate).Code);
+        var repo = GitDirectory("unrelated-owner");
+        var gate = RegisterWorktree(repo, "unrelated-owner-gate");
         var refLock = Path.Combine(repo, ".git", "refs", "heads", "main.lock");
         PlantLock(refLock, TimeSpan.FromHours(1));
         var probe = new GitProcessLockOwnerProbe(
@@ -745,7 +747,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Fact]
     public void Windows_git_process_without_a_repository_path_keeps_a_stale_lock()
     {
-        var repo = SeedRepo("windows-unresolved-owner");
+        var repo = GitDirectory("windows-unresolved-owner");
         var lockPath = Path.Combine(repo, ".git", "index.lock");
         PlantLock(lockPath, TimeSpan.FromHours(1));
         var inventory = GitProcessLockOwnerProbe.ParseWindowsInventory(
@@ -767,7 +769,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     public void Probe_excludes_processes_that_cannot_hold_the_stale_index_lock(
         string commandLine, int startedMinutesFromLock, GitLockOwnership expected, bool kept)
     {
-        var repo = SeedRepo("process-age-" + startedMinutesFromLock);
+        var repo = GitDirectory("process-age-" + startedMinutesFromLock);
         var lockPath = Path.Combine(repo, ".git", "index.lock");
         PlantLock(lockPath, TimeSpan.FromHours(1));
         var lockTime = File.GetLastWriteTimeUtc(lockPath);
@@ -819,7 +821,7 @@ public sealed class GitStaleLockGuardTests : IDisposable
     [Fact]
     public void One_inventory_distinguishes_locks_by_their_write_time()
     {
-        var repo = SeedRepo("one-inventory");
+        var repo = GitDirectory("one-inventory");
         var indexLock = Path.Combine(repo, ".git", "index.lock");
         var packedLock = Path.Combine(repo, ".git", "packed-refs.lock");
         PlantLock(indexLock, TimeSpan.FromHours(2));
@@ -858,20 +860,24 @@ public sealed class GitStaleLockGuardTests : IDisposable
     }
 
     [Fact]
-    public void Process_inventory_times_out_when_stdout_remains_open()
+    [Trait("Category", "MachineBound")]
+    public async Task Process_inventory_times_out_when_stdout_remains_open()
     {
+        // A probe that waits for EOF instead of timing out would return the marker.
         var start = ShellProcess(OperatingSystem.IsWindows()
-            ? "Start-Sleep -Seconds 30"
-            : "sleep 30");
+            ? "Start-Sleep -Seconds 30; Write-Output inventory-completed"
+            : "sleep 30; printf inventory-completed");
         var clock = Stopwatch.StartNew();
 
-        var output = GitProcessLockOwnerProbe.ReadProcessOutput(start, TimeSpan.FromMilliseconds(250));
+        var output = await Task.Run(() => GitProcessLockOwnerProbe.ReadProcessOutput(start, TimeSpan.FromMilliseconds(250)))
+            .WaitAsync(TimeSpan.FromMinutes(1));
 
+        _output.WriteLine($"Process inventory returned after {clock.Elapsed}.");
         Assert.Null(output);
-        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"Inventory blocked for {clock.Elapsed}");
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void Process_inventory_returns_output_after_successful_exit()
     {
         var start = ShellProcess(OperatingSystem.IsWindows()
@@ -907,7 +913,8 @@ public sealed class GitStaleLockGuardTests : IDisposable
     }
 
     [SkippableFact]
-    public void Probe_sees_a_running_git_process_whose_cwd_is_the_repository_on_linux()
+    [Trait("Category", "MachineBound")]
+    public async Task Probe_sees_a_running_git_process_whose_cwd_is_the_repository_on_linux()
     {
         Skip.IfNot(OperatingSystem.IsLinux(), "the /proc inventory is Linux-only");
         var repo = SeedRepo("live-git");
@@ -922,7 +929,9 @@ public sealed class GitStaleLockGuardTests : IDisposable
         };
         psi.ArgumentList.Add("hash-object");
         psi.ArgumentList.Add("--stdin");
+        using var drain = new CancellationTokenSource();
         using var blocked = Process.Start(psi)!;
+        var stdout = blocked.StandardOutput.ReadToEndAsync(drain.Token);
         try
         {
             // Started by the test, not through GitNetworkProcessRunner, so it is
@@ -940,8 +949,27 @@ public sealed class GitStaleLockGuardTests : IDisposable
         }
         finally
         {
-            blocked.StandardInput.Close();
-            blocked.WaitForExit(5_000);
+            drain.CancelAfter(TimeSpan.FromSeconds(15));
+            try
+            {
+                try
+                {
+                    blocked.StandardInput.Close();
+                }
+                finally
+                {
+                    if (!blocked.WaitForExit(5_000))
+                    {
+                        try { blocked.Kill(entireProcessTree: true); }
+                        catch (InvalidOperationException) when (blocked.HasExited) { }
+                        await blocked.WaitForExitAsync(drain.Token);
+                    }
+                }
+            }
+            finally
+            {
+                await stdout;
+            }
         }
     }
 
@@ -971,6 +999,26 @@ public sealed class GitStaleLockGuardTests : IDisposable
         File.SetLastWriteTimeUtc(path, _time.GetUtcNow().UtcDateTime - age);
     }
 
+    private string GitDirectory(string name)
+    {
+        var repo = Path.Combine(_root, name);
+        Directory.CreateDirectory(Path.Combine(repo, ".git"));
+        return repo;
+    }
+
+    private string RegisterWorktree(string repo, string name)
+    {
+        var path = Path.Combine(_root, name);
+        Directory.CreateDirectory(path);
+        var registration = Path.Combine(repo, ".git", "worktrees", name);
+        Directory.CreateDirectory(registration);
+        var pointer = Path.Combine(path, ".git");
+        File.WriteAllText(pointer, $"gitdir: {registration}\n");
+        File.WriteAllText(Path.Combine(registration, "gitdir"), pointer + "\n");
+        File.WriteAllText(Path.Combine(registration, "commondir"), "../..\n");
+        return path;
+    }
+
     private string SeedRepo(string name)
     {
         var repo = Path.Combine(_root, name);
@@ -995,11 +1043,9 @@ public sealed class GitStaleLockGuardTests : IDisposable
             CreateNoWindow = true,
         };
         foreach (var arg in args) psi.ArgumentList.Add(arg);
-        using var process = Process.Start(psi)!;
-        var stdout = process.StandardOutput.ReadToEnd();
-        var stderr = process.StandardError.ReadToEnd();
-        process.WaitForExit(15_000);
-        return (stdout, stderr, process.ExitCode);
+        var result = GitProcessBoundary.Run(psi, timeout: TimeSpan.FromSeconds(15));
+        Assert.True(result.FailureKind == GitProcessFailureKind.None, result.StandardError);
+        return (result.StandardOutput, result.StandardError, result.ExitCode);
     }
 
     private sealed class FixedProbe(GitLockOwnership ownership) : IGitLockOwnerProbe

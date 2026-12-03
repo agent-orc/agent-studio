@@ -76,6 +76,7 @@ public sealed class TaskIntegrationStatusService
     private readonly GitAncestryGraphCache _verificationGraphs = new();
     private readonly BatchGateStore _batchGates;
     private readonly PostMergeRunStore? _postMerge;
+    private readonly AttemptAuthorityService? _attemptAuthority;
     private readonly TimeProvider _clock;
 
     /// <summary>The delivered lanes this verdict applies to. Cards outside get no entry.</summary>
@@ -95,9 +96,11 @@ public sealed class TaskIntegrationStatusService
     private readonly GenerationSingleFlightCache<RepoIntegration> _cache;
     private readonly GenerationSingleFlightCache<bool?> _contentCache;
     private readonly GenerationSingleFlightCache<IReadOnlyList<string>> _pathCache;
+    private readonly GenerationSingleFlightCache<DateTime?> _tipDates;
     private readonly ConcurrentDictionary<string, (long Version, IntegrationVerificationRecord? Record)> _verificationRecords
         = new(FileSystemPathComparer.Instance);
     private readonly ConcurrentDictionary<string, string> _netChangeSources = new(StringComparer.OrdinalIgnoreCase);
+    private readonly IntegrationConflictOwnership? _conflicts;
     private int _computationCount;
     private int _lookupCount;
 
@@ -112,9 +115,12 @@ public sealed class TaskIntegrationStatusService
         GitOriginStore? originStore = null,
         GitReachabilityIndex? reachability = null,
         BatchGateStore? batchGates = null,
-        PostMergeRunStore? postMerge = null)
+        PostMergeRunStore? postMerge = null,
+        IntegrationConflictOwnership? conflicts = null,
+        AttemptAuthorityService? attemptAuthority = null)
         : this(git, settings, pipelineLog, logger, TimeProvider.System, registry,
-            originStore: originStore, reachability: reachability, batchGates: batchGates, postMerge: postMerge)
+            originStore: originStore, reachability: reachability, batchGates: batchGates, postMerge: postMerge, conflicts: conflicts,
+            attemptAuthority: attemptAuthority)
     {
     }
 
@@ -129,7 +135,9 @@ public sealed class TaskIntegrationStatusService
         GitOriginStore? originStore = null,
         GitReachabilityIndex? reachability = null,
         BatchGateStore? batchGates = null,
-        PostMergeRunStore? postMerge = null)
+        PostMergeRunStore? postMerge = null,
+        IntegrationConflictOwnership? conflicts = null,
+        AttemptAuthorityService? attemptAuthority = null)
     {
         _git = git;
         _settings = settings;
@@ -145,10 +153,13 @@ public sealed class TaskIntegrationStatusService
         _reachability = reachability;
         _batchGates = batchGates ?? new BatchGateStore();
         _postMerge = postMerge;
+        _conflicts = conflicts;
+        _attemptAuthority = attemptAuthority;
         _clock = timeProvider;
         _cache = new GenerationSingleFlightCache<RepoIntegration>(timeProvider);
         _contentCache = new GenerationSingleFlightCache<bool?>(timeProvider);
         _pathCache = new GenerationSingleFlightCache<IReadOnlyList<string>>(timeProvider);
+        _tipDates = new GenerationSingleFlightCache<DateTime?>(timeProvider);
     }
 
     /// <summary>
@@ -193,7 +204,8 @@ public sealed class TaskIntegrationStatusService
 
     internal string? PostMergeEvidenceVersion(string projectName) => PostMergeEvidence(projectName)?.Version;
 
-    private TaskIntegrationStatus WithAcceptanceReason(TaskInfo job, TaskIntegrationStatus status)
+    private TaskIntegrationStatus WithAcceptanceReason(TaskInfo job, TaskIntegrationStatus status,
+        VerificationEvidenceReads? evidence = null)
     {
         if (status.Status != IntegrationStatuses.Integrated
             || status.Verification is not { State: IntegrationVerificationStates.Unverified, Sha: { } tip } verification
@@ -201,13 +213,15 @@ public sealed class TaskIntegrationStatusService
             || VerifyDefinitionPolicy.DescribesMissingDefinition(verification.Reason)) return status;
 
         var root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
-        var postMerge = PostMergeEvidence(job.ProjectName);
+        var postMerge = evidence is null ? PostMergeEvidence(job.ProjectName) : evidence.PostMerge(job.ProjectName);
         var pending = postMerge?.PendingWindow;
         var now = _clock.GetUtcNow();
         string Since(DateTimeOffset at) =>
             $"{at.UtcDateTime:yyyy-MM-dd HH:mm} UTC ({Math.Max(0, (long)(now - at).TotalMinutes)} minutes ago)";
-        var age = root is not null && _git.GetTipCommitDateUtc(root, tip) is { } date
-            ? $" from {Since(date)}" : "";
+        var date = root is null ? null : _tipDates.GetOrCreateVersioned(
+            $"{root}\0{tip}", string.Empty, value => value is null ? TimeSpan.Zero : TimeSpan.FromDays(1),
+            () => _git.GetTipCommitDateUtc(root, tip));
+        var age = date is { } committed ? $" from {Since(committed)}" : "";
         var reason = $"An owner can record a verification for {status.IntegrationBranch} tip {tip}{age}.";
         if (pending?.TipSha == tip && pending.AdmissionReason is { Length: > 0 } cause)
         {
@@ -217,7 +231,9 @@ public sealed class TaskIntegrationStatusService
         }
         if (root is not null && pending?.TipSha != tip)
         {
-            var active = PendingBatchContaining(root, tip, job.ProjectName, status.IntegrationBranch);
+            var active = evidence is null
+                ? PendingBatchContaining(root, tip, job.ProjectName, status.IntegrationBranch)
+                : evidence.PendingBatch(root, tip, job.ProjectName, status.IntegrationBranch);
             if (active is not null)
                 reason = $"Tip {tip} is awaiting the running gate of {active.CandidateSha}, started {Since(active.StartedAtUtc)}. " + reason;
         }
@@ -228,17 +244,18 @@ public sealed class TaskIntegrationStatusService
         } };
     }
 
-    private BatchGateRunRecord? PendingBatchContaining(string root, string tip, string project, string branch)
+    private BatchGateRunRecord? PendingBatchContaining(string root, string tip, string project, string branch,
+        Func<IReadOnlyList<BatchGateManifest>>? manifests = null)
     {
         try
         {
-            return _batchGates.ListManifests()
+            return (manifests?.Invoke() ?? _batchGates.ListManifests())
                 .Where(manifest => manifest.Scope.Project == project
                     && IntegrationVerificationProjection.SameBranch(manifest.Scope.IntegrationBranch, branch))
                 .SelectMany(manifest => _batchGates.ListRuns(manifest.BatchId)
                     .Where(run => _batchGates.ReadVerdict(manifest.BatchId, run.BatchRunId) is null))
                 .FirstOrDefault(run => ReviewSubjectStore.IsValidResultSha(run.CandidateSha)
-                    && _git.TryIsAncestor(root, tip, run.CandidateSha) == true);
+                    && _git.IsObservedDeliveryPublished(root, tip, run.CandidateSha, exactCommit: true));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
         {
@@ -258,7 +275,16 @@ public sealed class TaskIntegrationStatusService
         using var _t = GitProcessTelemetry.BeginRequest(
             deliveredOnly ? "board/integration-status" : "task/completion-integration-status", _logger);
 
+        var verificationEvidence = new VerificationEvidenceReads(this);
         var work = new Dictionary<TaskInfo, CardIntegrationWork>();
+        var repositories = new RepositoryLookup(this);
+        var branches = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        string BranchFor(string project)
+        {
+            if (!branches.TryGetValue(project, out var branch))
+                branches[project] = branch = _settings.Get(project).IntegrationBranch;
+            return branch;
+        }
         var repoKeys = new HashSet<RepoBranchKey>();
         // One origin read per primary repository in this computation. The read
         // answers from the process-wide GitOriginStore while every config file
@@ -277,24 +303,29 @@ public sealed class TaskIntegrationStatusService
                 roots[watchPath] = root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
             return root;
         }
-        foreach (var job in jobs.Where(job => !deliveredOnly || DeliveredLanes.Contains(job.State)))
+        var linkedReceipts = new Dictionary<TaskInfo, ConflictPublication>();
+        foreach (var job in jobs)
         {
+            var linked = _conflicts?.ReadPublication(job, ConfiguredIntegrationBranch(job));
+            if (linked is not null) linkedReceipts[job] = linked;
+            if (deliveredOnly && !DeliveredLanes.Contains(job.State) && linked is null) continue;
             if (TestStatusOverride?.Invoke(job) is { } testStatus)
             {
                 result[job.TaskKey] = memoizeVerification && job.State == TaskStates.HumanReview
-                    ? WithAcceptanceReason(job, testStatus) : testStatus;
+                    ? WithAcceptanceReason(job, testStatus, verificationEvidence) : testStatus;
                 continue;
             }
             var primaryRoot = RootFor(job);
-            var groups = BuildRepositoryGroups(job, origins, primaryRoot);
+            var primaryBranch = BranchFor(job.ProjectName);
+            var groups = BuildRepositoryGroups(job, origins, primaryRoot, primaryBranch, repositories, BranchFor);
             // AGT-2856: a card without an attributed commit is answered from its
             // project's primary repository, so that repository must be resolved
             // here too. Deriving the key only from the groups made the verdict
             // depend on the rest of the batch: the board (many cards) saw the
             // ancestor set a neighbouring card had seeded and read "integrated",
             // while acceptance (one card) found none and read "pending".
-            var primaryKey = PrimaryRepoKey(job, primaryRoot);
-            work[job] = new CardIntegrationWork(groups, primaryKey);
+            var primaryKey = string.IsNullOrWhiteSpace(primaryRoot) ? null : new RepoBranchKey(primaryRoot, primaryBranch);
+            work[job] = new CardIntegrationWork(groups, primaryKey, primaryBranch);
             foreach (var group in groups)
                 if (group.Key is not null) repoKeys.Add(group.Key);
             if (primaryKey is not null) repoKeys.Add(primaryKey);
@@ -321,11 +352,32 @@ public sealed class TaskIntegrationStatusService
 
         foreach (var (job, card) in work)
         {
+            if (linkedReceipts.TryGetValue(job, out var publication)
+                && card.PrimaryKey is { } key && reaches.TryGetValue(key, out var reach)
+                && reach.HasPublishedBranch && AncestorSetContains(reach.PublishedAncestors, publication.Sha))
+            {
+                result[job.TaskKey] = Integrated(Short(publication.Sha), reach.IntegrationBranch,
+                    DeliveryRefFor(job), $"Linked integration conflict published by gate {publication.GateId}.") with
+                {
+                    ContainingPublishedTip = reach.PublishedHead,
+                    CurrentResultReleased = AncestorSetContains(reach.ReleaseAncestors, publication.Sha),
+                    TargetRefFingerprint = $"{key.Root}:{key.Branch}:{reach.PublishedHead}",
+                    Verification = new TaskIntegrationVerification
+                    {
+                        State = IntegrationVerificationStates.Verified,
+                        Sha = publication.Sha,
+                        Evidence = IntegrationVerificationEvidence.PublishedGate,
+                        GateVerdict = nameof(BuildTestGateVerdict.Ok),
+                        Reason = publication.Reason,
+                    },
+                };
+                continue;
+            }
             var classified = !AcceptanceIntegrationPolicy.IsIntegrationRequired(job)
                 ? new TaskIntegrationStatus
                 {
                     Status = IntegrationStatuses.NotApplicable,
-                    IntegrationBranch = ConfiguredIntegrationBranch(job),
+                    IntegrationBranch = card.PrimaryBranch,
                     Detail = "The delivery contract expects no repository change.",
                 }
                 : WithServerCheckoutReplay(job, ClassifyRepositories(job, card, reaches), allowRefRefresh);
@@ -350,12 +402,13 @@ public sealed class TaskIntegrationStatusService
                         integrationSha,
                         classified.IntegrationBranch,
                         CurrentReviewSubject(job)?.ResultSha ?? classified.Sha,
-                        BranchHistory(classified, card, reaches), memoizeVerification)
+                        BranchHistory(classified, card, reaches), memoizeVerification,
+                        card.PrimaryKey?.Root, verificationEvidence)
                     : null,
             };
             // The card detail and the completion preview share the admission remedy.
             if (memoizeVerification && job.State == TaskStates.HumanReview)
-                result[job.TaskKey] = WithAcceptanceReason(job, result[job.TaskKey]);
+                result[job.TaskKey] = WithAcceptanceReason(job, result[job.TaskKey], verificationEvidence);
         }
 
         return result;
@@ -416,7 +469,7 @@ public sealed class TaskIntegrationStatusService
         var baseRef = _git.IntegrationBaseRef(root, branch);
         if (allowRefRefresh && baseRef.StartsWith("refs/remotes/origin/", StringComparison.Ordinal)
             && _git.GetBranchTip(root, baseRef) is null)
-            _git.RefreshIntegrationBranch(root, branch);
+            _git.ObservePublishedIntegrationTip(root, branch, timeProvider: _clock);
         return _git.GetBranchTip(root, baseRef) is not null;
     }
 
@@ -658,7 +711,9 @@ public sealed class TaskIntegrationStatusService
         string currentIntegrationBranch,
         string? currentDeliverySha,
         Func<string, bool>? branchHistory,
-        bool memoizeVerification)
+        bool memoizeVerification,
+        string? root,
+        VerificationEvidenceReads evidence)
     {
         try
         {
@@ -672,13 +727,17 @@ public sealed class TaskIntegrationStatusService
             }
             var ownRecord = memoizeVerification ? ReadVerificationRecord(job.FolderPath)
                 : IntegrationVerificationStore.Read(job.FolderPath);
-            var root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
             bool Published(string sha) => branchHistory?.Invoke(sha) == true && root is not null
                 && currentIntegrationSha is not null && VerificationGraph(root, currentIntegrationSha).IsPublication(sha);
+            var subject = CurrentReviewSubject(job);
+            var records = job.IntegrationRecords.Where(record => !record.IsSupersedingRepair
+                || subject is not null && record.DeliveryEpoch == subject.RunAttemptId
+                && ReviewSubjectStore.IsValidResultSha(record.IntegrationSha)
+                && Published(record.IntegrationSha!)).ToArray();
             var projected = IntegrationVerificationProjection.Resolve(
                 ownRecord,
                 ReadLatestMergeStep(job),
-                job.IntegrationRecords,
+                records,
                 currentIntegrationSha,
                 currentIntegrationBranch,
                 currentDeliverySha,
@@ -758,7 +817,7 @@ public sealed class TaskIntegrationStatusService
             if (legacy is not null)
                 return WithInheritance(PassedPublication(legacy.IntegrationSha!,
                     $"Integration record {legacy.Id} verified published tree {legacy.IntegrationSha}."));
-            var external = ExternalPublishedVerificationStore.Read(job.WatchPath)
+            var external = evidence.External(job.WatchPath)
                 .FirstOrDefault(record => IntegrationVerificationProjection.SameBranch(record.IntegrationBranch, currentIntegrationBranch)
                     && Covers(record.CandidateSha));
             if (external is not null)
@@ -770,14 +829,14 @@ public sealed class TaskIntegrationStatusService
                     Reason = $"External suite verification on {external.VerificationHost} covered published tree {external.CandidateSha}.",
                 });
             var publishedGate = IntegrationVerificationProjection.FindPublishedGate(
-                PublishedGateEvidenceStore.Read(job.WatchPath).Where(gate => gate.TestLevel is null or TestExecutionLevels.Full
+                evidence.Published(job.WatchPath).Where(gate => gate.TestLevel is null or TestExecutionLevels.Full
                     || gate.SourceJobId == job.Id || gate.TreeSha == currentDeliverySha),
                 currentIntegrationBranch, Published, Covers);
             if (publishedGate is not null)
                 return WithInheritance(IntegrationVerificationProjection.FromPublishedGate(
                     publishedGate, currentIntegrationBranch, currentIntegrationSha));
 
-            var postMerge = PostMergeEvidence(job.ProjectName);
+            var postMerge = evidence.PostMerge(job.ProjectName);
             var green = postMerge?.GreenReceipts.FirstOrDefault(receipt => Covers(receipt.TipSha));
             if (green is not null)
                 return WithInheritance(PassedPublication(green.TipSha,
@@ -786,7 +845,7 @@ public sealed class TaskIntegrationStatusService
             if (postMerge?.LastGreenSha is { } retained && Covers(retained))
                 return WithInheritance(PassedPublication(retained, $"Post-merge verification passed on {retained}."));
 
-            var baseVerdicts = _batchGates.ListBaseVerdicts(job.ProjectName);
+            var baseVerdicts = evidence.BaseVerdicts(job.ProjectName);
             var batch = IntegrationVerificationProjection.FindPublishedBatchBaseVerdict(baseVerdicts, Published, Covers);
             if (batch is not null)
                 return WithInheritance(IntegrationVerificationProjection.FromPublishedBatchBaseVerdict(
@@ -800,7 +859,7 @@ public sealed class TaskIntegrationStatusService
                         _settings.Get(job.ProjectName).BuildProfile, root))
                     return WithInheritance(PassedPublication(verdict.BaseSha,
                         $"Full-suite batch base gate passed on {verdict.BaseSha} at {verdict.RecordedAtUtc:O}."));
-            foreach (var manifest in _batchGates.ListManifests())
+            foreach (var manifest in evidence.Manifests)
             {
                 if (manifest.Scope.Project != job.ProjectName
                     || !IntegrationVerificationProjection.SameBranch(manifest.Scope.IntegrationBranch, currentIntegrationBranch)
@@ -815,7 +874,9 @@ public sealed class TaskIntegrationStatusService
                     return WithInheritance(PassedPublication(verdict.TestedCandidateSha,
                         $"Batch gate {manifest.BatchId} run {verdict.BatchRunId} passed on {verdict.TestedCandidateSha} at {verdict.CompletedAtUtc:O}."));
             }
-            return projected;
+            return postMerge?.ActiveRun is { } active && Covers(active.TipSha)
+                ? projected with { CoveringPostMergeRun = active }
+                : projected;
         }
         catch (OperationCanceledException) when (GitProcessBudget.Token.IsCancellationRequested)
         {
@@ -832,6 +893,35 @@ public sealed class TaskIntegrationStatusService
                 Reason = "The integration verification evidence could not be read for the current tree.",
             };
         }
+    }
+
+    private sealed class VerificationEvidenceReads(TaskIntegrationStatusService owner)
+    {
+        private readonly Dictionary<string, IReadOnlyList<ExternalPublishedVerification>> _external
+            = new(FileSystemPathComparer.Instance);
+        private readonly Dictionary<string, IReadOnlyList<PublishedGateEvidence>> _published
+            = new(FileSystemPathComparer.Instance);
+        private readonly Dictionary<string, IReadOnlyList<BatchGateBaseVerdict>> _baseVerdicts = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, PostMergeAcceptanceEvidence?> _postMerge = new(StringComparer.Ordinal);
+        private readonly Dictionary<(string Root, string Tip, string Project, string Branch), BatchGateRunRecord?> _pending
+            = new();
+        private IReadOnlyList<BatchGateManifest>? _manifests;
+
+        public IReadOnlyList<BatchGateManifest> Manifests => _manifests ??= owner._batchGates.ListManifests();
+        public BatchGateRunRecord? PendingBatch(string root, string tip, string project, string branch)
+        {
+            var key = (root, tip, project, branch);
+            return _pending.TryGetValue(key, out var found) ? found
+                : _pending[key] = owner.PendingBatchContaining(root, tip, project, branch, () => Manifests);
+        }
+        public IReadOnlyList<ExternalPublishedVerification> External(string path)
+            => _external.TryGetValue(path, out var found) ? found : _external[path] = ExternalPublishedVerificationStore.Read(path);
+        public IReadOnlyList<PublishedGateEvidence> Published(string path)
+            => _published.TryGetValue(path, out var found) ? found : _published[path] = PublishedGateEvidenceStore.Read(path);
+        public IReadOnlyList<BatchGateBaseVerdict> BaseVerdicts(string project)
+            => _baseVerdicts.TryGetValue(project, out var found) ? found : _baseVerdicts[project] = owner._batchGates.ListBaseVerdicts(project);
+        public PostMergeAcceptanceEvidence? PostMerge(string project)
+            => _postMerge.TryGetValue(project, out var found) ? found : _postMerge[project] = owner.PostMergeEvidence(project);
     }
 
     private static TaskIntegrationVerification PassedPublication(string tree, string reason) => new()
@@ -871,7 +961,7 @@ public sealed class TaskIntegrationStatusService
         IReadOnlyDictionary<RepoBranchKey, RepoIntegration> reaches)
     {
         var groups = card.Groups;
-        var primaryBranch = ConfiguredIntegrationBranch(job);
+        var primaryBranch = card.PrimaryBranch;
         var subject = CurrentReviewSubject(job);
         // The immutable result of the current epoch is the first proof. A
         // failed merge attempt cannot override reachability on the published
@@ -879,7 +969,7 @@ public sealed class TaskIntegrationStatusService
         if (subject is not null && ReviewSubjectStore.IsValidResultSha(subject.ResultSha)
             && groups.Count <= 1)
         {
-            var subjectKey = PrimaryRepoKey(job, _git.ResolveRepoRootForWatchPath(job.WatchPath));
+            var subjectKey = card.PrimaryKey;
             if (subjectKey is not null && reaches.TryGetValue(subjectKey, out var subjectReach))
             {
                 // AGT-3097: released is answered for the commit the verdict
@@ -1188,6 +1278,10 @@ public sealed class TaskIntegrationStatusService
         return job.IntegrationRecords.Where(record =>
                 (record.Classification == IntegrationRecordClasses.CuratedMapping
                     && string.Equals(record.SourceSha, sourceSha, StringComparison.OrdinalIgnoreCase)
+                    || record.IsSupersedingRepair && subject is not null
+                    && string.Equals(record.SourceSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase)
+                    && (string.Equals(sourceSha, subject.ResultSha, StringComparison.OrdinalIgnoreCase)
+                        || record.CommitShas.Contains(sourceSha, StringComparer.OrdinalIgnoreCase))
                     || includeOperatorCandidates
                     && record.Classification == IntegrationRecordClasses.IntegratedVerified
                     && record.Id.StartsWith("operator-candidate-", StringComparison.Ordinal)
@@ -1200,19 +1294,6 @@ public sealed class TaskIntegrationStatusService
                 && record.IntegrationSha?.Length == 40
                 && AncestorSetContains(publishedAncestors, record.IntegrationSha))
             .Select(record => record.IntegrationSha!);
-    }
-
-    /// <summary>
-    /// The repository/branch the card is answered from when it carries no
-    /// attributed commit: its project's primary checkout on the configured
-    /// integration branch. Null when the checkout cannot be resolved, which
-    /// leaves the card on the conservative not-integrated reading.
-    /// </summary>
-    private RepoBranchKey? PrimaryRepoKey(TaskInfo job, string? root)
-    {
-        return string.IsNullOrWhiteSpace(root)
-            ? null
-            : new RepoBranchKey(root, ConfiguredIntegrationBranch(job));
     }
 
     internal static ReviewSubjectRecord? CurrentReviewSubject(TaskInfo job)
@@ -1234,7 +1315,8 @@ public sealed class TaskIntegrationStatusService
     }
 
     private List<RepositoryCommitGroup> BuildRepositoryGroups(
-        TaskInfo job, Dictionary<string, string?> origins, string? primaryRoot)
+        TaskInfo job, Dictionary<string, string?> origins, string? primaryRoot,
+        string primaryBranch, RepositoryLookup repositories, Func<string, string> branchFor)
     {
         var commits = AttributedCommitRecords(job, includeSuperseded: true);
         var subject = CurrentReviewSubject(job);
@@ -1255,51 +1337,28 @@ public sealed class TaskIntegrationStatusService
             primaryOrigin = _readOriginUrl(primaryRoot);
             origins[primaryRoot] = primaryOrigin;
         }
-        IReadOnlyList<ProjectRecord> registeredProjects = [];
-        try
-        {
-            registeredProjects = _registry?.List() ?? [];
-        }
-        catch (Exception ex)
-        {
-            SilentCatch.Note(ex, "TaskIntegrationStatusService: registry repository lookup is best-effort");
-        }
         return commits
-            .GroupBy(
-                commit => CanonicalRepositoryIdentity(
-                    RepositoryIdentity(commit, primaryOrigin),
-                    registeredProjects),
+            .GroupBy(commit => repositories.Canonical(RepositoryIdentity(commit, primaryOrigin)),
                 StringComparer.OrdinalIgnoreCase)
-            .Select(group => ResolveRepositoryGroup(
-                job,
-                group.Key,
-                group.ToList(),
-                primaryRoot,
-                primaryOrigin,
-                registeredProjects))
+            .Select(group => ResolveRepositoryGroup(group.Key, group.ToList(), primaryRoot, primaryOrigin,
+                primaryBranch, repositories, branchFor))
             .ToList();
     }
 
-    private RepositoryCommitGroup ResolveRepositoryGroup(
-        TaskInfo job,
+    private static RepositoryCommitGroup ResolveRepositoryGroup(
         string repository,
         List<TaskCommitInfo> commits,
         string? primaryRoot,
         string? primaryOrigin,
-        IReadOnlyList<ProjectRecord> registeredProjects)
+        string primaryBranch,
+        RepositoryLookup repositories,
+        Func<string, string> branchFor)
     {
-        var registered = registeredProjects.FirstOrDefault(project => RepositoryAliases(project)
-            .Contains(repository, StringComparer.OrdinalIgnoreCase));
-
-        if (registered is not null)
+        if (repositories.Registered(repository) is { } registered)
         {
-            var root = FirstExistingDirectory(registered.RepositoryPath, registered.RootPath);
-            var branch = _settings.Get(registered.DisplayName).IntegrationBranch;
-            return new RepositoryCommitGroup(
-                RegisteredRepositoryLabel(registered),
-                commits,
-                root is null ? null : new RepoBranchKey(root, branch),
-                branch);
+            var branch = branchFor(registered.Project);
+            return new RepositoryCommitGroup(registered.Label, commits,
+                registered.Root is null ? null : new RepoBranchKey(registered.Root, branch), branch);
         }
 
         if (!string.IsNullOrWhiteSpace(primaryRoot)
@@ -1307,12 +1366,11 @@ public sealed class TaskIntegrationStatusService
                 || SameRepository(repository, primaryOrigin)
                 || string.Equals(repository, RepositoryLabel(primaryOrigin, primaryRoot), StringComparison.OrdinalIgnoreCase)))
         {
-            var branch = ConfiguredIntegrationBranch(job);
             return new RepositoryCommitGroup(
                 RepositoryLabel(repository, primaryRoot),
                 commits,
-                new RepoBranchKey(primaryRoot, branch),
-                branch);
+                new RepoBranchKey(primaryRoot, primaryBranch),
+                primaryBranch);
         }
 
         if (Directory.Exists(repository))
@@ -1355,20 +1413,52 @@ public sealed class TaskIntegrationStatusService
         return values;
     }
 
-    private static string CanonicalRepositoryIdentity(
-        string repository,
-        IReadOnlyList<ProjectRecord> registeredProjects)
+    // One registry snapshot and one resolution per repository identity per lookup.
+    // The next lookup still reads current settings and checkout state.
+    private sealed class RepositoryLookup(TaskIntegrationStatusService owner)
     {
-        var repositoryId = RepositoryIdentityContract.FromUrl(repository);
-        var registered = registeredProjects.FirstOrDefault(project =>
+        private IReadOnlyList<(ProjectRecord Project, IReadOnlyList<string> Aliases)>? _projects;
+        private readonly Dictionary<string, string> _canonical = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, RegisteredRepository?> _registered = new(StringComparer.OrdinalIgnoreCase);
+
+        private IReadOnlyList<(ProjectRecord Project, IReadOnlyList<string> Aliases)> Projects
+            => _projects ??= ReadProjects();
+
+        private IReadOnlyList<(ProjectRecord Project, IReadOnlyList<string> Aliases)> ReadProjects()
         {
-            var aliases = RepositoryAliases(project);
-            return aliases.Contains(repository, StringComparer.OrdinalIgnoreCase)
-                || (repositoryId is not null
-                    && aliases.Contains(repositoryId, StringComparer.OrdinalIgnoreCase));
-        });
-        return registered?.Id ?? repository.Trim().TrimEnd('/', '\\');
+            try
+            {
+                return owner._registry?.List().Select(project => (project, RepositoryAliases(project))).ToArray() ?? [];
+            }
+            catch (Exception ex)
+            {
+                SilentCatch.Note(ex, "TaskIntegrationStatusService: registry repository lookup is best-effort");
+                return [];
+            }
+        }
+
+        public string Canonical(string repository)
+        {
+            if (_canonical.TryGetValue(repository, out var found)) return found;
+            var id = RepositoryIdentityContract.FromUrl(repository);
+            var project = Projects.FirstOrDefault(entry =>
+                entry.Aliases.Contains(repository, StringComparer.OrdinalIgnoreCase)
+                || (id is not null && entry.Aliases.Contains(id, StringComparer.OrdinalIgnoreCase))).Project;
+            return _canonical[repository] = project?.Id ?? repository.Trim().TrimEnd('/', '\\');
+        }
+
+        public RegisteredRepository? Registered(string repository)
+        {
+            if (_registered.TryGetValue(repository, out var found)) return found;
+            var project = Projects.FirstOrDefault(entry =>
+                entry.Aliases.Contains(repository, StringComparer.OrdinalIgnoreCase)).Project;
+            return _registered[repository] = project is null ? null : new RegisteredRepository(
+                project.DisplayName, RegisteredRepositoryLabel(project),
+                FirstExistingDirectory(project.RepositoryPath, project.RootPath));
+        }
     }
+
+    private sealed record RegisteredRepository(string Project, string Label, string? Root);
 
     private static string RepositoryIdentity(TaskCommitInfo commit, string? primaryOrigin)
         => commit.Repository?.Trim()
@@ -1482,12 +1572,14 @@ public sealed class TaskIntegrationStatusService
             // same kind of host fault and waits on the same bounded replay.
             if (failure.Code is AcceptedIntegrationFailureCodes.GateEnvironmentFailure
                 or AcceptedIntegrationFailureCodes.GateInterrupted
-                or AcceptedIntegrationFailureCodes.GitCredentialUnavailable)
+                or AcceptedIntegrationFailureCodes.GitCredentialUnavailable
+                or AcceptedIntegrationFailureCodes.ReviewedAttributionPending)
             {
                 var prefix = failure.Code switch
                 {
                     AcceptedIntegrationFailureCodes.GateInterrupted => "gate interrupted",
                     AcceptedIntegrationFailureCodes.GitCredentialUnavailable => "git credential unavailable",
+                    AcceptedIntegrationFailureCodes.ReviewedAttributionPending => "reviewed attribution pending",
                     _ => "gate environment",
                 };
                 return new TaskIntegrationStatus
@@ -1649,8 +1741,45 @@ public sealed class TaskIntegrationStatusService
                 step.Reason,
                 step.VerdictSummary,
                 step.FailureCode);
+            if (mergeFailure?.Code == AcceptedIntegrationFailureCodes.BuildGateFailed
+                && job.State == TaskStates.Escalated
+                && job.ParkedBlocker is { BlockerType: GateFailureParkCategories.Undecidable,
+                    Cause: LaneChangeCauses.AcceptanceIntegrationFailed })
+            {
+                // Older parks predate the replayable failure code.
+                var triage = GateFailureRouter.Classify(mergeFailure.Code,
+                    GateFailureRouter.NewestGateLog(job.FolderPath), step);
+                var previous = GateFailureRouter.ReadReceipt(job.FolderPath);
+                var repeatsRetryablePark = previous is { Triage.CanReplayEvidence: true,
+                    Route.Action: GateFailureRouteAction.ParkUndecidable, DeliverySha: not null }
+                    && string.Equals(previous.DeliverySha, ReviewSubjectStore.Read(job.FolderPath)?.ResultSha,
+                        StringComparison.OrdinalIgnoreCase);
+                if ((triage.CanReplayEvidence || (triage.Class == Pipeline.GateFailureClasses.Undecidable && repeatsRetryablePark))
+                    && AcceptedIntegrationFailurePolicy.Classify(step.Status, step.Verdict, triage.ReasonLine,
+                        step.VerdictSummary, AcceptedIntegrationFailureCodes.GateEvidenceUndecidable) is { } evidenceFailure)
+                {
+                    var passedReview = _attemptAuthority is not null
+                        && GateEnvironmentRetryService.HasPassedReview(_attemptAuthority, _logger, job.Key ?? job.TaskKey,
+                            GateFailureRouter.DeliverySha(job)).Passed;
+                    mergeFailure = evidenceFailure with { ReplayAvailable = passedReview };
+                }
+            }
             if (mergeFailure is not null)
+            {
+                if (mergeFailure.Code == AcceptedIntegrationFailureCodes.GateEvidenceUndecidable
+                    && job.State == TaskStates.Escalated
+                    && GateFailureRouter.ReadReceipt(job.FolderPath) is { } receipt
+                    && receipt.Route?.Reason == GateFailureRoutingPolicy.EvidenceRetryWithoutPassedReview
+                    && string.Equals(receipt.DeliverySha, GateFailureRouter.DeliverySha(job),
+                        StringComparison.OrdinalIgnoreCase)
+                    // The receipt may record a transient lookup failure. Current
+                    // review authority decides, as the retry endpoint does.
+                    && !(_attemptAuthority is not null
+                        && GateEnvironmentRetryService.HasPassedReview(_attemptAuthority, _logger,
+                            job.Key ?? job.TaskKey, receipt.DeliverySha).Passed))
+                    mergeFailure = mergeFailure with { ReplayAvailable = false };
                 return mergeFailure with { ConflictReport = step.ConflictReport };
+            }
         }
 
         // AGT-2688: the merge into the integration branch can succeed locally
@@ -1988,7 +2117,7 @@ public sealed class TaskIntegrationStatusService
     /// </summary>
     private sealed record CardIntegrationWork(
         List<RepositoryCommitGroup> Groups,
-        RepoBranchKey? PrimaryKey);
+        RepoBranchKey? PrimaryKey, string PrimaryBranch);
 
     private sealed record RepositoryCommitGroup(
         string Repository,

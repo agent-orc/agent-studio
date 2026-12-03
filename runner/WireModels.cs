@@ -76,7 +76,8 @@ public sealed record RunLeaseHeartbeatRequest(
     long? AuthorityEpoch = null,
     string? IdempotencyKey = null,
     RunnerProcessInventory? Inventory = null,
-    string? StartedPromptSha256 = null);
+    string? StartedPromptSha256 = null,
+    bool Finalizing = false);
 
 /// <summary>
 /// Runner -> Server: drop the lease when the run ends (/api/runner/lease/release).
@@ -279,7 +280,8 @@ public sealed record RunSpecDto(
     int? RunTimeoutSeconds = null,
     string? RunTimeoutSource = null,
     string? TaskTitle = null,
-    bool AllowWebAccess = false);
+    bool AllowWebAccess = false,
+    int? StatusCommandIntervalSeconds = null);
 
 public sealed record RunnerClaimResponse(
     RunnerClaimStatus Status,
@@ -320,7 +322,8 @@ public sealed record RunnerClaimResponse(
     // AGT-3056: why the server recorded the continuation base. A
     // "review-fix-round" base must be used as given; the worktree never falls
     // back to the integration branch for it.
-    string? ContinuationBaseReason = null);
+    string? ContinuationBaseReason = null,
+    AgentStudio.TaskServer.Contracts.PhysicalHostGrant? PhysicalGrant = null);
 
 public static class RemoteChatWorkKinds
 {
@@ -464,7 +467,8 @@ public sealed record LogIngestRequest(
     string? AttemptId = null,
     long? Fence = null,
     long? AuthorityEpoch = null,
-    string? IdempotencyKey = null);
+    string? IdempotencyKey = null,
+    AgentStudio.TaskServer.Contracts.ResultPushReceipt? ResultPush = null);
 
 public sealed record LogIngestResponse(string TaskKey, int Appended, string? Message = null);
 

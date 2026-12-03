@@ -12,7 +12,14 @@ import {
 } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
-import { RemoteHostsService, codingLocationUnavailableReason, type RemoteHost } from '../../../remote-hosts';
+import {
+  HOST_CLASS_LOCATIONS,
+  RemoteHostsService,
+  codingLocationUnavailableReason,
+  isHostClassLocation,
+  qualifiesForHostClass,
+  type RemoteHost,
+} from '../../../remote-hosts';
 import { TaskService } from '../../../../services/task.service';
 
 type ProbeState = 'pending' | 'running' | 'passed' | 'failed';
@@ -39,6 +46,7 @@ interface ProjectExecutionSettings {
   executionRunner?: string | null;
   remoteExecutionEnabled?: boolean;
   integrationBranch?: string;
+  maxParallelism?: number;
 }
 
 const PROBE_TONES: Record<ProbeState, StatusTone> = { passed: 'success', failed: 'danger', running: 'running', pending: 'neutral' };
@@ -68,11 +76,14 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   readonly pickupMode = signal<'auto' | 'manual' | 'paused'>('manual');
   readonly localCodingAdmitted = signal(false);
   readonly integrationBranch = signal('');
+  readonly maxParallelism = signal(1);
+  /** Host the delivery preflight and probe read while a class location is selected. */
+  readonly classProbeHostId = signal<string | null>(null);
   readonly saving = signal(false);
   readonly saveError = signal<string | null>(null);
   readonly saveConfirmation = signal<string | null>(null);
   readonly probing = signal(false);
-  readonly checks = signal<ProbeCheck[]>(initialChecks());
+  private readonly probeRun = signal<{ hostId: string | null; checks: ProbeCheck[] }>({ hostId: null, checks: initialChecks() });
   private probeGeneration = 0;
 
   readonly assignableHosts = computed(() =>
@@ -80,15 +91,38 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   );
   readonly unavailableReason = (host: RemoteHost) =>
     codingLocationUnavailableReason(host, this.localCodingAdmitted());
-  readonly selectedHost = computed(() =>
-    this.assignableHosts().find((host) => host.id === this.selectedHostId()) ?? null,
+  readonly hostClasses = HOST_CLASS_LOCATIONS;
+  readonly selectedClass = computed(() =>
+    isHostClassLocation(this.selectedHostId())
+      ? HOST_CLASS_LOCATIONS.find(item => item.id === this.selectedHostId().toLowerCase())
+        ?? { id: this.selectedHostId(), label: this.selectedHostId(), capability: '' }
+      : null,
   );
-  readonly deliveryPreflight = computed(() =>
-    (this.selectedHost()?.projectPreflights ?? []).find(preflight =>
+  readonly qualifyingHosts = computed(() => {
+    const location = this.selectedClass()?.id;
+    return location ? this.assignableHosts().filter(host => qualifiesForHostClass(host, location)) : [];
+  });
+  readonly selectedHost = computed(() =>
+    this.selectedClass() ? null
+      : this.assignableHosts().find((host) => host.id === this.selectedHostId()) ?? null,
+  );
+  /** The concrete host the preflight and probe describe: the pinned host or the chosen qualifying host. */
+  readonly probeHost = computed(() => {
+    if (!this.selectedClass()) return this.selectedHost();
+    const hosts = this.qualifyingHosts();
+    return hosts.find(host => host.id === this.classProbeHostId()) ?? hosts[0] ?? null;
+  });
+  /** Probe results stay bound to the host that was probed; another host shows a fresh probe. */
+  readonly checks = computed(() => {
+    const run = this.probeRun();
+    return run.hostId === null || run.hostId === this.probeHost()?.id ? run.checks : initialChecks();
+  });
+  readonly preflightFor = (host: RemoteHost | null) =>
+    (host?.projectPreflights ?? []).find(preflight =>
       preflight.projectName.localeCompare(this.projectName(), undefined, { sensitivity: 'accent' }) === 0
       && (!this.integrationBranch() || preflight.targetBranch === this.integrationBranch()),
-    ) ?? null,
-  );
+    ) ?? null;
+  readonly deliveryPreflight = computed(() => this.preflightFor(this.probeHost()));
   readonly latestProviderRefusal = computed(() =>
     this.hostRegistry.providerRefusals()[0] ?? null,
   );
@@ -113,6 +147,7 @@ export class ExecutionAssignmentCardComponent implements OnInit {
           if (project?.pickupMode) this.tasks.recordProjectPickupMode(this.projectName(), project.pickupMode);
           this.localCodingAdmitted.set(project?.localCodingAdmitted ?? false);
           this.integrationBranch.set(project?.integrationBranch ?? '');
+          this.maxParallelism.set(Math.max(1, project?.maxParallelism ?? 1));
           this.selectedHostId.set(
             project?.executionLocation
             || (project?.remoteExecutionEnabled === false ? 'local' : project?.executionRunner)
@@ -151,8 +186,12 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   }
 
   assign(hostId: string): void {
-    const host = this.assignableHosts().find(candidate => candidate.id === hostId);
-    if (!host || this.unavailableReason(host)) return;
+    if (isHostClassLocation(hostId)) {
+      if (!HOST_CLASS_LOCATIONS.some(item => item.id === hostId)) return;
+    } else {
+      const host = this.assignableHosts().find(candidate => candidate.id === hostId);
+      if (!host || this.unavailableReason(host)) return;
+    }
     const previous = this.selectedHostId();
     this.selectedHostId.set(hostId);
     this.resetProbe();
@@ -182,30 +221,36 @@ export class ExecutionAssignmentCardComponent implements OnInit {
       });
   }
 
+  selectProbeHost(hostId: string): void {
+    if (hostId === this.probeHost()?.id) return;
+    this.classProbeHostId.set(hostId);
+    this.resetProbe();
+  }
+
   async runProbe(): Promise<void> {
-    const host = this.selectedHost();
+    const host = this.probeHost();
     if (!host || this.probing()) return;
 
     const generation = ++this.probeGeneration;
     this.probing.set(true);
     this.saveError.set(null);
-    this.checks.set(initialChecks());
+    this.probeRun.set({ hostId: host.id, checks: initialChecks() });
     this.log('probe-started', { hostId: host.id });
 
-    this.checks.update(checks => checks.map(check => ({ ...check, state: 'running' as ProbeState, detail: 'Checking…' })));
+    this.updateChecks(checks => checks.map(check => ({ ...check, state: 'running' as ProbeState, detail: 'Checking…' })));
     try {
       const results = await firstValueFrom(this.http.post<ProbeResult[]>(
         `/api/projects/${encodeURIComponent(this.projectName())}/execution-readiness-probe`,
         { hostId: host.id },
       ));
       if (generation !== this.probeGeneration) return;
-      this.checks.set(results.map(result => ({
+      this.probeRun.set({ hostId: host.id, checks: results.map(result => ({
         key: result.key, label: result.label, detail: result.detail,
         state: (result.passed ? 'passed' : 'failed') as ProbeState,
-      })));
+      })) });
     } catch {
       if (generation !== this.probeGeneration) return;
-      this.checks.update(checks => checks.map(check => ({
+      this.updateChecks(checks => checks.map(check => ({
         ...check, state: 'failed' as ProbeState, detail: 'Readiness probe could not reach the server.',
       })));
     }
@@ -217,7 +262,11 @@ export class ExecutionAssignmentCardComponent implements OnInit {
   private resetProbe(): void {
     this.probeGeneration += 1;
     this.probing.set(false);
-    this.checks.set(initialChecks());
+    this.probeRun.set({ hostId: null, checks: initialChecks() });
+  }
+
+  private updateChecks(update: (checks: ProbeCheck[]) => ProbeCheck[]): void {
+    this.probeRun.update(run => ({ ...run, checks: update(run.checks) }));
   }
 
   private log(event: string, detail: Record<string, unknown>): void {

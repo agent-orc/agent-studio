@@ -3,7 +3,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-/// <summary>RT-1 (AGT-3988): every lane, before and after the two-hour owner question.</summary>
+/// <summary>Repair decisions follow lane ownership across the two-hour boundary (AGT-4102).</summary>
 public sealed class RedDevelopRepairOwnershipTests
 {
     [Theory]
@@ -37,23 +37,25 @@ public sealed class RedDevelopRepairOwnershipTests
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData(TaskStates.Backlog)]
-    [InlineData(TaskStates.Preparation)]
-    [InlineData(TaskStates.OrchestratorPrep)]
-    [InlineData(TaskStates.Ready)]
-    [InlineData(TaskStates.Progress)]
-    [InlineData(TaskStates.FailedPickup)]
-    [InlineData(TaskStates.CodeNotComplete)]
-    [InlineData(TaskStates.AutoReview)]
-    [InlineData(TaskStates.Escalated)]
-    [InlineData(TaskStates.HumanReview)]
-    [InlineData(TaskStates.Completed)]
-    [InlineData(TaskStates.Archive)]
-    public void At_two_hours_every_lane_asks_the_owner_and_never_moves_a_card(string? state)
+    [InlineData(null, RedDevelopRepairAction.FixForward)]
+    [InlineData(TaskStates.Backlog, RedDevelopRepairAction.FixForward)]
+    [InlineData(TaskStates.Preparation, RedDevelopRepairAction.FixForward)]
+    [InlineData(TaskStates.OrchestratorPrep, RedDevelopRepairAction.FixForward)]
+    [InlineData(TaskStates.Ready, RedDevelopRepairAction.FixForward)]
+    [InlineData(TaskStates.Progress, RedDevelopRepairAction.FixForward)]
+    [InlineData(TaskStates.FailedPickup, RedDevelopRepairAction.FixForward)]
+    [InlineData(TaskStates.CodeNotComplete, RedDevelopRepairAction.FixForward)]
+    [InlineData(TaskStates.AutoReview, RedDevelopRepairAction.Hold)]
+    [InlineData(TaskStates.Escalated, RedDevelopRepairAction.FixForward)]
+    [InlineData(TaskStates.HumanReview, RedDevelopRepairAction.Hold)]
+    [InlineData(TaskStates.Completed, RedDevelopRepairAction.Hold)]
+    [InlineData(TaskStates.Archive, RedDevelopRepairAction.Hold)]
+    public void At_two_hours_lane_ownership_still_applies_without_an_owner_question(
+        string? state, RedDevelopRepairAction expected)
     {
         var decision = RedDevelopRepairPolicy.Decide(new(0, false, false, TimeSpan.FromHours(2), state));
-        Assert.Equal(RedDevelopRepairAction.AskOwner, decision.Action);
-        Assert.NotNull(decision.Question);
+        Assert.Equal(expected, decision.Action);
+        Assert.Equal(RedDevelopRepairAction.FixForward, decision.Repair);
+        Assert.Null(decision.Question);
     }
 }

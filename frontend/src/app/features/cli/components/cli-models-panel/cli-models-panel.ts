@@ -207,8 +207,8 @@ export class CliModelsPanelComponent implements OnInit {
   fallbackModels(cliType: CliType): readonly CliModelInfo[] {
     return this.catalog.modelsFor(this.fallbackCli(cliType));
   }
-  setPrimary(cliType: CliType, primaryModel: string): void {
-    this.save(cliType, { primaryModel: primaryModel || null });
+  setPrimary(cliType: CliType, primaryModel: string, thinkingLevel?: string): void {
+    this.save(cliType, { primaryModel: primaryModel || null, ...(thinkingLevel ? { primaryThinkingLevel: thinkingLevel } : {}) });
   }
   setFallbackCli(cliType: CliType, fallbackCliType: string): void {
     const target = fallbackCliType as CliType;

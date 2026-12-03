@@ -1,3 +1,4 @@
+import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { routeSegmentOf, withRouteSegment } from '../../../../services/url-hash.util';
 import { formatAccessTime } from '../../models/access.model';
@@ -9,7 +10,7 @@ import { AccessOperatorApprovalsComponent } from '../access-operator-approvals/a
 
 @Component({
   selector: 'app-operator-batch-sheet',
-  imports: [DialogComponent, AccessOperatorApprovalsComponent],
+  imports: [OwnerStepUpComponent, DialogComponent, AccessOperatorApprovalsComponent],
   templateUrl: './operator-batch-sheet.html',
   styleUrl: './operator-batch-sheet.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -19,7 +20,6 @@ export class OperatorBatchSheetComponent {
   readonly focused = signal<string | null>(null);
   readonly single = signal(false);
   readonly selected = signal<ReadonlySet<number>>(new Set());
-  readonly code = signal('');
   readonly batch = computed(() => this.service.batches().find(batch => batch.id === this.focused()));
   readonly pending = computed(() => this.service.batches().filter(batch => batch.state === 'pending'));
   readonly time = formatAccessTime;
@@ -33,7 +33,6 @@ export class OperatorBatchSheetComponent {
   readonly close = () => {
     this.focused.set(null);
     this.single.set(false);
-    this.code.set('');
     this.selected.set(new Set());
     const route = routeSegmentOf(window.location.hash);
     if (!route) return;
@@ -62,7 +61,6 @@ export class OperatorBatchSheetComponent {
   open(batch: OperatorBatch): void {
     this.focused.set(batch.id);
     this.selected.set(new Set(batch.items.filter(item => !item.refusal).map(item => item.index)));
-    this.code.set('');
   }
   toggle(index: number, checked: boolean): void {
     const next = new Set(this.selected());
@@ -75,7 +73,6 @@ export class OperatorBatchSheetComponent {
   async decide(approve: boolean): Promise<void> {
     const batch = this.batch();
     if (!batch || this.service.busy()) return;
-    await this.service.decide(batch.id, [...this.selected()], approve, this.code());
-    this.code.set('');
+    await this.service.decide(batch.id, [...this.selected()], approve);
   }
 }

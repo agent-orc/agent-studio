@@ -49,7 +49,7 @@ public static class QuotaPaceEndpoints
         foreach (var cli in CliTypes.All)
         {
             var readings = report.Snapshots.Where(s => s.CliType == cli).OrderByDescending(s => s.FetchedAt)
-                .SelectMany(s => s.Windows.Select(w => (Window: w, s.Suspicious)))
+                .SelectMany(s => s.Windows.Select(w => (Window: w, s.Suspicious, s.SubscriptionKey)))
                 .ToLookup(pair => pair.Window.Label, StringComparer.OrdinalIgnoreCase);
             var caps = policy.Caps.GetValueOrDefault(cli);
             var labels = readings.Select(group => group.Key).Concat(caps?.Keys.AsEnumerable() ?? [])
@@ -57,9 +57,8 @@ public static class QuotaPaceEndpoints
                 .Distinct(StringComparer.OrdinalIgnoreCase);
             foreach (var label in labels)
             {
-                var (window, suspicious) = readings[label].FirstOrDefault();
-                var cap = SelectionQuotaMath.EffectiveCap(caps?.GetValueOrDefault(label, QuotaCapDefaults.CapPct)
-                    ?? QuotaCapDefaults.CapPct, policy.ShortStepReservePoints);
+                var (window, suspicious, subscription) = readings[label].FirstOrDefault();
+                var cap = SelectionQuotaMath.EffectiveCap(policy.CapFor(cli, label, subscription, window?.ResetAt is { } reset ? new DateTimeOffset(DateTime.SpecifyKind(reset, DateTimeKind.Utc)) : null), policy.ShortStepReservePoints);
                 var pace = policy.PaceFor(cli, label);
                 var allowed = window is null ? null : SelectionQuotaMath.Project(window, report.At, cap, pace)?.AllowedPct;
                 result.Add(new(cli, label, pace, report.At, allowed ?? cap, window?.UsedPct, suspicious));

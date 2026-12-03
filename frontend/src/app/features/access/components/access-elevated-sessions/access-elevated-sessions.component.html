@@ -6,11 +6,10 @@
   @if (operators.error()) { <p role="alert">{{ operators.error() }}</p> }
   @if (rearming(); as choice) {
     <form class="access-form__row" (submit)="$event.preventDefault(); rearm()">
-      <label class="access-field">Authenticator or recovery code for {{ choice.classId }}
-        <input type="password" autocomplete="one-time-code" placeholder="Leave empty to use a passkey" [value]="factor()" (input)="factor.set($any($event.target).value)" />
-      </label>
+      <span>Re-arm {{ choice.classId }}</span>
+      <app-owner-step-up [disabled]="operators.busy()" />
       <button type="submit" class="btn btn--primary" [appPendingButton]="operators.busy()" pendingLabel="Re-arming…">Confirm Re-arm</button>
-      <button type="button" class="btn btn--ghost" (click)="rearming.set(null); factor.set('')">Cancel</button>
+      <button type="button" class="btn btn--ghost" (click)="rearming.set(null)">Cancel</button>
     </form>
   }
   <app-data-grid label="Elevated sessions" [columns]="columns" [rows]="rows()" [rowId]="rowId" [stackActionsOnNarrow]="true">
@@ -36,7 +35,7 @@
           <span>{{ remaining(entry.armedUntil) }}</span>
           @if (lapsing(entry.armedUntil)) { <span role="status" class="access-hint">Lapses within one hour</span> }
           @if (entry.mode === 'direct-action') {
-            <button type="button" class="btn btn--secondary" [attr.aria-label]="'Re-arm ' + entry.id" [disabled]="operators.busy()" (click)="factor.set(''); rearming.set({ row, classId: entry.id })">Re-arm</button>
+            <button type="button" class="btn btn--secondary" [attr.aria-label]="'Re-arm ' + entry.id" [disabled]="operators.busy()" (click)="rearming.set({ row, classId: entry.id })">Re-arm</button>
           }
         } @empty { <span>{{ row.session.classes?.join(', ') || 'No classes' }}</span> }
       </div>

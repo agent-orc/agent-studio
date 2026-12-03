@@ -25,6 +25,11 @@ export interface TaskTokenCall {
   pinnedModel?: string | null;
   /** Provider usage reported a different model than the pin. */
   modelMismatch?: boolean;
+  /**
+   * Set only on an explicit zero-token marker for a remote run that ended
+   * without priceable usage, e.g. `no-usage-reported` (AGT-4660).
+   */
+  unpricedReason?: string | null;
 }
 
 export interface TaskTokenSummary {

@@ -169,6 +169,55 @@ public sealed class StudioCoreAttachBffTopologyTests
         Assert.True(negotiated.TryGetProperty("connectionToken", out _) || negotiated.TryGetProperty("connectionId", out _));
     }
 
+    [Fact(Timeout = 300000)]
+    public async Task Model_calls_through_the_bff_require_the_browsers_own_session()
+    {
+        var root = ProtocolTests.RepositoryRoot();
+        using var data = new TempDirectory();
+        var serverUrl = $"http://127.0.0.1:{FreePort()}";
+        var studioToken = Guid.NewGuid().ToString("N");
+        var ownerCode = Guid.NewGuid().ToString("N");
+        using var server = StartBuilt(root, "task-server", "task-server.dll",
+            new Dictionary<string, string?>
+            {
+                ["AUTH"] = "bearer", ["STUDIO_AUTH_TOKEN"] = studioToken,
+                ["ENGINE_AUTH_TOKEN"] = Guid.NewGuid().ToString("N"), ["OWNER_BOOTSTRAP_CODE"] = ownerCode,
+            }, "--urls", serverUrl, "--TaskServer:DataDirectory", data.Path);
+        await WaitForHttpAsync(serverUrl + "/readyz", server);
+        var studioUrl = $"http://127.0.0.1:{FreePort()}";
+        using var bff = StartBuilt(root, "studio-bff", "agent-studio-bff.dll",
+            new Dictionary<string, string?> { ["TaskServer__AuthToken"] = studioToken },
+            "--urls", studioUrl, "--TaskServer:BaseUrl", serverUrl);
+        await WaitForHttpAsync(studioUrl + "/healthz", bff);
+
+        using var owner = new HttpClient { BaseAddress = new Uri(studioUrl) };
+        owner.DefaultRequestHeaders.Add("Origin", "http://localhost:4011");
+        var session = await ReadAsync<StudioOwnerBootstrapSessionDto>(await owner.PostAsJsonAsync("/api/v1/studio/auth/bootstrap",
+            new StudioBootstrapRequest("owner", "owner password for ledger", BootstrapCode: ownerCode)));
+        await StudioFactorTestHelper.EnrollTotpAsync(owner);
+        await ReadAsync<WorkspaceDto>(await owner.PostAsJsonAsync("/api/v1/workspaces", new CreateWorkspaceRequest("Main", "ws")));
+        await ReadAsync<ProjectDto>(await owner.PostAsJsonAsync("/api/v1/projects", new CreateProjectRequest("ws", "Main", "AGT", "prj")));
+        await ReadAsync<TaskDto>(await owner.PostAsJsonAsync("/api/v1/projects/prj/tasks", new CreateTaskRequest("Card", TaskKey: "AGT-1")));
+        const long at = 1_000;
+        var batch = new HistoricalModelCallBatch(new string('a', 64),
+            [new("AGT-1", 1, 1, at, 1, "work", null, null, 12, 0, 3, null)]);
+        const string import = "/api/v1/management/model-calls/prj/historical-import";
+        var query = $"/api/v1/projects/prj/model-calls/query?fromMs={at}&untilMs={at + 1}&card=AGT-1&run=1";
+        Assert.Equal(1, (await ReadAsync<HistoricalModelCallAck>(await owner.PostAsJsonAsync(import, batch))).Inserted);
+        var id = Assert.Single((await ReadAsync<ModelCallWindow>(await owner.GetAsync(query))).Responses).Id;
+
+        using var browser = new HttpClient { BaseAddress = new Uri(studioUrl) };
+        browser.DefaultRequestHeaders.Add("Origin", "http://localhost:4011");
+        // Only the HttpOnly session cookie is trusted at the browser edge.
+        browser.DefaultRequestHeaders.Add("X-Studio-Session-Token", session.SessionToken);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync(query)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync($"/api/v1/projects/prj/model-calls/{id}")).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.PostAsJsonAsync(import, batch)).StatusCode);
+        browser.DefaultRequestHeaders.Add("Cookie", "ts-studio-session=expired");
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.GetAsync(query)).StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await browser.PostAsJsonAsync(import, batch)).StatusCode);
+    }
+
     private static async Task<T> ReadAsync<T>(HttpResponseMessage response)
     {
         using (response)

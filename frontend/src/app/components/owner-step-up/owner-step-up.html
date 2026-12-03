@@ -1,0 +1,15 @@
+<div class="factor-controls">
+  <label>Authenticator or recovery code
+    <input type="password" autocomplete="one-time-code" [attr.data-testid]="inputTestId()"
+      [disabled]="disabled() || !!pending()" [value]="code()" (input)="code.set($any($event.target).value); accepted.set(false)"
+      (keydown.enter)="$event.preventDefault(); verify('code')" />
+  </label>
+  <button type="button" class="btn btn--primary" [disabled]="disabled() || !!pending() || !code().trim()"
+    [appPendingButton]="pending() === 'code'" pendingLabel="Verifying…" (click)="verify('code')">{{ codeLabel() }}</button>
+  @if (hasPasskey()) {
+    <button type="button" class="btn" [disabled]="disabled() || !!pending()"
+      [appPendingButton]="pending() === 'passkey'" pendingLabel="Verifying…" (click)="verify('passkey')">Use passkey</button>
+  }
+</div>
+@if (error()) { <p role="alert">{{ error() }}</p> }
+@if (accepted()) { <p role="status">Verification completed.</p> }

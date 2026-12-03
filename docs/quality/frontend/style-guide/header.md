@@ -54,9 +54,11 @@ and the account/settings controls are buttons. Theme is an icon button.
 Needs you (`app-attention-control`) counts open decisions, including Dossier
 gates. A quiet Notices count includes operational signals, backup warnings and
 credential warnings. Both counts equal the rows in their respective sections
-(R3). Each row shows the project, age and reason supplied by its source. Open stalls outside those classes
-stay in the Activity feed, which the list links to. Below 720 px the label
-hides and the bell icon and count stay. The workspace quota banner follows the top row and renders only
+(R3). The button opens the Decision Desk editor tab. Its queue is ordered
+by known blocked cards, then occurrence age and identity. The selected decision
+reads its evidence separately from queue membership. Notices open on demand.
+Attention shortcuts retains the grouped list and its guarded actions. Below
+720 px the label hides and the bell icon and count stay. The workspace quota banner follows the top row and renders only
 when the workspace cap has an actionable finding (`a98537a193`). Usage totals
 belong in the footer (AGT-3356), not this row.
 

@@ -80,6 +80,9 @@ public static class TaskReviewEvidenceEndpoints
                 .FirstOrDefault(e => e.Id == evidenceId);
             if (existing == null) return Results.NotFound(new { error = $"No evidence with id '{evidenceId}'." });
 
+            if (existing.GapObligation is not null || existing.SourceTaskKey is not null)
+                return Results.Conflict(new { error = "This finding is part of a Decision Desk transfer." });
+
             var updated = existing with
             {
                 Acknowledged = body?.Acknowledged ?? true,
@@ -105,6 +108,9 @@ public static class TaskReviewEvidenceEndpoints
                 .FirstOrDefault(e => e.Id == evidenceId);
             if (entry == null) return Results.NotFound(new { error = $"No evidence with id '{evidenceId}'." });
 
+            if (entry.GapObligation is not null || entry.SourceTaskKey is not null)
+                return Results.Conflict(new { error = "This finding is part of a Decision Desk transfer." });
+
             var targetState = body?.TargetState switch
             {
                 TaskStates.Preparation => TaskStates.Preparation,
@@ -119,20 +125,7 @@ public static class TaskReviewEvidenceEndpoints
 
             var prompt = BuildFollowupPrompt(jobId, info.Title, entry);
 
-            var req = new CreateTaskRequest
-            {
-                Title = title,
-                Agent = info.Agent,
-                CliType = info.CliType,
-                Model = info.Model,
-                ThinkingLevel = info.ThinkingLevel,
-                WatchPath = info.WatchPath,
-                PromptMarkdown = prompt,
-                TargetState = targetState,
-                TaskType = TaskTypes.Chore,
-                OwnerClientId = info.OwnerClientId
-            };
-
+            var req = FollowupRequest(info, title, prompt, targetState);
             var newId = mutations.CreateJob(req);
             if (newId is null) return Results.Conflict(new { error = "Failed to create follow-up task (slug collision or invalid input)." });
             var created = scanner.FindJob(newId, info.WatchPath);
@@ -157,6 +150,21 @@ public static class TaskReviewEvidenceEndpoints
     }
 
     public sealed record PreviewCommentRequest(string PreviewId, string Comment);
+
+    internal static CreateTaskRequest FollowupRequest(TaskInfo info, string title, string prompt, string targetState)
+        => new()
+        {
+            Title = title,
+            Agent = info.Agent,
+            CliType = info.CliType,
+            Model = info.Model,
+            ThinkingLevel = info.ThinkingLevel,
+            WatchPath = info.WatchPath,
+            PromptMarkdown = prompt,
+            TargetState = targetState,
+            TaskType = TaskTypes.Chore,
+            OwnerClientId = info.OwnerClientId
+        };
 
     private static string BuildFollowupPrompt(string sourceJobId, string sourceTitle, ReviewEvidenceEntry entry)
     {

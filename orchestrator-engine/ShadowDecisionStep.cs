@@ -20,8 +20,8 @@ public interface IDecisionReceiptPlane
 /// asks a runner host to run the deciding model as a claimable job (provider
 /// credentials stay in runner-host custody), and stores one receipt per
 /// occurrence. It runs beside the stage loops and never feeds a dispatch.
-/// A transport failure gets one attempt on the configured alternate route;
-/// any other failure or an expired wait records ask(reason=decision-unavailable).
+/// A transport failure on an eligible primary gets one configured alternate.
+/// An equivalent admission consumes that opportunity, including after reclaim.
 /// </summary>
 public sealed class ShadowDecisionStep(IDecisionReceiptPlane plane, EngineOptions options, TimeProvider time)
 {
@@ -48,8 +48,7 @@ public sealed class ShadowDecisionStep(IDecisionReceiptPlane plane, EngineOption
             var prompt = DecisionReceiptPolicy.RenderPrompt(grounds);
             attempts = 1;
             job = await RunAsync(grounds, prompt, 1, route.Cli, route.Model, route.ThinkingLevel, ct);
-            if (job.Status == DecisionJobStatuses.Failed && job.Result?.TransportFailure == true
-                && route.AlternateModel is { } alternate)
+            if (job.MayUseConfiguredAlternate && route.AlternateModel is { } alternate)
             {
                 attempts = 2;
                 alternateUsed = true;
@@ -58,6 +57,8 @@ public sealed class ShadowDecisionStep(IDecisionReceiptPlane plane, EngineOption
             }
             if (!DecisionJobStatuses.IsTerminal(job.Status))
                 unavailable = $"decision job {job.JobId} was not completed within {options.ShadowDecisionTimeoutSeconds} s";
+            if (job.Admission?.Route is { Model: { } admittedModel } admitted)
+                job = job with { Cli = admitted.CliType, Model = admittedModel, ThinkingLevel = admitted.ThinkingLevel };
         }
         var receipt = DecisionReceiptPolicy.Build(new DecisionReceiptFacts(grounds,
             new DecisionChoiceV1(input.DeterministicAction, input.DeterministicTarget, "applied:deterministic"),

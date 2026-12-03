@@ -143,6 +143,7 @@ public sealed class RemoteResultFinalizationServiceTests : IDisposable
 
         Assert.Equal(ResultSummaryDelivery.Pending,
             (await service.FinalizeForAcknowledgementAsync(scanner.Single, resultSha: sha)).Delivery);
+        selection.RetryAtUtc = Assert.Single(service.Pending).NextAttemptUtc.AddMinutes(5);
         Assert.Equal(ResultSummaryDelivery.Pending,
             (await service.FinalizeForAcknowledgementAsync(scanner.Single, resultSha: sha)).Delivery);
         Assert.Single(service.Pending);
@@ -152,6 +153,7 @@ public sealed class RemoteResultFinalizationServiceTests : IDisposable
         var root = MoveTo(TaskStates.AutoReview);
         scanner.Replace(Task(root, TaskStates.AutoReview));
         var dueAt = Assert.Single(service.Pending).NextAttemptUtc;
+        Assert.Equal(selection.RetryAtUtc, dueAt);
         service = Service(oneShot, scanner, timeline, gate, selection);
         for (var pass = 1; pass <= 7; pass++)
             Assert.Equal(0, await service.RunDueRetriesAsync(dueAt.AddMinutes(10 * pass)));
@@ -174,6 +176,94 @@ public sealed class RemoteResultFinalizationServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Quota_refused_at_dispatch_honors_retry_times_and_recovers_after_owner_notification()
+    {
+        var oneShot = new ScriptedSummaryOneShot(SummaryAttempt.Succeeds());
+        var scanner = new MutableScanner(Task(_progressFolder, TaskStates.Progress));
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var gate = new StubLoadGate(throttled: false);
+        var selection = new CapacitySelection { PreviewAdmissible = true };
+        var service = Service(oneShot, scanner, timeline, gate, selection);
+
+        var plan = await service.FinalizeForAcknowledgementAsync(scanner.Single);
+
+        Assert.Equal(ResultSummaryDelivery.Pending, plan.Delivery);
+        Assert.Equal(1, selection.Dispatches);
+        Assert.Equal(0, oneShot.SummaryCalls);
+
+        var start = Assert.Single(service.Pending).NextAttemptUtc;
+        var firstRetry = start.AddHours(1);
+        selection.RetryAtUtc = firstRetry;
+        Assert.Equal(0, await service.RunDueRetriesAsync(start));
+        Assert.Equal(firstRetry, Assert.Single(service.Pending).NextAttemptUtc);
+        Assert.Equal(2, selection.Dispatches);
+
+        service = Service(oneShot, scanner, timeline, gate, selection);
+        Assert.Equal(0, await service.RunDueRetriesAsync(start.AddMinutes(5)));
+        Assert.DoesNotContain(timeline.ReadAll(_progressFolder),
+            row => row.Details?.ContainsKey("ownerAction") == true);
+        Assert.Equal(0, await service.RunDueRetriesAsync(start.AddMinutes(20)));
+        Assert.Equal(2, selection.Dispatches);
+        Assert.Equal(firstRetry, Assert.Single(service.Pending).NextAttemptUtc);
+        var ownerAction = Assert.Single(timeline.ReadAll(_progressFolder),
+            row => row.Details?.ContainsKey("ownerAction") == true);
+        Assert.Equal(TimelineEventKinds.ResultSummaryPending, ownerAction.Kind);
+        Assert.Contains("quota", ownerAction.Summary, StringComparison.OrdinalIgnoreCase);
+
+        service = Service(oneShot, scanner, timeline, gate, selection);
+        var dueAt = firstRetry;
+        for (var pass = 1; pass <= RemoteResultFinalizationService.DefaultMaxRetries + 2; pass++)
+        {
+            selection.RetryAtUtc = dueAt.AddMinutes(5);
+            Assert.Equal(0, await service.RunDueRetriesAsync(dueAt));
+            var pending = Assert.Single(service.Pending);
+            Assert.Equal(0, pending.Attempts);
+            Assert.Equal(selection.RetryAtUtc, pending.NextAttemptUtc);
+            Assert.Equal(pass + 2, selection.Dispatches);
+            dueAt = pending.NextAttemptUtc;
+        }
+        Assert.Equal(0, oneShot.SummaryCalls);
+        Assert.Single(timeline.ReadAll(_progressFolder), row => row.Details?.ContainsKey("ownerAction") == true);
+
+        selection.Admissible = true;
+        Assert.Equal(1, await service.RunDueRetriesAsync(dueAt));
+        Assert.Equal(1, oneShot.SummaryCalls);
+        Assert.Empty(service.Pending);
+        Assert.False(File.Exists(Path.Combine(TaskPaths.LogsDir(_progressFolder),
+            RemoteResultFinalizationService.PendingFileName)));
+        Assert.Contains("- Result: Success", File.ReadAllText(Path.Combine(_progressFolder, "status.md")));
+    }
+
+    [Fact]
+    public async Task A_failed_model_attempt_still_spends_budget_when_the_next_call_is_deferred()
+    {
+        var maxRetries = RemoteResultFinalizationService.DefaultMaxRetries;
+        var oneShot = new ScriptedSummaryOneShot(Enumerable.Repeat(
+            SummaryAttempt.Throws(new InvalidOperationException("Summary model failed.")), maxRetries).ToArray());
+        var scanner = new MutableScanner(Task(_progressFolder, TaskStates.Progress));
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var selection = new CapacitySelection
+        {
+            PreviewAdmissible = true,
+            DispatchAdmissible = dispatch => dispatch % 2 == 0,
+        };
+        var service = Service(oneShot, scanner, timeline, new StubLoadGate(throttled: false), selection);
+
+        Assert.Equal(ResultSummaryDelivery.Pending,
+            (await service.FinalizeForAcknowledgementAsync(scanner.Single)).Delivery);
+        for (var attempt = 1; attempt <= maxRetries; attempt++)
+        {
+            var pending = Assert.Single(service.Pending);
+            Assert.Equal(attempt - 1, pending.Attempts);
+            Assert.Equal(0, await service.RunDueRetriesAsync(pending.NextAttemptUtc));
+            Assert.Equal(attempt, oneShot.SummaryCalls);
+        }
+
+        Assert.Empty(service.Pending);
+        Assert.False(File.Exists(Path.Combine(_progressFolder, "status.md")));
+    }
+
+    [Fact]
     public async Task Due_retry_reuses_pair_published_while_the_summary_was_pending()
     {
         var oneShot = new ScriptedSummaryOneShot(SummaryAttempt.Succeeds());
@@ -193,6 +283,63 @@ public sealed class RemoteResultFinalizationServiceTests : IDisposable
 
         Assert.Equal(1, await pending.RunDueRetriesAsync(dueAt));
         Assert.Empty(pending.Pending);
+        Assert.Equal(1, oneShot.SummaryCalls);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Admission_attention_checks_for_a_published_pair_for_the_pending_evidence(bool matchingEvidence)
+    {
+        var oneShot = new ScriptedSummaryOneShot(SummaryAttempt.Succeeds());
+        var scanner = new MutableScanner(Task(_progressFolder, TaskStates.Progress));
+        using var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var gate = new StubLoadGate(throttled: false);
+        var selection = new CapacitySelection { PreviewAdmissible = true };
+        var sha = new string('a', 40);
+        var configuration = new ConfigurationBuilder().Build();
+        var publisher = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance,
+            configuration, new RuntimePromptService(configuration, NullLogger<RuntimePromptService>.Instance),
+            oneShotRegistry: new CliOneShotRegistry([oneShot]));
+
+        if (!matchingEvidence)
+        {
+            Assert.True((await publisher.FinalizeAsync(scanner.Single, resultSha: sha)).Generated);
+            File.AppendAllText(TaskPaths.CliOutputLog(_progressFolder), "[stdout] Additional run evidence.\n");
+        }
+
+        var service = Service(oneShot, scanner, timeline, gate, selection);
+        Assert.Equal(ResultSummaryDelivery.Pending,
+            (await service.FinalizeForAcknowledgementAsync(scanner.Single, resultSha: sha)).Delivery);
+        var firstRetry = Assert.Single(service.Pending).NextAttemptUtc;
+        var retryAt = firstRetry.AddHours(1);
+        selection.RetryAtUtc = retryAt;
+        Assert.Equal(0, await service.RunDueRetriesAsync(firstRetry));
+        Assert.Equal(retryAt, Assert.Single(service.Pending).NextAttemptUtc);
+
+        if (matchingEvidence)
+            Assert.True((await publisher.FinalizeAsync(scanner.Single, resultSha: sha)).Generated);
+
+        service = Service(oneShot, scanner, timeline, gate, selection);
+        var recovered = await service.RunDueRetriesAsync(retryAt.AddMinutes(-30));
+        var ownerActions = timeline.ReadAll(_progressFolder)
+            .Where(row => row.Details?.ContainsKey("ownerAction") == true).ToList();
+        var pendingPath = Path.Combine(TaskPaths.LogsDir(_progressFolder), RemoteResultFinalizationService.PendingFileName);
+        if (matchingEvidence)
+        {
+            Assert.Empty(ownerActions);
+            Assert.Equal(1, recovered);
+            Assert.Empty(service.Pending);
+            Assert.False(File.Exists(pendingPath));
+        }
+        else
+        {
+            Assert.Single(ownerActions);
+            Assert.Equal(0, recovered);
+            Assert.Equal(retryAt, Assert.Single(service.Pending).NextAttemptUtc);
+            Assert.True(File.Exists(pendingPath));
+        }
+        Assert.Equal(2, selection.Dispatches);
         Assert.Equal(1, oneShot.SummaryCalls);
     }
 
@@ -280,19 +427,25 @@ public sealed class RemoteResultFinalizationServiceTests : IDisposable
     private sealed class CapacitySelection : IModelSelectionService
     {
         public bool Admissible { get; set; }
+        public bool? PreviewAdmissible { get; init; }
+        public Func<int, bool>? DispatchAdmissible { get; init; }
+        public DateTime? RetryAtUtc { get; set; }
         public int Dispatches { get; private set; }
 
         public ModelSelectionDecision Select(ModelSelectionCall call)
         {
             if (!call.Preview) Dispatches++;
+            var admissible = (call.Preview ? PreviewAdmissible : DispatchAdmissible?.Invoke(Dispatches))
+                ?? Admissible;
             var route = new SelectionRoute(CliTypes.Claude, call.Request.Pins.Model, call.Request.Pins.ThinkingLevel);
             var result = new SelectionResult
             {
-                Outcome = Admissible ? SelectionOutcome.Primary : SelectionOutcome.Wait,
+                Outcome = admissible ? SelectionOutcome.Primary : SelectionOutcome.Wait,
                 Route = route,
                 Primary = route,
                 Rule = SelectionRules.Capacity,
-                Reason = Admissible ? "Capacity available." : "Waiting for quota.",
+                Reason = admissible ? "Capacity available." : "Waiting for quota.",
+                RetryAt = RetryAtUtc,
             };
             return new ModelSelectionDecision(result, QuotaAdmissionPlan.From(result));
         }

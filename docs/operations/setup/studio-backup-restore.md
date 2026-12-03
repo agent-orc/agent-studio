@@ -341,6 +341,29 @@ On a host with Docker, run `bash scripts/monolith-networked-backup-restore.test.
 
 The owner-facing drill entry is `bash scripts/fresh-host-recovery-drill.sh --live` on a Docker host. It runs the same disposable networked rehearsal and reports the archive fetch, offline restore before stack start, and first sign-in. Without `--live`, it runs the local contract checks and the focused .NET restore fixture only.
 
+### Assurance evidence for the Operations warden
+
+The Owner enables the installation warden with a fresh step-up at
+`POST /api/personas/installation/duties/operations-warden/activate`.
+Its Owner-only security and backup receipt reports the most recent recorded
+upload, local archive verification, verified off-host copy and isolated drill
+separately. The host receipt uses the same activation. The warden publishes
+redacted handoffs through the existing operator notice stream.
+
+Operations can publish a read-only evidence inventory at the path configured
+in `Backup:AssuranceReceipts`. Set `schemaVersion` to 1 and provide a `proofs`
+array. Each proof has a stable `id`, `backupId`, `kind` and UTC
+`verifiedAtUtc`. Use `off-host-copy` with `offHostChecksumVerified: true`
+after checking a retrieved archive against its checksum. Use `isolated-restore`
+with `offHostChecksumVerified`, `isolated`, `dataRecovered` and
+`keysRecovered` all true after verifying both data and escrowed key recovery
+in an isolated environment. Publish the inventory atomically and keep it under
+Operations control. Set `complete` to true only when it covers the verification
+history relevant to the installation's age checks. With an unavailable or
+incomplete inventory, absence of a current verified copy or drill is unknown.
+Upload completion and scheduled local archive verification have separate fields.
+The restore-drill goal uses a 30-day limit at the 09:00 Europe/Berlin cutoff.
+
 ### Host-level decisions
 
 AGT-3365 implemented these options:

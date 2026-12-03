@@ -8,7 +8,7 @@ public enum TransitionAction
     CreateReview, FindingRound, ConcernRound, AcceptAndIntegrate, DeferToBatch,
     HumanReview, Escalate, ReviewInfrastructureRetry, DegradeWithFollowUp,
     SweepIgnore, SweepHold, SweepRound, SweepWaitForPerson, SalvageContinuation,
-    ReturnToReady, Continue, Halt,
+    ReturnToReady, Continue, Halt, IntegrationConflictRound,
 }
 
 public enum DecisionUnion { Continue, Retry, Halt, Ask, Prepare, Defer, Adapt }
@@ -58,6 +58,8 @@ public static class TransitionDecisionPolicy
             facts.Counters.Reissues, facts.Settings.MaximumReissues, facts.AcceptedReplay));
         TransitionAction action;
         string reason;
+        var roundsUsed = facts.Counters.AutomaticRounds;
+        var roundsAllowed = facts.Settings.MaximumRounds;
         if (facts.AcceptedReplay || facts.Card.State != TaskStates.AutoReview)
         {
             action = TransitionAction.Halt;
@@ -74,6 +76,11 @@ public static class TransitionDecisionPolicy
                 && !string.IsNullOrWhiteSpace(facts.Review.Summary)
                 ? facts.Review.Summary
                 : "Review infrastructure requires a bounded retry or operator intervention.";
+        }
+        else if (facts.Review.Outcome == ReviewOutcomeKinds.DeliveryMergeConflict)
+        {
+            action = TransitionAction.IntegrationConflictRound;
+            reason = facts.Review.Summary ?? "The delivery conflicts with the integration branch.";
         }
         else if (string.Equals(facts.Review.Outcome,
                      ReviewOutcomeKinds.DeliveryPredatesReviewPlan, StringComparison.OrdinalIgnoreCase))
@@ -98,7 +105,12 @@ public static class TransitionDecisionPolicy
         else if (review.ShouldDegrade)
         {
             action = TransitionAction.DegradeWithFollowUp;
-            reason = "Move the budget-spent findings to a linked follow-up before acceptance.";
+            reason = "Move the findings to a linked follow-up before acceptance.";
+            if (review.RoundBudget.Exhaustion is { } exhaustion)
+            {
+                (roundsUsed, roundsAllowed) = (exhaustion.Used, exhaustion.Allowed);
+                reason = $"The review used {roundsUsed} of {roundsAllowed} {exhaustion.Unit}. {reason}";
+            }
         }
         else if (OpensFindingRound(facts.Review.Outcome, review.FollowUp.Action))
         {
@@ -119,7 +131,7 @@ public static class TransitionDecisionPolicy
             reason = integration.Reason;
         }
         return Create(action, reason, facts.Card.Key, facts.Attempt.Id,
-            facts.Counters.AutomaticRounds, facts.Settings.MaximumRounds,
+            roundsUsed, roundsAllowed,
             action == TransitionAction.DegradeWithFollowUp
                 ? findings.Where(item => review.RoundBudget.DegradedAspects.Contains(
                     item.Aspect, StringComparer.OrdinalIgnoreCase)).ToArray()
@@ -145,7 +157,7 @@ public static class TransitionDecisionPolicy
     {
         TransitionAction.CreateReview => DecisionUnion.Prepare,
         TransitionAction.FindingRound or TransitionAction.ConcernRound or TransitionAction.SweepRound
-            or TransitionAction.SalvageContinuation => DecisionUnion.Adapt,
+            or TransitionAction.SalvageContinuation or TransitionAction.IntegrationConflictRound => DecisionUnion.Adapt,
         TransitionAction.ReviewInfrastructureRetry or TransitionAction.ReturnToReady => DecisionUnion.Retry,
         TransitionAction.DeferToBatch or TransitionAction.SweepHold => DecisionUnion.Defer,
         TransitionAction.HumanReview or TransitionAction.Escalate or TransitionAction.SweepWaitForPerson => DecisionUnion.Ask,
@@ -172,7 +184,8 @@ public static class TransitionDecisionPolicy
         TransitionAction.HumanReview or TransitionAction.AcceptAndIntegrate
             or TransitionAction.DegradeWithFollowUp => TaskStates.HumanReview,
         TransitionAction.Halt or TransitionAction.SweepIgnore or TransitionAction.SweepHold
-            or TransitionAction.DeferToBatch or TransitionAction.ReviewInfrastructureRetry => null,
+            or TransitionAction.DeferToBatch or TransitionAction.ReviewInfrastructureRetry
+            or TransitionAction.IntegrationConflictRound => null,
         _ => sourcePayloadTarget ?? (stageAction is OrchestrationAction.Escalate or OrchestrationAction.Fail
             ? TaskStates.Escalated : null),
     };

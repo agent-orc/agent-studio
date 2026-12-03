@@ -173,6 +173,7 @@ apply only under `frontend/`.
   maximum with `BASH_MAX_TIMEOUT_MS`.
 - Keep waits in the original tool call. Separate `sleep`, `wait`, empty
   `write_stdin`, and repeated status calls resend the conversation.
+- Detached coding workers delay repeated read-only Bash status commands through the status command guard.
 - Regression reports need data first: reproduce, measure, find the test gap,
   write the failing regression test, fix, then repeat the original measurement.
 - Prompt changes under `prompts/runtime/` are CLI behavior changes. Run the

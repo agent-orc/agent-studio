@@ -2,12 +2,14 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
 internal sealed class AuthorCheckWorker(
-    TaskServerClient client, PostWorkHostOptions options, string baseRepository, TimeProvider? clock = null)
+    TaskServerClient client, PostWorkHostOptions options, string? baseRepository, TimeProvider? clock = null)
 {
     private static readonly PostWorkStep Build = new("author-check-build", "dotnet", [], 1200);
     // JSON stores the bounded log as Base64. Leave room for the settlement metadata.
@@ -18,6 +20,8 @@ internal sealed class AuthorCheckWorker(
 
     public async Task<PostWorkClaimRequest> AdvertiseAsync(PostWorkClaimRequest request, string stateDir, CancellationToken ct)
     {
+        if (baseRepository is null || options.Image is null || options.Executor != PostWorkExecutorKinds.Container)
+            return request;
         long freeBytes;
         try
         {
@@ -34,7 +38,7 @@ internal sealed class AuthorCheckWorker(
             ? request with
             {
                 AcceptAuthorCheck = true, AuthorCheckImage = options.Image, AuthorCheckDiskFreeBytes = freeBytes,
-                AcceptAuthorCheckPlans = true,
+                AcceptAuthorCheckPlans = true, AcceptAuthorCheckTypedPlans = true,
             }
             : request;
     }
@@ -44,17 +48,20 @@ internal sealed class AuthorCheckWorker(
         var authority = Authority(lease);
         using var lost = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var watch = Stopwatch.StartNew();
+        var localClock = clock ?? TimeProvider.System;
+        var executionDeadline = work.ExecutionDeadlineUtc ?? lease.AcquiredAt.AddSeconds(work.Plan?.TimeoutSeconds ?? work.Profile.TimeoutSeconds);
         var safetyMargin = TimeSpan.FromSeconds(3);
+        var confirmedExpiry = DateTime.MinValue;
+        var renewalLock = new object();
         SetLocalDeadline(lease.ExpiresAt);
+        using var execution = CancellationTokenSource.CreateLinkedTokenSource(lost.Token);
+        var budget = executionDeadline - localClock.GetUtcNow().UtcDateTime;
+        if (budget <= TimeSpan.Zero) execution.Cancel();
+        else execution.CancelAfter(budget);
         using var stopRenewal = CancellationTokenSource.CreateLinkedTokenSource(lost.Token);
         var renew = RenewAsync();
         var output = new AuthorCheckOutput();
         var steps = new List<AuthorCheckStepResult>();
-        using var execution = CancellationTokenSource.CreateLinkedTokenSource(lost.Token);
-        var budget = work.Plan is { } named
-            ? TimeSpan.FromSeconds(named.TimeoutSeconds) -
-                TimeSpan.FromTicks(Math.Max(0, ((clock ?? TimeProvider.System).GetUtcNow().UtcDateTime - lease.AcquiredAt).Ticks))
-            : TimeSpan.FromSeconds(work.Profile.TimeoutSeconds);
         string status;
         int? exit = null;
         FileStream? recovery = null;
@@ -63,7 +70,7 @@ internal sealed class AuthorCheckWorker(
             try
             {
                 Directory.CreateDirectory(directory);
-                if (work.Profile.Image != options.Image || work.Profile.HalfCores != lease.GrantHalfCores)
+                if (baseRepository is null || work.Profile.Image != options.Image || work.Profile.HalfCores != lease.GrantHalfCores)
                     throw new InvalidDataException("The host's author-check image or grant differs from the approved profile.");
                 if (work.Plan is not null || work.Profile.PlanRevision is not null)
                 {
@@ -75,10 +82,9 @@ internal sealed class AuthorCheckWorker(
                         || plan.Steps.Count is < 1 or > AuthorCheckProtocol.MaxPlanSteps
                         || AuthorCheckProtocol.SelectionError(plan.Name, plan.TestClass, plan.TimeoutSeconds) is not null)
                         throw new InvalidDataException("The named check does not match its approved plan or profile.");
-                    var remaining = budget - watch.Elapsed;
-                    if (remaining <= TimeSpan.Zero) execution.Cancel();
-                    else execution.CancelAfter(remaining);
                 }
+                if (work.Snapshot.Base != work.Profile.Base || string.IsNullOrWhiteSpace(work.Profile.RepositoryId))
+                    throw new InvalidDataException("The source prerequisite does not match the approved repository profile.");
                 execution.Token.ThrowIfCancellationRequested();
                 var bundle = Path.Combine(directory, "source.bundle");
                 await client.DownloadAuthorCheckSourceAsync(lease.AttemptId, new(authority, grant), work.Snapshot.Bytes, bundle, execution.Token);
@@ -89,9 +95,8 @@ internal sealed class AuthorCheckWorker(
                 recovery.Flush(flushToDisk: true);
                 // Refresh authority after import, immediately before a command can start.
                 var renewed = await client.RenewPostWorkAsync(lease.AttemptId, new(authority, AuthorCheckProtocol.LeaseSeconds), execution.Token);
-                SetLocalDeadline(renewed.ExpiresAt);
-                var remainingBudget = work.Plan is null ? budget : budget - watch.Elapsed;
-                exit = await ExecuteAsync(work, lease, directory, remainingBudget, output, steps, execution.Token);
+                ConfirmRenewal(renewed);
+                exit = await ExecuteAsync(work, lease, directory, executionDeadline, output, steps, execution.Token);
                 status = exit switch
                 {
                     0 => "passed",
@@ -103,9 +108,14 @@ internal sealed class AuthorCheckWorker(
                     _ => "failed",
                 };
                 if (work.Plan is { } completedPlan && exit == 0
-                    && (steps.Count != completedPlan.Steps.Count || steps.Any(step => step.ExitCode != 0)
-                        || (completedPlan.TestClass is not null && !steps.Any(step => step.TestsMatched == true))))
+                    && !AuthorCheckPlanEvidence.IsConsistent(completedPlan, status, exit, steps))
                     throw new InvalidDataException("The named check finished without complete step evidence.");
+            }
+            catch (PhysicalLaunchException exception)
+            {
+                client.HoldPhysicalLaunch(exception.Grant.AllocationVersion, exception.Message);
+                output.Add("The container runtime refused the bounded author-check launch."u8);
+                status = "unavailable";
             }
             catch (OperationCanceledException) when (lost.IsCancellationRequested)
             {
@@ -158,10 +168,23 @@ internal sealed class AuthorCheckWorker(
             catch (OperationCanceledException) when (stopRenewal.IsCancellationRequested) { }
         }
 
+        void ConfirmRenewal(PostWorkLease renewed)
+        {
+            if (renewed.AttemptId != lease.AttemptId || Authority(renewed) != authority)
+                throw new InvalidDataException("The renewed author-check lease belongs to another claim.");
+            SetLocalDeadline(renewed.ExpiresAt);
+        }
+
         void SetLocalDeadline(DateTime expiry)
         {
-            var remaining = expiry - (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime - safetyMargin;
-            lost.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+            lock (renewalLock)
+            {
+                var boundedExpiry = expiry < work.DeadlineUtc ? expiry : work.DeadlineUtc;
+                if (boundedExpiry <= confirmedExpiry) return;
+                confirmedExpiry = boundedExpiry;
+                var remaining = confirmedExpiry - localClock.GetUtcNow().UtcDateTime - safetyMargin;
+                lost.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+            }
         }
 
         async Task RenewAsync()
@@ -173,7 +196,7 @@ internal sealed class AuthorCheckWorker(
                 {
                     var renewed = await client.RenewPostWorkAsync(lease.AttemptId,
                         new(authority, AuthorCheckProtocol.LeaseSeconds), stopRenewal.Token);
-                    SetLocalDeadline(renewed.ExpiresAt);
+                    ConfirmRenewal(renewed);
                 }
                 catch (Exception ex) when (IsTransient(ex, stopRenewal.Token))
                 {
@@ -198,7 +221,7 @@ internal sealed class AuthorCheckWorker(
         ct = timeout.Token;
         if (!await CleanupAsync(lease, directory, ct))
             throw new IOException("Author-check recovery could not confirm cleanup.");
-        var report = await ReadSettlementAsync(directory, ct);
+        var report = await ReadSettlementAsync(directory, Authority(lease), ct);
         await FinishAsync(lease, directory, report, ct);
     }
 
@@ -222,6 +245,26 @@ internal sealed class AuthorCheckWorker(
     private static async Task<bool> TrySaveSettlementAsync(string directory, AuthorCheckSettlement report,
         FileStream? recovery)
     {
+        var saved = await TrySavePrimarySettlementAsync(directory, report);
+        if (recovery is null) return saved;
+
+        // Keep an independent copy even after promotion. The final path may become unreadable before a restart.
+        try
+        {
+            recovery.Position = 0;
+            await JsonSerializer.SerializeAsync(recovery, report);
+            recovery.Flush(flushToDisk: true);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Trace.TraceWarning("Author-check reserved checkpoint write failed: {0}", ex.GetType().Name);
+            return saved;
+        }
+    }
+
+    private static async Task<bool> TrySavePrimarySettlementAsync(string directory, AuthorCheckSettlement report)
+    {
         var path = SettlementPath(directory);
         var temporary = path + ".tmp";
         var staged = false;
@@ -239,53 +282,84 @@ internal sealed class AuthorCheckWorker(
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             // A fully written temporary file remains recoverable after a failed rename.
-            if (staged || recovery is null) return staged;
-            Trace.TraceWarning("Author-check checkpoint write failed; using reserved storage: {0}", ex.GetType().Name);
-        }
-
-        try
-        {
-            recovery.Position = 0;
-            await JsonSerializer.SerializeAsync(recovery, report);
-            recovery.Flush(flushToDisk: true);
-            return true;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            Trace.TraceWarning("Author-check reserved checkpoint write failed: {0}", ex.GetType().Name);
-            return false;
+            Trace.TraceWarning("Author-check checkpoint promotion failed: {0}", ex.GetType().Name);
+            return staged;
         }
     }
 
-    private static async Task<AuthorCheckSettlement?> ReadSettlementAsync(string directory, CancellationToken ct)
+    private static async Task<AuthorCheckSettlement?> ReadSettlementAsync(
+        string directory, PostWorkAuthority authority, CancellationToken ct)
     {
         var path = SettlementPath(directory);
-        // A populated reservation holds the report when the normal path failed.
-        foreach (var candidate in new[] { path + ".reserve", path, path + ".tmp" })
+        foreach (var candidate in new[] { path, path + ".tmp", path + ".reserve" })
         {
             if (Directory.Exists(candidate)) continue;
             try
             {
-                await using var file = File.OpenRead(candidate);
-                if (file.Length == 0) continue;
-                if (await JsonSerializer.DeserializeAsync<AuthorCheckSettlement>(file, cancellationToken: ct) is { } report)
+                await using var file = OpenCheckpoint(candidate);
+                if (file is null || file.Length == 0) continue;
+                var report = await JsonSerializer.DeserializeAsync<AuthorCheckSettlement>(file, cancellationToken: ct);
+                if (report is not null && report.Authority == authority)
                     return report;
+                Trace.TraceWarning("Author-check checkpoint is empty or belongs to another claim: {0}", candidate);
             }
             catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException or JsonException)
             {
                 // An interrupted write can leave an incomplete candidate.
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Trace.TraceWarning("Author-check checkpoint read failed for {0}: {1}", candidate, ex.GetType().Name);
+            }
         }
         return null;
     }
 
+    // A FIFO, socket or device at a checkpoint path must not block recovery: open without
+    // blocking and without following links, then accept only seekable (regular) files.
+    private static FileStream? OpenCheckpoint(string path)
+    {
+        if (!OperatingSystem.IsLinux()) return File.OpenRead(path);
+        const int ReadOnlyNonBlockingNoFollowCloexec = 0x800 | 0x20000 | 0x80000;
+        var fd = open(path, ReadOnlyNonBlockingNoFollowCloexec);
+        if (fd < 0)
+        {
+            var errno = Marshal.GetLastPInvokeError();
+            if (errno == 2) throw new FileNotFoundException(null, path);
+            throw new IOException($"open failed with errno {errno}");
+        }
+        var handle = new SafeFileHandle((IntPtr)fd, ownsHandle: true);
+        try
+        {
+            var file = new FileStream(handle, FileAccess.Read);
+            if (file.CanSeek)
+            {
+                // Honour FileShare.None like File.OpenRead does (LOCK_SH | LOCK_NB).
+                if (flock(fd, 1 | 4) == 0) return file;
+                file.Dispose();
+                throw new IOException($"Checkpoint is locked: {path}");
+            }
+            file.Dispose();
+        }
+        catch
+        {
+            handle.Dispose();
+            throw;
+        }
+        Trace.TraceWarning("Author-check checkpoint is not a regular file: {0}", path);
+        return null;
+    }
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int open([MarshalAs(UnmanagedType.LPUTF8Str)] string path, int flags);
+
+    [DllImport("libc", SetLastError = true)]
+    private static extern int flock(int fd, int operation);
+
     private async Task FinishAsync(PostWorkLease lease, string directory, AuthorCheckSettlement? report, CancellationToken ct)
     {
-        var authority = Authority(lease);
         if (report is not null)
         {
-            if (report.Authority != authority)
-                throw new InvalidDataException("The saved author-check report belongs to another claim.");
             try
             {
                 await client.SettleAuthorCheckAsync(lease.AttemptId, report, ct);
@@ -297,7 +371,7 @@ internal sealed class AuthorCheckWorker(
                 // The server may already have committed the result, or one of the fences expired.
             }
         }
-        await client.ReleaseContainedAuthorCheckAsync(lease.AttemptId, authority, ct);
+        await client.ReleaseContainedAuthorCheckAsync(lease.AttemptId, Authority(lease), ct);
         DeleteSettlement(directory);
     }
 
@@ -321,39 +395,73 @@ internal sealed class AuthorCheckWorker(
         var name = PostWorkContainerCommand.Name(lease, Build);
         await PostWorkProcess.RunAsync(options.ContainerRuntime, ["rm", "-f", name],
             Path.GetTempPath(), TimeSpan.FromSeconds(15), ct);
-        var remaining = await PostWorkProcess.RunAsync(options.ContainerRuntime, PostWorkContainerCommand.RemoveByAttempt(lease),
+        var remaining = await PostWorkProcess.RunAsync(options.ContainerRuntime,
+            [.. PostWorkContainerCommand.RemoveByAttempt(lease), "--filter", "label=agent-studio.post-work.fence=" + lease.Fence],
             Path.GetTempPath(), TimeSpan.FromSeconds(10), ct);
         return remaining.ExitCode == 0 && string.IsNullOrWhiteSpace(remaining.Output)
             && PostWorkProcess.TryDeleteDirectory(directory, _ => { });
     }
 
-    private async Task<int> ExecuteAsync(AuthorCheckWork work, PostWorkLease lease, string directory, TimeSpan remaining,
+    private const string TypedPlanScript = """
+            exec 2>&1
+            mkdir /tmp/work
+            cp -R /snapshot/. /tmp/work
+            cd /tmp/work
+            while [ "$#" -gt 0 ]; do
+                kind=$1
+                target=$2
+                shift 2
+                printf "Author check step %s %s\n" "$kind" "$target"
+                result=0
+                case "$kind" in
+                    dotnet-restore) dotnet restore "$target" --source /opt/author-check/feed -p:NuGetAudit=false || result=$? ;;
+                    dotnet-build) dotnet build "$target" --source /opt/author-check/feed -p:NuGetAudit=false --disable-build-servers || result=$? ;;
+                    dotnet-test) dotnet test "$target" --disable-build-servers -p:RestoreSources=/opt/author-check/feed -p:NuGetAudit=false || result=$? ;;
+                    dotnet-format) dotnet format "$target" --no-restore --verify-no-changes || result=$? ;;
+                    *) exit 125 ;;
+                esac
+                printf "Author check step exit %s %s\n" "$kind" "$result"
+                [ "$result" -eq 0 ] || exit "$result"
+            done
+        """;
+
+    private async Task<int> ExecuteAsync(AuthorCheckWork work, PostWorkLease lease, string directory, DateTime deadline,
         AuthorCheckOutput output, List<AuthorCheckStepResult> steps, CancellationToken ct)
     {
         var profile = work.Profile;
         var path = Path.Combine(directory, "source");
         if (path.Contains(','))
             throw new InvalidDataException("The author-check staging path cannot contain a comma.");
-        if (work.Plan is null && !File.Exists(Path.Combine(path, profile.Solution)))
-            throw new InvalidDataException("The approved solution is absent from the snapshot.");
-        if (remaining <= TimeSpan.Zero) return 124;
+        var typedSteps = profile.TypedPlan?.Steps ?? [new AuthorCheckStep("dotnet-build", profile.Solution)];
+        if (work.Plan is null && (typedSteps.Count is < 1 or > 8 || typedSteps.Any(step =>
+            !(AuthorCheckProtocol.IsTarget(step.Target, ".sln") || AuthorCheckProtocol.IsTarget(step.Target, ".csproj"))
+            || !File.Exists(Path.Combine(path, step.Target)))))
+            throw new InvalidDataException("An approved check target is absent from the snapshot or invalid.");
+        var limits = lease.PhysicalGrant?.Limits;
+        var memory = limits is null ? profile.MemoryMiB + "m"
+            : Math.Min((long)profile.MemoryMiB << 20, limits.MemoryBytes).ToString(CultureInfo.InvariantCulture);
+        var tasks = Math.Min(256, limits?.TasksMax ?? 256);
+        var name = PostWorkContainerCommand.Name(lease, Build);
         var start = new ProcessStartInfo(options.ContainerRuntime)
         {
             CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false,
         };
-        foreach (var arg in new[]
-        {
-            "run", "--pull=never", "--rm", "--name", PostWorkContainerCommand.Name(lease, Build),
+        string[] runtimeArguments =
+        [
+            "run", "--pull=never",
+            .. (lease.PhysicalGrant is null ? new[] { "--rm" } : []),
+            "--name", name,
             "--label", "agent-studio.post-work.attempt=" + lease.AttemptId,
             "--label", "agent-studio.post-work.fence=" + lease.Fence,
             "--network=none", "--read-only", "--user=65532:65532", "--cap-drop=ALL",
-            "--security-opt=no-new-privileges", "--pids-limit=256", "--log-driver=none",
+            "--security-opt=no-new-privileges", "--pids-limit=" + tasks.ToString(CultureInfo.InvariantCulture), "--log-driver=none",
             "--cpus", (profile.HalfCores / 2.0).ToString("0.0", CultureInfo.InvariantCulture),
-            "--memory", profile.MemoryMiB + "m", "--memory-swap", profile.MemoryMiB + "m",
+            "--memory", memory, "--memory-swap", memory,
             "--tmpfs", "/tmp:rw,nosuid,nodev,size=4g", "--env", "HOME=/tmp", "--env", "DOTNET_CLI_HOME=/tmp",
             "--env", "DOTNET_CLI_TELEMETRY_OPTOUT=1", "--env", "DOTNET_CLI_USE_MSBUILD_SERVER=0",
             "--env", "MSBUILDDISABLENODEREUSE=1", "--env", "NUGET_PACKAGES=/tmp/packages",
-        }) start.ArgumentList.Add(arg);
+        ];
+        foreach (var arg in runtimeArguments) start.ArgumentList.Add(arg);
         if (work.Plan is not null)
             foreach (var arg in new[]
             {
@@ -367,16 +475,29 @@ internal sealed class AuthorCheckWorker(
         foreach (var arg in new[]
         {
             "--mount", $"type=bind,src={path},dst=/snapshot,readonly",
-            "--entrypoint", "/usr/bin/timeout", profile.Image, "--kill-after=5s",
-            remaining.TotalSeconds.ToString("0.###", CultureInfo.InvariantCulture) + "s", "/bin/sh", "-ec",
+            "--entrypoint", "/bin/sh", profile.Image, "-ec",
+            """
+            remaining=$(($1 - $(date +%s)))
+            [ "$remaining" -gt 0 ] || exit 124
+            shift
+            exec /usr/bin/timeout --kill-after=5s "${remaining}s" /bin/sh -ec "$@"
+            """,
+            "author-check", new DateTimeOffset(deadline).ToUnixTimeSeconds().ToString(CultureInfo.InvariantCulture),
         }) start.ArgumentList.Add(arg);
-        var command = work.Plan is { } plan ? AuthorCheckPlanExecution.Arguments(plan) :
-        [
-            "exec 2>&1; mkdir /tmp/work; cp -R /snapshot/. /tmp/work; cd /tmp/work; " +
-            "exec dotnet build \"$1\" --source /opt/author-check/feed -p:NuGetAudit=false --disable-build-servers",
-            "author-check", "./" + profile.Solution,
-        ];
-        foreach (var arg in command) start.ArgumentList.Add(arg);
+        if (work.Plan is { } plan)
+        {
+            foreach (var arg in AuthorCheckPlanExecution.Arguments(plan)) start.ArgumentList.Add(arg);
+        }
+        else
+        {
+            start.ArgumentList.Add(TypedPlanScript);
+            start.ArgumentList.Add("author-check");
+            foreach (var step in typedSteps)
+            {
+                start.ArgumentList.Add(step.Kind);
+                start.ArgumentList.Add("./" + step.Target);
+            }
+        }
         ct.ThrowIfCancellationRequested();
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Container runtime could not start.");
         using var kill = ct.Register(() => { try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { } });
@@ -387,6 +508,9 @@ internal sealed class AuthorCheckWorker(
             : CopyAsync(process.StandardOutput.BaseStream);
         await Task.WhenAll(stdout, CopyAsync(process.StandardError.BaseStream),
             process.WaitForExitAsync(ct));
+        if (steps.Count == 0 && lease.PhysicalGrant is { } grant
+            && await PostWorkContainerCommand.ConfirmLaunchRefusalAsync(options.ContainerRuntime, name, process.ExitCode))
+            throw new PhysicalLaunchException(grant, "The author-check container runtime refused the launch.");
         return process.ExitCode;
 
         async Task CopyAsync(Stream stream)
@@ -415,32 +539,15 @@ internal sealed class AuthorCheckOutput
 
     public (byte[] Log, long Omitted, bool Redacted) Complete()
     {
-        var text = Encoding.UTF8.GetString(_retained.ToArray());
-        // Discard a partial line at the ceiling so a truncated secret is never published.
-        if (_omitted > 0 && !text.EndsWith('\n'))
+        var retained = _retained.GetBuffer().AsSpan(0, (int)_retained.Length);
+        var omitted = _omitted;
+        if (omitted > 0)
         {
-            var end = text.LastIndexOf('\n') + 1;
-            _omitted += Encoding.UTF8.GetByteCount(text.AsSpan(end));
-            text = text[..end];
+            // Count the partial line in source bytes, even if the cut splits a UTF-8 character.
+            var end = retained.LastIndexOf((byte)'\n') + 1;
+            omitted += retained.Length - end;
+            retained = retained[..end];
         }
-        var lines = text.Split('\n');
-        var redacted = false;
-        for (var index = 0; index < lines.Length; index++)
-        {
-            var original = lines[index];
-            if (original.Length > 16 * 1024)
-            {
-                _omitted += Encoding.UTF8.GetByteCount(original);
-                lines[index] = "[oversized line withheld]";
-            }
-            else
-                lines[index] = ReviewCommandExitDiagnosis.RedactOutput(original);
-            redacted |= lines[index] != original;
-        }
-        var bytes = Encoding.UTF8.GetBytes(string.Join('\n', lines));
-        if (bytes.Length > AuthorCheckProtocol.LogLimit)
-            return (Encoding.UTF8.GetBytes("[log withheld after redaction exceeded the retention limit]\n"),
-                _omitted + _retained.Length, true);
-        return (bytes, _omitted, redacted);
+        return AuthorCheckLog.Sanitize(retained, omitted, ReviewCommandExitDiagnosis.RedactOutput);
     }
 }

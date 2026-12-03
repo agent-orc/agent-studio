@@ -1,0 +1,119 @@
+<section class="sheet-section" aria-labelledby="desk-brief">
+  <h3 id="desk-brief">Three-sentence brief</h3>
+  <ng-container *ngTemplateOutlet="brief; context: { $implicit: delivery().brief.original }" />
+  @if (delivery().brief.current; as current) {
+    <h4>Current brief</h4>
+    <ng-container *ngTemplateOutlet="brief; context: { $implicit: current }" />
+  }
+  @if (delivery().brief.difference; as difference) {
+    <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: difference }" />
+  }
+</section>
+
+<section class="sheet-section" aria-labelledby="desk-delivery">
+  <h3 id="desk-delivery">Delivered work</h3>
+  <dl class="desk-facts">
+    @if (value(delivery().reviewSubject); as subject) {
+      <div><dt>Result SHA</dt><dd><code>{{ subject.resultSha }}</code></dd></div>
+      <div><dt>Run attempt</dt><dd><code>{{ subject.runAttemptId }}</code></dd></div>
+    }
+    @if (value(delivery().integration); as integration) {
+      <div><dt>Integration</dt><dd>{{ integration.status }} @if (integration.detail) { · {{ integration.detail }} }</dd></div>
+    }
+    @if (value(delivery().publication); as publication) {
+      <div><dt>Publication</dt><dd>{{ publication.class }} @if (publication.mergeSubject) { · {{ publication.mergeSubject }} }</dd></div>
+    }
+    @if (value(delivery().coveringProof); as proof) {
+      <div><dt>Covering proof</dt><dd>{{ proof.reason || proof.state }}</dd></div>
+    } @else if (delivery().coveringProof.state === 'unavailable') {
+      <div><dt>Covering proof</dt><dd>{{ delivery().coveringProof.explanation || 'Unavailable' }}</dd></div>
+    }
+  </dl>
+  <ul class="evidence-links">
+    @for (result of value(delivery().results) ?? []; track result.path) {
+      <li><ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: result.link }" />
+          <span class="muted">{{ result.sizeBytes | number }} bytes</span></li>
+    } @empty {
+      <li>{{ delivery().results.state === 'known' ? 'No result files recorded.' : 'Result files unavailable.' }}</li>
+    }
+    @for (item of value(delivery().commits) ?? []; track item.commit.sha) {
+      <li>
+        <span>{{ item.commit.message }}</span>
+        <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: item.files,
+          label: item.files.label + ' (' + (item.commit.shortSha || item.commit.sha) + ')' }" />
+      </li>
+    }
+  </ul>
+</section>
+
+<section class="sheet-section" aria-labelledby="desk-reviews">
+  <h3 id="desk-reviews">Review evidence</h3>
+  @if (value(delivery().currentReview); as currentReview) {
+    <h4>Review bound to this delivery</h4>
+    <ng-container *ngTemplateOutlet="review; context: { $implicit: currentReview }" />
+  } @else {
+    <p>{{ delivery().currentReview.explanation || 'Review for this delivery unavailable.' }}</p>
+  }
+  @if (otherReviews().length) {
+    <h4>Other review attempts</h4>
+    @for (attempt of otherReviews(); track attempt.plane + ':' + attempt.attemptId) {
+      <ng-container *ngTemplateOutlet="review; context: { $implicit: attempt }" />
+    }
+  }
+</section>
+
+@if (delivery().stop; as stop) {
+  <section class="sheet-section" aria-labelledby="desk-stop">
+    <h3 id="desk-stop">What stopped this work</h3>
+    <p>{{ stop.reason }}</p>
+    <p><code>{{ stop.code }}</code> @if (stop.aspect) { · {{ stop.aspect }} }</p>
+    @if (stop.reviewAttemptId) { <p>Review attempt <code>{{ stop.reviewAttemptId }}</code></p> }
+    @if (stop.missingReport) { <p>Missing report <code>{{ stop.missingReport }}</code></p> }
+    @if (stop.uncoveredPublication) { <p>Uncovered publication <code>{{ stop.uncoveredPublication }}</code></p> }
+    @if (stop.report) { <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: stop.report }" /> }
+  </section>
+}
+
+<section class="sheet-section" aria-labelledby="desk-followup">
+  <h3 id="desk-followup">Linked follow-up</h3>
+  <ul class="evidence-links">
+    @for (task of value(delivery().followUps) ?? []; track task.findingId) {
+      <li>
+        @if (task.link) { <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: task.link }" /> }
+        @else { {{ task.key }} }
+        <span>{{ task.title }}</span>
+      </li>
+    } @empty {
+      <li>{{ delivery().followUps.state === 'known' ? 'No linked follow-up recorded.' : 'Follow-up evidence unavailable.' }}</li>
+    }
+  </ul>
+</section>
+<ng-template #brief let-brief>
+  <dl class="desk-facts">
+    @for (line of [{label: 'Goal', fact: brief.goal}, {label: 'Expected output', fact: brief.expectedOutput},
+                   {label: 'Acceptance', fact: brief.acceptance}]; track line.label) {
+      <div><dt>{{ line.label }}</dt><dd>{{ line.fact.sentence || 'Unavailable' }}
+        @if (line.fact.source) {
+          <ng-container *ngTemplateOutlet="linkTemplate(); context: { $implicit: line.fact.source, label: line.label + ' source' }" />
+        }
+      </dd></div>
+    }
+  </dl>
+</ng-template>
+
+<ng-template #review let-attempt>
+  <div class="review-attempt">
+    <p><strong>{{ attempt.plane === 'remote' ? 'Remote Review' : 'Local review' }}</strong>
+       · {{ attempt.outcome || 'Outcome unknown' }} @if (attempt.grade) { · Grade {{ attempt.grade }} }</p>
+    <p class="muted">
+      <code>{{ attempt.attemptId }}</code>
+      @if (attempt.receivedAt) { · <time [attr.datetime]="attempt.receivedAt">{{ attempt.receivedAt | date:'medium' }}</time> }
+      @if (attempt.subjectSha) { · Result <code>{{ attempt.subjectSha }}</code> }
+    </p>
+    <ul class="review-aspects">
+      @for (aspect of attempt.aspects; track $index) {
+        <li><strong>{{ aspect.aspect }} · {{ aspect.status }} @if (aspect.reviewer) { · {{ aspect.reviewer }} }</strong> @if (aspect.summary) { <p>{{ aspect.summary }}</p> }</li>
+      }
+    </ul>
+  </div>
+</ng-template>

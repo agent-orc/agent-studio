@@ -267,6 +267,11 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
         Assert.True(distinct.Granted);
         Assert.Equal(other, distinct.SubscriptionKey);
         Assert.NotEqual(primary.SubscriptionKey, distinct.SubscriptionKey);
+        var missingAlias = await ClaimAsync(third, "coding-c", fallback, new(null, "native-cli-store:400"));
+        Assert.Equal(other, missingAlias.SubscriptionKey);
+        var recoveredAlias = await ClaimAsync(third, "coding-c", fallback, new(alias, "native-cli-store:400", IsAlias: true));
+        Assert.Equal(other, recoveredAlias.SubscriptionKey);
+        Assert.Empty((await studio.GetFromJsonAsync<CredentialViewDto>("/api/v1/management/credential-view"))!.AccountNotices!);
 
         var unknown = bindings.Single(binding => binding.RunnerId == "review-b");
         var unidentifiedPath = "/api/v1/management/provider-account-bindings/review-b/codex";
@@ -277,7 +282,12 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
             SecondFactorCodes.CurrentTotp(factor, clock.GetUtcNow().UtcDateTime), default);
         (await studio.PutAsJsonAsync(unidentifiedPath, identify)).EnsureSuccessStatusCode();
         Assert.Equal(digest, (await ClaimAsync(second, "review-b", fallback, new(null, generation))).Reading?.SubscriptionKey);
-        Assert.Equal(fallback, (await ClaimAsync(second, "review-b", fallback, new(null, "native-cli-store:500"))).SubscriptionKey);
+        var uncheckedRefresh = await ClaimAsync(second, "review-b", fallback, new(null, "native-cli-store:500"));
+        Assert.Equal(digest, uncheckedRefresh.SubscriptionKey);
+        Assert.Equal(digest, uncheckedRefresh.Reading?.SubscriptionKey);
+        var view = await studio.GetFromJsonAsync<CredentialViewDto>("/api/v1/management/credential-view");
+        Assert.Equal(new CredentialAccountNoticeDto("host-b", "review-b", "codex", "recheck-unavailable"),
+            Assert.Single(view!.AccountNotices!));
 
         async Task<HttpClient> RegisterAsync(string id, string host, string capability)
         {
@@ -321,7 +331,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
             manager,
             "runner-hub",
             TaskServerPrincipalKinds.Runner,
-            null,
+            [TaskServerScopes.TasksRead, TaskServerScopes.RunsWrite],
             "runner-hub");
         using var compromised = Client(factory, runner.Credential);
 
@@ -342,7 +352,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
             manager,
             "runner-compromised",
             TaskServerPrincipalKinds.Runner,
-            null,
+            [TaskServerScopes.TasksRead, TaskServerScopes.RunsWrite],
             "runner-compromised");
         using var compromised = Client(factory, runner.Credential);
         var source = factory.Services.GetRequiredService<EndpointDataSource>();
@@ -385,7 +395,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
             manager,
             "runner-bound",
             TaskServerPrincipalKinds.Runner,
-            null,
+            [TaskServerScopes.TasksRead, TaskServerScopes.RunsWrite],
             "runner-bound");
         using var bound = Client(factory, runner.Credential);
 
@@ -483,8 +493,12 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
     public async Task Coding_and_review_runner_bindings_keep_identity_and_scopes_through_rotation()
     {
         using var temp = _fixture.CreateDirectory();
-        await using var factory = Factory(temp.Path);
+        var clock = new ManualTimeProvider(DateTimeOffset.Parse("2026-11-02T12:00:00Z"));
+        await using var factory = Factory(temp.Path, clock);
         using var manager = Client(factory, StudioToken);
+        var store = factory.Services.GetRequiredService<TaskServerStore>();
+        var owner = await StudioFactorTestHelper.RegisterOwnerAsync(store, clock.GetUtcNow().UtcDateTime);
+        manager.DefaultRequestHeaders.Add("X-Studio-Session-Token", await owner.VerifyAsync(store, clock));
         foreach (var (id, scopes) in new[]
         {
             ("runner-coding", new[] { TaskServerScopes.TasksRead, TaskServerScopes.RunsClaim, TaskServerScopes.RunsWrite }),
@@ -640,7 +654,7 @@ public sealed class PrincipalAuthenticationTests(InitializedStoreFixture fixture
             manager,
             "runner-revoked",
             TaskServerPrincipalKinds.Runner,
-            null,
+            [TaskServerScopes.TasksRead, TaskServerScopes.RunsWrite],
             "runner-revoked");
         using var runner = Client(factory, issued.Credential);
         Assert.Equal(HttpStatusCode.OK,

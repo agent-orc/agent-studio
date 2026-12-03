@@ -292,7 +292,8 @@ public sealed class RemoteProjectChatRunner
             providerThreadId);
     }
 
-    internal static RemoteProjectChatResult ParseClaude(ProcessResult process, string model, bool boundedOutput = false)
+    internal static RemoteProjectChatResult ParseClaude(ProcessResult process, string model, bool boundedOutput = false,
+        bool requireMeter = false)
     {
         string? reply = null;
         string? error = null;
@@ -316,7 +317,8 @@ public sealed class RemoteProjectChatRunner
                         && isError.ValueKind == JsonValueKind.True)
                         error = "Claude reported is_error=true.";
                     if (boundedOutput) error = ClaudeOneShotLimits.GetLimitError(root) ?? error;
-                    if (root.TryGetProperty("usage", out var usageNode))
+                    if (root.TryGetProperty("usage", out var usageNode) && usageNode.ValueKind == JsonValueKind.Object
+                        && (!requireMeter || HasCompleteUsage(usageNode)))
                     {
                         var observedModel = root.TryGetProperty("model", out var modelNode)
                             ? modelNode.GetString() : null;
@@ -349,6 +351,11 @@ public sealed class RemoteProjectChatRunner
         return new RemoteProjectChatResult(success, reply?.Trim() ?? "", error, usage, providerThreadId);
     }
 
+    private static bool HasCompleteUsage(JsonElement usage)
+        => new[] { "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens" }
+            .All(key => usage.TryGetProperty(key, out var value) && value.ValueKind == JsonValueKind.Number
+                && value.TryGetInt32(out var count) && count >= 0);
+
     private static int ReadInt(JsonElement node, string property)
         => SafeInt(ReadLong(node, property));
 
@@ -368,6 +375,7 @@ internal sealed class ProjectChatWorkspace
     private readonly string _repositoryUrl;
     private readonly string _branch;
     private readonly Action<string> _log;
+    private readonly RunnerGitDeadlines _gitDeadlines = RunnerGitDeadlines.FromEnvironment();
     private readonly CheckoutPool _pool;
     private int? _slot;
 
@@ -396,7 +404,7 @@ internal sealed class ProjectChatWorkspace
     {
         _slot = _pool.Rent();
         Directory.CreateDirectory(ProjectCachePath);
-        await GitWorkspace.GitMetadataGate.WaitAsync(ct);
+        var gate = await GitWorkspace.EnterRepositoryAsync(SharedRepoPath, _gitDeadlines, ct);
         try
         {
             if (!Directory.Exists(Path.Combine(SharedRepoPath, ".git")))
@@ -411,8 +419,8 @@ internal sealed class ProjectChatWorkspace
             }
 
             var remoteRef = $"origin/{_branch}";
-            var refCheck = await ProcessRunner.RunAsync(
-                "git", ["rev-parse", "--verify", remoteRef], SharedRepoPath, ct: ct);
+            var refCheck = await _gitDeadlines.RunAsync(
+                ["rev-parse", "--verify", remoteRef], SharedRepoPath, ct);
             if (!refCheck.Success)
                 throw new InvalidOperationException($"Project chat branch '{remoteRef}' does not exist.");
 
@@ -432,7 +440,7 @@ internal sealed class ProjectChatWorkspace
         }
         finally
         {
-            GitWorkspace.GitMetadataGate.Release();
+            gate.Release();
         }
     }
 
@@ -460,12 +468,12 @@ internal sealed class ProjectChatWorkspace
         }
     }
 
-    private static async Task<ProcessResult> Git(
+    private async Task<ProcessResult> Git(
         IReadOnlyList<string> args,
         string workingDirectory,
         CancellationToken ct)
     {
-        var result = await ProcessRunner.RunAsync("git", args, workingDirectory, ct: ct);
+        var result = await _gitDeadlines.RunAsync(args, workingDirectory, ct);
         if (!result.Success)
             throw new InvalidOperationException(
                 $"git {string.Join(' ', args)} failed ({result.ExitCode}): {result.StdErr.Trim()}");

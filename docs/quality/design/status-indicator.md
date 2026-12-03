@@ -81,7 +81,7 @@ meaningful dots and icons must clear 3:1.
 | `--studio-hold-muted-fg` | `--studio-hold-blocked-bg` | 4.65:1 | 4.93:1 |
 | `--studio-fg-dim` | pickup hold mechanism tint | 4.96:1 | 4.59:1 |
 | `--studio-status-success` | status chip tint | 4.76:1 | 12.66:1 |
-| `--studio-status-compact-warning` | `--studio-bg-elevated` | 5.16:1 | 11.37:1 |
+| `--studio-status-compact-warning` | `--studio-bg-elevated` | 7.07:1 | 11.37:1 |
 | `--studio-accent-warn` dot | `--studio-live-stalled-bg` | 3.79:1 | 6.24:1 |
 
 ## Mapping states to tones

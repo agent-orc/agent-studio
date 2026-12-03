@@ -41,6 +41,7 @@ public sealed class OperatorDecisionLog
     private TaskCompletionSource _appended = NewSignal();
     private long _head;
     private bool _loaded;
+    internal volatile bool AcceptanceReconciled;
 
     public OperatorDecisionLog(string? folder, TimeSpan retention, TimeProvider? clock = null, ILogger? logger = null)
     {

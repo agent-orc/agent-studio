@@ -174,7 +174,8 @@ public sealed record IntegrationAgentRoundStartResult(
 public sealed class IntegrationAgentRoundService
 {
     public const string AttributionAmbiguousReason = "delivery-attribution-ambiguous";
-    private const string RepairSourcePrefix = "integration-conflict-repair:";
+    /// <summary>Written when a card's automatic conflict rounds are spent and its delivery is quarantined.</summary>
+    public const string QuarantineFileName = IntegrationConflictOwnership.QuarantineFile;
     private static readonly object RepairGate = new();
 
     private readonly TaskScannerService _scanner;
@@ -299,6 +300,16 @@ public sealed class IntegrationAgentRoundService
             _logger.LogWarning(ex, "Optional conflict attribution could not be read for {JobId}; recovery continues with the merge report", job.Id);
         }
         involvedCards = involvedCards.Concat(context?.Cards ?? []).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+        var ownershipReport = result.ConflictReport ?? new IntegrationConflictReport
+        {
+            DeliverySha = subject.ResultSha,
+            IntegrationTipSha = tip,
+            ConflictedFiles = conflictedFiles.ToList(),
+        };
+        if (new IntegrationConflictOwnership(_scanner).QueueHold(job, subject, request.IntegrationBranch,
+                ownershipReport, _git) is { } ownershipHold)
+            return Task.FromResult(Failed(ownershipHold));
 
         var action = RemoteIntegrationContinuationPolicy.Decide(
             result.Outcome,
@@ -428,6 +439,7 @@ public sealed class IntegrationAgentRoundService
                 [IntegrationRecoveryBudget.DeliveryChainIdKey] = budget.DeliveryChainId!,
                 ["deliveryRef"] = subject.ImmutableResultRef ?? subject.ResultRef!,
                 ["resultSha"] = subject.ResultSha,
+                ["reviewAttemptId"] = request.ReviewAttemptId ?? string.Empty,
                 ["integrationBranch"] = request.IntegrationBranch,
                 ["mode"] = ContinueModes.Steer,
                 ["reason"] = AttributionAmbiguousReason,
@@ -470,9 +482,7 @@ public sealed class IntegrationAgentRoundService
     {
         lock (RepairGate)
         {
-            var source = job.CreationSource?.StartsWith(RepairSourcePrefix, StringComparison.Ordinal) == true
-                ? job.CreationSource
-                : RepairSourcePrefix + IntegrationConflictLedger.Hash($"{job.TaskKey}\n{AgentStudio.Tasks.TaskIntegrationBranch.Name(request.IntegrationBranch)}");
+            var source = IntegrationConflictOwnership.SourceFor(job, request.IntegrationBranch);
             var repairRequest = new AgentStudio.Shared.CreateTaskRequest
             {
                 WatchPath = job.WatchPath,
@@ -511,6 +521,9 @@ public sealed class IntegrationAgentRoundService
 
             // Only a newly created Backlog card has no existing human hold or
             // live attempt. Replays never reopen, repin or move a settled repair.
+            WriteQuarantine(job, subject, request, result, files, repair.Id, source, null);
+            if (repair.Id != job.Id)
+                IntegrationConflictOwnership.LinkRepair(repair, job);
             if (repair.State == TaskStates.Backlog)
             {
                 if (!ContinuationBaseStore.Save(repair.FolderPath, new ContinuationBaseRecord(
@@ -523,7 +536,6 @@ public sealed class IntegrationAgentRoundService
                     throw new InvalidOperationException("The integration repair could not be queued.");
             }
 
-            WriteQuarantine(job, subject, request, result, files, repair.Id, source, null);
             return repair.Key ?? repair.Id;
         }
     }
@@ -533,15 +545,9 @@ public sealed class IntegrationAgentRoundService
         IReadOnlyList<string> files, string? repairId, string source,
         AgentStudio.Shared.CreateTaskRequest? repairRequest)
     {
-        var quarantine = Path.Combine(job.FolderPath, "integration-delivery-quarantine.json");
-        var temp = quarantine + ".tmp";
-        File.WriteAllText(temp, System.Text.Json.JsonSerializer.Serialize(new
-        {
-            version = 1, state = repairId is null ? "deferred-storage-migration" : "repair-recorded",
-            subject, result, integrationBranch = request.IntegrationBranch,
-            conflictedFiles = files, repairCardId = repairId, repairSource = source, repairRequest,
-        }, new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
-        File.Move(temp, quarantine, overwrite: true);
+        IntegrationConflictOwnership.WriteQuarantine(job, new QuarantinedIntegrationDelivery(
+            1, repairId is null ? "deferred-storage-migration" : "repair-recorded",
+            subject, result, request.IntegrationBranch, files, repairId, source, repairRequest));
     }
 
     private static bool IsPreparationFailure(TimelineEvent entry)

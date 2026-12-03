@@ -123,7 +123,7 @@ public sealed class RemoteResultFinalizationService
 
         return Schedule(task,
             outcome.Deferred ? ResultSummaryDelivery.Pending : ResultSummaryDelivery.Degraded,
-            outcome.Error, runOutcome, resultSha, outcome.EvidenceDigest, inline: null);
+            outcome.Error, runOutcome, resultSha, outcome.EvidenceDigest, inline: null, deferral: outcome.Deferral);
     }
 
     /// <summary>
@@ -137,7 +137,8 @@ public sealed class RemoteResultFinalizationService
             await scanner.WaitForFirstPublicationAsync(ct);
         RestorePending();
         var recovered = 0;
-        foreach (var entry in _pending.Values.Where(item => item.NextAttemptUtc <= asOfUtc).ToList())
+        foreach (var entry in _pending.Values
+            .Where(item => item.NextAttemptUtc <= asOfUtc || AdmissionAttentionDue(item, asOfUtc)).ToList())
         {
             ct.ThrowIfCancellationRequested();
             // An inline generation that outran the acknowledgement budget still
@@ -154,6 +155,19 @@ public sealed class RemoteResultFinalizationService
             if (currentSha is not null && entry.ResultSha is not null && currentSha != entry.ResultSha)
             {
                 Drop(task, entry, "superseded-result");
+                continue;
+            }
+
+            if (entry.Inline is { IsCompletedSuccessfully: true } inline
+                && inline.Result.Deferral is { } inlineDeferral)
+            {
+                if (Defer(task, entry, inline.Result, inlineDeferral, asOfUtc, isRetry: false)) recovered++;
+                continue;
+            }
+
+            if (entry.NextAttemptUtc > asOfUtc)
+            {
+                if (SettleAdmissionAttention(task, entry)) recovered++;
                 continue;
             }
 
@@ -175,10 +189,12 @@ public sealed class RemoteResultFinalizationService
 
             if (!outcome.Generated)
             {
-                if (ResultFinalizationPolicy.IsUnretryable(outcome.Error))
+                if (outcome.Deferral is { } deferral)
+                {
+                    if (Defer(task, entry, outcome, deferral, asOfUtc, isRetry: true)) recovered++;
+                }
+                else if (ResultFinalizationPolicy.IsUnretryable(outcome.Error))
                     Drop(task, entry, "unretryable-summary");
-                else if (outcome.Deferred)
-                    Defer(task, entry, outcome.Error, asOfUtc, outcome.EvidenceDigest);
                 else
                     Reschedule(task, entry, outcome.Error, asOfUtc, outcome.EvidenceDigest);
                 continue;
@@ -225,14 +241,16 @@ public sealed class RemoteResultFinalizationService
         TerminalRunOutcome? runOutcome,
         string? resultSha,
         string? digest,
-        Task<ResultFinalizationOutcome>? inline)
+        Task<ResultFinalizationOutcome>? inline,
+        ResultSummaryDeferral? deferral = null)
     {
         if (!Directory.Exists(task.FolderPath))
             task = Resolve(task.TaskKey, task.Id) ?? task;
         var plan = ResultFinalizationPolicy.Plan(
             delivery,
             CredentialRedactor.Redact(ResultFinalizationPolicy.Limit(reason) ?? string.Empty));
-        var next = DateTime.UtcNow.AddSeconds(RetryDelaySeconds);
+        var now = DateTime.UtcNow;
+        var next = now.AddSeconds(RetryDelaySeconds);
         PendingEntry entry;
         bool known;
         lock (_pendingLock)
@@ -252,10 +270,12 @@ public sealed class RemoteResultFinalizationService
                 task.TaskKey, task.Id, plan.ResultDocumentStatus ?? string.Empty, known ? existing!.Attempts : 0,
                 known && existing!.NextAttemptUtc < next ? existing.NextAttemptUtc : next,
                 resultSha, digest ?? (known ? existing!.EvidenceDigest : null),
-                runOutcome ?? (known ? existing!.RunOutcome : null), inline);
+                runOutcome ?? (known ? existing!.RunOutcome : null), inline,
+                deferral is not null && known ? existing!.AdmissionWait : null);
+            if (deferral is not null) entry = WithDeferral(entry, deferral, now);
             Save(task, entry);
         }
-        if (inline is not null) ClearWhenInlineSucceeds(entry, inline);
+        if (inline is not null) CompleteInline(entry, inline);
 
         if (!known && plan.TimelineSummary is not null) RecordPending(task, plan, entry.NextAttemptUtc);
 
@@ -267,7 +287,7 @@ public sealed class RemoteResultFinalizationService
         var outcome = await _summaries.FinalizeAsync(task, runOutcome);
         if (outcome.Deferred)
             Schedule(task, ResultSummaryDelivery.Pending, outcome.Error, runOutcome, ResolveResultSha(task, null),
-                outcome.EvidenceDigest, inline: null);
+                outcome.EvidenceDigest, inline: null, deferral: outcome.Deferral);
     }
 
     private void RecordPending(TaskInfo task, ResultAcknowledgementPlan plan, DateTime? dueAtUtc)
@@ -285,20 +305,99 @@ public sealed class RemoteResultFinalizationService
         }
     }
 
-    /// <summary>Push a retry out without consuming its budget.</summary>
-    private void Defer(TaskInfo task, PendingEntry entry, string? reason, DateTime asOfUtc, string? digest)
-        => Update(task, entry, entry with
+    private bool Defer(TaskInfo task, PendingEntry entry, ResultFinalizationOutcome outcome,
+        ResultSummaryDeferral deferral, DateTime asOfUtc, bool isRetry)
+    {
+        var sameEvidence = HasSameEvidence(entry, outcome.EvidenceDigest);
+        var chargedAttempt = isRetry && outcome.Attempt > 0;
+        var attempts = (sameEvidence ? entry.Attempts : 0) + (chargedAttempt ? 1 : 0);
+        if (chargedAttempt && attempts >= MaxRetries)
         {
-            Reason = SafeReason(reason, entry.Reason),
-            Attempts = AttemptsFor(entry, digest),
-            EvidenceDigest = digest ?? entry.EvidenceDigest,
-            NextAttemptUtc = asOfUtc.AddSeconds(RetryDelaySeconds),
+            Drop(task, entry, "retry-budget-exhausted");
+            return false;
+        }
+
+        var updated = WithDeferral(entry with
+        {
+            Reason = SafeReason(outcome.Error, entry.Reason),
+            Attempts = attempts,
+            EvidenceDigest = outcome.EvidenceDigest ?? entry.EvidenceDigest,
             Inline = null,
-        });
+            AdmissionWait = outcome.Attempt == 0 && sameEvidence ? entry.AdmissionWait : null,
+        }, deferral, asOfUtc);
+        Update(task, entry, updated);
+        return AdmissionAttentionDue(updated, asOfUtc) && SettleAdmissionAttention(task, updated);
+    }
+
+    private PendingEntry WithDeferral(PendingEntry entry, ResultSummaryDeferral deferral, DateTime nowUtc)
+    {
+        var retryAt = deferral.RetryAtUtc;
+        if (retryAt is { Kind: DateTimeKind.Local }) retryAt = retryAt.Value.ToUniversalTime();
+        var wait = entry.AdmissionWait ?? new AdmissionWait(deferral.Kind, nowUtc);
+        return entry with
+        {
+            NextAttemptUtc = retryAt is { } readyAt && readyAt > nowUtc
+                ? DateTime.SpecifyKind(readyAt, DateTimeKind.Utc)
+                : nowUtc.AddSeconds(RetryDelaySeconds),
+            AdmissionWait = wait with { Kind = deferral.Kind },
+        };
+    }
+
+    private static bool AdmissionAttentionDue(PendingEntry entry, DateTime asOfUtc)
+        => entry.AdmissionWait is { OwnerActionRecorded: false } wait
+            && asOfUtc - wait.StartedAtUtc >= ResultFinalizationPolicy.AdmissionAttentionDelay;
+
+    private bool SettleAdmissionAttention(TaskInfo task, PendingEntry entry)
+    {
+        bool recovered;
+        try
+        {
+            recovered = _summaries.TrySettleAdmissionWait(task, entry.EvidenceDigest, published =>
+            {
+                lock (_pendingLock)
+                {
+                    if (!_pending.TryGetValue(entry.TaskKey, out var active) || !ReferenceEquals(active, entry)
+                        || entry.AdmissionWait is not { OwnerActionRecorded: false } wait
+                        || !Directory.Exists(task.FolderPath)) return false;
+
+                    if (published) return Remove(task, entry);
+                    RecordAdmissionAttention(task, entry, wait);
+                    return false;
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "Could not check Result summary admission wait for {TaskKey}", task.TaskKey);
+            return false;
+        }
+
+        if (recovered) CommitRecoveredSummary(task);
+        return recovered;
+    }
+
+    private void RecordAdmissionAttention(TaskInfo task, PendingEntry entry, AdmissionWait wait)
+    {
+        var startedAt = wait.StartedAtUtc.ToString("O", CultureInfo.InvariantCulture);
+        var action = ResultFinalizationPolicy.AdmissionOwnerAction(wait.Kind);
+        var details = new Dictionary<string, string>
+        {
+            ["status"] = entry.Reason,
+            ["ownerAction"] = action,
+            ["admissionWaitStartedAtUtc"] = startedAt,
+            ["dueAtUtc"] = entry.NextAttemptUtc.ToString("O", CultureInfo.InvariantCulture),
+        };
+        // Recover the receipt if the timeline write succeeded before the pending marker was saved.
+        if (_timeline.ReadAll(task.FolderPath).Any(row => row.Kind == TimelineEventKinds.ResultSummaryPending
+                && row.Details?.GetValueOrDefault("admissionWaitStartedAtUtc") == startedAt)
+            || _timeline.Append(task.FolderPath, TimelineEventKinds.ResultSummaryPending, TimelineActors.System,
+                $"Summary is still pending. {action} Automatic retries remain scheduled.", details: details))
+            Save(task, entry with { AdmissionWait = wait with { OwnerActionRecorded = true } });
+    }
 
     private void Reschedule(TaskInfo task, PendingEntry entry, string? reason, DateTime asOfUtc, string? digest)
     {
-        var attempts = AttemptsFor(entry, digest) + 1;
+        var attempts = (HasSameEvidence(entry, digest) ? entry.Attempts : 0) + 1;
         if (attempts >= MaxRetries)
         {
             Drop(task, entry, "retry-budget-exhausted");
@@ -313,11 +412,12 @@ public sealed class RemoteResultFinalizationService
             EvidenceDigest = digest ?? entry.EvidenceDigest,
             NextAttemptUtc = asOfUtc.AddSeconds(delay),
             Inline = null,
+            AdmissionWait = null,
         });
     }
 
-    private static int AttemptsFor(PendingEntry entry, string? digest)
-        => digest is null || entry.EvidenceDigest is null || entry.EvidenceDigest == digest ? entry.Attempts : 0;
+    private static bool HasSameEvidence(PendingEntry entry, string? digest)
+        => digest is null || entry.EvidenceDigest is null || entry.EvidenceDigest == digest;
 
     private static string SafeReason(string? reason, string fallback)
         => CredentialRedactor.Redact(ResultFinalizationPolicy.Limit(reason) ?? fallback);
@@ -330,13 +430,22 @@ public sealed class RemoteResultFinalizationService
             entry.TaskKey, entry.JobId, entry.Attempts, cause, entry.Reason);
     }
 
-    private void ClearWhenInlineSucceeds(PendingEntry entry, Task<ResultFinalizationOutcome> inline)
+    private void CompleteInline(PendingEntry entry, Task<ResultFinalizationOutcome> inline)
         => _ = inline.ContinueWith(
             completed =>
             {
-                if (completed.Status != TaskStatus.RanToCompletion || !completed.Result.Generated) return;
+                if (!completed.IsCompletedSuccessfully) return;
+                var outcome = completed.Result;
+                if (!outcome.Generated && !outcome.Deferred) return;
                 var task = Resolve(entry);
-                if (Remove(task, entry) && task is not null) CommitRecoveredSummary(task);
+                if (outcome.Generated)
+                {
+                    if (Remove(task, entry) && task is not null) CommitRecoveredSummary(task);
+                }
+                else if (task is not null && outcome.Deferral is { } deferral)
+                {
+                    Defer(task, entry, outcome, deferral, DateTime.UtcNow, isRetry: false);
+                }
             },
             CancellationToken.None,
             TaskContinuationOptions.ExecuteSynchronously,
@@ -485,5 +594,11 @@ public sealed class RemoteResultFinalizationService
         string? ResultSha,
         string? EvidenceDigest,
         TerminalRunOutcome? RunOutcome,
-        [property: JsonIgnore] Task<ResultFinalizationOutcome>? Inline = null);
+        [property: JsonIgnore] Task<ResultFinalizationOutcome>? Inline = null,
+        AdmissionWait? AdmissionWait = null);
+
+    private sealed record AdmissionWait(
+        ResultSummaryDeferralKind Kind,
+        DateTime StartedAtUtc,
+        bool OwnerActionRecorded = false);
 }

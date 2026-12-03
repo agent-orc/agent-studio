@@ -38,15 +38,7 @@ public sealed class GateEconomicsProjection
     public GateEconomicsResponse? Read(string window, Func<string, bool>? allowed)
     {
         var now = _time.GetUtcNow();
-        var jobs = _scanner.ScanAllJobsWithArchive();
-        var registered = _registry.List().Where(project => !project.Archived).ToArray();
-        var names = registered.Select(project => project.DisplayName)
-            .Concat(jobs.Select(job => job.ProjectName))
-            .Where(name => !string.IsNullOrWhiteSpace(name))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Where(name => allowed is null || allowed(name))
-            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
-            .ToArray();
+        var (jobs, registered, names) = Visible(allowed);
         if (allowed is not null && names.Length == 0) return null;
 
         var key = window + "\n" + string.Join("\n", names);
@@ -109,6 +101,49 @@ public sealed class GateEconomicsProjection
             BoardReadWindowMinutes: AgentStudio.Git.GitTelemetryAdminEndpoints.StatsWindow.TotalMinutes);
         lock (_sync) _cache[key] = response;
         return ForCaller(response, allowed);
+    }
+
+    /// <summary>
+    /// The hourly lane report over the last <paramref name="hours"/> hours for
+    /// the visible projects, or only <paramref name="project"/>. Null when a
+    /// scoped caller is a member of no listed project; an empty row list when
+    /// the named project is not visible to the caller.
+    /// </summary>
+    public LaneHoursResponse? ReadLaneHours(int hours, string? project, Func<string, bool>? allowed)
+    {
+        var now = _time.GetUtcNow();
+        var (jobs, _, names) = Visible(allowed);
+        if (allowed is not null && names.Length == 0) return null;
+        return LaneHours(jobs.Select(job => (job.ProjectName, job.FolderPath)), names, project, hours, now);
+    }
+
+    /// <summary>Reads the lane event files of the named projects' card folders and aggregates them.</summary>
+    internal static LaneHoursResponse LaneHours(IEnumerable<(string Project, string Folder)> folders,
+        IReadOnlyList<string> visible, string? project, int hours, DateTimeOffset now)
+    {
+        var names = string.IsNullOrWhiteSpace(project) ? visible
+            : visible.Where(name => string.Equals(name, project.Trim(), StringComparison.OrdinalIgnoreCase)).ToArray();
+        var all = folders.ToArray();
+        var from = IntegrationLaneHours.HourOf(now).AddHours(1 - hours);
+        var projects = names.Select(name => (name, (IReadOnlyList<IntegrationLaneEvent>)all
+            .Where(job => string.Equals(job.Project, name, StringComparison.OrdinalIgnoreCase))
+            .Select(job => job.Folder).Distinct(StringComparer.OrdinalIgnoreCase)
+            .SelectMany(IntegrationLaneEvents.Read).ToArray()));
+        return new LaneHoursResponse(now, from, hours, IntegrationLaneHours.Aggregate(projects, from, now));
+    }
+
+    private (IReadOnlyList<TaskInfo> Jobs, ProjectRecord[] Registered, string[] Names) Visible(Func<string, bool>? allowed)
+    {
+        var jobs = _scanner.ScanAllJobsWithArchive();
+        var registered = _registry.List().Where(project => !project.Archived).ToArray();
+        var names = registered.Select(project => project.DisplayName)
+            .Concat(jobs.Select(job => job.ProjectName))
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(name => allowed is null || allowed(name))
+            .OrderBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+        return (jobs, registered, names);
     }
 
     // Cache evidence, then redact for each caller. Equal visible project lists

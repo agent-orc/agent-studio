@@ -104,7 +104,25 @@ public sealed class PublicDemoExecutionProfileTests
         // AGT-3371 adds artifact chunk status, upload and completion (PostStep).
         // AGT-3505 adds one-shot creation (Start), claim (Claim), and completion
         // (Continue). The read route only observes an existing job.
-        Assert.Equal(75, routes.Count);
+        // AGT-4456 adds seven Author Check routes on PostStep.
+        Assert.Equal(82, routes.Count);
+        foreach (var suffix in new[]
+        {
+            "/profile",
+            "/submit",
+            "/{id}/receipt",
+            "/attempts/{attemptId}/source",
+            "/attempts/{attemptId}/settle",
+            "/attempts/{attemptId}/contained",
+            "/protected-work",
+        })
+        {
+            var route = Assert.Single(routes, candidate =>
+                candidate.RoutePattern.RawText == "/api/v1/author-checks" + suffix);
+            Assert.Equal(ExecutionAdmissionPath.PostStep,
+                route.Metadata.GetMetadata<TaskServerExecutionRouteMetadata>()!.Path);
+            Assert.Contains("POST", route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods);
+        }
         foreach (var (path, admissionPath) in new[]
         {
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
@@ -207,7 +225,7 @@ public sealed class PublicDemoExecutionProfileTests
                 [ExecutionAdmissionPath.Review] = 5,
                 // Includes the Studio workbench orchestrator turn (AGT-2983).
                 [ExecutionAdmissionPath.Chat] = 5,
-                [ExecutionAdmissionPath.PostStep] = 27,
+                [ExecutionAdmissionPath.PostStep] = 34,
             },
             routes.GroupBy(route => route.Metadata.GetMetadata<TaskServerExecutionRouteMetadata>()!.Path)
                 .ToDictionary(group => group.Key, group => group.Count()));

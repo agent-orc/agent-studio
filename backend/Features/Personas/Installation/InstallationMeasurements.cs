@@ -1,6 +1,6 @@
 namespace AgentStudio.Personas;
 
-public enum MeasurementReducer { Ratio, Median, Maximum }
+public enum MeasurementReducer { Ratio, Median, Maximum, Count }
 public enum MeasurementComparator { AtMost, AtLeast }
 public enum MeasurementCadence { Daily, Weekly }
 
@@ -64,6 +64,9 @@ internal static class InstallationMeasurements
     internal const string Integration = "integration-tests";
     internal const string CostRole = InstallationModelWatch.RoleId;
     internal const string QualityRole = "quality-lead";
+    internal const string OperationsRole = "operations-warden";
+    internal const string Hosts = "hosts";
+    internal const string SecurityBackup = "security-backup";
     internal const string StandardModel = "gpt-6.2-sol";
     internal const string StandardEffort = "medium";
 
@@ -79,7 +82,20 @@ internal static class InstallationMeasurements
         "integration refs and exact-tip verification", "Registered active integration refs",
         MeasurementReducer.Maximum, MeasurementComparator.AtMost, 120, "minutes", MeasurementCadence.Daily, 1, 1);
 
-    internal static readonly IReadOnlyList<MeasurementRule> Catalogue = [Waits, Tokens, Red];
+    internal static readonly MeasurementRule HostCoverage = new("fresh-host-intervals", 1, OperationsRole,
+        "registered hosts, heartbeat and role capabilities", "Expected host intervals",
+        MeasurementReducer.Ratio, MeasurementComparator.AtLeast, 99, "percent", MeasurementCadence.Weekly, 1, 1);
+
+    internal static readonly MeasurementRule CriticalFindings = new("critical-overdue-findings", 1, OperationsRole,
+        "IAM security posture", "Unresolved critical security findings",
+        MeasurementReducer.Count, MeasurementComparator.AtMost, 0, "findings", MeasurementCadence.Daily, 1, 1);
+
+    internal static readonly MeasurementRule RestoreAge = new("isolated-restore-age", 1, OperationsRole,
+        "Operations backup assurance", "Successful isolated data and key recovery drills",
+        MeasurementReducer.Maximum, MeasurementComparator.AtMost, 30, "days", MeasurementCadence.Daily, 1, 1);
+
+    internal static readonly IReadOnlyList<MeasurementRule> Catalogue =
+        [Waits, Tokens, Red, HostCoverage, CriticalFindings, RestoreAge];
 
     internal static MeasurementSnapshot Evaluate(MeasurementRule rule, MeasurementPeriod period,
         DateTime observed, MeasurementInput current, MeasurementInput? previous = null)

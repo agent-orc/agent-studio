@@ -7,7 +7,11 @@ namespace AgentStudio.TaskServer;
 public sealed record TaskServerOperatorLogWrite(string Project, string Kind, string Text,
     IReadOnlyList<string>? CardKeys, IReadOnlyList<string>? AuditIds);
 public sealed record TaskServerOperatorLogEntry(long Cursor, string Actor, DateTime TimeUtc, string Project,
-    string Kind, string Text, IReadOnlyList<string> CardKeys, IReadOnlyList<string> AuditIds);
+    string Kind, string Text, IReadOnlyList<string> CardKeys, IReadOnlyList<string> AuditIds)
+{
+    public OperatorJournalDecision? Decision { get; init; }
+    public OperatorJournalArticle? Article { get; init; }
+}
 
 public sealed partial class TaskServerStore
 {
@@ -61,22 +65,70 @@ public sealed partial class TaskServerStore
         }
     }
 
-    public IReadOnlyList<TaskServerOperatorLogEntry> ReadOperatorLog(string? project, long after,
-        string? canonicalProject = null, IReadOnlySet<string>? caseProjects = null)
+    internal async Task<bool> ProjectOperatorDecisionAsync(TaskServerOperatorLogEntry entry, CancellationToken ct)
     {
+        if (entry is not { Kind: "decided", Decision: not null } || entry.Project == "*")
+            throw new ArgumentException("A scoped decision receipt is required.");
+        var project = await RequireProjectAsync(entry.Project, ct);
+        lock (_operatorLogGate)
+            OperatorDecisionJournal.Project(OperatorLogPath, entry with { Project = project.Name });
+        return true;
+    }
+
+    internal async Task<OperatorJournalAttachmentResult> AttachOperatorArticleAsync(
+        OperatorJournalArticleAttachment attachment, CancellationToken ct)
+    {
+        var project = attachment.Project == "*" ? null : await RequireProjectAsync(attachment.Project, ct);
+        string[] labels = project is null ? ["*"] : [project.ProjectId, project.Name];
+        lock (_operatorLogGate)
+            return OperatorDecisionJournal.Attach(OperatorLogPath,
+                label => labels.Contains(label, StringComparer.OrdinalIgnoreCase), attachment.Targets, attachment.Article);
+    }
+
+    public async Task<IReadOnlyList<TaskServerOperatorLogEntry>> ReadOperatorLogAsync(string? project, long after,
+        IReadOnlySet<string>? allowedProjects, bool includeCases, CancellationToken ct, string? kind = null)
+    {
+        await using var connection = await OpenReadyAsync(ct);
+        using var lookup = Command(connection, $"SELECT {ProjectIdentityToIdSql};", ("$project", ""));
+        var resolved = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var requestedId = project is null or "*" ? null : Resolve(project);
+
         lock (_operatorLogGate)
         {
             if (!File.Exists(OperatorLogPath)) return [];
             return File.ReadLines(OperatorLogPath)
                 .Select(line => JsonSerializer.Deserialize<TaskServerOperatorLogEntry>(line))
-                .Where(entry => entry is not null && entry.Cursor > after
-                    && (project is null || entry.Project == "*"
-                        || string.Equals(entry.Project, project, StringComparison.OrdinalIgnoreCase)
-                        || entry.Actor == OperatorCaseJournal.ProjectionActor && entry.Project == canonicalProject))
                 .OfType<TaskServerOperatorLogEntry>()
-                .Where(entry => entry.Actor != OperatorCaseJournal.ProjectionActor
-                    || caseProjects is null || caseProjects.Contains(entry.Project))
+                .Where(entry => entry.Cursor > after && (kind is null || entry.Kind == kind) && Visible(entry))
                 .Take(1000).ToArray();
+        }
+
+        bool Visible(TaskServerOperatorLogEntry entry)
+        {
+            var projection = entry.Actor == OperatorCaseJournal.ProjectionActor;
+            if (projection && !includeCases) return false;
+            if (entry.Project == "*") return allowedProjects is null;
+            if (project == "*") return false;
+            if (allowedProjects is null && project is null) return true;
+
+            // Projections store the ID. Ordinary rows can carry the display name accepted at append time.
+            var id = projection ? entry.Project : Resolve(entry.Project);
+            if (allowedProjects is not null && (id is null || !allowedProjects.Contains(id))) return false;
+            if (project is null) return true;
+            return requestedId is null
+                ? string.Equals(project, entry.Project, StringComparison.OrdinalIgnoreCase)
+                : requestedId == id;
+        }
+
+        string? Resolve(string label)
+        {
+            if (!resolved.TryGetValue(label, out var id))
+            {
+                lookup.Parameters["$project"].Value = label.Trim();
+                id = lookup.ExecuteScalar() as string;
+                resolved.Add(label, id);
+            }
+            return id;
         }
     }
 }

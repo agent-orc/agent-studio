@@ -241,7 +241,11 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // H5 of the playthrough adds the deploy host's container supervision: the
         // container target read on Claim and the observed Docker state on PostStep.
         // Like the run-target routes they serve host work, so public demo denies both.
-        Assert.Equal(171, routes.Count);
+        // AGT-4306 adds Decision Desk accept and accept-with-reason on Start,
+        // and send-back on Continue.
+        // Commissioning a Ready research card also crosses Start admission.
+        // AGT-4499 adds replanning of a queued review attempt on Review.
+        Assert.Equal(176, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -256,6 +260,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         foreach (var (routePath, path) in new[]
         {
             ("/api/tasks/{jobId}/content-review", ExecutionAdmissionPath.Review),
+            ("/api/projects/{project}/review-capability-blockers/{attemptId}/replan", ExecutionAdmissionPath.Review),
             ("/api/tasks/{jobId}/human-review/accept", ExecutionAdmissionPath.Start),
             ("/api/tasks/{jobId}/human-review/send-back", ExecutionAdmissionPath.Continue),
         })
@@ -311,6 +316,9 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/tasks/{jobId}/older-brief-delivery/decision", ExecutionAdmissionPath.Continue),
             ("/api/tasks/{jobId}/review-results", ExecutionAdmissionPath.PostStep),
             ("/api/tasks/{jobId}/review/retry", ExecutionAdmissionPath.Continue),
+            ("/api/operator/attention/{project}/cards/{jobId}/accept", ExecutionAdmissionPath.Start),
+            ("/api/operator/attention/{project}/cards/{jobId}/accept-with-reason", ExecutionAdmissionPath.Start),
+            ("/api/operator/attention/{project}/cards/{jobId}/send-back", ExecutionAdmissionPath.Continue),
             ("/api/orchestration/decision-receipts/{receiptId}/operator-intent", ExecutionAdmissionPath.Continue),
             ("/api/tasks/{jobId}/preview-feedback", ExecutionAdmissionPath.Continue),
             ("/api/workspaces/{workspaceId}/decision-rules/versions", ExecutionAdmissionPath.Continue),
@@ -318,6 +326,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/workspaces/{workspaceId}/decision-rules/versions/{versionId}/rollback", ExecutionAdmissionPath.Continue),
             ("/api/v1/orchestration/host-decisions", ExecutionAdmissionPath.Start),
             ("/api/v1/orchestration/decision-jobs", ExecutionAdmissionPath.Start),
+            ("/api/workspaces/{id}/personas/{personaId}/research-card", ExecutionAdmissionPath.Start),
             ("/api/runner/personas/claim", ExecutionAdmissionPath.Claim),
             ("/api/runner/personas/complete", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
@@ -371,9 +380,9 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             new Dictionary<ExecutionAdmissionPath, int>
             {
                 [ExecutionAdmissionPath.Claim] = 15,
-                [ExecutionAdmissionPath.Start] = 40,
-                [ExecutionAdmissionPath.Continue] = 39,
-                [ExecutionAdmissionPath.Review] = 10,
+                [ExecutionAdmissionPath.Start] = 43,
+                [ExecutionAdmissionPath.Continue] = 40,
+                [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 9,
                 [ExecutionAdmissionPath.Preview] = 33,
                 [ExecutionAdmissionPath.PostStep] = 25,

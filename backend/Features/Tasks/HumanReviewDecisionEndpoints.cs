@@ -23,85 +23,111 @@ public static class HumanReviewDecisionEndpoints
 
     public static void MapHumanReviewDecisionEndpoints(this RouteGroupBuilder group)
     {
-        group.MapPost("/{jobId}/human-review/accept", async (string jobId, string? project, string? watchPath,
-            HumanReviewDecisionRequest? request, HttpContext context,
-            TaskTransitionService transitions, TaskScannerService scanner, RunLeaseService leases,
-            AttemptAuthorityService authority, TimelineLog timeline, AccessSecurityStore security,
-            AgentStudio.Registry.ProjectRegistry projects, AgentStudio.Pipeline.BatchIsolationGuard isolation,
+        group.MapPost("/{jobId}/human-review/accept", (string jobId, string? project, string? watchPath,
+            HumanReviewDecisionRequest? request, HttpContext context, AgentStudio.Registry.ProjectRegistry projects,
             CancellationToken ct) =>
-        {
-            watchPath = ResolveWatchPath(projects, project, watchPath);
-            var note = request?.Note?.Trim();
-            if (note?.Length > MaxNoteLength) return NoteTooLong();
-            var card = scanner.FindJob(jobId, watchPath);
-            if (card is null) return Results.NotFound();
-            if (card.State != TaskStates.HumanReview) return NotInHumanReview(card.State);
-
-            var moved = await TaskCrudEndpoints.MoveOperatorWithRunIntentAsync(jobId, watchPath,
-                new MoveJobRequest { TargetState = TaskStates.Completed, Reason = string.IsNullOrEmpty(note) ? null : note },
-                context, transitions, scanner, leases, authority, timeline, isolation, ct,
-                expectedState: TaskStates.HumanReview);
-            if (moved is not IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK }) return moved;
-
-            var folder = scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath;
-            var reviewer = Reviewer(context);
-            Record(timeline, security, folder, card, reviewer, "accept", AcceptOperation, "accepted",
-                string.IsNullOrEmpty(note) ? $"{reviewer.Name} accepted the delivery." : $"{reviewer.Name} accepted the delivery: {note}",
-                note);
-            return Results.Ok(new HumanReviewDecisionResponse("accept", TaskStates.Completed, null));
-        }).RequirePermission(IamPermissions.ProjectCardsReview)
+            AcceptAsync(jobId, ResolveWatchPath(projects, project, watchPath), request?.Note, context, ct))
+            .RequirePermission(IamPermissions.ProjectCardsReview)
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
 
-        group.MapPost("/{jobId}/human-review/send-back", async (string jobId, string? project, string? watchPath,
-            HumanReviewDecisionRequest? request, HttpContext context,
-            TaskRunnerService runner, TaskScannerService scanner, TimelineLog timeline, AccessSecurityStore security,
-            MonolithOrchestrationStore orchestration, AgentStudio.Registry.ProjectRegistry projects,
-            AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct) =>
-        {
-            watchPath = ResolveWatchPath(projects, project, watchPath);
-            var note = request?.Note?.Trim();
-            if (string.IsNullOrEmpty(note))
-                return Results.BadRequest(new { error = "note-required", message = "Write what the next run should change." });
-            if (note.Length > MaxNoteLength) return NoteTooLong();
+        group.MapPost("/{jobId}/human-review/send-back", (string jobId, string? project, string? watchPath,
+            HumanReviewDecisionRequest? request, HttpContext context, AgentStudio.Registry.ProjectRegistry projects,
+            CancellationToken ct) =>
+            SendBackAsync(jobId, ResolveWatchPath(projects, project, watchPath), request?.Note, context, ct))
+            .RequirePermission(IamPermissions.ProjectCardsReview)
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+    }
 
-            var reviewer = Reviewer(context);
-            // The claim gate keeps the card in Human Review until the follow-up
-            // is queued: from Human Review a follow-up never starts a process,
-            // so the reviewer gains no run control.
-            await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+    internal static async Task<IResult> AcceptAsync(string jobId, string? watchPath, string? note,
+        HttpContext context, CancellationToken ct, Func<TaskInfo, Task<IResult?>>? beforeMove = null,
+        string? operationId = null)
+    {
+        note = note?.Trim();
+        if (note?.Length > MaxNoteLength) return NoteTooLong();
+        var services = context.RequestServices;
+        var scanner = services.GetRequiredService<TaskScannerService>();
+        var timeline = services.GetRequiredService<TimelineLog>();
+        var card = scanner.FindJob(jobId, watchPath);
+        if (card is null) return Results.NotFound();
+        if (card.State != TaskStates.HumanReview) return NotInHumanReview(card.State);
+
+        var moved = await TaskCrudEndpoints.MoveOperatorWithRunIntentAsync(jobId, watchPath,
+            new MoveJobRequest { TargetState = TaskStates.Completed, Reason = string.IsNullOrEmpty(note) ? null : note },
+            context, services.GetRequiredService<TaskTransitionService>(), scanner,
+            services.GetRequiredService<RunLeaseService>(), services.GetRequiredService<AttemptAuthorityService>(),
+            timeline, services.GetRequiredService<AgentStudio.Pipeline.BatchIsolationGuard>(), ct,
+            expectedState: TaskStates.HumanReview, beforeMove: beforeMove, operationId: operationId);
+        if (moved is not IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK }) return moved;
+
+        var folder = scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath;
+        var reviewer = Reviewer(context);
+        Record(timeline, services.GetRequiredService<AccessSecurityStore>(), folder, card, reviewer, "accept",
+            AcceptOperation, "accepted",
+            string.IsNullOrEmpty(note) ? $"{reviewer.Name} accepted the delivery." : $"{reviewer.Name} accepted the delivery: {note}",
+            note, operationId);
+        return Results.Ok(new HumanReviewDecisionResponse("accept", TaskStates.Completed, null));
+    }
+
+    internal static async Task<IResult> SendBackAsync(string jobId, string? watchPath, string? note,
+        HttpContext context, CancellationToken ct, Func<TaskInfo, Task<IResult?>>? beforeContinue = null,
+        string? operationId = null, Func<TaskInfo, HumanReviewDecisionResponse, Task>? afterContinue = null)
+    {
+        note = note?.Trim();
+        if (string.IsNullOrEmpty(note))
+            return Results.BadRequest(new { error = "note-required", message = "Write what the next run should change." });
+        if (note.Length > MaxNoteLength) return NoteTooLong();
+
+        var services = context.RequestServices;
+        var scanner = services.GetRequiredService<TaskScannerService>();
+        var orchestration = services.GetRequiredService<MonolithOrchestrationStore>();
+        var reviewer = Reviewer(context);
+        // From Human Review the follow-up is saved for pickup without starting a process.
+        await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+        try
+        {
+            var card = scanner.FindJob(jobId, watchPath);
+            if (card is null) return Results.NotFound();
+            if (beforeContinue is not null && await beforeContinue(card) is { } refusal) return refusal;
+            if (card.State != TaskStates.HumanReview) return NotInHumanReview(card.State);
+            if (services.GetRequiredService<AgentStudio.Pipeline.BatchIsolationGuard>().Find(card) is { } isolating)
+                return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
+                    statusCode: StatusCodes.Status409Conflict);
+            var openDecisions = orchestration.OpenLaneDecisionIds(card.ProjectName, card.Id);
+            ContinueJobResponse queued;
             try
             {
-                var card = scanner.FindJob(jobId, watchPath);
-                if (card is null) return Results.NotFound();
-                if (card.State != TaskStates.HumanReview) return NotInHumanReview(card.State);
-                if (isolation.Find(card) is { } isolating)
-                    return Results.Json(AgentStudio.Pipeline.BatchIsolationGuardPolicy.Body(isolating),
-                        statusCode: StatusCodes.Status409Conflict);
-                var openDecisions = orchestration.OpenLaneDecisionIds(card.ProjectName, card.Id);
-                ContinueJobResponse queued;
-                try
-                {
-                    queued = await runner.ContinueJobAsync(jobId, FollowUpPrompt(reviewer.Name, note), watchPath,
-                        mode: ContinueModes.Continue, author: reviewer.TimelineActor, ct: ct,
-                        reason: SendBackReason, triggeredBy: reviewer.Id);
-                }
-                catch (TaskOperationException ex)
-                {
-                    return Results.Json(new { error = ex.Code ?? "send-back-refused", message = ex.Message },
-                        statusCode: ex.Status);
-                }
-                var current = scanner.FindJob(jobId, watchPath);
-                if (current is not null)
-                    await orchestration.SupersedeRunsAsync(card.ProjectName, card.Id, openDecisions, current.State,
-                        SendBackReason, ct);
-                Record(timeline, security, current?.FolderPath ?? card.FolderPath, card, reviewer, "send-back",
-                    SendBackOperation, "sent-back", $"{reviewer.Name} sent the card back: {note}", note);
-                return Results.Ok(new HumanReviewDecisionResponse("send-back", current?.State ?? TaskStates.Ready,
-                    queued.Status));
+                queued = await services.GetRequiredService<TaskRunnerService>().ContinueJobAsync(jobId,
+                    FollowUpPrompt(reviewer.Name, note), watchPath, mode: ContinueModes.Continue,
+                    author: reviewer.TimelineActor, ct: ct, reason: SendBackReason, triggeredBy: reviewer.Id,
+                    operationId: operationId);
             }
-            finally { LeaseEndpoints.ClaimGate.Release(); }
-        }).RequirePermission(IamPermissions.ProjectCardsReview)
-            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
+            catch (TaskOperationException ex)
+            {
+                return Results.Json(new { error = ex.Code ?? "send-back-refused", message = ex.Message },
+                    statusCode: ex.Status);
+            }
+            var current = scanner.FindJob(jobId, watchPath);
+            var response = new HumanReviewDecisionResponse("send-back", current?.State ?? TaskStates.Ready, queued.Status);
+            if (afterContinue is not null)
+                await afterContinue(current ?? card, response);
+            else
+                await CompleteSendBackAsync(services.GetRequiredService<TimelineLog>(),
+                    services.GetRequiredService<AccessSecurityStore>(), orchestration, current ?? card, card.Id,
+                    openDecisions, current?.State, reviewer, note, operationId, ct);
+            return Results.Ok(response);
+        }
+        finally { LeaseEndpoints.ClaimGate.Release(); }
+    }
+
+    internal static async Task CompleteSendBackAsync(TimelineLog timeline, AccessSecurityStore security,
+        MonolithOrchestrationStore orchestration, TaskInfo card, string sourceTaskId, IReadOnlyList<string> openDecisions,
+        string? observedLane, ReviewerIdentity reviewer, string note, string? operationId, CancellationToken ct)
+    {
+        if (observedLane is not null)
+            await orchestration.SupersedeRunsAsync(card.ProjectName, sourceTaskId, openDecisions, observedLane,
+                SendBackReason, ct);
+        Record(timeline, security, card.FolderPath, card, reviewer, "send-back", SendBackOperation, "sent-back",
+            $"{reviewer.Name} sent the card back: {note}", note, operationId);
     }
 
     /// <summary>The follow-up the next run receives; the reviewer's note is quoted unchanged.</summary>
@@ -113,31 +139,44 @@ public static class HumanReviewDecisionEndpoints
             + "Address the note in this run, then deliver again.";
 
     private static void Record(TimelineLog timeline, AccessSecurityStore security, string folder, TaskInfo card,
-        ReviewerIdentity reviewer, string decision, string operation, string outcome, string summary, string? note)
+        ReviewerIdentity reviewer, string decision, string operation, string outcome, string summary, string? note, string? operationId)
     {
         var details = new Dictionary<string, string> { ["decision"] = decision, ["reviewer"] = reviewer.Name };
         if (!string.IsNullOrEmpty(note)) details["note"] = note;
-        timeline.Append(folder, TimelineEventKinds.HumanReviewDecided, reviewer.TimelineActor, summary, details: details);
+        if (operationId is not null) details["operationId"] = operationId;
+        var recoverable = operation == SendBackOperation && operationId is not null;
+        if (!recoverable || !timeline.ReadAll(folder).Any(row => row.Kind == TimelineEventKinds.HumanReviewDecided
+            && row.Details?.GetValueOrDefault("operationId") == operationId))
+        {
+            if (!timeline.Append(folder, TimelineEventKinds.HumanReviewDecided, reviewer.TimelineActor, summary,
+                    details: details) && recoverable)
+                throw new IOException("The send-back decision could not be recorded in the timeline.");
+        }
+        if (recoverable && security.ControlPlaneAudit.ReadNewest(entry => entry.Operation == operation
+            && entry.Details is { ValueKind: System.Text.Json.JsonValueKind.Object } auditDetails
+            && auditDetails.TryGetProperty("operationId", out var id) && id.GetString() == operationId, 1).Count != 0)
+            return;
         security.ControlPlaneAudit.Append(new ControlPlaneAuditRecord(
             ControlPlaneAuditStreams.Review, reviewer.AuditActor, operation, outcome,
             Target: $"project:{card.ProjectName}/task:{card.Key ?? card.Id}",
             ParameterDigest: string.IsNullOrEmpty(note) ? null : ControlPlaneAuditLog.Sha256Hex(note),
             Details: new { decision, taskKey = card.Key ?? card.Id, project = card.ProjectName, reviewer = reviewer.Name,
-                noteLength = note?.Length ?? 0 }));
+                noteLength = note?.Length ?? 0, operationId }));
     }
 
     /// <summary>
     /// The deciding person. The timeline shows the display name, as every
     /// operator move does; the audit names the stable user id.
     /// </summary>
-    private static ReviewerIdentity Reviewer(HttpContext context)
+    internal static ReviewerIdentity Reviewer(HttpContext context)
     {
-        if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human)
+        if (context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is not ServiceAccountPrincipal
+            && context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human)
             return new(human.User.Id, human.User.DisplayName, TimelineActors.Human(human.User.DisplayName),
                 TimelineActors.Human(human.User.Id));
         var actor = TaskCrudEndpoints.OperatorActor(context);
         var name = TimelineActors.IsHuman(actor) ? actor["human:".Length..] : actor;
-        return new(name, string.IsNullOrWhiteSpace(name) ? "The operator" : name, actor, actor);
+        return new(name, string.IsNullOrWhiteSpace(name) ? "The operator" : name, actor, actor, OperatorActorScope.Current);
     }
 
     private static IResult NotInHumanReview(string state) => Results.Json(new
@@ -153,7 +192,8 @@ public static class HumanReviewDecisionEndpoints
         message = $"Keep the note under {MaxNoteLength} characters.",
     });
 
-    private sealed record ReviewerIdentity(string Id, string Name, string TimelineActor, string AuditActor);
+    internal sealed record ReviewerIdentity(string Id, string Name, string TimelineActor, string AuditActor,
+        OperatorActor? Operator = null);
 }
 
 public sealed record HumanReviewDecisionRequest(string? Note);

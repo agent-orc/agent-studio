@@ -202,6 +202,10 @@ a picker below 760 px, keeping the checklist at the top of the content area.
 The root app initializes `ThemeService` before authentication so the auth gate
 uses the same saved or system-resolved light and dark tokens as Studio.
 
+Lane card titles are buttons. Enter or Space opens the focused task. In windowed
+lanes, arrow and paging keys move focus between titles. Tab reaches the card's
+other controls, and Shift+F10 opens its task actions menu.
+
 ## Manual task creation
 
 The create dialog resolves the selected project's `cliDefault` and
@@ -383,6 +387,24 @@ The Deploy area's Telemetry tab
 one environment with signals, last use, expiry and state, creates a token whose
 endpoint, protocol and headers it shows once, labels the deploy-managed token,
 and revokes a token after a confirming click.
+
+## Execution monitor
+
+Open **Settings → Operations** for the installation Execution monitor. It shows
+review claim gaps, queue age and reasons, refusal coverage, repairs with their
+observed follow-up claims, and delivered rounds for waiting and recently
+claimed cards. Queue rows show work from projects the caller can read. A
+workspace-wide watchdog count requires workspace-wide project read access.
+
+The monitor reads the sampled Structure execution history and the queue
+evidence projection every 30 seconds while visible. CPU is displayed as
+whole-host percent or container cores, with separate timestamps. Advertised
+limits, occupied slots and visible work use their own samples. The queue
+projection reads the canonical review round budget for up to 20 cards, with
+legacy review evidence fallback. Weekly quota forecasts come from recorded
+provider history every five minutes. A quota sample older than ten minutes
+or past its recorded reset is labelled stale. The monitor renders its last
+successful sample if a refresh fails.
 
 ## Workspace deployment dashboard
 
@@ -1412,7 +1434,7 @@ occur. It is not a claim about tunnel transfer time.
   `MANUAL_MOVE_LANES`, ordered by `LANE_PRESENTATIONS`; moves use
   `BoardMutationsService.changeStateFromDetail` for optimistic paint, Undo,
   and refusal rollback. Runner and exception lanes are never menu targets.
-- `frontend/src/app/services/cli-catalog.store.ts`: boot-hydrated CLI model
+- [`frontend/src/app/features/cli/services/cli-catalog.store.ts`](../../../frontend/src/app/features/cli/services/cli-catalog.store.ts): boot-hydrated CLI model
   catalog cache.
 - `frontend/src/app/features/orchestrator/state/orchestrator-composer-model.service.ts`:
   workspace-persistent GPT model and reasoning selection for the canonical

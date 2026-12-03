@@ -274,6 +274,23 @@
       border-color: var(--studio-border-strong);
       color: var(--studio-fg);
     }
+    @media (max-width: 480px) {
+      .column__header {
+        --studio-info-button-size: var(--studio-action-height-sm);
+        padding-bottom: var(--studio-spacing-1);
+      }
+      .column__collapse {
+        min-width: var(--studio-target-coarse-min);
+        min-height: var(--studio-target-coarse-min);
+      }
+      .column__archive-all, button.column__status-pill--mode {
+        min-height: var(--studio-action-height-sm);
+      }
+      .column__collapse:focus-visible {
+        outline: 2px solid var(--studio-accent);
+        outline-offset: -2px;
+      }
+    }
     @container lane (max-width: 260px) {
       .column__header { gap: var(--studio-spacing-1); }
       .column__title { min-width: 72px; }

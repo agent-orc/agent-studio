@@ -20,4 +20,6 @@ public enum ReviewTerminalOutcome
 
     /// <summary>The target-branch plan names a file absent from the delivery tree.</summary>
     DeliveryPredatesReviewPlan,
+
+    DeliveryMergeConflict,
 }

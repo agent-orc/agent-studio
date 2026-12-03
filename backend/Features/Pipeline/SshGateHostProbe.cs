@@ -90,8 +90,9 @@ public sealed class SshGateHostProbe : IGateHostProbe
         var count = new List<string>();
         // A worker keeps its exclusive lock through its wait and execution.
         // Use read-only handles so observation never creates a gate resource.
-        var command = "set -eu; n=0; for lock in " + RemoteGateTransport.Quote(options.Root)
-            + "/*/worker.lock; do [ -f \"$lock\" ] || continue; "
+        var command = "set -eu; root=" + RemoteGateTransport.Quote(options.Root)
+            + "; [ -d \"$root\" ] && [ -r \"$root\" ] && [ -x \"$root\" ] || exit 1; "
+            + "n=0; for lock in \"$root\"/*/worker.lock; do [ -f \"$lock\" ] || continue; "
             + "if flock -n -s -E 81 9 9<\"$lock\"; then :; "
             + "else status=$?; [ \"$status\" -eq 81 ] || exit \"$status\"; n=$((n+1)); fi; done; printf '%s\\n' \"$n\"";
         await _runProcess("ssh", RemoteGateTransport.SshArguments(options.Host, command),

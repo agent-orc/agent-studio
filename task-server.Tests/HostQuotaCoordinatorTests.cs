@@ -31,6 +31,22 @@ public sealed class HostQuotaCoordinatorTests
     }
 
     [Fact]
+    public void ChangedAccountDiscardsItsOutstandingProbeAndReleasesItsLease()
+    {
+        var coordinator = new HostQuotaCoordinator();
+        var hosts = new HashSet<string> { "host-a", "host-b" };
+        var fallback = ProviderAccountDigest.Create("codex", null);
+        var request = new HostQuotaClaimRequest("i-a", "codex", fallback);
+        var claim = coordinator.Claim("host-a", request, Now, true, hosts, AccountOne);
+        Assert.True(claim.Granted);
+        Assert.False(coordinator.Report("host-a", new("i-a", "codex", fallback, claim.ProbeId!,
+            Now, null, null, [new("Weekly", 30, null, null)], null), Now, true, fallback));
+        Assert.Empty(coordinator.Readings());
+        Assert.True(coordinator.Claim("host-b", request with { InstanceId = "i-b" }, Now, true,
+            hosts, AccountOne).Granted);
+    }
+
+    [Fact]
     public void FiveHealthyHostsProduceOneReadingPerTtl()
     {
         var coordinator = new HostQuotaCoordinator();

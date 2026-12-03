@@ -38,15 +38,24 @@ public sealed class ReviewClaimEmptyWarningTests
             Now.AddMinutes(6).Add(ReviewClaimEmptyWarning.RepeatInterval)));
     }
 
+    public static IEnumerable<object[]> EmptyReasons => typeof(ReviewClaimEmptyReasons)
+        .GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+        .Select(reason => new[] { reason.GetRawConstantValue()! })
+        .Append([null!]);
+
     [Theory]
-    [InlineData("empty", ReviewClaimEmptyReasons.QueueEmpty)]
-    [InlineData("empty", null)]
-    [InlineData("claimed", null)]
-    public void Other_claim_answers_stay_quiet(string status, string? reason)
+    [MemberData(nameof(EmptyReasons))]
+    public void Every_empty_reason_logs_on_change_and_ignores_message_churn(string? reason)
     {
         var warning = new ReviewClaimEmptyWarning();
+        var claim = new ReviewClaimResponse("empty", Reason: reason, Message: "first message");
 
-        Assert.Null(warning.Next(new ReviewClaimResponse(status, Reason: reason), Now));
+        Assert.Contains($"reason={reason ?? "unspecified"}", warning.Next(claim, Now));
+        Assert.Null(warning.Next(claim with { Message = "changed message" }, Now.AddMinutes(1)));
+        Assert.NotNull(warning.Next(claim with { Reason = "another-reason" }, Now.AddMinutes(2)));
+        Assert.NotNull(warning.Next(claim, Now.AddMinutes(3)));
+        Assert.Null(warning.Next(new ReviewClaimResponse("claimed"), Now.AddMinutes(4)));
+        Assert.NotNull(warning.Next(claim, Now.AddMinutes(5)));
     }
 
     [Fact]

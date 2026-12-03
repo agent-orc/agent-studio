@@ -24,6 +24,7 @@ import { NotificationService } from '@studio/ui/services/notification.service';
 const MUTATING_METHODS = new Set(['POST', 'PUT', 'DELETE', 'PATCH']);
 const READ_ONLY_POST_URLS = new Set([
   '/api/tasks/reference-status',
+  '/api/operator/attention/detail',
   '/api/token-pricing/calculate',
   // ES-3: the confirmation page looks a terminal code up right after sign-in,
   // before the live-update socket connects. The lookup changes nothing.

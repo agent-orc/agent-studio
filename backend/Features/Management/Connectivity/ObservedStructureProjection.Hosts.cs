@@ -36,7 +36,10 @@ public static partial class ObservedStructureProjection
     ];
 
     public static string RoleOf(RunnerCapabilitySnapshotDto report)
-        => report.Telemetry?.Structure?.Role is "coding" or "review" or "post" or "gate" ? report.Telemetry.Structure.Role
+        => RoleOf(report, report.Telemetry?.Structure);
+
+    internal static string RoleOf(RunnerCapabilitySnapshotDto report, HostStructureReading? structure)
+        => structure?.Role is "coding" or "review" or "post" or "gate" ? structure.Role
             : report.Capabilities.Any(capability => capability.Key is CapabilityProtocol.ReviewExecutor
             or ReviewCapabilities.ReviewExecutor) ? "review"
             : report.Capabilities.Any(capability => capability.Key == GateCapabilities.Executor) ? "gate" : "coding";
@@ -163,6 +166,7 @@ public static partial class ObservedStructureProjection
     private static void AddHostConnection(List<StructureLink> links, string from, string api,
         IReadOnlyList<RunnerCapabilitySnapshotDto> reports, DateTime now)
     {
+        var id = StructureLink.IdFor(from, api, "control");
         var telemetry = reports.Select(r => r.Telemetry).OfType<HostTelemetrySnapshotDto>().ToArray();
         var control = telemetry.Where(t => t.TaskServerConnectionStatus != "unknown").MaxBy(t => t.ObservedAt);
         var receiver = reports.Where(r => r.Telemetry?.Peer is not null)
@@ -181,12 +185,10 @@ public static partial class ObservedStructureProjection
                 links[existing] = links[existing] with { Kind = "runner-to-server", Observation = observation, Facts = facts };
             else
                 links.Add(new(from, api, "runner-to-server", control is null ? "Runner connection" : "Task Server connection",
-                    control is null ? sample.ObservedBy : ReportRef, observation,
-                    StructureLink.IdFor(from, api, control is null ? "runner-to-server" : "control"), facts));
+                    control is null ? sample.ObservedBy : ReportRef, observation, id, facts));
             return;
         }
 
-        var id = StructureLink.IdFor(from, api, "control");
         if (control is null || links.Any(link => link.Id == id)) return;
         var stale = now - control.ObservedAt > Fresh;
         var health = stale ? "stale" : control.TaskServerConnectionStatus is "reachable" or "connected" ? "up" : "down";

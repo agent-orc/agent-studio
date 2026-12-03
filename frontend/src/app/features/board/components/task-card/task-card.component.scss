@@ -71,14 +71,6 @@
         span { color: var(--studio-fg-strong); font-weight: 700; }
       }
     }
-    /* Keyboard focus: the card is tabbable (tabindex=0) so the context menu —
-       now the only place Delete lives — is reachable via the Menu key /
-       Shift+F10 without a mouse. Show a clear accent ring on keyboard focus,
-       suppressed for mouse clicks via :focus-visible. */
-    .task-card:focus-visible {
-      outline: 2px solid var(--studio-accent);
-      outline-offset: 2px;
-    }
     /* Drag-source: while a card is being dragged, dim it to ~55% so the
        drag-image (browser-rendered ghost) reads as the active object.
        The transition above handles the smooth restore on release. */
@@ -326,6 +318,22 @@
       font-weight: var(--studio-card-title-weight);
       line-height: var(--studio-card-title-lh);
       color: var(--studio-fg);
+    }
+    .task-card__title-text {
+      max-width: 100%;
+      padding: var(--studio-spacing-0);
+      border: 0;
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      text-align: start;
+      cursor: pointer;
+      overflow-wrap: anywhere;
+
+      &:focus-visible {
+        outline: 2px solid var(--studio-accent);
+        outline-offset: 2px;
+      }
     }
     // AGT-2795: decision kind badge. A pending decision waits on a person, an
     // acute state, so it reads in the warn register as a full tint (R1: no

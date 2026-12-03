@@ -30,6 +30,32 @@ public sealed record RemoteDeliveryIntegrationDecision(
 /// </summary>
 public static class RemoteDeliveryIntegrationPolicy
 {
+    public static bool AdmitsEngineTransition(string? action)
+        => action is nameof(TransitionAction.AcceptAndIntegrate) or nameof(TransitionAction.DegradeWithFollowUp);
+
+    public static string? ReplayRefusal(RemoteDeliveryReplayAdmissionFacts facts)
+    {
+        if (facts.DecisionPending) return "review-admission-pending";
+        if (!facts.CurrentDelivery) return "review-admission-obsolete";
+        if (facts.HasDeliverySettlement && !facts.IntegrationAdmitted)
+            return "review-admission-refused";
+        if (!facts.HasEngineDecision)
+            return facts.LiteralPass ? null : "review-admission-missing";
+        if (!facts.HasDeliverySettlement || !AdmitsEngineTransition(facts.EngineAction))
+            return "review-admission-refused";
+        return facts.EngineAction == nameof(TransitionAction.DegradeWithFollowUp) && !facts.FollowUpRouted
+            ? "review-admission-follow-up-pending" : null;
+    }
+
+    public static string ExplainReplayRefusal(string code) => code switch
+    {
+        "review-admission-pending" => "The review or integration admission decision is still pending.",
+        "review-admission-obsolete" => "The admission receipt no longer matches the current review, delivery or integration branch.",
+        "review-admission-refused" => "The settled decision did not admit this delivery to integration.",
+        "review-admission-follow-up-pending" => "The admission still owes its linked follow-up routing receipt.",
+        _ => "The current review has no settled integration admission to reuse.",
+    };
+
     public static RemoteDeliveryIntegrationDecision Decide(
         bool hasSettledResultEnvelope,
         string? reviewOutcome,
@@ -116,6 +142,16 @@ public static class RemoteDeliveryIntegrationPolicy
             + (integrationBranchDefect ? " A gate was already red on the integration branch; its defect remains recorded." : ""));
     }
 }
+
+public sealed record RemoteDeliveryReplayAdmissionFacts(
+    bool LiteralPass,
+    bool CurrentDelivery,
+    bool DecisionPending,
+    bool HasDeliverySettlement,
+    bool IntegrationAdmitted,
+    bool HasEngineDecision,
+    string? EngineAction,
+    bool FollowUpRouted);
 
 public enum ReviewMeasurementDisposition
 {
@@ -254,6 +290,9 @@ public static class ReviewMeasurementPolicy
         if (Contract.ReviewCheckoutReadPolicy.IsFailure(request))
             return request;
 
+        var incomplete = plan?.Commands.Where(command => command.RequiredTests is not null)
+            .Select(command => (Command: command, Reason: Contract.ReviewRequiredTestPolicy.Missing(command, request)))
+            .Where(item => item.Reason is not null).ToArray() ?? [];
         var commands = request.Commands.Select(command => IsRedBaseline(
             plan?.Commands.FirstOrDefault(step => step.StepId == command.StepId), command, request.Commands)
             ? command with { Diagnosis = new("IntegrationBranchDefect", 1,
@@ -271,6 +310,24 @@ public static class ReviewMeasurementPolicy
             };
         }).ToArray();
         var normalized = Contract.ReviewReportDiagnosisPolicy.Normalize(request with { Commands = commands, Verdicts = verdicts }, plan);
+        if (incomplete.Length > 0)
+        {
+            var missing = incomplete.Select(item => new Contract.ReviewVerdictDto(item.Command.Aspect,
+                "concerns", Contract.ReviewRequiredTestPolicy.Incomplete, $"{item.Command.StepId}: {item.Reason}",
+                $"command:{item.Command.StepId}", "completed required tests")).ToArray();
+            var priorSummary = request.Outcome == "ReviewInfra" ? request.Summary : null;
+            var details = missing.Select(verdict => verdict.Summary)
+                .Where(detail => priorSummary?.Contains(detail, StringComparison.Ordinal) != true);
+            normalized = normalized with
+            {
+                Outcome = "ReviewInfra",
+                FailureClassification = request.Outcome == "ReviewInfra" && request.FailureClassification is not null
+                    ? request.FailureClassification : Contract.ReviewRequiredTestPolicy.Incomplete,
+                Summary = string.Join(" ", new[] { priorSummary }.Concat(details).Where(summary => !string.IsNullOrEmpty(summary))),
+                Verdicts = normalized.Verdicts.Where(verdict => !incomplete.Any(item =>
+                    verdict.Aspect == item.Command.Aspect && CitesStep(verdict, item.Command.StepId))).Concat(missing).ToArray(),
+            };
+        }
         // Citation and diff normalization above may downgrade a purported
         // product block. Only a still-blocking, confirmed product finding wins.
         if (normalized.Verdicts.Any(verdict => verdict.Diagnosis?.ChargesCard == true
@@ -280,13 +337,19 @@ public static class ReviewMeasurementPolicy
                     ? normalized.FailureClassification ?? "ReviewFinding"
                     : Contract.DeliveryFailureDiagnosis.Product,
                 Summary = Summary(plan, normalized.Verdicts) };
+        if (incomplete.Length > 0) return normalized;
         // Settlement shares the deterministic build/test dispositions with
         // delivery admission. Semantic aspects keep their grading path: a
         // reviewer concern or an omitted aspect verdict is not an incomplete
         // measurement, so an actionable concern still reaches its fix round
         // and the settled attempt is recorded as a delivered round (AGT-4243).
-        var gates = Measurements(plan, normalized.Verdicts)
-            .Where(item => IsBuildTestAspect(item.Aspect)).ToArray();
+        var measurements = Measurements(plan, normalized.Verdicts);
+        if (request.Outcome == "ReviewInfra" && !string.IsNullOrWhiteSpace(request.FailureClassification)
+            && normalized.Outcome is "Pass" or "IntegrationBranchDefect"
+            && measurements.Any(item => item.Disposition == ReviewMeasurementDisposition.MissingVerdict))
+            return normalized with { Outcome = "ReviewInfra", FailureClassification = request.FailureClassification,
+                Summary = request.Summary };
+        var gates = measurements.Where(item => IsBuildTestAspect(item.Aspect)).ToArray();
         if (normalized.Outcome is "Pass" or "IntegrationBranchDefect" && gates.Length > 0)
         {
             var outcome = gates.Any(item => item.Disposition == ReviewMeasurementDisposition.ProductFailure)

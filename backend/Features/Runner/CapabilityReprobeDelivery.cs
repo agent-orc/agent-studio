@@ -19,6 +19,8 @@ public static class CapabilityReprobeDelivery
                 || context.HttpContext.GetRouteValue("runnerId") is not string runnerId)
                 return result;
             var registry = context.HttpContext.RequestServices.GetRequiredService<V1ReviewExecutorRegistry>();
+            if (context.Arguments.OfType<Contract.ReviewClaimRequest>().FirstOrDefault() is { } request)
+                registry.ObserveReviewClaim(runnerId, request.InstanceId, response);
             return registry.TakeReprobeRequests(runnerId) is { } keys
                 ? TypedResults.Ok(response with { ReprobeCapabilities = Merge(response.ReprobeCapabilities, keys) })
                 : result;

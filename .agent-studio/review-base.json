@@ -2,7 +2,17 @@
   {
     "suite": "backend-routine",
     "paths": ["*"],
-    "category": "ReviewBase"
+    "category": "ReviewBase",
+    "requiredClasses": [
+      "AgentStudio.Tests.CliInvocationCentralizationGuardTests",
+      "AgentStudio.Tests.WikiPathCentralizationGuardTests",
+      "AgentStudio.Tests.OperatorDecisionPublisherTests",
+      "AgentStudio.Tests.ConceptPipelineTests",
+      "AgentStudio.Tests.ReviewClaimCapabilityRegistrationTests",
+      "AgentStudio.Tests.QuotaFallbackCrossPathTests",
+      "AgentStudio.Tests.PrivateRepositoryReviewClaimTests",
+      "AgentStudio.Tests.MonolithOrchestrationEndpointTests"
+    ]
   },
   {
     "suite": "orchestrator-engine-routine",

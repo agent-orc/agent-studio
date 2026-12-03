@@ -48,7 +48,8 @@ public sealed record RunLeaseHeartbeatRequest(
     string? AttemptId = null,
     long? AuthorityEpoch = null,
     string? IdempotencyKey = null,
-    string? StartedPromptSha256 = null);
+    string? StartedPromptSha256 = null,
+    bool Finalizing = false);
 
 /// <summary>
 /// Release: drops the lease only for the matching current holder; the fencing
@@ -209,7 +210,8 @@ public sealed record RunSpecDto(
     int? RunTimeoutSeconds = null,
     string? RunTimeoutSource = null,
     string? TaskTitle = null,
-    bool AllowWebAccess = false);
+    bool AllowWebAccess = false,
+    int? StatusCommandIntervalSeconds = null);
 
 /// <summary>Result of one daemon pickup poll.</summary>
 public sealed record RunnerClaimResponse(

@@ -56,6 +56,7 @@ internal static class AuthorCheckEndpoints
             try
             {
                 var source = await store.ReadAuthorCheckSourceAsync(attemptId, request, ct);
+                context.Response.Headers.CacheControl = "no-store";
                 return Results.Bytes(source, "application/octet-stream");
             }
             catch (Exception exception) { return TaskServerEndpoints.MapError(exception); }
@@ -97,13 +98,13 @@ internal sealed class AuthorCheckSweep(TaskServerStore store, ILogger<AuthorChec
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(10));
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        do
         {
             try { await store.SweepAuthorChecksAsync(stoppingToken); }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
                 log.LogWarning(ex, "Author-check cleanup will retry on the next sweep");
             }
-        }
+        } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
 }

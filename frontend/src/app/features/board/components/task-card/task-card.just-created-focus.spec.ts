@@ -25,7 +25,7 @@ describe('TaskCardComponent just-created focus (AGT-3834)', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     await Promise.resolve();
-    return fixture.nativeElement.querySelector('[data-testid="task-card"]') as HTMLElement;
+    return fixture.nativeElement.querySelector('[data-testid="task-card-open"]') as HTMLElement;
   }
 
   it('focuses the just-created card when focus was dropped to the body', async () => {

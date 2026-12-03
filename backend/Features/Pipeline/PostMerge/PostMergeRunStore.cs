@@ -65,7 +65,10 @@ public sealed class PostMergeRunStore
             var version = CanonicalFields.Sha256Hex([state.LastGreenSha, window?.TipSha,
                 window?.OpenedAtUtc?.ToString("O"), window?.AdmissionReason, waitingSince?.ToString("O"),
                 .. receipts.Select(receipt => receipt.TipSha)]);
-            var evidence = new PostMergeAcceptanceEvidence(receipts, state.LastGreenSha, window, waitingSince, version);
+            var active = state.ActiveRun is { Status: "running" } run
+                ? new PostMergeRunSummary(run.Id, run.Kind, run.Status, run.TipSha, run.StartedAtUtc, run.ExecutionHost)
+                : null;
+            var evidence = new PostMergeAcceptanceEvidence(receipts, state.LastGreenSha, window, waitingSince, version, active);
             _acceptance[projectId] = (file.LastWriteTimeUtc, file.Length, evidence);
             return evidence;
         }
@@ -335,9 +338,10 @@ public sealed class PostMergeRunStore
     {
         directory = "";
         index = -1;
-        // Both UNC spellings include a host and share before any directories.
-        // A single leading slash is POSIX, where a backslash is literal.
-        var forwardUnc = path.StartsWith("//", StringComparison.Ordinal);
+        // Exactly two leading forward slashes denote UNC. Other absolute POSIX
+        // prefixes keep backslashes literal, even in the first directory name.
+        var forwardUnc = path.StartsWith("//", StringComparison.Ordinal)
+            && !path.StartsWith("///", StringComparison.Ordinal);
         if (forwardUnc && path.Contains('\\'))
             return false;
         var unc = forwardUnc || path.StartsWith(@"\\", StringComparison.Ordinal);
@@ -481,7 +485,7 @@ public sealed class PostMergeRunStore
 }
 
 internal sealed record PostMergeAcceptanceEvidence(IReadOnlyList<PostMergeLastReport> GreenReceipts,
-    string? LastGreenSha, PostMergeWindowObservation? PendingWindow, DateTimeOffset? AdmissionWaitingSinceUtc, string Version);
+    string? LastGreenSha, PostMergeWindowObservation? PendingWindow, DateTimeOffset? AdmissionWaitingSinceUtc, string Version, PostMergeRunSummary? ActiveRun);
 
 public sealed record PostMergeCustody(string RunId, string Owner, long Fence, DateTimeOffset ExpiresAtUtc, string? RecoveryId = null);
 

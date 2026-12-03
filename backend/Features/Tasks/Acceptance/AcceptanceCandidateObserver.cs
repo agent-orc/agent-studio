@@ -50,11 +50,16 @@ internal sealed class AcceptanceCandidateObserver(
                 try
                 {
                     Reconcile(all, stoppingToken);
-                    if (all) reconcileAt = now + ReconciliationInterval;
+                    if (all)
+                    {
+                        events.AcceptanceReconciled = true;
+                        reconcileAt = now + ReconciliationInterval;
+                    }
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     logger.LogWarning(ex, "Acceptance candidate reconciliation failed.");
+                    events.AcceptanceReconciled = false;
                     reconcileAt = now + TimeSpan.FromSeconds(5);
                 }
 
@@ -171,7 +176,7 @@ internal sealed class AcceptanceCandidateObserver(
     private void Publish(string project, AcceptanceCandidate? previous, AcceptanceCandidate current)
     {
         if (current.MatchingOpportunityId(previous) is not null) return;
-        if (previous is not null && (previous.Status == "available" || current.EvidenceFingerprint is null))
+        if (previous is not null)
         {
             var status = current.Status is "missed" or "completed" ? current.Status : "superseded";
             var closed = previous with

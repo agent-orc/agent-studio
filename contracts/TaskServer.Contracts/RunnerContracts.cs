@@ -17,7 +17,10 @@ public sealed record FollowUpDeliveryDto(
     DateTime SavedAt,
     string SavedReason,
     string? Author = null,
-    string? ClaimId = null);
+    string? ClaimId = null)
+{
+    public const string DiagnosticRecoveryReason = "operator-diagnostic";
+}
 
 public static class FollowUpPromptDigest
 {
@@ -80,13 +83,41 @@ public sealed record RuntimeCapacitySettingsDto(
     string RampStrategy,
     long Version,
     DateTime UpdatedAt,
-    long AllocationVersion = 0);
+    long AllocationVersion = 0,
+    PhysicalReservationProfile? PhysicalReservation = null,
+    string? PhysicalHostId = null);
 
 public sealed record UpdateRuntimeCapacitySettingsRequest(
     int MaxParallelism,
     int TargetLoadPercent,
     string RampStrategy,
-    long ExpectedVersion);
+    long ExpectedVersion,
+    PhysicalReservationProfile? PhysicalReservation = null);
+
+/// <summary>Authority-owned CPU ceiling and fixed per-role charges, in half-cores.</summary>
+public sealed record PhysicalReservationProfile(
+    int CpuHalfCores,
+    int BridgeGateHalfCores,
+    IReadOnlyList<string> SiblingHostIds,
+    int CodingHalfCores = 4,
+    int ReviewHalfCores = 4,
+    int PostHalfCores = 2,
+    int GateHalfCores = 12,
+    PhysicalResourceProfile? Resources = null);
+
+/// <summary>Aggregate and bridge ceilings, with immutable per-half-core launch limits.</summary>
+public sealed record PhysicalResourceProfile(
+    long MemoryBytes,
+    int TasksMax,
+    long MemoryBytesPerHalfCore,
+    int TasksPerHalfCore,
+    long BridgeGateMemoryBytes = 0,
+    int BridgeGateTasksMax = 0);
+
+public sealed record PhysicalLaunchLimits(long MemoryBytes, int TasksMax);
+
+public sealed record PhysicalHostGrant(string HostId, long AllocationVersion, int HalfCores,
+    PhysicalLaunchLimits? Limits = null);
 
 /// <summary>
 /// Server-owned project admission policy for one execution host. The Task
@@ -126,7 +157,8 @@ public sealed record ClaimRequest(
     RunnerProcessInventory? Inventory = null,
     IReadOnlyList<string>? RequiredCapabilities = null,
     int? EffectiveMaxParallelism = null,
-    long? RuntimeCapacityAppliedVersion = null);
+    long? RuntimeCapacityAppliedVersion = null,
+    bool PhysicalLaunchReady = false);
 
 public sealed record ClaimResponse(
     string Status,
@@ -151,7 +183,10 @@ public sealed record ClaimResponse(
     // AGT-3061: why the base was recorded. "review-fix-round" (D17) makes the
     // base required for the worktree; see ContinuationBaseReasons.
     string? ContinuationBaseReason = null,
-    SelectionResult? ModelSelection = null);
+    SelectionResult? ModelSelection = null,
+    PhysicalHostGrant? PhysicalGrant = null,
+    int? StatusCommandIntervalSeconds = null,
+    SelectionPins? PrimaryRoute = null);
 
 /// <summary>A run-scoped sibling route selected after a provider refusal.</summary>
 public sealed record ProviderModelFallback(

@@ -264,7 +264,8 @@ public sealed class HumanReviewEscalation
         AttemptWriteReference? authorityWrite = null,
         string? statusDetail = null,
         string? expectedSourceState = null,
-        string? parkDetail = null)
+        string? parkDetail = null,
+        Func<IDisposable?>? acquireMoveGuard = null)
     {
         var integrationWait = await _transitions.TryWaitForIntegrationAsync(
             jobId, watchPath, category, reason, ct, authorityWrite, expectedSourceState);
@@ -276,8 +277,15 @@ public sealed class HumanReviewEscalation
         // reviewable evidence at the source instead of a verdict-less card.
         // A card outside the expected source lane gets no verdict stub: its
         // move is refused and the card keeps its own Result.
-        if (!string.IsNullOrWhiteSpace(beforeFolder) && InSourceLane(jobId, watchPath, beforeFolder, expectedSourceState))
+        if (acquireMoveGuard is null && !string.IsNullOrWhiteSpace(beforeFolder) && InSourceLane(jobId, watchPath, beforeFolder, expectedSourceState))
             WriteStatusStubIfMissing(beforeFolder, category, reason, statusDetail, parkDetail);
+        IDisposable? GuardAndWriteStatus(TaskInfo source)
+        {
+            var guard = acquireMoveGuard!();
+            if (guard is not null)
+                WriteStatusStubIfMissing(source.FolderPath, category, reason, statusDetail, parkDetail);
+            return guard;
+        }
         var outcome = await _transitions.MoveAsync(
             jobId,
             TaskStates.Escalated,
@@ -291,7 +299,8 @@ public sealed class HumanReviewEscalation
             // move (an operator drag, a follow-up) refuses the escalation.
             expectedSourceState: expectedSourceState,
             transitionCause: LaneChangeCauses.Escalated,
-            transitionDetail: parkDetail ?? category);
+            transitionDetail: parkDetail ?? category,
+            acquireMoveGuard: acquireMoveGuard is null ? null : GuardAndWriteStatus);
         if (outcome.Status == MoveJobStatus.Success)
         {
             RecordPostMergeAttributionEscalation(project, jobId, category);

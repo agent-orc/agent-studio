@@ -13,13 +13,15 @@ WorkingDirectory=/var/lib/agent-host
 Environment=HOME=/var/lib/agent-host
 Environment="PATH=/var/lib/agent-host/.dotnet/tools:/var/lib/agent-host/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 ExecStart=/opt/agent-host/current/agent-host host-agent run /etc/agent-runner/host-agent.json
+# Acceptance probes are daemon-owned and must end even after a forced stop.
+ExecStopPost=/opt/agent-host/current/agent-host model-probe-cleanup --help
 Restart=on-failure
 RestartSec=10s
 TimeoutStopSec=120s
 KillSignal=SIGTERM
 # Detached workers must survive a host-agent restart for fenced reattachment.
 KillMode=process
-Delegate=cpu pids
+Delegate=cpu pids memory
 DelegateSubgroup=daemon
 PrivateTmp=false
 NoNewPrivileges=true

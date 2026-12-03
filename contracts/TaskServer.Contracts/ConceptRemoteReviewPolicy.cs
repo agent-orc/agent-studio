@@ -112,6 +112,7 @@ public static class ConceptRemoteReviewPolicy
             BriefSha256 = subjectBriefSha256,
             SkippedAspects = plan.SkippedAspects,
         };
+        if (report.Outcome == ReviewOutcomeKinds.DeliveryMergeConflict) return report;
         if (string.IsNullOrWhiteSpace(subjectBriefSha256)
             || string.IsNullOrWhiteSpace(currentBriefSha256))
             return Fail(report, "The concept brief version is unavailable; concept-fit cannot establish requirement fit.");

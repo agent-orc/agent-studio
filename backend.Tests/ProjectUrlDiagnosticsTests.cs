@@ -8,6 +8,8 @@ namespace AgentStudio.Tests;
 
 public sealed class ProjectUrlDiagnosticsTests : IDisposable
 {
+    private static readonly IPAddress PublicAddress = IPAddress.Parse("93.184.216.34");
+    private const string PublicUrl = "http://preview.example:4184/app";
     private readonly string _root = Path.Combine(Path.GetTempPath(), "url-diagnostics-" + Guid.NewGuid().ToString("N"));
 
     public ProjectUrlDiagnosticsTests() => Directory.CreateDirectory(_root);
@@ -103,6 +105,115 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
 
         Assert.Equal(ProjectUrlDiagnosisClasses.InvalidConfiguration, result.Classification);
         Assert.False(result.ProcessCreated);
+    }
+
+    [Theory]
+    [InlineData(false, ProjectUrlDiagnosisClasses.NotStarted)]
+    [InlineData(true, ProjectUrlDiagnosisClasses.PortNeverOpened)]
+    public async Task Reachability_DeniedResolvedAddressNeverReachesSocketFactory(bool startup, string classification)
+    {
+        var hosts = new List<string>();
+        var connections = new List<IPEndPoint>();
+        var connector = new ProjectUrlDestinationConnector((host, _) =>
+        {
+            hosts.Add(host);
+            return Task.FromResult<IPAddress[]>([IPAddress.Parse("10.0.0.5")]);
+        }, (endpoint, _) =>
+        {
+            connections.Add(endpoint);
+            return Task.FromResult<Stream>(new MemoryStream());
+        });
+        using var service = new ProjectUrlProcessService(NullLogger<ProjectUrlProcessService>.Instance,
+            new UnusedHttpClientFactory(), connector);
+        var url = Url(IdleCommand()) with
+        {
+            Url = PublicUrl,
+            StartRule = new() { Command = IdleCommand(), Port = 4185, StartupTimeoutSeconds = 2 },
+        };
+        var project = Project() with { Urls = [url] };
+
+        var result = startup
+            ? await service.TestAsync(project, url, CancellationToken.None)
+            : await service.ProbeAsync(project, url, CancellationToken.None);
+
+        Assert.NotEmpty(hosts);
+        Assert.All(hosts, host => Assert.Equal("preview.example", host));
+        Assert.Empty(connections);
+        Assert.Equal(classification, result.Classification);
+        Assert.False(result.PortReachable);
+    }
+
+    [Theory]
+    [InlineData(4184, ProjectUrlDiagnosisClasses.Running)]
+    [InlineData(4185, ProjectUrlDiagnosisClasses.PortNeverOpened)]
+    public async Task Startup_OnlyUsesTheOwnedLocalOriginAtTheEffectivePort(int port, string classification)
+    {
+        var connections = new List<IPEndPoint>();
+        var connector = new ProjectUrlDestinationConnector((_, _) => Task.FromResult<IPAddress[]>([IPAddress.Loopback]),
+            (endpoint, _) =>
+            {
+                connections.Add(endpoint);
+                return Task.FromResult<Stream>(new MemoryStream());
+            });
+        var url = new ProjectUrlRecord
+        {
+            Id = "url-1", Url = "http://localhost:4184/app",
+            StartRule = new() { Command = IdleCommand(), Port = port, StartupTimeoutSeconds = 2 },
+        };
+        var project = Project() with { Urls = [url] };
+        using var service = new ProjectUrlProcessService(NullLogger<ProjectUrlProcessService>.Instance,
+            new StubHttpClientFactory(() => HtmlResponse(HttpStatusCode.OK, "<main>Ready</main>")),
+            connector, findProject: _ => project, portInspector: new UnoccupiedPortInspector());
+
+        var result = await service.TestAsync(project, url, CancellationToken.None);
+
+        Assert.Equal(classification, result.Classification);
+        if (port == 4184)
+        {
+            Assert.Equal(new IPEndPoint(IPAddress.Loopback, port), Assert.Single(connections));
+            Assert.True(result.PortReachable);
+            Assert.Equal(200, result.HttpStatus);
+        }
+        else
+        {
+            Assert.Empty(connections);
+            Assert.False(result.PortReachable);
+            Assert.Null(result.HttpStatus);
+        }
+    }
+
+    [Theory]
+    [InlineData(false, ProjectUrlDiagnosisClasses.NotStarted)]
+    [InlineData(true, ProjectUrlDiagnosisClasses.PortNeverOpened)]
+    public async Task Reachability_DeniedHttpConnectionClearsSuccessfulTcpProbe(bool startup, string classification)
+    {
+        var resolutions = 0;
+        var connections = new List<IPEndPoint>();
+        var connector = new ProjectUrlDestinationConnector((_, _) =>
+                Task.FromResult<IPAddress[]>([++resolutions == 1 ? PublicAddress : IPAddress.Loopback]),
+            (endpoint, _) =>
+            {
+                connections.Add(endpoint);
+                return Task.FromResult<Stream>(new MemoryStream());
+            });
+        using var service = new ProjectUrlProcessService(NullLogger<ProjectUrlProcessService>.Instance,
+            new CheckedHttpClientFactory(connector), connector);
+        var url = Url(IdleCommand()) with
+        {
+            Url = PublicUrl,
+            StartRule = new() { Command = IdleCommand(), Port = 4185, StartupTimeoutSeconds = 2 },
+        };
+        var project = Project() with { Urls = [url] };
+
+        var result = startup
+            ? await service.TestAsync(project, url, CancellationToken.None)
+            : await service.ProbeAsync(project, url, CancellationToken.None);
+
+        Assert.True(resolutions >= 2);
+        Assert.Equal(new IPEndPoint(PublicAddress, 4185), Assert.Single(connections));
+        Assert.Equal(classification, result.Classification);
+        Assert.False(result.PortReachable);
+        Assert.Null(result.HttpStatus);
     }
 
     // MachineBound 22.07.: startet einen echten Kindprozess und reserviert einen Port; timing-/lastabhaengig.
@@ -281,35 +392,29 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
         Assert.Equal(ProjectUrlDiagnosisClasses.Timeout, result.Classification);
     }
 
-    // MachineBound 22.07.: bindet einen echten Loopback-TCP-Port und macht einen echten TCP-Connect.
-    [Trait("Category", "MachineBound")]
     [Fact]
     public async Task ProbeAsync_HttpErrorIsNotRunning()
     {
-        using var listener = ListeningPort(out var port);
-        var service = Service(() => HtmlResponse(HttpStatusCode.ServiceUnavailable, "<main>Unavailable</main>"));
+        using var service = Service(() => HtmlResponse(HttpStatusCode.ServiceUnavailable, "<main>Unavailable</main>"));
 
-        var result = await service.ProbeAsync(Project(), UrlAt(port), CancellationToken.None);
+        var result = await service.ProbeAsync(Project(), new ProjectUrlRecord { Id = "url-1", Url = PublicUrl }, CancellationToken.None);
 
         Assert.Equal(ProjectUrlDiagnosisClasses.HttpError, result.Classification);
         Assert.Equal(503, result.HttpStatus);
         Assert.False(result.ContentReady);
     }
 
-    // MachineBound 22.07.: bindet einen echten Loopback-TCP-Port und macht einen echten TCP-Connect.
-    [Trait("Category", "MachineBound")]
     [Fact]
     public async Task ProbeAsync_ExplicitFramePolicyIsNotRenderable()
     {
-        using var listener = ListeningPort(out var port);
-        var service = Service(() =>
+        using var service = Service(() =>
         {
             var response = HtmlResponse(HttpStatusCode.OK, "<main>Ready</main>");
             response.Headers.TryAddWithoutValidation("X-Frame-Options", "DENY");
             return response;
         });
 
-        var result = await service.ProbeAsync(Project(), UrlAt(port), CancellationToken.None);
+        var result = await service.ProbeAsync(Project(), new ProjectUrlRecord { Id = "url-1", Url = PublicUrl }, CancellationToken.None);
 
         Assert.Equal(ProjectUrlDiagnosisClasses.ContentNotRenderable, result.Classification);
         Assert.True(result.ContentReady);
@@ -317,30 +422,24 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
         Assert.Contains("X-Frame-Options", result.FramePolicy);
     }
 
-    // MachineBound 22.07.: bindet einen echten Loopback-TCP-Port und macht einen echten TCP-Connect.
-    [Trait("Category", "MachineBound")]
     [Fact]
     public async Task ProbeAsync_BlankHtmlIsNotRenderable()
     {
-        using var listener = ListeningPort(out var port);
-        var service = Service(() => HtmlResponse(HttpStatusCode.OK, "<html><head><title>Blank</title></head><body></body></html>"));
+        using var service = Service(() => HtmlResponse(HttpStatusCode.OK, "<html><head><title>Blank</title></head><body></body></html>"));
 
-        var result = await service.ProbeAsync(Project(), UrlAt(port), CancellationToken.None);
+        var result = await service.ProbeAsync(Project(), new ProjectUrlRecord { Id = "url-1", Url = PublicUrl }, CancellationToken.None);
 
         Assert.Equal(ProjectUrlDiagnosisClasses.ContentNotRenderable, result.Classification);
         Assert.False(result.ContentReady);
         Assert.False(result.IframeReady);
     }
 
-    // MachineBound 22.07.: bindet einen echten Loopback-TCP-Port und macht einen echten TCP-Connect.
-    [Trait("Category", "MachineBound")]
     [Fact]
     public async Task ProbeAsync_RenderableHtmlRequiresTcpAndHttpEvidence()
     {
-        using var listener = ListeningPort(out var port);
-        var service = Service(() => HtmlResponse(HttpStatusCode.OK, "<main>Ready</main>"));
+        using var service = Service(() => HtmlResponse(HttpStatusCode.OK, "<main>Ready</main>"));
 
-        var result = await service.ProbeAsync(Project(), UrlAt(port), CancellationToken.None);
+        var result = await service.ProbeAsync(Project(), new ProjectUrlRecord { Id = "url-1", Url = PublicUrl }, CancellationToken.None);
 
         Assert.Equal(ProjectUrlDiagnosisClasses.Running, result.Classification);
         Assert.True(result.PortReachable);
@@ -348,32 +447,46 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
         Assert.True(result.ContentReady);
     }
 
-    // MachineBound 22.07.: bindet einen echten Loopback-TCP-Port und macht einen echten TCP-Connect.
-    [Trait("Category", "MachineBound")]
     [Fact]
     public async Task ProbeAsync_HttpTimeoutIsNotRunning()
     {
-        using var listener = ListeningPort(out var port);
-        var service = Service(() => throw new TaskCanceledException("bounded timeout"));
+        using var service = Service(() => throw new TaskCanceledException("bounded timeout"));
 
-        var result = await service.ProbeAsync(Project(), UrlAt(port), CancellationToken.None);
+        var result = await service.ProbeAsync(Project(), new ProjectUrlRecord { Id = "url-1", Url = PublicUrl }, CancellationToken.None);
 
         Assert.Equal(ProjectUrlDiagnosisClasses.Timeout, result.Classification);
         Assert.True(result.TimedOut);
         Assert.False(result.ContentReady);
     }
 
-    // A bound socket that never listens keeps the refused port reserved during the probe.
-    [Trait("Category", "MachineBound")]
     [Fact]
     public async Task ProbeAsync_NoListenerIsNotStarted()
     {
-        using var closed = new ClosedLoopbackPort();
-        var port = closed.Port;
-        var result = await Service().ProbeAsync(Project(), UrlAt(port), CancellationToken.None);
+        var connector = new ProjectUrlDestinationConnector((_, _) => Task.FromResult<IPAddress[]>([PublicAddress]),
+            (_, _) => throw new SocketException((int)SocketError.ConnectionRefused));
+        using var service = new ProjectUrlProcessService(NullLogger<ProjectUrlProcessService>.Instance,
+            new UnusedHttpClientFactory(), connector);
+
+        var result = await service.ProbeAsync(Project(), new ProjectUrlRecord { Id = "url-1", Url = PublicUrl }, CancellationToken.None);
 
         Assert.Equal(ProjectUrlDiagnosisClasses.NotStarted, result.Classification);
         Assert.False(result.PortReachable);
+    }
+
+    [Fact]
+    public async Task ProbeAsync_ResolverRejectsHostnameAsOutOfRange()
+    {
+        var connector = new ProjectUrlDestinationConnector(
+            (_, _) => throw new ArgumentOutOfRangeException("hostNameOrAddress"),
+            (_, _) => throw new InvalidOperationException("The socket factory should not be called."));
+        using var service = new ProjectUrlProcessService(NullLogger<ProjectUrlProcessService>.Instance,
+            new UnusedHttpClientFactory(), connector);
+
+        var result = await service.ProbeAsync(Project(), new ProjectUrlRecord { Id = "url-1", Url = PublicUrl }, CancellationToken.None);
+
+        Assert.Equal(ProjectUrlDiagnosisClasses.NotStarted, result.Classification);
+        Assert.False(result.PortReachable);
+        Assert.Null(result.HttpStatus);
     }
 
     [Fact]
@@ -411,6 +524,16 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
         public HttpClient CreateClient(string name) => new(new StubHandler(response), disposeHandler: true);
     }
 
+    private sealed class CheckedHttpClientFactory(ProjectUrlDestinationConnector connector) : IHttpClientFactory
+    {
+        public HttpClient CreateClient(string name) => new(connector.CreateHandler(_ => null));
+    }
+
+    private sealed class UnoccupiedPortInspector : IProjectUrlPortInspector
+    {
+        public ProjectUrlPortOccupant? FindListener(int port) => null;
+    }
+
     private sealed class StubHandler(Func<HttpResponseMessage> response) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
@@ -423,7 +546,9 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
 
     private ProjectUrlProcessService Service(Func<HttpResponseMessage> response) => new(
         NullLogger<ProjectUrlProcessService>.Instance,
-        new StubHttpClientFactory(response));
+        new StubHttpClientFactory(response),
+        new ProjectUrlDestinationConnector((_, _) => Task.FromResult<IPAddress[]>([PublicAddress]),
+            (_, _) => Task.FromResult<Stream>(new MemoryStream())));
 
     private ProjectRecord Project() => new() { Id = "PROJ-001", RepositoryPath = _root };
 
@@ -439,13 +564,7 @@ public sealed class ProjectUrlDiagnosticsTests : IDisposable
         StartRule = new ProjectUrlStartRule { Command = "unused", Port = port, ReadinessTimeoutSeconds = 2 },
     };
 
-    private static TcpListener ListeningPort(out int port)
-    {
-        var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        return listener;
-    }
+    private static string IdleCommand() => OperatingSystem.IsWindows() ? "ping 127.0.0.1 -n 30 >nul" : "sleep 30";
 
     private static HttpResponseMessage HtmlResponse(HttpStatusCode status, string body) => new(status)
     {

@@ -169,19 +169,30 @@ public sealed class ObservedStructureHostsTests
         Assert.Equal(("control", "up", 4.5), (control.Kind, control.Facts!.State, control.Facts.LatencyMs));
     }
 
-    [Fact]
-    public void Receiver_observed_peer_changes_the_control_link_kind_and_preserves_its_id()
+    [Theory]
+    [InlineData("reachable")]
+    [InlineData("unknown")]
+    public void Receiver_observed_peer_changes_the_control_link_kind_and_preserves_its_id(string connection)
     {
         var studio = new StudioSelfObservation("studio", "Studio server", null, null, null, "2.0", Now);
         var telemetry = Telemetry(roundTripMs: 5);
         var host = Report("runner", "host", telemetry: telemetry);
-        var legacy = Assert.Single(Apply(Undeclared, [host], new(studio)).Links);
-        var upgraded = host with { Telemetry = telemetry with { Peer = new("private", "https", Now) } };
-        var observed = Assert.Single(Apply(Undeclared, [upgraded], new(studio)).Links);
+        var before = Apply(Undeclared, [host], new(studio));
+        var upgraded = host with
+        {
+            Telemetry = telemetry with { TaskServerConnectionStatus = connection, Peer = new("private", "https", Now) },
+        };
+        var after = Apply(Undeclared, [upgraded], new(studio));
+        var legacy = Assert.Single(before.Links);
+        var observed = Assert.Single(after.Links);
         Assert.Equal("control", legacy.Kind);
         Assert.Equal("runner-to-server", observed.Kind);
         Assert.Equal(legacy.Id, observed.Id);
         Assert.Equal(("private", 5d), (observed.Facts!.AddressClass, observed.Facts.LatencyMs));
+
+        var delta = StructureDelta.Between("workspace", null, before, after);
+        Assert.Equal(observed, Assert.Single(delta.Links));
+        Assert.Empty(delta.RemovedLinks);
     }
 
     [Theory]
@@ -201,8 +212,7 @@ public sealed class ObservedStructureHostsTests
             ObservedAt = Now.AddMinutes(-1), Peer = new("shared", "https", Now),
         });
         var link = Assert.Single(Apply(Undeclared, reverse ? [recent, old] : [old, recent], new(studio)).Links);
-        var idKind = connection == "unknown" ? "runner-to-server" : "control";
-        Assert.Equal(StructureLink.IdFor("machine:shared", "component:studio:api", idKind), link.Id);
+        Assert.Equal(StructureLink.IdFor("machine:shared", "component:studio:api", "control"), link.Id);
         Assert.Equal("runner-to-server", link.Kind);
         Assert.Equal(new StructureObservation("matched", "up", Now), link.Observation);
         Assert.Equal(new StructureLinkFacts("up", 4, Now, "https", "shared",

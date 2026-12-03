@@ -29,6 +29,9 @@ for entry in compose-distributed-bootstrap.sh compose-runner-bootstrap.sh; do
     docker compose --project-directory "$install" -f "$install/docker-compose.yml" --profile dev config --format json |
         jq -e '
           .services as $services |
+          all(["task-server", "task-server-dev"][]; . as $name |
+            $services[$name].environment.TaskServer__AttemptCredentialWrappingKeyFile == "/run/agent-studio-secrets/attempt_wrap_key" and
+            any($services[$name].volumes[]; .source == "secrets" and .target == "/run/agent-studio-secrets" and .read_only)) and
           all(["orchestrator-engine", "orchestrator-engine-dev"][]; . as $name |
             [$services[$name].volumes[] | select(.source == "secrets") | .volume.subpath] == ["engine"]) and
           all(["studio-bff", "studio-bff-dev", "orchestrator-api", "orchestrator-api-dev"][]; . as $name |

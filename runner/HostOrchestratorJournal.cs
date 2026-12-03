@@ -98,7 +98,8 @@ public sealed class HostOrchestratorJournal
         int? effectiveCapacity = null,
         int? occupiedCapacity = null,
         IReadOnlyList<HostPostProcessingStatusDto>? postProcessing = null,
-        IReadOnlyList<HostFaultDto>? faults = null)
+        IReadOnlyList<HostFaultDto>? faults = null,
+        CodingPlacementReport? codingPlacement = null)
     {
         lock (_gate)
         {
@@ -166,7 +167,7 @@ public sealed class HostOrchestratorJournal
                                 null,
                                 item.LastActivityAt)))
                         .ToList(),
-                    faults ?? []),
+                    faults ?? [], CodingPlacement: codingPlacement),
             };
             Persist();
             return _state.PendingReport;

@@ -70,7 +70,8 @@ export class CreateTaskFormService {
   /** Allowed manual-create lanes (everything before 3-progress). */
   static readonly ALLOWED_TARGET_STATES = [TaskState.Backlog, TaskState.Preparation, TaskState.Ready] as const;
 
-  readonly availableModels = computed(() => this.catalogStore.modelsFor(this.newCliType()));
+  private readonly cachedModels = computed(() => this.catalogStore.cachedModelsFor(this.newCliType()));
+  readonly availableModels = computed(() => this.cachedModels() ?? []);
   readonly policySuggestion = signal<ModelRoutingRecommendation | null>(null);
   /** A policy suggestion is in flight; it may still replace the chip's model. */
   readonly suggestionPending = signal(false);
@@ -90,7 +91,7 @@ export class CreateTaskFormService {
   constructor() {
     effect(() => {
       if (!this.visible()) return;
-      const models = this.availableModels();
+      const models = this.cachedModels();
       untracked(() => this.applyCatalogueDefaults(models));
     });
   }
@@ -396,7 +397,7 @@ export class CreateTaskFormService {
     if (ev.cliType === this.newCliType()) {
       this.newModel.set(ev.model);
       this.newThinkingLevel.set(ev.thinkingLevel);
-      if (this.visible()) this.applyCatalogueDefaults(this.availableModels());
+      if (this.visible()) this.applyCatalogueDefaults(this.cachedModels());
     }
   }
 
@@ -450,7 +451,7 @@ export class CreateTaskFormService {
       });
       return;
     }
-    this.applyCatalogueDefaults(this.availableModels());
+    this.applyCatalogueDefaults(this.cachedModels());
     const attachments = this.newAttachments;
     const title = this.newTitle.trim();
     const promptDraft = this.newPrompt.trim();
@@ -514,7 +515,7 @@ export class CreateTaskFormService {
   }
 
   private loadCreateModels(cliType: CliType): void {
-    this.applyCatalogueDefaults(this.availableModels());
+    this.applyCatalogueDefaults(this.cachedModels());
     if (!this.catalogStore.hasFresh(cliType)) {
       this.catalogStore.ensure(cliType).subscribe({ error: () => void 0 });
     }
@@ -524,19 +525,21 @@ export class CreateTaskFormService {
    * AGT-3709: the chip names the model and thinking level the create request
    * sends. An empty field let the server pick one the chip never showed.
    */
-  private applyCatalogueDefaults(models: readonly CliModelInfo[]): void {
-    if (this.modelSelectionExplicit() && !this.newModel()) return;
-    if (!this.modelSelectionExplicit()
-      && models.some((model) => model.id === this.newModel() && model.available === false)) {
+  private applyCatalogueDefaults(models: readonly CliModelInfo[] | undefined): void {
+    if (!models) return;
+    const currentModel = this.newModel().trim();
+    const explicit = this.modelSelectionExplicit();
+    if (explicit && !currentModel) return;
+    if (!explicit && currentModel && !canUseAutomaticModel(models, currentModel)) {
       this.newModel.set('');
       this.newThinkingLevel.set(null);
     }
-    if (!this.newModel()) {
+    if (!this.newModel().trim()) {
       const def = models.find((m) => m.isDefault && m.available !== false);
       if (def) this.newModel.set(def.id);
     }
     if (!this.newThinkingLevel()) {
-      const selected = models.find((m) => m.id === this.newModel());
+      const selected = models.find((m) => m.id === this.newModel().trim());
       if (selected?.defaultThinkingLevel) this.newThinkingLevel.set(selected.defaultThinkingLevel);
     }
   }
@@ -568,11 +571,13 @@ export class CreateTaskFormService {
   private applyPolicySuggestion(): void {
     if (this.modelSelectionExplicit()) return;
     const suggestion = this.policySuggestion();
-    if (typeof suggestion?.model !== 'string' || !suggestion.model.trim()) return;
-    if (this.availableModels().some((model) => model.id === suggestion.model && model.available === false)) return;
-    this.newModel.set(suggestion.model);
-    this.newThinkingLevel.set(suggestion.thinkingLevel ?? null);
-    this.applyCatalogueDefaults(this.availableModels());
+    const models = this.cachedModels();
+    const model = typeof suggestion?.model === 'string' ? suggestion.model.trim() : '';
+    if (model && canUseAutomaticModel(models, model)) {
+      this.newModel.set(model);
+      this.newThinkingLevel.set(suggestion?.thinkingLevel ?? null);
+    }
+    this.applyCatalogueDefaults(models);
   }
 
   private async uploadCreateAttachments(
@@ -639,6 +644,10 @@ export class CreateTaskFormService {
 
 const SUGGESTION_TIMEOUT_MS = 3000;
 const PROJECT_DEFAULTS_TIMEOUT_MS = 5000;
+
+function canUseAutomaticModel(models: readonly CliModelInfo[] | undefined, id: string): boolean {
+  return !models || models.some((model) => model.id === id && model.available !== false);
+}
 
 function readDefaultCliPref(): CliType {
   const stored = localStorage.getItem('defaultCliType') as CliType | null;

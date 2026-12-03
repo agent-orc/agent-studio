@@ -14,6 +14,10 @@ namespace AgentStudio.Magazine;
 /// </summary>
 public static class MagazineEndpoints
 {
+    internal const string ReadStateSuffix = "read-state";
+    internal const string ReadStatePath = "/api/magazine/{scope}/{slug}/" + ReadStateSuffix;
+    internal sealed record ReadAcknowledgement(int Revision);
+
     /// <summary>
     /// Largest PUT request. A 256 KiB body can grow when JSON escapes it;
     /// anything larger is refused before it is read.
@@ -22,17 +26,43 @@ public static class MagazineEndpoints
 
     public static void MapMagazineEndpoints(this WebApplication app)
     {
-        app.MapGet("/api/magazine", (HttpContext context, string? scope, bool? includeArchived,
-            MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
+        app.MapGet("/api/magazine", (HttpContext context, string? scope, bool? includeArchived, bool? includeReadState,
+            MagazineStore store, MagazineReadStateStore readState, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineRead, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
-            return Results.Ok(new
+            var canonical = resolved.Scope!;
+            var articles = store.List(canonical, includeArchived == true);
+            if (includeReadState != true) return Results.Ok(new { scope = canonical.ToString(), articles });
+            return WithReaderStorage(context, () =>
             {
-                scope = resolved.Scope!.ToString(),
-                articles = store.List(resolved.Scope, includeArchived == true),
+                var revisions = readState.Reader(context) is { } reader ? readState.Read(reader, canonical) : [];
+                var seen = articles.Where(article => revisions.ContainsKey(article.Slug))
+                    .ToDictionary(article => article.Slug, article => revisions[article.Slug], StringComparer.Ordinal);
+                return Results.Ok(new { scope = canonical.ToString(), articles, readState = seen });
             });
-        }).RequirePermission(IamPermissions.MagazineRead);
+        }).WithMetadata(new MagazineReadRoute()).RequirePermission(IamPermissions.MagazineRead);
+
+        app.MapPost(ReadStatePath, (HttpContext context, string scope, string slug, ReadAcknowledgement request,
+            MagazineStore store, MagazineReadStateStore readState, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
+        {
+            var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineRead, projects, workspaces);
+            if (resolved.Refusal is { } refusal) return refusal;
+            if (readState.Reader(context) is not { } reader)
+                return Error(StatusCodes.Status403Forbidden, "magazine-reader-required", "Sign in as a person to record a read.");
+            if (request.Revision < 1)
+                return Error(StatusCodes.Status400BadRequest, "magazine-revision-invalid", "The revision must be positive.");
+
+            return Guarded(() =>
+            {
+                var canonical = resolved.Scope!;
+                if (store.Get(canonical, slug, request.Revision) is not { } article) return NotFound(request.Revision);
+                return WithReaderStorage(context, () => Results.Ok(new
+                {
+                    revision = readState.Acknowledge(reader, canonical, article.Slug, article.Revision),
+                }));
+            });
+        }).WithMetadata(new MagazineReadRoute());
 
         app.MapGet("/api/magazine/{scope}/{slug}", (HttpContext context, string scope, string slug, int? revision,
             MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
@@ -46,7 +76,7 @@ public static class MagazineEndpoints
                 SetEtag(context, article.CurrentRevision);
                 return Results.Ok(article);
             });
-        }).RequirePermission(IamPermissions.MagazineRead);
+        }).WithMetadata(new MagazineReadRoute()).RequirePermission(IamPermissions.MagazineRead);
 
         app.MapGet("/api/magazine/{scope}/{slug}/history", (HttpContext context, string scope, string slug,
             MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
@@ -63,7 +93,7 @@ public static class MagazineEndpoints
                     scope = resolved.Scope!.ToString(), slug, currentRevision = revisions[0].Revision, revisions,
                 });
             });
-        }).RequirePermission(IamPermissions.MagazineRead);
+        }).WithMetadata(new MagazineReadRoute()).RequirePermission(IamPermissions.MagazineRead);
 
         app.MapPut("/api/magazine/{scope}/{slug}", async (HttpContext context, string scope, string slug,
             MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces, ControlPlaneAuditLog audit,
@@ -197,6 +227,21 @@ public static class MagazineEndpoints
     private static void SetEtag(HttpContext context, int revision)
         => context.Response.Headers.ETag = $"\"{revision.ToString(System.Globalization.CultureInfo.InvariantCulture)}\"";
 
+    private static IResult WithReaderStorage(HttpContext context, Func<IResult> action)
+    {
+        try
+        {
+            return action();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            context.RequestServices.GetRequiredService<ILogger<MagazineReadStateStore>>()
+                .LogWarning(exception, "Magazine reader state is unavailable.");
+            return Error(StatusCodes.Status503ServiceUnavailable, "magazine-read-state-unavailable",
+                "Magazine reader state is temporarily unavailable.");
+        }
+    }
+
     private static IResult NotFound(int? revision) => revision is null
         ? Error(StatusCodes.Status404NotFound, "magazine-article-not-found", "No article has this slug in this magazine.")
         : Error(StatusCodes.Status404NotFound, "magazine-revision-not-found", $"The article has no revision {revision}.");
@@ -225,25 +270,32 @@ public static class MagazineAccess
 
     public static Resolution Resolve(HttpContext context, string? scopeText, string permission,
         ProjectRegistry projects, WorkspaceRegistry workspaces)
+        => Resolve(scopeText, permission, projects, workspaces,
+            context.Items[AccessSecurityMiddleware.RequestAccessItem] as RequestAccess);
+
+    internal static Resolution Resolve(string? scopeText, string permission,
+        ProjectRegistry projects, WorkspaceRegistry workspaces, RequestAccess? access)
     {
         if (!MagazineScope.TryParse(scopeText, out var scope))
             return Refuse(StatusCodes.Status400BadRequest, "magazine-scope-invalid",
                 "The scope is installation, workspace:<id> or project:<id>.");
-        var access = context.Items[AccessSecurityMiddleware.RequestAccessItem] as RequestAccess;
         switch (scope.Kind)
         {
             case MagazineScopeKind.Project:
             {
                 var project = projects.FindById(scope.Id!) ?? projects.FindByShortCode(scope.Id);
                 if (project is null) return Refuse(StatusCodes.Status404NotFound, "magazine-scope-not-found", "No project has this id.");
+                var canonical = scope.WithId(project.Id);
+                if (permission == IamPermissions.MagazineWrite) return AuthorizeWrite(canonical, access);
                 if (access is not null && !access.AllowsProject(permission, project.Id)) return Forbidden(permission);
-                return new Resolution(scope.WithId(project.Id), null);
+                return new Resolution(canonical, null);
             }
             case MagazineScopeKind.Workspace:
             {
                 workspaces.EnsureLoaded();
                 var workspace = workspaces.Find(scope.Id!);
                 if (workspace is null) return Refuse(StatusCodes.Status404NotFound, "magazine-scope-not-found", "No workspace has this id.");
+                if (permission == IamPermissions.MagazineWrite) return AuthorizeWrite(scope.WithId(workspace.Id), access);
                 if (access is not null && !access.Allows(permission, PermissionTarget.WorkspaceWide)
                     && (permission != IamPermissions.MagazineRead
                         || !projects.List().Any(project => !project.Archived
@@ -253,9 +305,26 @@ public static class MagazineAccess
                 return new Resolution(scope.WithId(workspace.Id), null);
             }
             default:
+                if (permission == IamPermissions.MagazineWrite) return AuthorizeWrite(MagazineScope.Installation, access);
                 if (access is not null && !access.Allows(permission, PermissionTarget.WorkspaceWide)) return Forbidden(permission);
                 return new Resolution(MagazineScope.Installation, null);
         }
+    }
+
+    /// <summary>Checks write access after the owning registry has resolved the audience.</summary>
+    internal static Resolution AuthorizeWrite(HttpContext context, MagazineScope scope)
+        => AuthorizeWrite(scope, context.Items[AccessSecurityMiddleware.RequestAccessItem] as RequestAccess);
+
+    private static Resolution AuthorizeWrite(MagazineScope scope, RequestAccess? access)
+    {
+        if (access is not null)
+        {
+            var allowed = scope.Kind == MagazineScopeKind.Project
+                ? access.AllowsProject(IamPermissions.MagazineWrite, scope.Id)
+                : access.Allows(IamPermissions.MagazineWrite, PermissionTarget.WorkspaceWide);
+            if (!allowed) return Forbidden(IamPermissions.MagazineWrite);
+        }
+        return new Resolution(scope, null);
     }
 
     private static Resolution Forbidden(string permission) => Refuse(StatusCodes.Status403Forbidden, "magazine-scope-denied",
@@ -264,3 +333,5 @@ public static class MagazineAccess
     private static Resolution Refuse(int status, string code, string message)
         => new(null, MagazineEndpoints.Error(status, code, message));
 }
+
+internal sealed class MagazineReadRoute;

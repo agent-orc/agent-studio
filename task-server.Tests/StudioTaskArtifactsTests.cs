@@ -172,6 +172,18 @@ public sealed class StudioTaskArtifactsTests
             var report = await IngestArtifactAsync(
                 client, run.RunId, lease.Fence, "results/report.html", "text/html", reportBytes);
 
+            var verificationBytes = "Local verification output"u8.ToArray();
+            var verificationLog = await IngestArtifactAsync(
+                client, run.RunId, lease.Fence, "results/agent-check/build-local.log", "text/plain", verificationBytes);
+            var runArtifacts = $"/api/v1/runs/{run.RunId}/artifacts";
+            Assert.Contains((await client.GetFromJsonAsync<List<ArtifactDto>>(runArtifacts))!,
+                item => item.ArtifactId == verificationLog.ArtifactId);
+            var runLog = await client.GetFromJsonAsync<ArtifactContentDto>(
+                $"{runArtifacts}/{verificationLog.ArtifactId}/content");
+            Assert.Equal(verificationBytes, Convert.FromBase64String(runLog!.ContentBase64));
+            Assert.Equal(verificationBytes, await client.GetByteArrayAsync(
+                $"{BasePath(project, task)}/results/agent-check/build-local.log"));
+
             var screenshotBytes = Enumerable.Range(0, 64).Select(i => (byte)i).ToArray();
             var screenshot = await IngestArtifactAsync(
                 client, run.RunId, lease.Fence, "screenshots/final.png", "image/png", screenshotBytes);

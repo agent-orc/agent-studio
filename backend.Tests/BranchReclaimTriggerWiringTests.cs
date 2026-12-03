@@ -283,13 +283,14 @@ public sealed class BranchReclaimTriggerWiringTests : IDisposable
             config, NullLogger<BranchRetentionEvidenceWriter>.Instance);
         var retention = new GitBranchRetentionService(
             git, registry, config, NullLogger<GitBranchRetentionService>.Instance,
-            time: null, evidence: evidence);
+            time: null, evidence: evidence, tasks: scanner,
+            attempts: new AttemptAuthorityService(config, NullLogger<AttemptAuthorityService>.Instance));
         var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
         var branchReclaim = new BranchReclaimTriggerService(
             retention, config, NullLogger<BranchReclaimTriggerService>.Instance, timeline);
 
+        SeedTask("task-9001", "AGT-9001", TaskStates.Archive);
         var archivedFolder = Path.Combine(_watchPath, TaskStates.Archive, "task-9001");
-        Directory.CreateDirectory(archivedFolder);
 
         branchReclaim.ReclaimAfterArchive(Project, repo, "AGT-9001", archivedFolder);
 

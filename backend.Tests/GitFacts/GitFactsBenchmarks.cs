@@ -43,27 +43,28 @@ public sealed class GitFactsBenchmarks(GitFactsBoardFixture board, ITestOutputHe
         await using var host = new GitReadCensusHost(board, keepGitStateIndex: true, runs);
         await GitFactsBudgetTests.IndexedAsync(host);
         var indexer = host.Services.GetRequiredService<GitStateIndexService>();
+        const string repository = GitFactsBoardFixture.ProjectName;
         // The first complete run; its trigger can be startup, a coalesced
         // watcher event or the rerun of a superseded start-up run. With the
         // fact store warm from an earlier host on the shared board it is a
         // confirmed restore rather than a cold build; the outcome says which.
-        var firstBuild = await runs.FirstAsync(run => run.Outcome is "published" or "confirmed");
+        var firstBuild = await runs.NextAsync(0,
+            run => run.Repository == repository && run.Outcome is "published" or "confirmed");
 
         var measured = new List<IndexRunLog.IndexRun>();
         for (var index = 0; index < WarmUpRuns + Runs; index++)
         {
             var before = runs.Completed.Count;
-            indexer.RequestRefresh(GitFactsBoardFixture.ProjectName, "task-event");
-            var run = await runs.NextAsync(before);
+            indexer.RequestRefresh(repository, "task-event");
+            var run = await runs.NextAsync(before, repository, "task-event");
             if (index >= WarmUpRuns) measured.Add(run);
         }
 
         var beforeMove = runs.Completed.Count;
         board.MoveDevelop("index-benchmark");
-        indexer.RequestRefresh(GitFactsBoardFixture.ProjectName, "ref-moved");
-        IndexRunLog.IndexRun changedRef;
-        do changedRef = await runs.NextAsync(beforeMove++);
-        while (changedRef.Outcome != "published");
+        indexer.RequestRefresh(repository, "ref-moved");
+        var changedRef = await runs.NextAsync(beforeMove,
+            run => run.Repository == repository && run.Outcome == "published");
 
         Assert.Empty(runs.Failures);
         Assert.All(measured, run => Assert.Contains(run.Outcome, IndexRunLog.CompleteOutcomes));

@@ -21,6 +21,8 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
     private readonly TaskTransitionService? _transitions;
     private readonly TimelineLog? _timeline;
     private readonly IConfiguration? _configuration;
+    private readonly ReviewTargetMergeConflictHandoff? _targetMergeConflicts;
+    private readonly RemoteReviewChangeSizeMeter? _changeSizes;
 
     // Keyed by task key; the value is the review generation it was observed for.
     // An archived card has no lane continuation: once its current review settled
@@ -44,8 +46,11 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
         TaskMutationService? mutations = null,
         TaskTransitionService? transitions = null,
         TimelineLog? timeline = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        ReviewTargetMergeConflictHandoff? targetMergeConflicts = null,
+        RemoteReviewChangeSizeMeter? changeSizes = null)
     {
+        _changeSizes = changeSizes;
         _scanner = scanner;
         _authority = authority;
         _queue = queue;
@@ -55,6 +60,7 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
         _transitions = transitions;
         _timeline = timeline;
         _configuration = configuration;
+        _targetMergeConflicts = targetMergeConflicts;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -141,6 +147,34 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
         catch (Exception ex) { _logger.LogWarning(ex, "remote-review-settlement-resume-failed"); }
     }
 
+    /// <summary>
+    /// AGT-4660: a review settled before its size was measured gets it on
+    /// replay, whatever its outcome. Only a completed entry is touched: the
+    /// evidence worker no longer writes it, so this write cannot lose an
+    /// update. An unmeasurable delivery is stored as unavailable with its
+    /// reason. A transient failure (Git failed, repository not resolved) is
+    /// measured again with a doubling backoff up to
+    /// <see cref="RemoteReviewChangeSize.MaxAttempts"/> tries; a final reason
+    /// is never retried. A failed write stays derived evidence and never turns
+    /// the card into a repair.
+    /// </summary>
+    private void RecordChangeSize(TaskInfo task, ReviewAttemptDto review, RemoteReviewSettlementEntry entry)
+    {
+        if (_changeSizes is null) return;
+        try
+        {
+            var measured = _changeSizes.Measure(task, entry.Report, review);
+            if (entry.ChangeSize is { } previous)
+                measured = measured with { Attempts = previous.Attempts + 1 };
+            RemoteReviewSettlementJournal.Write(task.FolderPath, entry with { ChangeSize = measured });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "remote-review-change-size-write-failed task={TaskKey} attempt={AttemptId}",
+                review.TaskKey, review.AttemptId);
+        }
+    }
+
     private static string? TaskKeyOf(TaskInfo task)
         => new[] { task.Key, task.TaskKey, task.Id }.FirstOrDefault(value => !string.IsNullOrWhiteSpace(value));
 
@@ -201,6 +235,14 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
 
         DeliveryFailureEvidence.RecordReview(task.FolderPath, entry.Report);
 
+        if (review.Outcome == ReviewTerminalOutcome.DeliveryMergeConflict && task.State == TaskStates.AutoReview)
+        {
+            if (_targetMergeConflicts is null) return RemoteReviewSettlementReconcileStatus.Repair;
+            _targetMergeConflicts.ApplyAsync(task, review, entry, OwnsReviewReport, CancellationToken.None)
+                .GetAwaiter().GetResult();
+            task = _scanner.FindJob(task.Id, task.WatchPath) ?? task;
+        }
+
         if (entry.Continuation is not null)
         {
             if (_mutations is null || _transitions is null || _timeline is null)
@@ -233,6 +275,9 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
         if (entry.EvidenceComplete && !File.Exists(Path.Combine(task.FolderPath,
                 RemoteReviewReportEvidence.EvidenceFileName(review.AttemptId))))
             return RemoteReviewSettlementReconcileStatus.Repair;
+        if (entry.EvidenceComplete
+            && (entry.ChangeSize is null || entry.ChangeSize.ShouldRemeasure(DateTime.UtcNow)))
+            RecordChangeSize(task, review, entry);
         if (!entry.EvidenceComplete && entry.NextEvidenceAttemptUtc <= DateTime.UtcNow)
             _queue.Enqueue(new RemoteReviewEvidenceProjectionRequest(
                 review.AttemptId, review.TaskKey, review, entry.Report,

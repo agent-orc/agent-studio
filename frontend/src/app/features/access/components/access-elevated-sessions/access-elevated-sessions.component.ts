@@ -1,3 +1,4 @@
+import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
@@ -16,7 +17,7 @@ interface ElevatedRow { id: string; agentId: string; agent: string; session: Ope
 @Component({
   selector: 'app-access-elevated-sessions',
   standalone: true,
-  imports: [DataGridComponent, GridCellDirective, PendingButtonDirective, StatusIndicatorComponent],
+  imports: [OwnerStepUpComponent, DataGridComponent, GridCellDirective, PendingButtonDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './access-elevated-sessions.component.html',
   styleUrl: './access-elevated-sessions.component.scss',
@@ -27,7 +28,6 @@ export class AccessElevatedSessionsComponent {
   private readonly http = inject(HttpClient);
   readonly busy = signal(false);
   readonly rearming = signal<{ row: ElevatedRow; classId: string } | null>(null);
-  readonly factor = signal('');
   readonly remaining = armingRemaining;
   readonly pendingAction = signal<string | null>(null);
   readonly error = signal<string | null>(null);
@@ -68,8 +68,8 @@ export class AccessElevatedSessionsComponent {
   async rearm(): Promise<void> {
     const choice = this.rearming();
     if (!choice) return;
-    if (await this.operators.rearm(choice.row.agentId, choice.row.id, choice.classId, this.factor())) {
-      this.rearming.set(null); this.factor.set('');
+    if (await this.operators.rearm(choice.row.agentId, choice.row.id, choice.classId)) {
+      this.rearming.set(null);
     }
   }
   async act(row: ElevatedRow | null, action: string): Promise<void> {

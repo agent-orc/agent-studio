@@ -70,10 +70,16 @@ public sealed record AutoReviewQueueSnapshot
 
     public IReadOnlyList<string>? UnclaimableMissingCapabilities { get; init; }
 
+    public IReadOnlyList<ReviewClaimEmptyObservation> LastEmptyReviewClaims { get; init; } = [];
+
+    internal string DescribeEmptyReviewClaims() => string.Join(", ", LastEmptyReviewClaims
+        .OrderBy(answer => answer.ExecutorId, StringComparer.Ordinal)
+        .Select(answer => answer.AdmissionReason is { } detail
+            ? $"{answer.ExecutorId}={answer.Reason} ({detail})"
+            : $"{answer.ExecutorId}={answer.Reason}"));
+
     /// <summary>
-    /// AGT-3948: <see cref="ProviderAuthLatchPolicy.Cause"/> when review hosts hold a
-    /// latched provider-auth binding the pending work needs; otherwise null.
-    /// Names the cause behind a bare <c>unclaimable-plan-requirements</c>.
+    /// A detected provider-auth latch or the most recent empty claim reason.
     /// </summary>
     public string? StagnationCause { get; init; }
 
@@ -122,6 +128,8 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
     private readonly IConfiguration _configuration;
     private readonly ILogger<AutoReviewQueueStagnationWatchdog> _logger;
     private readonly V1ReviewExecutorRegistry? _executors;
+    private readonly ReviewClaimStallRecovery? _recovery;
+    private readonly ReviewQueueEvidence? _evidence;
     private readonly object _gate = new();
 
     private AutoReviewQueueSnapshot _current = new() { ObservedAt = DateTime.UtcNow };
@@ -137,9 +145,13 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
         AutoReviewStatusSnapshot status,
         IConfiguration configuration,
         ILogger<AutoReviewQueueStagnationWatchdog> logger,
-        V1ReviewExecutorRegistry? executors = null)
+        V1ReviewExecutorRegistry? executors = null,
+        ReviewClaimStallRecovery? recovery = null,
+        ReviewQueueEvidence? evidence = null)
     {
         _executors = executors;
+        _recovery = recovery;
+        _evidence = evidence;
         _queue = queue;
         _authority = authority;
         _unclaimable = unclaimable;
@@ -175,6 +187,10 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
         var threshold = TimeSpan.FromMinutes(thresholdMinutes);
         var claimStagnation = ReviewClaimStagnationPolicy.Evaluate(claimActivity, now, threshold);
         var unclaimable = _unclaimable.Latest(claimActivity.OldestPendingAttemptId);
+        var emptyClaims = pendingReviewAttempts > 0 && _executors is not null
+            ? _executors.ReadRecentEmptyReviewClaims(now)
+                .Where(answer => answer.ObservedAt >= claimStagnation.WaitingSince).ToArray()
+            : [];
 
         var throughputWindowMinutes = Math.Clamp(
             _configuration.GetValue<int?>("AutoReviewQueueStagnation:ThroughputWindowMinutes")
@@ -237,7 +253,9 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
                 OldestPendingAttemptCreatedAt = claimActivity.OldestPendingCreatedAt,
                 UnclaimableReason = unclaimable?.Reason,
                 UnclaimableMissingCapabilities = unclaimable?.MissingCapabilities,
-                StagnationCause = latches.Length > 0 ? ProviderAuthLatchPolicy.Cause : null,
+                LastEmptyReviewClaims = emptyClaims,
+                StagnationCause = latches.Length > 0 ? ProviderAuthLatchPolicy.Cause
+                    : emptyClaims.FirstOrDefault()?.Reason,
                 OperatorAction = ProviderAuthLatchPolicy.OperatorActions(latches),
                 ProviderAuthLatches = latches,
                 DrainRatePerMinute = throughput.DrainRatePerMinute,
@@ -248,6 +266,7 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
 
             PublishLogTransition(_current, next, now);
             _current = next;
+            _evidence?.ObserveStall(next, claimStagnation.WaitingSince);
             return _current;
         }
     }
@@ -279,12 +298,18 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
     {
         try
         {
-            Refresh();
+            RefreshAndRepair();
         }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "auto-review-queue-stagnation-watchdog-failed");
         }
+    }
+
+    internal void RefreshAndRepair(DateTime? nowUtc = null)
+    {
+        var snapshot = Refresh(nowUtc);
+        _recovery?.Repair(snapshot);
     }
 
     private void PublishLogTransition(
@@ -308,7 +333,8 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
         var repeatDue = _lastWarningAt is null || now - _lastWarningAt >= TimeSpan.FromMinutes(30);
         // AGT-3948: a newly named cause is news even inside the repeat window.
         if (_warningActive && !repeatDue
-            && string.Equals(previous.StagnationCause, next.StagnationCause, StringComparison.Ordinal))
+            && string.Equals(previous.StagnationCause, next.StagnationCause, StringComparison.Ordinal)
+            && previous.DescribeEmptyReviewClaims() == next.DescribeEmptyReviewClaims())
             return;
 
         _logger.LogWarning(
@@ -316,7 +342,7 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
             + "thresholdMinutes={ThresholdMinutes} reviewClaimStagnant={ReviewClaimStagnant} "
             + "oldestPendingAttempt={OldestPendingAttemptId} oldestPendingTask={OldestPendingTaskKey} "
             + "lastReviewClaimAt={LastReviewClaimAt} unclaimableReason={UnclaimableReason} missing={MissingCapabilities} "
-            + "cause={StagnationCause} operatorAction={OperatorAction} latches={ProviderAuthLatches}",
+            + "cause={StagnationCause} lastEmptyAnswers={LastEmptyAnswers} operatorAction={OperatorAction} latches={ProviderAuthLatches}",
             next.QueueDepth,
             next.ActiveJobs,
             next.StagnantSince,
@@ -328,6 +354,7 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
             next.UnclaimableReason ?? "none",
             string.Join(",", next.UnclaimableMissingCapabilities ?? []),
             next.StagnationCause ?? next.UnclaimableReason ?? "none",
+            next.DescribeEmptyReviewClaims(),
             next.OperatorAction ?? "none",
             string.Join(" | ", next.ProviderAuthLatches.Select(ProviderAuthLatchPolicy.Describe)));
         _warningActive = true;

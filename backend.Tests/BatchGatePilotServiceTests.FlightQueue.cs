@@ -150,12 +150,13 @@ public sealed class BatchGatePilotFlightQueueTests : BatchGatePilotServiceTests
                     .StartsWith(item.Prefix + "-", StringComparison.Ordinal)).Prefix);
             return Task.CompletedTask;
         };
-        for (var tick = 0; tick < 3 && started.Count < Formation.Length; tick++)
-        {
-            await pilot.TickAsync(CancellationToken.None);
-            await pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None);
-            _clock = _clock.AddMinutes(1);
-        }
+        var store = factory.Services.GetRequiredService<BatchGateStore>();
+        await pilot.TickAsync(CancellationToken.None);
+        await AcknowledgeAsync(pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None),
+            "formed queue drained", pilot, store);
+        Assert.All(Formation, item => Assert.Contains(store.ListManifests(), manifest =>
+            manifest.Members.Any(member => member.TaskKey == item.Prefix + "-A")
+            && store.LatestState(manifest.BatchId).Phase == BatchPhase.Published));
         lock (started) return started.Distinct(StringComparer.Ordinal).ToArray();
     }
 

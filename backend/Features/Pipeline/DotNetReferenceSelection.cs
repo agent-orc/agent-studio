@@ -49,10 +49,19 @@ public sealed record DotNetSourceOverlay(
 /// </summary>
 public sealed class DotNetTestIndex
 {
+    private readonly Lazy<IReadOnlyList<DotNetReviewCase>> _reviewCases;
+
     internal DotNetTestIndex(IEnumerable<DotNetIndexedFile> files)
-        => Files = files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
+    {
+        Files = files.ToDictionary(file => file.Path, StringComparer.OrdinalIgnoreCase);
+        _reviewCases = new(() => DotNetReviewCase.ReadProject(Files.Values.SelectMany(file => file.ReviewSource.CaseDeclarations)));
+    }
 
     internal IReadOnlyDictionary<string, DotNetIndexedFile> Files { get; }
+
+    internal IReadOnlyList<DotNetReviewCase> ReviewCases => _reviewCases.Value;
+
+    internal bool HasCompleteReviewSources { get; init; }
 
     public int FileCount => Files.Count;
 }
@@ -70,7 +79,8 @@ internal sealed record DotNetIndexedFile(
     IReadOnlySet<string> Tokens,
     IReadOnlyDictionary<string, IReadOnlyList<string>> ProcessReferences,
     IReadOnlySet<string> MachineBoundTypes,
-    IReadOnlySet<string> AttributedTestClasses);
+    IReadOnlySet<string> AttributedTestClasses,
+    DotNetReviewSource ReviewSource);
 
 /// <summary>Per test project evidence of a reference selection.</summary>
 public sealed record DotNetReferenceSelectionAudit
@@ -109,7 +119,9 @@ internal sealed record DotNetReferenceOutcome(
 internal sealed record DotNetFastReviewCandidates(
     string TestProject,
     IReadOnlyList<string> MandatoryClasses,
-    IReadOnlyDictionary<string, string[]> OptionalClassFiles);
+    IReadOnlyDictionary<string, string[]> OptionalClassFiles,
+    IReadOnlyList<DotNetReviewSource> ReviewSources,
+    IReadOnlyDictionary<string, string[]>? OptionalMatchedTokens);
 
 /// <summary>
 /// Source scanning shared by the index and the overlay: top-level type
@@ -190,7 +202,8 @@ internal static class DotNetSourceScanner
                 .Where(declaration => MachineBoundAttribute.IsMatch(declaration.Attributes))
                 .Select(declaration => declaration.Name)
                 .ToHashSet(StringComparer.Ordinal),
-            attributed);
+            attributed,
+            new DotNetReviewSource(text));
     }
 
     /// <summary>
@@ -615,7 +628,7 @@ internal sealed class DotNetReferenceSelectionPlanner
         => path.EndsWith(".cs", StringComparison.OrdinalIgnoreCase) && !IsGeneratedPath(path);
 
     internal IReadOnlyList<DotNetFastReviewCandidates> FastReviewCandidates(
-        GeneratedTestProjectMap map, List<string> reasons)
+        GeneratedTestProjectMap map, List<string> reasons, bool recordMatches = false)
     {
         if (_overlayFailure is not null)
             reasons.Add($"fast .NET review: delivery overlay unavailable ({_overlayFailure}); post-merge verification required");
@@ -676,6 +689,7 @@ internal sealed class DotNetReferenceSelectionPlanner
                 .ToHashSet(StringComparer.Ordinal);
             var mandatory = new List<string>();
             var optional = new Dictionary<string, string[]>(StringComparer.Ordinal);
+            var matches = recordMatches ? new Dictionary<string, string[]>(StringComparer.Ordinal) : null;
             var mandatoryFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var groups = files.SelectMany(file => file.DeclaredTypes.Select(name => (Name: name, File: file)))
                 .GroupBy(entry => entry.Name, entry => entry.File, StringComparer.Ordinal);
@@ -709,10 +723,15 @@ internal sealed class DotNetReferenceSelectionPlanner
                     // matches, charge the test sources it selected.
                     var directTestFiles = testFiles.Where(matchingParts.Contains).ToArray();
                     optional[name] = directTestFiles.Length > 0 ? directTestFiles : testFiles;
+                    if (matches is not null)
+                        matches[name] = group.SelectMany(file => file.Tokens.Where(tokens.Contains))
+                            .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
                 }
             }
             result.Add(new(project, mandatory, optional.ToDictionary(pair => pair.Key,
-                pair => pair.Value.Where(path => !mandatoryFiles.Contains(path)).ToArray(), StringComparer.Ordinal)));
+                pair => pair.Value.Where(path => !mandatoryFiles.Contains(path)).ToArray(), StringComparer.Ordinal),
+                index.HasCompleteReviewSources && _overlayFailure is null && missing.Length == 0
+                    ? files.Select(file => file.ReviewSource).ToArray() : [], matches));
         }
         return result;
     }

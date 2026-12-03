@@ -130,7 +130,7 @@ public sealed class SummaryGenerationService
             do
             {
                 generation = await GenerateCoreAsync(info, runOutcome, resultSha, false, ct, hostThrottled);
-                if (generation.Deferred)
+                if (generation.Deferral is not null)
                 {
                     _states[info.TaskKey] = _states[info.TaskKey] with
                     {
@@ -139,7 +139,7 @@ public sealed class SummaryGenerationService
                         MaxAttempts = maxAttempts,
                     };
                     return new ResultFinalizationOutcome(TaskSummaryStatus.Degraded, attempts, maxAttempts, generation.Error)
-                    { Deferred = true, EvidenceDigest = generation.EvidenceDigest };
+                    { Deferral = generation.Deferral, EvidenceDigest = generation.EvidenceDigest };
                 }
                 if (!generation.Reused) attempts++;
                 if (generation.Error is null)
@@ -226,10 +226,10 @@ public sealed class SummaryGenerationService
         var key = info.TaskKey;
         var startedAt = DateTime.UtcNow;
         string? digest = null;
-        GenerationResult Failed(string error, bool deferred = false, bool reused = false)
+        GenerationResult Failed(string error, ResultSummaryDeferral? deferral = null, bool reused = false)
         {
             Fail(key, error);
-            return new GenerationResult(error, deferred, reused, digest);
+            return new GenerationResult(error, deferral, reused, digest);
         }
 
         _states[key] = new TaskSummaryState { Status = TaskSummaryStatus.Generating, StartedAt = startedAt };
@@ -261,7 +261,7 @@ public sealed class SummaryGenerationService
                 && previousVersion.Schema == version.Schema && previousVersion.Digest == digest)
             {
                 Ready(key, startedAt, prior.Markdown.Length);
-                return new GenerationResult(null, false, true, digest);
+                return new GenerationResult(null, null, true, digest);
             }
 
             var summary = force ? null : SummaryEvidenceResult.Compose(
@@ -277,13 +277,13 @@ public sealed class SummaryGenerationService
                 if (!force && SummaryFormatRejection.Read(folder, digest) is { } rejection)
                     return Failed(rejection, reused: true);
                 if (ResultFinalizationPolicy.Admit(finalizeRequested: true, hostThrottled) == ResultSummaryAdmission.Defer)
-                    return Failed(ResultSummaryPendingReasons.LoadThrottle, deferred: true);
+                    return Failed(ResultSummaryPendingReasons.LoadThrottle, new(ResultSummaryDeferralKind.LoadThrottle));
                 if (!hasLog)
                     return Failed("No CLI output to summarise yet. Start the task once, then try again.");
 
                 selection = ResolveStepSelection(info);
                 var request = SummaryRequest(info, selection, "");
-                if (PreviewDeferral(request) is { } quotaError) return Failed(quotaError, deferred: true);
+                if (PreviewDeferral(request) is { } preview) return Failed(preview.Error, preview.Deferral);
 
                 var delta = !force && prior?.Assessment.EvidenceVersion is { } baseline
                     ? version.DeltaFrom(baseline, facts, canonicalLog, prior.Markdown, prior.Assessment.Outcome, MaxDeltaBytes)
@@ -293,9 +293,9 @@ public sealed class SummaryGenerationService
                 if (!result.Ok || string.IsNullOrWhiteSpace(result.Summary))
                 {
                     var error = result.Error ?? "Empty summary response";
-                    if (error.StartsWith(SummaryProtocolValidation.ErrorPrefix, StringComparison.Ordinal))
+                    if (result.Deferral is null && error.StartsWith(SummaryProtocolValidation.ErrorPrefix, StringComparison.Ordinal))
                         RecordFormatRejection(info, digest, error);
-                    return Failed(error, result.Deferred || ResultFinalizationPolicy.IsWaitingForHost(error));
+                    return Failed(error, result.Deferral);
                 }
                 summary = result.Summary;
             }
@@ -345,7 +345,7 @@ public sealed class SummaryGenerationService
             RecordBrokenImageReferences(info, summary);
             Ready(key, startedAt, summary.Length);
             _logger.LogInformation("Summary written for {JobId} ({Bytes} bytes)", info.Id, summary.Length);
-            return new GenerationResult(null, false, false, digest);
+            return new GenerationResult(null, null, false, digest);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -428,6 +428,26 @@ public sealed class SummaryGenerationService
     internal static bool HasValidResult(string folder)
         => ReadValidResult(folder, Path.Combine(folder, "status.md")) is not null;
 
+    // Keep the publication check and its decision together. If a writer owns
+    // the gate, let the next scheduler tick check the settled pair.
+    internal bool TrySettleAdmissionWait(TaskInfo info, string? evidenceDigest, Func<bool, bool> settle)
+    {
+        var gate = _generationLocks.GetOrAdd(info.TaskKey, _ => new SemaphoreSlim(1));
+        if (!gate.Wait(0)) return false;
+        try
+        {
+            var folder = info.FolderPath;
+            var published = evidenceDigest is not null
+                && ReadValidResult(folder, Path.Combine(folder, "status.md"))?.Assessment.EvidenceVersion?.Digest
+                    == evidenceDigest;
+            return settle(published);
+        }
+        finally
+        {
+            gate.Release();
+        }
+    }
+
     private static PublishedResult? ReadValidResult(string folder, string path)
     {
         if (!File.Exists(path) || !BoundedFileRead.TryReadAllText(path, BoundedFileRead.EvidenceTextBytes, out var markdown)
@@ -442,7 +462,8 @@ public sealed class SummaryGenerationService
     }
 
     private sealed record PublishedResult(string Markdown, SummaryAssessment Assessment);
-    private sealed record GenerationResult(string? Error, bool Deferred, bool Reused, string? EvidenceDigest);
+    private sealed record GenerationResult(
+        string? Error, ResultSummaryDeferral? Deferral, bool Reused, string? EvidenceDigest);
 
     /// <summary>
     /// One-shot interim summary against the current cli-output.log. Unlike
@@ -485,8 +506,8 @@ public sealed class SummaryGenerationService
         // to feed the classifier. Say so explicitly instead of guessing one.
         var selection = ResolveStepSelection(info);
         var evidence = SummaryEvidenceAssembler.ReadFromFolder(info, _pipelineLog, _timeline, "in progress");
-        if (PreviewDeferral(SummaryRequest(info, selection, "")) is { } quotaError)
-            return InterimSummaryResult.Failure(quotaError);
+        if (PreviewDeferral(SummaryRequest(info, selection, "")) is { } preview)
+            return InterimSummaryResult.Failure(preview.Error);
         var prompt = BuildPrompt(info, ReadLogSources(info, rawLog), "in progress", evidence, selection);
 
         var sw = Stopwatch.StartNew();
@@ -691,7 +712,9 @@ public sealed class SummaryGenerationService
         ct.ThrowIfCancellationRequested();
         var result = await RunModelAsync(prompt, info, selection, ct);
         ct.ThrowIfCancellationRequested();
-        if (result.Deferred || ResultFinalizationPolicy.IsWaitingForHost(result.Error)) return result;
+        if (result.Deferral is null && ResultFinalizationPolicy.IsWaitingForHost(result.Error))
+            result = result with { Deferral = new(ResultSummaryDeferralKind.HostAvailability) };
+        if (result.Deferral is not null) return result;
         if (result.Ok)
         {
             var split = SummaryAssessmentParser.Split(result.Summary);
@@ -723,9 +746,14 @@ public sealed class SummaryGenerationService
         return result;
     }
 
-    private string? PreviewDeferral(CliOneShotRequest request)
+    private (ResultSummaryDeferral Deferral, string Error)? PreviewDeferral(CliOneShotRequest request)
         => _oneShotRegistry?.PreviewAdmission(request) is { ShouldLaunch: false } admission
-            ? $"[quota-deferred] {admission.Reason}" : null;
+            ? (AdmissionDeferral(admission), $"[quota-deferred] {admission.Reason}") : null;
+
+    private static ResultSummaryDeferral AdmissionDeferral(QuotaAdmissionPlan? admission)
+        => new(admission?.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing
+                ? ResultSummaryDeferralKind.HostAvailability : ResultSummaryDeferralKind.Quota,
+            admission?.NextResetAt);
 
     private static CliOneShotRequest SummaryRequest(TaskInfo info, SummaryStepSelection selection, string prompt)
         => new(selection.Cli, selection.Model, prompt)
@@ -763,7 +791,13 @@ public sealed class SummaryGenerationService
                 CliType = effectiveCli,
             };
             if (!r.Ok) return SummaryModelResult.Failure(effectiveModel, r.Error, startedAt, endedAt, sw.ElapsedMilliseconds)
-                with { Usage = effectiveUsage, EffectiveCliType = effectiveCli, Deferred = r.QuotaDeferred || r.HostWaiting };
+                with
+                {
+                    Usage = effectiveUsage,
+                    EffectiveCliType = effectiveCli,
+                    Deferral = r.HostWaiting ? new(ResultSummaryDeferralKind.HostAvailability)
+                        : r.QuotaDeferred ? AdmissionDeferral(r.QuotaAdmission) : null,
+                };
             return SummaryModelResult.Success(effectiveModel, effectiveUsage, r.ParsedText.Trim(), startedAt, endedAt,
                 (long)r.Duration.TotalMilliseconds) with { EffectiveCliType = effectiveCli };
         }
@@ -1054,7 +1088,7 @@ public sealed class SummaryGenerationService
         /// <summary>Raw JSON of the trailing assessment block, peeled off the prose.</summary>
         public string? AssessmentJson { get; init; }
         public string? EffectiveCliType { get; init; }
-        public bool Deferred { get; init; }
+        public ResultSummaryDeferral? Deferral { get; init; }
 
         public static SummaryModelResult Success(
             string model,
@@ -1082,7 +1116,8 @@ public sealed record ResultFinalizationOutcome(
     string? Error)
 {
     public bool Generated => Status == TaskSummaryStatus.Ready;
-    public bool Deferred { get; init; }
+    public ResultSummaryDeferral? Deferral { get; init; }
+    public bool Deferred => Deferral is not null;
     public string? EvidenceDigest { get; init; }
 }
 

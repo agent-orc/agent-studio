@@ -1,8 +1,7 @@
+import { stepUpMessage } from '../../../services/step-up-error';
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
 import { Injectable, inject, signal } from '@angular/core';
 import { firstValueFrom, type Observable } from 'rxjs';
-import { AuthService } from '../../../services/auth.service';
-import { getPasskey } from '../../../services/webauthn';
 import type {
   AuditIntegrity,
   OneTimeOperatorSession,
@@ -33,7 +32,6 @@ export class OperatorAgentsService {
   private activityRequest = 0;
   private agentsRequest = 0;
   private agentsInFlight = 0;
-  private readonly auth = inject(AuthService);
   readonly agentFilter = signal<string | null>(null);
   readonly elevatedOnly = signal(false);
   /** Consumed by Access after its section and data have rendered. */
@@ -80,7 +78,7 @@ export class OperatorAgentsService {
     } catch (failure: unknown) {
       if (request !== this.agentsRequest || this.refused(failure) || background) return;
       this.state.set('error');
-      this.error.set(message(failure, 'Operator agents could not be loaded.'));
+      this.error.set(stepUpMessage(failure, 'Operator agents could not be loaded.'));
     } finally {
       this.agentsInFlight--;
     }
@@ -103,7 +101,7 @@ export class OperatorAgentsService {
     } catch (failure: unknown) {
       if (request !== this.activityRequest || this.refused(failure)) return;
       this.activityState.set('error');
-      this.activityError.set(message(failure, 'Operator activity could not be loaded.'));
+      this.activityError.set(stepUpMessage(failure, 'Operator activity could not be loaded.'));
     }
   }
 
@@ -112,19 +110,14 @@ export class OperatorAgentsService {
     return this.loadActivity();
   }
 
-  async rearm(agentId: string, sessionId: string, classId: string, factor: string): Promise<boolean> {
+  async rearm(agentId: string, sessionId: string, classId: string): Promise<boolean> {
     this.busy.set(true); this.error.set(null);
     try {
-      if (factor.trim()) await firstValueFrom(this.auth.stepUp(factor.trim()));
-      else {
-        const options = await firstValueFrom(this.auth.passkeyStepUpOptions());
-        await firstValueFrom(this.auth.stepUp(undefined, await getPasskey(options)));
-      }
       await firstValueFrom(this.http.post(`${OPERATORS}/${encodeURIComponent(agentId)}/sessions/${encodeURIComponent(sessionId)}/rearm`, { classId }));
       await this.load();
       return true;
     } catch (failure: unknown) {
-      this.error.set(message(failure, 'The class could not be re-armed.'));
+      this.error.set(stepUpMessage(failure, 'The class could not be re-armed.'));
       return false;
     } finally { this.busy.set(false); }
   }
@@ -139,7 +132,7 @@ export class OperatorAgentsService {
       if (activity) this.activity.set({ ...activity, integrity });
       return integrity;
     } catch (failure: unknown) {
-      if (!this.refused(failure, false)) this.activityError.set(message(failure, 'The audit chain could not be verified.'));
+      if (!this.refused(failure, false)) this.activityError.set(stepUpMessage(failure, 'The audit chain could not be verified.'));
       return null;
     } finally {
       this.verifying.set(false);
@@ -175,7 +168,7 @@ export class OperatorAgentsService {
       this.killSwitch.set(await firstValueFrom(this.http.get<OperatorKillSwitchStatus>(KILL_SWITCH)));
       this.killSwitchError.set(null);
     } catch (failure: unknown) {
-      if (!this.refused(failure)) this.killSwitchError.set(message(failure, 'The kill switch state could not be loaded.'));
+      if (!this.refused(failure)) this.killSwitchError.set(stepUpMessage(failure, 'The kill switch state could not be loaded.'));
     }
   }
 
@@ -206,7 +199,7 @@ export class OperatorAgentsService {
         this.activityState() === 'idle' ? Promise.resolve() : this.loadActivity()]);
       return result;
     } catch (failure: unknown) {
-      if (!this.refused(failure, false)) this.killSwitchError.set(message(failure, fallback));
+      if (!this.refused(failure, false)) this.killSwitchError.set(stepUpMessage(failure, fallback));
       return null;
     } finally {
       this.killing.set(false);
@@ -222,7 +215,7 @@ export class OperatorAgentsService {
       await Promise.all([this.load(), this.activityState() === 'idle' ? Promise.resolve() : this.loadActivity()]);
       return result;
     } catch (failure: unknown) {
-      if (!this.refused(failure, false)) this.error.set(message(failure, 'The change could not be saved.'));
+      if (!this.refused(failure, false)) this.error.set(stepUpMessage(failure, 'The change could not be saved.'));
       return null;
     } finally {
       this.busy.set(false);
@@ -246,12 +239,4 @@ export class OperatorAgentsService {
     this.activityState.set('denied');
     return true;
   }
-}
-
-function message(error: unknown, fallback: string): string {
-  if (error instanceof HttpErrorResponse) {
-    const body = error.error as { message?: unknown } | null;
-    if (body && typeof body.message === 'string' && body.message) return body.message;
-  }
-  return fallback;
 }

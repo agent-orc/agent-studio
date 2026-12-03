@@ -655,6 +655,8 @@ EnvironmentFile=$env_file
 # after the role-specific file gives the centrally rotated value precedence.
 EnvironmentFile=$provider_auth_file
 ExecStart=$agent_host_root/current/$runner_command --poll
+# Acceptance probes are daemon-owned and must end even after a forced stop.
+ExecStopPost=$agent_host_root/current/$runner_command model-probe-cleanup --help
 Restart=always
 RestartSec=10s
 TimeoutStopSec=90s
@@ -669,7 +671,7 @@ $resource_policy
 # cpu and pids are delegated; the role aggregate above stays systemd-owned.
 # A delegated subtree is not a mount, so unlike PrivateTmp it cannot be torn
 # away from a worker that KillMode=process deliberately left running.
-Delegate=cpu pids
+Delegate=cpu pids memory
 # systemd (254+) parks the daemon itself in this subgroup. cgroup v2 refuses to
 # put a process into a cgroup that distributes controllers, and KillMode=process
 # keeps the unit cgroup alive across a restart, so a daemon that stepped aside

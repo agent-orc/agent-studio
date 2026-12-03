@@ -92,6 +92,7 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
                 && type != OperatorDecisionTypes.AuditAlert
                 && type != OperatorDecisionTypes.HostModelUnavailable
                 && type != OperatorDecisionTypes.HostDiskPressure
+                && type != OperatorDecisionTypes.WardenHandoff
                 && type != OperatorDecisionTypes.ReviewHostDrift
                 && type != OperatorDecisionTypes.PostMergeRunsMissing
                 && type != OperatorDecisionTypes.PostMergeRedIncident

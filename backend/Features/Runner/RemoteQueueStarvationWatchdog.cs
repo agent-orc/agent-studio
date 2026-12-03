@@ -383,11 +383,31 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
             next.OldestEnteredLaneAt,
             next.LastSuccessfulClaimAt,
             next.Items.Count(item => item.LastRejection is not null),
-            string.Join("; ", next.Items.Where(item => item.BlockReason is not null)
-                .Select(item => $"{item.TaskKey}: {item.BlockReason}")),
+            RemoteQueueStarvationCauses.Describe(next.Items),
             next.OperatorAction ?? "none");
         _warningSignature = signature;
         _lastWarningAt = now;
+    }
+}
+
+/// <summary>
+/// AGT-4692: the <c>causes=</c> field of the starvation line. Every waiting
+/// card names its cause: a block reason when one is set, otherwise the last
+/// runner refusal (for example <c>quota-wait codex Weekly</c>), otherwise that
+/// no claim has refused it yet, so a quiet stall no longer reads as a dead runner.
+/// </summary>
+public static class RemoteQueueStarvationCauses
+{
+    public const string NoRefusalRecorded = "no claim refusal recorded";
+
+    public static string Describe(IEnumerable<RemoteQueueStarvationItem> items)
+        => string.Join("; ", items.Select(item => $"{item.TaskKey}: {Cause(item)}"));
+
+    public static string Cause(RemoteQueueStarvationItem item)
+    {
+        if (item.BlockReason is not null) return item.BlockReason;
+        if (item.LastRejection is not { } rejection) return NoRefusalRecorded;
+        return rejection.IsQuotaWait ? $"{rejection.Cause} ({rejection.Reason})" : $"{rejection.Code}: {rejection.Reason}";
     }
 }
 

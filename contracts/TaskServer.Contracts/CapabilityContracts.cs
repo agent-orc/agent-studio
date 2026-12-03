@@ -12,6 +12,7 @@ public static class CapabilityProtocol
     public const string ReviewExecutor = "executor:review";
     public const string GitFetch = "git:fetch";
     public const string GitPush = "git:push";
+    public const string RepositoryCredentialAccess = "repository:credential-access";
     public const string GitWorkflowPush = "git:workflow-push";
     public const string RepositoryAccess = "repository:access";
     public const string DotNet = "toolchain:dotnet";
@@ -447,7 +448,8 @@ public sealed record RunnerCapabilitySnapshotDto(
     IReadOnlyList<ConfiguredModelRouteDto>? ConfiguredModelRoutes = null,
     IReadOnlyList<HostContainerSummaryDto>? Containers = null,
     IReadOnlyList<ReviewDaemonRestartDto>? ReviewRestarts = null,
-    IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null);
+    IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null,
+    IReadOnlyList<string>? ProviderAuthorizationVetoes = null);
 
 /// <summary>
 /// AGT-3840: a capability key this role cannot claim with right now, and why.
@@ -589,6 +591,9 @@ public static class InstalledCliProjection
 /// <summary>SemVer comparison shared by snapshot drift and host policy.</summary>
 public static class InstalledCliVersionPolicy
 {
+    public static bool IsAtLeast(string? installed, string? target)
+        => TryParse(installed, out var left) && TryParse(target, out var right) && Compare(left, right) >= 0;
+
     public static bool IsBelow(string? installed, string? target)
     {
         if (!TryParse(installed, out var left) || !TryParse(target, out var right)) return false;

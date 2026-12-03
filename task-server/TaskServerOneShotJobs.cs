@@ -53,14 +53,22 @@ public sealed partial class TaskServerStore
                 ON CONFLICT(cli, model) DO UPDATE SET observed_at = excluded.observed_at;
                 """, ct, transaction, ("$cutoff", Iso(UtcNow.AddDays(-1))),
                 ("$cli", request.Cli), ("$model", request.Model), ("$now", Iso(UtcNow)));
-            var available = await ScalarAsync(connection, """
-                SELECT 1 FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
+            await using var candidates = Command(connection, """
+                SELECT r.id FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
                  WHERE c.capability_key = $capability AND c.advertised_status = 'ready'
                    AND c.health_state = 'healthy' AND c.fresh_until > $now
-                   AND c.advertised_instance_id = r.instance_id AND r.status = 'active'
-                 LIMIT 1;
-                """, ct, transaction, ("$capability", capability), ("$now", Iso(UtcNow)));
-            if (available is null) return;
+                   AND c.advertised_instance_id = r.instance_id AND r.status = 'active';
+                """, transaction, ("$capability", capability), ("$now", Iso(UtcNow)));
+            var available = false;
+            await using (var reader = await candidates.ExecuteReaderAsync(ct))
+                while (await reader.ReadAsync(ct))
+                    if (await MeetsClaudeVersionFloorAsync(connection, transaction, reader.GetString(0),
+                            request.Cli, request.Model, ct))
+                    {
+                        available = true;
+                        break;
+                    }
+            if (!available) return;
             var id = $"osj_{Guid.NewGuid():N}";
             await ExecuteAsync(connection, """
                 INSERT INTO one_shot_jobs(id, request_json, status, capability, created_at, expires_at)
@@ -101,7 +109,7 @@ public sealed partial class TaskServerStore
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
             await using var command = Command(connection, """
-                SELECT j.id, j.request_json FROM one_shot_jobs j
+                SELECT j.id, j.capability, j.request_json FROM one_shot_jobs j
                 JOIN runners r ON r.id = $runner AND r.status = 'active'
                 JOIN runner_capabilities c ON c.runner_id = r.id AND c.capability_key = j.capability
                 WHERE j.status IN ('pending', 'claimed') AND j.expires_at > $now
@@ -109,12 +117,21 @@ public sealed partial class TaskServerStore
                   AND c.advertised_status = 'ready' AND c.health_state = 'healthy'
                   AND c.fresh_until > $now AND c.advertised_instance_id = r.instance_id
                   AND r.instance_id = $instance
-                ORDER BY j.created_at LIMIT 1;
+                ORDER BY j.created_at;
                 """, transaction, ("$runner", request.RunnerId), ("$now", Iso(UtcNow)),
                 ("$instance", request.InstanceId));
             string? id = null, payload = null;
             await using (var reader = await command.ExecuteReaderAsync(ct))
-                if (await reader.ReadAsync(ct)) { id = reader.GetString(0); payload = reader.GetString(1); }
+                while (await reader.ReadAsync(ct))
+                {
+                    var route = reader.GetString(1).Split(':', 3);
+                    if (!await MeetsClaudeVersionFloorAsync(connection, transaction, request.RunnerId,
+                            route[1], route[2], ct))
+                        continue;
+                    id = reader.GetString(0);
+                    payload = reader.GetString(2);
+                    break;
+                }
             if (id is null || payload is null) return;
             var token = Guid.NewGuid().ToString("N");
             var jobRequest = JsonSerializer.Deserialize<OneShotJobRequest>(payload)!;

@@ -24,7 +24,7 @@ internal static partial class ReviewTargetedRerunPolicy
             return command;
 
         var classFilter = exactTest
-            ? failures.Count == 1 ? ReviewRepeatFilterPolicy.ExactTestFilter(failures[0]) : null
+            ? failures.Count == 1 ? ReviewRepeatFilterPolicy.ExactTestFilter(failures[0], command.RequiredTests is not null) : null
             : ClassFilter(failures);
         if (classFilter is null) return command;
         if (Path.GetFileNameWithoutExtension(command.FileName).Equals("dotnet", StringComparison.OrdinalIgnoreCase)

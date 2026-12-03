@@ -12,6 +12,19 @@ namespace AgentStudio.Tests;
 /// </summary>
 public class ModelMetadataRegistryTests
 {
+    [Fact]
+    public void Fable52_retains_its_independent_route_metadata()
+    {
+        var model = Assert.IsType<ModelMetadata>(ModelMetadataRegistry.Find("claude-fable-5.2"));
+        Assert.Equal(ModelIds.ClaudeFable52, model.Id);
+        Assert.Equal("anthropic", model.Vendor);
+        Assert.Equal(1_000_000L, model.ContextWindow);
+        Assert.Equal(128_000L, model.MaximumOutputTokens);
+        Assert.Equal("medium", model.DefaultThinkingLevel);
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], model.ThinkingLevels);
+        Assert.Null(new ModelMigrationCatalogRegistry().FindMigration(model.Id));
+    }
+
     public static IEnumerable<object[]> PricedEntries() => ModelMetadataRegistry.All
         .Where(entry => TokenEconomy.ModelPriceCatalog.Default.Find(entry.Id) != null)
         .Select(entry => new object[] { entry.Id, entry.Label });

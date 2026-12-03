@@ -42,9 +42,44 @@ public sealed record ModelCallDetail(
     long? PromptTokens, long? FreshInput, long? CachedInput, long? Output, long? Reasoning,
     string PriceStatus, decimal? ListUsd, ModelCallPriceEvidence? Price,
     bool HasResponseAlias, int UsageRevision, string Fingerprint, string? SourceCardUrl,
-    ModelCallWaitEvidence? WaitEvidence = null);
+    ModelCallWaitEvidence? WaitEvidence = null, CodexCallSource? LiveSource = null);
 
 public sealed record ModelCallPriceEvidence(
     string CatalogRevision, string DateBasis, string Currency, DateTime ValidFrom, string? Source,
     decimal InputPerMillion, decimal CacheReadPerMillion, decimal OutputPerMillion,
     decimal InputUsd, decimal CacheReadUsd, decimal OutputUsd);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CodexCallLaunch(
+    string StreamId, string ProjectId, string RunId, string LeaseId, string InstanceId, string HostId,
+    long Fence, long StartedAtMs, string? CliVersion, string? CgroupRef);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CodexCallEvent(
+    long Sequence, string EventKey, string? ResponseAlias, string SessionRef, long HappenedAtMs,
+    string Kind, string ClassificationReason, string? Model, string? ReasoningLevel,
+    long? PromptTokens, long? CachedInput, long? Output, long? Reasoning);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CodexCaptureProgress(
+    long ObservedAtMs, long? LastSourceAtMs, long RejectedFrames, long? GapFromMs, long? GapUntilMs,
+    string State);
+
+[JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+public sealed record CodexCallBatch(
+    int Version, CodexCallLaunch Launch, IReadOnlyList<CodexCallEvent> Events, CodexCaptureProgress Progress)
+{
+    public const int CurrentVersion = 1;
+    public const int MaxEvents = 200;
+}
+
+public sealed record CodexCallAck(
+    string StreamId, long ThroughSequence, long ObservedAtMs, int Inserted, int Duplicate, int Quarantined);
+
+public sealed record CodexCallSource(
+    string RunId, long Fence, string HostId, string RunnerId, string? CliVersion, string? CgroupRef,
+    string SessionRef, string ClassificationReason);
+
+public sealed record CodexCaptureCoverage(
+    string HostId, string RunnerId, string RunId, string StreamId, long StartedAtMs, long LastReceivedAtMs,
+    long ThroughSequence, long Quarantined, CodexCaptureProgress Progress);

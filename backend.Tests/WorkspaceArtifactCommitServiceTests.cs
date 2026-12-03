@@ -571,6 +571,525 @@ public sealed class WorkspaceArtifactCommitServiceTests : IDisposable
         Assert.Single(logger.Messages, message => message.Contains("workspace-artifact-file-refused"));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrchestratorJournal_MigratesTrackedHistoryAndPublishesFreshEvents(bool sweep)
+    {
+        const int limit = 256;
+        var service = JournalCommitService(limit);
+        var project = Path.Combine(_root, "projects", "journal-project");
+        var runtime = Path.Combine(project, ".orchestrator");
+        var legacy = Path.Combine(runtime, "orchestrator.jsonl");
+        Directory.CreateDirectory(runtime);
+        var historical = Enumerable.Range(1, 12).Select(i => $"historical {i} {new string('é', 32)}").ToArray();
+        WriteJournal(legacy, historical);
+        Assert.True(new FileInfo(legacy).Length > limit);
+        RunGit(_root, "add", Relative(legacy));
+        RunGit(_root, "commit", "-qm", "track legacy journal");
+        var segments = Path.Combine(project, ".orchestrator-journal");
+        Directory.CreateDirectory(segments);
+        var interrupted = Path.Combine(segments, "0000000001.jsonl");
+        File.WriteAllText(interrupted, "unpublished bytes");
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, JournalConfiguration(limit));
+        Assert.Equal(historical, journal.Read(project).Select(entry => entry.Summary));
+        var session = Path.Combine(runtime, "orchestrator-session.json");
+        File.WriteAllText(session, "runtime only\n");
+
+        WorkspaceArtifactCommitResult Commit() => sweep
+            ? service.TryCommitTrackedSweep(_root)
+            : service.TryCommitEvidence(_root, [project], ["*/.orchestrator/*", "*.tmp"], "journal evidence\n");
+
+        var first = Commit();
+        Assert.True(first.DidCommit, first.Error);
+        Assert.False(first.EvidenceDurabilityIncomplete);
+        Assert.False(File.Exists(legacy));
+        Assert.DoesNotContain("unpublished bytes", File.ReadAllText(interrupted));
+        Assert.Empty(RunGitCapture(_root, "ls-tree", "HEAD", "--", Relative(legacy)));
+        Assert.Empty(RunGitCapture(_root, "ls-tree", "HEAD", "--", Relative(session)));
+
+        var fresh = new[] { "fresh " + new string('x', 600), "after split record" };
+        foreach (var summary in fresh)
+            Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = summary }));
+
+        var second = Commit();
+        Assert.True(second.DidCommit, second.Error);
+        Assert.False(second.EvidenceDurabilityIncomplete);
+        var projectFiles = RunGitCapture(_root, "ls-tree", "-r", "--name-only", "HEAD", "--", Relative(project))
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        Assert.True(projectFiles.Length > 2);
+        var snapshot = Path.Combine(_root, "snapshot");
+        foreach (var path in projectFiles)
+        {
+            var bytes = RunGitCapture(_root, "cat-file", "-s", $"HEAD:{path}");
+            Assert.InRange(int.Parse(bytes), 1, limit);
+        }
+        RunGit(_root, "worktree", "add", "-q", "--detach", snapshot, "HEAD");
+        var reopened = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance);
+        Assert.Equal(historical.Concat(fresh),
+            reopened.Read(Path.Combine(snapshot, "projects", "journal-project")).Select(entry => entry.Summary));
+        Assert.False(Commit().DidCommit);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrchestratorJournal_RefusedSegmentKeepsDurabilityIncompleteOnRepeatedFlushes(bool sweep)
+    {
+        const int limit = 256;
+        var logger = new RefusalLogger();
+        var service = JournalCommitService(limit, logger);
+        var project = Path.Combine(_root, "projects", "refused");
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, JournalConfiguration(limit));
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = "initial entry" }));
+
+        WorkspaceArtifactCommitResult Commit() => sweep
+            ? service.TryCommitTrackedSweep(_root)
+            : service.TryCommitEvidence(_root, [project], ["*/.orchestrator/*"], "journal evidence\n");
+
+        Assert.True(Commit().DidCommit);
+        var directory = Path.Combine(project, OrchestratorLog.JournalDirectory);
+        var segment = Directory.GetFiles(directory, "*.jsonl").Single();
+        var indexPath = Relative(Path.Combine(directory, OrchestratorLog.IndexName));
+        var publishedIndex = RunGitCapture(_root, "show", $"HEAD:{indexPath}");
+        var fresh = "fresh " + new string('x', limit * 2);
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = fresh }));
+        var original = File.ReadAllBytes(segment);
+        File.AppendAllText(segment, new string('x', limit * 2));
+        var other = Path.Combine(project, "review.md");
+        File.WriteAllText(other, "review evidence\n");
+
+        RunGit(_root, "add", Relative(other));
+        var partial = Commit();
+        var repeated = Commit();
+
+        Assert.True(partial.DidCommit, partial.Error);
+        Assert.True(partial.EvidenceDurabilityIncomplete);
+        Assert.Equal(Relative(segment), Assert.Single(partial.RefusedEvidencePaths));
+        Assert.False(repeated.DidCommit);
+        Assert.True(repeated.EvidenceDurabilityIncomplete);
+        Assert.Equal(Relative(segment), Assert.Single(repeated.RefusedEvidencePaths));
+        Assert.Single(logger.Messages, message => message.Contains("workspace-artifact-file-refused")
+            && message.Contains("durability=incomplete"));
+        Assert.Equal(original.Length, int.Parse(RunGitCapture(_root, "cat-file", "-s", $"HEAD:{Relative(segment)}")));
+        Assert.Equal(publishedIndex, RunGitCapture(_root, "show", $"HEAD:{indexPath}"));
+        Assert.Contains(Relative(other), RunGitCapture(_root, "show", "--format=", "--name-only", "HEAD"));
+        Assert.Empty(RunGitCapture(_root, "diff", "--cached", "--name-only"));
+
+        File.WriteAllBytes(segment, original);
+        var repaired = Commit();
+        Assert.True(repaired.DidCommit, repaired.Error);
+        Assert.False(repaired.EvidenceDurabilityIncomplete);
+        var snapshot = Path.Combine(_root, "snapshot");
+        RunGit(_root, "worktree", "add", "-q", "--detach", snapshot, "HEAD");
+        Assert.Equal(new[] { "initial entry", fresh },
+            journal.Read(Path.Combine(snapshot, "projects", "refused")).Select(entry => entry.Summary));
+    }
+
+    [Theory]
+    [InlineData(false, "ignored-segment")]
+    [InlineData(true, "ignored-segment")]
+    [InlineData(false, "ignored-index")]
+    [InlineData(true, "ignored-index")]
+    [InlineData(false, "excluded-segment")]
+    [InlineData(false, "oversized-segment")]
+    [InlineData(true, "oversized-segment")]
+    [InlineData(false, "missing-segment")]
+    [InlineData(true, "missing-segment")]
+    public void OrchestratorJournal_IncompleteReplacementKeepsCommittedLegacy(bool sweep, string refusal)
+    {
+        const int limit = 256;
+        var logger = new RefusalLogger();
+        var service = JournalCommitService(limit, logger);
+        var project = Path.Combine(_root, "projects", "migration");
+        var legacy = Path.Combine(project, OrchestratorLog.LegacyRelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        var historical = Enumerable.Range(1, 12).Select(i => $"historical {i} {new string('x', 32)}").ToArray();
+        WriteJournal(legacy, historical);
+        Assert.True(new FileInfo(legacy).Length > limit);
+        RunGit(_root, "add", Relative(legacy));
+        RunGit(_root, "commit", "-qm", "track legacy journal");
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, JournalConfiguration(limit));
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = "fresh entry" }));
+
+        var journalDirectory = Path.Combine(project, OrchestratorLog.JournalDirectory);
+        var replacement = Path.Combine(journalDirectory,
+            refusal == "ignored-index" ? OrchestratorLog.IndexName : OrchestratorLog.SegmentName(1));
+        var replacementPath = Relative(replacement);
+        var original = File.ReadAllBytes(replacement);
+        var ignore = Path.Combine(_root, ".git", "info", "exclude");
+        if (refusal.StartsWith("ignored", StringComparison.Ordinal))
+            File.AppendAllText(ignore, $"\n/{replacementPath}\n");
+        if (refusal == "oversized-segment") File.AppendAllText(replacement, new string('x', limit * 2));
+        if (refusal == "missing-segment") File.Delete(replacement);
+        string[] excludes = refusal == "excluded-segment"
+            ? ["*/.orchestrator/*", replacementPath]
+            : ["*/.orchestrator/*"];
+
+        // Simulate an interruption after the predecessor and part of its replacement were staged.
+        var other = Path.Combine(project, "review.md");
+        File.WriteAllText(other, "review evidence\n");
+        RunGit(_root, "add", "-u", "--", Relative(legacy));
+        RunGit(_root, "add", Relative(other), Relative(Path.Combine(journalDirectory, OrchestratorLog.SegmentName(2))));
+        WorkspaceArtifactCommitResult Commit() => sweep
+            ? service.TryCommitTrackedSweep(_root)
+            : service.TryCommitEvidence(_root, [project], excludes, "journal evidence\n");
+
+        var partial = Commit();
+
+        Assert.True(partial.DidCommit, partial.Error);
+        Assert.Equal(replacementPath, Assert.Single(partial.RefusedEvidencePaths));
+        Assert.NotEmpty(RunGitCapture(_root, "ls-tree", "HEAD", "--", Relative(legacy)));
+        Assert.Empty(RunGitCapture(_root, "ls-tree", "HEAD", "--", Relative(journalDirectory)));
+        Assert.NotEmpty(RunGitCapture(_root, "ls-tree", "HEAD", "--", Relative(other)));
+        Assert.Empty(RunGitCapture(_root, "diff", "--cached", "--name-only"));
+        var repeated = Commit();
+        Assert.False(repeated.DidCommit);
+        Assert.True(repeated.EvidenceDurabilityIncomplete);
+        Assert.Single(logger.Messages, message => message.Contains("durability=incomplete", StringComparison.Ordinal));
+
+        var snapshot = Path.Combine(_root, "snapshot");
+        RunGit(_root, "worktree", "add", "-q", "--detach", snapshot, "HEAD");
+        var reopened = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance);
+        var snapshotProject = Path.Combine(snapshot, "projects", "migration");
+        Assert.Equal(historical, reopened.Read(snapshotProject).Select(entry => entry.Summary));
+
+        File.WriteAllText(ignore, "");
+        File.WriteAllBytes(replacement, original);
+        excludes = ["*/.orchestrator/*"];
+        var repaired = Commit();
+        Assert.True(repaired.DidCommit, repaired.Error);
+        Assert.False(repaired.EvidenceDurabilityIncomplete);
+        Assert.Empty(RunGitCapture(_root, "ls-tree", "HEAD", "--", Relative(legacy)));
+        RunGit(snapshot, "checkout", "-q", "--detach", repaired.Sha!);
+        Assert.Equal(historical.Append("fresh entry"), reopened.Read(snapshotProject).Select(entry => entry.Summary));
+    }
+
+    [Fact]
+    public void TrackedSweep_RefusesOversizedStagedBlobWhenWorkingFileIsMissing()
+    {
+        const int limit = 256;
+        const string large = "large staged é.bin";
+        const string small = "small staged.txt";
+        var logger = new RefusalLogger();
+        var service = JournalCommitService(limit, logger);
+        File.WriteAllText(Path.Combine(_root, large), new string('x', limit + 1));
+        File.WriteAllText(Path.Combine(_root, small), "review evidence\n");
+        RunGit(_root, "add", large, small);
+        File.Delete(Path.Combine(_root, large));
+        File.Delete(Path.Combine(_root, small));
+
+        var result = service.TryCommitTrackedSweep(_root);
+
+        Assert.True(result.DidCommit, result.Error);
+        Assert.True(result.EvidenceDurabilityIncomplete);
+        Assert.Equal(large, Assert.Single(result.RefusedEvidencePaths));
+        Assert.Empty(RunGitCapture(_root, "ls-tree", "HEAD", "--", large));
+        Assert.Equal("review evidence\n", RunGitCapture(_root, "show", $"HEAD:{small}"));
+        Assert.Empty(RunGitCapture(_root, "diff", "--cached", "--name-only"));
+        Assert.Single(logger.Messages, message => message.Contains("durability=incomplete", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void OrchestratorJournal_ReceiptReplaySurvivesMigrationAndSegmentRollover()
+    {
+        const int limit = 128;
+        var project = Path.Combine(_root, "projects", "receipts");
+        var first = new OrchestratorLogEntry { ReceiptId = "first", Summary = new string('x', limit * 3) };
+        var second = new OrchestratorLogEntry { ReceiptId = "second", Summary = "after migration" };
+        var legacyWriter = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance);
+        Assert.True(legacyWriter.Append(project, first, item => item.ReceiptId == first.ReceiptId));
+        File.AppendAllText(Path.Combine(project, OrchestratorLog.LegacyRelativePath), "{\"torn\":");
+
+        var config = JournalConfiguration(limit);
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, config);
+        Assert.True(journal.Append(project, first, item => item.ReceiptId == first.ReceiptId));
+        Assert.True(journal.Append(project, second, item => item.ReceiptId == second.ReceiptId));
+        var restarted = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, config);
+        Assert.True(restarted.Append(project, first, item => item.ReceiptId == first.ReceiptId));
+
+        var firstSegment = Path.Combine(project, OrchestratorLog.JournalDirectory, OrchestratorLog.SegmentName(1));
+        var bytes = File.ReadAllBytes(firstSegment);
+        File.Delete(firstSegment);
+        Assert.False(restarted.Append(project, first, item => item.ReceiptId == first.ReceiptId));
+        File.WriteAllBytes(firstSegment, bytes);
+        Assert.True(restarted.Append(project, first, item => item.ReceiptId == first.ReceiptId));
+
+        var committed = JournalCommitService(limit).TryCommitTrackedSweep(_root);
+        Assert.True(committed.DidCommit, committed.Error);
+        Assert.False(committed.EvidenceDurabilityIncomplete);
+        var snapshot = Path.Combine(_root, "snapshot");
+        RunGit(_root, "worktree", "add", "-q", "--detach", snapshot, "HEAD");
+        Assert.Equal(new[] { first, second }, restarted.Read(Path.Combine(snapshot, "projects", "receipts")));
+    }
+
+    [Fact]
+    public void OrchestratorJournal_MigrationRetainsLegacyUntilProjectDirectoryIsDurable()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        const int limit = 128;
+        var project = Path.Combine(_root, "projects", "unconfirmed-migration");
+        var legacy = Path.Combine(project, OrchestratorLog.LegacyRelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        WriteJournal(legacy, [new string('x', limit * 3)]);
+        RunGit(_root, "add", Relative(legacy));
+        RunGit(_root, "commit", "-qm", "track journal before migration");
+        var service = JournalCommitService(limit);
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance);
+        var expected = journal.Read(project).Single().Summary;
+
+        // Fail only the flush that publishes the new directory in its parent.
+        using (AtomicJsonFileWriter.OverrideDirectoryOperationsForTests(
+            directory => directory == project ? -1 : 1, _ => 0, _ => { }))
+        {
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                Assert.False(service.TryCommitTrackedSweep(_root).Success);
+                Assert.True(File.Exists(legacy));
+                Assert.Empty(RunGitCapture(_root, "diff", "--cached", "--name-only"));
+            }
+        }
+
+        var recovered = service.TryCommitTrackedSweep(_root);
+        Assert.True(recovered.DidCommit, recovered.Error);
+        Assert.False(File.Exists(legacy));
+        var snapshot = Path.Combine(_root, "snapshot");
+        RunGit(_root, "worktree", "add", "-q", "--detach", snapshot, "HEAD");
+        Assert.Equal(expected, Assert.Single(journal.Read(Path.Combine(snapshot, "projects", "unconfirmed-migration"))).Summary);
+    }
+
+    [Fact]
+    public void OrchestratorJournal_ReceiptReplayRetriesAnUnconfirmedDirectoryFlush()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var project = Path.Combine(_root, "projects", "unconfirmed");
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, JournalConfiguration(1024));
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = "initial entry" }));
+        var receipt = new OrchestratorLogEntry { ReceiptId = "repair" };
+        bool Replay() => journal.Append(project, receipt, item => item.ReceiptId == receipt.ReceiptId);
+        using (AtomicJsonFileWriter.OverrideDirectoryOperationsForTests(_ => 1, _ => -1, _ => { }))
+        {
+            Assert.False(Replay());
+            Assert.False(Replay());
+        }
+        Assert.True(Replay());
+        Assert.Single(journal.Read(project), item => item.ReceiptId == receipt.ReceiptId);
+    }
+
+    [Fact]
+    public void OrchestratorJournal_InterruptedMigrationKeepsLocalOnlyHistoryWhileSegmentIsMissing()
+    {
+        const int limit = 128;
+        var project = Path.Combine(_root, "projects", "interrupted");
+        var legacy = Path.Combine(project, OrchestratorLog.LegacyRelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        WriteJournal(legacy, ["committed"]);
+        RunGit(_root, "add", Relative(legacy));
+        RunGit(_root, "commit", "-qm", "track legacy journal");
+        string[] history = ["committed", new string('x', limit * 3)];
+        WriteJournal(legacy, history);
+        var source = File.ReadAllBytes(legacy);
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, JournalConfiguration(limit));
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = "next" }));
+        // Recreate the on-disk state after the index rename and before legacy cleanup.
+        File.WriteAllBytes(legacy, source);
+        var segment = Path.Combine(project, OrchestratorLog.JournalDirectory, OrchestratorLog.SegmentName(2));
+        var bytes = File.ReadAllBytes(segment);
+        File.Delete(segment);
+
+        var service = JournalCommitService(limit);
+        var incomplete = service.TryCommitTrackedSweep(_root);
+        Assert.True(incomplete.EvidenceDurabilityIncomplete);
+        Assert.True(File.Exists(legacy));
+        Assert.Equal(source, File.ReadAllBytes(legacy));
+        Assert.Equal(history, journal.Read(project).Select(entry => entry.Summary));
+        Assert.Contains(Relative(segment), incomplete.RefusedEvidencePaths);
+        File.WriteAllBytes(segment, bytes);
+        var repaired = service.TryCommitTrackedSweep(_root);
+        Assert.True(repaired.DidCommit, repaired.Error);
+        Assert.False(repaired.EvidenceDurabilityIncomplete);
+        Assert.False(File.Exists(legacy));
+        Assert.Equal(history.Append("next"), journal.Read(project).Select(entry => entry.Summary));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrchestratorJournal_SweepProtectsStagedRemovalWithNoReplacement(bool removeProject)
+    {
+        var project = Path.Combine(_root, "projects", "removed");
+        var legacy = Path.Combine(project, OrchestratorLog.LegacyRelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        WriteJournal(legacy, ["committed"]);
+        RunGit(_root, "add", Relative(legacy));
+        RunGit(_root, "commit", "-qm", "track legacy journal");
+        RunGit(_root, "rm", "-q", Relative(legacy));
+        if (removeProject && Directory.Exists(project)) Directory.Delete(project, recursive: true);
+        if (!removeProject) Directory.CreateDirectory(project);
+        File.AppendAllText(Path.Combine(_root, "README.md"), "other evidence\n");
+
+        var result = _service.TryCommitTrackedSweep(_root);
+
+        Assert.True(result.DidCommit, result.Error);
+        Assert.True(result.EvidenceDurabilityIncomplete);
+        Assert.NotEmpty(RunGitCapture(_root, "ls-tree", "HEAD", "--", Relative(legacy)));
+        Assert.Contains("other evidence", RunGitCapture(_root, "show", "HEAD:README.md"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrchestratorJournal_SweepPreservesPublishedHistoryWhenReplacementDirectoryIsMissing(bool removeProject)
+    {
+        const int limit = 128;
+        var logger = new RefusalLogger();
+        var service = JournalCommitService(limit, logger);
+        var project = Path.Combine(_root, "projects", "missing-directory");
+        var directory = Path.Combine(project, OrchestratorLog.JournalDirectory);
+        var index = Relative(Path.Combine(directory, OrchestratorLog.IndexName));
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, JournalConfiguration(limit));
+        var summary = new string('x', limit * 3);
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = summary }));
+        Assert.True(service.TryCommitTrackedSweep(_root).DidCommit);
+        var published = RunGitCapture(_root, "ls-tree", "-r", "HEAD", "--", Relative(directory));
+        Assert.NotEmpty(published);
+
+        RunGit(_root, "rm", "-qr", "--", Relative(directory));
+        if (removeProject && Directory.Exists(project)) Directory.Delete(project, recursive: true);
+        if (!removeProject) Directory.CreateDirectory(project);
+        File.AppendAllText(Path.Combine(_root, "README.md"), "other evidence\n");
+
+        var result = service.TryCommitTrackedSweep(_root);
+        Assert.True(result.DidCommit, result.Error);
+        Assert.True(result.EvidenceDurabilityIncomplete);
+        Assert.Equal(index, Assert.Single(result.RefusedEvidencePaths));
+        Assert.Equal(published, RunGitCapture(_root, "ls-tree", "-r", "HEAD", "--", Relative(directory)));
+        Assert.Contains("other evidence", RunGitCapture(_root, "show", "HEAD:README.md"));
+        Assert.Empty(RunGitCapture(_root, "diff", "--cached", "--name-only"));
+
+        var inventories = logger.Messages.Count(message => message.Contains("workspace-artifact-journal-inventory"));
+        var retry = service.TryCommitTrackedSweep(_root);
+        Assert.False(retry.DidCommit);
+        Assert.Equal(index, Assert.Single(retry.RefusedEvidencePaths));
+        Assert.Equal(inventories, logger.Messages.Count(message => message.Contains("workspace-artifact-journal-inventory")));
+
+        RunGit(_root, "restore", "--worktree", "--", Relative(directory));
+        Assert.Equal(summary, Assert.Single(journal.Read(project)).Summary);
+        Assert.False(service.TryCommitTrackedSweep(_root).EvidenceDurabilityIncomplete);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void OrchestratorJournal_ReadFallsBackToLegacyWhenActiveCompactIndexPartHasWrongLength(int partLength)
+    {
+        var project = Path.Combine(_root, "projects", "invalid-compact-index");
+        var legacy = Path.Combine(project, OrchestratorLog.LegacyRelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        WriteJournal(legacy, ["local history"]);
+        var source = File.ReadAllBytes(legacy);
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, JournalConfiguration(1));
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = "fresh entry" }));
+
+        File.WriteAllBytes(legacy, source);
+        var directory = Path.Combine(project, OrchestratorLog.JournalDirectory);
+        var selector = File.ReadAllText(Path.Combine(directory, OrchestratorLog.IndexName));
+        var part = Path.Combine(directory, $"index-v1-{selector}-0");
+        var valid = File.ReadAllBytes(part);
+        File.WriteAllBytes(part, new byte[partLength]);
+
+        Assert.Equal("local history", Assert.Single(journal.Read(project)).Summary);
+        File.WriteAllBytes(part, valid);
+        Assert.Equal(new[] { "local history", "fresh entry" }, journal.Read(project).Select(entry => entry.Summary));
+    }
+
+    [Fact]
+    public void OrchestratorJournal_OneByteLimitPublishesIndexAndFreshEvents()
+    {
+        const int limit = 1;
+        var project = Path.Combine(_root, "projects", "tiny");
+        var legacy = Path.Combine(project, OrchestratorLog.LegacyRelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+        WriteJournal(legacy, ["old"]);
+        RunGit(_root, "add", Relative(legacy));
+        RunGit(_root, "commit", "-qm", "track legacy journal");
+        var service = JournalCommitService(limit);
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, JournalConfiguration(limit));
+        Assert.True(service.TryCommitTrackedSweep(_root).DidCommit);
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = "new" }));
+        var directory = Path.Combine(project, OrchestratorLog.JournalDirectory);
+        var selector = File.ReadAllText(Path.Combine(directory, OrchestratorLog.IndexName));
+        if (!OperatingSystem.IsWindows())
+        {
+            var inactive = selector == "a" ? "b" : "a";
+            var oldPart = Path.Combine(directory, $"index-v1-{inactive}-3");
+            var previous = File.ReadAllBytes(oldPart);
+            using (AtomicJsonFileWriter.OverrideDirectoryOperationsForTests(_ => -1, _ => 0, _ => { }))
+                Assert.False(journal.Append(project, new OrchestratorLogEntry { Summary = "unpublished" }));
+            Assert.Equal(previous, File.ReadAllBytes(oldPart));
+        }
+        var part = Path.Combine(directory, $"index-v1-{selector}-0");
+        var bytes = File.ReadAllBytes(part);
+        File.Delete(part);
+        var incomplete = service.TryCommitTrackedSweep(_root);
+        Assert.Equal(Relative(part), Assert.Single(incomplete.RefusedEvidencePaths));
+        Assert.False(incomplete.DidCommit);
+        File.WriteAllBytes(part, bytes);
+        var result = service.TryCommitEvidence(_root, [project], [], "publish new entry");
+        Assert.True(result.DidCommit, result.Error);
+        Assert.False(result.EvidenceDurabilityIncomplete);
+        var snapshot = Path.Combine(_root, "snapshot");
+        RunGit(_root, "worktree", "add", "-q", "--detach", snapshot, "HEAD");
+        var snapshotProject = Path.Combine(snapshot, Relative(project));
+        Assert.All(Directory.GetFiles(snapshotProject, "*", SearchOption.AllDirectories),
+            file => Assert.InRange(new FileInfo(file).Length, 0, limit));
+        Assert.Equal(new[] { "old", "new" }, journal.Read(snapshotProject).Select(entry => entry.Summary));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrchestratorJournal_RetryProbesOnlyKnownMissingSegment(bool sweep)
+    {
+        const int limit = 128;
+        var logger = new RefusalLogger();
+        var service = JournalCommitService(limit, logger);
+        var project = Path.Combine(_root, "projects", "missing-tail");
+        var journal = new OrchestratorLog(NullLogger<OrchestratorLog>.Instance, JournalConfiguration(limit));
+        Assert.True(journal.Append(project, new OrchestratorLogEntry { Summary = new string('x', 32 * limit) }));
+        var last = Directory.GetFiles(Path.Combine(project, OrchestratorLog.JournalDirectory), "*.jsonl")
+            .Order(StringComparer.Ordinal).Last();
+        var bytes = File.ReadAllBytes(last);
+        File.Delete(last);
+        WorkspaceArtifactCommitResult Commit() => sweep ? service.TryCommitTrackedSweep(_root)
+            : service.TryCommitEvidence(_root, [project], [], "publish evidence");
+        Assert.Equal(Relative(last), Assert.Single(Commit().RefusedEvidencePaths));
+        var initialInventories = logger.Messages.Count(message => message.Contains("workspace-artifact-journal-inventory"));
+        Assert.Equal(Relative(last), Assert.Single(Commit().RefusedEvidencePaths));
+        Assert.Equal(1, initialInventories);
+        Assert.Single(logger.Messages, message => message.Contains("workspace-artifact-journal-inventory"));
+        File.WriteAllBytes(last, bytes);
+        Assert.True(Commit().DidCommit);
+    }
+
+    private WorkspaceArtifactCommitService JournalCommitService(int limit, RefusalLogger? logger = null)
+        => new(JournalConfiguration(limit), (Microsoft.Extensions.Logging.ILogger<WorkspaceArtifactCommitService>?)logger
+            ?? NullLogger<WorkspaceArtifactCommitService>.Instance);
+
+    private IConfiguration JournalConfiguration(int limit) =>
+        new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+            ["WorkspaceArtifacts:MaximumFileBytes"] = limit.ToString(System.Globalization.CultureInfo.InvariantCulture)
+        }).Build();
+
+    private static void WriteJournal(string path, IEnumerable<string> summaries)
+    {
+        var lines = summaries.Select(summary => System.Text.Json.JsonSerializer.Serialize(new { summary },
+            new System.Text.Json.JsonSerializerOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));
+        File.WriteAllText(path, string.Join("\n", lines));
+    }
+
     private sealed class RefusalLogger : Microsoft.Extensions.Logging.ILogger<WorkspaceArtifactCommitService>
     {
         public List<string> Messages { get; } = [];

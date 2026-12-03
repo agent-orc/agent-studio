@@ -1,3 +1,4 @@
+import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal } from '@angular/core';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { formatAccessTime } from '../../models/access.model';
@@ -14,7 +15,6 @@ import {
 import { tierLabel } from '../../models/standing-grant.model';
 import { AccessService } from '../../services/access.service';
 import { OperatorApprovalsService, type ApprovalDecision } from '../../services/operator-approvals.service';
-import type { GrantStepUp } from '../../services/standing-grants.service';
 
 /**
  * Owner approval of T2 operator requests (SM-5, decision SM-D8 option A).
@@ -28,7 +28,7 @@ import type { GrantStepUp } from '../../services/standing-grants.service';
 @Component({
   selector: 'app-access-operator-approvals',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [OwnerStepUpComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './access-operator-approvals.component.html',
   styleUrl: './access-operator-approvals.component.scss',
@@ -46,7 +46,6 @@ export class AccessOperatorApprovalsComponent {
   readonly resultText = approvalResult;
   readonly line = requestLine;
 
-  readonly code = signal('');
   readonly notes = signal<Readonly<Record<string, string>>>({});
   /** The request a push or feed link points at; the shell routes by hash, so the hash is the source. */
   readonly focused = signal<string | null>(approvalIdFromHash(window.location.hash));
@@ -89,14 +88,8 @@ export class AccessOperatorApprovalsComponent {
 
   async decide(approval: OperatorApproval, decision: ApprovalDecision): Promise<void> {
     if (this.approvalsService.busy()) return;
-    const decided = await this.approvalsService.decide(approval.id, decision, this.note(approval).trim(), this.stepUp());
-    this.code.set('');
+    const decided = await this.approvalsService.decide(approval.id, decision, this.note(approval).trim());
     if (decided) this.notes.update(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== approval.id)));
   }
 
-  /** An entered authenticator or recovery code, otherwise a passkey. */
-  private stepUp(): GrantStepUp {
-    const code = this.code().trim();
-    return code ? { code } : { passkey: true };
-  }
 }

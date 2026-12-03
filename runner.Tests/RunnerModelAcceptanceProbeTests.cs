@@ -23,6 +23,25 @@ public sealed class RunnerModelAcceptanceProbeTests
         Assert.Equal("model-acceptance:claude:claude-fable-5-2", evidence.Key);
     }
 
+    [Theory]
+    [InlineData("claude-haiku-4-5", "unknown")]
+    [InlineData("claude-haiku-5.5", "ready")]
+    public async Task Haiku55_acceptance_uses_the_observed_model(string observed, string expected)
+    {
+        var probe = new RunnerModelAcceptanceProbe();
+        probe.Configure((_, _, _) => Task.FromResult(ClaudeReply(observed)),
+            _ => "host-login");
+        await probe.RefreshAsync([("claude", ClaudeCliRelease.Haiku55)], CancellationToken.None);
+        Assert.Equal(expected, Assert.Single(probe.Snapshot("claude", [ClaudeCliRelease.Haiku55])).Status);
+    }
+
+    private static ProcessResult ClaudeReply(string observed)
+        => new(0, System.Text.Json.JsonSerializer.Serialize(new
+        {
+            type = "result",
+            modelUsage = new Dictionary<string, object> { [observed] = new { inputTokens = 10, outputTokens = 1 } },
+        }), "");
+
     [Fact]
     public async Task Host_flight_contention_is_retried_on_the_next_refresh()
     {
@@ -380,10 +399,10 @@ public sealed class RunnerModelAcceptanceProbeTests
         var now = DateTimeOffset.UnixEpoch.AddHours(1);
         var calls = 0;
         var probe = new RunnerModelAcceptanceProbe();
-        probe.Configure((_, _, _) =>
+        probe.Configure((_, model, _) =>
         {
             calls++;
-            return Task.FromResult(new ProcessResult(0, "OK", ""));
+            return Task.FromResult(ClaudeReply(model));
         }, _ => "daemon-session:test", () => now);
 
         await probe.RefreshAsync([("claude", "claude-opus-5-5")], CancellationToken.None);
@@ -401,10 +420,10 @@ public sealed class RunnerModelAcceptanceProbeTests
     {
         var probe = new RunnerModelAcceptanceProbe();
         var calls = 0;
-        probe.Configure((_, _, _) =>
+        probe.Configure((_, model, _) =>
         {
             calls++;
-            return Task.FromResult(new ProcessResult(0, "OK", ""));
+            return Task.FromResult(ClaudeReply(model));
         }, _ => "daemon-session:test");
 
         await probe.RefreshAsync([("claude", "claude-opus-5-5")], CancellationToken.None);

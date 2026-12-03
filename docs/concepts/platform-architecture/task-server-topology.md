@@ -171,6 +171,7 @@ profile (see [monolith hosted services](../../system/architecture/monolith-hoste
 | Hosts | `GET|PUT /api/v1/hosts/{hostId}/runtime-capacity`, `GET|PUT /api/v1/hosts/{hostId}/project-policy` |
 | Runners | `GET /api/v1/runners`, `PUT /api/v1/runners/{runnerId}`, `PUT .../capabilities`, `POST .../capability-failures`, `POST .../reports`, `POST .../claims`, `PUT .../outbox-status`, `POST .../review-claims`, `POST .../clean-context/terminal` |
 | Permits | `POST /api/v1/work-permits/{permitId}/accept` |
+| Gate and post-work claims | `POST /api/v1/gates/claims`, `POST /api/v1/post-work/claims` |
 | Runs | `POST /api/v1/runs/{runId}/reconcile`, `POST .../post-steps/{stepExecutionId}/claim`, `.../complete`, `POST .../lease/renew`, `.../lease/release`, `POST .../result-finalization`, `POST .../completion`, `GET|PUT .../result-handoff`, `GET|POST .../events`, `GET|POST .../artifacts`, `GET .../artifacts/{artifactId}/content` |
 | Reviews | `POST /api/v1/reviews/subjects`, `GET /api/v1/reviews/subjects/{subjectId}`, `GET /api/v1/reviews/attempts/{attemptId}`, `POST .../lease/renew`, `.../report`, `.../cleanup` |
 | Orchestration | `GET|PUT /api/v1/orchestration/projects/{projectId}/flow-definition`, `GET|POST /api/v1/orchestration/runs`, `GET /api/v1/orchestration/runs/{runId}`, `POST /api/v1/orchestration/claims`, `POST .../lease/renew`, `.../lease/release`, `.../stages/complete` |
@@ -180,6 +181,25 @@ profile (see [monolith hosted services](../../system/architecture/monolith-hoste
 
 Modes are `Normal`, `Draining`, `ReadOnly`, `Maintenance`
 (`contracts/TaskServer.Contracts/ManagementContracts.cs`).
+
+#### Allocation acknowledgement for claims
+
+On a host with a `physicalReservation` profile, read
+`GET /api/v1/hosts/{hostId}/runtime-capacity` using the role host ID. Sibling
+hosts receive the physical parent's `allocationVersion` and `physicalHostId`.
+After the executor applies that allocation, send its exact version as the JSON
+field `runtimeCapacityAppliedVersion` on each new coding claim, work-permit
+acceptance, review claim, gate claim and post-work claim. Author-check work
+uses the post-work claim route. The version to acknowledge is
+`allocationVersion`; the settings update uses the separate `version` field.
+
+An absent or mismatched acknowledgement prevents a fresh reservation. Coding
+claims report `allocation-version-mismatch` in `placementReason`, and review
+and gate claims report it in `admissionReason` when allocation is the blocking
+check. A new permit acceptance returns HTTP 409 for this conflict. Post-work
+claim eligibility also requires the exact version. Refresh and apply the new
+allocation before retrying a fresh claim. Existing fenced reservations retain
+their original charge, including across a ceiling reduction.
 
 #### Runner clean-context lifecycle lookup
 

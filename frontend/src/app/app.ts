@@ -1976,6 +1976,9 @@ export class App implements OnInit, OnDestroy {
       case 'feed':
         this.studioTabState.open({ kind: 'feed' });
         break;
+      case 'decision-desk':
+        this.studioTabState.open({ kind: 'decision-desk' });
+        break;
       case 'magazine': {
         const canonical = studioRouteForTab(route);
         if (canonical) replaceStudioRoute(canonical);
@@ -2011,7 +2014,7 @@ export class App implements OnInit, OnDestroy {
         }
         break;
       case 'team':
-        this.studioTabState.open({ kind: 'team', personaId: route.personaId });
+        this.studioTabState.open(route);
         break;
       case 'deployment-dashboard':
         this.studioTabState.open({ kind: 'deployment-dashboard' });

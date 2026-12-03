@@ -3,9 +3,7 @@
 
   @if (pending().length) {
     <div class="access-row">
-      <label class="approvals__code">Second factor code
-        <input data-testid="access-approval-code" autocomplete="one-time-code" placeholder="Empty to use a passkey" [value]="code()" (input)="code.set($any($event.target).value)" />
-      </label>
+      <app-owner-step-up [disabled]="approvalsService.busy()" inputTestId="access-approval-code" />
       <p class="access-hint approvals__code-hint">Approving or rejecting asks for a fresh second factor. An approval runs this exact request once, within 15 minutes.</p>
     </div>
     <ul class="approvals__pending" aria-label="Waiting approval requests">
