@@ -108,6 +108,13 @@
       "bytes": 125741
     },
     {
+      "path": "backend/Features/Runner/AttemptAuthorityService.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract review claim and lease operations, run claim and lease operations, and journal checkpoint and migration code into responsibility-specific partial files. Preserve the shared authority lock, persistence ordering, and public API.",
+      "lines": 5032,
+      "bytes": 245271
+    },
+    {
       "path": "backend/Features/Runner/MonolithTransitionAdapter.cs",
       "status": "measured-backlog",
       "strategy": "Extract partial adapter files per decision family; keep the existing delegation order.",
