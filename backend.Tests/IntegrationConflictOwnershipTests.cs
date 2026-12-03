@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using AgentStudio.Persistence;
+using AgentStudio.Shared;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -109,6 +112,88 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Assert.Null(ownership.Owned(_original, claim.Lease!.AttemptId!, claim.Lease.FencingToken, "develop"));
     }
 
+    [Fact, Trait("Category", "MachineBound")]
+    public void Supersession_during_claim_releases_the_lease_for_the_stale_record()
+    {
+        var (delivery, target) = CreateConflict();
+        Link(delivery, target);
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var authority = new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance, authority, utcNow: null, ownership);
+        var report = ChangeConflictTip();
+        var git = new GitService(NullLogger<GitService>.Instance, _scanner, _configuration);
+        var claim = leases.GuardClaim(_repair, "develop", () =>
+        {
+            var acquired = AcquireLease(leases, _repair);
+            Assert.True(acquired.Granted);
+            Assert.Null(ownership.QueueHold(_original, delivery, "develop", report, git));
+            return acquired;
+        });
+
+        Assert.False(claim.Granted);
+        Assert.Equal("Free", leases.Peek(_repair.TaskKey).Outcome);
+        Assert.Null(ownership.ForDelivery(_repair, "develop")!.Owner);
+        Assert.Equal(report.IntegrationTipSha, ownership.ForDelivery(_repair, "develop")!.TargetTip);
+        Assert.True(Claim(leases, _original).Granted);
+        Assert.False(Claim(leases, _repair).Granted);
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public void Supersession_preserves_the_owner_and_rejects_its_old_resolution_and_gate_approval()
+    {
+        var (delivery, target) = CreateConflict();
+        Link(delivery, target);
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance,
+            new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance), utcNow: null, ownership);
+        var lease = Claim(leases, _repair).Lease!;
+        var resolution = ResolveConflict(lease);
+        var git = new GitService(NullLogger<GitService>.Instance, _scanner, _configuration);
+        Assert.True(ownership.RecordVerifiedResolution(_repair, lease.FencingToken, "develop", resolution, git, _root));
+        var oldConflict = ownership.Owned(_repair, resolution.AttemptId, lease.FencingToken, "develop")!.Value.Conflict;
+        var approval = new ConflictPublication(resolution.CommitSha, "gate-old", "Exact tree passed.");
+        Assert.True(ownership.Approve(_repair, oldConflict, approval));
+
+        Git(_root, $"reset --hard {target}");
+        var report = ChangeConflictTip();
+        Assert.Contains("owned by card", ownership.QueueHold(_original, delivery, "develop", report, git));
+
+        var successor = ownership.Owned(_repair, resolution.AttemptId, lease.FencingToken, "develop")!.Value.Conflict;
+        Assert.Equal(report.IntegrationTipSha, successor.TargetTip);
+        Assert.Equal(oldConflict.Owner, successor.Owner);
+        Assert.Null(successor.Resolution);
+        Assert.Null(successor.Candidate);
+        Assert.False(ownership.Approve(_repair, oldConflict, approval));
+        Assert.False(ownership.Confirm(_repair, oldConflict, approval));
+        Assert.False(Claim(leases, _original).Granted);
+    }
+
+    [SkippableFact, Trait("Category", "MachineBound")]
+    public void Interrupted_supersession_stays_on_the_predecessor_and_retry_copies_its_current_owner()
+    {
+        Skip.If(OperatingSystem.IsWindows(), "Directory flush fault injection requires Unix.");
+        var (delivery, target) = CreateConflict();
+        Link(delivery, target);
+        var ownership = new IntegrationConflictOwnership(_scanner);
+        var report = ChangeConflictTip();
+        var git = new GitService(NullLogger<GitService>.Instance, _scanner, _configuration);
+        using (AtomicJsonFileWriter.OverrideDirectoryOperationsForTests(_ => 1, _ => -1, _ => { }))
+        {
+            Assert.Contains("could not be prepared", ownership.QueueHold(_original, delivery, "develop", report, git));
+        }
+        var reopened = new IntegrationConflictOwnership(_scanner);
+        var leases = new RunLeaseService(NullLogger<RunLeaseService>.Instance,
+            new AttemptAuthorityService(NullLogger<AttemptAuthorityService>.Instance), utcNow: null, reopened);
+        var lease = Claim(leases, _repair).Lease!;
+        Assert.Equal(target, reopened.Owned(_repair, lease.AttemptId!, lease.FencingToken, "develop")?.Conflict.TargetTip);
+        Assert.Contains("owned by card", reopened.QueueHold(_original, delivery, "develop", report, git));
+
+        var successor = reopened.Owned(_repair, lease.AttemptId!, lease.FencingToken, "develop")!.Value.Conflict;
+        Assert.Equal(report.IntegrationTipSha, successor.TargetTip);
+        Assert.Equal(successor.Id, reopened.ForDelivery(_original, "develop")!.Id);
+        Assert.False(Claim(leases, _original).Granted);
+    }
+
     [Theory, Trait("Category", "MachineBound")]
     [InlineData(false)]
     [InlineData(true)]
@@ -149,9 +234,10 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
     }
 
     [Theory, Trait("Category", "MachineBound")]
-    [InlineData(null, false)]
-    [InlineData(nameof(BuildTestGateVerdict.Ok), true)]
-    public void Shared_receipt_for_a_contained_resolution_requires_a_passing_gate(string? verdict, bool approved)
+    [InlineData(null)]
+    [InlineData(BuildTestGateVerdict.NotApplicable)]
+    [InlineData(BuildTestGateVerdict.Ok)]
+    public async Task Shared_receipt_for_a_contained_resolution_requires_a_passing_gate(BuildTestGateVerdict? verdict)
     {
         var (delivery, target) = CreateConflict();
         Link(delivery, target);
@@ -162,21 +248,48 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         var resolution = ResolveConflict(lease);
         var git = new GitService(NullLogger<GitService>.Instance, _scanner, _configuration);
         Assert.True(ownership.RecordVerifiedResolution(_repair, lease.FencingToken, "develop", resolution, git, _root));
-        var conflict = ownership.Owned(_repair, resolution.AttemptId, lease.FencingToken, "develop")!;
-        IntegrationVerificationStore.Write(_repair.FolderPath, new IntegrationVerificationRecord
+        ReviewSubjectStore.Write(_repair.FolderPath, delivery with
         {
-            State = IntegrationVerificationStates.Verified, Sha = resolution.CommitSha, IntegrationBranch = "develop",
-            DeliveryShas = [resolution.CommitSha], GateVerdict = verdict, Evidence = "projection",
-            Reason = "Contained.", RecordedAtUtc = DateTimeOffset.UnixEpoch,
+            TaskKey = _repair.TaskKey, RunAttemptId = resolution.AttemptId, FencingToken = lease.FencingToken,
+            ImmutableResultRef = resolution.Ref, ResultSha = resolution.CommitSha,
         });
+        Git(_root, $"push origin develop HEAD:{resolution.Ref}");
+        if (verdict is { } recorded)
+        {
+            IntegrationGateReceipts.Record(_repair.FolderPath, IntegrationGateJournal.PreDevelopBuildGateStep,
+                new BuildTestGateResult(recorded, 0, 10, "", "Fixture gate.", true, false)
+                {
+                    ExpectedSha = resolution.CommitSha, TestedSha = resolution.CommitSha,
+                }, timeline: null);
+        }
+        else
+        {
+            var taskPath = Path.Combine(_repair.FolderPath, "task.json");
+            var task = JsonNode.Parse(File.ReadAllText(taskPath))!.AsObject();
+            task["integrationRecords"] = JsonSerializer.SerializeToNode(new[]
+            {
+                new TaskIntegrationRecord
+                {
+                    Id = "historical-verification", Classification = IntegrationRecordClasses.IntegratedVerified,
+                    IntegrationBranch = "develop", IntegrationSha = resolution.CommitSha,
+                },
+            });
+            File.WriteAllText(taskPath, task.ToJsonString());
+        }
         var runner = new MergeIntoDevelopRunner(git,
             new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
             NullLogger<MergeIntoDevelopRunner>.Instance, taskScanner: _scanner);
 
-        var approval = runner.ConflictGateApproval(_repair.FolderPath, _root, "develop", resolution.CommitSha,
-            gate: null, conflict);
+        var result = await runner.RunAsync("Fixture", _repair.Id, _repair.FolderPath, _root,
+            "develop", CancellationToken.None, reviewedResultSha: resolution.CommitSha);
 
-        Assert.Equal(approved, approval is not null);
+        Assert.Equal(resolution.CommitSha, result.ContainmentSha);
+        var projection = IntegrationVerificationStore.Read(_repair.FolderPath)!;
+        Assert.Equal(IntegrationVerificationStates.Verified, projection.State);
+        Assert.Equal(verdict?.ToString(), projection.GateVerdict);
+        var shared = ownership.ReadPublication(_original, "develop");
+        Assert.Equal(shared, ownership.ReadPublication(_repair, "develop"));
+        Assert.Equal(verdict == BuildTestGateVerdict.Ok ? resolution.CommitSha : null, shared?.Sha);
     }
 
     private (ReviewSubjectRecord Delivery, string Target) CreateConflict()
@@ -202,14 +315,25 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         return (delivery, target);
     }
 
-    private ContinuationBaseRecord ResolveConflict(RunLeaseInfoDto lease)
+    private ContinuationBaseRecord ResolveConflict(RunLeaseInfoDto lease, string path = "shared.txt")
     {
         Git(_root, "merge --no-commit --no-ff --strategy=ours delivery");
-        File.WriteAllText(Path.Combine(_root, "shared.txt"), "target\ndelivery\n");
-        Git(_root, "add shared.txt");
+        File.WriteAllText(Path.Combine(_root, path), "target\ndelivery\n");
+        Git(_root, $"add {path}");
         Git(_root, "commit -m resolved");
         return new ContinuationBaseRecord("refs/heads/results/repair", Git(_root, "rev-parse HEAD"),
             "continue-round-result", lease.AttemptId!, FixedTime, RetainUntilIntegrated: true);
+    }
+
+    private IntegrationConflictReport ChangeConflictTip()
+    {
+        File.AppendAllText(Path.Combine(_root, "shared.txt"), "new target edit\n");
+        Git(_root, "add shared.txt");
+        Git(_root, "commit -m changed-hunk");
+        return new IntegrationConflictReport
+        {
+            IntegrationTipSha = Git(_root, "rev-parse HEAD"), ConflictedFiles = ["shared.txt"],
+        };
     }
 
     [Theory, Trait("Category", "MachineBound")]
@@ -226,12 +350,12 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         var lease = Claim(leases, _repair).Lease!;
         var resolution = ResolveConflict(lease);
         var resolutionSha = resolution.CommitSha;
-        Assert.False(owner.RecordResolution(_repair, lease.FencingToken + 1, "develop", resolution));
+        Assert.Null(owner.Owned(_repair, resolution.AttemptId, lease.FencingToken + 1, "develop"));
         var git = new GitService(NullLogger<GitService>.Instance, _scanner, _configuration);
         Assert.True(owner.RecordVerifiedResolution(_repair, lease.FencingToken, "develop", resolution, git, _root));
 
         var afterResolutionRestart = new IntegrationConflictOwnership(_scanner);
-        var durable = afterResolutionRestart.Owned(_repair, resolution.AttemptId, lease.FencingToken, "develop")!;
+        var durable = afterResolutionRestart.Owned(_repair, resolution.AttemptId, lease.FencingToken, "develop")!.Value.Conflict;
         Assert.Equal(resolution, durable.Resolution);
         var approval = new ConflictPublication(resolutionSha, "gate-4364", "Exact tree passed.");
         Assert.True(afterResolutionRestart.Approve(_repair, durable, approval));
@@ -249,6 +373,9 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Assert.Equal(approval, afterPushRestart.ReadPublication(_original, "develop"));
         Assert.Equal(approval, afterPushRestart.ReadPublication(_repair, "develop"));
         Assert.Equal(resolutionSha, Git(_root, "rev-parse origin/develop"));
+        var replay = await runner.RunAsync("Fixture", _repair.Id, _repair.FolderPath, _root,
+            "develop", CancellationToken.None);
+        Assert.Equal(approval.Sha, replay.ContainmentSha);
         Assert.False(Claim(leases, _original).Granted);
         Assert.False(Claim(leases, _repair).Granted);
 
@@ -264,21 +391,45 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Git(_root, $"add {changedPath}");
         Git(_root, "commit -m changed-hunk");
         var changedTip = Git(_root, "rev-parse HEAD");
-        Assert.Null(afterPushRestart.QueueHold(_original, delivery, "develop",
-            new IntegrationConflictReport { IntegrationTipSha = changedTip, ConflictedFiles = [changedPath] }, git));
+        var supersededReplay = await runner.RunAsync("Fixture", _original.Id, _original.FolderPath, _root,
+            "develop", CancellationToken.None, publicationFence: confirm =>
+            {
+                Assert.Null(afterPushRestart.QueueHold(_original, delivery, "develop",
+                    new IntegrationConflictReport { IntegrationTipSha = changedTip, ConflictedFiles = [changedPath] }, git));
+                confirm();
+                return true;
+            });
+        Assert.Equal(AcceptedIntegrationFailureCodes.StaleAttempt, supersededReplay.FailureCode);
         Assert.Null(afterPushRestart.ReadPublication(_original, "develop"));
         // The repair follows the same newer conflict instead of the older receipt.
         Assert.Null(afterPushRestart.ReadPublication(_repair, "develop"));
-        Assert.True(Claim(leases, _original).Granted);
+        var newClaim = Claim(leases, _original);
+        Assert.True(newClaim.Granted);
         Assert.False(Claim(leases, _repair).Granted);
+        var newLease = newClaim.Lease!;
+        var newResolution = ResolveConflict(newLease, changedPath);
+        Assert.True(afterPushRestart.RecordVerifiedResolution(_original, newLease.FencingToken, "develop",
+            newResolution, git, _root));
+        var newConflict = afterPushRestart.Owned(_original, newResolution.AttemptId, newLease.FencingToken, "develop")!.Value.Conflict;
+        Assert.Equal(changedTip, newConflict.TargetTip);
+        Assert.Equal(newResolution, newConflict.Resolution);
+        var newApproval = new ConflictPublication(newResolution.CommitSha, "gate-successor", "New tree passed.");
+        Assert.True(afterPushRestart.Approve(_original, newConflict, newApproval));
+        Git(_root, "push origin develop");
+        Assert.True(afterPushRestart.Confirm(_original, newConflict, newApproval));
+        Assert.Equal(newApproval, afterPushRestart.ReadPublication(_original, "develop"));
+        Assert.Equal(newApproval, afterPushRestart.ReadPublication(_repair, "develop"));
 
         ReviewSubjectStore.Write(_original.FolderPath, delivery with { RunAttemptId = "new-delivery", ResultSha = Sha('d') });
         Assert.Null(afterPushRestart.ReadPublication(_original, "develop"));
     }
 
     private RunLeaseResponse Claim(RunLeaseService leases, TaskInfo card)
-        => leases.GuardClaim(card, "develop", () => leases.TryAcquire(new RunLeaseAcquireRequest(
-            card.TaskKey, "runner", "Runner", "host", 1, "backend", 120, "repository")));
+        => leases.GuardClaim(card, "develop", () => AcquireLease(leases, card));
+
+    private static RunLeaseResponse AcquireLease(RunLeaseService leases, TaskInfo card)
+        => leases.TryAcquire(new RunLeaseAcquireRequest(
+            card.TaskKey, "runner", "Runner", "host", 1, "backend", 120, "repository"));
 
     private void Link(ReviewSubjectRecord delivery, string tip)
     {
@@ -322,7 +473,7 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         var output = process.StandardOutput.ReadToEnd();
         var error = process.StandardError.ReadToEnd();
         Assert.True(process.WaitForExit(10_000));
-        Assert.True(process.ExitCode == 0, error);
+        Assert.True(process.ExitCode == 0, $"git {args}\n{output}\n{error}");
         return output.Trim();
     }
 

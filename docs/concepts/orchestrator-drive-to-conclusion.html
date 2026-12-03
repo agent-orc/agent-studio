@@ -3868,6 +3868,13 @@
           <td>The original's operator continuation and the linked repair could both claim the original reviewed conflict.</td>
           <td>The first fenced claim owns the conflict. Both cards can reuse the exact verified publication. After a restart the target confirms a push whose receipt has yet to be recorded.</td>
         </tr>
+        <tr id="case-agt-4630-conflict-supersession">
+          <td>2026-12-03</td>
+          <td><code>AGT-4630</code><br><span class="small">conflict-supersession</span></td>
+          <td>No CLI crash was reported. Review found that a claim or gate approval could persist against a conflict superseded after lookup.</td>
+          <td>A stale claim could be granted alongside the successor's claim, or a stale approval could release a push.</td>
+          <td>The conflict record lock fences claims and approvals against supersession. A refused claim releases its lease. The linked cards use the successor once its predecessor records the link.</td>
+        </tr>
         <tr id="case-agt-4478-author-check-checkpoint">
           <td>2026-11-30</td>
           <td><code>AGT-4478</code><br><span class="small">author-check-checkpoint</span></td>
