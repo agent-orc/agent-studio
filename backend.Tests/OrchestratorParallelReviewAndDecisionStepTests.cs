@@ -164,7 +164,7 @@ public class OrchestratorParallelReviewAndDecisionStepTests : IDisposable
         (_, _, _, _, _, _) => Task.FromResult("[[ASPECT_VERDICT: status=pass; summary=ok]]\n[[TASK_DONE]]");
 
     private static readonly AspectCli BlockStub =
-        (_, _, _, _, _, _) => Task.FromResult("[[ASPECT_VERDICT: status=block; summary=defect]]\n[[TASK_DONE]]");
+        (_, _, _, _, _, _) => Task.FromResult("[[ASPECT_VERDICT: status=block; summary=The new branch in backend/Other.cs has no test.; evidence_checked=backend/Other.cs and its corresponding tests; missing=A regression test for the new branch.]]\n[[TASK_DONE]]");
 
     private delegate Task<string> AspectCli(
         string aspectId, string cli, string model, string prompt, TimeSpan timeout, CancellationToken ct);
