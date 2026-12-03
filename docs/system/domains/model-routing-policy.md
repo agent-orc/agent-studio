@@ -1,10 +1,41 @@
 # Model Routing Policy
 
-Version: 2026-11-28
+Version: 2026-12-01
 
 Status: Canonical policy, initial hypothesis based on the 2026-07-23 historical benchmark
 
 Owner: Pipeline and CLI domains
+
+## Coding routes since 1 December 2026 (AGT-4659)
+
+Research AGT-4646 compared 293 coding cards finished 27-30 November 2026.
+With the same reviewer, GPT-6.2 Astra high code was blocked no less often
+than GPT-6.2 Sol code, and cost 6 to 8 times more per finished card (mean
+14.49 USD against 1.75 USD for Sol medium and 2.94 USD for Sol high). Sol
+medium cost less than Sol high on cards up to about 800 changed lines with
+similar first-round acceptance. Policy 2026-12-01 therefore routes coding as
+follows:
+
+| Card | Tier | Codex route |
+|---|---|---|
+| Chore, small | `luna-medium` | GPT-6.2 Sol / medium |
+| Bug or feature, small | `sol-medium` | GPT-6.2 Sol / medium |
+| Chore, bug or feature marked large by intake | `sol-high` | GPT-6.2 Sol / high |
+| Correctness-critical (hard floor) | `sol-high` | GPT-6.2 Sol / high |
+
+Creation normalizes the submitted tag ids and keeps those registered for
+the destination project. Its policy recommendation uses the tags it saves.
+When they include the policy's `largeCardTag` (`size-large`), creation can
+recommend Sol high. Intake estimates size from the saved tags and writes
+`estimatedSize` (`small` or `large`) before recording the verdict.
+Run qualification reads that field and uses the task type's `largeCardTier`
+for a large estimate. Qualification treats a missing estimate as small.
+
+`astra-high` is listed in `pinOnlyTiers`. It stays in the tier ladder so an
+explicit owner pin on `gpt-6.2-astra` keeps working and still clears the
+`sol-high` floor, but no task-type default, hard or economy floor, large-card
+route or economy step may select it. The loader rejects a policy that does.
+Provider-rejection and quota fallbacks are unchanged.
 
 ## Codex defaults since 28 November 2026
 
@@ -13,7 +44,8 @@ The Studio owner selected GPT-6.2 Sol as the standard Codex model on
 decision. New Codex cards, unconfigured Codex review and orchestrator
 routes, repair cards, and follow-ups without a parent route use
 `gpt-6.2-sol` at `medium`. Correctness-critical cards use Sol at `high`.
-`gpt-6.2-astra` is the strong tier, available by explicit selection.
+`gpt-6.2-astra` is the strong tier, available only by explicit selection
+(pin-only since policy 2026-12-01).
 Older generations are superseded for automatic routing and remain selectable
 as pins where an execution host advertises them. Explicit installation
 settings for reviews, client and legacy profiles, and the orchestrator take
@@ -40,6 +72,44 @@ Without current evidence, the model remains visible as unavailable.
 An API container's local Codex discovery is used only for local execution
 diagnostics and never determines what the picker claims the fleet offers.
 
+## Claude 5.5 defaults since 29 November 2026
+
+Studio prefers Opus 5.5, Sonnet 5.5 and Haiku 5.5 when the execution provider
+offers them. The local picker uses Claude Code discovery. The networked picker
+uses fresh, credential-bound model acceptance from active coding and review
+hosts. A CLI version at the floor allows a probe. Each host still has to prove
+the model on its login. A gateway, provider or account can offer a different
+set of models. For example, Claude Code's `haiku` alias resolves to
+Haiku 5.5 on the Anthropic API and Haiku 4.5 with several third-party providers.
+Studio stores concrete model IDs. [Claude Code model configuration](https://code.claude.com/docs/en/model-config).
+
+For Codex capacity or authentication fallback, the standalone Task Server
+tries the policy's Anthropic equivalent before its declared Claude sibling.
+Both require host acceptance and must clear the card's correctness floor.
+
+| Model | Studio CLI floor | Claude Code default | Claude API default | Studio starting effort |
+|---|---|---|---|---|
+| Opus 5.5 | `2.1.281` | medium | medium | medium for merge resolution and migration offers, high for correctness-critical coding |
+| Sonnet 5.5 | `2.1.284` | medium | high | medium for routine feature and bug work, Watcher analysis and the balanced persona |
+| Haiku 5.5 | `2.1.293` | medium | medium | low for bounded one-shot work and simple chores |
+| Fable 5.2 | Host acceptance | medium | high | Explicit selection for deeper work |
+
+These models offer `low, medium, high, xhigh, max`. Effort is calibrated per
+model. Use an explicit level when migrating. Fable 5.2 is a separate route
+with a 1M context window and a 128K output limit. Its alias, effort and price
+metadata retain the concrete Fable identity.
+[Claude API effort](https://platform.claude.com/docs/en/build-with-claude/effort)
+and [Fable 5.2 specifications](https://platform.claude.com/docs/en/models/fable-5-2/overview).
+
+The shipped Claude aspect and grade baseline is Opus 5 at high effort. The
+AGT-4378 inventory records explicit Opus 5.5/low review settings and
+Anthropic's evaluations compare Opus 5.5/medium with Opus 5/high on other
+workloads. A baseline change requires paired Studio aspect and grade runs
+using the same sealed diffs, prompts and evidence. Compare missed findings,
+false blocks, grade agreement, latency and tokens including caching. Keep the
+existing baseline until those results support equivalence.
+[Anthropic's effort comparison](https://code.claude.com/docs/en/model-config#adjust-effort-level).
+
 ## Networked one-shot custody
 
 In a networked installation, the API selects and admits each short model call,
@@ -54,6 +124,8 @@ claims it only while its current instance has fresh, ready
 `model-acceptance:<cli>:<model>`
 evidence. Claims and completions bind the runner's current instance and the
 claim token. A restarted runner cannot complete a prior instance's claim.
+For version-gated Claude routes, queue submission and claim also check the
+runner's current CLI version against the model's minimum.
 The host runs the provider from an
 isolated temporary directory with read-only model execution and reports bounded
 text and usage. The API container does not need a provider login.
@@ -116,6 +188,15 @@ It holds consumer-class primary and ordered fallback routes, cap values, the
 cost-guard factor, and hysteresis parameters. `GET /api/model-selection/policy`
 returns the policy and the one-time migration count. The CLI Management editor
 updates one consumer row with `PUT /api/model-selection/policy/consumers/{consumer}`.
+On the first read of a stored policy, Studio adds the `persona` consumer if
+missing. That write preserves saved consumers, compatibility profiles, migration
+counts and project routes. The balanced persona uses the configured consumer
+or project route for scheduling and launch. Frontier personas use the current
+Opus family and their descriptor effort. Before assigning a persona occurrence,
+Studio checks that the idle runner has fresh Claude Code and model acceptance
+evidence for that route. The claim endpoint checks again before recording the
+lease, so a provider refusal or CLI change between assignment and claim can
+hold the occurrence. New runners include their instance ID in the claim.
 
 `ProjectSettings.ModelSelectionOverrides` can replace the route for a consumer,
 pipeline type, or step. `PUT /api/projects/{projectName}/pipeline-step` continues
@@ -141,7 +222,7 @@ instead. `fallbacks` in a consumer policy is either `"catalogue"` or an
 ordered array of policy routes. A consumer can use `route: "qualification"`
 instead of a fixed `primary`. Consumer keys include `coding`, `review-aspect`,
 `review-deep`, `review-grade`, `concept-fit`, `chat`, `one-shot`,
-`merge-resolver`, and `card-creation`.
+`merge-resolver`, `persona`, and `card-creation`.
 
 | Method and route | Request | Successful response and effect |
 |---|---|---|
@@ -152,7 +233,7 @@ instead of a fixed `primary`. Consumer keys include `coding`, `review-aspect`,
 | `GET /api/model-selection/events` | Optional `provider`, `project`, `consumer`, `rule`, model `from` and `to`, `taskKey`, `eventId`, ISO timestamps `since` and `until`, and page `cursor`. | `{ "events": [...], "nextCursor": ... }`, newest first. The CLI Management view keeps its provider, project, consumer, rule, period, card, and event filters in the URL query. A card timeline receipt links to the view using `msCard` and `msEvent`; an event link ignores the default period so older receipts remain reachable. |
 | `PUT /api/projects/{projectName}/model-selection-overrides/{consumer}` | `{ "pipelineType": null, "override": { "primary": { "cliType": "codex", "model": "gpt-6.2-sol", "thinkingLevel": "medium" }, "fallbacks": [], "pinMode": "preference" } }`. `pipelineType` selects a type-specific override; omit or set it to null for the consumer-wide override. Set `override` to null to clear that scope. | `{ "projectName": ..., "modelSelectionOverrides": ... }`. Unknown projects or consumers are rejected; `pinMode` must be `preference` or `hard`. Overrides can also contain `byPipelineType` and `byStep` maps. |
 | `PUT /api/projects/{projectName}/pipeline-step` | The existing step body with `pipelineType`, `stepId`, optional `cliType`, `model`, `thinkingLevel`, and `pinMode` (default `preference`), alongside the other step settings. | The existing step response gains `modelSelectionOverrides`. A model or CLI selection writes the matching step override; clearing both removes it. The compatibility step fields remain readable. |
-| `PUT /api/tasks/{jobId}/model`, `/thinking-level`, `/cli-type` | Respectively `{ "model": ..., "pinMode": "preference" }`, `{ "thinkingLevel": ..., "pinMode": "preference" }`, and `{ "cliType": ..., "pinMode": "preference", "useOwnSession": ... }`. `pinMode` may be omitted and then defaults to `preference`. | `200 OK` for a saved card pin, `404` when the card is absent; invalid pin modes return `400`. The CLI route also validates `cliType`. These pins affect later attempts, not a running CLI session. |
+| `PUT /api/tasks/{jobId}/model`, `/thinking-level`, `/cli-type` | Respectively `{ "model": ..., "thinkingLevel": "medium", "pinMode": "preference" }`, `{ "thinkingLevel": ..., "pinMode": "preference" }`, and `{ "cliType": ..., "pinMode": "preference", "useOwnSession": ... }`. `pinMode` may be omitted and then defaults to `preference`. | `200 OK` for a saved card pin, `404` when the card is absent; invalid pin modes return `400`. The CLI route also validates `cliType`. The model update also accepts optional `thinkingLevel` for a joint write. These pins affect later attempts. |
 
 The project Pipeline page reads `GET /api/model-selection/effective` for its
 project and pipeline type (AGT-3581). When the effective CLI or model of an
@@ -237,12 +318,13 @@ model.
 
 | Tier | Codex route | Anthropic route | Use |
 |---|---|---|---|
-| `luna-medium` | GPT-6.2 Sol / medium | Haiku 4.5 / medium | Chores with a small expected diff and an obvious verification path |
-| `sonnet-low` | GPT-6.2 Sol / low | Sonnet 5 / low | Feature economy floor |
-| `terra-medium` | GPT-6.2 Sol / medium | Sonnet 5 / medium | Bug correctness floor and eligible economy downgrade |
-| `sol-medium` | GPT-6.2 Sol / medium | Sonnet 5 / medium | Default for feature and bug cards |
-| `sol-high` | GPT-6.2 Sol / high | Opus 5 / xhigh | Correctness-critical work, including fencing, distributed authority, security boundaries and data-loss prevention |
-| `astra-high` | GPT-6.2 Astra / high | | Explicit strong-tier route |
+| `luna-medium` | GPT-6.2 Sol / medium | Haiku 5.5 / low | Chores with a small expected diff and an obvious verification path |
+| `sonnet-low` | GPT-6.2 Sol / low | Sonnet 5.5 / low | Feature economy floor |
+| `terra-medium` | GPT-6.2 Sol / medium | Sonnet 5.5 / medium | Bug correctness floor and eligible economy downgrade |
+| `sol-medium` | GPT-6.2 Sol / medium | Sonnet 5.5 / medium | Default for feature and bug cards |
+| `sol-high` | GPT-6.2 Sol / high | Opus 5.5 / high | Correctness-critical work, including fencing, distributed authority, security boundaries and data-loss prevention |
+| `sol-high` (large) | GPT-6.2 Sol / high | Opus 5.5 / high | Any card the intake marks `size-large` |
+| `astra-high` | GPT-6.2 Astra / high | | Pin-only: reached only by an explicit owner pin, never by a default, floor or escalation |
 
 Unpinned review aspects, grades, report checks, review decisions, drift analysis,
 task spawning and conflict resolution use GPT-6.2 Sol at medium. Commit message
@@ -289,11 +371,6 @@ CLI version does not offer either model. At or above the floor, live discovery
 and a credential-bound host acceptance probe still decide availability.
 GPT-6.1 Terra stays outside the Studio model registry until AGT-3405 brings
 TokenEconomy 0.3.9 pricing; the host acceptance probe still checks it.
-Claude Opus 5.5 uses
-Studio's `high` default effort, while [Anthropic's API default is `medium`](https://platform.claude.com/docs/en/models/opus-5-5/overview).
-Its CLI floor is claude-code `2.1.281`. TokenEconomy `0.3.7` records Claude
-Sonnet 5.5 as `unsupported` because the probed CLI did not offer it. Studio
-offers it only when installed claude-code `2.1.284` or later lists it.
 The [GPT-6.1 Sol model page](https://developers.openai.com/api/docs/models/gpt-6.1-sol)
 lists a 1,050,000 token context window. Production CLI discovery reported
 `minimal, low, medium, high, xhigh` with default `xhigh`; Studio uses that
@@ -411,7 +488,7 @@ floors and economy mode cannot lower them.
 
 Added 2026-09-13 (AGT-2808): economy mode's one-step downgrade can never drop
 feature (or any coding/concept/planning/research) work below `sonnet-low`
-(Sonnet 5, or `gpt-6.2-sol`, at `low`). Before this floor existed, the
+(Sonnet 5.5, or `gpt-6.2-sol`, at `low`). Before this floor existed, the
 registry's per-vendor model id fallback for an unrecognized catalogue (e.g. a
 Claude CLI, since this registry's tiers are keyed to `gpt-5.6-*` ids) picked a
 model by position in the catalogue's ranked list; on a Claude catalogue this
@@ -541,11 +618,11 @@ CLI actually offers.
 id to a runtime model. Claude families use discovery and the registry's
 generation order. The two Codex families follow the Studio policy:
 
-| Family | Members today (newest first) | Resolves to today |
+| Family | Members (newest first) | Preferred route |
 |---|---|---|
-| `claude-haiku` | claude-haiku-4-5 | claude-haiku-4-5 |
-| `claude-sonnet` | claude-sonnet-5, claude-sonnet-4-6, claude-sonnet-4-5 | claude-sonnet-5 |
-| `claude-opus` | claude-opus-5, claude-opus-4-8, claude-opus-4-7, claude-opus-4-6, claude-opus-4-5 | claude-opus-5 |
+| `claude-haiku` | claude-haiku-5-5, claude-haiku-4-5 | claude-haiku-5-5 |
+| `claude-sonnet` | claude-sonnet-5-5, claude-sonnet-5, claude-sonnet-4-6, claude-sonnet-4-5 | claude-sonnet-5-5 |
+| `claude-opus` | claude-opus-5-5, claude-opus-5, claude-opus-4-8, claude-opus-4-7, claude-opus-4-6, claude-opus-4-5 | claude-opus-5-5 |
 | `gpt-mini` compatibility id | gpt-6.2-sol | gpt-6.2-sol |
 | `gpt-flagship` | gpt-6.2-sol | gpt-6.2-sol |
 
@@ -556,11 +633,10 @@ The model registry carries the provider ladders and Codex context windows:
 | `gpt-6.1-sol` | Execution-host advertisements | CLI reported `minimal, low, medium, high, xhigh`; default `xhigh` | 1,050,000 |
 | `gpt-6.2-sol` | Execution-host advertisements, verified from codex-cli `0.166.0` | `low, medium, high, xhigh, max, ultra`; default `low` | 500,000 |
 | `gpt-6.2-astra` | Execution-host advertisements, verified from codex-cli `0.166.0` | `low, medium, high, xhigh, max, ultra`; default `low` | 272,000 |
-| `claude-sonnet-5-5` | Claude live discovery at `2.1.284` or later | `low, medium, high, xhigh, max`; default `medium` | 1,000,000 |
 
-All start unavailable in the registry. GPT-6.1 Sol and Sonnet 5.5 use
-TokenEconomy `0.3.7` prices at ledger read time; GPT-6.2 uses the dated local
-seed described in [token pricing](token-pricing.md).
+Codex availability comes from execution-host advertisements. The ledger
+uses the pinned TokenEconomy catalogue and the dated GPT-6.2 listings
+described in [token pricing](token-pricing.md).
 
 The GPT-6.2 ladder comes from `codex debug models` on 0.166.0 and the
 [Codex models page](https://learn.chatgpt.com/docs/models). Studio stores the
@@ -579,15 +655,13 @@ default (`OrchestratorRunner.DefaultModel`, `SummaryGenerationService`,
 `DriftPostStepRunner.DefaultModel`, `GitService`'s commit-message model, and both
 Codex supporting-call defaults in `ReviewDecisionOrchestrator`) now resolves
 through this family layer instead of a pinned literal. The `gpt-mini`
-compatibility family now resolves to Luna, so no runtime default selects the
-retired Mini model. Configuration keys
+compatibility family now resolves to GPT-6.2 Sol. Configuration keys
 (e.g. `ClaudeCli:SummaryModel`) still win when an operator sets one - a
 configuration pin is an explicit choice and is never overridden.
 
-There is deliberately no Haiku-5 entry: the 2026-09-06 fact check against the
-installed Claude Code 2.1.263 `/model` picker found no Haiku generation beyond
-4.5. GPT-5.6 Luna replaced GPT-5.4 Mini for cheap supporting calls on
-2026-09-11.
+The 2026-09-06 capture of Claude Code 2.1.263 recorded Haiku 4.5 as the
+newest available Haiku at the time. Existing captures and usage receipts
+keep their original model identity.
 
 ### Migration catalog
 
@@ -595,8 +669,12 @@ installed Claude Code 2.1.263 `/model` picker found no Haiku generation beyond
 `ModelMigrationCatalogRegistry`, served at `GET /api/cli/model-migrations`) is
 the versioned list of model replacements. The 28 November policy records
 both Sol preference upgrades as `safeAuto: true`. The GPT-5.6 Sol and Luna
-entries remain manual proposals to GPT-6.2 Sol. Claude entries continue to
-track their own families and evidence. Operators can also apply a migration
+entries remain manual proposals to GPT-6.2 Sol. Claude offers go directly
+from an older Opus, Sonnet or Haiku to its 5.5 successor. The catalogue
+includes the proposed effort. All Claude offers require acceptance. The card
+and project actions save the model and effort together and keep the pin mode.
+Legacy IDs remain valid for explicit selection and declared same-family
+availability fallbacks. Operators can apply a migration
 deliberately per card or through the project migration API for explicit pins
 in backlog, preparation, orchestrator-prep, or ready. The release dates and model ids are documented in the
 [Anthropic release notes](https://platform.claude.com/docs/en/release-notes/overview#september-22-2026)
@@ -1011,3 +1089,20 @@ reserve and catalogue version, plus missing configured equivalence. Missing
 upstream entries are explicit coverage gaps, even when the routing-rule drill
 passes. Focused tests exercise the same cases with a fixture equivalence source,
 and remote review tests cover all four aspects and grade with a sealed plan.
+
+## Scoped operator route requests
+
+The confirmed route request freezes one unclaimed card or one remote review
+aspect in one project. Its preview records the saved tuple, target revision,
+eligible runner and expiry. The Owner approves the exact apply, extend or undo
+operation through operator admission. An existing coding claim, intervening
+route edit or unsupported host route causes the request to be refused.
+
+A review canary applies to one new review occurrence on the selected runner.
+Plans built before approval keep their routes. Future plans use the baseline
+until a canary report contains matching observed CLI and model usage and the
+Owner separately confirms extension. Undo compares the saved revision before
+restoring the original values and inheritance. Review request receipts are
+available through [studio-op routing](../../operations/setup/studio-op.md#routing).
+The confirmed request writer is available on installations where Studio owns
+the card and review authorities.

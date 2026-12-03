@@ -29,8 +29,8 @@ public static class AttemptContainmentCapability
             return new AttemptContainmentDecision(ContainmentVerdict.Process, false, "settings-invalid: " + ex.Message);
         }
         var role = options.Role is "review" or "gate" ? options.Role : "coding";
-        return AttemptContainmentPolicy.Decide(
-            AttemptContainmentHost.Gather(settings, role, options.ZonePolicyStatePath, clock ?? TimeProvider.System));
+        var facts = AttemptContainmentHost.Gather(settings, role, options.ZonePolicyStatePath, clock ?? TimeProvider.System);
+        return AttemptContainmentPolicy.Decide(facts) with { PinnedImage = facts.PinnedImage };
     }
 
     public static AdvertisedCapabilityDto Describe(AttemptContainmentDecision decision)
@@ -38,6 +38,7 @@ public static class AttemptContainmentCapability
             Key: CapabilityProtocol.AttemptContainment,
             Category: Category,
             Status: decision.Verdict == ContainmentVerdict.Refuse ? "unavailable" : "ready",
+            Version: decision.Verdict == ContainmentVerdict.Container ? decision.PinnedImage : null,
             Identity: decision.Verdict.ToString().ToLowerInvariant(),
             Detail: (decision.Enforced ? "enforced; " : "not enforced; ") + decision.Reason);
 

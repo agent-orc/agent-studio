@@ -163,17 +163,19 @@ public class AspectRunnerTests : IDisposable
     }
 
     [Theory]
-    [InlineData("docs/operations/setup/linux-runner-host.md", "block", "quality-confirmed")]
-    [InlineData("docs/operations/setup/other.md", "concerns", "review-concern-no-diff-evidence")]
-    [InlineData(null, "concerns", "review-concern-no-diff-evidence")]
+    [InlineData("docs/operations/setup/linux-runner-host.md", false, "block", "quality-confirmed")]
+    [InlineData("docs/operations/setup/other.md", false, "concerns", "review-concern-no-diff-evidence")]
+    [InlineData(null, false, "concerns", "review-concern-no-diff-evidence")]
+    [InlineData(null, true, "concerns", "review-concern-no-diff-evidence")]
     public async Task Code_quality_checks_the_delivery_citation_and_persists_the_disposition(
-        string? changedPath, string expectedStatus, string expectedClassification)
+        string? changedPath, bool useCustomPrompt, string expectedStatus, string expectedClassification)
     {
         var runner = BuildRunner(_ =>
             "[[ASPECT_VERDICT: status=block; classification=quality-confirmed; summary=A failed verification still enables the launcher.; evidence_checked=docs/operations/setup/linux-runner-host.md migration step 3; missing=The migration shell block lacks a failure gate.]]\n[[TASK_DONE]]");
         var inputs = BuildInputs() with { ChangedPaths = changedPath is null ? null : [changedPath] };
         var report = await runner.RunAsync(inputs,
-            ["code-quality"], "claude", "claude-haiku-4-5", TimeSpan.FromSeconds(5), CancellationToken.None);
+            ["code-quality"], "claude", "claude-haiku-4-5", TimeSpan.FromSeconds(5), CancellationToken.None,
+            promptForAspect: useCustomPrompt ? _ => "Review the delivery." : null);
 
         var verdict = Assert.Single(report.Verdicts);
         Assert.Equal(expectedStatus, AspectVerdictParsing.StatusToken(report.Overall));
@@ -190,6 +192,29 @@ public class AspectRunnerTests : IDisposable
     }
 
     private static byte[] ValidPng() => PngFixture.Create(1, 1);
+
+    [Fact]
+    public async Task Code_quality_checkpoint_cannot_restore_a_block_without_the_delivery_diff()
+    {
+        const string path = "src/delivery.cs";
+        var pipeline = BeginAspectPipeline();
+        var runner = BuildRunner(_ =>
+            "[[ASPECT_VERDICT: status=block; classification=quality-confirmed; summary=The launcher starts after verification fails.; evidence_checked=src/delivery.cs:42; missing=Honor the failed exit status.]]\n[[TASK_DONE]]",
+            pipeline);
+        var inputs = BuildInputs() with { ChangedPaths = [path] };
+        var initial = await runner.RunAsync(inputs,
+            ["code-quality"], "claude", "claude-haiku-4-5", TimeSpan.FromSeconds(5), CancellationToken.None);
+        Assert.Equal(AspectStatus.Block, initial.Overall);
+
+        var resumed = await runner.RunAsync(inputs with { ChangedPaths = null },
+            ["code-quality"], "claude", "claude-haiku-4-5", TimeSpan.FromSeconds(5), CancellationToken.None);
+
+        Assert.Equal(AspectStatus.Concerns, resumed.Overall);
+        Assert.Equal("review-concern-no-diff-evidence", Assert.Single(resumed.Verdicts).ReviewClassification);
+        Assert.Equal("concerns", pipeline.ReadRestartCheckpoint(_jobFolder, "aspect-code-quality")?.Verdict);
+        var saved = AspectVerdictParsing.TryParseJson(File.ReadAllText(Path.Combine(_jobFolder, "aspect-code-quality.json")));
+        Assert.Equal("concerns", saved?.Status);
+    }
 
     [Theory]
     [InlineData("[[ASPECT_VERDICT: status=block; summary=Criterion 2 is unmet; missing=Criterion 2]]",

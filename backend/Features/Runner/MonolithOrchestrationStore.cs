@@ -3,6 +3,7 @@ using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Tasks;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace AgentStudio.Runner;
 
@@ -29,10 +30,13 @@ public sealed record MonolithOrchestrationOccurrence(
     string? ShadowResolution = null,
     long CreationSequence = 0,
     int ApplicationAttempts = 0,
-    string? ApplicationFailure = null);
+    string? ApplicationFailure = null,
+    DateTime? ApplicationSubmittedAt = null);
 
 /// <summary>A lane admission refused a decision without changing the card.</summary>
 public sealed class OrchestrationApplicationRefusedException(string reason) : Exception(reason);
+
+internal sealed class OrchestrationIntegrationPendingException : TimeoutException;
 
 public interface IMonolithOrchestrationApplier
 {
@@ -58,12 +62,17 @@ public interface IOrchestrationSupersessionAudit
 public sealed class MonolithOrchestrationStore
 {
     internal const int MaximumApplicationAttempts = 3;
+    internal static readonly TimeSpan IntegrationWaitBudget = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan UnattemptedApplicationAlarmAge = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan RecoveryWaitBudget = TimeSpan.FromMinutes(1);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly object _gate = new();
     private readonly string? _directory;
     private readonly TimeProvider _time;
     private readonly IMonolithOrchestrationApplier _applier;
     private readonly OrchestrationRolloutStore? _rollout;
+    private readonly ILogger<MonolithOrchestrationStore> _logger;
+    private readonly ConcurrentDictionary<string, byte> _waitingForCard = new(StringComparer.Ordinal);
     private readonly Dictionary<string, MonolithOrchestrationOccurrence> _runs = new(StringComparer.Ordinal);
     private long _nextCreationSequence;
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _completionGates = new(StringComparer.Ordinal);
@@ -209,6 +218,7 @@ public sealed class MonolithOrchestrationStore
             var now = _time.GetUtcNow().UtcDateTime;
             item = item with
             {
+                ApplicationFailure = exception.Message,
                 CancellationReason = $"unrecoverable-application: {exception.GetType().Name}: {exception.Message}",
                 Lease = item.Lease is null ? null : item.Lease with { Status = "failed" },
                 Run = item.Run with { Status = "failed", UpdatedAt = now, CompletedAt = now },
@@ -219,22 +229,24 @@ public sealed class MonolithOrchestrationStore
     }
 
     public MonolithOrchestrationStore(IConfiguration configuration, TimeProvider time,
-        IMonolithOrchestrationApplier applier, OrchestrationRolloutStore rollout)
+        IMonolithOrchestrationApplier applier, OrchestrationRolloutStore rollout,
+        ILogger<MonolithOrchestrationStore> logger)
         : this(string.IsNullOrWhiteSpace(configuration["TaskRepository"])
             ? null
-            : Path.Combine(configuration["TaskRepository"]!, ".orchestration-occurrences"), time, applier, rollout) { }
+            : Path.Combine(configuration["TaskRepository"]!, ".orchestration-occurrences"), time, applier, rollout, logger) { }
 
     /// <param name="directory">
     /// Without a TaskRepository the store keeps occurrences in memory only, like
     /// AttemptAuthorityService, so hosts without a workspace still start.
     /// </param>
     public MonolithOrchestrationStore(string? directory, TimeProvider time, IMonolithOrchestrationApplier applier,
-        OrchestrationRolloutStore? rollout = null)
+        OrchestrationRolloutStore? rollout = null, ILogger<MonolithOrchestrationStore>? logger = null)
     {
         _directory = directory;
         _time = time;
         _applier = applier;
         _rollout = rollout;
+        _logger = logger ?? NullLogger<MonolithOrchestrationStore>.Instance;
         if (directory is null) return;
         Directory.CreateDirectory(directory);
         foreach (var file in Directory.EnumerateFiles(directory, "orch_*.json"))
@@ -709,37 +721,61 @@ public sealed class MonolithOrchestrationStore
         }
     }
 
+    /// <summary>Record the fenced decision and hand application to the host.</summary>
+    public OrchestrationRunDto SubmitCompletion(string runId,
+        CompleteOrchestrationStageRequest request, CancellationToken stoppingToken)
+    {
+        var item = RecordCompletion(runId, request);
+        if (item.Run.Status == "applying") TryStartApplication(item, stoppingToken);
+        return item.Run;
+    }
+
     public async Task<OrchestrationRunDto> CompleteAsync(string runId,
         CompleteOrchestrationStageRequest request, CancellationToken ct)
     {
-        var gate = _completionGates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+        var gate = CompletionGate(runId);
         await gate.WaitAsync(ct);
         try
         {
-            MonolithOrchestrationOccurrence item;
-            lock (_gate) item = Required(runId);
-            if (!IsLaneDecision(item)) return await CompleteCoreAsync(runId, request, ct);
-            var cardGate = CardGate(item.Run.ProjectId, item.Run.TaskId);
-            await cardGate.WaitAsync(ct);
-            var previous = _applyingCard.Value;
-            _applyingCard.Value = (item.Run.ProjectId, item.Run.TaskId);
-            try { return await CompleteCoreAsync(runId, request, ct); }
-            finally
-            {
-                _applyingCard.Value = previous;
-                cardGate.Release();
-            }
+            var item = GetOccurrence(runId) ?? throw new KeyNotFoundException("Orchestration run was not found.");
+            return await WithApplicationCardGateAsync(item,
+                () => ApplyRecordedAsync(RecordCompletion(runId, request), ct), ct);
         }
         finally { gate.Release(); }
     }
 
-    private async Task<OrchestrationRunDto> CompleteCoreAsync(string runId,
-        CompleteOrchestrationStageRequest request, CancellationToken ct)
+    private SemaphoreSlim CompletionGate(string runId)
+        => _completionGates.GetOrAdd(runId, _ => new SemaphoreSlim(1, 1));
+
+    private async Task<OrchestrationRunDto> WithApplicationCardGateAsync(MonolithOrchestrationOccurrence item,
+        Func<Task<OrchestrationRunDto>> apply, CancellationToken ct)
     {
-        MonolithOrchestrationOccurrence item;
+        if (!IsLaneDecision(item)) return await apply();
+        var cardGate = CardGate(item.Run.ProjectId, item.Run.TaskId);
+        if (!cardGate.Wait(0))
+        {
+            _waitingForCard.TryAdd(item.Run.RunId, 0);
+            try { await cardGate.WaitAsync(ct); }
+            finally { _waitingForCard.TryRemove(item.Run.RunId, out _); }
+        }
+        var previous = _applyingCard.Value;
+        _applyingCard.Value = (item.Run.ProjectId, item.Run.TaskId);
+        try { return await apply(); }
+        finally
+        {
+            _applyingCard.Value = previous;
+            cardGate.Release();
+        }
+    }
+
+    internal bool IsWaitingForCard(string runId) => _waitingForCard.ContainsKey(runId);
+
+    private MonolithOrchestrationOccurrence RecordCompletion(string runId,
+        CompleteOrchestrationStageRequest request)
+    {
         lock (_gate)
         {
-            item = Required(runId);
+            var item = Required(runId);
             if (item.Run.Status == "cancelled")
                 throw new InvalidOperationException("orchestration-occurrence-cancelled");
             if (item.CompletionKey == request.IdempotencyKey)
@@ -747,7 +783,7 @@ public sealed class MonolithOrchestrationStore
                 if (item.Completion is null || item.Completion.Stage != request.Stage
                     || item.Completion.Action != request.Action || item.Completion.OutputJson != request.OutputJson)
                     throw new InvalidOperationException("orchestration-idempotency-conflict");
-                if (item.Run.Status is "completed" or "failed") return item.Run;
+                if (item.Run.Status is "completed" or "failed") return item;
                 if (item.EngineReceipt is null)
                 {
                     item = item with { EngineReceipt = EngineReceipt(item, request) };
@@ -769,15 +805,31 @@ public sealed class MonolithOrchestrationStore
                 _ = ActiveLease(item, request.EngineId, request.InstanceId, request.LeaseId, request.Fence);
                 if (item.Run.CurrentStage != request.Stage)
                     throw new InvalidOperationException("orchestration-stage-mismatch");
+                var now = _time.GetUtcNow().UtcDateTime;
                 item = item with { CompletionKey = request.IdempotencyKey, Completion = request,
-                    EngineReceipt = EngineReceipt(item, request),
-                    Run = item.Run with { Status = "applying", UpdatedAt = _time.GetUtcNow().UtcDateTime } };
+                    EngineReceipt = EngineReceipt(item, request), ApplicationSubmittedAt = now,
+                    Run = item.Run with { Status = "applying", UpdatedAt = now } };
                 Save(item);
                 _runs[runId] = item;
-                // AGT-3218: the applier canary watches the decision before it is
-                // applied, so a decision that never applies is watched too.
-                if (!item.Shadow && item.Profile is not null && request.EngineId != "engine_rollback")
-                    _rollout?.ObserveEngineDecision(item.Profile, runId, item.EngineReceipt!.Action);
+            }
+            return item;
+        }
+    }
+
+    private async Task<OrchestrationRunDto> ApplyRecordedAsync(MonolithOrchestrationOccurrence item,
+        CancellationToken ct)
+    {
+        if (item.Run.Status != "applying") return item.Run;
+        ct.ThrowIfCancellationRequested();
+        var runId = item.Run.RunId;
+        var request = item.Completion!;
+        // AGT-3218: observe the durable decision before applying its effects.
+        if (!item.Shadow && item.Profile is not null && request.EngineId != "engine_rollback")
+        {
+            try { _rollout?.ObserveEngineDecision(item.Profile, runId, item.EngineReceipt!.Action); }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(exception, "orchestration-canary-observation-unavailable run={RunId}", runId);
             }
         }
         if (item.Shadow)
@@ -791,6 +843,13 @@ public sealed class MonolithOrchestrationStore
         else
         {
             try { await _applier.ApplyAsync(item, request, ct); }
+            catch (OrchestrationIntegrationPendingException)
+            {
+                // The lane still owns the delivery. Coalesce on a later pass
+                // without spending the failure budget or confirming the effect.
+                _logger.LogDebug("orchestration-application-integration-pending run={RunId}", runId);
+                return Get(runId)!;
+            }
             catch (OrchestrationSourceStateMismatchException exception)
             {
                 Supersede(runId, exception.ObservedState);
@@ -804,6 +863,7 @@ public sealed class MonolithOrchestrationStore
                 lock (_gate)
                 {
                     item = Required(runId);
+                    if (item.Run.Status != "applying") return item.Run;
                     var attempts = item.ApplicationAttempts + 1;
                     var terminal = exception is OrchestrationApplicationRefusedException
                         || attempts >= MaximumApplicationAttempts;
@@ -830,7 +890,7 @@ public sealed class MonolithOrchestrationStore
         lock (_gate)
         {
             item = Required(runId);
-            if (item.Run.Status is "completed" or "failed") return item.Run;
+            if (item.Run.Status != "applying") return item.Run;
             var now = _time.GetUtcNow().UtcDateTime;
             var result = new OrchestrationStageResultDto(1, request.Stage, request.Action,
                 request.OutputJson, now);
@@ -879,40 +939,129 @@ public sealed class MonolithOrchestrationStore
     public async Task RecoverApplyingAsync(CancellationToken ct,
         Action<MonolithOrchestrationOccurrence, Exception>? onRetry = null,
         Action<MonolithOrchestrationOccurrence>? onSuperseded = null,
+        Action<MonolithOrchestrationOccurrence, Exception>? onMalformed = null,
+        bool waitForApplications = true)
+    {
+        var applying = ApplyingOccurrences();
+        var oldest = applying.FirstOrDefault();
+        var waiting = applying.FirstOrDefault(item => IsApplying(item.Run.RunId)) ?? oldest;
+        _logger.LogInformation(
+            "orchestration-application-recovery-pass applying={ApplyingCount} oldestAgeSeconds={OldestAgeSeconds} waitingRun={WaitingRunId}",
+            applying.Length, oldest is null ? 0 : Math.Max(0, (_time.GetUtcNow().UtcDateTime -
+                SubmittedAt(oldest)).TotalSeconds), waiting?.Run.RunId);
+
+        var started = new List<Task<Exception?>>();
+        foreach (var item in applying)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (item.Completion is null) continue;
+            var task = TryStartApplication(item, ct, onRetry, onSuperseded, onMalformed);
+            if (task is not null && waitForApplications)
+                started.Add(WaitForRecoveryWorkerAsync(item.Run.RunId, task, ct));
+        }
+        Interlocked.Increment(ref _applyingRecoveryPasses);
+        if (!waitForApplications) return;
+        var failures = (await Task.WhenAll(started)).OfType<Exception>().ToArray();
+        if (failures.Length > 0) throw new AggregateException(
+            "One or more orchestration decisions still need application.", failures);
+    }
+
+    private async Task<Exception?> WaitForRecoveryWorkerAsync(string runId, Task<Exception?> worker,
+        CancellationToken ct)
+    {
+        try { return await worker.WaitAsync(RecoveryWaitBudget, _time, ct); }
+        catch (TimeoutException)
+        {
+            // A worker in a non-cancellable write retains its fences.
+            _logger.LogWarning("orchestration-application-recovery-wait-expired run={RunId}", runId);
+            return null;
+        }
+    }
+
+    internal static DateTime SubmittedAt(MonolithOrchestrationOccurrence occurrence)
+        => occurrence.ApplicationSubmittedAt ?? occurrence.Run.UpdatedAt;
+
+    internal MonolithOrchestrationOccurrence[] OverdueUnattemptedApplications()
+    {
+        var cutoff = _time.GetUtcNow().UtcDateTime - UnattemptedApplicationAlarmAge;
+        return ApplyingOccurrences().Where(item => item.ApplicationAttempts == 0
+            && SubmittedAt(item) <= cutoff).ToArray();
+    }
+
+    internal void ReapplyOverdueApplications(CancellationToken ct)
+    {
+        foreach (var item in OverdueUnattemptedApplications())
+            if (item.Completion is not null) TryStartApplication(item, ct);
+    }
+
+    private MonolithOrchestrationOccurrence[] ApplyingOccurrences()
+    {
+        lock (_gate) return _runs.Values.Where(item => item.Run.Status == "applying")
+            .OrderBy(SubmittedAt).ThenBy(item => item.CreationSequence).ToArray();
+    }
+
+    private Task<Exception?>? TryStartApplication(MonolithOrchestrationOccurrence item, CancellationToken ct,
+        Action<MonolithOrchestrationOccurrence, Exception>? onRetry = null,
+        Action<MonolithOrchestrationOccurrence>? onSuperseded = null,
         Action<MonolithOrchestrationOccurrence, Exception>? onMalformed = null)
     {
-        MonolithOrchestrationOccurrence[] pending;
-        var failures = new List<Exception>();
-        lock (_gate) pending = _runs.Values.Where(item => item.Run.Status == "applying"
-            && item.Completion is not null).ToArray();
-        foreach (var item in pending)
+        var runId = item.Run.RunId;
+        var gate = CompletionGate(runId);
+        if (ct.IsCancellationRequested || !gate.Wait(0)) return null;
+        // The worker owns the gate even if the host stops before it runs.
+        // Request-scoped context must not flow into the application.
+        using var flow = ExecutionContext.SuppressFlow();
+        return Task.Run(async () =>
         {
-            if (Get(item.Run.RunId)?.Status == "cancelled") continue;
             try
             {
-                if ((await CompleteAsync(item.Run.RunId, item.Completion!, ct)).Status == "cancelled")
-                    onSuperseded?.Invoke(item);
+                if (Get(runId)?.Status != "applying") return null;
+                _logger.LogInformation("orchestration-application-started project={Project} task={TaskId} run={RunId}",
+                    item.Run.ProjectId, item.Run.TaskId, runId);
+                var result = await WithApplicationCardGateAsync(item, () =>
+                {
+                    var current = GetOccurrence(runId)!;
+                    if (current.Run.Status != "applying") return Task.FromResult(current.Run);
+                    return ApplyRecordedAsync(RecordCompletion(runId, current.Completion!), ct);
+                }, ct);
+                if (result.Status == "cancelled") onSuperseded?.Invoke(item);
+                return null;
             }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (InvalidOperationException) when (Get(item.Run.RunId)?.Status == "cancelled")
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
+            catch (InvalidOperationException) when (Get(runId)?.Status == "cancelled")
             {
                 onSuperseded?.Invoke(item);
-            }
-            catch (Exception exception) when (exception is InvalidDataException or JsonException
-                or FormatException or NotSupportedException or ArgumentException)
-            {
-                SettleMalformed(item.Run.RunId, exception);
-                onMalformed?.Invoke(item, exception);
+                return null;
             }
             catch (Exception exception)
             {
-                if (onRetry is null) failures.Add(exception);
-                else onRetry(item, exception);
+                try
+                {
+                    if (exception is InvalidDataException or JsonException
+                        or FormatException or NotSupportedException or ArgumentException)
+                    {
+                        SettleMalformed(runId, exception);
+                        _logger.LogError(exception, "orchestration-application-malformed run={RunId}", runId);
+                        onMalformed?.Invoke(item, exception);
+                        return null;
+                    }
+                    _logger.LogWarning(exception, "orchestration-application-retry-pending run={RunId}", runId);
+                    onRetry?.Invoke(item, exception);
+                    return onRetry is null ? exception : null;
+                }
+                catch (Exception recoveryError)
+                {
+                    _logger.LogWarning(recoveryError, "orchestration-application-retry-pending run={RunId}", runId);
+                    return recoveryError;
+                }
             }
-        }
-        Interlocked.Increment(ref _applyingRecoveryPasses);
-        if (failures.Count > 0) throw new AggregateException(
-            "One or more orchestration decisions still need application.", failures);
+            finally
+            {
+                gate.Release();
+                _logger.LogInformation("orchestration-application-ended project={Project} task={TaskId} run={RunId} status={Status}",
+                    item.Run.ProjectId, item.Run.TaskId, runId, Get(runId)?.Status);
+            }
+        });
     }
 
     private void ExpireLeases()

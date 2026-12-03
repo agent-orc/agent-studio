@@ -60,20 +60,17 @@ public sealed partial class TaskServerStore
             while (await reader.ReadAsync(ct))
             {
                 var parts = reader.GetString(0).Split(':', 3);
-                if (parts.Length == 3 && !await ModelCapacityActiveAsync(connection, transaction, runnerId,
+                if (parts.Length == 3
+                    && await MeetsClaudeVersionFloorAsync(connection, transaction, runnerId, parts[1], parts[2], ct)
+                    && !await ModelCapacityActiveAsync(connection, transaction, runnerId,
                         parts[1], parts[2], UtcNow, ct))
                     accepted.Add(new(parts[1], parts[2], null));
             }
         var unavailable = new List<string>();
         foreach (var cli in new[] { "claude", "codex" })
         {
-            var authReady = Convert.ToInt64(await ScalarAsync(connection, """
-                SELECT count(*) FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
-                 WHERE c.runner_id = $runner AND c.advertised_instance_id = r.instance_id
-                   AND c.capability_key = $key AND c.advertised_status = 'ready'
-                   AND c.fresh_until > $now AND c.health_state NOT IN ('draining', 'held', 'blocked');
-                """, ct, transaction, ("$runner", runnerId),
-                ("$key", CapabilityProtocol.ProviderAuthentication(cli)), ("$now", Iso(UtcNow))), CultureInfo.InvariantCulture) > 0;
+            var authReady = await IsRunnerCapabilityReadyAsync(connection, transaction, runnerId,
+                CapabilityProtocol.ProviderAuthentication(cli), ct);
             if ((cli == "codex" && codexCheckoutUnavailable) || !authReady
                 || await ProviderUnauthorizedOnHostAsync(connection, transaction, runnerId, cli, ct))
                 unavailable.Add(cli);
@@ -95,6 +92,16 @@ public sealed partial class TaskServerStore
         }, accepted, unavailable), ct);
         return decision with { DecisionId = decisionId };
     }
+
+    private async Task<bool> IsRunnerCapabilityReadyAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string runnerId, string key, CancellationToken ct)
+        => Convert.ToInt64(await ScalarAsync(connection, """
+            SELECT count(*) FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
+             WHERE c.runner_id = $runner AND c.advertised_instance_id = r.instance_id
+               AND c.capability_key = $key AND c.advertised_status = 'ready'
+               AND c.fresh_until > $now AND c.health_state NOT IN ('draining', 'held', 'blocked');
+            """, ct, transaction, ("$runner", runnerId), ("$key", key), ("$now", Iso(UtcNow))),
+            CultureInfo.InvariantCulture) > 0;
 
     private async Task<(ReviewSubjectDto? Subject, string? Reason, string? ReasonCode)> RouteReviewAsync(
         SqliteConnection connection, SqliteTransaction transaction, ReviewSubjectDto subject, string attemptId,

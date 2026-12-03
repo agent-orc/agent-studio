@@ -197,6 +197,35 @@ public sealed class ModelSelectionLedger
         ClosesId = null, CollapsedIds = null, ReturnToPrimaryAt = null,
     });
 
+    internal void RecordCodingStart(string selectionId, DateTime startedAt)
+    {
+        lock (_sync)
+        {
+            if (FindLaunchSelection(selectionId) is not { Consumer: SelectionConsumers.Coding, To.CliType: { } provider } selected)
+                return;
+            Append(new ModelSelectionEvent
+            {
+                Id = "started:" + selected.Id, ExecutionId = selected.Id, Kind = "started", Consumer = selected.Consumer,
+                At = new(DateTime.SpecifyKind(startedAt, DateTimeKind.Utc)), Project = selected.Project, TaskKey = selected.TaskKey,
+                From = selected.From, To = selected.To, ExecutionProvider = provider,
+                Quota = selected.Quota, AccountQuota = selected.AccountQuota,
+            });
+        }
+    }
+
+    internal int? ObservedQuotaStarts(string provider, string? subscription, DateTimeOffset from, DateTimeOffset until)
+    {
+        lock (_sync)
+        {
+            var count = _events.Count(entry => entry.Kind == "started" && entry.At >= from && entry.At < until
+                && entry.ExecutionProvider == provider && (entry.AccountQuota is { } account
+                    ? account.Binding.Provider == provider && account.Binding.SubscriptionKey == subscription
+                    : entry.From?.CliType == provider && entry.Quota?.SubscriptionKey == subscription));
+            // An empty ledger interval does not establish that no process started.
+            return count > 0 ? count : null;
+        }
+    }
+
     public IReadOnlyList<ProviderRoutingUsage> ExecutionUsage(DateTimeOffset since,
         IReadOnlySet<string> projects, bool includeUnscoped = false)
     {

@@ -24,6 +24,12 @@ SCRIPT = Path(__file__).with_name("agent-check.sh")
 SPEC = importlib.util.spec_from_file_location("agent_check", SCRIPT.with_suffix(".py"))
 agent_check = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(agent_check)
+PIDFD_ENOSYS_STARTUP = (
+    'import errno, os\n'
+    'def unavailable(*args):\n'
+    '    raise OSError(errno.ENOSYS, "pidfd_open unavailable")\n'
+    'os.pidfd_open = unavailable\n'
+)
 
 
 class AgentCheckTests(unittest.TestCase):
@@ -140,6 +146,11 @@ class AgentCheckTests(unittest.TestCase):
             "args = sys.argv[1:]\n"
             "assert not pathlib.Path(tempfile.gettempdir()).resolve().is_relative_to(pathlib.Path.cwd())\n"
             "if args[0] == 'build':\n"
+            "    if os.getenv('AUTHOR_BUILD_READY'):\n"
+            "        with open(os.environ['AUTHOR_BUILD_READY'], 'wb') as ready:\n"
+            "            ready.write(b'R')\n"
+            "        with open(os.environ['AUTHOR_BUILD_RELEASE'], 'rb') as release:\n"
+            "            release.read(1)\n"
             "    if args[1].endswith('.slnf'):\n"
             "        print(json.loads(pathlib.Path(args[1]).read_text())['solution']['projects'])\n"
             "    sys.exit(int(os.getenv('BUILD_CODE', 0)))\n"
@@ -204,6 +215,52 @@ class AgentCheckTests(unittest.TestCase):
         self.assertEqual(receipt["exitCode"], 0)
         self.assertEqual(receipt["buildScope"], "solution")
 
+    def test_author_ignores_changing_artifacts_from_another_results_directory(self):
+        checkout = self.make_author_checkout()
+        first_results = checkout / "first-results"
+        second_results = checkout / "second-results"
+        ready, release, queued = (self.results / name for name in ("ready", "release", "queued"))
+        for fifo in (ready, release, queued):
+            os.mkfifo(fifo)
+        # A worker starts after its caller fingerprints the checkout and before
+        # it takes the output lock. Hold the first build across that window.
+        self.write_python_startup(
+            "import os, sys\n"
+            "if sys.argv[1:2] == ['--worker']:\n"
+            "    with open(os.environ['AUTHOR_WORKER_QUEUED'], 'wb') as queued:\n"
+            "        queued.write(b'Q')\n"
+        )
+        with (
+            open(ready, "r+b", buffering=0, opener=self.open_fifo) as started,
+            open(release, "r+b", buffering=0, opener=self.open_fifo) as finish,
+            open(queued, "r+b", buffering=0, opener=self.open_fifo) as waiting,
+            ThreadPoolExecutor(max_workers=2) as threads,
+        ):
+            first_run = threads.submit(
+                self.run_author_fixture, checkout, JOB_RESULTS_DIR=str(first_results),
+                AUTHOR_BUILD_READY=str(ready), AUTHOR_BUILD_RELEASE=str(release),
+            )
+            try:
+                self.assertTrue(select.select([started], [], [], 10)[0], "first build did not start")
+                self.assertEqual(started.read(1), b"R")
+                log, = (first_results / "agent-check").glob("verify-*.log")
+                previous_size = log.stat().st_size
+                second_run = threads.submit(
+                    self.run_author_fixture, checkout, JOB_RESULTS_DIR=str(second_results),
+                    PYTHONPATH=str(self.results), AUTHOR_WORKER_QUEUED=str(queued),
+                )
+                self.assertTrue(select.select([waiting], [], [], 10)[0], "second worker did not start")
+                self.assertEqual(waiting.read(1), b"Q")
+            finally:
+                finish.write(b"R")
+            first = first_run.result()
+            second = second_run.result()
+        self.assertGreater(log.stat().st_size, previous_size)
+        self.assertEqual(second["exitCode"], 0, second["diagnostics"])
+        self.assertEqual(first["exitCode"], 0, first["diagnostics"])
+        self.assertEqual(second["inputFingerprint"], first["inputFingerprint"])
+        self.assertEqual(second["buildScope"], "project-graph")
+
     def test_author_accepts_unignored_tmpdir_inside_the_checkout(self):
         checkout = self.make_author_checkout()
         scratch = checkout / "local-tmp"
@@ -227,6 +284,13 @@ class AgentCheckTests(unittest.TestCase):
                 self.assertEqual(stale["buildScope"], "solution")
                 self.assertIn("Worktree inputs changed during verification. Run verification again.",
                               stale["diagnostics"])
+
+        stale = self.run_author_fixture(
+            checkout, JOB_RESULTS_DIR=str(checkout / "other-results"), EDIT_INPUT=str(fixture),
+        )
+        self.assertEqual(stale["exitCode"], 1, stale["diagnostics"])
+        self.assertIn("Worktree inputs changed during verification. Run verification again.",
+                      stale["diagnostics"])
 
     def test_author_rejects_drift_after_the_worker_finishes(self):
         checkout = self.make_author_checkout()
@@ -281,18 +345,21 @@ class AgentCheckTests(unittest.TestCase):
         self.assertEqual(selected["exitCode"], 0)
 
     def test_playwright_failures_keep_each_browser_and_its_first_assertion(self):
-        self.assertEqual(agent_check.failure_details([
-            "1) [chromium] › e2e/example.spec.ts:13:3 › opens the panel",
-            "e2e/example.spec.ts:17",
-            "Error: expect(locator).toBeVisible() failed",
-            "  at PanelSpec",
-            "2) [firefox] › e2e/example.spec.ts:13:3 › opens the panel",
-            "e2e/example.spec.ts:17",
-            "Error: expect(locator).toBeVisible() failed",
-            "  at PanelSpec",
-        ]), [
-            "Failed [chromium] › e2e/example.spec.ts:13:3 › opens the panel | Error: expect(locator).toBeVisible() failed",
-            "Failed [firefox] › e2e/example.spec.ts:13:3 › opens the panel | Error: expect(locator).toBeVisible() failed",
+        # Substitute only the package manager. The wrapper still launches the
+        # frontend-e2e command and summarizes its failed command log.
+        corepack = self.results / "corepack"
+        corepack.symlink_to(self.results / "dotnet")
+        result = self.run_fixture(
+            "  1) [chromium] › e2e/example.spec.ts:13:3 › opens the panel ──\n"
+            "     Error: expect(locator).toBeVisible() failed\n"
+            "  2) [firefox] › e2e/example.spec.ts:13:3 › opens the panel ──\n"
+            "     Error: expect(locator).toBeVisible() failed\n",
+            1, "frontend-e2e", "e2e/example.spec.ts",
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines()[1:], [
+            "Failed [chromium] › e2e/example.spec.ts:13:3 › opens the panel ── | Error: expect(locator).toBeVisible() failed",
+            "Failed [firefox] › e2e/example.spec.ts:13:3 › opens the panel ── | Error: expect(locator).toBeVisible() failed",
         ])
 
     def test_slow_vstest_failures_keep_their_names_and_assertions(self):
@@ -465,11 +532,55 @@ class AgentCheckTests(unittest.TestCase):
     def test_killed_invocation_and_worker_keep_the_flight_until_its_command_finishes(self):
         self.assert_active_after_kill(kill_owner=True, kill_worker=True)
 
+    def test_killed_supervisor_keeps_the_flight_until_its_command_finishes(self):
+        self.assert_active_after_kill(kill_owner=False, kill_worker=False, kill_supervisor=True)
+
+    def test_killed_worker_and_supervisor_keep_the_flight_until_its_command_finishes(self):
+        self.assert_active_after_kill(kill_owner=False, kill_worker=True, kill_supervisor=True)
+
+    def test_killed_worker_and_supervisor_keep_the_flight_without_pidfd_open(self):
+        self.assert_active_after_kill(
+            kill_owner=False, kill_worker=True, kill_supervisor=True,
+            python_startup='import os\nif hasattr(os, "pidfd_open"):\n    del os.pidfd_open\n',
+        )
+
+    def test_killed_worker_and_supervisor_keep_the_flight_when_pidfd_open_returns_enosys(self):
+        self.assert_active_after_kill(
+            kill_owner=False, kill_worker=True, kill_supervisor=True,
+            python_startup=PIDFD_ENOSYS_STARTUP,
+        )
+
+    def test_later_check_replaces_an_interrupted_flight_when_pidfd_open_returns_enosys(self):
+        self.assert_active_after_kill(
+            kill_owner=True, kill_worker=True, kill_supervisor=True,
+            python_startup=PIDFD_ENOSYS_STARTUP,
+        )
+
+    def test_short_registration_write_still_publishes_the_worker_failure(self):
+        # Inject a partial write only in the launcher, after it starts.
+        self.write_python_startup(
+            'import os, sys\n'
+            'if sys.argv[1:2] == ["--exec-command"]:\n'
+            '    write = os.write\n'
+            '    def short_registration(fd, data):\n'
+            '        return write(fd, data[:5]) if data.startswith(b\'{"pid"\') else write(fd, data)\n'
+            '    os.write = short_registration\n'
+        )
+        with patch.dict(os.environ, {"PYTHONPATH": str(self.results)}):
+            result = self.run_fixture("Build should not start\n", 0, "build")
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("Error: Incomplete check command registration", result.stdout)
+        log = Path(result.stdout.split(" | log: ")[1].splitlines()[0])
+        self.assertNotIn("Build should not start", log.read_text())
+
+    def write_python_startup(self, source):
+        (self.results / "sitecustomize.py").write_text(source)
+
     @staticmethod
     def open_fifo(path, flags):
         return os.open(path, flags | os.O_NONBLOCK)
 
-    def assert_active_after_kill(self, *, kill_owner, kill_worker):
+    def assert_active_after_kill(self, *, kill_owner, kill_worker, kill_supervisor=False, python_startup=None):
         ready = self.results / "ready"
         release = self.results / "release"
         for fifo in (ready, release):
@@ -481,6 +592,9 @@ class AgentCheckTests(unittest.TestCase):
             "PATH": f"{self.results}{os.pathsep}{os.environ['PATH']}",
             "CHECK_READY": str(ready), "CHECK_RELEASE": str(release),
         }
+        if python_startup:
+            self.write_python_startup(python_startup)
+            env["PYTHONPATH"] = str(self.results)
         with (
             open(ready, "r+b", buffering=0, opener=self.open_fifo) as started,
             open(release, "r+b", buffering=0, opener=self.open_fifo) as finish,
@@ -489,9 +603,14 @@ class AgentCheckTests(unittest.TestCase):
                 try:
                     self.assertTrue(select.select([started], [], [], 10)[0], "check did not start")
                     self.assertEqual(started.read(1), b"R")
-                    if kill_worker:
+                    if kill_worker or kill_supervisor:
                         worker = int(subprocess.check_output(
                             ["ps", "--no-headers", "-o", "pid", "--ppid", str(owner.pid)],
+                            text=True, timeout=5,
+                        ))
+                    if kill_supervisor:
+                        supervisor = int(subprocess.check_output(
+                            ["ps", "--no-headers", "-o", "pid", "--ppid", str(worker)],
                             text=True, timeout=5,
                         ))
                     if kill_owner:
@@ -499,10 +618,12 @@ class AgentCheckTests(unittest.TestCase):
                         owner.wait(timeout=5)
                     if kill_worker:
                         os.kill(worker, signal.SIGKILL)
-                        if kill_owner:
-                            owner.communicate(timeout=10)
-                        else:
-                            self.assertFalse(select.select([owner.stdout], [], [], 0.2)[0])
+                    if kill_supervisor:
+                        os.kill(supervisor, signal.SIGKILL)
+                    if kill_owner and kill_worker:
+                        owner.communicate(timeout=10)
+                    elif kill_worker or kill_supervisor:
+                        self.assertFalse(select.select([owner.stdout], [], [], 0.2)[0])
                     state = self.results / f"agent-check-{os.getuid()}"
                     active, = (path for path in state.iterdir() if path.name != "gate")
                     with (state / "gate").open("a+b") as gate:
@@ -511,16 +632,32 @@ class AgentCheckTests(unittest.TestCase):
                     self.assertIsNotNone(flight, "a surviving command lost its flight")
                     with flight:
                         finish.write(b"done\n")
+                        if python_startup and kill_owner:
+                            agent_check.wait_for_interrupted_command(flight.fileno())
                         stdout, _ = owner.communicate(timeout=10)
                         agent_check.fcntl.flock(flight, agent_check.fcntl.LOCK_SH)
                         if kill_worker:
-                            self.assertEqual(flight.read(), b"")
+                            self.assertNotIsInstance(agent_check.flight_record(flight.fileno()), list)
                             if not kill_owner:
                                 self.assertIn(b" | FAIL | interrupted", stdout)
                         else:
-                            code, summary = json.load(flight)
-                            self.assertEqual(code, 0)
-                            self.assertIn(" | PASS | ", summary)
+                            code, summary = agent_check.flight_record(flight.fileno())
+                            if kill_supervisor:
+                                self.assertEqual(code, 1)
+                                self.assertIn("Error: check command supervisor was interrupted", summary)
+                            else:
+                                self.assertEqual(code, 0)
+                                self.assertIn(" | PASS | ", summary)
+                    if python_startup and kill_owner:
+                        # With the owner and worker gone, the active file remains.
+                        # A later wrapper invocation must retire it and run again.
+                        self.assertTrue(active.exists())
+                        dotnet.write_text("#!/bin/sh\nexit 0\n")
+                        later = subprocess.run(
+                            [SCRIPT, "build"], env=env, capture_output=True, text=True, timeout=10,
+                        )
+                        self.assertEqual(later.returncode, 0, later.stderr)
+                        self.assertIn(" | PASS | ", later.stdout)
                 finally:
                     finish.write(b"done\n")
                     if owner.poll() is None:

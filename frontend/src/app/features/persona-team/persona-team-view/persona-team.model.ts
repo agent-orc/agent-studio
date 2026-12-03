@@ -1,5 +1,6 @@
 export interface PersonaEntry {
   id: string; title: string; aspect: string; kind: string; revision: string;
+  source?: 'catalogue' | 'fork';
   adoptableRevision: string | null;
   descriptor: { charter: string; cadence: { report: string }; budget: { tokensPerWeek: number }; attributes: PersonaAttributes;
     dispatch?: { strategy: { id: string; revision: string }; mode: string; parameters: Record<string, unknown> } };
@@ -31,8 +32,8 @@ export interface PersonaItem { id: string; personaId: string; roleId: string; ki
   dossierKey?: string | null; dossierSection?: string | null; draftTitle?: string | null; draftPrompt?: string | null;
   deferredUntilUtc?: string | null; promotedTaskKey?: string | null }
 export interface PersonaReport { id: string; personaId: string; publishedAtUtc: string; state: string;
-  template: string; reason: string; openItems: { itemId: string; title: string; importance: number }[];
-  sourcesRead: string[]; sourcesMissing: string[]; tokensUsed: number }
+  template: string; reason: string; openItems: { itemId: string; title: string; importance: number; body?: string | null }[];
+  sourcesRead: string[]; sourcesMissing: string[]; tokensUsed: number; sessionsUsed?: number }
 export interface PersonaBudget { poolTokens: number; usedTokens: number; startUtc: string; endUtc: string;
   personas: Record<string, { allowanceTokens: number; usedTokens: number }> }
 export interface PersonaCard { entry: PersonaEntry; used: number; allowance: number; report: PersonaReport | null;

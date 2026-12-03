@@ -386,7 +386,8 @@ export class RemoteHostCardComponent {
     const failed = this.failedProjectPreflights().length;
     if (failed) return `${failed} ${failed === 1 ? 'project block' : 'project blocks'}`;
     const policy = this.host().projectPolicy;
-    if (!policy || policy.allowAllProjects) return 'All registered projects allowed';
+    if (!policy) return 'No project policy configured';
+    if (policy.allowAllProjects) return 'All registered projects allowed';
     return `${policy.allowedProjectIds.length} selected projects allowed`;
   });
   readonly hostWorkSummary = computed(() => this.runSlotsLabel());

@@ -16,11 +16,15 @@ public sealed record GuardianModelAttempt(string Incident, DateTimeOffset At, lo
 }
 public sealed record GuardianShadowRecord(PostMergeIncidentLogEntry Log, bool Shadow,
     RedTestTriageDecision Guardian, RedTestTriageDecision Applied);
+public sealed record GuardianRecoveryHandoff(string Key, string Repair, string EvidenceRun, string? Dependency,
+    string Status, DateTimeOffset At, bool Draft);
+
 public sealed record GuardianProjectState(bool Live, DateTimeOffset? ShadowSince, string? ChangedBy,
     IReadOnlyList<GuardianUsage> Receipts, IReadOnlyList<GuardianModelAttempt> Models,
     IReadOnlyList<GuardianShadowRecord> Decisions, IReadOnlyList<GuardianOwnerItem> OwnerItems,
     IReadOnlyList<string> ClosedIncidents)
 {
+    public IReadOnlyList<GuardianRecoveryHandoff> RecoveryHandoffs { get; init; } = [];
     public IReadOnlyDictionary<string, double> ReviewWeights { get; init; } = GuardianReviewProjection.DefaultWeights;
     public IReadOnlyList<GuardianReviewEvidence> ReviewEvidence { get; init; } = [];
 }
@@ -163,6 +167,41 @@ public sealed class LineGuardianStore
             return record;
         }
     }
+    internal GuardianRecoveryHandoff RecordRecovery(string project, GuardianRecoveryHandoff handoff)
+    {
+        lock (_gate)
+        {
+            var state = Read(project);
+            var prior = state.RecoveryHandoffs.FirstOrDefault(item => item.Key == handoff.Key);
+            if (prior is not null) return prior;
+            Save(project, state with { RecoveryHandoffs = [.. state.RecoveryHandoffs, handoff] });
+            return handoff;
+        }
+    }
+
+    internal GuardianRecoveryHandoff? WithdrawRecovery(string project, string key, bool started, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            var state = Read(project);
+            var prior = state.RecoveryHandoffs.FirstOrDefault(item => item.Key == key);
+            if (prior is null || prior.Status != "linked") return prior;
+            var status = started ? "compensation-requested" : "withdrawn";
+            var updated = prior with { Status = status, At = now };
+            Save(project, state with
+            {
+                RecoveryHandoffs = state.RecoveryHandoffs.Select(item => item.Key == key ? updated : item).ToArray(),
+                OwnerItems = started
+                    ? AddItem(state.OwnerItems, new(key + ":stop", key, "repair-stop", prior.Repair, now.AddHours(24), UseCap: 0))
+                    : state.OwnerItems,
+            });
+            return updated;
+        }
+    }
+
+    internal bool IsWithdrawnDraft(string project, string repair) => Read(project).RecoveryHandoffs.Any(item =>
+        item.Repair == repair && item.Draft && item.Status == "withdrawn");
+
     public bool Close(string project, string incident)
     {
         lock (_gate)
@@ -187,10 +226,6 @@ public sealed class LineGuardianStore
     }
     private void Save(string project, GuardianProjectState state)
     {
-        Directory.CreateDirectory(_root);
-        var path = PathFor(project);
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(state, Json));
-        File.Move(temp, path, true);
+        new AgentStudio.Persistence.AtomicJsonFileWriter().WriteJson(PathFor(project), state, Json);
     }
 }

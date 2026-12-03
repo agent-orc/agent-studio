@@ -28,15 +28,37 @@
     # The peer check is independent of request headers. Update this list with
     # cloudflare-ips.caddy when Cloudflare changes its published ranges.
     @cloudflare remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
-    handle @cloudflare {
-        reverse_proxy frontend:8080 {
-            header_up X-Forwarded-For {client_ip}
+    route {
+        vars studio_client_ip {remote_host}
+        vars @cloudflare studio_client_ip {client_ip}
+        @health path /healthz
+        header @health {
+            -X-Agent-Studio-Tag
+            -X-Agent-Studio-Commit
         }
-    }
-    handle {
-        request_header -X-Forwarded-For
-        reverse_proxy frontend:8080 {
-            header_up X-Forwarded-For {remote_host}
+        @api path /healthz /api /api/* /hubs /hubs/* /.well-known/agent-studio/*
+        handle @api {
+            reverse_proxy api:5031 {
+                # Retry a failed dial within the public origin deadline.
+                lb_try_duration 85s
+                lb_try_interval 250ms
+                transport http {
+                    dial_timeout 2s
+                    keepalive off
+                }
+                header_up X-Forwarded-For {http.vars.studio_client_ip}
+                flush_interval -1
+            }
+        }
+        handle {
+            reverse_proxy frontend:8080 {
+                lb_try_duration 85s
+                lb_try_interval 250ms
+                transport http {
+                    dial_timeout 2s
+                }
+                header_up X-Forwarded-For {http.vars.studio_client_ip}
+            }
         }
     }
 }

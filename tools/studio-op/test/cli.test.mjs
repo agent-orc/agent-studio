@@ -108,7 +108,7 @@ test('every working-set command answers with JSON and exit 0', async () => {
     ['backups'],
     ['security'],
     ['routing'],
-    ['routing', 'set-step', '--step', 'remote-review', '--cli', 'codex', '--model', 'demo-model', '--all'],
+    ['routing', 'set-step', '--step', 'aspect-code-quality', '--cli', 'codex', '--model', 'demo-model', '--project', 'Demo App', '--host', 'agent-runner-01-review'],
     ['preflight', 'restart'],
     ['preflight', 'deploy'],
     ['deploy', 'plan', '--target-version', '1.2.3'],
@@ -134,8 +134,9 @@ test('every working-set command answers with JSON and exit 0', async () => {
   assert.equal(create.body.watchPath, '/demo/app');
   assert.equal(create.body.targetState, '2-ready');
   assert.equal(create.body.project, undefined, 'a display name is not a project handle of the create route');
-  const step = studio.requests.filter(request => request.method === 'PUT' && request.path.endsWith('/pipeline-step'));
-  assert.deepEqual(step.map(request => request.path), ['/api/projects/Demo%20App/pipeline-step']);
+  const step = studio.requests.filter(request => request.method === 'POST' && request.path.endsWith('/route-change/requests'));
+  assert.deepEqual(step.map(request => request.path), ['/api/projects/Demo%20App/operator-admission/route-change/requests']);
+  assert.equal(step[0].body.target, 'aspect-code-quality');
 });
 
 test('the human-readable output is redacted as well', async () => {
