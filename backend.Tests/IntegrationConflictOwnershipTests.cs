@@ -109,7 +109,7 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Assert.Null(ownership.Owned(_original, claim.Lease!.AttemptId!, claim.Lease.FencingToken, "develop"));
     }
 
-    [Theory]
+    [Theory, Trait("Category", "MachineBound")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Linked_resolution_with_no_matching_gate_cannot_enqueue_a_push(bool useFence)
@@ -148,7 +148,7 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
         Assert.Null(ownership.ForDelivery(_repair, "develop")!.Candidate);
     }
 
-    [Theory]
+    [Theory, Trait("Category", "MachineBound")]
     [InlineData(null, false)]
     [InlineData(nameof(BuildTestGateVerdict.Ok), true)]
     public void Shared_receipt_for_a_contained_resolution_requires_a_passing_gate(string? verdict, bool approved)
@@ -212,7 +212,7 @@ public sealed class IntegrationConflictOwnershipTests : IDisposable
             "continue-round-result", lease.AttemptId!, FixedTime, RetainUntilIntegrated: true);
     }
 
-    [Theory]
+    [Theory, Trait("Category", "MachineBound")]
     [InlineData("shared.txt")]
     [InlineData("new-conflict.txt")]
     public async Task Restart_after_resolution_and_after_push_reconciles_the_same_receipt_on_both_cards(string changedPath)
