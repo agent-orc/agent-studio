@@ -4166,6 +4166,13 @@
           <td>The signal handler could supersede a verdict after its receipt had already been published.</td>
           <td>Terminal publication now defers signals across the atomic rename. The regression fixtures reach a committed green receipt with exit 0 after a successful rename, or the incomplete checkpoint with exit 143 after a failed rename.</td>
         </tr>
+        <tr id="case-agt-4610-recovery-push-budget">
+          <td>2026-11-30</td>
+          <td><code>AGT-4610</code><br><span class="small">recovery-push-budget</span></td>
+          <td>No CLI crashed. Review found that an unavailable ref lookup could reset the push budget on recovery, and that a recovery which reached Blocked could omit the terminal refusal from Operations.</td>
+          <td>Failed push counts lived only inside a single call, and the recovery workspace had no receipt callback.</td>
+          <td>The retained worktree records the failed push count and redacted error for each publication. Recovery checks the exact ref before another push and journals the terminal refusal before sending a blocked completion.</td>
+        </tr>
       </tbody>
     </table>
 
