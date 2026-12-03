@@ -3,26 +3,32 @@ using Microsoft.Extensions.Caching.Memory;
 using AgentStudio.Clients;
 using AgentStudio.Projects;
 using AgentStudio.Registry;
+using AgentStudio.Review;
 using AgentStudio.Runner;
 using AgentStudio.Security;
+using AgentStudio.OrchestrationDecisions;
 using Contract = AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Watcher;
 
 internal sealed record QueueEvidenceResponse(DateTime ObservedAt, bool BoardAvailable,
     IReadOnlyList<WaitingWork> WaitingWork, IReadOnlyList<QueueStallEpisode> StallEpisodes,
-    bool WaitingWorkTruncated, bool StallEpisodesTruncated);
+    bool WaitingWorkTruncated, bool StallEpisodesTruncated,
+    IReadOnlyList<CardReviewRounds>? ReviewRounds = null, bool ReviewRoundsTruncated = false);
+
+internal sealed record CardReviewRounds(string Project, string TaskKey, DateTime ObservedAt,
+    int? DeliveredCount, IReadOnlyList<DeliveredReviewRound> Rounds, string CardReference);
 
 internal sealed record WaitingWork(string Project, string TaskKey, string Lane, DateTime? LaneEntryAt,
     string? AttemptId, DateTime? AttemptCreatedAt, ReviewClaimDelivery? LastDeliveredClaim,
     string? Cause, int? UnfulfilledDependencyCount, IReadOnlyList<ReviewCapabilityRefusal> Refusals,
-    IReadOnlyList<RefusalCoverage> Coverage);
+    IReadOnlyList<RefusalCoverage> Coverage, string CardReference);
 
 internal sealed record RefusalCoverage(string CapabilityKey, string Status, int RefusingHosts);
 
 internal sealed record QueueStallEpisode(string Id, string Project, string? TaskKey, string? AttemptId,
     DateTime? StartedAt, DateTime ObservedAt, DateTime? EndedAt, string? Cause,
-    string? State, IReadOnlyList<QueueRepairEffect> Repairs);
+    string? State, IReadOnlyList<QueueRepairEffect> Repairs, int? ActiveJobs = null, string? CardReference = null);
 
 internal sealed record QueueRepairEffect(string Id, string Action, DateTime? At, string Summary,
     IReadOnlyList<string> Executors, string Outcome, ReviewClaimDelivery? NextDeliveredClaim);
@@ -38,13 +44,15 @@ internal sealed class QueueEvidenceProjection(
     private const int MaxRows = 100;
     private const int MaxRefusals = 32;
     private const int MaxRepairs = 16;
+    private const int MaxRoundCards = 20;
+    private const int MaxRoundsPerCard = 20;
     private const int RecoveryTimelineBytes = 256 * 1024;
     private readonly MemoryCache _receipts = new(new MemoryCacheOptions { SizeLimit = 128 });
     private readonly object _receiptGate = new();
 
     public void Dispose() => _receipts.Dispose();
 
-    public QueueEvidenceResponse Read(Func<string?, bool> visible, int? requestedLimit)
+    public QueueEvidenceResponse Read(Func<string?, bool> visible, int? requestedLimit, bool includeRounds = false)
     {
         var now = time.GetUtcNow().UtcDateTime;
         var limit = Math.Clamp(requestedLimit ?? 50, 1, MaxRows);
@@ -78,7 +86,9 @@ internal sealed class QueueEvidenceProjection(
         var dependencyFacts = git.ReadDependencyIntegration(graph?.DependencyTargets(
             candidates.Take(limit).Where(row => row.Task.State == TaskStates.Ready).Select(row => row.Task)) ?? []);
         var visibleClaims = recorded.Claims.Select(claim => (Claim: claim, Task: FindVisible(claim.TaskKey)))
-            .Where(row => row.Task is not null).OrderBy(row => row.Claim.DeliveredAt).ToArray();
+            .Where(row => row.Task is not null)
+            .Select(row => (Claim: row.Claim with { CardReference = CardReference(row.Task!) }, row.Task))
+            .OrderBy(row => row.Claim.DeliveredAt).ToArray();
         var lastClaims = visibleClaims.ToLookup(row => row.Task!.ProjectName, StringComparer.OrdinalIgnoreCase);
 
         var waiting = candidates.Take(limit).Select(row =>
@@ -90,7 +100,7 @@ internal sealed class QueueEvidenceProjection(
                 var dependencies = graph!.EvaluateWaitsOn(task, dependencyFacts, project.IntegrationBranch);
                 return new WaitingWork(task.ProjectName, task.TaskKey, task.State, Known(task.RecordedLaneEntryAt),
                     null, null, null, dependencies.CycleDetected ? "dependency-cycle" : dependencies.Blocked ? "dependency" : null,
-                    dependencies.Items.Count(edge => !edge.Fulfilled), [], []);
+                    dependencies.Items.Count(edge => !edge.Fulfilled), [], [], CardReference(task));
             }
 
             var eligible = hosts.Where(host => Eligible(host, task.ProjectName, attempt, project.RequireDifferentReviewHost,
@@ -108,13 +118,47 @@ internal sealed class QueueEvidenceProjection(
                 .Select(key => Coverage(key, current, eligible, attempt.Subject.Plan is not null, now)).ToArray();
             return new WaitingWork(task.ProjectName, task.TaskKey, task.State, Known(task.RecordedLaneEntryAt),
                 attempt.AttemptId, Known(attempt.CreatedAt), lastClaims[task.ProjectName].LastOrDefault().Claim,
-                current.FirstOrDefault()?.Reason, null, current, coverage);
+                current.FirstOrDefault()?.Reason, null, current, coverage, CardReference(task));
         }).ToArray();
 
         var stalls = ReadStalls(now, limit, visible, FindVisible, recorded.Stalls, visibleClaims,
             candidates.Where(row => row.Attempt is not null).Select(row => row.Task));
+        var roundCards = includeRounds
+            ? candidates.Take(limit).Select(row => row.Task)
+                .Concat(visibleClaims.Reverse().Select(row => row.Task!))
+                .DistinctBy(task => task.TaskKey, StringComparer.OrdinalIgnoreCase)
+                .Take(MaxRoundCards + 1).ToArray()
+            : [];
         return new(now, board is not null, waiting, stalls.Take(limit).ToArray(),
-            candidates.Length > limit, stalls.Length > limit);
+            candidates.Length > limit, stalls.Length > limit,
+            includeRounds && board is not null ? roundCards.Take(MaxRoundCards).Select(task => ReadRounds(task, now)).ToArray() : null,
+            roundCards.Length > MaxRoundCards);
+    }
+
+    private CardReviewRounds ReadRounds(TaskInfo task, DateTime now)
+    {
+        var key = ("review-rounds", task.FolderPath);
+        lock (_receiptGate)
+        {
+            if (_receipts.TryGetValue(key, out var cached)) return (CardReviewRounds)cached!;
+            var result = new CardReviewRounds(task.ProjectName, task.TaskKey, now, null, [], CardReference(task));
+            try
+            {
+                if (Directory.Exists(task.FolderPath))
+                {
+                    var legacy = File.Exists(Path.Combine(task.FolderPath, ReviewRoundBudgetStore.FileName))
+                        ? null : ReviewProjectionReader.Read(task, [], null).Attempts;
+                    var rounds = ReviewRoundBudgetStore.Read(task.FolderPath, legacy).Rounds;
+                    result = result with { DeliveredCount = rounds.Count, Rounds = rounds.TakeLast(MaxRoundsPerCard).ToArray() };
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+            {
+                logger.LogDebug(exception, "Review rounds unavailable for {TaskKey}", task.TaskKey);
+            }
+            Cache(key, result);
+            return result;
+        }
     }
 
     private bool Eligible(Contract.RunnerCapabilitySnapshotDto host, string project, ReviewAttemptDto attempt,
@@ -199,13 +243,14 @@ internal sealed class QueueEvidenceProjection(
             return new QueueStallEpisode($"review:{stall.AttemptId}:{stall.ObservedAt.Ticks}", task!.ProjectName,
                 task.TaskKey, stall.AttemptId, stall.StartedAt, stall.ObservedAt, stall.EndedAt, stall.Cause, stall.EndedAt is null ? "open" : "resolved",
                 repairs.OrderByDescending(repair => repair.At).Take(MaxRepairs)
-                    .Select(repair => CheckoutRepair(repair, repairClaims)).ToArray());
+                    .Select(repair => CheckoutRepair(repair, repairClaims)).ToArray(),
+                visible(QuotaProbeSignalProbe.WorkspaceProject) ? stall.ActiveJobs : null, CardReference(task!));
         });
         var receiptOnly = recovery.SelectMany(group => group).Where(repair => !reviewStalls.Any(row =>
                 row.Stall.AttemptId == repair.AttemptId && InEpisode(repair.At, row.Stall)))
             .Select(repair => new QueueStallEpisode($"repair:{repair.Id}", repair.Project,
                 repair.TaskKey, repair.AttemptId, null, repair.At ?? now, null, null, null,
-                [CheckoutRepair(repair, repairClaims)]));
+                [CheckoutRepair(repair, repairClaims)], CardReference: repair.CardReference));
 
         var watcher = cases.Where(item => visible(item.Project) && item.Subject is not null
                 && (item.LastSeenUtc >= now - ReviewQueueEvidence.History
@@ -260,14 +305,15 @@ internal sealed class QueueEvidenceProjection(
                 .DistinctBy(row => row.Details![ReviewClaimStallRecovery.ReceiptIdKey], StringComparer.Ordinal)
                 .Take(MaxRepairs)
                 .Select(row => new ReviewQueueRepair(row.Details![ReviewClaimStallRecovery.ReceiptIdKey], row.RunId!,
-                    task.TaskKey, task.ProjectName, Known(row.Ts), row.Summary, ReadExecutors(row.Details.GetValueOrDefault(ReviewClaimStallRecovery.ExecutorsKey))))
+                    task.TaskKey, task.ProjectName, Known(row.Ts), row.Summary, ReadExecutors(row.Details.GetValueOrDefault(ReviewClaimStallRecovery.ExecutorsKey)),
+                    CardReference(task)))
                 .ToArray();
             Cache(task.FolderPath, repairs);
             return repairs;
         }
     }
 
-    private void Cache(string key, object entry)
+    private void Cache(object key, object entry)
         => _receipts.Set(key, entry, new MemoryCacheEntryOptions
             { Size = 1, AbsoluteExpirationRelativeToNow = TimeSpan.FromSeconds(15) });
 
@@ -333,4 +379,7 @@ internal sealed class QueueEvidenceProjection(
     }
 
     private static DateTime? Known(DateTime? value) => value == default(DateTime) ? null : value;
+
+    private static string CardReference(TaskInfo task)
+        => string.IsNullOrWhiteSpace(task.Key) ? task.Id : task.Key;
 }

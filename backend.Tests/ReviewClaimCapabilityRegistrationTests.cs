@@ -12,6 +12,7 @@ using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 using AgentStudio.Cli;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Watcher;
 using Contract = AgentStudio.TaskServer.Contracts;
@@ -276,7 +277,7 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         CreatePendingReviewAttempt(authority, "AGT-7", new string('7', 40), DotNetPlan());
         time.Advance(TimeSpan.FromSeconds(1));
         CreatePendingReviewAttempt(authority, "AGT-8", new string('8', 40), DotNetPlan());
-        time.Advance(TimeSpan.FromMinutes(21));
+        time.Advance(TimeSpan.FromMinutes(97) - TimeSpan.FromSeconds(1));
         var attempt = Assert.Single(authority.ListPendingReviewAttempts(), row => row.TaskKey == "AGT-7");
         var receiptDirectory = Path.Combine(_workspace, ".metadata", "review-claim-recovery");
         Directory.CreateDirectory(receiptDirectory);
@@ -293,6 +294,8 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         var watchdog = services.GetRequiredService<AutoReviewQueueStagnationWatchdog>();
         watchdog.RefreshAndRepair(time.GetUtcNow().UtcDateTime);
         var folder = Path.Combine(_watchPath, TaskStates.AutoReview, "AGT-7");
+        ReviewRoundBudgetStore.Record(folder, ReviewRoundBudgetLedger.Empty,
+            new DeliveredReviewRound("review-delivered", ["code-quality"], []));
         var timeline = services.GetRequiredService<TimelineLog>();
         var receipt = Assert.Single(timeline.ReadAll(folder), row => row.Kind == TimelineEventKinds.ReviewClaimPauseScoped);
         Assert.True(timeline.Append(folder, receipt));
@@ -315,8 +318,16 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
             }));
         }
 
-        var before = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence");
+        var before = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence?includeRounds=true");
         Assert.All(before!.WaitingWork, row => Assert.Null(row.LaneEntryAt));
+        var gap = Assert.Single(before.StallEpisodes, row => row.State is "open" or "resolved");
+        Assert.Equal(TimeSpan.FromMinutes(97), gap.ObservedAt - gap.StartedAt);
+        Assert.Equal(0, gap.ActiveJobs);
+        var rounds = Assert.Single(before.ReviewRounds!, row => row.CardReference == "AGT-7");
+        Assert.Equal(1, rounds.DeliveredCount);
+        Assert.Equal("review-delivered", Assert.Single(rounds.Rounds).AttemptId);
+        Assert.Empty(services.GetRequiredService<QueueEvidenceProjection>()
+            .Read(project => project == "Other", 50, includeRounds: true).ReviewRounds!);
         var original = Assert.Single(before.StallEpisodes.SelectMany(row => row.Repairs), repair => repair.Id == receipt.Details!["receiptId"]);
         Assert.Equal("unconfirmed", original.Outcome);
         Assert.Null(before.StallEpisodes.Single(row => row.Id == "repair:historical-receipt").StartedAt);

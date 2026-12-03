@@ -9,13 +9,16 @@ internal sealed record ReviewCapabilityRefusal(
 internal sealed record ReviewStepRequirement(string StepId, string CapabilityKey);
 
 internal sealed record ReviewClaimDelivery(
-    string AttemptId, string TaskKey, string ExecutorId, string InstanceId, string HostId, DateTime DeliveredAt);
+    string AttemptId, string TaskKey, string ExecutorId, string InstanceId, string HostId, DateTime DeliveredAt,
+    string? CardReference = null);
 
 internal sealed record ReviewQueueStall(
-    string AttemptId, string TaskKey, DateTime? StartedAt, DateTime ObservedAt, DateTime? EndedAt, string? Cause);
+    string AttemptId, string TaskKey, DateTime? StartedAt, DateTime ObservedAt, DateTime? EndedAt, string? Cause,
+    int ActiveJobs);
 
 internal sealed record ReviewQueueRepair(
-    string Id, string AttemptId, string TaskKey, string Project, DateTime? At, string Summary, IReadOnlyList<string> Executors);
+    string Id, string AttemptId, string TaskKey, string Project, DateTime? At, string Summary, IReadOnlyList<string> Executors,
+    string CardReference);
 
 /// <summary>Bounded evidence for the Operations read model, independent of admission and repair decisions.</summary>
 public sealed class ReviewQueueEvidence(TimeProvider time)
@@ -87,7 +90,7 @@ public sealed class ReviewQueueEvidence(TimeProvider time)
             if (snapshot.ReviewClaimStagnant && snapshot.OldestPendingAttemptId is { } attempt
                 && snapshot.OldestPendingTaskKey is { } task)
             {
-                _open ??= new(attempt, task, startedAt, snapshot.ObservedAt, null, snapshot.StagnationCause);
+                _open ??= new(attempt, task, startedAt, snapshot.ObservedAt, null, snapshot.StagnationCause, snapshot.ActiveJobs);
             }
         }
     }

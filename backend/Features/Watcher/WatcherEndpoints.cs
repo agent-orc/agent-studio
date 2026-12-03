@@ -46,7 +46,7 @@ public static class WatcherEndpoints
         });
 
         group.MapGet("/queue-evidence", (HttpContext context, ProjectRegistry projects,
-            QueueEvidenceProjection projection, int? limit) =>
+            QueueEvidenceProjection projection, int? limit, bool? includeRounds) =>
         {
             bool Visible(string? project)
             {
@@ -62,7 +62,7 @@ public static class WatcherEndpoints
             }
 
             context.Response.Headers.CacheControl = "no-store";
-            return Results.Ok(projection.Read(Visible, limit));
+            return Results.Ok(projection.Read(Visible, limit, includeRounds == true));
         });
 
         group.MapGet("/stalls", (HttpContext context, IConfiguration configuration,
