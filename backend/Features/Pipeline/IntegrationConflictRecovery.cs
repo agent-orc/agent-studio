@@ -10,7 +10,8 @@ internal sealed record IntegrationConflictReceipt(
     MergeIntoIntegrationResult Result, bool RecoveryQueued = false, IReadOnlyList<string>? ReservedPaths = null);
 
 internal sealed record ObservedConflictHold(string Holder, string Target, DateTimeOffset SinceUtc,
-    string? ReceiptDeliverySha, IReadOnlyList<string> OverlappingPaths)
+    string? ReceiptDeliverySha, IReadOnlyList<string> OverlappingPaths,
+    string CardKey, IReadOnlyList<string> DisplayPaths, int FileCount)
 {
     internal const int ReservationLimit = 8;
     internal const int FileLimit = 20;
@@ -182,7 +183,7 @@ public sealed class IntegrationConflictRecovery
         Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null)
     {
         if (queue.Count == 0) return [];
-        var reservations = Reservations(queue[0]);
+        var reservations = Reservations(queue[0], out var cards);
         if (reservations.Count == 0) return ByTier(queue, reservations, tier);
         return ByTier(queue.Where(request =>
             {
@@ -190,11 +191,9 @@ public sealed class IntegrationConflictRecovery
                 var blockers = MonolithTransitionAdapter.IntegrationConflictBlockers(request.JobId,
                     request.IntegrationBranch, MonolithTransitionAdapter.IntegrationConflictOrder(request.JobId,
                         request.IntegrationBranch, request.DeliveredAtUtc, reservations), paths, reservations);
-                if (observe is null || paths is null) return !blockers.Any();
+                if (observe is null) return !blockers.Any();
                 var matches = blockers.Take(ObservedConflictHold.ReservationLimit + 1)
-                    .Select(reservation => new ObservedConflictHold(reservation.Card,
-                    reservation.Target, reservation.DeliveredAtUtc, reservation.ReceiptDeliverySha,
-                    reservation.Paths.Intersect(paths, StringComparer.Ordinal).Take(ObservedConflictHold.FileLimit + 1).ToArray()))
+                    .Select(reservation => ObserveHold(reservation, cards, paths))
                     .ToArray();
                 if (matches.Length > 0) observe(request, matches);
                 return matches.Length == 0;
@@ -205,7 +204,20 @@ public sealed class IntegrationConflictRecovery
         Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null)
     {
         if (queue.Count == 0) return [];
-        return ByTier(queue, Reservations(queue[0]), tier);
+        return ByTier(queue, Reservations(queue[0], out _), tier);
+    }
+
+    private static ObservedConflictHold ObserveHold(IntegrationRecoveryReservation reservation,
+        IReadOnlyList<TaskInfo> cards, IReadOnlyList<string>? changedPaths)
+    {
+        var card = cards.FirstOrDefault(item => item.Id == reservation.Card);
+        var key = !string.IsNullOrWhiteSpace(card?.Key) ? card.Key
+            : !string.IsNullOrWhiteSpace(card?.TaskKey) ? card.TaskKey : reservation.Card;
+        var files = (changedPaths is null ? reservation.Paths.Distinct(StringComparer.Ordinal)
+            : reservation.Paths.Intersect(changedPaths, StringComparer.Ordinal)).ToArray();
+        return new(reservation.Card, reservation.Target, reservation.DeliveredAtUtc, reservation.ReceiptDeliverySha,
+            changedPaths is null ? [] : files.Take(ObservedConflictHold.FileLimit + 1).ToArray(),
+            key, files.Take(3).ToArray(), files.Length);
     }
 
     // Stable: equal keys keep the caller's delivery order. Tiers apply only while a red repair waits;
@@ -231,9 +243,11 @@ public sealed class IntegrationConflictRecovery
         => card.State is TaskStates.Ready or TaskStates.Progress or TaskStates.AutoReview
             && Read(card.FolderPath) is { RecoveryQueued: true } receipt ? receipt : null;
 
-    private IReadOnlyList<IntegrationRecoveryReservation> Reservations(RemoteDeliveryIntegrationRequest request)
+    private IReadOnlyList<IntegrationRecoveryReservation> Reservations(RemoteDeliveryIntegrationRequest request,
+        out IReadOnlyList<TaskInfo> cards)
     {
-        return _cards(request)
+        cards = _cards(request);
+        return cards
             .Where(card => _ownership?.ClaimHold(card, request.IntegrationBranch) is null)
             .Select(card => (Card: card, Receipt: ReadReservation(card)))
             .Where(item => item.Receipt is not null)

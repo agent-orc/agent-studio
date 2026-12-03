@@ -8,6 +8,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Operator;
 using AgentStudio.Security;
+using AgentStudio.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -262,6 +263,83 @@ public sealed class RemoteDeliveryIntegrationPolicyTests
 
 public sealed class RemoteDeliveryIntegrationCoordinatorTests
 {
+    [Fact]
+    public async Task Queue_names_the_conflict_hold_and_only_counts_deliveries_the_lane_can_take()
+    {
+        var root = Directory.CreateTempSubdirectory("delivery-reservation-");
+        var since = new DateTimeOffset(2026, 11, 27, 8, 0, 0, TimeSpan.Zero);
+        var files = new[] { "one.cs", "two.cs", "three.cs", "four.cs" };
+        var holder = Request("reservation-folder", 0) with
+        {
+            JobFolderPath = root.FullName,
+            DeliveredAtUtc = since,
+            ReviewedResultSha = new string('a', 40),
+        };
+        var held = Request("held", 1) with { DeliveredAtUtc = since.AddMinutes(1) };
+        var next = Request("next", 2) with { DeliveredAtUtc = since.AddMinutes(2) };
+        var board = new DeliveryIntegrationQueueBoard(new FakeTimeProvider(since.AddHours(2)));
+        var recovery = new IntegrationConflictRecovery(_ => null, (_, _, _) => false,
+            request => request.JobId == held.JobId ? files : ["unrelated.cs"],
+            _ => [new TaskInfo { Id = holder.JobId, Key = "AGT-4099", FolderPath = root.FullName,
+                State = TaskStates.AutoReview }]);
+        var nextStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseNext = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var heldStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new RemoteDeliveryIntegrationCoordinator(async request =>
+        {
+            if (request.JobId == next.JobId)
+            {
+                nextStarted.SetResult();
+                await releaseNext.Task;
+            }
+            if (request.JobId == held.JobId)
+            {
+                heldStarted.SetResult();
+                await releaseHeld.Task;
+            }
+            return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged);
+        }, NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance, queueBoard: board, conflictRecovery: recovery);
+        var timeout = TimeSpan.FromSeconds(10);
+        var pending = new List<Task<MergeIntoIntegrationResult>>();
+        try
+        {
+            Assert.Null(IntegrationConflictRecovery.PrepareQueued(holder, holder.ReviewedResultSha!,
+                MergeIntoIntegrationResult.RequiresAgentRound(files, "conflict")));
+            coordinator.HoldForStartupRecovery(TimeSpan.FromMinutes(1));
+            pending.Add(coordinator.EnqueueAsync(held));
+            pending.Add(coordinator.EnqueueAsync(next));
+
+            var line = TaskLiveStatusProjection.WithIntegrationQueue(null, board.PositionOf("project", held.JobId));
+            Assert.Equal("held by the conflict recovery of AGT-4099 for one.cs, two.cs, three.cs and 1 more file "
+                + "since 2026-11-27 08:00:00 UTC. Released when AGT-4099 lands or leaves Ready, Progress and Auto Review.",
+                line?.Reason);
+            Assert.Equal("integration-conflict-hold", line?.ReasonCode);
+            Assert.Null(line?.Position);
+            Assert.Equal("integration queue position 1 of 1; nothing in front", board.PositionOf("project", next.JobId)?.Describe());
+
+            coordinator.ReleaseStartupRecovery();
+            await nextStarted.Task.WaitAsync(timeout);
+            Assert.False(heldStarted.Task.IsCompleted);
+            pending.Add(coordinator.EnqueueAsync(holder with { ReviewedResultSha = new string('b', 40) }));
+            releaseNext.SetResult();
+            await heldStarted.Task.WaitAsync(timeout);
+            Assert.Null(IntegrationConflictRecovery.ReadReservation(new TaskInfo
+                { FolderPath = root.FullName, State = TaskStates.AutoReview }));
+            Assert.DoesNotContain(board.Read()["project"], row => row.Holds.Count > 0);
+            Assert.Equal("integration queue position 1 of 1; integrating now", board.PositionOf("project", held.JobId)?.Describe());
+        }
+        finally
+        {
+            releaseNext.TrySetResult();
+            releaseHeld.TrySetResult();
+            coordinator.ReleaseStartupRecovery();
+            recovery.Record(holder, MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged));
+            await Task.WhenAll(pending).WaitAsync(timeout);
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Held_delivery_waits_without_a_repair_round_while_unrelated_and_repair_deliveries_integrate()
