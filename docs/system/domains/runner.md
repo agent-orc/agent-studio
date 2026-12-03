@@ -9,6 +9,32 @@ compares the role's commit and image with Stable. An idle role still uses the
 host release watchdog's grace period. A fresh heartbeat reporting the expected
 commit and image clears the attention fact.
 
+## Installation assignment execution
+
+Studio's installation assignment runner consumes one linked Backlog card at a
+time. Configure the Studio server secret
+`InstallationPersonas__AssignmentOpenAiApiKey` with access to the approved
+GPT-6.2 Sol route to enable claims. Without it, linked cards can still receive
+independently produced reports through external completion.
+
+The claim carries the Owner-confirmed research scope, persona project scope,
+card identity, and original token and USD limits. The runner sends redacted
+retained facts for the approved area to the Responses API without tools.
+It counts prompt tokens and sets the provider's output limit before dispatch.
+The ledger reserves the maximum charge before dispatch and records actual
+measured usage on reply. An interrupted request with no usage receipt keeps its
+maximum charge reserved. The Assignments API exposes measured and unreconciled
+usage separately.
+
+The runner checks the confirming Owner, admitted persona activation and live
+grant, scope, and linked card before each step and before report publication.
+It checks those conditions once a second during provider work and cancels the
+request when authority is withdrawn. Pausing an assignment stops new claims.
+The Owner can retry a held execution with the same card and remaining allowance.
+A restart holds an interrupted execution for retry. A saved report can resume
+the evidence commit without another model call. Human Review and the Owner's
+finish-condition receipt still govern acceptance.
+
 ## Per-project orchestrator decision history
 
 In an artifact checkout, read `<project>/.orchestrator-journal/index-v1` to
