@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.HttpOverrides;
 using AgentStudio.Telemetry;
 using AgentStudio.Host;
+using AgentStudio.Operator;
+using AgentStudio.Registry;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Serilog;
 using Serilog.Events;
@@ -218,6 +220,10 @@ builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClient
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueStore>();
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueEditor>();
+builder.Services.AddSingleton(sp => new AgentStudio.Magazine.DailyLeadArticle(
+    sp.GetRequiredService<AgentStudio.Magazine.MagazineStore>(), sp.GetRequiredService<OperatorCoordinationStore>(),
+    sp.GetRequiredService<ProjectRegistry>(), sp.GetRequiredService<DecisionDeskPersonSteps>(),
+    sp.GetRequiredService<ILogger<AgentStudio.Magazine.DailyLeadArticle>>()));
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueService>();
 builder.Services.AddSingleton<AgentStudio.Magazine.PresenterDeckStore>();
 builder.Services.AddSingleton<AgentStudio.Magazine.PresenterDeckEditor>();

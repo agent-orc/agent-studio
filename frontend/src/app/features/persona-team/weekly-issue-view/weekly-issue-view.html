@@ -19,7 +19,7 @@
   </div>
 </ng-template>
 
-<section class="weekly" [class.weekly--editorial]="lead()" data-testid="weekly-issues">
+<section class="weekly" [class.weekly--editorial]="lead() || dailyLead()" data-testid="weekly-issues">
   @if (loading()) { <sui-loading-surface kind="list" label="Loading issues…" /> }
   @if (loadError()) { <p role="alert">{{ loadError() }}</p> }
   @if (compact()) {
@@ -38,9 +38,9 @@
       @if (!loading() && !loadError()) { <p>No weekly issue has been published yet.</p> }
     }
   } @else {
-    @if (!lead() && issues().length) { <ng-container *ngTemplateOutlet="archive" /> }
+    @if (!lead() && !dailyLead() && issues().length) { <ng-container *ngTemplateOutlet="archive" /> }
     @if (selected(); as issue) {
-      <article class="weekly-paper" [class.weekly-paper--editorial]="lead()" data-testid="weekly-issue">
+      <article class="weekly-paper" [class.weekly-paper--editorial]="lead() || dailyLead()" data-testid="weekly-issue">
         <header class="weekly-masthead">
           <p class="studio-label weekly-kicker">Agent Studio · {{ issue.kind }} issue</p>
           <h2 #issueTitle tabindex="-1">{{ issue.masthead }}</h2>
@@ -52,6 +52,18 @@
             } @else { · {{ issue.coverageLine }} }
           </p>
         </header>
+        @if (dailyLead(); as article) {
+          <section class="weekly-daily-lead" aria-labelledby="daily-lead-title" data-testid="daily-lead">
+            <h3 id="daily-lead-title"><a class="weekly-article-link" [href]="articleLink(article)">{{ article.title }}</a></h3>
+            @if (dailyLeadBody(); as body) {
+              <cac-markdown [source]="body" />
+            } @else if (dailyLeadError()) {
+              <p>This revision is unavailable.</p>
+            } @else {
+              <p role="status">Loading the daily brief…</p>
+            }
+          </section>
+        }
         @if (lead()) {
           <nav class="weekly-jumps" aria-label="In this issue">
             <button class="studio-button studio-button--secondary" type="button" (click)="jumpTo(contents)">Contents</button>
@@ -125,8 +137,8 @@
             <h3 #personas id="weekly-personas" tabindex="-1">Persona sections</h3>
             <ng-container *ngTemplateOutlet="personaSections; context: { $implicit: issue.sections }" />
           </section>
-        } @else {
-        <section class="weekly-front"><h3>Front page</h3>
+        } @else if (!dailyLead() || issue.lead || issue.sideStories.length) {
+        <section class="weekly-front"><h3>{{ dailyLead() ? 'Other stories' : 'Front page' }}</h3>
           @if (!issue.lead && !issue.sideStories.length) { <p>No front page stories were filed for this issue.</p> }
           @if (issue.lead; as lead) { <div class="weekly-lead"><span class="weekly-number">{{ lead.importance }}</span><div><h4>{{ lead.title }}</h4><p>By {{ lead.persona }} · {{ lead.role }}</p>@if (issue.leadParagraph) { <p>{{ issue.leadParagraph }}</p> }</div></div> }
           @for (story of issue.sideStories; track story.id) { <div class="weekly-story"><span class="weekly-number">{{ story.importance }}</span><div><h4>{{ story.title }}</h4><p>By {{ story.persona }} · {{ story.role }}</p>@if (story.teaser) { <p>{{ story.teaser }}</p> }</div></div> }
@@ -207,7 +219,7 @@
         </section>
         <section [hidden]="!lead() || issues().length < 2" aria-labelledby="weekly-archive">
           <h3 #archiveHeading id="weekly-archive" tabindex="-1">Issue archive</h3>
-          @if (lead() && issues().length > 1) { <ng-container *ngTemplateOutlet="archive" /> }
+          @if ((lead() || dailyLead()) && issues().length > 1) { <ng-container *ngTemplateOutlet="archive" /> }
         </section>
       </article>
     } @else if (!loading() && !loadError()) {

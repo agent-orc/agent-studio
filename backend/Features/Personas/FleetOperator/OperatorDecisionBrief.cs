@@ -64,8 +64,11 @@ public sealed record OperatorBriefDocument(
     string Slug, string Title, string Summary, string Body, IReadOnlyList<MagazineSource> Sources,
     IReadOnlyList<PersonaReportItemV1> Items, bool NoCall)
 {
+    public IReadOnlyList<DailyLeadContribution> DailyContributions { get; init; } = [];
+
     public MagazineUpsertRequest ToRequest() => new(Title, Summary, Body, "decision-brief",
-        OperatorDecisionBrief.PersonaName, Sources, FleetOperatorPolicy.RoleId, FleetOperatorPolicy.RoleId);
+        OperatorDecisionBrief.PersonaName, Sources, FleetOperatorPolicy.RoleId, FleetOperatorPolicy.RoleId,
+        DailyContributions: DailyContributions);
 }
 
 /// <summary>Renders the operator decision-brief for one explicit overnight UTC interval.</summary>
@@ -147,7 +150,17 @@ public static class OperatorDecisionBrief
         var applied = decisions.Count(d => d.Status == "applied");
         return new(slug, $"Operator decision brief, {input.WindowStartUtc:yyyy-MM-dd}",
             $"{decisions.Length} decisions ({applied} applied) and {actions.Length} open human actions for {window}.",
-            body.ToString(), sources, items, false);
+            body.ToString(), sources, items, false)
+        {
+            DailyContributions = decisions.Take(20).Select(decision => new DailyLeadContribution(
+                decision.Status == "applied" ? "decision" : "recommendation",
+                Clip(decision.Target), Clip($"{decision.Before} → {decision.After}"), Clip(decision.Reason),
+                Clip(decision.Outcome), decision.ReceiptRef is { Length: <= 800 } ? decision.ReceiptRef : null,
+                Reverses: decision.ReversalOf is { Length: <= 800 } ? decision.ReversalOf : null,
+                Actor: Clip(decision.Actor), RecordedChoice: Clip(decision.After))).Where(copy => !string.IsNullOrWhiteSpace(copy.Title)).ToArray(),
+        };
+
+        static string Clip(string value) => value[..Math.Min(value.Length, 800)];
     }
 
     /// <summary>Report refs for the team issue: the published article revision.</summary>
@@ -215,7 +228,8 @@ public sealed class OperatorBriefPublisher(MagazineStore magazine)
     private static bool Same(MagazineArticle article, OperatorBriefDocument brief)
         => article.Title == brief.Title && article.Summary == brief.Summary
         && article.Body.ReplaceLineEndings("\n") == brief.Body.ReplaceLineEndings("\n")
-        && article.Sources.ToHashSet().SetEquals(brief.Sources);
+        && article.Sources.ToHashSet().SetEquals(brief.Sources)
+        && article.DailyContributions.SequenceEqual(brief.DailyContributions);
 }
 
 /// <summary>Weekly operator aggregate for the team issue; only the latest 52 weeks are kept.</summary>
