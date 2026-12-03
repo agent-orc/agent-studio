@@ -328,6 +328,7 @@ export interface TaskServerRunnerCapabilitySnapshot {
   release?: HostReleaseIdentity | null;
   /** AGT-3840: keys claims withhold from this role, with the probe detail. */
   heldCapabilities?: readonly HeldCapability[] | null;
+  providerAuthorizationVetoes?: readonly string[] | null;
 }
 
 /**
@@ -497,6 +498,7 @@ export interface RemoteHost {
   capabilityHealth?: readonly RemoteHostCapabilityHealth[];
   /** AGT-3840: held or indeterminate capabilities of this role. */
   heldCapabilities?: readonly HeldCapability[];
+  providerAuthorizationVetoes?: readonly string[];
   hostAdmission?: RemoteHostAdmission | null;
   /** Task Server host key and its centrally managed runtime slot policy. */
   capacityHostId?: string | null;

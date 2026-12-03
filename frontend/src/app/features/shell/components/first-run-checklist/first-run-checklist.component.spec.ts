@@ -225,10 +225,20 @@ describe('FirstRunChecklistComponent probes', () => {
   });
 
   it('keeps the sample pending when an explicit placement capability expires between host refreshes', () => {
-    const freshUntil = new Date(Date.now() + 60_000).toISOString();
+    vi.useFakeTimers();
+    try {
+      checkPlacementExpiry();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  function checkPlacementExpiry(): void {
+    const freshUntil = new Date(Date.now() + 5_000).toISOString();
     host.set([onlineHost('runner-a', { capabilityHealth: [
       codexExecution(),
-      { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth', freshUntil },
+      { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' },
+      { ...codexExecution(), key: 'platform:linux', category: 'platform', freshUntil },
     ] })]);
     badges.set([readyBadge()]);
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
@@ -239,20 +249,22 @@ describe('FirstRunChecklistComponent probes', () => {
     http.expectOne('/api/v1/projects/PROJ-1/repository').flush({ registration: {
       projectId: 'PROJ-1', repositoryUrl: 'https://github.com/example/demo.git', integrationRef: 'main',
       releaseRef: null, deliveryPolicy: 'manual-publication',
-    }, codingPlacement: { requiredCapabilities: ['provider-auth:codex'] },
+    }, codingPlacement: { requiredCapabilities: ['platform:linux'] },
     probes: [{ runnerId: 'runner-a', admitted: true, verdict: 'admitted', detail: null,
       observedAt: new Date().toISOString() }] });
     const component = fixture.componentInstance;
     component.demoRepositoryConfirmed.set(true);
+    fixture.detectChanges();
     expect(component.canStartProof()).toBe(true);
     // No host refresh: the advertisement still says isFresh, but its window has passed.
-    component.nowMs.set(Date.parse(freshUntil) + 1);
+    vi.advanceTimersByTime(5_000);
+    fixture.detectChanges();
     expect(component.canStartProof()).toBe(false);
     expect(component.readiness().providerReasons).toEqual([
-      'Coding (runner-a): Project placement requires provider-auth:codex.',
+      'Coding (runner-a): Project placement requires platform:linux.',
     ]);
     fixture.destroy();
-  });
+  }
 
   it('creates a proof card through the networked Task Server project route', () => {
     host.set([onlineHost('runner-a', { capabilityHealth: [codexExecution(), { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' }] })]);
@@ -269,6 +281,14 @@ describe('FirstRunChecklistComponent probes', () => {
       observedAt: new Date().toISOString() }] });
     const component = fixture.componentInstance;
     component.demoRepositoryConfirmed.set(true);
+    host.update(([runner]) => [{ ...runner, providerAuthorizationVetoes: ['codex'] }]);
+    expect(component.canStartProof()).toBe(false);
+    expect(component.readiness().providerReasons).toEqual([
+      'Coding (runner-a): Provider authorization for codex is blocked on this host.',
+    ]);
+    component.startProof();
+    http.expectNone('/api/v1/projects/PROJ-1/tasks');
+    host.update(([runner]) => [{ ...runner, providerAuthorizationVetoes: ['claude'] }]);
     expect(component.canStartProof()).toBe(true);
     component.startProof();
     const request = http.expectOne('/api/v1/projects/PROJ-1/tasks');

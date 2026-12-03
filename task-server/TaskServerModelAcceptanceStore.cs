@@ -123,19 +123,23 @@ public sealed partial class TaskServerStore
             || InstalledCliVersionPolicy.IsAtLeast(
                 await ReadReadyClaudeVersionAsync(connection, transaction, runnerId, ct), minimum);
 
+    private const string ActiveProviderAuthorizationVetoSql = """
+          FROM runner_capabilities capability
+          JOIN runners failed ON failed.id = capability.runner_id
+         WHERE capability.capability_key LIKE 'provider-auth:%'
+           AND capability.health_state = 'draining'
+           AND capability.reason LIKE 'ProviderUnauthorized:%'
+           AND capability.cooldown_until > $now
+        """;
+
     private async Task<bool> ProviderUnauthorizedOnHostAsync(
         SqliteConnection connection, SqliteTransaction transaction, string runnerId,
         string provider, CancellationToken ct)
     {
-        var count = Convert.ToInt64(await ScalarAsync(connection, """
-            SELECT count(*) FROM runner_capabilities capability
-              JOIN runners failed ON failed.id = capability.runner_id
-              JOIN runners target ON target.host_id = failed.host_id
-             WHERE target.id = $runner
-               AND capability.capability_key = $key
-               AND capability.health_state = 'draining'
-               AND capability.reason LIKE 'ProviderUnauthorized:%'
-               AND capability.cooldown_until > $now;
+        var count = Convert.ToInt64(await ScalarAsync(connection, $"""
+            SELECT count(*) {ActiveProviderAuthorizationVetoSql}
+               AND failed.host_id = (SELECT host_id FROM runners WHERE id = $runner)
+               AND capability.capability_key = $key;
             """, ct, transaction, ("$runner", runnerId),
             ("$key", CapabilityProtocol.ProviderAuthentication(provider)),
             ("$now", Iso(UtcNow))), CultureInfo.InvariantCulture);
