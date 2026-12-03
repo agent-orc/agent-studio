@@ -2,6 +2,8 @@ using System.Diagnostics;
 
 using static AgentStudio.Tasks.TaskEndpointHelpers;
 using AgentStudio.Prompts;
+using MagazineDeliverableContract = AgentStudio.TaskServer.Contracts.MagazineDeliverableContract;
+using MagazineDeliverableDeclaration = AgentStudio.TaskServer.Contracts.MagazineDeliverableDeclaration;
 namespace AgentStudio.Tasks;
 
 /// <summary>
@@ -90,6 +92,7 @@ public static class TaskCrudEndpoints
 
         group.MapGet("/", async (string? project, bool? includeFixtures, HttpContext ctx, TaskScannerService scanner, CliRouter router, TaskRunnerService runners, TaskListGitProjectionCache gitProjection, AgentStudio.Registry.ProjectRegistry projects, BoardCardProjector cards, BoardReadSignatureSource boardSignature, BoardReadConcurrencyGate boardReads, RestoredBoard restoredBoard, ILoggerFactory loggerFactory) =>
         {
+            using var work = scanner.BeginIndexWork("board-list");
             using var gitTelemetry = GitProcessTelemetry.BeginRequest(
                 "tasks/list",
                 loggerFactory.CreateLogger("TaskListProjection"),
@@ -128,7 +131,11 @@ public static class TaskCrudEndpoints
                 raw = ProjectAccessAuthorization.FilterTasks(ctx, scanner.ScanAllJobs(), projects).ToList();
                 if (projectRequested)
                     raw = raw.Where(job => WatchPathComparison.PathsEqual(job.WatchPath, projectWatchPath)).ToList();
-                if (includeFixtures != true) raw = raw.Where(j => !j.Fixture).ToList();
+                if (includeFixtures != true)
+                {
+                    TaskIndexWork.FilterRows(raw.Count);
+                    raw = raw.Where(j => !j.Fixture).ToList();
+                }
             }
             GitProjectionFreshness freshness;
             using (TaskSwitchTrace.Span("git-freshness"))
@@ -187,6 +194,7 @@ public static class TaskCrudEndpoints
 
         group.MapGet("/grouped", async (bool? includeFixtures, bool? includeLegacyReviewLane, bool? completedSummary, HttpContext context, TaskScannerService scanner, CliRouter router, TaskRunnerService runners, TaskListGitProjectionCache gitProjection, AgentStudio.Registry.ProjectRegistry projects, BoardCardProjector cards, BoardReadSignatureSource boardSignature, BoardReadConcurrencyGate boardReads, BoardSourceSettings boardSource, BoardShadowWorker boardShadow, TaskServerBoardSource taskServerBoard, RestoredBoard restoredBoard, ILoggerFactory loggerFactory) =>
         {
+            using var work = scanner.BeginIndexWork("board-grouped");
             using var gitTelemetry = GitProcessTelemetry.BeginRequest(
                 "tasks/grouped",
                 loggerFactory.CreateLogger("TaskListProjection"),
@@ -389,12 +397,16 @@ public static class TaskCrudEndpoints
             });
         });
 
-        group.MapGet("/{jobId}", async (string jobId, string? project, string? watchPath, HttpContext context, TaskScannerService scanner, TaskIndexCache index, AgentStudio.Dispatch.DispatchStore dispatch, AgentStudio.Registry.ProjectRegistry projects, CliRouter router, TaskRunnerService runners, AttemptAuthorityService attemptAuthority, TaskTokenUsageCache tokenCache, IConfiguration configuration, TaskListGitProjectionCache gitProjection, TaskLiveStatusProjection liveStatus, ProjectSettingsService projectSettings, BetterCandidateService betterCandidates, AgentStudio.Operator.OperatorCoordinationStore attention, AgentStudio.Review.ReviewProjectionService reviews, TaskIntegrationStatusService integrationStatus, ILoggerFactory loggerFactory) =>
+        group.MapGet("/{jobId}", async (string jobId, HttpContext context, TaskScannerService scanner, TaskIndexCache index, AgentStudio.Dispatch.DispatchStore dispatch, AgentStudio.Registry.ProjectRegistry projects, CliRouter router, TaskRunnerService runners, AttemptAuthorityService attemptAuthority, TaskTokenUsageCache tokenCache, IConfiguration configuration, TaskListGitProjectionCache gitProjection, TaskLiveStatusProjection liveStatus, ProjectSettingsService projectSettings, BetterCandidateService betterCandidates, AgentStudio.Operator.OperatorCoordinationStore attention, AgentStudio.Review.ReviewProjectionService reviews, TaskIntegrationStatusService integrationStatus, ILoggerFactory loggerFactory) =>
         {
             using var gitTelemetry = GitProcessTelemetry.BeginRequest("tasks/detail",
                 loggerFactory.CreateLogger("TaskDetail"), includeNested: true);
-            watchPath = ResolveWatchPath(projects, project, watchPath);
+            var project = AddressedTaskProject(context);
+            var watchPath = project?.WatchPath;
             var facts = await index.GetDetailFactsAsync(jobId, watchPath, context.RequestAborted);
+            if (project is not null && facts.Info is { } addressedCard
+                && !WatchPathComparison.PathsEqual(addressedCard.WatchPath, watchPath))
+                return Results.NotFound();
             if (facts.Info is null)
             {
                 if (facts.Warming)
@@ -404,7 +416,7 @@ public static class TaskCrudEndpoints
                 }
                 return Results.NotFound();
             }
-            if (!ProjectAccessAuthorization.AllowsTasks(context, [facts.Info.ProjectName], IamPermissions.ProjectRead, projects))
+            if (project is null && !ProjectAccessAuthorization.AllowsTasks(context, [facts.Info.ProjectName], IamPermissions.ProjectRead, projects))
                 return Results.StatusCode(StatusCodes.Status403Forbidden);
             context.Response.Headers["X-Task-Detail-Freshness"] = facts.Stale ? "stale" : "ready";
             var detail = scanner.GetJobDetailFromInfo(facts.Info) with
@@ -468,7 +480,7 @@ public static class TaskCrudEndpoints
                 AttentionHolder = attention.Current(withRuntime.Info.TaskKey)?.Holder,
             } };
             return Results.Ok(withRuntime);
-        });
+        }).WithTaskProjectAddress(IamPermissions.ProjectRead);
 
         // Promote a finished planning task to a pre-filled coding task. Returns
         // a fully-populated draft (title + prompt body from the report's
@@ -696,18 +708,18 @@ public static class TaskCrudEndpoints
             return Results.Ok(summary);
         });
 
-        group.MapPut("/{jobId}/state", async (string jobId, string? project, string? watchPath, MoveJobRequest req,
+        group.MapPut("/{jobId}/state", async (string jobId, MoveJobRequest req,
             HttpContext ctx,
             TaskTransitionService transitions,
             TaskScannerService scanner,
             RunLeaseService leases,
             AttemptAuthorityService authority,
             TimelineLog timeline,
-            AgentStudio.Registry.ProjectRegistry projects,
             AgentStudio.Pipeline.BatchIsolationGuard isolation,
             CancellationToken ct) =>
         {
-            watchPath = ResolveWatchPath(projects, project, watchPath);
+            var project = AddressedTaskProject(ctx);
+            var watchPath = project?.WatchPath;
             if (ContributorAccessPolicy.IsProductSession(ctx)
                 && !ContributorAccessPolicy.AllowsTransition(scanner.FindJob(jobId, watchPath)?.State,
                     req.TargetState, req.OperatorOverride, req.ArchiveOverride))
@@ -718,12 +730,12 @@ public static class TaskCrudEndpoints
                 return Results.BadRequest(new { error = "operatorOverride is valid only for a move to 6-completed." });
             // AGT-2817: an override is a claim the card will carry and show.
             // It needs a written reason, checked here at the boundary.
-            if (req.OperatorOverride && CheckAcceptanceOverride(ctx, OverrideProject(scanner, jobId, watchPath),
+            if (req.OperatorOverride && CheckAcceptanceOverride(ctx, project?.Id ?? OverrideProject(scanner, jobId, watchPath),
                     req.Reason) is { } refusal)
                 return refusal;
             if (req.ArchiveOverride && req.TargetState != TaskStates.Archive)
                 return Results.BadRequest(new { error = "archiveOverride is valid only for a move to 7-archive." });
-            if (req.ArchiveOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, OverrideProject(scanner, jobId, watchPath)))
+            if (req.ArchiveOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, project?.Id ?? OverrideProject(scanner, jobId, watchPath)))
                 return OverridePermissionRefusal(ArchiveOverrideAuthorityRequired);
             if (req.ArchiveOverride && !CompletionContractPolicy.IsUsableReason(req.Reason?.Trim()))
                 return Results.BadRequest(new { error = OverrideReasonRequired });
@@ -734,20 +746,20 @@ public static class TaskCrudEndpoints
             // MoveJob without a cause and are recorded as system.
             return await MoveOperatorWithRunIntentAsync(jobId, watchPath, req, ctx,
                 transitions, scanner, leases, authority, timeline, isolation, ct);
-        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
 
-        group.MapPost("/{jobId}/move", async (string jobId, string? project, string? watchPath, MoveJobRequest req,
+        group.MapPost("/{jobId}/move", async (string jobId, MoveJobRequest req,
             HttpContext ctx,
             TaskTransitionService transitions,
             TaskScannerService scanner,
             RunLeaseService leases,
             AttemptAuthorityService authority,
             TimelineLog timeline,
-            AgentStudio.Registry.ProjectRegistry projects,
             AgentStudio.Pipeline.BatchIsolationGuard isolation,
             CancellationToken ct) =>
         {
-            watchPath = ResolveWatchPath(projects, project, watchPath);
+            var project = AddressedTaskProject(ctx);
+            var watchPath = project?.WatchPath;
             if (ContributorAccessPolicy.IsProductSession(ctx)
                 && !ContributorAccessPolicy.AllowsTransition(scanner.FindJob(jobId, watchPath)?.State,
                     req.TargetState, req.OperatorOverride, req.ArchiveOverride))
@@ -758,19 +770,19 @@ public static class TaskCrudEndpoints
                 return Results.BadRequest(new { error = "operatorOverride is valid only for a move to 6-completed." });
             // AGT-2817: an override is a claim the card will carry and show.
             // It needs a written reason, checked here at the boundary.
-            if (req.OperatorOverride && CheckAcceptanceOverride(ctx, OverrideProject(scanner, jobId, watchPath),
+            if (req.OperatorOverride && CheckAcceptanceOverride(ctx, project?.Id ?? OverrideProject(scanner, jobId, watchPath),
                     req.Reason) is { } refusal)
                 return refusal;
             if (req.ArchiveOverride && req.TargetState != TaskStates.Archive)
                 return Results.BadRequest(new { error = "archiveOverride is valid only for a move to 7-archive." });
-            if (req.ArchiveOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, OverrideProject(scanner, jobId, watchPath)))
+            if (req.ArchiveOverride && !ProjectAccessAuthorization.HoldsCardOverride(ctx, project?.Id ?? OverrideProject(scanner, jobId, watchPath)))
                 return OverridePermissionRefusal(ArchiveOverrideAuthorityRequired);
             if (req.ArchiveOverride && !CompletionContractPolicy.IsUsableReason(req.Reason?.Trim()))
                 return Results.BadRequest(new { error = OverrideReasonRequired });
 
             return await MoveOperatorWithRunIntentAsync(jobId, watchPath, req, ctx,
                 transitions, scanner, leases, authority, timeline, isolation, ct);
-        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
+        }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
 
         // scope=full (AGT-3845): a fresh review of every aspect on the
         // current build, for a card a non-Stable review host graded. The
@@ -1072,6 +1084,7 @@ public static class TaskCrudEndpoints
             TaskMutationService mutations,
             AgentStudio.Registry.ProjectRegistry projects,
             AgentStudio.Registry.ComponentRoutingService routing,
+            AgentStudio.Areas.AreaRegistryService areas,
             ModelRoutingPolicyRegistry modelRouting,
             IModelRoutingModeProvider routingMode,
             CliRouter cliRouter,
@@ -1094,6 +1107,7 @@ public static class TaskCrudEndpoints
                 : null;
             if (productUser is not null)
             {
+                if (req.MagazineDeliverable is not null) return Results.StatusCode(StatusCodes.Status403Forbidden);
                 var effectiveState = string.IsNullOrWhiteSpace(req.TargetState)
                     ? TaskKinds.IsDecision(req.Kind) ? TaskStates.Preparation : TaskStates.Backlog
                     : req.TargetState;
@@ -1186,6 +1200,14 @@ public static class TaskCrudEndpoints
                 };
             }
 
+            var destination = mutations.ResolveCreationProject(req);
+            if (destination is not null && req.Tags is { Count: > 0 })
+            {
+                var validation = areas.ValidateTags(destination.Name, req.Tags);
+                var unknown = validation.Unknown.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                req = req with { Tags = validation.TagIds.Where(id => !unknown.Contains(id)).ToList() };
+            }
+
             var modelExplicit = req.ModelExplicit ?? !string.IsNullOrWhiteSpace(req.Model);
             var thinkingExplicit = req.ThinkingLevelExplicit ?? !string.IsNullOrWhiteSpace(req.ThinkingLevel);
             var requestedCli = mutations.ResolveCreationCli(req);
@@ -1209,12 +1231,16 @@ public static class TaskCrudEndpoints
                     // AGT-3709: a cold catalogue starts the CLI in a PTY; create
                     // never waits for that and answers from the registry instead.
                     var catalogue = await RequestPathModelCatalogue.GetAsync(cliRouter, requestedCli!, ct);
+                    var estimatedSize = modelRouting.EstimateSizeFromSavedTags(req.Tags) == ModelRoutingPolicyRegistry.LargeEstimate
+                        ? TaskComplexity.Large
+                        : TaskComplexity.Small;
                     var recommendation = modelRouting.Recommend(
                         req.TaskType,
                         catalogue,
                         routingMode.EconomyMode,
                         req.Title,
-                        req.PromptMarkdown);
+                        req.PromptMarkdown,
+                        estimatedSize);
                     var effectiveModel = modelExplicit ? req.Model : recommendation.Model;
                     var effectiveThinking = thinkingExplicit
                         ? req.ThinkingLevel
@@ -1254,7 +1280,26 @@ public static class TaskCrudEndpoints
                 }
             }
 
-            var jobId = mutations.CreateJob(req);
+            MagazineDeliverableDeclaration? declaration = null;
+            if (req.MagazineDeliverable is { } magazine)
+            {
+                if (!MagazineDeliverableContract.IsResearch(req.Mode, req.Kind)
+                    || req.TargetState is TaskStates.Completed or TaskStates.Archive)
+                    return Results.BadRequest(new { error = "Declare a Magazine destination on a research card before acceptance." });
+                var destinationProject = string.IsNullOrWhiteSpace(req.Project) ? req.WatchPath : req.Project;
+                if (!ProjectAccessAuthorization.AllowsTasks(ctx, [destinationProject], IamPermissions.ProjectCardsWrite, projects))
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                var resolved = ResearchMagazineDeliverable.Authorize(ctx, magazine, projects,
+                    ctx.RequestServices.GetRequiredService<AgentStudio.Registry.WorkspaceRegistry>(),
+                    ctx.RequestServices.GetRequiredService<AgentStudio.Personas.PersonaCatalogue>());
+                if (resolved.Refusal is { } refusal) return refusal;
+                declaration = new(resolved.Scope!.ToString(), magazine.Slug ?? "", magazine.PersonaId,
+                    magazine.RoleId, magazine.ReportingWindow, ResearchMagazineDeliverable.Actor(ctx), DateTimeOffset.UtcNow)
+                {
+                    ExpectedRevision = magazine.ExpectedRevision, MatchRevision = magazine.MatchRevision,
+                };
+            }
+            var jobId = destination is null ? null : mutations.CreateJobWithMagazineDeclaration(req, declaration, destination);
             if (jobId is not null) autoTag.Wake();
             return jobId is null
                 ? Results.Conflict("Job already exists or invalid input")
@@ -1262,12 +1307,14 @@ public static class TaskCrudEndpoints
         }
 
         group.MapPost("/", CreateTask);
+        ResearchMagazineDeliverable.MapAttachment(group);
 
         group.MapPost("/batch", async (CreateTaskBatchRequest request,
             HttpContext ctx,
             TaskMutationService mutations,
             AgentStudio.Registry.ProjectRegistry projects,
             AgentStudio.Registry.ComponentRoutingService routing,
+            AgentStudio.Areas.AreaRegistryService areas,
             ModelRoutingPolicyRegistry modelRouting,
             IModelRoutingModeProvider routingMode,
             CliRouter cliRouter,
@@ -1282,7 +1329,7 @@ public static class TaskCrudEndpoints
             var created = new List<object>();
             foreach (var card in cards)
             {
-                var result = await CreateTask(card, ctx, mutations, projects, routing, modelRouting,
+                var result = await CreateTask(card, ctx, mutations, projects, routing, areas, modelRouting,
                     routingMode, cliRouter, quotaAdmission, autoTag, configuration, ct);
                 if (result is not IStatusCodeHttpResult { StatusCode: StatusCodes.Status200OK })
                     return Results.Json(new { error = "Batch creation stopped; completed cards remain in their landing lane.",
@@ -1397,31 +1444,35 @@ public static class TaskCrudEndpoints
             return success ? Results.Ok() : Results.BadRequest("Failed to change project");
         });
 
-        group.MapPut("/{jobId}/model", (string jobId, string? project, string? watchPath, SetJobModelRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        static IResult RoutingWriteResult(bool applied, string jobId, string? watchPath, TaskScannerService scanner)
+            => applied ? Results.Ok()
+                : scanner.FindJob(jobId, watchPath) is null ? Results.NotFound()
+                : Results.Conflict(new { error = "Card routing could not be changed in its current state." });
+
+        group.MapPut("/{jobId}/model", (string jobId, string? project, string? watchPath, SetJobModelRequest req, TaskMutationService mutations, TaskScannerService scanner, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req.PinMode is not ("preference" or "hard")) return Results.BadRequest(new { error = "pinMode must be preference or hard." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
-            var success = mutations.SetJobModel(jobId, req.Model, watchPath, req.PinMode);
-            return success ? Results.Ok() : Results.NotFound();
+            var success = mutations.SetJobModel(jobId, req.Model, watchPath, req.PinMode, req.ThinkingLevel);
+            return RoutingWriteResult(success, jobId, watchPath, scanner);
         });
 
-        group.MapPut("/{jobId}/thinking-level", (string jobId, string? project, string? watchPath, SetJobThinkingLevelRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPut("/{jobId}/thinking-level", (string jobId, string? project, string? watchPath, SetJobThinkingLevelRequest req, TaskMutationService mutations, TaskScannerService scanner, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req.PinMode is not ("preference" or "hard")) return Results.BadRequest(new { error = "pinMode must be preference or hard." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var success = mutations.SetJobThinkingLevel(jobId, req.ThinkingLevel, watchPath, req.PinMode);
-            return success ? Results.Ok() : Results.NotFound();
+            return RoutingWriteResult(success, jobId, watchPath, scanner);
         });
 
-        group.MapPut("/{jobId}/cli-type", (string jobId, string? project, string? watchPath, SetJobCliTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPut("/{jobId}/cli-type", (string jobId, string? project, string? watchPath, SetJobCliTypeRequest req, TaskMutationService mutations, TaskScannerService scanner, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req is null || !CliTypes.IsValid(req.CliType))
                 return Results.BadRequest(new { error = $"cliType must be one of {string.Join(", ", CliTypes.All)}" });
             if (req.PinMode is not ("preference" or "hard")) return Results.BadRequest(new { error = "pinMode must be preference or hard." });
             watchPath = ResolveWatchPath(projects, project, watchPath);
             var ok = mutations.SetJobCliType(jobId, req.CliType, watchPath, req.PinMode, req.UseOwnSession);
-            if (!ok) return Results.NotFound();
-            return Results.Ok();
+            return RoutingWriteResult(ok, jobId, watchPath, scanner);
         });
 
         group.MapPut("/{jobId}/dossier", (string jobId, string? project, string? watchPath,
@@ -1438,23 +1489,27 @@ public static class TaskCrudEndpoints
             return mutations.SetJobDossier(jobId, req, watchPath) ? Results.Ok() : Results.NotFound();
         });
 
-        group.MapPut("/{jobId}/title", (string jobId, string? project, string? watchPath, SetJobTitleRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPut("/{jobId}/title", (HttpContext context, string jobId, SetJobTitleRequest req, TaskMutationService mutations) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.Title))
                 return Results.BadRequest(new { error = "Title is required" });
 
-            watchPath = ResolveWatchPath(projects, project, watchPath);
-            var success = mutations.SetJobTitle(jobId, req.Title, watchPath);
-            return success ? Results.Ok() : Results.NotFound();
-        });
+            var watchPath = AddressedTaskProject(context)?.WatchPath;
+            var result = mutations.WriteJobTitle(jobId, req.Title, watchPath);
+            if (result.Status != TaskJsonWriteStatus.Persisted) return TaskWriteError(result.Status);
+            context.Response.Headers.ETag = result.Revision;
+            return Results.Ok(new { title = result.Value, revision = result.Revision });
+        }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
 
-        group.MapPut("/{jobId}/task-type", (string jobId, string? project, string? watchPath, SetJobTaskTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
+        group.MapPut("/{jobId}/task-type", (HttpContext context, string jobId, string? project, string? watchPath, SetJobTaskTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.TaskType))
                 return Results.BadRequest(new { error = "taskType is required" });
             watchPath = ResolveWatchPath(projects, project, watchPath);
-            var success = mutations.SetJobTaskType(jobId, req.TaskType, watchPath);
-            return success ? Results.Ok() : Results.NotFound();
+            var result = mutations.WriteJobTaskType(jobId, req.TaskType, watchPath);
+            if (result.Status != TaskJsonWriteStatus.Persisted) return TaskWriteError(result.Status);
+            context.Response.Headers.ETag = result.Revision;
+            return Results.Ok(new { taskType = result.Value, revision = result.Revision });
         });
 
         group.MapPut("/{jobId}/requires-integration", (string jobId, string? project,
@@ -1462,8 +1517,8 @@ public static class TaskCrudEndpoints
             TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
-            return mutations.SetJobRequiresIntegration(jobId, req.RequiresIntegration, watchPath)
-                ? Results.Ok() : Results.NotFound();
+            var status = mutations.WriteJobRequiresIntegration(jobId, req.RequiresIntegration, watchPath);
+            return status == TaskJsonWriteStatus.Persisted ? Results.Ok() : TaskWriteError(status);
         });
 
         // Explicit content release for references.dependsOn edges with
@@ -1496,7 +1551,7 @@ public static class TaskCrudEndpoints
         {
             watchPath = ResolveWatchPath(projects, project, watchPath);
             return DecisionResult(await decisions.DecideAsync(jobId, watchPath, req, DecisionActor(ctx), ct,
-                ProjectAccessAuthorization.DecisionRole(ctx)));
+                ProjectAccessAuthorization.DecisionRole(ctx), ctx.Request.Headers.IfMatch.FirstOrDefault()));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
 
         group.MapPost("/{jobId}/decision/reopen", async (HttpContext ctx, string jobId, string? project, string? watchPath,
@@ -1682,12 +1737,12 @@ public static class TaskCrudEndpoints
                     }),
                 });
 
-            bool changed;
-            try { changed = mutations.EditTaskWaitsOn(
+            TaskJsonWriteStatus writeStatus;
+            try { writeStatus = mutations.WriteTaskWaitsOn(
                 jobId, req.Add ?? [], removed, req.Reason, OperatorActor(ctx), watchPath); }
             catch (AgentStudio.Security.SecurityOperationException ex)
             { return Results.Json(new { error = ex.Code, message = ex.Message }, statusCode: ex.Status); }
-            if (!changed) return Results.NotFound();
+            if (writeStatus != TaskJsonWriteStatus.Persisted) return TaskWriteError(writeStatus);
             var cycleResolved = !req.RequireCycleEdge
                 || !WaitsOnEvaluator.SitsOnCycle(
                     info.Key,
@@ -1746,6 +1801,22 @@ public static class TaskCrudEndpoints
         "archiveOverride needs project.cards.override in this project: the Admin or Owner role, "
         + "or for an operator session the Owner's approval of this request.";
 
+    private static IResult TaskWriteError(TaskJsonWriteStatus status) => status switch
+    {
+        TaskJsonWriteStatus.Missing => Results.NotFound(),
+        TaskJsonWriteStatus.Failed => Results.Json(new
+        {
+            error = "task-write-failed",
+            message = "The card could not be saved.",
+        }, statusCode: StatusCodes.Status500InternalServerError),
+        TaskJsonWriteStatus.Uncertain => Results.Conflict(new
+        {
+            error = "task-write-uncertain",
+            message = "The change may already be on disk. Reload the card before retrying.",
+        }),
+        _ => throw new ArgumentOutOfRangeException(nameof(status), status, "Expected an unsuccessful task write."),
+    };
+
     private static string? AttemptStateName(AttemptLifecycleState? state) =>
         state?.ToString().ToLowerInvariant();
 
@@ -1789,7 +1860,8 @@ public static class TaskCrudEndpoints
         AttemptAuthorityService authority, TimelineLog timeline,
         AgentStudio.Pipeline.BatchIsolationGuard isolation, CancellationToken ct, string? expectedState = null, Func<TaskInfo, IResult?>? approvalItemGuard = null,
         Func<TaskInfo, Task<IResult?>>? beforeMove = null, string? operationId = null,
-        bool requireCoveringPublicationProof = false)
+        bool requireCoveringPublicationProof = false, bool fenceSourceGeneration = false,
+        bool requireVerifiedPublication = false)
     {
         // Completion and claim use this same gate. Keep the lane move and its
         // authority decision in one ordering so neither can settle in between.
@@ -1877,7 +1949,9 @@ public static class TaskCrudEndpoints
                 archiveOverride: request.ArchiveOverride,
                 reissueInstructions: request.ReissueInstructions,
                 batchWithdrawalId: activeBatch?.BatchId,
-                operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof);
+                operationId: operationId, requireCoveringPublicationProof: requireCoveringPublicationProof,
+                expectedSourceEnteredLaneAt: fenceSourceGeneration ? card.EnteredLaneAt : null,
+                requireVerifiedPublication: requireVerifiedPublication);
             var moved = activeBatch is null ? await Move()
                 : await batchGuard.WithdrawAsync(activeBatch, Move);
             if (moved.Status != MoveJobStatus.Success

@@ -12,6 +12,10 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
     // Declared before Source: static initializers run in textual order and
     // CreateCatalog reads this date.
     private static readonly DateTime Gpt62Release = new(2026, 11, 17, 0, 0, 0, DateTimeKind.Utc);
+    // OpenAI API changelog: GPT-6 Sol released 22 September 2026, GPT-6.1 Sol 29 September 2026.
+    private static readonly DateTime Gpt6SolRelease = new(2026, 9, 22, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly DateTime Gpt61SolRelease = new(2026, 9, 29, 0, 0, 0, DateTimeKind.Utc);
+    private static readonly DateOnly StudioSolListingVerifiedOn = new(2026, 12, 1);
 
     private static readonly EconomyPricing.ModelPriceCatalog Source = CreateCatalog();
 
@@ -52,28 +56,55 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
             }
             .Where(seed => published.Find(seed.ModelId) is null)
             .ToArray();
-        return seeds.Length == 0
-            ? published
-            : new EconomyPricing.ModelPriceCatalog(published.Listings.Concat(seeds));
+        // AGT-4660: Studio-dated listings that replace the published entry.
+        // The published GPT-6.1 Sol price carries a 272K prompt-size tier, so
+        // every Codex turn receipt above 272K resolved to AmbiguousPromptSize
+        // and was saved at 0 USD (330 of 360 rows of 27-30 November 2026).
+        // Studio prices the GPT-6.x Sol family like GPT-6.2: at the standard
+        // short-context tariff, with the long-context rates kept in the note.
+        var overrides = new[]
+        {
+            GptListing("gpt-6.1-sol", "GPT-6.1 Sol", Gpt61SolRelease, StudioSolListingVerifiedOn,
+                2m, 0.10m, 2.50m, 10m,
+                "Long context (>272K input): $4 input, $0.20 cached input, $5 cache write, $15 output per MTok."),
+            GptListing("gpt-6-sol", "GPT-6 Sol", Gpt6SolRelease, StudioSolListingVerifiedOn,
+                2m, 0.20m, 2.50m, 10m,
+                "Long context (>272K input): $4 input, $0.40 cached input, $5 cache write, $15 output per MTok."),
+        }
+            .Select(listing => published.Find(listing.ModelId) is { } replaced
+                ? listing with { Aliases = replaced.Aliases }
+                : listing)
+            .ToArray();
+        var replacedIds = overrides.Select(listing => listing.ModelId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return new EconomyPricing.ModelPriceCatalog(published.Listings
+            .Where(listing => !replacedIds.Contains(listing.ModelId))
+            .Concat(seeds)
+            .Concat(overrides));
     }
 
     private static EconomyPricing.ModelListing Gpt62Listing(
         string modelId, string displayName,
+        decimal input, decimal cacheRead, decimal cacheWrite, decimal output, string longContext)
+        => GptListing(modelId, displayName, Gpt62Release, new DateOnly(2026, 11, 18),
+            input, cacheRead, cacheWrite, output, longContext);
+
+    private static EconomyPricing.ModelListing GptListing(
+        string modelId, string displayName, DateTime release, DateOnly verifiedOn,
         decimal input, decimal cacheRead, decimal cacheWrite, decimal output, string longContext)
         => new()
         {
             ModelId = modelId,
             DisplayName = displayName,
             Vendor = "openai",
-            ReleaseDate = DateOnly.FromDateTime(Gpt62Release),
+            ReleaseDate = DateOnly.FromDateTime(release),
             ReleaseDateSource = "https://developers.openai.com/api/docs/changelog",
             History = [new EconomyPricing.ModelPrice
             {
                 InputPerMTok = input, CacheReadPerMTok = cacheRead,
                 OutputPerMTok = output, CacheWritePerMTok = cacheWrite,
-                Currency = "USD", ValidFrom = Gpt62Release,
+                Currency = "USD", ValidFrom = release,
                 Source = "https://developers.openai.com/api/docs/pricing",
-                VerifiedOn = new DateOnly(2026, 11, 18),
+                VerifiedOn = verifiedOn,
                 Note = "Standard short-context API tariff (<=272K input), 30-minute cache writes. "
                        + longContext
                        + $" Codex credits: {input * CodexCreditsPerUsd:0.##} input, {cacheRead * CodexCreditsPerUsd:0.##} cached input,"
@@ -86,7 +117,7 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
             Source.Listings.ToDictionary(x => x.ModelId, StringComparer.OrdinalIgnoreCase));
 
     public static string Version { get; } =
-        $"TokenEconomy/{typeof(EconomyPricing.ModelPriceCatalog).Assembly.GetName().Version}+studio-2026-11-18";
+        $"TokenEconomy/{typeof(EconomyPricing.ModelPriceCatalog).Assembly.GetName().Version}+studio-2026-12-01";
 
     public static EconomyPricing.ModelListing? FindListing(string modelId) => Source.Find(modelId);
 

@@ -12,6 +12,47 @@ namespace AgentRunner.Tests;
 
 public sealed class AuthorCheckWorkerTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Withheld_oversized_output_counts_original_bytes(bool multiline)
+    {
+        var output = new AuthorCheckOutput();
+        var marker = string.Join('.', "api", Guid.NewGuid().ToString("N"), Guid.NewGuid().ToString("N"));
+        var label = "PRIVATE" + " KEY";
+        var key = multiline ? $"-----BEGIN {label}-----\n{Guid.NewGuid():N}\n-----END {label}----- " : "";
+        var oversized = Encoding.UTF8.GetBytes(key + new string('é', 16 * 1024 + 1) + " " + marker);
+        output.Add("build started\n"u8);
+        output.Add(oversized);
+        output.Add("\nbuild finished\n"u8);
+
+        var (log, omitted, redacted) = output.Complete();
+
+        Assert.Equal("build started\n[oversized line withheld]\nbuild finished\n", Encoding.UTF8.GetString(log));
+        Assert.Equal(oversized.Length, omitted);
+        Assert.True(redacted);
+    }
+
+    [Fact]
+    public void Truncated_output_masks_an_unterminated_key_and_counts_dropped_source_bytes()
+    {
+        var output = new AuthorCheckOutput();
+        var label = "PRIVATE" + " KEY";
+        var prefix = Encoding.UTF8.GetBytes($"build started\n-----BEGIN {label}-----\n{Guid.NewGuid():N}\n");
+        output.Add(prefix);
+        // The byte limit cuts through the final UTF-8 character on the unfinished line.
+        var tail = new byte[AuthorCheckProtocol.LogLimit - prefix.Length + 1];
+        Array.Fill(tail, (byte)'a');
+        "é"u8.CopyTo(tail.AsSpan(tail.Length - 2));
+        output.Add(tail);
+
+        var (log, omitted, redacted) = output.Complete();
+
+        Assert.Equal("build started\n[REDACTED_CREDENTIAL]", Encoding.UTF8.GetString(log));
+        Assert.Equal(tail.Length, omitted);
+        Assert.True(redacted);
+    }
+
     [Fact]
     [Trait("Category", "MachineBound")]
     [Trait("Category", "ReviewFlaky")]
@@ -69,6 +110,10 @@ public sealed class AuthorCheckWorkerTests
     [InlineData(false, false, "write", false)]
     [InlineData(true, false, "write", false)]
     [InlineData(true, false, "rename", false)]
+    [InlineData(true, false, "read-final", false)]
+    [InlineData(true, true, "read-reserve", false)]
+    [InlineData(true, true, "read-all", false)]
+    [InlineData(true, false, "fifo-final", false)]
     [InlineData(false, false, null, true)]
     public async Task Completed_result_survives_cleanup_and_settlement_failures(
         bool restart, bool settlementAlreadyCommitted, string? checkpointFailure, bool namedPlan)
@@ -97,12 +142,17 @@ public sealed class AuthorCheckWorkerTests
         await File.WriteAllTextAsync(solution, "dirty\n");
         var snapshot = await AuthorCheckGit.CaptureAsync(repo, capture, prerequisite, [], default);
 
+        var token = $"sat.{Guid.NewGuid():N}.{Guid.NewGuid():N}";
+        var keyLabel = "PRIVATE" + " KEY";
+        var key = $"-----BEGIN {keyLabel}-----\n{Guid.NewGuid():N}\n{Guid.NewGuid():N}\n-----END {keyLabel}-----";
+        await File.WriteAllTextAsync(Path.Combine(root.Path, "output"), $"fixture build failed\n{token}\n{key}\n");
+        const string safeLog = "fixture build failed\n[REDACTED_CREDENTIAL]\n[REDACTED_CREDENTIAL]\n";
         var runtime = Path.Combine(root.Path, "runtime");
         await File.WriteAllTextAsync(runtime, """
             #!/bin/sh
             cd "$(dirname "$0")"
             case "$1" in
-                run) printf 'start\n' >> starts; printf '%s\n' "$@" > argv; printf 'fixture build failed\n'; exit 1 ;;
+                run) printf 'start\n' >> starts; printf '%s\n' "$@" > argv; cat output; exit 1 ;;
                 ps) if [ ! -e cleanup-retried ]; then touch cleanup-retried; exit 1; fi ;;
             esac
             """);
@@ -134,6 +184,15 @@ public sealed class AuthorCheckWorkerTests
                     reports.Add((await request.Content!.ReadFromJsonAsync<AuthorCheckSettlement>())!);
                     if (reports.Count == 1)
                     {
+                        var savedPath = checkpointFailure switch
+                        {
+                            "write" => checkpoint + ".reserve",
+                            "rename" => checkpoint + ".tmp",
+                            _ => checkpoint,
+                        };
+                        var saved = JsonSerializer.Deserialize<AuthorCheckSettlement>(await File.ReadAllTextAsync(savedPath))!;
+                        Assert.Equal(safeLog, Encoding.UTF8.GetString(saved.Log));
+                        Assert.True(saved.LogRedacted);
                         if (restart) shutdown.Cancel();
                         return new(HttpStatusCode.ServiceUnavailable);
                     }
@@ -158,6 +217,15 @@ public sealed class AuthorCheckWorkerTests
             Assert.Equal(0, contained);
             if (checkpointFailure == "rename")
                 Assert.True(File.Exists(checkpoint + ".tmp"));
+            if (checkpointFailure == "fifo-final")
+            {
+                File.Move(checkpoint, checkpoint + ".reserve", overwrite: true);
+                using var mkfifo = System.Diagnostics.Process.Start("mkfifo", [checkpoint]);
+                await mkfifo.WaitForExitAsync();
+                Assert.Equal(0, mkfifo.ExitCode);
+            }
+            using var lockedFinal = checkpointFailure is "read-final" or "read-all" ? LockCheckpoint(checkpoint) : null;
+            using var lockedReserve = checkpointFailure is "read-reserve" or "read-all" ? LockCheckpoint(checkpoint + ".reserve") : null;
             var recoveredWorker = new AuthorCheckWorker(client, Options(runtime), repo, clock);
             await File.WriteAllTextAsync(PostWorkDaemon.ClaimPath(root.Path),
                 System.Text.Json.JsonSerializer.Serialize(lease));
@@ -185,14 +253,21 @@ public sealed class AuthorCheckWorkerTests
             : new[] { "dotnet-build", "./check.sln" };
         Assert.Equal(expected, args[^expected.Length..]);
         Assert.Contains("--network=none", args);
-        Assert.Equal(2, reports.Count);
-        Assert.Equal(reports[0].Authority, reports[1].Authority);
-        Assert.Equal(reports[0].ElapsedMs, reports[1].ElapsedMs);
+        if (checkpointFailure == "read-all")
+            Assert.Single(reports);
+        else
+        {
+            Assert.Equal(2, reports.Count);
+            Assert.Equal(reports[0].Authority, reports[1].Authority);
+            Assert.Equal(reports[0].ElapsedMs, reports[1].ElapsedMs);
+        }
         Assert.All(reports, report =>
         {
             Assert.Equal("failed", report.Status);
             Assert.Equal(1, report.ExitCode);
-            Assert.Equal("fixture build failed\n", Encoding.UTF8.GetString(report.Log));
+            Assert.Equal(safeLog, Encoding.UTF8.GetString(report.Log));
+            Assert.True(report.LogRedacted);
+            Assert.Equal(0, report.OmittedLogBytes);
         });
         Assert.Equal(settlementAlreadyCommitted ? 1 : 0, contained);
         Assert.False(Directory.Exists(workDirectory));
@@ -434,6 +509,13 @@ public sealed class AuthorCheckWorkerTests
 
     private static PostWorkHostOptions Options(string runtime)
         => new("container", runtime, "fixture@sha256:" + new string('a', 64), "none", 30);
+
+    private static FileStream LockCheckpoint(string path)
+    {
+        var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.Throws<IOException>(() => File.OpenRead(path));
+        return locked;
+    }
 
     private static HttpResponseMessage JsonResponse<T>(T value)
         => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };

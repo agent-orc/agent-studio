@@ -112,6 +112,27 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
         Assert.Equal(preMergeTip, recorded.Details["rollbackSha"]);
     }
 
+    [Fact]
+    public async Task ACompileOnlyReceiptCannotReleaseAnInterruptedBackendPilot()
+    {
+        var stack = Build(gateDies: true);
+        var folder = SeedDelivery(stack, "interrupted-pilot");
+        var anchor = Head("develop");
+        await stack.Runner.RunAsync(Project, "interrupted-pilot", folder, _repo, "develop", CancellationToken.None);
+        var candidate = Line();
+        IntegrationGateJournal.RecordMergeResult(folder, candidate, anchor, Head(candidate + "^{tree}"));
+        IntegrationGateReceipts.Record(folder, IntegrationGateJournal.PreDevelopBuildGateStep,
+            new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 0, "", "Earlier train compile", true, false)
+            {
+                ExpectedSha = candidate,
+                TestedSha = candidate,
+            });
+
+        Assert.Equal(1, BuildRecovery(stack).RunOnce().RolledBack);
+        Assert.Equal(anchor, Line());
+        Assert.Null(IntegrationGateJournal.Read(folder));
+    }
+
     /// <summary>
     /// The card's own symptom: the un-gated merge is in the local graph, so plain
     /// ancestry reads it as integrated. The verdict must be pending, because

@@ -207,12 +207,14 @@ public sealed partial class RemoteReviewPlanBuilder
         string? expectedResultSha = null,
         IReadOnlyList<string>? changedFiles = null,
         string? immutableResultRef = null)
+    {
         // AGT-3077: every plan shape carries the repository visibility, so a
         // private repository is refused at claim time on any executor without
         // a read credential for it. AGT-3408: what GitHub reports through the
         // App joins the project setting; GitHub's "private" always holds.
-        => WithVerifyDefinition(task, BuildPlan(task, repositoryPath, projectSettings, integrationRef,
-                expectedResultSha, changedFiles, immutableResultRef) with
+        var fixedCheckWarnings = new List<ReviewBaseChecks.Warning>();
+        var plan = WithVerifyDefinition(task, BuildPlan(task, repositoryPath, projectSettings, integrationRef,
+                expectedResultSha, changedFiles, immutableResultRef, fixedCheckWarnings) with
             {
                 Quarantines = task is null ? [] : _postMergeMode?.ReadState(task.ProjectName)?.Quarantines ?? [],
                 PrivateRepository = task is not null && _visibility is not null
@@ -223,6 +225,55 @@ public sealed partial class RemoteReviewPlanBuilder
                     : null,
             }, repositoryPath, projectSettings?.BuildProfile, integrationRef,
             changedFiles, immutableResultRef ?? (task is null ? null : ReviewSubjectStore.Read(task.FolderPath)?.ImmutableResultRef));
+        // RemoteReview:ParallelToolSteps=false leaves every plan serial, for a
+        // fleet whose review executors predate the tool-step scheduler.
+        if (_configuration.GetValue("RemoteReview:ParallelToolSteps", true))
+            plan = WithToolStepDependencies(plan, repositoryPath);
+
+        if (task is not null && projectSettings?.ReviewRouteCanaries is not null)
+            plan = ProjectSettingsService.StampReviewRouteRequests(projectSettings, PipelineTypes.Resolve(task), plan);
+
+        var warnings = fixedCheckWarnings.Select(warning => warning.Message).ToList();
+        if (!string.IsNullOrEmpty(repositoryPath))
+        {
+            var definition = Contract.ProjectDefinitionReader.ReadWorkspace(repositoryPath);
+            warnings.AddRange(definition.Warnings);
+            warnings.AddRange(definition.Issues.Where(issue => issue.Code != "definition-missing").Select(issue =>
+                Contract.RepositoryReaderWarning.Describe(Contract.ProjectPreparationPaths.Definition, issue.Message)));
+            warnings.AddRange(Contract.TestQuarantineFile.Read(repositoryPath).Issues);
+        }
+        if (warnings.Count == 0) return plan;
+        var reasons = warnings.Distinct().ToArray();
+        foreach (var warning in reasons)
+            _logger?.LogWarning("review-repository-file-warning task={TaskKey} detail={Warning}", task?.Id, warning);
+        var selection = plan.SuiteSelection ?? new Contract.ReviewSuiteSelectionDto([], [], []);
+        var unreadable = fixedCheckWarnings.Where(warning => warning.Unreadable).Distinct()
+            .Select(warning => new Contract.ReviewSkippedAspectDto(ReviewBaseChecks.Scope, warning.Message)).ToArray();
+        return plan with
+        {
+            SuiteSelection = selection with { Reasons = selection.Reasons.Union(reasons, StringComparer.Ordinal).ToArray() },
+            SkippedAspects = unreadable.Length == 0 ? plan.SkippedAspects : [.. plan.SkippedAspects ?? [], .. unreadable],
+        };
+    }
+
+    /// <summary>
+    /// AGT-4654: marks which tool steps read the output of which earlier ones,
+    /// so the executor runs independent steps side by side. Wrapper scripts
+    /// are classified by their text at the commit the plan was read from; a
+    /// script that cannot be read keeps its step in the serial order. A plan
+    /// whose steps are already sealed is left alone: the mark is part of the
+    /// sealed command.
+    /// </summary>
+    private static Contract.ReviewPlanDto WithToolStepDependencies(Contract.ReviewPlanDto plan, string? repositoryPath)
+    {
+        if (plan.Commands.Any(command => command.LibraryStep is not null)) return plan;
+        var revision = plan.PlanCommitSha;
+        var commands = Contract.ReviewToolStepDependencies.Mark(plan.Commands,
+            path => string.IsNullOrWhiteSpace(repositoryPath) || string.IsNullOrWhiteSpace(revision)
+                ? null
+                : Git(repositoryPath, "show", $"{revision}:{path}"));
+        return ReferenceEquals(commands, plan.Commands) ? plan : plan with { Commands = commands };
+    }
 
     /// <summary>
     /// AGT-3428: the review states at its start that no check can verify this
@@ -272,7 +323,7 @@ public sealed partial class RemoteReviewPlanBuilder
         string? integrationRef,
         string? expectedResultSha,
         IReadOnlyList<string>? changedFiles,
-        string? immutableResultRef)
+        string? immutableResultRef, List<ReviewBaseChecks.Warning> warnings)
     {
         var subject = task is null ? null : ReviewSubjectStore.Read(task.FolderPath);
         var resultRef = immutableResultRef ?? subject?.ImmutableResultRef;
@@ -357,7 +408,7 @@ public sealed partial class RemoteReviewPlanBuilder
                     LogReferenceSelection(task!, selection.Audit);
                     if (TestingStrategies.Resolve(projectSettings) == TestingStrategies.Fast)
                     {
-                        selection = FixedReviewSelection(task!, selectionRepo, verify, selection, changedPaths, resultSha, deliveryBase);
+                        selection = FixedReviewSelection(task!, selectionRepo, verify, selection, changedPaths, resultSha, deliveryBase, warnings);
                         level = selection.Audit.Level;
                     }
                     var selected = selection.Commands.Where(command =>
@@ -445,7 +496,7 @@ public sealed partial class RemoteReviewPlanBuilder
                         });
                 }
                 if (TestingStrategies.Resolve(projectSettings) == TestingStrategies.Fast)
-                    selection = FixedReviewSelection(task, repositoryPath, verify, selection, changedPaths, resultSha, deliveryBase);
+                    selection = FixedReviewSelection(task, repositoryPath, verify, selection, changedPaths, resultSha, deliveryBase, warnings);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection)) with
                 {
@@ -470,7 +521,7 @@ public sealed partial class RemoteReviewPlanBuilder
                 var selection = DeterministicTestScope.WithDigest(TestSelectionPlanner.Plan(
                     repositoryPath, verify, changedPaths, projectSettings.TestExecution,
                     TaskStates.AutoReview, TestExecutionLevels.BuildOnly));
-                selection = FixedReviewSelection(task, repositoryPath, verify, selection, changedPaths, resultSha, deliveryBase);
+                selection = FixedReviewSelection(task, repositoryPath, verify, selection, changedPaths, resultSha, deliveryBase, warnings);
                 toolPlan = V1ReviewPlaneEndpoints.FallbackPlan(repositoryPath, projectSettings.BuildProfile,
                     integrationRef, changedPaths, verify with { Commands = selection.Commands }, DotNetReviewReasons(selection)) with
                 {
@@ -494,7 +545,7 @@ public sealed partial class RemoteReviewPlanBuilder
             TaskType = task.TaskType,
             Tags = task.Tags,
         };
-        var inputs = Inputs(task, integrationRef);
+        var inputs = Inputs(task);
         // AGT-3420: the default aspect model belongs to the review CLI in use.
         var hostDefault = ReviewAspectModelPolicy.ResolveHost(_configuration);
         if (hostDefault.Fault is not null)
@@ -565,53 +616,49 @@ public sealed partial class RemoteReviewPlanBuilder
                 ? ConceptFitDefinition
                 : AspectRunnerService.Catalogue[aspectId];
 
-            var (choice, thinking, _) = ReviewAspectModelPolicy.ResolveRoute(hostDefault, settings, step);
+            var (choice, thinking, _) = ReviewAspectModelPolicy.ResolveRemoteRoute(hostDefault, settings, step);
             if (choice.Fault is not null)
                 _logger?.LogWarning(
                     "remote-review-plan-model-pair-fallback task={TaskKey} step={StepId} cli={Cli} model={Model}: {Fault}",
                     string.IsNullOrWhiteSpace(task.TaskKey) ? task.Id : task.TaskKey,
                     step.Id, choice.CliType, choice.Model, choice.Fault);
-            var model = choice.Model;
-            var cliType = choice.CliType;
             var dossier = isConcept ? ConceptDossierReviewMaterial.Render(task.FolderPath, conceptDossier) : null;
-            var prompt = _aspects.BuildAspectPrompt(
-                definition,
-                inputs,
-                model,
-                PipelineStepConfigResolver.ResolvePrompt(settings, step.Id),
-                step.Id,
-                isConcept ? new Dictionary<string, string?>
+            var promptOverride = PipelineStepConfigResolver.ResolvePrompt(settings, step.Id);
+            var primary = BuildReviewer(step.Id, choice.CliType, choice.Model, thinking);
+            if (!isConcept && PipelineStepConfigResolver.Lookup(settings, step.Id)?.NonBlockingReviewer is { } reviewer)
+            {
+                primary = primary with
                 {
-                    ["dossier_material"] = dossier,
-                } : null);
-            if (dossier is not null && !prompt.Contains(dossier, StringComparison.Ordinal))
-                prompt += "\n\n## Dossier files\n\n" + dossier;
-            // Frozen prompt bytes version the stock layout. Explicit overrides
-            // and specialised aspects retain their authored evidence and scope.
-            if (!isConcept)
-                prompt = ReviewAspectCachePrompt.ComposeStock(prompt, inputs, cliType, aspectId,
-                    PipelineStepConfigResolver.ResolvePrompt(settings, step.Id));
-            // AGT-2820: the budget is derived from the toolchain, the model, the
-            // thinking level, and the size of the prompt - not from a constant.
-            // The executor re-derives it once it has appended the authoritative
-            // diff, which is material this frozen prompt does not yet carry.
-            var budget = ReviewAspectTimeoutPolicy.Derive(
-                cliType,
-                model,
-                thinking,
-                Contract.ReviewAspectBudgetPolicy.MaterialCharacters(prompt),
-                _configuration);
-            commands.Add(new Contract.ReviewCommandDto(
-                step.Id,
-                aspectId,
-                cliType,
-                [],
-                TimeoutSeconds: budget.Seconds,
-                ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
-                Prompt: prompt,
-                CliType: cliType,
-                Model: model,
-                ThinkingLevel: thinking));
+                    NonBlockingReviewer = BuildReviewer(step.Id + "-non-blocking", reviewer.CliType,
+                        reviewer.Model, ModelMetadataRegistry.ResolveThinkingLevel(
+                            reviewer.CliType, reviewer.Model, reviewer.ThinkingLevel)),
+                };
+            }
+            Contract.ReviewFindingVerifierRoute? verifier = null;
+            var verifierStep = PipelineCatalogue.CodeQualityVerifierStep;
+            if (step.Id == PipelineCatalogue.CodeQualityFinderStepId
+                && PipelineStepConfigResolver.IsEnabled(settings, verifierStep))
+            {
+                var (route, effort, _) = ReviewAspectModelPolicy.ResolveRemoteRoute(hostDefault, settings, verifierStep);
+                verifier = new(route.CliType, route.Model, effort,
+                    PipelineStepConfigResolver.ShouldRun(settings, verifierStep, condition));
+            }
+            commands.Add(primary with { FindingVerifier = verifier });
+
+            Contract.ReviewCommandDto BuildReviewer(string stepId, string cli, string model, string? level)
+            {
+                var prompt = _aspects.BuildAspectPrompt(definition, inputs, model, promptOverride,
+                    step.Id, isConcept ? new Dictionary<string, string?> { ["dossier_material"] = dossier } : null);
+                if (dossier is not null && !prompt.Contains(dossier, StringComparison.Ordinal))
+                    prompt += "\n\n## Dossier files\n\n" + dossier;
+                if (!isConcept)
+                    prompt = ReviewAspectCachePrompt.ComposeStock(prompt, inputs, cli, aspectId, promptOverride);
+                var budget = ReviewAspectTimeoutPolicy.Derive(cli, model, level,
+                    Contract.ReviewAspectBudgetPolicy.MaterialCharacters(prompt), _configuration);
+                return new Contract.ReviewCommandDto(stepId, aspectId, cli, [],
+                    TimeoutSeconds: budget.Seconds, ExecutionKind: Contract.ReviewCommandKinds.AgentAspect,
+                    Prompt: prompt, CliType: cli, Model: model, ThinkingLevel: level);
+            }
         }
 
         var deepDecision = isConcept ? null : DecideDeepReview(task, inputs.TaskBody, projectSettings, changedPaths,
@@ -789,12 +836,14 @@ public sealed partial class RemoteReviewPlanBuilder
         foreach (var aspect in carryAspects)
         {
             if (!plan.Commands.Any(command => Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                    && command.NonBlockingReviewer is null
                     && string.Equals(command.Aspect, aspect, StringComparison.OrdinalIgnoreCase)))
                 continue;
             if (!previousVerdicts.TryGetValue(aspect, out var verdict)) return plan;
             carry.Add(verdict with
             {
                 Classification = "carried-over",
+                NonBlockingReview = null,
                 CarriedOverFrom = previous.AttemptId,
             });
         }
@@ -918,7 +967,7 @@ public sealed partial class RemoteReviewPlanBuilder
         };
 
     private StagedVerifyPlan FixedReviewSelection(TaskInfo task, string repositoryPath, VerifyPlan verify,
-        StagedVerifyPlan selection, IReadOnlyList<string>? changedPaths, string? resultSha, string? deliveryBase)
+        StagedVerifyPlan selection, IReadOnlyList<string>? changedPaths, string? resultSha, string? deliveryBase, List<ReviewBaseChecks.Warning> warnings)
     {
         if (TaskModes.Normalize(task.Mode) == TaskModes.Coding)
         {
@@ -947,7 +996,7 @@ public sealed partial class RemoteReviewPlanBuilder
         // bindings must come from the immutable result, including renamed files.
         var frontendTree = FrontendWorkPackagePlanner.TouchesFrontend(changedPaths)
             ? FrontendTree(repositoryPath, resultSha) : null;
-        var selected = PerCardVerifyPlanner.WithReviewBase(repositoryPath, verify, selection, changedPaths, frontendTree);
+        var selected = PerCardVerifyPlanner.WithReviewBase(repositoryPath, verify, selection, changedPaths, frontendTree, warnings);
         if (selected.Commands.Any(command => command.TestScope == ReviewBaseChecks.Scope))
             _logger?.LogInformation(
                 "remote-review-fixed-checks task={TaskKey} selection={Digest} selected={Selected} attempted={Attempted} awaitingExecution={AwaitingExecution}",
@@ -988,11 +1037,16 @@ public sealed partial class RemoteReviewPlanBuilder
             ?? throw new InvalidDataException($"Cannot list .NET test sources at {baseSha} for {project}.");
         var paths = listing.Split('\0', StringSplitOptions.RemoveEmptyEntries)
             .Where(DotNetReferenceSelectionPlanner.IsTestIndexPath).ToArray();
-        var overlay = ReadDotNetOverlay(repositoryPath, baseSha, paths);
+        var inputs = DotNetReviewSource.BuildInputPaths(project).ToArray();
+        var overlay = ReadDotNetOverlay(repositoryPath, baseSha, [.. paths, .. inputs]);
         if (overlay.Failure is not null)
             throw new InvalidDataException(overlay.Failure);
-        return new DotNetTestIndex(overlay.Files.Where(entry => entry.Value is not null)
-            .Select(entry => DotNetSourceScanner.Scan(entry.Key, entry.Value!)));
+        return new DotNetTestIndex(paths.Where(path => overlay.Files.GetValueOrDefault(path) is not null)
+            .Select(path => DotNetSourceScanner.Scan(path, overlay.Files[path]!)))
+        {
+            HasCompleteReviewSources = paths.All(path => overlay.Files.GetValueOrDefault(path) is not null)
+                && DotNetReviewSource.UsesProjectDirectory(inputs, overlay.Files),
+        };
     }
 
     private IReadOnlyDictionary<string, string> FrontendTree(string repositoryPath, string? resultSha)
@@ -1129,6 +1183,7 @@ public sealed partial class RemoteReviewPlanBuilder
         {
             var command = plannedCommand;
             if (!Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind)
+                || command.NonBlockingReviewer is not null
                 || !decisions.TryGetValue(command.Aspect, out var decision)
                 || decision.Run
                 || string.Equals(command.Aspect, "visual-review", StringComparison.OrdinalIgnoreCase)
@@ -1152,6 +1207,7 @@ public sealed partial class RemoteReviewPlanBuilder
             carried.Add(priorVerdict with
             {
                 Classification = "carried-over",
+                NonBlockingReview = null,
                 CarriedOverFrom = ledger.ReviewAttemptId,
             });
         }
@@ -1267,7 +1323,7 @@ public sealed partial class RemoteReviewPlanBuilder
     private static readonly IReadOnlySet<string> AgentReportExcerptExclusion =
         new HashSet<string>(StringComparer.Ordinal) { "status.md" };
 
-    private static AspectRunInputs Inputs(TaskInfo task, string? integrationRef)
+    private static AspectRunInputs Inputs(TaskInfo task)
     {
         var briefPath = Path.Combine(task.FolderPath, "prompt.md");
         var brief = ReviewBrief.Read(briefPath, task.Id);
@@ -1277,12 +1333,9 @@ public sealed partial class RemoteReviewPlanBuilder
         var status = concept
             ? new ReviewStatus(ReadStatus(task.FolderPath), false, string.Empty)
             : ReviewStatus.Read(task.FolderPath);
-        var baseline = string.IsNullOrWhiteSpace(integrationRef) ? "the configured integration ref" : integrationRef;
-        var diff =
-            $"This aspect runs on a remote Review Executor at the immutable Result-SHA. " +
-            $"The executor appends the authoritative changed-file list and unified diff against " +
-            $"the merge-base with {baseline} before invoking the aspect. " +
-            "Use that appended material; do not infer the change from the Studio checkout.";
+        const string diff = "The executor appends the verified delivery range, changed paths and unified diff at the immutable Result-SHA. "
+            + "Use this range to assess the implementation. The target merge base records whether integration already contains the result. "
+            + "A baseline failure alone cannot establish a coding defect.";
         return new AspectRunInputs(
             task.ProjectName,
             task.Id,

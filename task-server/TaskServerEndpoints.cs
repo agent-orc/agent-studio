@@ -17,6 +17,13 @@ public static class TaskServerEndpoints
 
         var api = app.MapGroup("/api/v1")
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
+        api.MapGet("/studio/projects/{project}/result-push-events", async (
+            HttpContext context, string project, long? after, TaskServerStore store, CancellationToken ct) =>
+        {
+            if (context.TaskServerPrincipal() is { Kind: not TaskServerPrincipalKinds.Studio })
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return await InvokeAsync(() => store.ListProjectResultPushEventsAsync(project, after ?? 0, ct));
+        });
         api.MapGet("/protocol", (TaskServerStore store) => Results.Ok(store.Status().Protocol));
         api.MapPost("/one-shot-jobs", async (OneShotJobRequest request, TaskServerStore store,
             CancellationToken ct) => await InvokeAsync(() => store.CreateOneShotJobAsync(request, ct)))
@@ -380,11 +387,18 @@ public static class TaskServerEndpoints
             string projectId, string taskIdentity, long? after, TaskServerStore store, CancellationToken ct)
             => await InvokeNullableAsync(() => store.GetTaskHistoryAsync(projectId, taskIdentity, after ?? 0, ct)));
         api.MapPost("/projects/{projectId}/tasks", async (
-            HttpContext context, string projectId, CreateTaskRequest request, TaskServerStore store, CancellationToken ct)
+            HttpContext context, string projectId, CreateTaskRequest request, TaskServerStore store,
+            TaskServerBootstrapOptions options, CancellationToken ct)
             => StudioProductSession.IsProduct(context) && !StudioProductSession.AllowsCreate(request.State)
                 ? StudioProductSession.Denied()
-                : await CreateTaskAsync(context, request.CompatibilityFields,
-                    () => store.CreateTaskAsync(projectId, request, Actor(context), ct)))
+                : request.MagazineDeliverable is not null
+                    ? await StudioTaskLifecycleExtrasEndpoints.CreateStudioCard(context,
+                        new StudioCreateTaskRequest(projectId, request.Title, request.Body, request.State, request.TaskId, request.TaskKey)
+                        { Mode = request.Mode, Kind = request.Kind, MagazineDeliverable = request.MagazineDeliverable,
+                            CompatibilityFields = request.CompatibilityFields }, store, options, ct)
+                    : await CreateTaskAsync(context, request.CompatibilityFields,
+                        () => store.CreateTaskAsync(projectId,
+                            StudioProductSession.IsProduct(context) ? request with { Mode = null } : request, Actor(context), ct)))
             .RequireTaskServerScope(TaskServerScopes.TasksWrite);
         api.MapPut("/projects/{projectId}/tasks/{taskIdentity}", async (
             HttpContext context, string projectId, string taskIdentity, UpdateTaskRequest request, TaskServerStore store, CancellationToken ct)
@@ -465,7 +479,8 @@ public static class TaskServerEndpoints
             var held = hosts.Any(host => host.RunnerId == runnerId && host.Status == "active"
                 && host.InstanceId == request.InstanceId
                 && HostQuotaCapabilityPolicy.Holds(host, request.Provider));
-            return quota.Report(runnerId, request, clock.GetUtcNow().UtcDateTime, held)
+            var key = held ? await store.ReadBoundProviderQuotaKeyAsync(runnerId, request.InstanceId, request.Provider, ct) : null;
+            return quota.Report(runnerId, request, clock.GetUtcNow().UtcDateTime, held, key)
                 ? Results.Ok(new { recorded = true })
                 : Results.Conflict(new ApiError("quota-report-rejected", "Quota probe lease or provider capability is invalid."));
         });
@@ -1004,6 +1019,13 @@ public static class TaskServerEndpoints
                 : GateRunnerPrincipalPolicy.Denied())
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep)
             .RequireTaskServerScope(TaskServerScopes.ReviewsWrite);
+        postWork.MapPost("/attempts/{attemptId}/containment", async (
+            HttpContext context, string attemptId, PostWorkContainmentRequest request, TaskServerStore store, CancellationToken ct)
+            => GateRunnerPrincipalPolicy.Matches(context.TaskServerPrincipal(), request.Authority.ExecutorId)
+                ? await InvokeAsync(() => store.ConfirmPostWorkContainmentAsync(attemptId, request, Actor(context), ct))
+                : GateRunnerPrincipalPolicy.Denied())
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep)
+            .RequireTaskServerScope(TaskServerScopes.ReviewsWrite);
         postWork.MapPost("/attempts/{attemptId}/report", async (
             HttpContext context, string attemptId, SubmitPostWorkReportRequest request, TaskServerStore store, CancellationToken ct)
             => GateRunnerPrincipalPolicy.Matches(context.TaskServerPrincipal(), request.Authority.ExecutorId)
@@ -1296,7 +1318,7 @@ public static class TaskServerEndpoints
             TaskServerStore store,
             CancellationToken ct)
             => await InvokeAsync(
-                () => store.CreatePrincipalAsync(request, Actor(context), ct),
+                () => store.CreatePrincipalAsync(request, Actor(context), ct, StudioEndpoints.StudioSessionToken(context)),
                 StatusCodes.Status201Created))
             .RequireStudioRole(StudioUserRoles.Owner);
         management.MapPost("/principals/{principalId}/rotate", async (
@@ -1391,6 +1413,8 @@ public static class TaskServerEndpoints
             => await InvokeAsync(() => store.ListAuditAsync(after ?? 0, ct)));
         management.MapGet("/invariants", async (TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.GetInvariantRegistryAsync(ct)));
+        management.MapGet(ExecutionLeaseObservation.TaskServerSegment, async (TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.ReadExecutionLeasesAsync(ct)));
         management.MapGet("/remote-hosts", async (TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.ListRunnerCapabilitySnapshotsAsync(ct)));
         management.MapGet("/credentials", async (TaskServerStore store, CancellationToken ct)
@@ -1450,7 +1474,8 @@ public static class TaskServerEndpoints
             EnrolHostRequest request,
             TaskServerStore store,
             CancellationToken ct)
-            => await InvokeAsync(() => store.EnrolHostAsync(hostId, request, Actor(context), ct)));
+            => await InvokeAsync(() => store.EnrolHostAsync(hostId, request, Actor(context), ct,
+                StudioEndpoints.StudioSessionToken(context))));
         management.MapPost("/remote-hosts/{hostId}/enrolment/remove", async (
             HttpContext context,
             string hostId,

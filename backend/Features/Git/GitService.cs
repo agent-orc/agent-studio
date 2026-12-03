@@ -3768,7 +3768,8 @@ public partial class GitService
         string branch,
         CancellationToken ct = default,
         string? approvedSha = null,
-        string? expectedOrigin = null)
+        string? expectedOrigin = null,
+        string? candidateParent = null)
     {
         if (ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, string.Empty, "cancelled", "Push cancelled."));
@@ -3805,8 +3806,15 @@ public partial class GitService
             // Fail closed rather than push an object the line does not contain:
             // that would advance origin/<branch> to something the integration
             // line never carried (e.g. after a gate rollback).
-            var (_, _, containedCode) =
-                RunGitArgs(repoRoot, "merge-base", "--is-ancestor", approved, lineRef);
+            var detachedCandidate = candidateParent is not null
+                && string.Equals(sha, candidateParent, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(GetFirstParent(repoRoot, approved), candidateParent, StringComparison.OrdinalIgnoreCase);
+            if (candidateParent is not null && !detachedCandidate)
+                return Task.FromResult(new GitPushResult(false, approved, "candidate-base-moved",
+                    "The local integration lane no longer matches the stacked candidate's first parent."));
+            var (_, _, containedCode) = detachedCandidate
+                ? (string.Empty, string.Empty, 0)
+                : RunGitArgs(repoRoot, "merge-base", "--is-ancestor", approved, lineRef);
             // AGT-3695: a lane that stayed on the merge its document-key amend
             // replaced follows the approved amend instead of refusing it.
             if (containedCode != 0 && AdoptDocumentKeyAmend(repoRoot, branch, approved))
@@ -3833,15 +3841,15 @@ public partial class GitService
         var (_, fetchErr, fetchCode) = RunGitArgs(repoRoot, ct, "fetch", "origin", fetchRef);
         if (fetchCode != 0 && ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, sha, "cancelled", fetchErr.Trim()));
-        if (fetchCode != 0 && expectedOrigin is not null)
+        if (fetchCode != 0 && (expectedOrigin is not null || candidateParent is not null))
             return Task.FromResult(new GitPushResult(false, sha, "failed", fetchErr.Trim()));
 
-        var (_, remoteErr, remoteCode) = RunGitArgs(repoRoot, "rev-parse", "--verify", $"origin/{branch}");
+        var (remoteTip, remoteErr, remoteCode) = RunGitArgs(repoRoot, "rev-parse", "--verify", $"origin/{branch}");
         if (remoteCode == 0)
         {
             var (_, ancestorErr, ancestorCode) = RunGitArgs(repoRoot, "merge-base", "--is-ancestor", sha, $"origin/{branch}");
             if (ancestorCode == 0)
-                return Task.FromResult(new GitPushResult(true, sha, "already-remote", null));
+                return ConfirmPublication("already-remote");
             if (ancestorCode != 1)
                 _logger.LogInformation("Integration-branch push ancestor check for {Branch} returned {Code}: {Error}", branch, ancestorCode, ancestorErr.Trim());
         }
@@ -3855,6 +3863,13 @@ public partial class GitService
                 || !IsAncestor(repoRoot, expectedOrigin, sha)))
             return Task.FromResult(new GitPushResult(false, sha, "remote-rejected",
                 "The integration branch changed on origin after the gate was dispatched."));
+
+        if (candidateParent is not null && (remoteCode != 0
+            || !string.Equals(remoteTip.Trim(), candidateParent, StringComparison.OrdinalIgnoreCase)))
+        {
+            return Task.FromResult(new GitPushResult(false, sha, "candidate-base-moved",
+                "The published branch no longer matches the stacked candidate's first parent."));
+        }
 
         // Push the exact object resolved above (the gate-approved
         // merge result, or the branch tip when no approval SHA was handed in). A
@@ -3883,7 +3898,7 @@ public partial class GitService
                         $"Origin accepted the integration push, but origin/{branch} could not be refreshed: {fetchAfterPushError.Trim()}"));
                 }
             }
-            return Task.FromResult(new GitPushResult(true, sha, "pushed", null));
+            return ConfirmPublication("pushed");
         }
         if (ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, sha, "cancelled", pushErr.Trim()));
@@ -3895,7 +3910,27 @@ public partial class GitService
             || err.Contains("rejected", StringComparison.OrdinalIgnoreCase)
                 ? "remote-rejected"
                 : "failed";
+        if (candidateParent is not null && status == "remote-rejected")
+        {
+            var (_, _, refreshed) = RunGitArgs(repoRoot, ct, "fetch", "origin", branch);
+            var updated = refreshed == 0 ? GetBranchTip(repoRoot, $"refs/remotes/origin/{branch}") : null;
+            if (updated is not null && !string.Equals(updated, candidateParent, StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsAncestor(repoRoot, sha, updated))
+                    return ConfirmPublication("already-remote");
+                status = "candidate-base-moved";
+            }
+        }
         return Task.FromResult(new GitPushResult(false, sha, status, err));
+
+        Task<GitPushResult> ConfirmPublication(string pushStatus)
+        {
+            // Origin is authoritative if this best-effort lane update is
+            // interrupted. Normal lane synchronization advances it on replay.
+            if (candidateParent is not null)
+                UpdateLaneRef(repoRoot, branch, sha, candidateParent);
+            return Task.FromResult(new GitPushResult(true, sha, pushStatus, null));
+        }
     }
 
     private bool RecordPushedIntegrationTip(string repoRoot, string branch, string pushedSha)
@@ -6681,9 +6716,10 @@ public partial class GitService
         string repoRoot,
         string sourceRef,
         string integrationBranch,
-        string? mergeSubject)
+        string? mergeSubject,
+        string? detachedBase = null)
     {
-        var integrationLine = IntegrationLineAt(repoRoot, integrationBranch);
+        var integrationLine = detachedBase ?? IntegrationLineAt(repoRoot, integrationBranch);
         if (GetBranchTip(repoRoot, integrationLine) is null)
             return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: $"Integration branch '{integrationBranch}' does not exist.");
 
@@ -6696,7 +6732,7 @@ public partial class GitService
                 "Integration working tree has uncommitted changes; refusing to merge.") is { } dirtyRefusal)
             return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: dirtyRefusal);
 
-        if (EnterIntegrationHead(repoRoot, integrationBranch) is { } headError)
+        if (detachedBase is null && EnterIntegrationHead(repoRoot, integrationBranch) is { } headError)
         {
             return MergeIntoIntegrationResult.Of(
                 MergeIntoIntegrationOutcome.Error,
@@ -6864,7 +6900,8 @@ public partial class GitService
                 error: recovery.Error);
         }
 
-        var currentIntegrationTip = GetBranchTip(repoRoot, integrationLine);
+        var currentIntegrationTip = detachedBase is null
+            ? GetBranchTip(repoRoot, integrationLine) : ReadHeadShaAt(repoRoot);
         if (!string.Equals(
                 currentIntegrationTip,
                 integrationTip,

@@ -1,8 +1,21 @@
 using System.Collections.Concurrent;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using AgentStudio.Persistence;
 
 namespace AgentStudio.Tasks;
+
+internal enum TaskJsonWriteStatus
+{
+    Persisted,
+    Missing,
+    Failed,
+    Uncertain,
+}
+
+internal readonly record struct TaskJsonWriteReceipt(
+    TaskJsonWriteStatus Status, string? Revision = null, JsonElement PreviousValue = default);
 
 /// <summary>
 /// Shared low-level helper for the job services in this folder. All four
@@ -33,7 +46,7 @@ internal static class TaskJsonFile
             var path = Path.Combine(jobDir, "task.json");
             var before = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(snapshot, ReadOpts)
                 ?? throw new JsonException("Decision migration snapshot is invalid.");
-            var current = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(File.ReadAllText(path), ReadOpts)
+            var current = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(TaskIndexWork.ReadText(path), ReadOpts)
                 ?? throw new JsonException("Decision migration card is invalid.");
             var fields = fieldNames.ToHashSet(StringComparer.Ordinal);
             var restored = new Dictionary<string, object>();
@@ -49,63 +62,26 @@ internal static class TaskJsonFile
         }
     }
 
-    /// <summary>
-    /// Reads <c>task.json</c>, replaces or adds a single top-level field, writes
-    /// back preserving the existing field order.
-    ///
-    /// <para>Returns whether the field is now on disk. A missing file and a
-    /// failed write are both reported as <see langword="false"/> rather than
-    /// only logged: a caller that counts, reports, or moves on from the edit
-    /// would otherwise publish a change that never happened. Callers that
-    /// genuinely do not care may ignore the result, which keeps this the
-    /// lenient counterpart of <see cref="UpdateFieldOrThrow"/>.</para>
-    /// </summary>
+    /// <summary>Returns true only when the replacement is durably written.</summary>
     internal static bool UpdateField(
         string jobDir,
         string fieldName,
         object value,
         ILogger logger,
         IAtomicJsonFileWriter? fileWriter = null)
-    {
-        if (!File.Exists(Path.Combine(jobDir, "task.json")))
-        {
-            // Debug, not warning: a folder that moved lane under a
-            // heartbeat write is routine, and the callers that care
-            // learn about it from the return value instead.
-            logger.LogDebug(
-                "Cannot update field {Field}: task.json is missing at {Dir}", fieldName, jobDir);
-            return false;
-        }
-        try
-        {
-            UpdateFieldOrThrow(jobDir, fieldName, value, fileWriter);
-            return true;
-        }
-        catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException)
-        {
-            // Same routine case as the missing file above, just observed one step
-            // later: the lane folder was moved or deleted between the existence
-            // check and the swap. The write is deliberately not retried at a new
-            // location - re-creating the folder there is what produced duplicate
-            // lane entries (AGT-2867) - so this stays a reported non-write.
-            logger.LogDebug(
-                ex,
-                "Cannot update field {Field}: the task folder vanished under the write at {Dir}",
-                fieldName, jobDir);
-            return false;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to update field {Field} in task.json at {Dir}", fieldName, jobDir);
-            return false;
-        }
-    }
+        => UpdateFieldWithStatus(jobDir, fieldName, value, logger, fileWriter) == TaskJsonWriteStatus.Persisted;
 
-    /// <summary>
-    /// Strict counterpart used by multi-file mutations that must roll back
-    /// when any write fails. Unlike <see cref="UpdateField"/>, this method
-    /// never turns a failed write into an apparent success.
-    /// </summary>
+    /// <summary>Replaces one field and reports the revision of the written bytes.</summary>
+    internal static TaskJsonWriteReceipt UpdateFieldWithReceipt(
+        string jobDir,
+        string fieldName,
+        object value,
+        ILogger logger,
+        IAtomicJsonFileWriter? fileWriter = null)
+        => RewriteFields(jobDir, new Dictionary<string, object> { [fieldName] = value },
+            logger, fileWriter, receiptField: fieldName);
+
+    /// <summary>Strict counterpart for callers that manage their own write failures.</summary>
     internal static void UpdateFieldOrThrow(
         string jobDir,
         string fieldName,
@@ -114,31 +90,9 @@ internal static class TaskJsonFile
     {
         lock (SyncRoot(jobDir))
         {
-        var jobJsonPath = Path.Combine(jobDir, "task.json");
-        if (!File.Exists(jobJsonPath))
-            throw new FileNotFoundException("task.json was not found", jobJsonPath);
-
-        var json = File.ReadAllText(jobJsonPath);
-        var doc = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json, ReadOpts)
-                  ?? new Dictionary<string, JsonElement>();
-
-        var updated = new Dictionary<string, object>();
-        var inserted = false;
-        foreach (var kv in doc)
-        {
-            if (kv.Key == fieldName)
-            {
-                updated[fieldName] = value;
-                inserted = true;
-            }
-            else
-            {
-                updated[kv.Key] = kv.Value;
-            }
-        }
-        if (!inserted) updated[fieldName] = value;
-
-        Write(jobJsonPath, updated, fileWriter);
+            var path = Path.Combine(jobDir, "task.json");
+            var current = ReadFields(path);
+            ReplaceFields(path, current, new Dictionary<string, object> { [fieldName] = value }, fileWriter);
         }
     }
 
@@ -175,83 +129,96 @@ internal static class TaskJsonFile
         }
     }
 
-    /// <summary>
-    /// Replaces or adds multiple top-level fields in one atomic rewrite.
-    /// </summary>
+    /// <summary>Replaces or adds multiple top-level fields in one atomic rewrite.</summary>
     internal static bool UpdateFields(
         string jobDir,
         IReadOnlyDictionary<string, object> values,
         ILogger logger,
         IAtomicJsonFileWriter? fileWriter = null)
+        => RewriteFields(jobDir, values, logger, fileWriter).Status == TaskJsonWriteStatus.Persisted;
+
+    internal static TaskJsonWriteStatus UpdateFieldWithStatus(
+        string jobDir,
+        string fieldName,
+        object value,
+        ILogger logger,
+        IAtomicJsonFileWriter? fileWriter = null)
+        => RewriteFields(jobDir, new Dictionary<string, object> { [fieldName] = value }, logger, fileWriter).Status;
+
+    /// <summary>Removes a field, returning false when the file or field is absent.</summary>
+    internal static bool RemoveField(string jobDir, string fieldName, ILogger logger)
+        => RewriteFields(jobDir, null, logger, null, removeField: fieldName).Status
+            == TaskJsonWriteStatus.Persisted;
+
+    /// <summary>Durably clears a field, even if it is already absent.</summary>
+    internal static TaskJsonWriteStatus ClearField(
+        string jobDir, string fieldName, ILogger logger, IAtomicJsonFileWriter? fileWriter)
+        => RewriteFields(jobDir, null, logger, fileWriter, removeField: fieldName, writeIfAbsent: true).Status;
+
+    private static TaskJsonWriteReceipt RewriteFields(
+        string jobDir,
+        IReadOnlyDictionary<string, object>? values,
+        ILogger logger,
+        IAtomicJsonFileWriter? fileWriter,
+        string? receiptField = null,
+        string? removeField = null,
+        bool writeIfAbsent = false)
     {
         lock (SyncRoot(jobDir))
         {
-        var jobJsonPath = Path.Combine(jobDir, "task.json");
-        if (!File.Exists(jobJsonPath)) return false;
-
-        try
-        {
-            var json = File.ReadAllText(jobJsonPath);
-            var doc = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json, ReadOpts)
-                      ?? new Dictionary<string, JsonElement>();
-            var updated = new Dictionary<string, object>();
-            foreach (var kv in doc)
+            var path = Path.Combine(jobDir, "task.json");
+            try
             {
-                updated[kv.Key] = values.TryGetValue(kv.Key, out var replacement)
-                    ? replacement
-                    : kv.Value;
-            }
-            foreach (var kv in values)
-            {
-                if (!updated.ContainsKey(kv.Key)) updated[kv.Key] = kv.Value;
-            }
+                // Reading directly preserves the difference between missing and inaccessible files.
+                var current = ReadFields(path);
+                if (removeField is not null)
+                {
+                    if (!current.Remove(removeField) && !writeIfAbsent)
+                        return new(TaskJsonWriteStatus.Missing);
+                    Write(path, current, fileWriter);
+                    return new(TaskJsonWriteStatus.Persisted);
+                }
 
-            Write(jobJsonPath, updated, fileWriter);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to update fields in task.json at {Dir}", jobDir);
-            return false;
-        }
+                var content = ReplaceFields(path, current, values!, fileWriter);
+                if (receiptField is null) return new(TaskJsonWriteStatus.Persisted);
+
+                // Match the task detail ETag and hash the exact bytes written.
+                var hash = SHA256.HashData(Encoding.UTF8.GetBytes(content));
+                var revision = "\"" + Convert.ToHexString(hash).ToLowerInvariant() + "\"";
+                return new(TaskJsonWriteStatus.Persisted, revision, current.GetValueOrDefault(receiptField));
+            }
+            catch (DirectoryDurabilityException ex)
+            {
+                logger.LogError(ex, "The task.json write at {Dir} could not be confirmed durable", jobDir);
+                return new(TaskJsonWriteStatus.Uncertain);
+            }
+            catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException)
+            {
+                logger.LogDebug(ex, "Cannot update task.json: the task file or folder is missing at {Dir}", jobDir);
+                return new(TaskJsonWriteStatus.Missing);
+            }
+            catch (Exception ex)
+            {
+                logger.LogError(ex, "Failed to update task.json at {Dir}", jobDir);
+                return new(TaskJsonWriteStatus.Failed);
+            }
         }
     }
 
-    /// <summary>
-    /// Remove a top-level key from <c>task.json</c> if present. No-op when the
-    /// file or key is absent. Used to clean up obsolete fields after a feature
-    /// is removed (e.g. the operator-override <c>excludedCommits</c> array).
-    /// </summary>
-    internal static bool RemoveField(string jobDir, string fieldName, ILogger logger)
+    internal static Dictionary<string, JsonElement> ReadFields(string path)
+        => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(File.ReadAllText(path), ReadOpts)
+            ?? new Dictionary<string, JsonElement>();
+
+    private static string ReplaceFields(string path, Dictionary<string, JsonElement> current,
+        IReadOnlyDictionary<string, object> values, IAtomicJsonFileWriter? fileWriter)
     {
-        lock (SyncRoot(jobDir))
-        {
-        var jobJsonPath = Path.Combine(jobDir, "task.json");
-        if (!File.Exists(jobJsonPath)) return false;
+        var updated = new Dictionary<string, object>();
+        foreach (var (key, value) in current)
+            updated[key] = values.TryGetValue(key, out var replacement) ? replacement : value;
+        foreach (var (key, value) in values)
+            updated.TryAdd(key, value);
 
-        try
-        {
-            var json = File.ReadAllText(jobJsonPath);
-            var doc = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(json, ReadOpts)
-                      ?? new Dictionary<string, JsonElement>();
-            if (!doc.ContainsKey(fieldName)) return false;
-
-            var updated = new Dictionary<string, object>();
-            foreach (var kv in doc)
-            {
-                if (kv.Key == fieldName) continue;
-                updated[kv.Key] = kv.Value;
-            }
-
-            Write(jobJsonPath, updated);
-            return true;
-        }
-        catch (Exception ex)
-        {
-            logger.LogError(ex, "Failed to remove field {Field} from task.json at {Dir}", fieldName, jobDir);
-            return false;
-        }
-        }
+        return Write(path, updated, fileWriter);
     }
 
     /// <summary>
@@ -297,9 +264,10 @@ internal static class TaskJsonFile
     /// concurrent lane writer moved or deleted must make the rewrite fail, never
     /// re-create the folder around it (AGT-2867).
     /// </summary>
-    private static void Write(
-        string path,
-        Dictionary<string, object> value,
-        IAtomicJsonFileWriter? fileWriter = null) =>
-        (fileWriter ?? FileWriter).ReplaceExisting(path, JsonSerializer.Serialize(value, WriteOpts));
+    internal static string Write<T>(string path, T value, IAtomicJsonFileWriter? fileWriter = null)
+    {
+        var content = JsonSerializer.Serialize(value, WriteOpts);
+        (fileWriter ?? FileWriter).ReplaceExisting(path, content);
+        return content;
+    }
 }

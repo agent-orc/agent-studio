@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Text.Json;
 using AgentStudio.Deploy;
 using AgentStudio.Security;
 using Microsoft.AspNetCore.Hosting;
@@ -19,10 +20,31 @@ public sealed class DeployRecordEndpointTests : IDisposable
     private const string Route = "/api/operations/deploy-records";
     private readonly string _root = Path.Combine(Path.GetTempPath(), "deploy-record-" + Guid.NewGuid().ToString("N"));
     private readonly FakeTimeProvider _clock = new();
+    private string HistoryPath => Path.Combine(_root, "deployments", "deploy-records.json");
     private DeployRecordReport Open => new()
     {
         Id = "server-update", StartedAtUtc = _clock.GetUtcNow(), ToCommit = new string('b', 40),
     };
+
+    [Fact]
+    public async Task Partial_rollout_and_recovery_evidence_round_trip_through_history()
+    {
+        var report = Open with
+        {
+            EndedAtUtc = Open.StartedAtUtc.AddSeconds(150), Outcome = "partial",
+            Rollout = new("plan-64", "request-64", 150, "verified", "healthy", 30, "ownership-lost",
+                new() { ["gate"] = Open.ToCommit }, [], "pending", null, null, null, null, null, "pending"),
+        };
+        await using var host = Factory();
+        using var client = LocalClient(host);
+        using var result = await client.PostAsJsonAsync(Route + "/import", new[] { report });
+        result.EnsureSuccessStatusCode();
+        var row = Assert.Single((await Page(client)).Items);
+        Assert.Equal("partial", row.Outcome);
+        Assert.Equal("ownership-lost", row.Rollout?.RollbackState);
+        Assert.Equal(report.ToCommit, row.Rollout?.HostVersions?["gate"]);
+        Assert.Equal("pending", row.Rollout?.FirstPostMergeReceipt);
+    }
 
     [Fact]
     public async Task Only_workspace_operator_token_can_report_and_its_other_installation_writes_stay_forbidden()
@@ -141,6 +163,8 @@ public sealed class DeployRecordEndpointTests : IDisposable
         var closed = open with
         {
             EndedAtUtc = _clock.GetUtcNow(), Outcome = "rolled-back", OutageSeconds = 480, Steps = [step],
+            ExternalAvailability = [new("server_switch", open.StartedAtUtc, open.StartedAtUtc.AddMinutes(2), 120, 0, 0)],
+            HostConvergence = [new("server_switch", open.StartedAtUtc, open.StartedAtUtc.AddMinutes(2), 120)],
             Machines = ["host-a"], Components = ["api"], Version = "1.2", Note = "Previous API restored.",
         };
         using var finish = await resumed.PostAsJsonAsync(Route, closed);
@@ -150,12 +174,105 @@ public sealed class DeployRecordEndpointTests : IDisposable
         var row = Assert.Single((await Page(resumed)).Items);
         Assert.Equal("rolled-back", row.Outcome);
         Assert.Equal(480, row.OutageSeconds);
+        // AGT-4548: client availability and host convergence are reported separately.
+        Assert.Equal(closed.ExternalAvailability[0], Assert.Single(row.ExternalAvailability!));
+        Assert.Equal(closed.HostConvergence[0], Assert.Single(row.HostConvergence!));
         Assert.Equal(closed.Note, row.Note);
         Assert.Equal(closed.Machines, row.Machines);
         Assert.Equal(closed.Components, row.Components);
         Assert.Equal(step, Assert.Single(row.Steps!));
         Assert.Null(row.CardsInRange);
         Assert.NotNull(row.CardRangeDetail);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Submitted_notes_are_redacted_in_responses_and_on_disk_across_replays_and_restart(bool import)
+    {
+        var report = ReportWithNotes();
+        await using (var host = Factory())
+        using (var client = LocalClient(host))
+        {
+            for (var attempt = 0; attempt < 2; attempt++)
+            {
+                using var response = import
+                    ? await client.PostAsJsonAsync(Route + "/import", new[] { report })
+                    : await client.PostAsJsonAsync(Route, report);
+                response.EnsureSuccessStatusCode();
+                if (import)
+                    Assert.Equal(new DeployRecordImport(1 - attempt, attempt),
+                        await response.Content.ReadFromJsonAsync<DeployRecordImport>());
+                else
+                    AssertRedactedNotes(report, (await response.Content.ReadFromJsonAsync<DeployRecord>())!);
+                AssertRedactedNotes(report, Assert.Single((await Page(client)).Items));
+                AssertRedactedNotes(report, Assert.Single(JsonSerializer.Deserialize<DeployRecord[]>(
+                    await File.ReadAllTextAsync(HistoryPath), JsonSerializerOptions.Web)!));
+            }
+        }
+        await using var restarted = Factory();
+        using var resumed = LocalClient(restarted);
+        AssertRedactedNotes(report, Assert.Single((await Page(resumed)).Items));
+    }
+
+    [Fact]
+    public async Task History_masks_notes_in_existing_rows_and_the_next_write_persists_the_mask()
+    {
+        var report = ReportWithNotes();
+        Directory.CreateDirectory(Path.GetDirectoryName(HistoryPath)!);
+        var original = JsonSerializer.Serialize(new[] { report }, JsonSerializerOptions.Web);
+        await File.WriteAllTextAsync(HistoryPath, original);
+
+        await using var host = Factory();
+        using var client = LocalClient(host);
+        AssertRedactedNotes(report, Assert.Single((await Page(client)).Items));
+        Assert.Equal(original, await File.ReadAllTextAsync(HistoryPath));
+
+        using var response = await client.PostAsJsonAsync(Route, Open with
+        {
+            Id = "next-deploy", StartedAtUtc = report.StartedAtUtc.AddHours(1),
+        });
+        response.EnsureSuccessStatusCode();
+        var stored = JsonSerializer.Deserialize<DeployRecord[]>(await File.ReadAllTextAsync(HistoryPath), JsonSerializerOptions.Web)!;
+        AssertRedactedNotes(report, Assert.Single(stored, row => row.Id == report.Id));
+        var next = Assert.Single(stored, row => row.Id == "next-deploy");
+        Assert.Null(next.Steps);
+        Assert.Null(next.Note);
+    }
+
+    private DeployRecordReport ReportWithNotes()
+    {
+        var report = Open;
+        var marker = "gh" + "p_" + Guid.NewGuid().ToString("N");
+        return report with
+        {
+            EndedAtUtc = report.StartedAtUtc.AddMinutes(4),
+            Outcome = "succeeded",
+            Note = $"Retry after upstream timeout. Diagnostic used {marker} before reconnecting.",
+            Steps =
+            [
+                new("probe", report.StartedAtUtc, report.StartedAtUtc.AddMinutes(1), "failed",
+                    $"Probe timed out. password={Guid.NewGuid():N} elapsed=30s"),
+                new("retry", Note: "Probe passed after reconnecting."),
+                new("finish"),
+            ],
+        };
+    }
+
+    private static void AssertRedactedNotes(DeployRecordReport report, DeployRecord row)
+    {
+        Assert.Equal(report.Id, row.Id);
+        Assert.Equal(report.ToCommit, row.ToCommit);
+        Assert.Equal(report.StartedAtUtc, row.StartedAtUtc);
+        Assert.Equal(report.EndedAtUtc, row.EndedAtUtc);
+        Assert.Equal(report.Outcome, row.Outcome);
+        Assert.Equal("Retry after upstream timeout. Diagnostic used [REDACTED_CREDENTIAL] before reconnecting.", row.Note);
+        Assert.Equal(new[]
+        {
+            report.Steps![0] with { Note = "Probe timed out. password=[REDACTED] elapsed=30s" },
+            report.Steps[1],
+            report.Steps[2],
+        }, row.Steps);
     }
 
     [Fact]
@@ -211,6 +328,9 @@ public sealed class DeployRecordEndpointTests : IDisposable
             row with { EndedAtUtc = row.StartedAtUtc.AddSeconds(-1), Outcome = "rolled-back" },
             row with { Steps = [null!] }, row with { Steps = [new("check", row.StartedAtUtc.AddSeconds(-1))] },
             row with { Machines = [" "] },
+            row with { ExternalAvailability = [new("server_switch", row.StartedAtUtc, row.StartedAtUtc, 1, 2, 0)] },
+            row with { ExternalAvailability = [new("", row.StartedAtUtc, row.StartedAtUtc, 1, 0, 0)] },
+            row with { HostConvergence = [new("server_switch", row.StartedAtUtc, row.StartedAtUtc, -1)] },
         })
         {
             using var response = await client.PostAsJsonAsync(Route, invalid);

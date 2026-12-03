@@ -102,18 +102,26 @@ public static partial class RemoteCommitAttributionGuard
         var mergeOnlyContinuation = previousShas.Count > 0
             && newCommits.All(commit => commit.IsMerge)
             && (newCommits.Count > 0 || continuationRange);
-        if (continuationRange && !mergeOnlyContinuation)
+        // AGT-4695: the persisted chain can be empty while the delivery still
+        // carries the card's own commits from an earlier attempt (AGT-4640: an
+        // unchanged redelivery whose round added only a develop sync merge).
+        // Such a continuation range is attributable only from task-owned
+        // commits; a sync merge of the integration branch is never the basis.
+        var orphanContinuation = continuationRange && previousShas.Count == 0;
+        if (orphanContinuation && !commits.Any(commit => !commit.IsMerge))
+            return new RemoteCommitAttributionResult(true, [], null);
+        if (continuationRange && !mergeOnlyContinuation && !orphanContinuation)
             return Rejected($"Remote commit attribution rejected for '{expected}': the continuation range carries new commits that are not integration merges.");
-        if (mergeOnlyContinuation)
+        if (mergeOnlyContinuation || orphanContinuation)
         {
             var missing = commits.Where(commit => !commit.IsMerge
                 && !IsOwnedFallbackCommit(commit, expected)
                 && !TaskKeyPattern().Matches(commit.Subject).Cast<Match>().Any(match =>
                     string.Equals(match.Value, expected, StringComparison.OrdinalIgnoreCase)))
                 .Select(commit => $"{commit.ShortSha} ({commit.Subject})").ToList();
-            missing.AddRange(newCommits.Where(commit => commit.ParentShas.Count < 2
+            missing.AddRange(newCommits.Where(commit => commit.IsMerge && (commit.ParentShas.Count < 2
                     || mergeParentOnIntegration is null
-                    || commit.ParentShas.Skip(1).Any(parent => !mergeParentOnIntegration(parent)))
+                    || commit.ParentShas.Skip(1).Any(parent => !mergeParentOnIntegration(parent))))
                 .Select(commit => $"{commit.ShortSha} ({commit.Subject}; merge parent is not on the integration branch)"));
             if (missing.Count > 0)
                 return Rejected($"Remote commit attribution rejected for '{expected}': commits lacking task attribution: {string.Join(", ", missing)}. The next round must publish task-owned commits without merging develop itself.");
@@ -122,7 +130,7 @@ public static partial class RemoteCommitAttributionGuard
         foreach (var commit in commits)
         {
             if (RunnerSalvageCommit.IsTeardownFor(commit.Body, expected)) continue;
-            if (mergeOnlyContinuation && commit.IsMerge) continue;
+            if ((mergeOnlyContinuation || orphanContinuation) && commit.IsMerge) continue;
             if (ForeignKeyInSubject(commit.Subject, expected, referencedKeys) is { } foreign)
             {
                 return Rejected(
@@ -144,6 +152,22 @@ public static partial class RemoteCommitAttributionGuard
         }).ToList();
         return new RemoteCommitAttributionResult(true, attributed, null);
     }
+
+    /// <summary>
+    /// AGT-3968 / AGT-4695: true when the exact pickup range of a delivery
+    /// cannot be the basis of its attribution and the integration merge-base
+    /// range must be inspected instead. That is an empty pickup range of a card
+    /// with a chain (a round that added nothing), and any pickup range without
+    /// a task commit of its own (only develop sync merges, or nothing) when the
+    /// persisted chain is empty: the card's earlier commits that the delivery
+    /// still carries are the basis then, never the sync merge alone.
+    /// </summary>
+    public static bool NeedsContinuationRange(
+        IReadOnlyCollection<GitCommitInfo> pickupRange,
+        IReadOnlyCollection<TaskCommitInfo> persistedChain)
+        => persistedChain.Count > 0
+            ? pickupRange.Count == 0
+            : pickupRange.All(commit => commit.IsMerge);
 
     /// <summary>
     /// AGT-3968: true when <paramref name="commits"/> records the result SHA

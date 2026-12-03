@@ -22,7 +22,8 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 
 | Need | Command |
 |---|---|
-| Wake when a decision is needed; one watcher at a time | `studio-op watch` (watcher lease plus a local lock, decision stream with a saved cursor, exit code per event class) |
+| Monitor board and batch changes continuously | `studio-op watch` polls snapshots for lane changes, new escalations and newly red gates. It uses the first snapshot as its baseline and exits 0 on Ctrl-C or timeout. |
+| Wake on the next actionable decision-stream event | `studio-op watch --decisions` resumes from its saved cursor, prints the first actionable event and exits with that event's class code. |
 | Batch gate state, pending pushes, eject | `studio-op triage`, `studio-op eject <card>` |
 | Continue round from the card's result ref | `studio-op continue <card> --prompt-file <file>` |
 | Lane moves and acceptance | `studio-op move <card> <lane>`, `studio-op accept <card>` (green evidence and no open decision, OA-D5) |
@@ -33,11 +34,16 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Write down why | `studio-op log append`, `studio-op log` |
 | Know what it may do | `studio-op auth status` |
 
+Both watch modes use a local lock and the server's watcher lease. See the
+[decision watcher](setup/studio-op.md#decision-watcher) for resume options.
+
 Card writes take the attention lease and send `If-Match` as described below.
-`studio-op move` refuses the accepted lanes; acceptance goes through
-`studio-op accept`, which reads the card and
-`GET /api/tasks/{id}/review-projection` first and refuses red, missing or
-disputed evidence, decision cards and open decisions with exit 7.
+`studio-op move` refuses the accepted lanes. `studio-op accept <card>` reads the
+card and its fresh review projection at `GET /api/tasks/{id}/review-projection`
+before requesting completion. Red, missing or disputed evidence, decision
+cards and open decisions return `accept-refused` with exit 4. A missing card
+returns exit 3. Studio enforces its completion checks on the move. See the
+[CLI exit codes](setup/studio-op.md#exit-codes) for other outcomes.
 
 ## Capacity
 
@@ -55,6 +61,14 @@ as the model selection service answers that question now: `outcome`
 thinking level, the `reason`, and `nextResetAt` (when a wait asks again or a
 fallback may return). The forecast is a selection preview and writes no
 selection ledger entry. The usage detail's Capacity section renders this list.
+`reviewParallelism` (AGT-4653, workspace readers only) is the adaptive review
+advisor's last evaluation: the live `raiseQueueDepthThreshold` beside
+`defaultRaiseQueueDepthThreshold`, `baselineParallelism`, `raiseOnStagnation`,
+`gateReserveCores`, the shared `queueDepth` and `queueStagnant`, and `hosts[]`
+with one recommendation per review executor (`action`,
+`recommendedParallelism`, `reason`, `machineKey`, `gateColocated`,
+`planeCpuCores`, `loadPerCore`). The Capacity section shows it under Review
+parallelism and flags a threshold above the default.
 
 The route accepts an operator or viewer token with `project.read`. Card
 fallbacks, waits, and pins are limited to projects it can read. Installation
@@ -288,7 +302,9 @@ Read the receipt with
 `GET /api/operator/attention/{project}/receipts/{receiptId}` using
 `project.read` in that project. The receipt records the actor, written
 reason, UTC time, source revision, target lane, and available approval,
-grant, audit and timeline references. Its status is `recorded` while an
+grant, audit and timeline references, plus a bounded set of source evidence
+links from the preview. In the Decision Desk, use **Reopen receipt** to
+return to the server record from a new browser session. Its status is `recorded` while an
 admitted command is in progress, `pending-approval` while it awaits the
 approval handoff, `applied` once its effect is known, or `refused` or
 `failed` with the owning operation's reason. An applied send-back reports
@@ -303,6 +319,47 @@ lane and follow-up status and finishes the corresponding review records.
 A saved follow-up can still require a Ready move. A key reused with different
 terms returns 409. A new submission against stale card or occurrence evidence
 returns 412.
+
+The Decision Desk uses the native decision owner for other questions. The
+`decide` action on a native decision includes the required decider and a
+`cardRevision`. Send that revision in `If-Match` when submitting the option ID
+and rationale to `POST /api/tasks/{jobId}/decision`. That endpoint also accepts
+older clients that omit the header. A mismatched revision is refused before
+the choice is recorded. Dossier choices use the existing `record-only`
+prepare/confirm flow with the Dossier revision or fingerprint, preserving
+other responses in the document.
+
+### Protected steps in the Decision Desk
+
+The selected detail can include `personStep` with the current subject, the
+authority needed, an owning link or request route, non-secret evidence and
+the status Studio reads on refresh. Publication handoffs use the live
+acceptance explanation. If a covering check is running, the detail names its
+run and tested SHA. A signed-in Owner or Operator with project access and
+workspace operation scope can record independent passing proof at
+`POST /api/projects/{project}/operator-candidate-verifications`. The response
+reports whether proof was recorded for each named card. A covering pass
+restores the delivery to the normal acceptance authority.
+
+For a combined networked Studio, configure `DecisionDesk:PersonaActivations`
+with `Project` (the registered project ID), `Card` (the escalated card key)
+and `PersonaId` (the Team catalogue ID). Studio reads the persona in the
+card's workspace. Configure `DecisionDesk:CodingHosts` with `Project`,
+`Card`, `HostId`, and `Provider` (`claude` or `codex`). `RunnerId`
+optionally pins a known principal's public runner ID. Set
+`ProviderSignInPath` to `runner-polled` when the host uses First-run
+checklist for provider consent. The combined profile observes the issued
+principal and its host heartbeat.
+
+For a standalone Task Server, the host requests appear as installation
+rows for workspace operators. Set `HostId` and `Provider` on each
+`CodingHosts` entry. The default `RunnerId` is the host ID. Studio reads the
+configured Task Server's principal and enrolment records, then the named
+runner's provider capability. The enrolment instruction uses the current
+ledger generation when the coding binding is missing. Remove the configured
+request when the observed handoff has been reviewed. The standalone desk
+routes serve these installation rows and leave card storage and protected
+writes with their existing owners.
 
 ## Magazine
 

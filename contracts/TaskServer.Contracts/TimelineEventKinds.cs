@@ -376,6 +376,10 @@ public static class TimelineEventKinds
     /// escalated this card without a session-bound orchestrator tick.
     /// </summary>
     public const string AcceptanceRailActed = "acceptance_rail_acted";
+
+    /// <summary>A corrective follow-up linked to the original acceptance receipt.</summary>
+    public const string AcceptanceCorrectionRecorded = "acceptance_correction_recorded";
+
     /// <summary>
     /// AGT-2824: the bounded gate-environment ladder replayed the integration
     /// for an unchanged delivery SHA, reusing its passed review instead of
@@ -502,6 +506,9 @@ public static class TimelineEventKinds
     /// executor, host, subject, and source run.
     /// </summary>
     public const string ReviewAttemptClaimed = "review_attempt_claimed";
+
+    /// <summary>First host refusal before delivery of this review lease.</summary>
+    public const string ReviewClaimDeferred = "review_claim_deferred";
     public const string ReviewTargetMergeConflict = "review_target_merge_conflict";
     public const string ReviewClaimPauseScoped = "review_claim_pause_scoped";
     /// <summary>

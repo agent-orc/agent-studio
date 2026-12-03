@@ -48,15 +48,44 @@ namespace. Existing `ReviewBase` trait checks and the standalone engine
 contract remain in the plan. An unavailable delivery diff retains the required
 command. A known documentation-only diff keeps its usual plan.
 
+When the planner can prove that a selected .NET class is wholly excluded by
+its command filter, it removes that class selector. A slice with no remaining
+selectors is omitted. Ambiguous matches, including runnable methods with the
+selected name or linked test sources outside the indexed directory, keep the
+selector. The fixed guard and review-base commands retain their coverage.
+Machine-bound tests follow the declared suite's filter.
+
+A successful VSTest command that explicitly reports no match records
+`EmptyTestSelection` as not applicable. The verdict includes the full filter
+even when VSTest abbreviates it in the console. A silent exit still needs a
+report. Required classes still need completed case receipts.
+
 The runner records the filter, checkout and tree, VSTest report digest, and
 individual case outcomes. Every required class must have an executed case.
 Missing, aborted, empty or mismatched evidence leaves the measurement
 incomplete. A red run uses the same selection on the merge base and in a clean
 candidate repeat. Candidate-only assertions use the existing bounded controls.
 For a theory, the exact method filter selects its rows and the receipts must
-show the same row failing on the candidate and passing on the base. Inherited
-failures retain the integration-branch decision. The integration and deployment
-verification settings continue to govern their existing checks.
+show the same row failing on the candidate and passing on the base. A completed
+VSTest report can include xUnit failure notices for cases recorded as failed.
+Inherited failures are named in the verdict and allow delivery to continue.
+The branch-health reporter alerts once per red transition for the frozen
+required command, even if its position in the plan changes. The integration
+and deployment verification settings continue to govern their existing checks.
+
+The running server reads additive fields in the Studio review inventory,
+project execution definition and test quarantine with a warning naming the
+file and reader version. The review plan retains the known checks and lists
+the warnings with its suite selection. An unreadable fixed-check inventory
+also appears in the review report as a skipped check set. Direct and batch
+integration log compatibility warnings against the candidate commit using
+the integrating server's readers. Project definition authoring stays strict.
+
+A plan failure during hand-out relinquishes that lease and records the error
+on the attempt. The same poll can serve another card. The server persists
+the retry time for failed hand-outs, successor plans and missing-attempt
+recovery. After retries at one and three minutes, the scheduler parks the
+card with the last failure reason.
 
 ## Deterministic measurement dispositions (AGT-4099)
 
@@ -103,7 +132,12 @@ integration-branch diagnoses; losing the proof cannot turn the mixed run into a
 pass. Inference respects the frozen comparison mode and known backend diff
 scope. Grading uses the original candidate failure set when it is available.
 A failure first seen in the clean repeat cannot supply an original assertion.
-A clean repeat that passed keeps its existing disposition.
+When a named candidate failure has a green baseline and its clean repeat passes,
+one more isolated repeat resolves the split. A matching failure in two of the
+three candidate runs carries the test name and counts into the blocking verdict.
+Two observed passes retain the initial failure as a nonblocking concern. The
+confirmation uses the existing diff, quarantine and exact-test attribution rules.
+A stopped plan retains verdicts for the commands and aspects that finished.
 
 When a deterministic command is red on a stale merge base and the fetched target
 has advanced, the review host measures the command on a clean target checkout.
@@ -265,6 +299,12 @@ Local and remote coding prompts share the
 with the stock code-quality aspect. Authors check the intended merge-base diff
 and record brief citations for applicable checks in existing delivery evidence.
 The review applies the same severity criteria to its supplied material.
+When a public contract changes, coding authors also compare each changed
+operation's caller and handler with the exact reference paragraph and cite
+that coverage in the same delivery evidence. The check covers only changed
+clauses and skips internal-only refactors. The author checklist and the
+documentation-impact aspect use the same
+[severity rules](../../../prompts/runtime/documentation-impact-severity.md).
 
 ### Where the shared prefix reaches Claude (AGT-3971)
 
@@ -385,6 +425,21 @@ token statistics and are omitted from USD samples. The project overview and
 usage cockpit show the same read-only tiles and link each tile to the matching
 review rows. Miss-rate feedback awaits AGT-3269.
 
+### Delivery size per settled review (AGT-4660)
+
+The runner fills `report.workspace.changedPaths` as diagnosis scope, mostly
+when a semantic aspect blocks; a passing report usually leaves it empty. The
+server therefore records `changeSize` on every settlement journal entry,
+whatever the outcome: `changedPathCount` and `changedLineCount` (added plus
+deleted lines) from `git diff base...result` in the project repository. The
+base is the reviewed merge base, else the plan's integration ref. A result
+already contained in its target keeps only the runner's delivery path count
+(`source: report-paths`); a delivery that cannot be measured is stored as
+`source: unavailable` with its `reason`. The member is derived evidence
+outside every journal hash. Entries written before it load unchanged, and
+`RemoteReviewSettlementReconciler` measures a completed entry without it
+once on replay.
+
 ## Deep review selection (AGT-3268)
 
 `RemoteReviewPlanBuilder` freezes a `deepReviewDecision` receipt on each coding
@@ -408,7 +463,11 @@ raises the effort. A capped route can suppress
 discretionary review, but a critical review retains its floor and waits for
 quota. Ordinary quota fallback defers to the frozen route. An explicit operator
 fallback switch follows the existing admission policy.
-Quota-deferred attempts have a short claim cooldown so other queued reviews can run.
+When admission refuses a selected lease, the attempt returns to pending. Other
+executors can claim it after five seconds. Each refusing executor waits one
+minute from its own refusal, including after restart. Other reviews can still run.
+The card timeline records the first refusal it can append for the attempt.
+If that append fails, the server logs the reason and the lease stays released.
 The AGT-3068 rules editor accepts the `deep-review` trigger with numeric
 `review.changed-lines`, `review.previous-blocks`, `review.gate-failures`, and
 `review.delivered-rounds` facts. A matching `prepare` rule selects review;
@@ -625,6 +684,25 @@ historical claims, stale briefs, wrong aspects and missing reports across
 policy, authority, settlement and completion boundaries.
 
 ## Concern fix and scoped re-review contract
+
+Remote Review uses one code-quality reviewer by default. To enable verification,
+turn on the Code quality verifier step (`aspect-code-quality-verify`) for the
+selected project pipeline. In that mode, `aspect-code-quality` configures the
+finder and defaults to GPT-6.2 Sol with high reasoning. Existing finder overrides
+still apply. The verifier step defaults to Claude Opus 5.5 with medium effort.
+Plans freeze both routes. The verifier
+inspects the delivery checkout and returns a verdict for each proposed blocker.
+A confirmed blocker needs a source location on the cited changed file.
+Unconfirmed findings and findings the verifier could not check settle as
+`quality-uncorroborated` concerns. A disabled or unavailable verifier is visible
+in the aspect summary.
+
+The settlement retains the original finder verdict, the verifier verdict,
+citation and disposition for each claim, and the historical list-price estimate
+for review model calls, including a code-quality subtotal. Missing usage or
+pricing leaves the affected estimate unknown. The cost records whether it used
+a configured model ID because the provider omitted the observed model. Frozen
+plans without a verifier retain their original code-quality verdict contract.
 
 `ReviewFollowUpPolicy` is the plane-neutral decision used by local aspect review
 and Remote Review. A blocking verdict uses the review-finding route while its
@@ -850,6 +928,9 @@ delivery when the immutable run is ready and an applicable retry budget remains.
 The sweep uses the existing retry operation, which checks the park receipt and
 task write before restoring Auto Review and starting a new ReviewAttempt.
 `POST /api/tasks/{jobId}/review/retry` remains available for an unchanged park.
+It also recognizes an exhausted `TestReportUnavailable` park backed by the
+current delivery's accepted infrastructure report. Its successor freezes a
+fresh plan for the same result SHA.
 The card links the intervention receipt. Its Undo restores Auto Review only while the
 park's lane entry, card write and attempt identities still match the receipt.
 Undo does not start a review. The receipt directs the operator to **Retry review**
@@ -1046,14 +1127,22 @@ verdict naming the missing after evidence. Nonvisual changes skip this aspect.
 
 `runner/RemoteReviewWorkspace.cs` materializes the immutable delivery
 Result-SHA in a disposable candidate checkout. Before the first semantic aspect
-runs, it freshly fetches the frozen plan's integration ref and resolves the Git
-merge-base between that ref and the Result-SHA. It then appends the same
-authoritative material to every semantic aspect prompt:
+runs, it fetches the frozen plan's integration ref and resolves its merge base
+with the Result-SHA. This is the baseline for deterministic checks and records
+target containment. Semantic aspects receive the target tip, merge base,
+containment, delivery base, Result-SHA, changed paths and unified delivery diff.
 
-- the integration ref, resolved merge-base SHA, and delivery Result-SHA;
-- the changed-file list from `git diff --name-only <merge-base> <result-sha>`;
-- the unified delivery diff from
-  `git diff --find-renames --unified=3 --full-index <merge-base> <result-sha>`.
+For an uncontained result the delivery base is the target merge base. Once
+the target contains the result, the review claim supplies the original range
+from the earliest accepted review with matching subject, source run, repository,
+head and integration ref. The executor verifies its merge base against that
+review's recorded target tip. In the absence of such a receipt, the fenced
+source run's immutable envelope can supply its checkout base. The executor
+checks its ancestry before reading the diff. An attested empty range yields
+zero paths. Missing provenance or a base that fails verification yields
+`DeliveryRangeUnavailable`. The same delivery paths support semantic citations
+and visual evidence checks. An independent measured product failure retains
+its existing disposition.
 
 Both diffs run with pinned settings (`MergeBaseDiffMaterial.PinnedConfiguration`:
 no prefix overrides, no colour, no textconv, full object names in `index`
@@ -1061,7 +1150,7 @@ lines), so the bytes do not depend on the Git configuration or object count of
 the host that computes them.
 
 Since AGT-3318 the material is a diff object (AGT-3017 D1) keyed by repository,
-merge-base SHA, Result-SHA, options and renderer version. The fenced source
+delivery base SHA, Result-SHA, options and renderer version. The fenced source
 facts producer on the coding runner host computes it at result handoff, with
 path history and blame for the touched files, and publishes it to the Task
 Server (`/api/v1/source-facts/{repositoryId}/diffs`). The review reads that
@@ -1366,10 +1455,15 @@ cancels an active slot.
 ceiling until the first advertisement is answered and remains the fallback for
 an older server; a later file change does not replace the recommendation. It
 still bounds the recommendation from above: the capability-advertisement
-endpoint clamps `AdaptiveReviewParallelismAdvisor`'s one global number to each
-executor's own registered bootstrap before answering `RoleMaxParallelism`, so
-one host's declared capacity is never exceeded (AGT-2848). The advisor's input
-also includes the freshest review-role plane budget: role `cpu.max`, host cores,
+endpoint clamps the executor's own `AdaptiveReviewParallelismAdvisor`
+recommendation to its registered bootstrap before answering
+`RoleMaxParallelism`, so one host's declared capacity is never exceeded
+(AGT-2848). Since AGT-4653 the advisor keeps one recommendation per review
+executor and evaluates it from that executor's own host snapshot, so a saturated
+host holds only itself. Executors that report one placement (`KernelId`, else
+`ParentMachineId`) share that machine's cores, and a co-located gate executor
+reserves `GateReserveCores` (default 4) for merge checks before any of them
+raises. The advisor's input per executor is its review-role plane budget: role `cpu.max`, host cores,
 the unchanged per-worker envelope, rolling review duration, and role
 `throttled_usec` share, plus load per core and available memory from the same
 host snapshot. The ceiling never exceeds one worker per documented 2-core
@@ -1380,8 +1474,19 @@ throttling, high load per core, low available memory, or a rolling duration
 regression against the duration at the baseline. `RaiseOnStagnation: false`
 also holds a stagnant queue at the threshold. Saturation lowers a
 recommendation above the configured baseline one step per lower cooldown, even
-with a backlog. The decision reason, including host saturation, is returned by
-`GET /api/runner/auto-review-parallelism-recommendation`. The runner
+with a backlog. The live settings (raise threshold first) and each executor's
+decision reason, including host saturation, are returned by
+`GET /api/runner/auto-review-parallelism-recommendation` and shown in the
+capacity section of the usage detail (`GET /api/operator/capacity`,
+`reviewParallelism`).
+
+A drained capability pauses every claim of the executor only when every review
+needs it (whole-host keys and the role's own keys such as repository access or
+dependency preparation). A drained model or aspect capability (`cli-execution:*`,
+`provider-auth:*`, `model-acceptance:*`, `review:vision`,
+`review:codex-checkout-read`) is removed from the executor's admitted capabilities
+instead, so only reviews that need it wait and the executor keeps claiming the
+rest (AGT-4653). The runner
 applies the same role-quota clamp locally before claiming. Queue input is the
 combined backlog of the legacy post-processing queue and current
 attempt-authority ReviewAttempts in state Pending (`GET
@@ -1400,7 +1505,8 @@ Remote Review runs one attempt's planned commands in two phases
 `docs/review-gate-packages/index.html`, decision PK7, option X-B):
 
 1. **Tool commands** (build, tests, lint and every other non-agent command) run
-   one after another, as before. An exception in this phase (for example
+   first, in dependency order (see
+   [Tool steps side by side](#tool-steps-side-by-side-agt-4654)). An exception in this phase (for example
    `ToolUnavailable`, `CommandStalled`, `NoCpuProgress`) ends the attempt before
    any agent aspect starts. A product failure of a tool command still lets the
    aspects run, as the serial loop did.
@@ -1431,6 +1537,59 @@ The aspects share the attempt's one review slot. Host admission
 unchanged and counts attempts, not aspects, so the number of aspect calls and
 their tokens per review stay the same; only the provider's concurrent peak per
 attempt rises, bounded by the cap.
+
+## Tool steps side by side (AGT-4654)
+
+Research card AGT-4644 measured 15.3 of 18.1 minutes per review in tool steps
+that ran strictly one after another. The plan now says which tool steps read
+the output of which earlier ones, and the executor runs the others at the same
+time inside the attempt's slot.
+
+- **Marks.** `RemoteReviewPlanBuilder.Build` sets `ReviewCommandDto.DependsOn`
+  on every tool step through `ReviewToolStepDependencies.Mark`. A .NET build
+  waits for every earlier .NET step; `dotnet test --no-build` waits for the
+  .NET builds and for earlier runs of the same test project; Node steps (npm,
+  npx, ng, also behind a wrapper script) keep their order among themselves;
+  any other step, a step that mixes toolchains, and anything that publishes,
+  starts containers or runs end-to-end tests is opaque and keeps the serial
+  order around it. Shell classification checks the whole invocation. Compound
+  commands and unrecognized wrappers keep that serial order. Recognized wrapper
+  bodies are checked at the plan commit. A plan without marks (older plans,
+  other plan sources) runs serially. `RemoteReview:ParallelToolSteps=false`
+  turns marking off.
+- **Capability.** A sealed step with a mark requires
+  `review:tool-step-dependencies`, which current review executors register,
+  so an executor that predates the field is never handed such a plan.
+- **Envelope.** At most `RUNNER_REVIEW_TOOL_STEP_PARALLELISM` steps run at once
+  (default `3`; also capped by the envelope's cores, `TEST_ENVELOPE_CORES`, and
+  by four lanes). Each running step holds a lane: its own `TMPDIR` below the
+  attempt temp root (`c`, `c1`, `c2`, ...), its own part of the attempt's
+  eight leased ports (`AGENT_REVIEW_PORT_BASE`, `AGENT_REVIEW_PORT_COUNT`), and
+  a share of the envelope's cores that never adds up to more than the
+  envelope. The share sets the step's cgroup `cpu.max`,
+  `DOTNET_PROCESSOR_COUNT` and the `-maxcpucount` of its MSBuild commands, so a
+  build alone uses the whole envelope instead of the frozen cap of 2. The plan,
+  its digest and the evidence keep the frozen arguments.
+- **Shared state.** Only a step's own candidate process overlaps with other
+  steps. Subject checks, dependency preparation, baseline comparisons, clean
+  repeats, report retries, evidence and checkpoints run while the step holds
+  the attempt's single turn, as in the serial loop.
+- **Combined test runs.** Marked focused runs of one test project that differ
+  only in `--filter "..."` and wait for the same other steps run once with
+  `(filter A)|(filter B)` and a VSTest report. A step takes that result only
+  when the run passed cleanly and a passing case in the report proves the
+  step's full filter. A simple `FullyQualifiedName` predicate can be verified
+  from the TRX test definition and receives `mergedTestRun` evidence. Steps
+  with other filters or without a proven match run on their own, as do all
+  steps in a failed combined run.
+- **Failure.** The first exception stops the phase like the serial loop: no
+  further step starts, running steps are cancelled, and that exception is the
+  one reported. `RUNNER_REVIEW_TOOL_STEP_PARALLELISM=1` restores the serial
+  loop and runs every filter on its own.
+- **Guard.** `ReviewToolStepSchedulerTests` and
+  `RemoteReviewWorkspaceTests.Independent_tool_steps_overlap_with_their_own_temp_path_and_port_range`
+  (category `Guard`) fail when two concurrent steps share a port range or a
+  temp path.
 
 ## Infrastructure retry scheduling
 
@@ -2155,6 +2314,90 @@ frameworks, and test discovery properties still disable deferral. Changes to
 or `backend/OrchestratorApi.csproj` also disable it. The frozen plan records
 the rule that disabled deferral, and the card's review tool gate cites it.
 
+## Operator full verification receipts
+
+From a clean candidate checkout on the Linux gate host, with the candidate's
+frontend dependencies installed, run this command.
+
+```bash
+scripts/operator/fastpath-verify-full.sh "$(git rev-parse HEAD)" /home/agent/fastpath/verification
+```
+
+The entry point runs the full operator step sequence, including the default
+frontend order and seeds 3641 and 1110. It writes a unique attempt directory
+containing `receipt.json`, the full `verify-full-<sha>.log`, raw test reports,
+and a review-format `timing.json` beside each readable TRX. Archive that entire
+directory. The receipt gives the candidate commit and tree, each command and
+filter, and separate first-failure and final-result timestamps. Frontend
+entries include the Angular test bundle and Vitest runner durations.
+Each order uses a separate Angular compilation and a fresh Vitest run.
+Angular 21.2 keeps the compiled test artifacts and generated setup inside its
+unit-test executor. Revisit compilation reuse when Angular exposes a supported
+way to run those artifacts again with a fresh Vitest configuration.
+
+Exit 0 means green, exit 1 means red, and exit 2 means incomplete. A caught
+interrupt uses the conventional signal exit code and records an incomplete
+receipt. An attempt that ends before finalization still has its last incomplete
+receipt checkpoint. An aborted test host, missing report, stale Vitest report,
+or empty selection is incomplete, even if a report contains some passing cases.
+
+Gate wall time comes from one monotonic interval. Child wall times and summed
+case times are available for attribution. Host snapshots include CPU affinity,
+readable cgroup v2 quota and throttling data, load, CPU pressure, and the largest
+reaped child's peak RSS.
+
+### Two-lane verification pilot
+
+The serial schedule is the default. The opt-in overlap schedule starts both
+lanes after a green .NET restore and build. The frontend lane runs its build,
+default order, seed 3641, seed 1110, and lint in sequence. The .NET lane
+runs the backend suite, engine suite, and the backend, runner, and Task Server
+guards in sequence. The lanes share the candidate checkout. Angular and npm
+own the frontend build and cache outputs, and the .NET lane uses the built
+assemblies with `--no-build`. Each lane gets a private temporary directory,
+log, and per-step reports. The full log still records both lanes.
+
+Use the same gate account for all trials. Its host lock serializes attempts
+across worktrees. Before the pilot, provide a dedicated cgroup v2 subtree with
+finite `cpu.max` and `memory.max`, at least two CPU equivalents, and enabled
+`cpu` and `memory` subtree controllers. Give the gate account permission to
+create and remove descendants, move its launched children from its current
+cgroup into the subtree, and kill interrupted children. Keep other workloads
+out of the reserved subtree. The build uses the full budget. Each post-build
+lane receives half the CPU and memory limit in both schedules. If the
+reservation cannot be acquired before starting the checks, the receipt gives
+the reason and the gate uses the existing serial order.
+
+On the prepared candidate checkout, set `VERIFY_CAPACITY_ROOT` to that cgroup
+path. Run the pair in the foreground with a timeout that fits the gate host.
+
+```bash
+candidate="$(git rev-parse HEAD)"
+scripts/operator/fastpath-verify-full.sh "$candidate" /home/agent/fastpath/verification \
+  --schedule serial --capacity-root "$VERIFY_CAPACITY_ROOT"
+scripts/operator/fastpath-verify-full.sh "$candidate" /home/agent/fastpath/verification \
+  --schedule overlap --capacity-root "$VERIFY_CAPACITY_ROOT"
+```
+
+For the pilot decision, collect at least five pairs and alternate which
+schedule runs first. Match candidate commit and tree, toolchain, prepared
+cache and build conditions, resource budget, and host load band within each
+pair. Use `schedule.used` and `capacity` to exclude fallbacks from the
+comparison. Compare the median final `wallSeconds`, the time to
+`firstFailure` on red runs, `peakMemory`, and the required step verdicts.
+With reserved capacity, the peak is the kernel's aggregate cgroup peak for
+the attempt, including the build. The receipt also gives each lane's peak.
+Without capacity the receipt labels its memory figure as largest reaped
+child RSS. Keep serial as the default until complete matched trials show an
+improvement without more interruptions or missing results.
+
+Release requires exit 0 and a finalized green receipt for the exact commit
+and tree being deployed. A failed prerequisite blocks the lanes, and green
+requires each planned step exactly once with its required evidence. Missing
+reports, interrupted commands, capacity failures during a run, and a changed
+candidate checkout block release. Preserve the whole attempt directory for
+both green and failed trials.
+
 ## No-change results skip the tool gates (AGT-3079)
 
 A result that changes no path against its merge base with the integration ref
@@ -2456,3 +2699,23 @@ is a completed empty guard selection, even when the delivery adds test files.
 It records no passing tests. Silent commands, nonzero exits and empty ordinary
 or acceptance test selections still require a completed-test report. Guard
 failures retain the existing failure-name comparison against the baseline.
+
+## Decision Desk gap transfer
+
+On an eligible Human Review delivery, **Accept and move gap** previews the finding and its reviewed result, the same-project destination, the remaining work, the acceptance criterion and the reason for accepting now. An operator can create a task in Preparation or select a queued card. An exact settlement link is reused when available. The destination shows the source obligation in Evidence, and a new card also includes it in its prompt.
+
+The Decision Desk records both task links before it revalidates the delivery and asks DD-03 to complete it. A requirement-fit or concept-fit exception requires authorized override. A delivery that needs integration must have covering publication verification. If completion is held, the receipt links to the follow-up and Refresh and retry gap transfer reloads the same obligation.
+
+## Non-blocking reviewers
+
+In Deploy / Run steps, open a delivery review aspect and choose a model under
+**Non-blocking reviewer** for the selected pipeline type. The setting defaults
+to **Off**. The review plan freezes both model routes. The additional model
+reviews the same delivery material in the aspect's worker slot. If an aspect
+has an additional reviewer, the pair runs again when a new review would
+otherwise carry the aspect forward.
+
+The settled report and the card's Result view identify both reviewers. An
+additional reviewer's block appears as a concern. Its findings and execution
+errors are informational. Only the primary aspect verdict feeds grading,
+delivery admission, and automatic fix rounds.

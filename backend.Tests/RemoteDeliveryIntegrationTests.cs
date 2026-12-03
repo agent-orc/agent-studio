@@ -631,6 +631,49 @@ public sealed class RemoteDeliveryIntegrationCoordinatorTests
         Assert.Equal(1, rounds);
     }
 
+    /// <summary>
+    /// AGT-4693: after a restart the recovery paths enqueue in whatever order
+    /// they run. The startup hold keeps the lane from starting until the
+    /// rebuild is done, so it still integrates the oldest delivery first.
+    /// </summary>
+    [Fact]
+    public async Task Startup_hold_rebuilds_the_lane_in_delivery_order_whatever_the_enqueue_order()
+    {
+        var integrated = new List<string>();
+        var coordinator = new RemoteDeliveryIntegrationCoordinator(request =>
+        {
+            lock (integrated) integrated.Add(request.JobId);
+            return Task.FromResult(MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged,
+                mergedSha: new string('a', 40)));
+        }, NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance);
+        coordinator.HoldForStartupRecovery(TimeSpan.FromMinutes(1));
+
+        var newest = coordinator.EnqueueAsync(Request("newest", 30));
+        var oldest = coordinator.EnqueueAsync(Request("oldest", 10));
+        var middle = coordinator.EnqueueAsync(Request("middle", 20));
+        await Task.Delay(100);
+        Assert.Empty(integrated);
+        Assert.True(coordinator.HoldsDelivery("project", "newest"));
+        Assert.True(coordinator.HoldsDelivery("project", "oldest"));
+        Assert.False(coordinator.HoldsDelivery("project", "unknown"));
+
+        coordinator.ReleaseStartupRecovery();
+        await Task.WhenAll(newest, oldest, middle).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(["oldest", "middle", "newest"], integrated);
+        Assert.False(coordinator.HoldsDelivery("project", "oldest"));
+    }
+
+    [Fact]
+    public async Task Startup_hold_expires_on_its_own_so_a_missing_release_cannot_stop_the_lane()
+    {
+        var coordinator = new RemoteDeliveryIntegrationCoordinator(_ =>
+            Task.FromResult(MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged,
+                mergedSha: new string('a', 40))), NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance);
+        coordinator.HoldForStartupRecovery(TimeSpan.FromMilliseconds(50));
+        var result = await coordinator.EnqueueAsync(Request("held", 1)).WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(MergeIntoIntegrationOutcome.Merged, result.Outcome);
+    }
+
     private static RemoteDeliveryIntegrationRequest Request(string jobId, int minute)
         => new(
             "project",
@@ -1029,6 +1072,19 @@ public sealed class RemoteReviewMeasurementContractTests
         Assert.Contains("lint", settled.Summary);
         Assert.Contains("baseline", settled.Summary);
         Assert.Contains("Next automatic action", settled.Summary);
+    }
+
+    [Fact]
+    public void A_red_baseline_cannot_complete_a_contained_review_with_missing_material()
+    {
+        var raw = RedBaselineReport();
+        var sha = new string('a', 40);
+        var stopped = raw with { FailureClassification = Contract.ReviewDeliveryRange.Unavailable,
+            Workspace = raw.Workspace with { ExpectedResultSha = sha, ActualHead = sha, MergeBaseSha = sha } };
+        var settled = ReviewMeasurementPolicy.NormalizeReport(stopped, Plan);
+        Assert.Equal("ReviewInfra", settled.Outcome);
+        Assert.Equal(Contract.ReviewDeliveryRange.Unavailable, settled.FailureClassification);
+        Assert.False(Assert.Single(settled.Verdicts).Diagnosis!.ChargesCard);
     }
 
     [Fact]

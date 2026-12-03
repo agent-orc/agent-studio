@@ -49,6 +49,7 @@ public sealed class DurableRunOutbox
     private string? _envelopeDigest;
     private ResultHandoffAck? _handoffAcknowledgement;
     private ArtifactTransferReportRequest? _pendingArtifactReport;
+    private DurableCompletionPayload? _completionDraft;
 
     private DurableRunOutbox(
         string directory,
@@ -69,6 +70,7 @@ public sealed class DurableRunOutbox
             _envelopeDigest = ack.EnvelopeDigest;
             _handoffAcknowledgement = ack.HandoffAcknowledgement;
             _pendingArtifactReport = ack.PendingArtifactReport;
+            _completionDraft = ack.CompletionDraft;
         }
     }
 
@@ -87,6 +89,20 @@ public sealed class DurableRunOutbox
     {
         get { lock (_gate) return _pendingArtifactReport; }
     }
+    public DurableCompletionPayload? CompletionDraft
+    {
+        get { lock (_gate) return _completionDraft; }
+    }
+
+    public void RecordCompletionDraft(DurableCompletionPayload draft)
+    {
+        lock (_gate)
+        {
+            _completionDraft = draft;
+            PersistAck();
+        }
+    }
+
     public long? OldestUnacknowledgedSequence
     {
         get
@@ -185,7 +201,7 @@ public sealed class DurableRunOutbox
         return new DurableRunOutbox(directory, authority, items, ack);
     }
 
-    public static IReadOnlyList<DurableRunOutbox> OpenAll(string root)
+    public static IReadOnlyList<DurableRunOutbox> OpenAll(string root, bool skipActive = false)
     {
         if (!Directory.Exists(root)) return [];
         var result = new List<DurableRunOutbox>();
@@ -196,7 +212,8 @@ public sealed class DurableRunOutbox
             var authority = JsonSerializer.Deserialize<RunOutboxAuthority>(
                 File.ReadAllText(authorityPath), Json)
                 ?? throw new InvalidDataException($"Outbox authority is unreadable: {authorityPath}");
-            result.Add(Open(root, authority));
+            if (!skipActive || !IsActive(authority.RunId))
+                result.Add(Open(root, authority));
         }
         return result;
     }
@@ -218,6 +235,20 @@ public sealed class DurableRunOutbox
             _items.Add(item);
             _lastSequence = sequence;
             return item;
+        }
+    }
+
+    internal void RecordResultPush(ResultPushReceipt receipt)
+    {
+        lock (_gate)
+        {
+            var previous = _items.Where(item => item.Kind == ResultPushReceipt.OutboxKind)
+                .Select(item => JsonSerializer.Deserialize<ResultPushReceipt>(item.PayloadJson, Json))
+                .LastOrDefault(item => item is not null && item.Repository == receipt.Repository
+                    && item.Remote == receipt.Remote && item.Ref == receipt.Ref && item.LocalSha == receipt.LocalSha);
+            if (previous is not null && (previous.Refusal is null) == (receipt.Refusal is null))
+                return;
+            Enqueue(ResultPushReceipt.OutboxKind, JsonSerializer.Serialize(receipt, Json));
         }
     }
 
@@ -329,7 +360,8 @@ public sealed class DurableRunOutbox
                 _envelopeDigest,
                 _handoffAcknowledgement,
                 DateTime.UtcNow,
-                _pendingArtifactReport),
+                _pendingArtifactReport,
+                _completionDraft),
             Json));
 
     private static void AppendAndFlush(string path, string text)
@@ -340,7 +372,7 @@ public sealed class DurableRunOutbox
         stream.Flush(flushToDisk: true);
     }
 
-    private static void WriteAtomic(string path, string text)
+    internal static void WriteAtomic(string path, string text)
     {
         var temporary = path + $".{Guid.NewGuid():N}.tmp";
         var bytes = System.Text.Encoding.UTF8.GetBytes(text);
@@ -382,7 +414,8 @@ public sealed class DurableRunOutbox
         string? EnvelopeDigest,
         ResultHandoffAck? HandoffAcknowledgement,
         DateTime PersistedAt,
-        ArtifactTransferReportRequest? PendingArtifactReport = null);
+        ArtifactTransferReportRequest? PendingArtifactReport = null,
+        DurableCompletionPayload? CompletionDraft = null);
 
     private sealed class ActiveRunRegistration(string runId) : IDisposable
     {

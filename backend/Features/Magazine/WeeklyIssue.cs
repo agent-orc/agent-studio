@@ -6,7 +6,16 @@ namespace AgentStudio.Magazine;
 
 public sealed record IssueStory(string Id, string Title, string PersonaId, string Persona, string RoleId,
     string Role, string Kind, string State, int Importance, DateTime CreatedAtUtc,
-    string? Teaser = null, string? RecommendedOption = null, DateTime? DeadlineUtc = null);
+    string? Teaser = null, string? RecommendedOption = null, DateTime? DeadlineUtc = null)
+{
+    /// <summary>Pinned article citation <c>scope/slug@revision</c> for a report finding; null for persona items.</summary>
+    public string? ArticleRef { get; init; }
+    public IReadOnlyList<string>? Evidence { get; init; }
+    public string? Reason { get; init; }
+    public string? Proposal { get; init; }
+    public bool? NeedsOwner { get; init; }
+    public string? Origin { get; init; }
+}
 public sealed record IssueSection(string RoleId, string Role, int Count, IReadOnlyList<IssueStory> Stories,
     string? Teaser = null);
 public sealed record IssueWatchRow(string Id, string Group, string Label, string State, int Importance,
@@ -14,7 +23,18 @@ public sealed record IssueWatchRow(string Id, string Group, string Label, string
 public sealed record IssueTrendWeek(DateOnly Week, int Raised, int Accepted, long TokensUsed,
     int CardsDelivered, double? CostPerAcceptedFinding, double? BudgetUsePercent);
 public sealed record IssueArticle(string Scope, string Slug, int Revision, string Title,
-    string Summary, string Persona, string? PersonaId, string Role);
+    string Summary, string Persona, string? PersonaId, string Role)
+{
+    /// <summary>Pinned citation <c>scope/slug@revision</c>; null on issues written before report articles.</summary>
+    public string? Reference { get; init; }
+    public string? RoleId { get; init; }
+    public DateTime? PublishedAtUtc { get; init; }
+    public int? LeadImportance { get; init; }
+    public AgentStudio.TaskServer.Contracts.MagazineReportingWindow? ReportingWindow { get; init; }
+    /// <summary>The stated window ended before this edition's interval began.</summary>
+    public bool Late { get; init; }
+    public IReadOnlyList<string> StoryIds { get; init; } = [];
+}
 public sealed record IssueMonthlyReview(string PersonaId, string Persona, string RoleId,
     PersonaValueV1 Value);
 public sealed record WeeklyIssue(
@@ -25,7 +45,12 @@ public sealed record WeeklyIssue(
     IReadOnlyList<IssueTrendWeek> Trends, IReadOnlyList<IssueStory> Corrections,
     IReadOnlyList<string> Colophon, string? LeadParagraph = null, bool EditorSkipped = true)
 {
+    /// <summary>Accepted report articles in lead order; legacy issues hold every workspace head here.</summary>
     public IReadOnlyList<IssueArticle> Articles { get; init; } = [];
+    /// <summary>Reference of the lead report article, or null.</summary>
+    public string? ArticleLead { get; init; }
+    /// <summary>Other workspace articles cited at publication without counting as reports.</summary>
+    public IReadOnlyList<IssueArticle> CitedArticles { get; init; } = [];
     public long EditorTokens { get; init; }
     public long? PoolTokensSnapshot { get; init; }
     public string? ReviewMonth { get; init; }
@@ -57,8 +82,10 @@ public static class WeeklyIssueComposer
     public static WeeklyIssue Compose(string workspaceId, DateOnly date, bool daily,
         IReadOnlyList<PersonaItemV1> items, IReadOnlyList<PersonaReportRecordV1> reports,
         IReadOnlyList<IssuePersona> personas, OpsPostureFactsV1? watch,
-        TimeZoneInfo zone, IReadOnlyList<PersonaOccurrenceReceipt>? receipts = null, long? poolTokens = null)
+        TimeZoneInfo zone, IReadOnlyList<PersonaOccurrenceReceipt>? receipts = null, long? poolTokens = null,
+        IReadOnlyList<SelectedReportArticle>? reportArticles = null)
     {
+        var articleInput = daily ? [] : reportArticles ?? [];
         var monday = date.AddDays(-((int)date.DayOfWeek + 6) % 7);
         var start = daily ? date : monday;
         var end = daily ? date : monday.AddDays(6);
@@ -67,7 +94,8 @@ public static class WeeklyIssueComposer
         var byId = personas.ToDictionary(p => p.Id, StringComparer.Ordinal);
         var publishingIds = personas.Where(p => p.Active).Select(p => p.Id)
             .ToHashSet(StringComparer.Ordinal);
-        var selected = items.Where(i => publishingIds.Contains(i.PersonaId) &&
+        var issueItems = items.Where(i => !PersonaFingerprint.IsRefusal(i)).ToArray();
+        var selected = issueItems.Where(i => publishingIds.Contains(i.PersonaId) &&
                 i.CreatedAtUtc <= published &&
                 (i.CreatedAtUtc >= TimeZoneInfo.ConvertTimeToUtc(start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), zone)
                  || i.UpdatedAtUtc >= TimeZoneInfo.ConvertTimeToUtc(start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), zone)
@@ -97,13 +125,18 @@ public static class WeeklyIssueComposer
             if (sides.Count < 4 || story.Importance >= 90) sides.Add(story);
         }
         var decisions = daily ? [] : open.Where(s => s.Kind is PersonaItemKinds.DecisionRequest or PersonaItemKinds.Proposal).ToArray();
-        var sections = daily ? [] : stories.GroupBy(s => s.RoleId, StringComparer.Ordinal)
-            .Select(g => new IssueSection(g.Key, g.First().Role, g.Count(), g.ToArray()))
+        var (articleStories, issueArticles) = ArticleStories(articleInput, selected, start);
+        var sections = daily ? [] : stories.Concat(articleStories).GroupBy(s => s.RoleId, StringComparer.Ordinal)
+            .Select(g => new IssueSection(g.Key, g.First().Role, g.Count(), g
+                .OrderByDescending(s => s.Importance).ThenBy(s => s.CreatedAtUtc)
+                .ThenBy(s => s.Id, StringComparer.Ordinal).ToArray()))
             .OrderByDescending(s => s.Stories[0].Importance).ThenBy(s => s.RoleId, StringComparer.Ordinal).ToArray();
-        var reportIds = reports.Where(r => r.State != PersonaStates.Shadow &&
+        var reportIds = reports.Where(r => r.State == "published" &&
             publishingIds.Contains(r.PersonaId) &&
             r.PublishedAtUtc >= published.AddDays(daily ? -1 : -7)
-            && r.PublishedAtUtc <= published).Select(r => r.PersonaId).Distinct(StringComparer.Ordinal).Count();
+            && r.PublishedAtUtc <= published).Select(r => r.PersonaId)
+            .Concat(articleInput.Select(a => a.Revision.Author.PersonaId ?? a.Revision.Author.Persona ?? a.Revision.Author.Principal))
+            .Distinct(StringComparer.Ordinal).Count();
         var count = daily ? (lead is null ? 0 : 1) + sides.Count : sections.Sum(s => s.Count);
         var corrections = daily ? [] : stories.Where(s => s.State is "rejected" or "retracted").ToArray();
         var colophon = daily ? [] : personas.Where(p => p.Active && !reports.Any(r => r.PersonaId == p.Id &&
@@ -117,8 +150,53 @@ public static class WeeklyIssueComposer
             daily ? "daily" : "weekly", published, start, end, daily ? "Studio Daily" : "Studio Weekly",
             $"{reportIds} personas reported · {count} items", count, lead, sides, decisions,
             daily ? [] : BuildWatch(watch, selected, published), sections,
-            daily ? [] : Trends(monday, items, reports, receipts ?? [], poolTokens),
-            corrections, colophon);
+            daily ? [] : Trends(monday, issueItems, reports, receipts ?? [], poolTokens),
+            corrections, colophon) { Articles = issueArticles, ArticleLead = issueArticles.FirstOrDefault()?.Reference };
+    }
+
+    /// <summary>The monday 07:00 workspace cutoff of an edition date, in UTC.</summary>
+    public static DateTime Cutoff(DateOnly date, TimeZoneInfo zone)
+        => TimeZoneInfo.ConvertTimeToUtc(date.ToDateTime(new TimeOnly(7, 0), DateTimeKind.Unspecified), zone);
+
+    private static (IssueStory[] Stories, IssueArticle[] Articles) ArticleStories(
+        IReadOnlyList<SelectedReportArticle> articles, IReadOnlyList<PersonaItemV1> selected,
+        DateOnly start)
+    {
+        // An explicit shared origin counts once: persona items first, then earlier articles.
+        var origins = new HashSet<string>(selected.Select(i => i.Id), StringComparer.Ordinal);
+        var stories = new List<IssueStory>();
+        var result = new List<IssueArticle>();
+        foreach (var article in articles)
+        {
+            var revision = article.Revision;
+            var author = revision.Author;
+            var personaId = author.PersonaId ?? author.Persona ?? author.Principal;
+            var persona = author.Persona ?? author.Principal;
+            var roleId = string.IsNullOrWhiteSpace(author.RoleId) ? "unassigned" : author.RoleId;
+            var ids = new List<string>();
+            foreach (var item in revision.Items)
+            {
+                if (item.Origin is not null && !origins.Add(item.Origin)) continue;
+                var story = new IssueStory(IssueArticleSelection.StoryId(article.Scope, article.Slug, item.Id),
+                    item.Headline, personaId, persona, roleId, roleId.Replace('-', ' '), "finding", "published",
+                    item.Importance, revision.At)
+                {
+                    ArticleRef = article.Reference, Evidence = item.Evidence, Reason = item.HowDerived,
+                    Proposal = item.Proposal, NeedsOwner = item.NeedsOwner, Origin = item.Origin,
+                };
+                stories.Add(story);
+                ids.Add(story.Id);
+            }
+            result.Add(new IssueArticle(article.Scope, article.Slug, revision.Revision, revision.Title,
+                revision.Summary, persona, author.PersonaId, roleId.Replace('-', ' '))
+            {
+                Reference = article.Reference, RoleId = roleId, PublishedAtUtc = revision.At,
+                LeadImportance = article.LeadImportance, ReportingWindow = article.ReportingWindow,
+                Late = article.ReportingWindow is { } window && window.End < start.AddDays(-7),
+                StoryIds = ids,
+            });
+        }
+        return (stories.ToArray(), result.ToArray());
     }
 
     public static WeeklyIssue WithEditor(WeeklyIssue issue, string raw)
@@ -234,7 +312,8 @@ public static class WeeklyIssueComposer
             var raised = items.Count(i => i.CreatedAtUtc >= from && i.CreatedAtUtc < to);
             var accepted = items.Count(i => i.Kind == PersonaItemKinds.Proposal && i.State == "accepted"
                 && i.UpdatedAtUtc >= from && i.UpdatedAtUtc < to);
-            var tokens = reports.Where(r => r.PublishedAtUtc >= from && r.PublishedAtUtc < to).Sum(r => r.TokensUsed);
+            var tokens = reports.Where(r => r.IsCompleted && r.PublishedAtUtc >= from && r.PublishedAtUtc < to)
+                .Sum(r => r.TokensUsed);
             var delivered = items.Count(i => i.PromotedTaskKey is not null && i.UpdatedAtUtc >= from && i.UpdatedAtUtc < to);
             var cost = receipts.Where(r => r.FinishedAtUtc >= from && r.FinishedAtUtc < to)
                 .Sum(r => r.CostUsd ?? 0);

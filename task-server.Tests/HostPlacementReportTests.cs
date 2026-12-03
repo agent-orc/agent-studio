@@ -56,6 +56,14 @@ public sealed class HostPlacementReportTests
         Assert.Null(older.Placement);
         Assert.Null(older.NetworkReceiveBytesPerSecond);
 
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await store.RegisterRunnerAsync("runner-new", new RegisterRunnerRequest(
+            "runner-new", "host-runner-new", "replacement", "1.0", TaskServerProtocol.Current,
+            [ReviewCapabilities.CodingExecutor]), "runner-new", default);
+        var restarted = (await store.ListRunnerCapabilitySnapshotsAsync(default)).Single(item => item.RunnerId == "runner-new");
+        Assert.Equal("replacement", restarted.InstanceId);
+        Assert.Null(restarted.Telemetry);
+
         // A payload written before these fields existed still reads.
         var legacy = JsonSerializer.Deserialize<HostTelemetrySnapshotDto>(
             """{"ObservedAt":"2026-11-17T12:00:00Z","CpuPercent":1,"CpuCores":2,"ActiveSlots":0}""");

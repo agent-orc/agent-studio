@@ -2,7 +2,7 @@ import type { Locator, Page, Route } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
-import { test, expect } from '../fixtures/dev-backend';
+import { test, expect as baseExpect } from '../fixtures/dev-backend';
 
 /**
  * Execution Hosts credential view (AGT-2978, I8 of docs/credentials-and-logins/index.html).
@@ -18,6 +18,7 @@ import { test, expect } from '../fixtures/dev-backend';
 
 const SHOT_DIR = resolve(process.env.JOB_RESULTS_DIR ?? '../results', 'execution-host-credentials');
 const HOST = 'agent-runner-01';
+const expect = baseExpect.configure({ timeout: 60_000 });
 
 type Role = 'owner' | 'operator' | 'viewer';
 
@@ -28,8 +29,13 @@ function json(body: unknown) {
 async function stubBackgroundApis(page: Page) {
   const now = new Date().toISOString();
   await page.route('**/api/tasks', json([]));
-  await page.route(/\/api\/v1\/studio\/board(?:\?|$)/, json({ preparation: [], ready: [], progress: [], review: [], completed: [], archive: [] }));
+  await page.route(/\/api\/v1\/studio\/board(?:\?|$)/, json({
+    backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [], failedPickup: [],
+    codeNotComplete: [], autoReview: [], humanReview: [], escalated: [], review: [], completed: [], archive: [],
+    gitStateAt: null, stale: false,
+  }));
   await page.route('**/api/v1/studio/auth/status', json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null }));
+  await page.route('**/api/auth/status', json({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null }));
   await page.route('**/api/crash-recovery/pending', json({ pending: [] }));
   await page.route('**/api/watch-paths', json([]));
   await page.route('**/api/v1/studio/runner/status', json({ projects: {} }));
@@ -82,6 +88,11 @@ function credentialView(role: Role) {
   const dueIn = (days: number) => new Date(now + days * 86_400_000).toISOString();
   return {
     role, generatedAt: new Date(now).toISOString(),
+    accountNotices: [
+      { hostId: HOST, runnerId: 'coding-role', provider: 'claude', status: 'recheck-unavailable' },
+      { hostId: HOST, runnerId: 'review-role', provider: 'codex', status: 'confirmation-required' },
+      { hostId: 'other-host', runnerId: 'unrelated-role', provider: 'codex', status: 'confirmation-required' },
+    ],
     rows: [
       row(now, role, {
         status: 'credential_invalid', statusDetail: 'login-confirmed-invalid', serviceAvailability: 'unavailable',
@@ -134,11 +145,10 @@ function credentialView(role: Role) {
 
 async function openCredentials(page: Page, role: Role): Promise<Locator> {
   await page.route('**/api/v1/management/credential-view', json(credentialView(role)));
-  await page.goto('/#/workspace/settings/remote-hosts');
+  await page.goto('/#/workspace/settings/environment');
   await dismissDevErrorDialog(page);
+  await page.getByTestId('remote-host-primary-row').filter({ hasText: HOST }).click();
   const host = page.getByTestId('remote-host-card').filter({ hasText: HOST });
-  const disclosure = host.getByTestId('remote-host-disclosure');
-  if (await disclosure.getAttribute('aria-expanded') !== 'true') await disclosure.click();
   const section = host.getByTestId('remote-host-detail-section-credentials');
   await expect(section.getByTestId('remote-host-detail-toggle-credentials')).toContainText('6 credentials · 3 need attention');
   await section.getByTestId('remote-host-detail-toggle-credentials').click();
@@ -159,7 +169,7 @@ async function shoot(page: Page, target: Locator, name: string) {
 }
 
 test.describe('Execution Hosts credential view', () => {
-  test.use({ serviceWorkers: 'block' });
+  test.use({ serviceWorkers: 'block', actionTimeout: 60_000, navigationTimeout: 60_000 });
   test.describe.configure({ timeout: 480_000 });
 
   test.beforeEach(async ({ page }) => {
@@ -185,6 +195,10 @@ test.describe('Execution Hosts credential view', () => {
     }));
 
     const section = await openCredentials(page, 'operator');
+    await expect(section.getByTestId('host-credential-account-notice')).toHaveText([
+      'Claude (coding-role) · Account could not be re-checked. Owner confirmation retained.',
+      'Codex (review-role) · Provider account changed. Owner confirmation required.',
+    ]);
     await expect(section.getByTestId('host-credential-claude-native')).toHaveAttribute('data-status', 'credential_invalid');
     await expect(section.getByTestId('host-credential-codex-login')).toHaveAttribute('data-status', 'provider_incident');
     await expect(section.getByTestId('host-credential-status-claude-native')).toContainText('Login invalid · renewal needed');

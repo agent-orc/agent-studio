@@ -1,4 +1,4 @@
-import { hostCapabilityWait } from '../../models/ready-wait-reason';
+import { hostCapabilityWait, quotaWaitHeadline } from '../../models/ready-wait-reason';
 import type { TaskInfo } from '../../models/task.model';
 import { TaskState } from '../../models/task.model';
 
@@ -37,6 +37,7 @@ export function holdHeadline(mechanism: string, reason = ''): string {
   switch (mechanism) {
     case 'host-capability-missing': return hostCapabilityWait(reason).status;
     case 'dispatch-rejection': return 'Queued, but the runner refused it';
+    case 'quota-wait': return quotaWaitHeadline(reason);
     case 'crash-backoff': return 'Crash cooldown before the next attempt';
     default: return 'Queued, but not pickable';
   }

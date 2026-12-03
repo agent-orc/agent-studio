@@ -53,12 +53,16 @@ public static class RunnerEndpoints
                 TimelineLog timeline, AgentStudio.Docs.ProjectDocsService docs,
                 SteeringFeedbackProjection feedback,
                 AgentStudio.Registry.ProjectRegistry projects,
-                AgentStudio.Watcher.WatcherActivityProjector? watcherActivity) =>
+                AgentStudio.Watcher.WatcherActivityProjector? watcherActivity,
+                AgentStudio.Pipeline.PipelineHealthService health,
+                AgentStudio.Magazine.MagazineStore magazine,
+                AgentStudio.Registry.WorkspaceRegistry workspaces) =>
             {
                 var perProject = scanner.GetWatchPaths()
                     .Where(project => context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
                                       || ProjectAccessAuthorization.Allows(human.User, project.Name, projects))
-                    .SelectMany(project => log.Read(project.Path).Select(entry => new
+                    .SelectMany(project => log.Read(project.Path).Concat(health.ResultPushEntries(project.Name, project.Path))
+                        .Select(entry => new
                     {
                         project = (string?)project.Name,
                         watchPath = (string?)project.Path,
@@ -73,8 +77,8 @@ public static class RunnerEndpoints
                         entry.UserOverride,
                         entry.TestingUndoSequence,
                         commandId = (string?)null,
-                        attemptId = (string?)null,
-                        incidentId = (string?)null,
+                        attemptId = entry.ResultPush?.AttemptId,
+                        incidentId = entry.IncidentId,
                         settlementId = (string?)null
                     }));
 
@@ -166,7 +170,12 @@ public static class RunnerEndpoints
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
                 var ownerEntries = OwnerActivityProjection.Read(scanner.ScanAllJobsWithArchive(),
                     timeline, docs.GetPublishedWikiWorkbenches, allowed);
-                return Results.Ok(new { entries, ownerEntries });
+                // ED-11: articles that ask the owner to act. Each Magazine
+                // scope is authorized before its titles or counts are read,
+                // and the row cap applies after that check.
+                var magazineEntries = AgentStudio.Magazine.MagazineOwnerAttentionFeed.Read(
+                    context, magazine, projects, workspaces);
+                return Results.Ok(new { entries, ownerEntries, magazineEntries });
             });
 
         runnerGroup.MapPut("/{projectName}/mode", (string projectName, SetRunnerModeRequest req, TaskRunnerService runner, TaskScannerService scanner) =>
@@ -258,11 +267,13 @@ public static class RunnerEndpoints
         // dedicated orchestrator process. The frontend renders this as
         // the "Orchestrator" feed in the project detail view.
         runnerGroup.MapGet("/{projectName}/orchestrator-log",
-            (string projectName, TaskScannerService scanner, OrchestratorLog log) =>
+            (string projectName, TaskScannerService scanner, OrchestratorLog log,
+                AgentStudio.Pipeline.PipelineHealthService health) =>
             {
                 var entry = scanner.GetWatchPaths().FirstOrDefault(e => e.Name == projectName);
                 if (entry == null) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
-                var entries = log.Read(entry.Path);
+                var entries = log.Read(entry.Path).Concat(health.ResultPushEntries(entry.Name, entry.Path))
+                    .OrderBy(item => item.Ts).ToArray();
                 return Results.Ok(new { project = projectName, entries });
             });
 

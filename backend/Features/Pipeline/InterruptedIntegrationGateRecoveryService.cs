@@ -466,7 +466,10 @@ public sealed class InterruptedIntegrationGateRecoveryService
                 journal.GatedSha!);
             if (receipt is not null)
             {
-                verdict = PreDevelopBuildGate.IsGreen(receipt)
+                var currentPilotReceipt = journal.BackendGuardTree is null
+                    || (receipt.IntegrationGateOwner == journal.Owner
+                        && IntegrationBackendGuardCheck.HasProof(receipt, journal.BackendGuardTree, receipt.ToolchainIdentity));
+                verdict = PreDevelopBuildGate.IsGreen(receipt) && currentPilotReceipt
                     ? InterruptedGateVerdict.Green
                     : InterruptedGateVerdict.Red;
             }

@@ -11,6 +11,9 @@ public static partial class ReviewRequiredTestPolicy
         => arguments is ["-lc", var shell] && TestFilter().Match(shell) is { Success: true } match
             ? match.Groups[1].Value : null;
 
+    /// <summary>Every <c>--filter "..."</c> in a shell command; group 1 is the filter text.</summary>
+    public static MatchCollection FilterMatches(string shell) => TestFilter().Matches(shell);
+
     public static string? Missing(ReviewTestSelectionDto selection, ReviewTestRunEvidenceDto? run,
         int? exitCode, string? signal)
     {
@@ -72,6 +75,16 @@ public static partial class ReviewRequiredTestPolicy
         if (repeat is null || repeat.HeadBefore != candidate.HeadBefore || repeat.TreeBefore != candidate.TreeBefore)
             return "The failed command has no clean repeat on the candidate checkout.";
         if (MissingReceipt(planned, repeat) is { } repeatMissing) return $"Clean repeat: {repeatMissing}";
+
+        if (report.Commands.FirstOrDefault(command => command.StepId == planned.StepId
+                && command is { Phase: "clean-repeat", WorkspaceRole: ReviewRepeatFilterPolicy.ConfirmationRole }) is { } confirmation)
+        {
+            if (confirmation.HeadBefore != candidate.HeadBefore || confirmation.TreeBefore != candidate.TreeBefore)
+                return "The confirmation ran on a different candidate checkout.";
+            if (MissingReceipt(planned, confirmation) is { } confirmationMissing)
+                return $"Candidate confirmation: {confirmationMissing}";
+            repeat = ReviewRepeatFilterPolicy.DecidingRepeat(candidate, report.Commands)!;
+        }
 
         var reproduced = FailedCases(candidate).Intersect(FailedCases(repeat), StringComparer.Ordinal)
             .Except(FailedCases(baseline), StringComparer.Ordinal)

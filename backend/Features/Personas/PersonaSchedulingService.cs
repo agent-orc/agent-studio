@@ -54,6 +54,8 @@ internal sealed record FleetDiagnosisPublication(PersonaReportRecordV1 Report, P
 
 public sealed record PersonaNoCallAttempt(DateTime AtUtc, string Reason);
 
+internal sealed record PersonaReportPublication(PersonaActivationV1 Activation, PersonaOccurrenceResponseV1 Response);
+
 public sealed record PersonaBudgetWeek(DateTime StartUtc, DateTime EndUtc, long PoolTokens,
     long UsedTokens, int UsedSessions, IReadOnlyDictionary<string, PersonaBudgetPersona> Personas);
 public sealed record PersonaBudgetPersona(long AllowanceTokens, int AllowanceSessions,
@@ -62,7 +64,7 @@ public sealed record PersonaBudgetPersona(long AllowanceTokens, int AllowanceSes
 /// <summary>Typed facts assembled by the Watcher. The policy never asks a model.</summary>
 public sealed record PersonaAdmissionFacts(string QuotaStatus, bool MeterComplete,
     IReadOnlyList<string> IdleHostIds, bool ReadyCardWaiting, bool GrantLive, bool ModelReady = true,
-    bool InvestigationModelReady = true);
+    bool InvestigationModelReady = true, IReadOnlyList<string>? InvestigationIdleHostIds = null);
 
 /// <summary>
 /// PT-D3 and PT-D4 option B. A single application store owns occurrence keys and
@@ -75,7 +77,26 @@ public sealed class PersonaSchedulingService
     public const string ManualRunTrigger = "manual.run";
 
     private sealed record State(long? PoolOverride, int MaxOpenPerWorkspace,
-        IReadOnlyList<PersonaOccurrenceReceipt> Receipts);
+        IReadOnlyList<PersonaOccurrenceReceipt> Receipts,
+        IReadOnlyDictionary<string, PersonaReportPublication>? PendingReports = null)
+    {
+        public IReadOnlyList<InstallationAssignment> Assignments { get; init; } = [];
+        public IReadOnlyList<PendingAssignment> AssignmentDrafts { get; init; } = [];
+    }
+
+    internal T AssignmentLedger<T>(Func<AssignmentLedgerState, (AssignmentLedgerState Next, T Result)> operation)
+    {
+        lock (_gate)
+        {
+            const string scope = InstallationModelWatch.ScopeId;
+            var state = Load(scope);
+            var current = new AssignmentLedgerState(state.Assignments, state.AssignmentDrafts);
+            var (next, result) = operation(current);
+            if (next != current)
+                Save(scope, state with { Assignments = next.Assignments, AssignmentDrafts = next.Drafts });
+            return result;
+        }
+    }
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
     private readonly object _gate = new();
@@ -364,8 +385,13 @@ public sealed class PersonaSchedulingService
             if (previous is not null && previous.State != PersonaOccurrenceStates.Waiting) continue;
             var budget = BudgetLocked(state with { Receipts = receipts }, now, workspaceLimit, activations);
             var allowance = budget.Personas[activation.PersonaId];
-            var admission = Available(facts(activation), receipts, now);
-            if (strong) admission = admission with { ModelReady = admission.InvestigationModelReady };
+            var admission = facts(activation);
+            if (strong) admission = admission with
+            {
+                ModelReady = admission.InvestigationModelReady,
+                IdleHostIds = admission.InvestigationIdleHostIds ?? admission.IdleHostIds,
+            };
+            admission = Available(admission, receipts, now);
             var roleRows = receipts.Where(r => r.RoleId == FleetOperatorPolicy.RoleId
                 && r.CreatedAtUtc >= weekStart && r.State != PersonaOccurrenceStates.Waiting
                 && (r.ReservedTokens > 0 || r.ClaimedAtUtc is not null)).ToArray();
@@ -481,18 +507,25 @@ public sealed class PersonaSchedulingService
         string? actualModel = null, long cacheRead = 0, long cacheWrite = 0,
         bool? usageMetered = null, DateTime? finishedAt = null)
         => FinishLease(workspaceId, key, hostId, claimToken, success, reason, input, output, project,
-            actualModel, cacheRead, cacheWrite, usageMetered, finishedAt ?? DateTime.UtcNow, null);
+            actualModel, cacheRead, cacheWrite, usageMetered, finishedAt ?? DateTime.UtcNow, null, null);
 
     internal PersonaOccurrenceReceipt? StageFleetCompletion(PersonaLeaseCompletion completion, DateTime now,
         Func<PersonaOccurrenceReceipt, FleetDiagnosisPublication> preparePublication)
         => FinishLease(completion.WorkspaceId, completion.Key, completion.RunnerId, completion.ClaimToken,
             true, null, completion.InputTokens, completion.OutputTokens, null, completion.Model,
-            completion.CacheReadTokens, completion.CacheWriteTokens, true, now, preparePublication);
+            completion.CacheReadTokens, completion.CacheWriteTokens, true, now, preparePublication, null);
+
+    internal PersonaOccurrenceReceipt? FinishWithPublication(PersonaLeaseCompletion completion, string? project,
+        PersonaReportPublication publication, DateTime now)
+        => FinishLease(completion.WorkspaceId, completion.Key, completion.RunnerId, completion.ClaimToken,
+            true, null, completion.InputTokens, completion.OutputTokens, project, completion.Model,
+            completion.CacheReadTokens, completion.CacheWriteTokens, null, now, null, publication);
 
     private PersonaOccurrenceReceipt? FinishLease(string workspaceId, string key, string hostId,
         string claimToken, bool success, string? reason, long input, long output, string? project,
         string? actualModel, long cacheRead, long cacheWrite, bool? usageMetered, DateTime finishedAt,
-        Func<PersonaOccurrenceReceipt, FleetDiagnosisPublication>? preparePublication)
+        Func<PersonaOccurrenceReceipt, FleetDiagnosisPublication>? preparePublication,
+        PersonaReportPublication? publication)
     {
         lock (_gate)
         {
@@ -515,8 +548,36 @@ public sealed class PersonaSchedulingService
             if (preparePublication is not null)
                 finished = finished with { State = PersonaOccurrenceStates.Claimed, FinishedAtUtc = null,
                     PendingFleetReport = preparePublication(finished) };
-            Save(workspaceId, state with { Receipts = state.Receipts.Select(r => r.Key == key ? finished : r).ToArray() });
+            var pending = state.PendingReports;
+            if (publication is not null)
+            {
+                var next = pending?.ToDictionary() ?? new Dictionary<string, PersonaReportPublication>();
+                next.Add(key, publication);
+                pending = next;
+            }
+            Save(workspaceId, state with
+            {
+                Receipts = state.Receipts.Select(r => r.Key == key ? finished : r).ToArray(),
+                PendingReports = pending,
+            });
             return finished;
+        }
+    }
+
+    internal IReadOnlyDictionary<string, PersonaReportPublication> PendingReports(string workspaceId)
+    {
+        lock (_gate) return Load(workspaceId).PendingReports ?? new Dictionary<string, PersonaReportPublication>();
+    }
+
+    internal void MarkReportPublished(string workspaceId, string key)
+    {
+        lock (_gate)
+        {
+            var state = Load(workspaceId);
+            if (state.PendingReports is not { } pending || !pending.ContainsKey(key)) return;
+            var remaining = pending.ToDictionary();
+            remaining.Remove(key);
+            Save(workspaceId, state with { PendingReports = remaining.Count == 0 ? null : remaining });
         }
     }
 
@@ -567,8 +628,8 @@ public sealed class PersonaSchedulingService
         if (open.Any(r => r.PersonaId == activation.PersonaId)) return "persona-occurrence-open";
         if (open.Count >= maxOpen) return "workspace-occurrences-full";
         if (facts.ReadyCardWaiting) return "ready-card-waiting";
-        if (facts.IdleHostIds.Count == 0) return "runner-slot-unavailable";
         if (!facts.ModelReady) return "model-route-wait";
+        if (facts.IdleHostIds.Count == 0) return "runner-slot-unavailable";
         return null;
     }
 
