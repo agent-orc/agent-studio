@@ -32,6 +32,12 @@ const issue = {
   sideStories: [], decisionsNeeded: [], operationsWatch: [], sections: [], trends: [], corrections: [],
   colophon: [], editorSkipped: true, reviewMonth: null, monthlyReview: [],
 };
+const previousDate = '2026-11-27';
+const previousIssue = {
+  ...issue, id: `daily-${previousDate}`, masthead: 'Previous Studio Daily',
+  periodStart: previousDate, periodEnd: previousDate, publishedAtUtc: '2026-11-27T06:00:00Z',
+  articles: [], articleLead: null,
+};
 const resultDir = process.env.JOB_RESULTS_DIR ?? 'test-results/persona-team';
 
 for (const [device, viewport] of [
@@ -66,7 +72,7 @@ for (const [device, viewport] of [
       if (path.endsWith('/quota/admission')) return json({ workspaceId: workspace.id, projects: [],
         workspace: { status: 'ok', reason: null, overrideActive: false, codingAllowed: true, hostingAllowed: true } });
       if (path === '/api/v1/workspaces' || path === '/api/workspaces') return json([workspace]);
-      if (path === `/api/workspaces/${workspace.id}/personas/issues`) return json([issue]);
+      if (path === `/api/workspaces/${workspace.id}/personas/issues`) return json([issue, previousIssue]);
       if (path === `/api/workspaces/${workspace.id}/personas`) return json({ personas: [] });
       if (path === `/api/magazine/${scope}/${slug}`) {
         reads.push(url.searchParams.get('revision') ?? '');
@@ -117,6 +123,19 @@ for (const [device, viewport] of [
       expect(await reader.evaluate(element => element.scrollWidth > element.clientWidth)).toBe(false);
       await page.screenshot({ path: join(resultDir, `daily-reader-${device}-${theme}.png`) });
       await page.getByRole('link', { name: /Back to issue/ }).click();
+      await expect(daily.getByText('Applied review routing.')).toBeVisible();
+
+      const archive = page.getByRole('navigation', { name: 'Issues', exact: true });
+      await expect(archive.getByRole('button', { name: issue.id, exact: true })).toHaveAttribute('aria-current', 'page');
+      const previous = archive.getByRole('button', { name: previousIssue.id, exact: true });
+      await expect(previous).toBeVisible();
+      await page.getByRole('region', { name: 'Issue archive' }).screenshot({
+        path: join(resultDir, `daily-archive-${device}-${theme}.png`),
+      });
+      await previous.click();
+      await expect(page.getByRole('heading', { name: previousIssue.masthead })).toBeVisible();
+      await expect(previous).toHaveAttribute('aria-current', 'page');
+      await archive.getByRole('button', { name: issue.id, exact: true }).click();
       await expect(daily.getByText('Applied review routing.')).toBeVisible();
     }
     expect(reads.length).toBeGreaterThanOrEqual(4);

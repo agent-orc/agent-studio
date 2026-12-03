@@ -217,7 +217,7 @@
             </section>
           }
         </section>
-        <section [hidden]="!lead() || issues().length < 2" aria-labelledby="weekly-archive">
+        <section [hidden]="(!lead() && !dailyLead()) || issues().length < 2" aria-labelledby="weekly-archive">
           <h3 #archiveHeading id="weekly-archive" tabindex="-1">Issue archive</h3>
           @if ((lead() || dailyLead()) && issues().length > 1) { <ng-container *ngTemplateOutlet="archive" /> }
         </section>
