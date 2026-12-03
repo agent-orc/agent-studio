@@ -3241,6 +3241,15 @@ epoch from the claim. For the coding canary, use the registered repository key
 and its canonical GitHub HTTPS clone URL. Keep the broker bearer in the host
 file passed via `--broker-bearer-file`.
 
+The optional `environment` object accepts additional variables. Every attempt
+rejects keys beginning with `AGENT_` or `GIT_` and keys that override values
+set by the launcher. This also applies when `prepareProject` is omitted or
+`false`. Remove reserved keys from existing attempt JSON files before reuse.
+Launcher-owned settings include `HOME`, `DOTNET_CLI_HOME`,
+`DOTNET_PROCESSOR_COUNT`, build-server settings, and the cache variables
+`npm_config_cache`, `NUGET_PACKAGES`, `NUGET_FALLBACK_PACKAGES`,
+`PLAYWRIGHT_BROWSERS_PATH`, and `PLAYWRIGHT_SKIP_BROWSER_GC`.
+
 Copy `exactSha` from the prepared worktree's HEAD. The Git seed must contain
 that commit or the registered GitHub HTTPS source must serve it. Set
 `sourceLineage.workBranch` to the short work branch name. Set
