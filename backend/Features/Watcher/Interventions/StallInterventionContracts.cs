@@ -57,6 +57,7 @@ public sealed record StallInterventionRecord
     public DateTime? AdmissionStampUtc { get; init; }
 
     public DateTime DecidedAtUtc { get; init; }
+    public DateTime? RestartObservedAtUtc { get; init; }
     /// <summary>The last owner change before a watchdog park, retained across an undo.</summary>
     public DateTime? OwnerLostAtUtc { get; init; }
     /// <summary>The exact parked lane entry and delivery this receipt can restore.</summary>

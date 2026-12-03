@@ -17,7 +17,8 @@ public sealed class ReviewClaimStallRecovery(
     IConfiguration configuration,
     ILogger<ReviewClaimStallRecovery> logger)
 {
-    private const string ReceiptIdKey = "receiptId";
+    internal const string ReceiptIdKey = "receiptId";
+    internal const string ExecutorsKey = "executorIds";
     private readonly object _gate = new();
     private readonly string _directory = Path.Combine(
         configuration["TaskRepository"] is { Length: > 0 } root && !string.IsNullOrWhiteSpace(root)
@@ -59,7 +60,11 @@ public sealed class ReviewClaimStallRecovery(
                 Actor = TimelineActors.System,
                 Summary = receipt.Summary,
                 RunId = receipt.AttemptId,
-                Details = new() { [ReceiptIdKey] = receipt.Id },
+                Details = new()
+                {
+                    [ReceiptIdKey] = receipt.Id,
+                    [ExecutorsKey] = JsonSerializer.Serialize(receipt.ExecutorIds ?? []),
+                },
             }, entry => entry.Kind == TimelineEventKinds.ReviewClaimPauseScoped
                 && entry.Details?.GetValueOrDefault(ReceiptIdKey) == receipt.Id);
         var watchPath = task?.WatchPath ?? receipt.WatchPath;
@@ -77,5 +82,5 @@ public sealed class ReviewClaimStallRecovery(
     }
 
     private sealed record RecoveryReceipt(
-        string Id, string TaskKey, string AttemptId, string? WatchPath, string? JobId, DateTime At, string Summary);
+        string Id, string TaskKey, string AttemptId, string? WatchPath, string? JobId, DateTime At, string Summary, string[]? ExecutorIds = null);
 }

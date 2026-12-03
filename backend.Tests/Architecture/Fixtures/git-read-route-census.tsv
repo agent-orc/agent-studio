@@ -535,6 +535,7 @@
 /api/watcher/cases	free	-	-	-
 /api/watcher/interventions	free	-	-	-
 /api/watcher/proposals	free	-	-	-
+/api/watcher/queue-evidence	free	-	-	-
 /api/watcher/stalls	free	-	-	-
 /api/watcher/status	free	-	-	-
 /api/workbenches	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
