@@ -4092,6 +4092,13 @@
           <td>Blocker replanning and the integration changes overlapped in route admission, review plan updates, options, and this case log.</td>
           <td>The resolution kept the capability blocker and the integration changes in the prepared merge with target <code>d06b2e9a4c2f</code> for platform delivery.</td>
         </tr>
+        <tr id="case-agt-4701-integration-reservation-cycle">
+          <td>2026-12-03</td>
+          <td><code>AGT-4701</code><br><span class="small">integration reservation cycle</span></td>
+          <td>Six deliveries waited behind AGT-4449. Its engine occurrence remained <code>applying</code> and the delivery was absent from the integration queue. No coding CLI crashed.</td>
+          <td>The receipt still reserved the shared file. Serial recovery waited on AGT-4298 before reaching the reserving card. The lane repeated Git eligibility checks once per second.</td>
+          <td>The operator disabled the stale reservation and the lane head started one second later. The lane now requeues admitted owners from their durable settlement before selecting a delivery. Live holds are logged on change and alarm after 30 minutes. Engine completion acknowledges the durable decision before background application.</td>
+        </tr>
       </tbody>
     </table>
 

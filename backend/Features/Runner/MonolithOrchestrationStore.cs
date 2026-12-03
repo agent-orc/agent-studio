@@ -934,6 +934,8 @@ public sealed class MonolithOrchestrationStore
         lock (_gate) pending = _runs.Values.Where(item => item.Run.Status == "applying"
             && item.Completion is not null).ToArray();
 
+        // Each occurrence can enqueue an integration and wait for its result.
+        // Start the whole pass so an earlier queue position can run first.
         var started = new List<Task<Exception?>>();
         foreach (var item in pending)
         {

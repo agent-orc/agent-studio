@@ -11,6 +11,8 @@ namespace AgentStudio.Pipeline;
 /// </summary>
 public static class PipelineHealthConventions
 {
+    public static readonly TimeSpan IntegrationConflictHoldBudget = TimeSpan.FromMinutes(30);
+    public const string IntegrationConflictHoldKind = "integration-conflict-hold-stalled";
     public static readonly TimeSpan GateCompletionBudget = TimeSpan.FromMinutes(30);
     public const int RepeatedFingerprintCount = 3;
     public static readonly TimeSpan DrainWindow = TimeSpan.FromHours(1);
@@ -285,6 +287,7 @@ public sealed partial class PipelineHealthService
     private readonly RemoteQueueStarvationWatchdog? _queueStarvation;
     private readonly GateHostOutageMonitor? _gateHost;
     private readonly BatchGateStore? _batchGates;
+    private readonly DeliveryIntegrationQueueBoard? _deliveryQueue;
     private readonly ResultPushJournal? _resultPushes;
     private readonly IHttpClientFactory? _httpClients;
     private readonly IConfiguration? _configuration;
@@ -311,7 +314,8 @@ public sealed partial class PipelineHealthService
         ResultPushJournal? resultPushes = null,
         IHttpClientFactory? httpClients = null,
         IConfiguration? configuration = null,
-        AgentStudio.Deploy.DeployStore? deployments = null)
+        AgentStudio.Deploy.DeployStore? deployments = null,
+        DeliveryIntegrationQueueBoard? deliveryQueue = null)
     {
         _detector = detector;
         _scanner = scanner;
@@ -326,6 +330,7 @@ public sealed partial class PipelineHealthService
         _httpClients = httpClients;
         _configuration = configuration;
         _deployments = deployments;
+        _deliveryQueue = deliveryQueue;
     }
 
     public void GateAcquired(PipelineGateContext gate) => _detector.GateAcquired(gate);
@@ -371,6 +376,7 @@ public sealed partial class PipelineHealthService
             || alerts.Any(alert => alert.Kind is PipelineHealthConventions.EvidenceFlushStalledKind
                 or PipelineHealthConventions.ArtifactUploadAfterSettlementKind
                 or PipelineHealthConventions.IntegrationLaneDivergedKind
+                or PipelineHealthConventions.IntegrationConflictHoldKind
                 or PipelineHealthConventions.BatchAdmissionFailedKind
                 or PipelineHealthConventions.GateHostUnreachableKind
                 or ResultPushJournal.DeliveryKind or ResultPushJournal.IncidentKind)
@@ -642,6 +648,7 @@ public sealed partial class PipelineHealthService
         {
             ct.ThrowIfCancellationRequested();
             EvaluateGateHost(entry.Name, entry.Path, nowUtc);
+            EvaluateIntegrationConflictHolds(entry.Name, entry.Path, nowUtc);
             await ImportResultPushesAsync(entry.Name, entry.Path, ct);
             foreach (var lane in BuildLaneDrainHealth(entry.Name, entry.Path, nowUtc).Where(item => item.IsStalled))
             {
@@ -668,6 +675,43 @@ public sealed partial class PipelineHealthService
         }
 
         EvaluateReviewClaims(nowUtc);
+    }
+
+    private void EvaluateIntegrationConflictHolds(string project, string watchPath, DateTime nowUtc)
+    {
+        if (_deliveryQueue is null) return;
+        var prefix = project + "\0" + PipelineHealthConventions.IntegrationConflictHoldKind + ":";
+        var rows = _deliveryQueue.ReadProject(project)?.Rows ?? [];
+        var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var holds = rows.Where(row => row.Activity == DeliveryIntegrationQueueBoard.Waiting)
+            .SelectMany(row => row.Holds.Select(hold => (Card: row.JobId, Hold: hold)))
+            .GroupBy(item => (item.Hold.Holder, item.Hold.Target));
+
+        foreach (var group in holds)
+        {
+            var since = group.Min(item => item.Hold.HeldSinceUtc).UtcDateTime;
+            if (nowUtc - since < PipelineHealthConventions.IntegrationConflictHoldBudget) continue;
+
+            var (owner, target) = group.Key;
+            var identity = PipelineHealthConventions.IntegrationConflictHoldKind + ":" + target + "\0" + owner;
+            var key = project + "\0" + identity;
+            active.Add(key);
+            var held = string.Join(", ", group.Select(item => item.Card).Distinct().Order(StringComparer.Ordinal));
+            var alert = new PipelineHealthAlert(PipelineHealthConventions.IntegrationConflictHoldKind, "high",
+                $"Integration reservation for {owner} is holding {held}",
+                $"The oldest hold on {target} began at {since:O}.", nowUtc, owner);
+            if (_currentAlerts.TryGetValue(key, out var previous))
+                _currentAlerts[key] = alert with { DetectedAtUtc = previous.DetectedAtUtc };
+            else
+                EmitAlert(project, watchPath, alert, identity);
+        }
+
+        foreach (var key in _currentAlerts.Keys.Where(key => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                     && !active.Contains(key)))
+        {
+            _currentAlerts.TryRemove(key, out _);
+            _lastAlertAt.TryRemove(key, out _);
+        }
     }
 
     /// <summary>

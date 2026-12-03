@@ -315,28 +315,15 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
     {
         if (_integration is null) return 0;
         var monolithOwned = MonolithTransitionSwitch.OwnsAutoReview(_configuration);
-        var waiting = new List<(TaskInfo Card, RemoteDeliverySettlementRecord Settlement, ReviewAttemptDto Review)>();
+        var waiting = new List<(RemoteDeliveryIntegrationRequest Request, RemoteDeliverySettlementRecord Settlement, DateTime EnteredLaneAt)>();
         foreach (var card in _scanner.ScanAllAutomationJobs().Where(item =>
                      item.State == TaskStates.AutoReview && !item.Fixture))
         {
             ct.ThrowIfCancellationRequested();
             try
             {
-                var key = CardKey(card);
-                var projection = _authority.GetTaskProjection(key);
-                var run = projection.CurrentRunAttempt;
-                var review = ReviewForCurrentDelivery(projection.CurrentReviewAttempt, run);
-                if (review is not { State: AttemptLifecycleState.Completed }
-                    || !AutoReviewResumePolicy.IsAdmissibleOutcome(review.Outcome)) continue;
-                var settlement = RemoteDeliverySettlementStore.Read(card.FolderPath);
-                if (!RemoteDeliverySettlementStore.MatchesAttempt(settlement, review.AttemptId)
-                    || settlement is not { ShouldIntegrate: true, Stage: RemoteDeliverySettlementStage.IntegrationPending })
-                    continue;
-                // An open gate journal belongs to the gate recovery, a batch to the batch gate.
-                if (IntegrationGateJournal.Read(card.FolderPath) is not null
-                    || IsBatchMember(_batches, card.ProjectName, key, run, review.AttemptId)
-                    || !_authority.IsReviewedDeliveryCurrent(review.AttemptId)) continue;
-                waiting.Add((card, settlement, review));
+                if (PendingIntegration(card, _authority, _batches, _settings, monolithOwned) is { } pending)
+                    waiting.Add((pending.Request, pending.Settlement, card.EnteredLaneAt));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -345,33 +332,45 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
         }
 
         var count = 0;
-        foreach (var (card, settlement, review) in waiting
-                     .OrderBy(item => item.Settlement.DeliveredAtUtc)
-                     .ThenBy(item => item.Card.EnteredLaneAt))
+        foreach (var (request, settlement, _) in waiting
+                     .OrderBy(item => item.Request.DeliveredAtUtc)
+                     .ThenBy(item => item.EnteredLaneAt))
         {
-            var project = _settings.Get(card.ProjectName);
-            var request = new RemoteDeliveryIntegrationRequest(
-                card.ProjectName, card.Id, card.FolderPath, card.WatchPath,
-                string.IsNullOrWhiteSpace(settlement.IntegrationBranch)
-                    ? TaskIntegrationBranch.Resolve(card, project.IntegrationBranch) : settlement.IntegrationBranch,
-                string.IsNullOrWhiteSpace(settlement.IntegrationStrategy)
-                    ? project.IntegrationStrategy : settlement.IntegrationStrategy,
-                string.IsNullOrWhiteSpace(settlement.PipelineType)
-                    ? PipelineTypes.Resolve(card) : settlement.PipelineType,
-                settlement.DeliveredAtUtc, review.AttemptId, review.Subject.ExpectedResultSha,
-                MonolithOwnedResume: monolithOwned);
             if (!_integration.TryEnqueueUnlessInFlight(request, settlement.DiscardCompletedReplay, out var started))
                 continue;
             count++;
             _logger.LogInformation(
                 "auto-review-integration-queue-rebuilt project={Project} job={JobId} review={ReviewAttemptId} deliveredAt={DeliveredAt} outcome={Outcome}",
-                card.ProjectName, card.Id, review.AttemptId, settlement.DeliveredAtUtc, review.Outcome);
+                request.Project, request.JobId, request.ReviewAttemptId, request.DeliveredAtUtc, settlement.Outcome);
             _ = started.ContinueWith(task => _logger.LogWarning(task.Exception,
                     "auto-review-integration-queue-rebuild-integration-failed project={Project} job={JobId}",
-                    card.ProjectName, card.Id),
+                    request.Project, request.JobId),
                 CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
         }
         return count;
+    }
+
+    internal static (RemoteDeliveryIntegrationRequest Request, RemoteDeliverySettlementRecord Settlement)? PendingIntegration(
+        TaskInfo card, AttemptAuthorityService authority, BatchGateStore batches,
+        ProjectSettingsService settings, bool monolithOwned)
+    {
+        if (card.State != TaskStates.AutoReview || card.Fixture) return null;
+        var key = CardKey(card);
+        var projection = authority.GetTaskProjection(key);
+        var run = projection.CurrentRunAttempt;
+        var review = ReviewForCurrentDelivery(projection.CurrentReviewAttempt, run);
+        if (review is not { State: AttemptLifecycleState.Completed }
+            || !AutoReviewResumePolicy.IsAdmissibleOutcome(review.Outcome)) return null;
+        var settlement = RemoteDeliverySettlementStore.Read(card.FolderPath);
+        if (!RemoteDeliverySettlementStore.MatchesAttempt(settlement, review.AttemptId)
+            || settlement is not { ShouldIntegrate: true, Stage: RemoteDeliverySettlementStage.IntegrationPending })
+            return null;
+        // An open gate journal belongs to gate recovery, and a batch to the batch gate.
+        if (IntegrationGateJournal.Read(card.FolderPath) is not null
+            || IsBatchMember(batches, card.ProjectName, key, run, review.AttemptId)
+            || !authority.IsReviewedDeliveryCurrent(review.AttemptId)) return null;
+        return (AutoReviewDeliveryResumeService.BuildIntegrationRequest(card, settlement, review, settings, monolithOwned),
+            settlement);
     }
 
     public async Task<MergeIntoIntegrationResult?> IntegrateCurrentDeliveryAsync(TaskInfo card)

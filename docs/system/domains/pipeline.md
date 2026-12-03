@@ -1670,6 +1670,21 @@ net change against the merge base as one commit on the tip. The gate and push
 use that exact commit, and the card maps each delivery commit absent from the
 tip to it. A tree conflict names its files and starts an agent round.
 
+An integration conflict reservation blocks later overlapping deliveries while its
+owner has an integration request in flight or an active conflict round in
+Ready or Progress. If its owner has an admitted, current delivery waiting in
+Auto Review, the coordinator rebuilds that request from the delivery settlement
+before selecting the next delivery. The reservation retains its original queue
+priority. A receipt without either form of active work retains the conflict
+evidence and releases the hold.
+
+The coordinator logs each change to the set of held deliveries and their
+owners, with the time each hold began. Enqueue wakes a waiting drain immediately.
+The drain rechecks external changes every 30 seconds. Pipeline Health raises one
+`integration-conflict-hold-stalled` alarm per reserving card and target once a
+hold lasts 30 minutes. The alarm lists the held cards and clears when the hold
+resolves.
+
 Queued conflict precheck (AGT-4657). Every confirmed push of an integration
 branch (`MergeIntoDevelopRunner.Published`, inline or from the push worker)
 checks each delivery still waiting in `RemoteDeliveryIntegrationCoordinator`

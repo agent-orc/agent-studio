@@ -12,6 +12,8 @@ internal sealed record IntegrationConflictReceipt(
 internal sealed record ObservedConflictHold(string Holder, string Target, DateTimeOffset SinceUtc,
     string? ReceiptDeliverySha, IReadOnlyList<string> OverlappingPaths)
 {
+    internal DateTimeOffset HeldSinceUtc { get; init; }
+
     internal const int ReservationLimit = 8;
     internal const int FileLimit = 20;
 }
@@ -29,13 +31,15 @@ public sealed class IntegrationConflictRecovery
     private readonly Func<RemoteDeliveryIntegrationRequest, IReadOnlyList<string>?> _paths;
     private readonly Func<RemoteDeliveryIntegrationRequest, IReadOnlyList<TaskInfo>> _cards;
 
-    public IntegrationConflictRecovery(GitService git, TaskScannerService scanner)
+    private readonly TimelineLog? _timeline;
+
+    public IntegrationConflictRecovery(GitService git, TaskScannerService scanner, TimelineLog timeline)
         : this(request => git.GetBranchTip(Repository(git, request), git.IntegrationBaseRef(Repository(git, request), request.IntegrationBranch)),
             (request, oldTip, paths) => git.TargetTouchedPaths(Repository(git, request), oldTip,
                 git.GetBranchTip(Repository(git, request), git.IntegrationBaseRef(Repository(git, request), request.IntegrationBranch)), paths),
             request => git.DeliveryChangedPaths(Repository(git, request), Sha(request), request.IntegrationBranch),
             request => string.IsNullOrWhiteSpace(request.WatchPath) ? []
-                : scanner.ScanAutomationJobsWithArchive(request.WatchPath))
+                : scanner.ScanAutomationJobsWithArchive(request.WatchPath), timeline)
     { }
 
     private static string Repository(GitService git, RemoteDeliveryIntegrationRequest request)
@@ -45,8 +49,8 @@ public sealed class IntegrationConflictRecovery
         Func<RemoteDeliveryIntegrationRequest, string?> tip,
         Func<RemoteDeliveryIntegrationRequest, string, IReadOnlyList<string>, bool> touches,
         Func<RemoteDeliveryIntegrationRequest, IReadOnlyList<string>?> paths,
-        Func<RemoteDeliveryIntegrationRequest, IReadOnlyList<TaskInfo>> cards)
-        => (_tip, _touches, _paths, _cards) = (tip, touches, paths, cards);
+        Func<RemoteDeliveryIntegrationRequest, IReadOnlyList<TaskInfo>> cards, TimelineLog? timeline = null)
+        => (_tip, _touches, _paths, _cards, _timeline) = (tip, touches, paths, cards, timeline);
 
     private static string Sha(RemoteDeliveryIntegrationRequest request)
         => request.ReviewedResultSha ?? ReviewSubjectStore.Read(request.JobFolderPath)?.ResultSha ?? string.Empty;
@@ -170,25 +174,31 @@ public sealed class IntegrationConflictRecovery
     /// </param>
     internal IReadOnlyList<RemoteDeliveryIntegrationRequest> Eligible(IReadOnlyList<RemoteDeliveryIntegrationRequest> queue,
         Action<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>>? observe = null,
-        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null)
+        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null,
+        IReadOnlyList<RemoteDeliveryIntegrationRequest>? active = null,
+        Func<TaskInfo, string, bool>? recover = null)
     {
         if (queue.Count == 0) return [];
-        var reservations = Reservations(queue[0]);
+        var reservations = Reservations(queue[0], active ?? queue, recover, out var recovered);
+        // Re-select from a fresh queue snapshot after admitting missing owners.
+        if (recovered) return [];
         if (reservations.Count == 0) return ByTier(queue, reservations, tier);
         return ByTier(queue.Where(request =>
             {
+                var order = MonolithTransitionAdapter.IntegrationConflictOrder(request.JobId,
+                    request.IntegrationBranch, request.DeliveredAtUtc, reservations);
+                var possible = MonolithTransitionAdapter.IntegrationConflictBlockers(request.JobId,
+                    request.IntegrationBranch, order, null, reservations).ToArray();
+                if (possible.Length == 0) return true;
                 var paths = _paths(request);
                 var blockers = MonolithTransitionAdapter.IntegrationConflictBlockers(request.JobId,
-                    request.IntegrationBranch, MonolithTransitionAdapter.IntegrationConflictOrder(request.JobId,
-                        request.IntegrationBranch, request.DeliveredAtUtc, reservations), paths, reservations);
-                if (observe is null || paths is null) return !blockers.Any();
-                var matches = blockers.Take(ObservedConflictHold.ReservationLimit + 1)
-                    .Select(reservation => new ObservedConflictHold(reservation.Card,
-                    reservation.Target, reservation.DeliveredAtUtc, reservation.ReceiptDeliverySha,
-                    reservation.Paths.Intersect(paths, StringComparer.Ordinal).Take(ObservedConflictHold.FileLimit + 1).ToArray()))
-                    .ToArray();
-                if (matches.Length > 0) observe(request, matches);
-                return matches.Length == 0;
+                    request.IntegrationBranch, order, paths, possible).ToArray();
+                if (observe is not null && blockers.Length > 0)
+                    observe(request, blockers.Select(reservation => new ObservedConflictHold(reservation.Card,
+                        reservation.Target, reservation.DeliveredAtUtc, reservation.ReceiptDeliverySha,
+                        paths is null ? [] : reservation.Paths.Intersect(paths, StringComparer.Ordinal)
+                            .Take(ObservedConflictHold.FileLimit + 1).ToArray())).ToArray());
+                return blockers.Length == 0;
             }), reservations, tier);
     }
 
@@ -196,7 +206,7 @@ public sealed class IntegrationConflictRecovery
         Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null)
     {
         if (queue.Count == 0) return [];
-        return ByTier(queue, Reservations(queue[0]), tier);
+        return ByTier(queue, Reservations(queue[0], queue, null, out _), tier);
     }
 
     // Stable: equal keys keep the caller's delivery order. Tiers apply only while a red repair waits;
@@ -222,14 +232,39 @@ public sealed class IntegrationConflictRecovery
         => card.State is TaskStates.Ready or TaskStates.Progress or TaskStates.AutoReview
             && Read(card.FolderPath) is { RecoveryQueued: true } receipt ? receipt : null;
 
-    private IReadOnlyList<IntegrationRecoveryReservation> Reservations(RemoteDeliveryIntegrationRequest request)
+    private IReadOnlyList<IntegrationRecoveryReservation> Reservations(RemoteDeliveryIntegrationRequest request,
+        IReadOnlyList<RemoteDeliveryIntegrationRequest> active, Func<TaskInfo, string, bool>? recover, out bool recovered)
     {
-        return _cards(request)
-            .Select(card => (Card: card, Receipt: ReadReservation(card)))
-            .Where(item => item.Receipt is not null)
-            .Select(item => new IntegrationRecoveryReservation(item.Card.Id, item.Receipt!.Target,
-                item.Receipt.OriginalDeliveredAtUtc, item.Receipt.ReservedPaths ?? item.Receipt.Result.ConflictedFiles,
-                item.Receipt.DeliverySha)).ToArray();
+        recovered = false;
+        var owners = active.Select(item => (item.JobId, item.IntegrationBranch)).ToHashSet();
+        var targets = active.Select(item => item.IntegrationBranch).ToHashSet(StringComparer.Ordinal);
+        var reservations = new List<IntegrationRecoveryReservation>();
+        foreach (var card in _cards(request))
+        {
+            if (ReadReservation(card) is not { } receipt || !targets.Contains(receipt.Target)) continue;
+            if (owners.Contains((card.Id, receipt.Target)) || HasActiveConflictRound(card))
+            {
+                reservations.Add(new(card.Id, receipt.Target, receipt.OriginalDeliveredAtUtc,
+                    receipt.ReservedPaths ?? receipt.Result.ConflictedFiles, receipt.DeliverySha));
+            }
+            else if (card.State == TaskStates.AutoReview && recover is not null)
+            {
+                recovered |= recover(card, receipt.Target);
+            }
+        }
+        return reservations;
+    }
+
+    private bool HasActiveConflictRound(TaskInfo card)
+    {
+        if (card.State is not (TaskStates.Ready or TaskStates.Progress)) return false;
+        // A conflict round may be claimed and retried within Ready/Progress.
+        // Its entry into that pair of lanes identifies the round.
+        var entry = _timeline?.ReadAll(card.FolderPath).LastOrDefault(row =>
+            row.Kind == TimelineEventKinds.LaneChanged
+            && row.Details?.GetValueOrDefault("from") is not (TaskStates.Ready or TaskStates.Progress));
+        return entry?.Details?.GetValueOrDefault("to") is TaskStates.Ready or TaskStates.Progress
+            && entry.Details.GetValueOrDefault(LaneChangeCauses.DetailKey) == LaneChangeCauses.IntegrationRecovery;
     }
 
     private static IntegrationConflictReceipt? Read(string folder)

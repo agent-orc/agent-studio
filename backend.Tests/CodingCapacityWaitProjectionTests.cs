@@ -36,7 +36,19 @@ public sealed class CodingCapacityWaitProjectionTests : IDisposable
         var timeout = Request("ENGINE-TIMEOUT", now.AddMinutes(-2));
         var hidden = Request("HIDDEN", now.AddMinutes(-1), "private");
         var requests = new[] { later, other, both, nextFirst, nextSecond, missingPaths, timeout };
-        var cards = requests.Concat([first, second, hidden]).Select(Card).ToList();
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        var holders = new[] { first, second }.Select(request => Card(request) with { State = TaskStates.Progress }).ToArray();
+        foreach (var holder in holders)
+            Assert.True(timeline.Append(holder.FolderPath, new TimelineEvent
+            {
+                Kind = TimelineEventKinds.LaneChanged,
+                Details = new()
+                {
+                    ["from"] = TaskStates.AutoReview, ["to"] = TaskStates.Ready,
+                    [LaneChangeCauses.DetailKey] = LaneChangeCauses.IntegrationRecovery,
+                },
+            }));
+        var cards = requests.Append(hidden).Select(Card).Concat(holders).ToList();
         var paths = new Dictionary<string, string[]>
         {
             [later.JobId] = ["a.cs"], [other.JobId] = ["pipeline.md"], [both.JobId] = ["a.cs", "pipeline.md"],
@@ -45,7 +57,7 @@ public sealed class CodingCapacityWaitProjectionTests : IDisposable
         };
         var pathReads = 0;
         var recovery = new IntegrationConflictRecovery(_ => "tip", (_, _, _) => false,
-            request => { pathReads++; return paths.GetValueOrDefault(request.JobId); }, _ => cards);
+            request => { pathReads++; return paths.GetValueOrDefault(request.JobId); }, _ => cards, timeline);
         var firstConflict = MergeIntoIntegrationResult.RequiresAgentRound(["a.cs"], "Conflict.");
         var secondConflict = MergeIntoIntegrationResult.RequiresAgentRound(["pipeline.md"], "Conflict.");
         Assert.Null(IntegrationConflictRecovery.PrepareQueued(first, first.ReviewedResultSha!, firstConflict));
@@ -174,7 +186,8 @@ public sealed class CodingCapacityWaitProjectionTests : IDisposable
         Assert.Null(IntegrationConflictRecovery.PrepareQueued(holder, holder.ReviewedResultSha!,
             MergeIntoIntegrationResult.RequiresAgentRound(["shared.cs"], "Conflict.")));
 
-        var eligible = recovery.Eligible([earlier, otherTarget], (_, _) => throw new InvalidOperationException("Unexpected hold."));
+        var eligible = recovery.Eligible([earlier, otherTarget],
+            (_, _) => throw new InvalidOperationException("Unexpected hold."), active: [holder, earlier, otherTarget]);
 
         Assert.Equal(new[] { earlier, otherTarget }, eligible);
     }

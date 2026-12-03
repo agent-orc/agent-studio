@@ -1,6 +1,5 @@
-using AgentStudio.Runner;
-using AgentStudio.Tasks;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -96,6 +95,64 @@ public sealed class MonolithOrchestrationStoreTests
         fixture.Store.Supersede(run.RunId, TaskStates.Ready);
         Assert.False(MonolithOrchestrationRecoveryService.ShouldAlertHealthyLongWait(
             fixture.Store.GetOccurrence(run.RunId)!, _time.GetUtcNow().UtcDateTime));
+    }
+
+    [Fact]
+    public async Task ApplyingAcceptDecisionsAllEnqueueWhileTheFirstIntegrationIsStillRunning()
+    {
+        using var fixture = new Fixture(_time);
+        using var stopped = new CancellationTokenSource();
+        stopped.Cancel();
+        var cards = new[] { "card-a", "card-b", "card-c" };
+        foreach (var card in cards)
+        {
+            var run = fixture.Store.Create("project", card, OrchestrationStage.ReviewDecision, "{}",
+                $"review:{card}", TaskStates.AutoReview, $"attempt:{card}", 2, 3);
+            var claim = fixture.Store.Claim(Claim("engine_one"));
+            Assert.Equal(run.RunId, claim.Run!.RunId);
+            var receipt = fixture.Store.SubmitCompletion(run.RunId, Complete(claim) with
+            {
+                OutputJson = """{"decision":"AcceptAndIntegrate"}""",
+                IdempotencyKey = $"complete:{card}",
+            }, stopped.Token);
+            Assert.Equal("applying", receipt.Status);
+        }
+
+        var board = new DeliveryIntegrationQueueBoard(_time);
+        var release = new TaskCompletionSource<MergeIntoIntegrationResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new RemoteDeliveryIntegrationCoordinator(_ => release.Task,
+            NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance, queueBoard: board);
+        var restarted = new MonolithOrchestrationStore(fixture.DirectoryPath, _time,
+            new QueuingApplier(coordinator, fixture.DirectoryPath, _time.GetUtcNow()));
+        var recovery = restarted.RecoverApplyingAsync(default);
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (board.ReadProject("project")?.Rows.Count != cards.Length)
+                await Task.Delay(10, timeout.Token);
+
+            Assert.False(recovery.IsCompleted);
+            Assert.Equal(cards, board.ReadProject("project")!.Rows.Select(row => row.JobId).Order());
+            Assert.Equal(3, restarted.List(null, "applying").Count);
+        }
+        finally
+        {
+            release.TrySetResult(MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged));
+            await recovery.WaitAsync(TimeSpan.FromSeconds(5));
+        }
+        Assert.Equal(3, restarted.List(null, "completed").Count);
+    }
+
+    private sealed class QueuingApplier(RemoteDeliveryIntegrationCoordinator coordinator, string directory,
+        DateTimeOffset deliveredAt) : IMonolithOrchestrationApplier
+    {
+        public Task ApplyAsync(MonolithOrchestrationOccurrence occurrence,
+            CompleteOrchestrationStageRequest completion, CancellationToken ct)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(directory, occurrence.Run.TaskId)).FullName;
+            return coordinator.EnqueueAsync(new(occurrence.Run.ProjectId, occurrence.Run.TaskId,
+                folder, directory, "develop", IntegrationStrategies.DirectMerge, PipelineTypes.Task, deliveredAt));
+        }
     }
 
     [Fact]

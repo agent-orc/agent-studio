@@ -298,7 +298,8 @@ public sealed class MonolithOrchestrationApplier(
             {
                 // A retry the stranding watchdog reopened must not get the
                 // failed result of the same delivery back from the replay cache.
-                var result = await integration.EnqueueAsync(request,
+                var result = await integration.EnqueueAsync(
+                    AutoReviewDeliveryResumeService.BuildIntegrationRequest(task, settlement, review, settings, monolithOwned: false),
                     discardCompletedReplay: settlement.DiscardCompletedReplay);
                 // The integration can move the card, an agent round to Ready,
                 // and its folder with it; read the card it left.
