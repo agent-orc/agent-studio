@@ -1,3 +1,4 @@
+using AgentStudio.Operator;
 using AgentStudio.Registry;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
@@ -37,6 +38,7 @@ public static class CliEndpoints
         app.MapGet("/api/model-selection/drill", (string? project, string? pipelineType, ModelRoutingDrill drill) =>
             Results.Ok(drill.Run(project, pipelineType)));
         app.MapQuotaPaceEndpoints();
+        cliGroup.MapQuotaChanges();
         app.MapPut("/api/model-selection/policy/reserve", (ReserveSetting setting, ModelSelectionPolicyStore policy) =>
             setting.Points is < 0 or > 50 ? Results.BadRequest(new { error = "Reserve must be between 0 and 50 percentage points." })
                 : Results.Ok(policy.SetReserve(setting.Points)));
@@ -398,10 +400,11 @@ public static class CliEndpoints
             if (!CliTypes.IsValid(req.CliType))
                 return Results.BadRequest(new { error = $"Unknown cliType '{req.CliType}'" });
             var now = clock.GetUtcNow().UtcDateTime;
-            var reset = quota.GetCachedFor(req.CliType)?.Windows
+            var snapshot = quota.GetCachedFor(req.CliType);
+            var reset = snapshot?.Windows
                 .Where(window => window.ResetAt > now)
                 .OrderByDescending(window => (window.UsedPct ?? 0)
-                    / Math.Max(1, caps.GetCap(req.CliType, window.Label)))
+                    / Math.Max(1, caps.GetCap(req.CliType, window.Label, snapshot?.SubscriptionKey, window.ResetAt)))
                 .ThenBy(window => window.ResetAt)
                 .Select(window => window.ResetAt)
                 .FirstOrDefault();
@@ -586,7 +589,8 @@ public static class CliEndpoints
             return Results.BadRequest(new { error = "Missing selection event fields." });
 
         var taskServer = context.Items.ContainsKey(AccessSecurityMiddleware.TaskServerModelRoutingItem);
-        if (string.Equals(entry.Kind.Trim(), "executed", StringComparison.OrdinalIgnoreCase))
+        if (string.Equals(entry.Kind.Trim(), "executed", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(entry.Kind.Trim(), "started", StringComparison.OrdinalIgnoreCase))
             return Results.StatusCode(StatusCodes.Status403Forbidden);
 
         if (ModelSelectionLedger.IsExecutionEventId(entry.Id) || entry.ExecutionId is not null
@@ -648,7 +652,7 @@ public static class CliEndpoints
             {
                 window.Label,
                 window.UsedPct,
-                capPct = caps.GetCap(cliType, window.Label),
+                capPct = caps.GetCap(cliType, window.Label, snapshot.SubscriptionKey, window.ResetAt),
                 window.ResetAt,
             }).ToArray() ?? [],
         };

@@ -37,7 +37,11 @@ public sealed record DeployPlanStep(int Order, string Kind, string Version, int 
     IReadOnlyList<DeployHostVersion>? Hosts = null);
 public sealed record DeployPlan(string Id, DateTimeOffset CreatedAtUtc, DateTimeOffset ExpiresAtUtc,
     string CurrentVersion, string TargetVersion, int ProtocolVersion,
-    IReadOnlyList<DeployPlanStep> Steps);
+    IReadOnlyList<DeployPlanStep> Steps)
+{
+    public DeployOperatorRequest? OperatorRequest { get; init; }
+    public string[]? EvidenceGaps { get; init; }
+}
 
 /// <summary>A bounded update window with the documented server-first order.</summary>
 public static class DeployPlanPolicy

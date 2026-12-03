@@ -5,7 +5,8 @@ import { AuthService } from '../../../../services/auth.service';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/pending-button.directive';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { ProjectLookupService } from '../../../../services/project-lookup.service';
-import type { OrchestratorLogEntry } from '../../models/orchestrator.model';
+import { magazineHref } from '../../../studio-shell/services/studio-route';
+import type { MagazineOwnerAttention, OrchestratorLogEntry } from '../../models/orchestrator.model';
 
 /** One width-stable row in the workspace chronological event stream. */
 @Component({
@@ -62,6 +63,17 @@ export class OrchestratorFeedEntryComponent {
     const project = entry.project || this.projectFallback();
     const id = this.projectLookup.getProjectDisplay(project).id ?? project.toLowerCase().replace(/[^a-z0-9]+/g, '-');
     return `#/projects/${encodeURIComponent(id)}/workbenches/${encodeURIComponent(entry.dossierId || '')}`;
+  }
+
+  /** The ED-05 reader link to the exact revision the owner-attention row cites. */
+  magazineLink(article: MagazineOwnerAttention): string {
+    return magazineHref({ scope: article.scope, slug: article.slug, revision: article.revision }, window.location.hash);
+  }
+
+  /** Owner requests and the revision score, for example `2 asks · 96`. */
+  ownerMeta(article: MagazineOwnerAttention): string {
+    const asks = article.ownerItems === 1 ? '1 ask' : `${article.ownerItems} asks`;
+    return article.score === null ? asks : `${asks} · ${article.score}`;
   }
 
   kindLabel(kind: string): string {

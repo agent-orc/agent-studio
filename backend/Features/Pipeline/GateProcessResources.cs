@@ -141,6 +141,7 @@ internal sealed class GateProcessResources : IGateProcessResources
     private double _externalWeighted;
     private int _hostProcessorCount;
     private double _peak;
+    private long _peakRss;
     private long _measuredMs;
     private long _lastMs;
     private long _externalMs;
@@ -210,6 +211,7 @@ internal sealed class GateProcessResources : IGateProcessResources
             treeAvailable = false;
             SilentCatch.Note(ex, "GateProcessResources: process snapshot unavailable");
         }
+        var rss = 0L;
         foreach (var (pid, entry) in _tracked.ToArray())
         {
             try
@@ -218,7 +220,11 @@ internal sealed class GateProcessResources : IGateProcessResources
                 var cpu = entry.Process.TotalProcessorTime.TotalMilliseconds;
                 _cpu += Math.Max(0, cpu - entry.Cpu);
                 _tracked[pid] = (entry.Process, cpu);
-                if (!entry.Process.HasExited) continue;
+                if (!entry.Process.HasExited)
+                {
+                    if (OperatingSystem.IsLinux()) rss += entry.Process.WorkingSet64;
+                    continue;
+                }
             }
             catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
             {
@@ -229,6 +235,7 @@ internal sealed class GateProcessResources : IGateProcessResources
             _tracked.Remove(pid);
         }
 
+        _peakRss = Math.Max(_peakRss, rss);
         _available = false;
         if (_platform.ReadHostCpuTicks() is { } host)
         {
@@ -270,7 +277,8 @@ internal sealed class GateProcessResources : IGateProcessResources
     private GateResourceEvidence Snapshot(long now)
         => new(now, _cpu, _measuredMs > 0 ? _hostWeighted / _measuredMs : null,
             _samples > 0 ? _peak : null, _externalMs, _recentExternalMs, _recentCpu, _samples, _available, _hostProcessorCount,
-            _measuredMs > 0 ? _externalWeighted / _measuredMs : null);
+            _measuredMs > 0 ? _externalWeighted / _measuredMs : null)
+        { PeakProcessTreeRssBytes = _peakRss };
 
     public void Dispose()
     {

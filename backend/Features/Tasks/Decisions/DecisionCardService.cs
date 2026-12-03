@@ -44,15 +44,16 @@ public sealed class DecisionCardService
     }
 
     public async Task<DecisionCardOutcome> DecideAsync(string jobId, string? watchPath,
-        DecideCardRequest req, string decidedBy, CancellationToken ct = default, string? actorRole = null)
+        DecideCardRequest req, string decidedBy, CancellationToken ct = default, string? actorRole = null,
+        string? expectedRevision = null)
     {
         await WriteGate.WaitAsync(ct);
-        try { return await DecideCoreAsync(jobId, watchPath, req, decidedBy, ct, actorRole); }
+        try { return await DecideCoreAsync(jobId, watchPath, req, decidedBy, ct, actorRole, expectedRevision); }
         finally { WriteGate.Release(); }
     }
 
     private async Task<DecisionCardOutcome> DecideCoreAsync(string jobId, string? watchPath,
-        DecideCardRequest req, string decidedBy, CancellationToken ct, string? actorRole)
+        DecideCardRequest req, string decidedBy, CancellationToken ct, string? actorRole, string? expectedRevision)
     {
         var card = _scanner.FindJob(jobId, watchPath);
         if (card is null) return new(DecisionCardStatus.NotFound);
@@ -60,6 +61,9 @@ public sealed class DecisionCardService
             return new(DecisionCardStatus.NotDecision);
         if (!DecisionCardPolicy.MayDecide(card.Decision, decidedBy, actorRole))
             return new(DecisionCardStatus.Forbidden, Message: "This decision is assigned to another client or role.");
+        if (expectedRevision is not null
+            && expectedRevision != AgentStudio.Operator.OperatorCoordinationStore.Revision(card.FolderPath))
+            return new(DecisionCardStatus.Conflict, Message: "stale-card-revision");
         // A choice can have reached the completed lane while its apply outcome
         // could not be persisted, or with an apply step that failed part-way
         // (a refused move, an unwritten block). Repeating that same choice

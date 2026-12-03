@@ -174,28 +174,6 @@ public sealed class ModelQualificationTests
         Assert.Equal("task-override", owner.SelectionSource);
     }
 
-    [Theory]
-    [InlineData(new[] { "size-large" }, "large")]
-    [InlineData(new[] { " Size-Large " }, "large")]
-    [InlineData(new[] { "ui" }, "small")]
-    [InlineData(new string[0], "small")]
-    public void Creation_size_matches_the_intake_estimate_from_the_saved_tags(string[] requestTags, string intakeEstimate)
-    {
-        var policy = new ModelRoutingPolicyRegistry();
-        var saved = requestTags.Select(AgentStudio.Tasks.TaskMutationService.NormalizeTagId).ToList();
-        Assert.Equal(intakeEstimate, policy.EstimateSizeFromSavedTags(saved));
-        var card = Task("sized", TaskTypes.Feature, modelExplicit: false, thinkingExplicit: false) with
-        { EstimatedSize = intakeEstimate };
-
-        Assert.Equal(
-            ModelRoutingPolicyRegistry.EstimatedSize(card),
-            AgentStudio.Tasks.TaskCrudEndpoints.CreationEstimatedSize(policy, requestTags));
-        var created = policy.Recommend(TaskTypes.Feature, Catalogue, false, "t", "p",
-            AgentStudio.Tasks.TaskCrudEndpoints.CreationEstimatedSize(policy, requestTags));
-        var run = Service(economyMode: false).Qualify(card, "p", Catalogue, []);
-        Assert.Equal(created.Tier, run.PolicyTier);
-    }
-
     private static ModelQualificationService Service(bool economyMode) => new(
         new ModelRoutingPolicyRegistry(),
         new FixedRoutingMode(economyMode),

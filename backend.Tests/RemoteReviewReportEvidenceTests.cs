@@ -259,6 +259,46 @@ public sealed class RemoteReviewReportEvidenceTests : IDisposable
     }
 
     [Fact]
+    public async Task Settled_report_preserves_the_primary_and_non_blocking_review_rows()
+    {
+        Directory.CreateDirectory(_root);
+        var head = new string('a', 40);
+        var primary = await UsageEvidence(
+            """{"type":"result","usage":{"input_tokens":10,"output_tokens":2}}""", "claude-opus-5-5", "claude");
+        primary = primary with { Aspect = "code-quality", StepId = "aspect-code-quality" };
+        var request = Request(head, [primary]) with
+        {
+            Outcome = "Pass", FailureClassification = null,
+            Verdicts = [new("code-quality", "pass", "review", "Primary passed.")
+            {
+                NonBlockingReview = new("gpt-6.2-sol", "concerns", "review",
+                    "Potential regression in value | null.", "src/Changed.cs", "Boundary handling", null),
+            }],
+        };
+        request = JsonSerializer.Deserialize<ReviewReportRequest>(JsonSerializer.Serialize(request))!;
+        var file = await RemoteReviewReportEvidence.WriteAsync(_root, "two-reviewers", "subject",
+            request, new string('c', 64), new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), default);
+        Assert.Contains("Boundary handling", await File.ReadAllTextAsync(Path.Combine(_root, file)));
+
+        var view = AgentStudio.Review.ReviewProjectionReader.Read(Job(_root), [], null);
+        Assert.Equal("Pass", view.LatestOutcome);
+        Assert.Empty(view.BlockingAspects);
+        Assert.Collection(Assert.Single(view.Attempts).Aspects,
+            row =>
+            {
+                Assert.Equal("Blocking reviewer · claude-opus-5-5", row.Reviewer);
+                Assert.Equal("pass", row.Status);
+                Assert.Equal("Primary passed.", row.Summary);
+            },
+            row =>
+            {
+                Assert.Equal("Non-blocking reviewer · gpt-6.2-sol", row.Reviewer);
+                Assert.Equal("concerns", row.Status);
+                Assert.Equal("Potential regression in value | null.", row.Summary);
+            });
+    }
+
+    [Fact]
     public async Task Grade_names_brief_version_and_skipped_content_aspect()
     {
         Directory.CreateDirectory(_root);

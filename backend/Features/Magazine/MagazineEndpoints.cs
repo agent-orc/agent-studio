@@ -32,7 +32,7 @@ public static class MagazineEndpoints
                 scope = resolved.Scope!.ToString(),
                 articles = store.List(resolved.Scope, includeArchived == true),
             });
-        }).RequirePermission(IamPermissions.MagazineRead);
+        }).WithMetadata(new MagazineReadRoute()).RequirePermission(IamPermissions.MagazineRead);
 
         app.MapGet("/api/magazine/{scope}/{slug}", (HttpContext context, string scope, string slug, int? revision,
             MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
@@ -46,7 +46,7 @@ public static class MagazineEndpoints
                 SetEtag(context, article.CurrentRevision);
                 return Results.Ok(article);
             });
-        }).RequirePermission(IamPermissions.MagazineRead);
+        }).WithMetadata(new MagazineReadRoute()).RequirePermission(IamPermissions.MagazineRead);
 
         app.MapGet("/api/magazine/{scope}/{slug}/history", (HttpContext context, string scope, string slug,
             MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
@@ -63,7 +63,7 @@ public static class MagazineEndpoints
                     scope = resolved.Scope!.ToString(), slug, currentRevision = revisions[0].Revision, revisions,
                 });
             });
-        }).RequirePermission(IamPermissions.MagazineRead);
+        }).WithMetadata(new MagazineReadRoute()).RequirePermission(IamPermissions.MagazineRead);
 
         app.MapPut("/api/magazine/{scope}/{slug}", async (HttpContext context, string scope, string slug,
             MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces, ControlPlaneAuditLog audit,
@@ -288,3 +288,5 @@ public static class MagazineAccess
     private static Resolution Refuse(int status, string code, string message)
         => new(null, MagazineEndpoints.Error(status, code, message));
 }
+
+internal sealed class MagazineReadRoute;

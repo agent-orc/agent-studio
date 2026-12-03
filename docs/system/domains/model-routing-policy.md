@@ -23,14 +23,13 @@ follows:
 | Chore, bug or feature marked large by intake | `sol-high` | GPT-6.2 Sol / high |
 | Correctness-critical (hard floor) | `sol-high` | GPT-6.2 Sol / high |
 
-The intake writes its size estimate to the card field `estimatedSize`
-(`small` or `large`) before it records the verdict. It estimates `large`
-when the saved card carries the registry's `largeCardTag` (`size-large`);
-the tag must exist in the project's tag registry, because unknown tag ids
-are not saved. Run qualification reads only `estimatedSize`, and each task
-type names its `largeCardTier`. A card without the field (before intake, or
-created before this change) counts as small, so the create-time preview
-always routes small and qualification re-routes after intake.
+Creation normalizes the submitted tag ids and keeps those registered for
+the destination project. Its policy recommendation uses the tags it saves.
+When they include the policy's `largeCardTag` (`size-large`), creation can
+recommend Sol high. Intake estimates size from the saved tags and writes
+`estimatedSize` (`small` or `large`) before recording the verdict.
+Run qualification reads that field and uses the task type's `largeCardTier`
+for a large estimate. Qualification treats a missing estimate as small.
 
 `astra-high` is listed in `pinOnlyTiers`. It stays in the tier ladder so an
 explicit owner pin on `gpt-6.2-astra` keeps working and still clears the
@@ -1090,3 +1089,20 @@ reserve and catalogue version, plus missing configured equivalence. Missing
 upstream entries are explicit coverage gaps, even when the routing-rule drill
 passes. Focused tests exercise the same cases with a fixture equivalence source,
 and remote review tests cover all four aspects and grade with a sealed plan.
+
+## Scoped operator route requests
+
+The confirmed route request freezes one unclaimed card or one remote review
+aspect in one project. Its preview records the saved tuple, target revision,
+eligible runner and expiry. The Owner approves the exact apply, extend or undo
+operation through operator admission. An existing coding claim, intervening
+route edit or unsupported host route causes the request to be refused.
+
+A review canary applies to one new review occurrence on the selected runner.
+Plans built before approval keep their routes. Future plans use the baseline
+until a canary report contains matching observed CLI and model usage and the
+Owner separately confirms extension. Undo compares the saved revision before
+restoring the original values and inheritance. Review request receipts are
+available through [studio-op routing](../../operations/setup/studio-op.md#routing).
+The confirmed request writer is available on installations where Studio owns
+the card and review authorities.

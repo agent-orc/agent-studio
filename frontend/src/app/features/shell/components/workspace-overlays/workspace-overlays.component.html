@@ -167,6 +167,7 @@
               <button type="button" (click)="overlays.select('tokens')">Token usage</button>
             </nav>
             @defer (on immediate) {
+              <app-task-server-cpu />
               <app-operations-security (openTask)="openJobDetail.emit($event)" />
               <app-backup-status-panel />
             }

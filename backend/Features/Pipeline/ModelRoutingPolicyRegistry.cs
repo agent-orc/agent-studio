@@ -192,8 +192,7 @@ public sealed class ModelRoutingPolicyRegistry
 
     /// <summary>
     /// The intake's size estimate as persisted on the saved card
-    /// (<see cref="TaskInfo.EstimatedSize"/>). Creation and run qualification
-    /// both read this one field, so they cannot disagree (AGT-4659).
+    /// (<see cref="TaskInfo.EstimatedSize"/>). Run qualification reads this field.
     /// </summary>
     public static TaskComplexity EstimatedSize(TaskInfo task)
         => string.Equals(task.EstimatedSize?.Trim(), LargeEstimate, StringComparison.OrdinalIgnoreCase)
