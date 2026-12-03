@@ -13,9 +13,9 @@ import { attentionActionLabel, attentionCard, attentionTarget } from '../models/
 import { OperatorAttentionService, attentionReadDenied } from '../services/operator-attention.service';
 import { DecisionActionComponent } from './decision-action/decision-action';
 import { PersonRequiredStepComponent } from './person-required-step/person-required-step';
-import { DecisionReceiptComponent } from './decision-receipt/decision-receipt';
 import { DecisionBatchComponent } from './decision-batch/decision-batch';
 import { DecisionActionService, decisionError } from './decision-action.service';
+import { DecisionHistoryComponent } from './decision-history/decision-history';
 import { DecisionDetailComponent } from '../decision-detail/decision-detail';
 import { decisionBatchCandidates, decisionQueue, hasStoredDecisionBatch, reconcileDecision, type DecisionQueueRow } from './decision-queue';
 import {
@@ -80,7 +80,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionReceiptComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
+  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -94,6 +94,8 @@ export class DecisionDeskComponent {
   readonly attention = inject(OperatorAttentionService);
   private readonly reads = inject(DecisionDeskReads);
   readonly actions = inject(DecisionActionService);
+  readonly journalEmpty = signal(false);
+  protected readonly openedReceipt = signal<string | null>(null);
   readonly receiptError = signal<string | null>(null);
   readonly receiptLoading = signal(false);
   private readonly injector = inject(Injector);
@@ -136,7 +138,7 @@ export class DecisionDeskComponent {
     const dossier = this.dossier()?.read;
     return dossier?.state === 'ready' ? dossier.detail.decisionPoints ?? [] : [];
   });
-  private readonly retry = signal(0);
+  protected readonly retry = signal(0);
   private readonly selection = computed(() => {
     const row = this.selected();
     return row ? JSON.stringify([row.item.id, this.point()]) : null;
@@ -184,7 +186,9 @@ export class DecisionDeskComponent {
       const id = params.get('decisionReceipt');
       const project = params.get('decisionProject');
       if (!id || !project) return;
+      this.openedReceipt.set(id);
       this.view.set('answered');
+      this.receiptError.set(null);
       this.receiptLoading.set(true);
       const subscription = untracked(() => this.actions.read(project, id).subscribe({
         next: () => this.receiptLoading.set(false),

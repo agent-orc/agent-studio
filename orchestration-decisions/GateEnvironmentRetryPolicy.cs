@@ -23,6 +23,8 @@ public static class GateEnvironmentRetryReasons
     public const string HostRecovered = "gate-host-repair-recovered";
     public const string HostReplayReserved = "gate-host-replay-reserved";
     public const string HumanHold = "gate-environment-human-hold";
+    public const string GateEvidenceReplay = "gate-evidence-replay";
+    public const string GateEvidenceReplaySpent = "gate-evidence-replay-spent";
     public const string ReplayChanged = "gate-environment-replay-changed";
     public const string ReplayReceiptUnavailable = "gate-environment-replay-receipt-unavailable";
 
@@ -140,7 +142,10 @@ public sealed record GateEnvironmentRetryFacts(
     bool HostRelocationSpent = false,
     bool ReviewAdmissionSatisfied = false,
     string? ReviewAdmissionRefusal = null,
-    bool HostReplayReserved = false);
+    bool HostReplayReserved = false,
+    bool GateEvidenceFailure = false,
+    bool EvidenceReplaySpent = false,
+    bool GateEvidenceParked = false);
 
 /// <summary>The AI Operator facts: the ladder plus the one continuation after parking.</summary>
 public sealed record GateEnvironmentRetryOperatorFacts(
@@ -170,6 +175,13 @@ public static class GateEnvironmentRetryPolicy
         var spent = Math.Clamp(Math.Max(facts.AttemptsSpent, facts.HostAttemptsSpent), 0, maximum);
         if (OperatorReplayRefusal(facts) is { } refused)
             return Ignore(refused, spent, maximum);
+        if (facts.GateEvidenceFailure)
+            return facts.EvidenceReplaySpent
+                ? Ignore(GateEnvironmentRetryReasons.GateEvidenceReplaySpent, 1, 1)
+                : facts.GateEvidenceParked
+                    ? Ignore(GateEnvironmentRetryReasons.AlreadyParked, 0, 1)
+                    : new(GateEnvironmentRetryAction.Retry, GateEnvironmentRetryReasons.GateEvidenceReplay,
+                        0, 1, TimeSpan.Zero, facts.Now);
         // The gate runner already retried the transport against the same
         // subject. Another timed rung would only meet the same unreachable host.
         if (facts.TransportFailure)
@@ -231,7 +243,8 @@ public static class GateEnvironmentRetryPolicy
         if (!facts.InRetryLane) return GateEnvironmentRetryReasons.OutsideLanes;
         if (!facts.RequiresIntegration) return GateEnvironmentRetryReasons.NoCodeDelivery;
         if (facts.AcceptanceIntegrationInFlight) return GateEnvironmentRetryReasons.AcceptanceIntegrationInFlight;
-        if (!facts.IsGateEnvironmentFailure) return GateEnvironmentRetryReasons.NotAGateEnvironmentFailure;
+        if (!facts.IsGateEnvironmentFailure && !facts.GateEvidenceFailure)
+            return GateEnvironmentRetryReasons.NotAGateEnvironmentFailure;
         if (!facts.ReviewPassed && !facts.ReviewAdmissionSatisfied && !facts.IntegrationBeforeFreshReview)
             return facts.ReviewAdmissionRefusal ?? GateEnvironmentRetryReasons.NoPassedReview;
         return null;

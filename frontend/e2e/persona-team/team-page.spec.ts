@@ -64,7 +64,7 @@ const exportedHtml = existsSync(exportFixture) ? readFileSync(exportFixture, 'ut
 
 interface Fixture { releaseStop(): void; releaseDecision(): void; decisions: { itemId: string; outcome: string }[] }
 
-async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; owner?: boolean } = {}): Promise<Fixture> {
+async function setup(page: Page, options: { failStop?: boolean; holdDecision?: boolean; inactivePersonas?: Set<string>; researchCatalogue?: boolean; retiredPersona?: boolean; owner?: boolean; operator?: boolean } = {}): Promise<Fixture> {
   await page.route(url => url.pathname === '/healthz', route => route.fulfill({ status: 200, contentType: 'text/plain', body: 'Healthy' }));
   let items = initialItems();
   let ratings: { reportId: string; rating: string }[] = [];
@@ -76,9 +76,14 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     negotiateVersion: 1, connectionId: 'team-mock', connectionToken: 'team-mock',
     availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text', 'Binary'] }] } }));
   await page.routeWebSocket('**/hubs/v1/studio**', socket => {
+    let keepAlive: ReturnType<typeof setInterval> | undefined;
     socket.onMessage(message => {
-      if (typeof message === 'string' && message.includes('"protocol":"json"')) socket.send('{}\u001e');
+      if (typeof message === 'string' && message.includes('"protocol":"json"')) {
+        socket.send('{}\u001e');
+        keepAlive ??= setInterval(() => socket.send('{"type":6}\u001e'), 5000);
+      }
     });
+    socket.onClose(() => clearInterval(keepAlive));
   });
   // Hermetic fallback for the shell's background polls; the page routes below take precedence.
   await page.context().route('**/api/**', route => {
@@ -99,9 +104,16 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
         codingAllowed: true, hostingAllowed: true, limited: false } });
     return json({});
   });
-  await page.route(url => ['/api/v1/workspaces', '/api/workspaces'].includes(url.pathname), route => route.fulfill({ json: [workspace] }));
-  await page.route(url => url.pathname === '/api/v1/projects', route => route.fulfill({ json: [project] }));
+  const projects = options.researchCatalogue ? [project, { ...project, id: 'PROJ-003', displayName: 'Operations',
+    shortCode: 'OPS', storageLocation: '/tmp/operations-project' }] : [project];
+  await page.route(url => ['/api/v1/workspaces', '/api/workspaces'].includes(url.pathname),
+    route => route.fulfill({ json: [{ ...workspace, projects }] }));
+  await page.route(url => url.pathname === '/api/v1/projects', route => route.fulfill({ json: projects }));
   await page.route('**/api/v1/studio/board*', route => route.fulfill({ json: { backlog: [], preparation: [], orchestratorPrep: [], ready: [], progress: [], failedPickup: [], codeNotComplete: [], review: [], autoReview: [], humanReview: [], escalated: [], completed: [], archive: [], gitStateAt: null, stale: false } }));
+  const security = makeEntry('security-officer', 'Security officer', 'security', 160000);
+  security.descriptor.charter = 'Find security weaknesses in what the team builds: code, dependencies, permissions, '
+    + 'review security findings and injection paths in prompts and tools. Report each weakness with evidence and a fix proposal. '
+    + 'Never exploit a weakness, read a secret value or change a permission yourself.';
   await page.route('**/api/workspaces/ws-demo/personas**', (route: Route) => {
     const path = new URL(route.request().url()).pathname;
     if (path.endsWith('/issues/weekly-2026-11-09/export')) return route.fulfill({ contentType: 'text/html', body: exportedHtml });
@@ -177,12 +189,24 @@ async function setup(page: Page, options: { failStop?: boolean; holdDecision?: b
     if (path.endsWith('/stop-all')) return new Promise<void>(resolve => {
       releaseStop = () => { void route.fulfill({ status: options.failStop ? 500 : 200, json: options.failStop ? { error: 'test' } : {} }).then(resolve); };
     });
+    if (options.researchCatalogue) return route.fulfill({ json: { workspaceId: 'ws-demo', personas: [
+      { ...security, source: 'catalogue', activation: null },
+      ...(options.retiredPersona ? [{ ...makeEntry('retired', 'Retired officer', 'security', 100), source: 'catalogue',
+        activation: { ...security.activation, state: 'retired' } }] : []),
+    ] } });
     return route.fulfill({ json: { workspaceId: 'ws-demo', personas: [
-      makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150)]
+      makeEntry('mira', 'Mira', 'security', 100), makeEntry('aster', 'Aster', 'security', 150),
+      ...(options.operator ? [makeEntry('otto', 'Otto', 'fleet-operator', 100)] : [])]
       .map(entry => options.inactivePersonas?.has(entry.id) ? { ...entry, activation: { ...entry.activation, state: 'inactive' } } : entry) } });
   });
   await page.goto('/#/workspace/team', { waitUntil: 'domcontentloaded', timeout: 60_000 });
-  await expect(page.getByTestId('team-card-mira')).toBeVisible({ timeout: 60_000 });
+  if (options.retiredPersona) {
+    await expect(page.getByTestId('team-card-retired')).toBeVisible({ timeout: 60_000 });
+  } else if (options.researchCatalogue) {
+    await expect(page.getByText('No personas are active in this workspace.')).toBeVisible({ timeout: 60_000 });
+  } else {
+    await expect(page.getByTestId('team-card-mira')).toBeVisible({ timeout: 60_000 });
+  }
   return { releaseStop: () => releaseStop?.(), releaseDecision: () => releaseDecision?.(), decisions };
 }
 
@@ -341,7 +365,7 @@ test('Owner verification for persona activation follows the server response', as
     return route.fulfill({ status: 200, json: {} });
   });
   await page.getByTestId('team-activate').click();
-  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Activate a persona' }) });
+  const catalogue = page.getByTestId('team-page').locator('section').filter({ has: page.getByRole('heading', { name: 'Persona catalogue' }) });
   const activate = catalogue.getByRole('button', { name: 'Activate', exact: true });
   await expect(catalogue.getByRole('button', { name: 'Use passkey' })).toHaveCount(0);
   await expect(catalogue.getByRole('button', { name: 'Verify code' })).toBeDisabled();
@@ -680,3 +704,146 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+async function openResearchCard(page: Page, options: { id: string; displayName: string }[]) {
+  await page.route('**/personas/research-card-projects', route => route.fulfill({ json: options }));
+  await page.getByRole('button', { name: 'Persona catalogue' }).click();
+  const action = page.getByRole('button', { name: 'Run as research card' });
+  await expect(action).toHaveCount(1);
+  await action.focus();
+  await page.keyboard.press('Enter');
+  const dialog = page.getByRole('dialog', { name: 'Run as research card' });
+  await expect(dialog.getByText('Security officer')).toBeVisible();
+  return dialog;
+}
+
+const researchProjects = [
+  { id: project.id, displayName: project.displayName },
+  { id: 'PROJ-003', displayName: 'Operations' },
+];
+
+test('research card retries an unconfirmed request after reopening the dialog', async ({ page }) => {
+  await setup(page, { researchCatalogue: true });
+  const requests: Record<string, string>[] = [];
+  let releaseFailure = () => {};
+  const heldFailure = new Promise<void>(resolve => { releaseFailure = resolve; });
+  await page.route('**/personas/security-officer/research-card', async route => {
+    requests.push(route.request().postDataJSON());
+    if (requests.length === 1) {
+      await heldFailure;
+      return route.fulfill({ status: 500, json: {} });
+    }
+    return route.fulfill({ json: { taskKey: requests.length === 2 ? 'OPS-42' : 'OPS-43' } });
+  });
+  const dialog = await openResearchCard(page, researchProjects);
+  await expect(dialog.getByLabel('Project')).toHaveValue('');
+  await expect(dialog.getByLabel('Project').locator('option')).toHaveCount(3);
+  const fillSelection = async () => {
+    await dialog.getByLabel('Project').selectOption('PROJ-003');
+    await dialog.getByLabel('Start date').fill('2026-11-21');
+    await dialog.getByLabel('End date (inclusive)').fill('2026-11-27');
+  };
+  await fillSelection();
+  const queue = dialog.getByRole('button', { name: 'Queue research card' });
+  await queue.focus();
+  await page.keyboard.press('Enter');
+  await expect(dialog.getByRole('button', { name: 'Queuing…' })).toBeDisabled();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeVisible();
+  releaseFailure();
+  await expect(dialog.getByRole('alert')).toContainText('The card could not be confirmed');
+  expect(requests).toHaveLength(1);
+
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  const action = page.getByRole('button', { name: 'Run as research card' });
+  await action.click();
+  await fillSelection();
+  await queue.click();
+  await expect(dialog.getByRole('link', { name: 'OPS-42' })).toHaveAttribute('href', '#/tasks/OPS-42');
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toMatchObject({ projectId: 'PROJ-003', start: '2026-11-21', end: '2026-11-27' });
+  expect(requests[0].requestId).toMatch(/^[\da-f-]{36}$/);
+  expect(requests[1]).toEqual(requests[0]);
+
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(dialog).toBeHidden();
+  await action.click();
+  await fillSelection();
+  await queue.click();
+  const task = dialog.getByRole('link', { name: 'OPS-43' });
+  await expect(task).toHaveAttribute('href', '#/tasks/OPS-43');
+  expect(requests).toHaveLength(3);
+  expect(requests[2].requestId).not.toBe(requests[0].requestId);
+  await task.click();
+  await expect(page).toHaveURL(/#\/tasks\/OPS-43$/);
+  await expect(dialog).toBeHidden();
+});
+
+test('research card reports missing projects and denied publication', async ({ page }) => {
+  await setup(page, { researchCatalogue: true, retiredPersona: true });
+  const empty = await openResearchCard(page, []);
+  await expect(empty.getByText('No writable projects are available in this workspace.')).toBeVisible();
+  await expect(empty.getByRole('button', { name: 'Queue research card' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('button', { name: 'Run as research card' })).toBeFocused();
+
+  await page.route('**/personas/security-officer/research-card', route => route.fulfill({ status: 403,
+    json: { error: 'magazine-scope-denied', message: 'Your role cannot publish to this workspace Magazine.' } }));
+  const dialog = await openResearchCard(page, researchProjects.slice(0, 1));
+  await expect(dialog.getByLabel('Project')).toHaveValue(project.id);
+  await dialog.getByLabel('Start date').fill('2026-11-21');
+  await dialog.getByLabel('End date (inclusive)').fill('2026-11-27');
+  await dialog.getByRole('button', { name: 'Queue research card' }).click();
+  await expect(dialog.getByRole('alert')).toHaveText('Your role cannot publish to this workspace Magazine.');
+  await expect(dialog.getByRole('link')).toHaveCount(0);
+});
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [1440, 390]) {
+    test(`research card renders at ${width} in ${theme}`, async ({ page }) => {
+      const errors: string[] = [];
+      page.on('pageerror', error => errors.push(error.message));
+      page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await setup(page, { researchCatalogue: true });
+      await setTheme(page, theme);
+      const dialog = await openResearchCard(page, researchProjects);
+      await dialog.getByLabel('Project').selectOption('PROJ-003');
+      await dialog.getByLabel('Start date').fill('2026-11-21');
+      await dialog.getByLabel('End date (inclusive)').fill('2026-11-27');
+      await expect(dialog.getByRole('button', { name: 'Queue research card' })).toBeEnabled();
+      await dialog.getByRole('button', { name: 'Queue research card' }).focus();
+      expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      mkdirSync(resultDir, { recursive: true });
+      await page.screenshot({ path: join(resultDir,
+        `persona-research-card-${theme}-${width}-${process.env.RESEARCH_CARD_CAPTURE_ROUND || 'round2'}.png`) });
+      expect(errors).toEqual([]);
+    });
+  }
+}
+
+test('operator persona detail links to the night decision brief in both themes', async ({ page }) => {
+  mkdirSync(resultDir, { recursive: true });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await setup(page, { operator: true });
+  await page.getByTestId('team-card-otto').getByRole('button', { name: 'Otto' }).click();
+  await expect(page.getByTestId('persona-page')).toBeVisible();
+  const link = page.getByTestId('operator-brief-open');
+  await expect(link).toHaveText('Night decision brief');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await page.getByTestId('persona-page').locator('header').screenshot({ path: join(resultDir, `operator-brief-link-${theme}.png`) });
+  }
+  const night = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+  await link.click();
+  await expect.poll(() => decodeURIComponent(page.url())).toContain(`operator-night-${night}`);
+});
+
+test('non-operator persona detail has no brief link', async ({ page }) => {
+  await setup(page);
+  await openPersona(page);
+  await expect(page.getByTestId('operator-brief-open')).toHaveCount(0);
+});

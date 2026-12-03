@@ -139,6 +139,24 @@ public sealed class QuotaChangeAdapterTests : IDisposable
     }
 
     [Fact]
+    public void Unrelated_settings_edit_keeps_the_reserve_fence_and_its_restore()
+    {
+        var reserve = _adapter.Preview(Input("reserve", 0), Owner);
+        Acknowledge(reserve);
+        _policy.Transact(policy => (ModelSelectionPolicyStore.WithCap(policy, "claude", "5h", null, 90, null)
+            with { Revision = policy.Revision + 1 }, true));
+        Refuses("overlapping-quota-change-active", () => _adapter.Preview(Input("cap", 99), Owner));
+
+        _clock.At = reserve.Plan.Deadline;
+        Observe();
+        var restoration = _adapter.PreviewRestore(reserve.Plan.Id, Restore(), Owner).Request;
+        Assert.Equal(reserve.Plan.Id, restoration.Plan.Restores);
+        Acknowledge(restoration);
+        Assert.Equal(10, _policy.Get().ShortStepReservePoints);
+        Assert.Empty(_adapter.RestoreRequests());
+    }
+
+    [Fact]
     public void Subscription_cap_applies_only_to_its_approved_window()
     {
         var cap = _adapter.Preview(Input("cap", 99), Owner);

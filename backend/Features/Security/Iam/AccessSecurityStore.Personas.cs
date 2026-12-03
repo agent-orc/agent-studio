@@ -41,6 +41,23 @@ public sealed partial class AccessSecurityStore
         }
     }
 
+    internal void RequireActiveRouteApprover(string ownerId)
+    {
+        lock (_gate)
+            RequireActivePersonaOwnerLocked(StateLocked(), ownerId);
+    }
+
+    internal void ConsumeRouteConfirmationStepUp(HumanPrincipal owner)
+    {
+        lock (_gate)
+        {
+            var next = Copy(StateLocked());
+            RequireActivePersonaOwnerLocked(next, owner.User.Id);
+            ConsumeStepUpLocked(next, owner, "Verify a second factor to confirm the scoped route change.");
+            SaveLocked(next);
+        }
+    }
+
     /// <summary>Appends one persona change to the IAM audit and the control plane audit chain.</summary>
     public void AppendPersonaAudit(string actingUserId, string action, string workspaceId, string personaId, object details)
     {

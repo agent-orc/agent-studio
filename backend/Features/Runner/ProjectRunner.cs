@@ -2735,6 +2735,11 @@ public class ProjectRunner
         {
             var info = _scanner.FindJob(jobId, Entry.Path);
             if (info == null) return RunOutcome.Reject(new RunRejection(RunRejectReason.TaskNotFound, "Job not found"));
+            using var cardAdmission = LeaseEndpoints.TryEnterCardAdmission(info, "local run claim", out _);
+            if (cardAdmission is null)
+                return RunOutcome.Reject(new RunRejection(RunRejectReason.ProjectBusy, "Card admission is busy."));
+            info = _scanner.FindJob(jobId, Entry.Path);
+            if (info is null) return RunOutcome.Reject(new RunRejection(RunRejectReason.TaskNotFound, "Job not found"));
             var location = ProjectExecutionPolicy.ResolveExecutionLocation(_projectSettings.Get(ProjectName));
             if (_networked && location != ExecutionLocations.Local)
                 return RunOutcome.Reject(new RunRejection(
