@@ -9,11 +9,14 @@
       @if (personaId()) { <button type="button" class="team-link" (click)="open(null)">← Team</button> }
       <p class="team-kicker">Workspace personas</p>
       <h1>{{ pageTitle() }}</h1>
+      @if (personaId() === 'magazine') {
+        @if (selectedWorkspaces()[0]; as workspace) { <p>{{ workspace.displayName }}</p> }
+      }
       @if (current(); as person) { <p>{{ person.activation?.roleId ? roleLabel(person.activation!.roleId!) : roleLabel(person.aspect) }} · {{ person.id }}</p> }
     </div>
     <div class="team-actions">
       @if (!personaId()) {
-        <label>Workspace <select data-testid="team-workspace" [value]="workspaceId()" (change)="selectWorkspace($any($event.target).value)">
+        <label>Workspace <select data-testid="team-workspace" [value]="workspaceId()" (change)="changeWorkspace($any($event.target).value)">
           @for (workspace of workspaces(); track workspace.id) { <option [value]="workspace.id">{{ workspace.displayName }}</option> }
         </select></label>
         @if (tab() !== 'charter') { <ng-container *ngTemplateOutlet="verification" /> }
@@ -32,14 +35,18 @@
       }
     </div>
   </header>
-  @if (loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
-  @if (error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Reload team</button></p> }
+  @if (personaId() !== 'magazine' && loading()) { <app-loading-surface kind="list" label="Loading team…" /> }
+  @if (personaId() !== 'magazine' && error()) { <p class="team-error" role="alert">{{ error() }} <button type="button" (click)="load()">Reload team</button></p> }
   @if (personaId() === 'line-guardian') {
     <app-guardian-review [projects]="guardianProjects()" />
   } @else if (dispatchProject(); as project) {
     <app-dispatch-review [workspaces]="workspaces()" [projectId]="project" />
   } @else if (personaId() === 'magazine') {
-    @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" /> }
+    @if (selectedWorkspaces().length) {
+      <app-weekly-issue-view [workspaceId]="workspaceId()" [issueId]="issueId()" />
+    } @else if (requestedWorkspaceId() && workspaces().length) {
+      <p class="team-message">This workspace is unavailable.</p>
+    }
   } @else if (!personaId()) {
     <app-assignment-panel />
     @if (workspaceId()) { <app-weekly-issue-view [workspaceId]="workspaceId()" [compact]="true" /> }

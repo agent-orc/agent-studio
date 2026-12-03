@@ -8,7 +8,7 @@
 <section #magazineRoot class="magazine" data-testid="magazine-view">
   @if (slug()) {
     <div class="magazine__reader-actions">
-      <a class="magazine__back" [href]="listLink()">← {{ label() }} magazine</a>
+      <a class="magazine__back" [href]="listLink()">← {{ fromIssue() ? 'Back to issue' : label() + ' magazine' }}</a>
       @if (article(); as current) {
         <button class="magazine__copy" type="button" (click)="copyRevisionLink(current)">Copy revision link</button>
       }
@@ -104,6 +104,9 @@
     }
   } @else {
     <header class="magazine__header"><p class="magazine__kicker">Agent Studio</p><h1>{{ label() }} magazine</h1><p>Articles that keep the current picture of the work in view.</p></header>
+    @if (workspaceId(); as workspace) {
+      <app-weekly-issue-view [workspaceId]="workspace" [compact]="true" />
+    }
     @if (busy()) { <sui-loading-surface kind="list" label="Loading articles…" /> }
     @else if (error()) { <p>Magazine could not be loaded.</p> }
     @else if (!articles().length) { <div class="magazine__empty" data-testid="magazine-empty"><h2>No articles yet</h2><p>This magazine gathers living summaries and decisions. Agents and personas write and refresh its articles as work changes.</p></div> }
