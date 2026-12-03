@@ -655,6 +655,74 @@ with `host-removed`; in-flight work settles through leases and fences. To
 re-enrol, issue a new `PUT` at the removed generation, normally with freshly
 enrolled principals.
 
+**Remove only the coding role (H9, decision D4 A).** When review or gate must
+stay on the machine, remove the coding role with one resumable operation
+instead of the whole-host routes above. Every step can be repeated after a
+lost response or a restart; a repeat returns the recorded operation.
+
+1. Drain. An owner, an operator session, or a management principal within
+   delegated operator authority stops new coding claims. Renewals, reports,
+   salvage and result publication continue. The deadline defaults to 30
+   minutes (5 to 240 allowed). A passed deadline only sets
+   `drainDeadlinePassed`; the owner then waits or chooses emergency.
+
+   ```bash
+   curl -fsS -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+     --data '{"reason":"move coding off build-02","deadlineMinutes":30}' \
+     "$TASK_SERVER/api/v1/management/remote-hosts/build-02/coding-role/drain"
+   curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
+     "$TASK_SERVER/api/v1/management/remote-hosts/build-02/coding-role/removal"
+   ```
+
+   Coding claims from that runner are refused with `coding-role-draining`.
+   On the machine, `agent-host host-agent drain-role <config> coding` stops
+   the local adapter once the Task Server shows zero attempts.
+
+2. Revoke (owner session only, `X-Studio-Session-Token`). `graceful` requires
+   `liveAttempts`, `processUnknownAttempts` and `unsettledResults` (retryable
+   result finalizations and live post-work attempts) to be zero, otherwise it
+   fails with `coding-role-not-settled`. `emergency` is for a lost or
+   compromised machine: it fences every remaining coding attempt at once,
+   returns a task still in progress to Ready, and needs no prior drain.
+   Unpublished local work on that machine may be lost.
+
+   ```bash
+   curl -fsS -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H "X-Studio-Session-Token: $OWNER_SESSION" \
+     -H 'Content-Type: application/json' --data '{"mode":"graceful","reason":"coding moved"}' \
+     "$TASK_SERVER/api/v1/management/remote-hosts/build-02/coding-role/revoke"
+   ```
+
+   In one transaction the Task Server removes only the coding binding from the
+   host enrolment (coding cap set to 0, generation increased), revokes only the
+   coding runner principal, and records the `task-server-revocation` receipt.
+   Review and gate bindings, principals and credentials are unchanged. Later
+   coding claims are refused with `coding-role-removed`, and the removed
+   identity cannot be enrolled again; a replacement uses a new identity that
+   only the owner can issue.
+
+3. Record cleanup (owner session only). Each receipt comes from an existing
+   adapter and is tracked separately:
+
+   | Kind | Existing adapter | Allowed outcomes |
+   |---|---|---|
+   | `upstream-credential` | The Task Server attempt-credential sweep (`outstandingAttemptCredentials` must be 0) and `agent-host --renew-repository-access` for a role-owned deploy key | `recorded`, `not-applicable`, `unreachable` |
+   | `provider-sign-out` | The provider CLI sign-out in the coding account, where the provider offers one | `recorded`, `not-applicable`, `unreachable` |
+   | `host-file-deletion` | Host administrator deletes the coding token file, provider home and state directories after `drain-role` | `recorded`, `unreachable` |
+
+   ```bash
+   curl -fsS -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H "X-Studio-Session-Token: $OWNER_SESSION" \
+     -H 'Content-Type: application/json' \
+     --data '{"kind":"host-file-deletion","outcome":"unreachable","detail":"build-02 offline"}' \
+     "$TASK_SERVER/api/v1/management/remote-hosts/build-02/coding-role/receipts"
+   ```
+
+   The operation stays `cleanup-pending` while any receipt is `pending` or
+   `unreachable`; remote revocation is not proof of disk erasure, and this
+   operation makes no secure-wipe promise. When all three are terminal it
+   becomes `completed` and stays as a tombstone next to the attempt history.
+   Revoking a provider account that other hosts share affects those hosts as
+   well; check before signing out.
+
 **Typed claim refusals.** No lease or review attempt is minted when a claim
 is refused. Coding claims report `placementReason`; review claims report
 `admissionReason`:

@@ -1483,6 +1483,24 @@ public static class TaskServerEndpoints
             TaskServerStore store,
             CancellationToken ct)
             => await InvokeAsync(() => store.RemoveHostAsync(hostId, request, Actor(context), ct)));
+        management.MapGet("/remote-hosts/{hostId}/coding-role/removal", async (
+            string hostId, TaskServerStore store, CancellationToken ct)
+            => await InvokeNullableAsync(() => store.GetCodingRoleRemovalAsync(hostId, ct)));
+        management.MapPost("/remote-hosts/{hostId}/coding-role/drain", async (
+            HttpContext context, string hostId, StartCodingRoleDrainRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.StartCodingRoleDrainAsync(hostId, request, Actor(context), ct,
+                StudioEndpoints.StudioSessionToken(context))));
+        management.MapPost("/remote-hosts/{hostId}/coding-role/revoke", async (
+            HttpContext context, string hostId, RevokeCodingRoleRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.RevokeCodingRoleAsync(hostId, request, Actor(context), ct,
+                StudioEndpoints.StudioSessionToken(context))));
+        management.MapPost("/remote-hosts/{hostId}/coding-role/receipts", async (
+            HttpContext context, string hostId, RecordCodingRoleRemovalReceiptRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.RecordCodingRoleRemovalReceiptAsync(hostId, request, Actor(context), ct,
+                StudioEndpoints.StudioSessionToken(context))));
         management.MapPost("/remote-hosts/{hostId}/cli-update", async (
             HttpContext context,
             string hostId,

@@ -905,6 +905,12 @@ public sealed partial class TaskServerStore
         CancellationToken ct,
         bool healthyOnly = false)
     {
+        if (await CodingRoleRemovalStateAsync(connection, transaction, runnerId, ct) is { } removal)
+            return CapabilityAdmission.Blocked(
+                removal == CodingRoleRemovalStates.Draining
+                    ? HostAdmissionReasons.CodingRoleDraining
+                    : HostAdmissionReasons.CodingRoleRemoved,
+                $"Coding role '{runnerId}' is {removal}; it takes no new claims.");
         var host = await ReadHostAdmissionAsync(connection, transaction, hostId, ct);
         if (host.AutomaticDrainAt is not null)
             return CapabilityAdmission.Blocked(
