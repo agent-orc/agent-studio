@@ -702,7 +702,7 @@ public sealed class RemoteTaskRunner
                     heartbeatTask = heartbeat.RunAsync(stopRun, heartbeatShutdown.Token);
                 }
             }
-            var resumedMechanical = latest?.InputSessionId is not null;
+            var resumedMechanical = latest is { InputSessionId: not null, MechanicalDelta: not null };
             var mechanicalFallbackReason = outcome.Kind == RunOutcomeKind.MechanicalFallback
                 ? outcomeDecision.Detail
                 : MechanicalRoundFallbackPolicy.Reason(
@@ -1593,6 +1593,28 @@ public sealed class RemoteTaskRunner
                 $"[runner] mechanical-continuation decision={slot.ResumeDecision} reason={slot.ResumeRejectionReason ?? "none"} " +
                 $"inputSession={slot.InputSessionId ?? "none"}");
         }
+        else if (runSpec?.FollowUp?.SavedReason == FollowUpDeliveryDto.DiagnosticRecoveryReason)
+        {
+            var previous = slot.PreviousSession;
+            if (previous is { ResultRef: { } reference, ResultSha: { } sha } &&
+                previous.Model == invocation.Model && previous.ThinkingLevel == runSpec.ThinkingLevel &&
+                string.Equals(workspace.BaseSha, sha, StringComparison.OrdinalIgnoreCase))
+            {
+                var continuation = await MechanicalSessionContinuation.DecideAsync(slot, workspace, invocation.CliType,
+                    CodingAgentRunner.Model.CliContextModes.Normalize(runSpec.ContextMode), _options.Hostname, shutdown,
+                    diagnostic: new(sha, reference, sha, [], string.Empty, string.Empty));
+                slot = _state.Save(slot with
+                {
+                    InputSessionId = continuation.SessionId,
+                    ResumeDecision = continuation.SessionId is null ? "fresh-run" : "resumed-diagnostic",
+                    ResumeRejectionReason = continuation.Reason,
+                });
+            }
+            else
+                slot = _state.Save(slot with { InputSessionId = null, ResumeDecision = "fresh-run",
+                    ResumeRejectionReason = "diagnostic-route-or-result-changed" });
+            shipper.Add("system", $"[runner] diagnostic-continuation decision={slot.ResumeDecision} reason={slot.ResumeRejectionReason ?? "none"}");
+        }
         if (needsConflictEdits)
         {
             // An already queued delta can still contain the former full-build instructions.
@@ -1679,15 +1701,15 @@ public sealed class RemoteTaskRunner
         try
         {
             _log($"coding-emergency-limit task={taskKey} attempt={slot.AttemptId} "
-                + $"seconds={EffectiveRunTimeoutSeconds(runSpec, slot.InputSessionId is not null) ?? _options.RunTimeoutSeconds} "
-                + $"source={(slot.InputSessionId is null ? runSpec?.RunTimeoutSource : "mechanical-resume") ?? "runner-default"}");
+                + $"seconds={EffectiveRunTimeoutSeconds(runSpec, mechanicalPrompt is not null) ?? _options.RunTimeoutSeconds} "
+                + $"source={(mechanicalPrompt is null ? runSpec?.RunTimeoutSource : "mechanical-resume") ?? "runner-default"}");
             process = DurableAgentProcess.Start(
                 _options, slot.WorkerDirectory, workspace.RepoPath, prompt, resultsDir,
                 runSpec: runSpec,
                 runId: slot.AttemptId,
                 resumeSessionId: slot.InputSessionId,
                 cleanContextKey: taskKey,
-                tokenCeiling: slot.InputSessionId is null ? null : MechanicalSessionResumePolicy.TokenCeiling,
+                tokenCeiling: mechanicalPrompt is null ? null : MechanicalSessionResumePolicy.TokenCeiling,
                 timeoutSeconds: EffectiveRunTimeoutSeconds(runSpec, mechanicalResume: false),
                 tokenBaseline: slot.InputSessionId is null ? null : slot.PreviousSession?.TotalTokens,
                 mechanicalResume: mechanicalPrompt is null ? null : new DetachedMechanicalResume(

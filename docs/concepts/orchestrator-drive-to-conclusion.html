@@ -4153,6 +4153,25 @@
   <section id="plan">
     <h2>4. The plan</h2>
 
+    <h3>Keyed operator recovery</h3>
+    <p>The Owner can submit an observation to <code>POST /api/projects/{project}/operator-recovery/observe</code>
+       with the card key, expected attempt and brief, failure fingerprint, receipt ID and structured evidence.
+       Replay the original observation to read its disposition. Use the returned recovery key to withdraw pending work with
+       <code>POST /api/projects/{project}/operator-recovery/{key}/withdraw</code>.
+       The same fingerprint and target generation share one request. A replay of the same receipt leaves
+       the repeat count unchanged. Two equal conflicts or three unchanged errors hand the case to the
+       project Owner once, subject to tighter existing round caps.</p>
+    <p>Named red evidence from current develop measurements links to the guardian's repair or one
+       preparation draft. Withdrawal of an active repair records a guardian stop or compensation request
+       and retains the card and its evidence. A retained report goes to Review results under the card
+       attention lease. A lease conflict keeps the report available for a later review.</p>
+    <p>Coding feedback waits on the original brief and attempt. A settled coding case can prepare one
+       diagnostic request with changed evidence or a new question. Its returned generation and key bind
+       the <code>fleet.recovery</code> case and its <code>evidenceRevision</code> argument for
+       <code>diagnostic-continuation</code> admission. That family stays closed until reviewed and enabled.
+       The runner checks session and delivery compatibility at pickup and keeps the existing model pins
+       and retry limits. An active recovery owner keeps custody of the case.</p>
+
     <h3>Local stop between pipeline steps</h3>
     <p>A local run keeps its fenced lease after the CLI process exits. The runner checks a
        recorded stop at each post-run step boundary and before moving the card to review.
