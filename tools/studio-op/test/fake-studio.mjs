@@ -136,8 +136,14 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
         ] });
     if (method === 'GET' && path === '/api/model-selection/policy')
       return send(200, { consumers: { review: { primary: { cli: 'codex', model: 'demo-model' } } } });
-    if (method === 'PUT' && /^\/api\/projects\/[^/]+\/pipeline-step$/.test(path))
-      return send(200, { stepId: body?.stepId, model: body?.model });
+    if (method === 'POST' && /^\/api\/projects\/[^/]+\/operator-admission\/route-change\/requests$/.test(path))
+      return send(200, {
+        request: { id: 'preview-1', target: body.target, expiresAt: '2026-11-28T00:00:00Z',
+          route: { cli: body.cli, model: body.model, thinking: body.thinking, pin: body.pin },
+          host: { name: body.host } },
+        applyDigest: 'frozen-request-digest',
+      });
+
     if (method === 'GET' && /^\/api\/operator\/preflight\/(restart|deploy)$/.test(path))
       return preflightBlockers.length
         ? send(409, { operation: path.split('/').pop(), allowed: false, blockers: preflightBlockers })

@@ -69,42 +69,15 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
             }
 
             var target = projects.FindByIdOrDisplayName(config["InstallationPersonas:MaintenanceProject"]);
-            var running = attempts.Where(row => row.Action.Status is "reserved" or "drafted")
-                .DistinctBy(row => row.Action.Id).ToArray();
-            var accountingOpen = running.Any(row => IsUnreconciled(row.Action));
-            var week = running.Where(row => row.Action.AtUtc >= now.AddDays(-7)
-                || row.Action.Status == "reserved").ToArray();
-            var persona = week.Where(row => row.Row.RoleId == receipt.RoleId).ToArray();
-            var allocated = persona.Where(row => row.Row.InstallationDuty!.Duty == duty.Duty).ToArray();
-            var modelWatch = scheduling.Receipts(receipt.WorkspaceId)
-                .Where(row => row.ModelWatch is not null && row.CreatedAtUtc > now.AddDays(-7)).ToArray();
-            var sharedTokens = modelWatch.Sum(row => row.Tokens);
-            var sharedUsd = (decimal)modelWatch.Sum(row => row.CostUsd ?? 0);
-            var costRole = receipt.RoleId == InstallationMeasurements.CostRole;
-            var limits = costRole ? (Persona: (180_000, 6m), Duty: (50_000, 1.50m))
-                : (Persona: (100_000, 4m), Duty: (75_000, 3m));
-
-            (long Tokens, decimal Usd) Remaining(IEnumerable<(PersonaOccurrenceReceipt Row, InstallationResearch Action)> rows,
-                long limitTokens, decimal limitUsd, long extraTokens = 0, decimal extraUsd = 0) =>
-                (limitTokens - rows.Sum(row => row.Action.ReservedTokens) - extraTokens,
-                 limitUsd - rows.Sum(row => row.Action.ReservedUsd) - extraUsd);
-
-            (long Tokens, decimal Usd)[] balances =
-            [
-                Remaining(week, 460_000, 17m, sharedTokens, sharedUsd),
-                Remaining(persona, Math.Min(limits.Persona.Item1, activation.Allowance.TokensPerWeek),
-                    limits.Persona.Item2, costRole ? sharedTokens : 0, costRole ? sharedUsd : 0),
-                Remaining(allocated, limits.Duty.Item1, limits.Duty.Item2),
-                Remaining(week.Where(row => row.Row.Key == receipt.Key), 25_000, 1m),
-            ];
-            var available = balances.Min(row => row.Tokens);
-            var dollars = balances.Min(row => row.Usd);
+            var balances = Balances(receipt.RoleId, activation, now, duty.Duty, receipt.Key);
+            var available = balances.Select(row => row.Tokens).DefaultIfEmpty().Min();
+            var dollars = balances.Select(row => row.Usd).DefaultIfEmpty().Min();
             var rate = prices.Estimate(InstallationMeasurements.StandardModel, MaximumInput, MaximumOutput, 0, 0, now);
             var output = OutputAllowance(available, dollars, (decimal)rate.InputUsd, (decimal)rate.OutputUsd);
 
             var reason = target is not { Archived: false } ? "maintenance-project-unavailable"
                 : !rate.ModelKnown ? "unpriced-route"
-                : accountingOpen || modelWatch.Any(row => row.Tokens > 0 && row.CostUsd is null) ? "usage-unreconciled"
+                : balances.Length == 0 ? "usage-unreconciled"
                 : output is null ? "budget-exhausted" : null;
 
             var action = new InstallationResearch(id, finding.Condition, reason is null ? "reserved" : "waiting", reason,
@@ -113,6 +86,64 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
             scheduling.RecordInstallationResearch(receipt.Key, action);
             if (reason is null) Publish(receipt, action, activation);
         }
+    }
+
+    private (long Tokens, decimal Usd)[] Balances(string role, PersonaActivationV1 activation,
+        DateTime now, string duty, string occurrence)
+    {
+        var rows = scheduling.Receipts(InstallationModelWatch.ScopeId);
+        var duties = rows.SelectMany(row => (row.InstallationDuty?.Research ?? [])
+                .Where(action => action.Status is "reserved" or "drafted")
+                .Select(action => (row.RoleId, row.InstallationDuty!.Duty, row.Key, Action: action)))
+            .DistinctBy(row => row.Action.Id).ToArray();
+        var cutoff = now.AddDays(-7);
+        var model = rows.Where(row => row.ModelWatch is not null && row.CreatedAtUtc >= cutoff).ToArray();
+        if (duties.Any(row => IsUnreconciled(row.Action)) || model.Any(row => row.Tokens > 0 && row.CostUsd is null))
+            return [];
+
+        var assignments = scheduling.AssignmentLedger(state => (state, state.Assignments
+            .SelectMany(row => row.Occurrences
+                // Cancelled assignments can only recover already-written cards. Count their
+                // envelopes within the original window even while a card awaits reconciliation.
+                .Where(item => item.Reservation is { Status: "reserved" or "drafted" } action
+                    && (action.AtUtc >= cutoff || row.State != "cancelled" && action.Status == "reserved"))
+                .Select(item => (RoleId: row.Revisions[item.Revision - 1].Preview.Draft.Persona,
+                    Duty: "assignment", Key: item.Key, Action: item.Reservation!))).ToArray()));
+        var week = duties.Where(row => row.Action.AtUtc >= cutoff || row.Action.Status == "reserved")
+            .Concat(assignments).ToArray();
+        var persona = week.Where(row => row.RoleId == role).ToArray();
+        var costRole = role == InstallationMeasurements.CostRole;
+        var limits = InstallationAssignments.Limits(role);
+        var dutyLimit = duty == "assignment" ? (limits.AssignmentTokens, limits.AssignmentUsd)
+            : costRole ? (50_000L, 1.50m) : (75_000L, 3m);
+        var sharedTokens = model.Sum(row => row.Tokens);
+        var sharedUsd = (decimal)model.Sum(row => row.CostUsd ?? 0);
+        return
+        [
+            (460_000 - week.Sum(row => row.Action.ReservedTokens) - sharedTokens,
+                17m - week.Sum(row => row.Action.ReservedUsd) - sharedUsd),
+            (Math.Min(limits.PersonaTokens, activation.Allowance.TokensPerWeek) - persona.Sum(row => row.Action.ReservedTokens)
+                - (costRole ? sharedTokens : 0),
+                limits.PersonaUsd - persona.Sum(row => row.Action.ReservedUsd) - (costRole ? sharedUsd : 0)),
+            (dutyLimit.Item1 - persona.Where(row => row.Duty == duty).Sum(row => row.Action.ReservedTokens),
+                dutyLimit.Item2 - persona.Where(row => row.Duty == duty).Sum(row => row.Action.ReservedUsd)),
+            (25_000 - week.Where(row => row.Key == occurrence).Sum(row => row.Action.ReservedTokens),
+                1m - week.Where(row => row.Key == occurrence).Sum(row => row.Action.ReservedUsd)),
+        ];
+    }
+
+    internal (long Tokens, decimal Usd, string? Hold) AssignmentEnvelope(string role,
+        PersonaActivationV1 activation, string occurrence, decimal cap, DateTime now)
+    {
+        var balances = Balances(role, activation, now, "assignment", occurrence);
+        if (balances.Length == 0) return (0, 0, "usage-unreconciled");
+        var rate = prices.Estimate(InstallationMeasurements.StandardModel, MaximumInput, MaximumOutput, 0, 0, now);
+        if (!rate.ModelKnown) return (0, 0, "unpriced-route");
+        var output = OutputAllowance(balances.Min(row => row.Tokens), Math.Min(cap, balances.Min(row => row.Usd)),
+            (decimal)rate.InputUsd, (decimal)rate.OutputUsd);
+        return output is { } allowed
+            ? (MaximumInput + allowed, (decimal)rate.InputUsd + allowed * (decimal)rate.OutputUsd / MaximumOutput, null)
+            : (0, 0, "budget-exhausted");
     }
 
     internal static long? OutputAllowance(long tokens, decimal usd, decimal inputUsd, decimal fullOutputUsd)
@@ -181,7 +212,7 @@ public sealed class InstallationResearchCards(IConfiguration config, ProjectRegi
             scheduling.RecordInstallationResearch(receipt.Key, action with { Status = "drafted", Card = key });
     }
 
-    private TaskInfo? FindReservedCard(InstallationResearch action, ProjectRecord target)
+    internal TaskInfo? FindReservedCard(InstallationResearch action, ProjectRecord target)
     {
         var found = scanner.FindJob(action.Id, target.StorageLocation);
         // A crash can occur after the task files are written and before the

@@ -745,11 +745,12 @@ public sealed class RemoteRunnerDaemon
                                 "ready",
                                 ObservedAt: DateTime.UtcNow),
                         ],
-                        effectiveCapacity: loadDecision.Throttle
+                        effectiveCapacity: draining || loadDecision.Throttle
                             ? active.Count
                             : Math.Max(active.Count,
                                 _client.HostMaxParallelism - interactiveChat.HeavyCount),
-                        occupiedCapacity: active.Count);
+                        occupiedCapacity: active.Count,
+                        codingPlacement: _client.CodingPlacementReport());
                     hostReport = await _client.ReportHostAsync(report, shutdown);
                     hostJournal.AcknowledgeReport(hostReport.AcceptedSequence);
 
@@ -773,8 +774,12 @@ public sealed class RemoteRunnerDaemon
                             interactiveChat.HeavyCount) - hostJournal.QueuedCount);
                     if (!draining && !loadDecision.Throttle && availableQueueSlots > 0)
                     {
-                        foreach (var permit in hostReport.AvailableWork.Take(availableQueueSlots))
+                        string? deferredPlacementProject = null;
+                        foreach (var permit in hostReport.AvailableWork)
                         {
+                            if (availableQueueSlots == 0) break;
+                            if (permit.Task.ProjectId == deferredPlacementProject) continue;
+                            availableQueueSlots--;
                             try
                             {
                                 await salvageAdmissionGate.WaitAsync(shutdown);
@@ -800,6 +805,12 @@ public sealed class RemoteRunnerDaemon
                             }
                             catch (TaskServerException ex) when (ex.StatusCode == 409)
                             {
+                                if (deferredPlacementProject is null
+                                    && ex.ErrorCode is "warm-repository-preference" or "coding-placement-refused")
+                                {
+                                    deferredPlacementProject = permit.Task.ProjectId;
+                                    availableQueueSlots++;
+                                }
                                 // Permit lists are snapshots shared across hosts.
                                 // Losing an acceptance race is expected.
                                 _log(
@@ -910,7 +921,7 @@ public sealed class RemoteRunnerDaemon
                                     permitClaim.MechanicalDelta,
                                     permitClaim.FreshRunReason,
                                     continuationBaseReason: permitClaim.ContinuationBaseReason,
-                                    claimSubjectId: permitClaim.JobId))));
+                                    claimSubjectId: permitClaim.JobId, physicalGrant: permitClaim.PhysicalGrant))));
                         idleWatchdog.RecordActiveSlots(active.Count);
                         continue;
                     }
@@ -1007,7 +1018,7 @@ public sealed class RemoteRunnerDaemon
                                 claim.FreshRunReason,
                                 claim.RequiredCapabilities,
                                 claim.ContinuationBaseReason,
-                                claimSubjectId: claim.JobId)));
+                                claimSubjectId: claim.JobId, physicalGrant: claim.PhysicalGrant)));
                         admittedCardKeys.TryAdd(claim.TaskKey, 0);
                         idleWatchdog.RecordActiveSlots(active.Count);
                     }

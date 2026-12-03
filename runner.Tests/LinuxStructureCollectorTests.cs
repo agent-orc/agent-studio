@@ -102,5 +102,24 @@ public sealed class LinuxStructureCollectorTests : IDisposable
         Assert.Equal(111, Read().Resources.MemoryBytes);
     }
 
+    [Fact]
+    public void Task_server_in_Dockers_default_slice_uses_the_container_cpu_rate()
+    {
+        Write("sys/fs/cgroup/system.slice/docker-server.scope/cgroup.procs", "7\n");
+        Write("sys/fs/cgroup/system.slice/docker-server.scope/cpu.stat", "usage_usec 3000000\n");
+        Write("proc/7/status", "NSpid:\t7\t1\n");
+        Write("proc/7/cmdline", "dotnet\0task-server.dll\0");
+        var collector = Collector();
+        var first = Assert.Single(collector.Read(_at, "runner", "Runner", "coding", [], new Dictionary<string, string>())
+            .StudioContainers!);
+        Assert.Equal(("server", "task-server"), (first.Id, first.Role));
+        Assert.Null(first.Resources.CpuCoresUsed);
+
+        Write("sys/fs/cgroup/system.slice/docker-server.scope/cpu.stat", "usage_usec 15500000\n");
+        var second = Assert.Single(collector.Read(_at.AddSeconds(5), "runner", "Runner", "coding", [],
+            new Dictionary<string, string>()).StudioContainers!);
+        Assert.Equal(2.5, second.Resources.CpuCoresUsed);
+    }
+
     public void Dispose() => _root.Dispose();
 }

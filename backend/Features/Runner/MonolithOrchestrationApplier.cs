@@ -243,8 +243,7 @@ public sealed class MonolithOrchestrationApplier(
         }
         if (decision?.Action == TransitionAction.DegradeWithFollowUp)
             EnsureLinkedFollowUp(task, occurrence, decision);
-        if (decision?.Action is TransitionAction.AcceptAndIntegrate
-            or TransitionAction.DegradeWithFollowUp)
+        if (decision is not null && MonolithTransitionAdapter.RemoteDeliveryEngineAdmits(decision.Action))
         {
             var review = authority.GetReview(occurrence.AuthorityAttemptId)
                 ?? throw new InvalidOperationException("The reviewed attempt was not found.");
@@ -641,6 +640,8 @@ public sealed class MonolithOrchestrationApplier(
                 {
                     ["orchestrationRunId"] = occurrence.Run.RunId,
                     ["followUpTaskKey"] = followUpKey,
+                    ["reviewAttemptId"] = occurrence.AuthorityAttemptId,
+                    ["reason"] = decision.Reason,
                 }))
             throw new IOException("The engine follow-up routing receipt could not be written.");
     }
@@ -656,6 +657,15 @@ public sealed class MonolithOrchestrationApplier(
             throw new InvalidDataException("Engine sweep decision is missing.");
         var decision = element.Deserialize<OperatorSweepDecision>(Json)
             ?? throw new InvalidDataException("Engine sweep decision is invalid.");
+        if (decision.Action == OperatorSweepAction.Act && payload.Sweep == OperatorSweepKinds.FixRounds
+            && task.State == TaskStates.HumanReview && payload.ReviewAttemptId is { } reviewAttemptId
+            && payload.Trigger is { } fixTrigger
+            && OperatorSweepTriggers.ReadReviewBudgetReason(timeline.ReadAll(task.FolderPath), reviewAttemptId)
+                is { } budgetReason)
+        {
+            decision = MonolithTransitionAdapter.Sweep(payload.Sweep,
+                fixTrigger with { ReviewBudgetReason = budgetReason }, payload.Guard);
+        }
         if (decision.Action == OperatorSweepAction.Act)
         {
             var trigger = payload.Trigger

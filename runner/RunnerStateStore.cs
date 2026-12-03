@@ -56,6 +56,7 @@ public sealed record PersistedRunnerSlot(
     int ModelCapacityRetryAttempts = 0,
     Guid? PreparationCopyId = null,
     string? ClaimSubjectId = null,
+    AgentStudio.TaskServer.Contracts.PhysicalHostGrant? PhysicalGrant = null,
     RemoteRunCompletionRequest? PendingCompletion = null,
     bool CompletionAcknowledged = false);
 
@@ -83,7 +84,8 @@ public sealed class RunnerStateStore
         string? repositoryUrl = null,
         string? defaultBranch = null,
         string? taskKind = null,
-        RunSpecDto? runSpec = null)
+        RunSpecDto? runSpec = null,
+        AgentStudio.TaskServer.Contracts.PhysicalHostGrant? physicalGrant = null)
     {
         var workerDirectory = Path.Combine(Root, GitWorkspace.SafeSegment(lease.LeaseId));
         Directory.CreateDirectory(workerDirectory);
@@ -105,7 +107,8 @@ public sealed class RunnerStateStore
             "claimed",
             DateTime.UtcNow,
             RunSpec: runSpec,
-            PreparationCopyId: Guid.NewGuid());
+            PreparationCopyId: Guid.NewGuid(),
+            PhysicalGrant: physicalGrant);
         Save(slot);
         return slot;
     }

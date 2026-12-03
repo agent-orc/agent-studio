@@ -62,6 +62,8 @@
 /api/cli/model-routing/recommendation	free	-	-	-
 /api/cli/quota	free	-	-	-
 /api/cli/quota/caps	free	-	-	-
+/api/cli/quota/changes/restore-requests	free	-	-	-
+/api/cli/quota/changes/{id:guid}	free	-	-	-
 /api/cli/quota/history	free	-	-	-
 /api/cli/quota/model-routes	free	-	-	-
 /api/cli/quota/wait-policy	free	-	-	-
@@ -91,6 +93,7 @@
 /api/diagnostics/last-crash	free	-	-	-
 /api/diagnostics/last-silent-kill	free	-	-	-
 /api/diagnostics/log-location	free	-	-	-
+/api/diagnostics/memory-footprint	free	-	-	-
 /api/drift/actions/code-pattern-drift/rules	free	-	-	-
 /api/drift/{project}/actions/adr-code-drift/prompt	free	-	-	-
 /api/drift/{project}/actions/docs-marketing-drift/prompt	free	-	-	-
@@ -119,6 +122,7 @@
 /api/gate-artifacts/{runId}	free	-	-	-
 /api/gate-artifacts/{runId}/{name}	free	-	-	-
 /api/gate-economics	free	-	-	-
+/api/gate-economics/lane-hours	free	-	-	-
 /api/git/branch-sweep/history	free	-	-	-
 /api/git/branch-sweep/latest	free	-	-	-
 /api/git/branch-sweep/plan	reachable	gap	AGT-3017 route ownership	AGT-3017 project views and maintenance
@@ -150,6 +154,7 @@
 /api/operator/log	free	-	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
+/api/operator/task-server-cpu	free	-	-	-
 /api/operator/watcher/lease/	free	-	-	-
 /api/orchestration/decision-receipts/	free	-	-	-
 /api/orchestration/decision-receipts/spend	free	-	-	-
@@ -168,6 +173,7 @@
 /api/orchestrator/sessions/	free	-	-	-
 /api/orchestrator/sessions/{**contextKey}	free	-	-	-
 /api/parked-cards	reachable	frozen	Pipeline	Pipeline reads from the Git fact store
+/api/personas/installation/assignments/	free	-	-	-
 /api/personas/installation/duties/{duty}	free	-	-	-
 /api/personas/installation/model-watch/	free	-	-	-
 /api/pickup-holds	free	-	-	-
@@ -352,6 +358,10 @@
 /api/projects/{project}/environments/{environment}/secrets/	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/environments/{environment}/secrets/{name}	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{project}/interventions	free	-	-	-
+/api/projects/{project}/operator-admission/route-change/requests/{id:guid}	free	-	-	-
+/api/projects/{project}/operator-admission/{family}/permits/{permit:guid}/capacity-trial	free	-	-	-
+/api/projects/{project}/operator-admission/{family}/review	free	-	-	-
+/api/projects/{project}/operator-admission/{family}/state	free	-	-	-
 /api/projects/{project}/operator-cases/	free	-	-	-
 /api/projects/{project}/operator-cases/export	free	-	-	-
 /api/projects/{project}/operator-cases/{caseId:guid}	free	-	-	-
@@ -507,6 +517,7 @@
 /api/v1/management/status	free	-	-	-
 /api/v1/one-shot-jobs/{jobId}	free	-	-	-
 /api/v1/operations/structure	reachable	gap	Structure projection	Resolve project repository roots without Git in the declared structure read path
+/api/v1/operations/structure/execution	free	-	-	-
 /api/v1/operations/structure/library	reachable	gap	Structure projection	Resolve library project repository roots without Git in the registry inventory read path
 /api/v1/operations/structure/work-placement	reachable	gap	Structure projection	Resolve project repository roots without Git in the declared structure read path
 /api/v1/orchestration/decision-grounds/pending	free	-	-	-

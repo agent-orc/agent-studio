@@ -48,6 +48,36 @@
         }
       </ul>
     }
+    @if (reviewParallelism(); as rp) {
+      <h4 class="usage-detail__title" data-testid="usage-detail-review-parallelism-title">Review parallelism</h4>
+      <p class="usage-detail__meta" data-testid="usage-detail-review-parallelism-settings">
+        <span class="usage-detail__num">{{ rp.settings }}</span>
+        @if (rp.thresholdWarning; as warning) {
+          <app-status-indicator tone="warning" label="Threshold above default" [detail]="warning" [compact]="true"
+                                testId="usage-detail-review-parallelism-threshold-warning" />
+        }
+      </p>
+      @if (rp.hosts.length > 0) {
+        <ul class="usage-detail__groups" data-testid="usage-detail-review-parallelism-hosts">
+          @for (host of rp.hosts; track host.runnerId) {
+            <li class="usage-detail__group" data-testid="usage-detail-review-parallelism-host"
+                [attr.data-runner-id]="host.runnerId">
+              <p class="usage-detail__group-head">
+                <span class="usage-detail__key">{{ host.hostId }}</span>
+                <span class="usage-detail__muted">{{ host.runnerId }}</span>
+                <span class="usage-detail__num" data-testid="usage-detail-review-parallelism-recommended">{{ host.recommended }} slots</span>
+                <app-status-indicator [tone]="host.tone" [label]="host.actionLabel" [compact]="true"
+                                      testId="usage-detail-review-parallelism-action" />
+              </p>
+              <ul class="usage-detail__runs">
+                @if (host.facts) { <li class="usage-detail__num usage-detail__note">{{ host.facts }}</li> }
+                <li data-testid="usage-detail-review-parallelism-reason">{{ host.reason }}</li>
+              </ul>
+            </li>
+          }
+        </ul>
+      }
+    }
   } @else if (failed()) {
     <p class="usage-detail__muted" data-testid="usage-detail-capacity-summary">Capacity is unavailable.</p>
   } @else {

@@ -1,3 +1,5 @@
+import type { CliType } from '../../../models/task.model';
+
 /**
  * Wire types for `GET /api/tasks/{id}/pipeline`. Mirrors the backend
  * `TaskPipeline` / `PipelineExecutionRecord` / `PipelineCostSummary`
@@ -467,6 +469,7 @@ export interface PipelineStepProbeResult {
  * default". `enabled` is nullable on the wire (null/true both mean on).
  */
 export interface PipelineStepSetting {
+  nonBlockingReviewer?: { cliType: CliType; model: string; thinkingLevel?: string | null } | null;
   pinMode?: 'preference' | 'hard';
   enabled?: boolean | null;
   economyModel?: boolean | null;

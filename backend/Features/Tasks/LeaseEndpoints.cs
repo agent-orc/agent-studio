@@ -5,6 +5,8 @@ using AgentStudio.Runner;
 using System.Text;
 using CodexRoutingPolicy = AgentStudio.TaskServer.Contracts.CodexRoutingPolicy;
 using CapabilityProtocol = AgentStudio.TaskServer.Contracts.CapabilityProtocol;
+using ClaudeCliRelease = AgentStudio.TaskServer.Contracts.ClaudeCliRelease;
+using InstalledCliVersionPolicy = AgentStudio.TaskServer.Contracts.InstalledCliVersionPolicy;
 
 namespace AgentStudio.Tasks;
 
@@ -553,6 +555,7 @@ public static class LeaseEndpoints
             OrchestratorDecisionStore decisionReceipts,
             CancellationToken ct) =>
         {
+            using var work = scanner.BeginIndexWork("coding-claim");
             var logger = loggerFactory.CreateLogger("AgentStudio.Tasks.RemoteRunnerClaim");
             var remoteClaimFailures = new RemoteClaimFailureBudget(
                 loggerFactory.CreateLogger<RemoteClaimFailureBudget>(),
@@ -560,14 +563,17 @@ public static class LeaseEndpoints
             var remoteDeliveryFailures = new RemoteDeliveryFailureStore(
                 loggerFactory.CreateLogger<RemoteDeliveryFailureStore>());
             var reprobeCapabilities = new HashSet<string>(StringComparer.Ordinal);
-            void RecordRejection(TaskInfo task, string code, string? reason, string? capability = null) =>
+            void RecordRejection(TaskInfo task, string code, string? reason, string? capability = null,
+                string? quotaCliType = null, string? quotaWindow = null) =>
                 dispatchRejections.Record(
                     task,
                     req.RunnerId,
                     req.RunnerName,
                     code,
                     reason,
-                    capability: capability);
+                    capability: capability,
+                    quotaCliType: quotaCliType,
+                    quotaWindow: quotaWindow);
             if (string.IsNullOrWhiteSpace(req.RunnerId) || string.IsNullOrWhiteSpace(req.RunnerName))
                 return Results.BadRequest(new RunnerClaimResponse(RunnerClaimStatus.Invalid, Message: "runnerId and runnerName are required."));
             if (!RunnerMatches(context, req.RunnerId, req.RunnerName))
@@ -831,7 +837,9 @@ public static class LeaseEndpoints
                                 claimed: true,
                                 seedMaxParallelism: seedCeiling,
                                 effectiveMaxParallelism: req.EffectiveMaxParallelism,
-                                effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt);
+                                effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt,
+                                claimProject: replayedProject?.Id, claimTask: replayedTask.TaskKey,
+                                claimLease: replay.Lease.LeaseId, claimAcquiredAt: replay.Lease.AcquiredAt);
                         var replayRunSpec = AddStashedFollowUp(
                             AddPersistedPromptEnrichment(
                                 BuildRunSpec(
@@ -961,6 +969,7 @@ public static class LeaseEndpoints
                 // Server-owned occupancy: leases this host currently holds. The
                 // daemon's own count is only a floor, so a second daemon process
                 // on the same host cannot spend the ceiling twice.
+                TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var hostActiveRuns = Math.Max(
                     CountHostLeases(liveSnapshot, leases, clientId, req.RunnerId),
                     activeSlots ?? 0);
@@ -1003,8 +1012,10 @@ public static class LeaseEndpoints
                         admission.ReasonCode));
                 }
 
+                TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var dependencyTargets = waitsOn.DependencyTargets(liveSnapshot.Where(t => t.State == TaskStates.Ready));
                 var dependencyStatuses = dependencyGitProjection.ReadDependencyIntegration(dependencyTargets);
+                TaskIndexWork.FilterRows(liveSnapshot.Count);
                 var routable = liveSnapshot
                     .Where(t => !t.Fixture && t.State == TaskStates.Ready
                         && !t.WaitingForEngineDecision)
@@ -1036,7 +1047,14 @@ public static class LeaseEndpoints
                 RunnerProjectPreflight? failedProjectPreflight = null;
                 string? nonRemoteCapableProject = null;
                 string? capabilityMismatch = null;
-                foreach (var task in eligible)
+                // AGT-4692: a card that waits on quota admission keeps its
+                // queue position and the scan continues to the next card in
+                // queue order, bounded so one claim cannot walk an unbounded lane.
+                if (eligible.Count > RemoteClaimScan.MaxCandidates)
+                    logger.LogInformation(
+                        "remote-runner-coding-claim-scan-bounded runner={Runner} eligible={Eligible} scanned={Scanned}",
+                        req.RunnerName, eligible.Count, RemoteClaimScan.MaxCandidates);
+                foreach (var task in eligible.Take(RemoteClaimScan.MaxCandidates))
                 {
                     var readyKey = task.Key ?? task.TaskKey ?? task.Id;
                     var earlierRun = leases.Inspect(readyKey);
@@ -1190,6 +1208,18 @@ public static class LeaseEndpoints
                     {
                         if (quotaPlan.Outcome == QuotaAdmissionOutcome.HostCapabilityMissing)
                         {
+                            QuotaWaitMarker.Clear(task.FolderPath);
+                            var installed = capabilityRegistry.CliModelCapabilityFor(
+                                req.RunnerId.Trim(), req.CapabilityInstanceId, quotaPlan.CliType)?.InstalledVersion;
+                            if (quotaPlan.CliType == CliTypes.Claude
+                                && ClaudeCliRelease.MinimumVersionForModel(quotaPlan.Model) is { } minimum
+                                && InstalledCliVersionPolicy.IsBelow(installed, minimum))
+                            {
+                                var versionRefusal = ModelPinAdmissionPolicy.Evaluate(quotaPlan.CliType, quotaPlan.Model,
+                                    task.ModelExplicit, installed);
+                                RecordRejection(task, ModelPinAdmissionPolicy.RejectionCode, versionRefusal.Reason);
+                                continue;
+                            }
                             var modelDecision = capabilityRegistry.ModelAdmission(
                                 req.RunnerId.Trim(), req.CapabilityInstanceId,
                                 quotaPlan.CliType, quotaPlan.Model);
@@ -1197,7 +1227,6 @@ public static class LeaseEndpoints
                                 quotaPlan.CliType, quotaPlan.Model!);
                             var reason = AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmissionPolicy.Refusal(
                                 req.RunnerName, key, modelDecision);
-                            QuotaWaitMarker.Clear(task.FolderPath);
                             RecordRejection(task,
                                 modelDecision == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Unavailable
                                     ? "host-model-unavailable" : "host-capability-missing", reason, key);
@@ -1214,7 +1243,9 @@ public static class LeaseEndpoints
                             });
                         quotaAdmissionRecorder.EmitAdmissionDecision(task, quotaPlan, source: "remote-claim",
                             host: req.RunnerId);
-                        RecordRejection(task, "quota-admission", quotaPlan.Reason);
+                        RecordRejection(task, RemoteDispatchRejection.QuotaAdmissionCode, quotaPlan.Reason,
+                            quotaCliType: quotaPlan.Selection?.Primary.CliType ?? CliTypes.Normalize(requestedCli),
+                            quotaWindow: quotaPlan.Selection?.Quota?.Window);
                         logger.LogInformation(
                             "remote-runner-coding-claim-skipped-quota runner={Runner} task={TaskKey} outcome={Outcome} reason={Reason}",
                             req.RunnerName,
@@ -1228,12 +1259,18 @@ public static class LeaseEndpoints
                         req.RunnerId.Trim(),
                         req.CapabilityInstanceId,
                         cliType);
+                    // For version-gated Claude routes the claiming host's live acceptance
+                    // is authoritative. Claude runners do not advertise a picker model list.
+                    var supportedModels = modelCapability?.SupportedModels;
+                    if (cliType == CliTypes.Claude && quotaPlan.Model is { } claudeModel
+                        && ClaudeCliRelease.MinimumVersionForModel(claudeModel) is not null)
+                        supportedModels = capabilityRegistry.ModelAdmission(req.RunnerId.Trim(), req.CapabilityInstanceId,
+                            cliType, claudeModel) == AgentStudio.TaskServer.Contracts.ModelAcceptanceAdmission.Accepted
+                            ? [claudeModel] : [];
                     var modelAdmission = ModelPinAdmissionPolicy.Evaluate(
-                        cliType,
-                        quotaPlan.Model,
+                        cliType, quotaPlan.Model,
                         explicitlyPinned: task.ModelExplicit && !quotaPlan.IsFallback,
-                        modelCapability?.InstalledVersion,
-                        modelCapability?.SupportedModels);
+                        modelCapability?.InstalledVersion, supportedModels);
                     if (!modelAdmission.IsAllowed)
                     {
                         RecordRejection(
@@ -1501,6 +1538,14 @@ public static class LeaseEndpoints
                 if (cardAdmission is null || !Directory.Exists(candidate.FolderPath))
                     return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
                         Message: "The selected card is being deleted; retry the claim.")));
+                var currentRoute = FindTask(scanner, taskKey);
+                if (currentRoute is null || currentRoute.CliType != candidate.CliType ||
+                    currentRoute.Model != candidate.Model || currentRoute.ThinkingLevel != candidate.ThinkingLevel ||
+                    currentRoute.PinMode != candidate.PinMode || currentRoute.ModelExplicit != candidate.ModelExplicit ||
+                    currentRoute.ThinkingLevelExplicit != candidate.ThinkingLevelExplicit ||
+                    currentRoute.UseOwnSession != candidate.UseOwnSession)
+                    return Results.Ok(WithCapacity(new RunnerClaimResponse(RunnerClaimStatus.Empty,
+                        Message: "Card routing changed during admission. Retry the claim.")));
                 var runSpec = BuildRunSpec(candidate, settings, prompts, dossierMaintenance,
                     candidateQuotaPlan, decisionReceipts, orchestratorDefaults);
                 runSpec = AgentStudio.Runner.MechanicalFreshRunRoutePolicy.Qualify(
@@ -1765,7 +1810,10 @@ public static class LeaseEndpoints
                         claimed: true,
                         seedMaxParallelism: seedCeiling,
                         effectiveMaxParallelism: req.EffectiveMaxParallelism,
-                        effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt);
+                        effectiveMaxParallelismAppliedAt: req.EffectiveMaxParallelismAppliedAt,
+                        claimProject: (projects.FindByStorageLocation(candidate.WatchPath)
+                            ?? projects.FindByIdOrDisplayName(candidate.ProjectName))?.Id,
+                        claimTask: taskKey, claimLease: acquire.Lease.LeaseId, claimAcquiredAt: acquire.Lease.AcquiredAt);
                 if (runnerPrincipal is not null)
                 {
                     accessSecurity.AppendRunAudit(new RunSecurityAuditEvent(
@@ -2122,6 +2170,9 @@ public static class LeaseEndpoints
                 return Results.Problem(statusCode: StatusCodes.Status503ServiceUnavailable,
                     title: "Status command receipt persistence failed",
                     detail: $"Run {attemptId} settled, but its card counters could not be saved. Retry completion.");
+            // Earlier attempts closed as superseded or lost never reached this
+            // endpoint; record their usage or an unpriced marker now (AGT-4660).
+            tokenReceipts.PersistMissingAttemptReceipts(task, attemptId);
             if (req.SessionContinuation is { } completedSession)
             {
                 AgentStudio.Runner.SessionContinuationLedgerStore.Append(
@@ -2311,8 +2362,14 @@ public static class LeaseEndpoints
                         // develop merge. A round that adds no commit of its own
                         // (AGT-3905, AGT-3914) has an empty pickup range and its
                         // result SHA would never be recorded for this attempt.
+                        // AGT-4695: the same holds when the persisted chain
+                        // is empty (AGT-4640 lost it before an unchanged
+                        // redelivery) or when the pickup range holds only a
+                        // develop sync merge: the card's earlier commits on
+                        // the delivery are the basis, never the sync merge.
                         var continuationRange = false;
-                        if (deliveryRange.Commits.Count == 0 && task.Commits.Count > 0)
+                        if (RemoteCommitAttributionGuard.NeedsContinuationRange(
+                                deliveryRange.Commits, task.Commits))
                         {
                             var widened = git.InspectRemoteDeliveryCommitRange(
                                 repoRoot, deliveryBranch, resultSha, req.IntegrationBranch,

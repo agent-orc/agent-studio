@@ -322,7 +322,8 @@ public sealed record RunnerClaimResponse(
     // AGT-3056: why the server recorded the continuation base. A
     // "review-fix-round" base must be used as given; the worktree never falls
     // back to the integration branch for it.
-    string? ContinuationBaseReason = null);
+    string? ContinuationBaseReason = null,
+    AgentStudio.TaskServer.Contracts.PhysicalHostGrant? PhysicalGrant = null);
 
 public static class RemoteChatWorkKinds
 {

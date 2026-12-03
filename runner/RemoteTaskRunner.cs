@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -126,7 +127,8 @@ public sealed class RemoteTaskRunner
         IReadOnlyList<string>? requiredCapabilities = null,
         // AGT-3056: "review-fix-round" makes the base required for the worktree.
         string? continuationBaseReason = null,
-        string? claimSubjectId = null)
+        string? claimSubjectId = null,
+        PhysicalHostGrant? physicalGrant = null)
     {
         if (_state.LoadAll().FirstOrDefault(slot =>
                 string.Equals(slot.TaskKey, taskKey, StringComparison.OrdinalIgnoreCase)
@@ -178,7 +180,7 @@ public sealed class RemoteTaskRunner
         };
         var slot = _state.Create(
             taskKey, lease, workspace.RepoPath, runId, leaseInstanceId,
-            projectId, repositoryUrl, defaultBranch, taskKind, runSpec);
+            projectId, repositoryUrl, defaultBranch, taskKind, runSpec, physicalGrant);
         slot = _state.Save(slot with
         {
             PreviousSession = previousSession,
@@ -281,6 +283,7 @@ public sealed class RemoteTaskRunner
     public async Task<bool> ReleaseDeadAsync(PersistedRunnerSlot slot, string reason)
     {
         _log($"releasing dead persisted attempt task={slot.TaskKey} attempt={slot.AttemptId}: {reason}");
+        if (slot.PhysicalGrant is not null) ReleaseWorkerCgroup(slot);
         RunnerPreparationCopies.Release(_options.WorkDir, slot, _log);
         var authorityExhausted = string.Equals(
             slot.Phase,
@@ -320,7 +323,7 @@ public sealed class RemoteTaskRunner
     {
         await SafeAwait(heartbeatTask);
         DurableAgentProcess.Attach(slot).Kill();
-        var killed = WorkerCgroup.ReleaseFor(slot.WorkerDirectory);
+        var killed = ReleaseWorkerCgroup(slot);
         if (Directory.Exists(workspace.RepoPath))
             await WorktreeProcessReaper.ReapAsync(workspace.RepoPath, _log, CancellationToken.None);
         var line =
@@ -969,6 +972,8 @@ public sealed class RemoteTaskRunner
         }
         catch (RemoteClaimPreparationException ex)
         {
+            if (ex.InnerException is PhysicalLaunchException launchFailure)
+                _client.HoldPhysicalLaunch(launchFailure.Grant.AllocationVersion, launchFailure.Message);
             outcome = new RunOutcome(RunOutcomeKind.EnvironmentFailure, ex.Message);
             shipper.Add("system", $"[runner] remote-claim-environment-failed: {ex.Message}");
             if (_client.UsesDurableTaskServer && !heartbeat.LeaseLost)
@@ -1279,6 +1284,11 @@ public sealed class RemoteTaskRunner
             if (!daemonHandedOff && !finalizationDeferred && !workspace.HasUnretainedResultPushReceipt
                 && (outbox is null || handedBack))
             {
+                if (slot.PhysicalGrant is not null)
+                {
+                    var current = _state.LoadAll().FirstOrDefault(candidate => candidate.AttemptId == slot.AttemptId);
+                    ReleaseWorkerCgroup(current ?? slot);
+                }
                 var released = releaseOnly
                     ? await ReleaseWithRetryAsync(
                         lease,
@@ -1338,9 +1348,10 @@ public sealed class RemoteTaskRunner
             throw new InvalidOperationException("The Git-read canary requires Linux canary mode and a restricted launcher socket.");
         var image = RoleImageManifest.TryLoad(settings.ImageManifestPath)?.Resolve("coding")
             ?? throw new InvalidOperationException("The Git-read canary requires a pinned coding image.");
-        var version = await _client.GetHostAllocationVersionAsync(_options.Hostname, ct);
-        var grant = new WorkContainerGrant(version, _client.AcknowledgedWorkAllocationVersion,
-            WorkContainerShadow.ProvisionalGrantHalfCores);
+        var grant = slot.PhysicalGrant is { } physical
+            ? new WorkContainerGrant(physical.AllocationVersion, physical.AllocationVersion, physical.HalfCores, physical.Limits)
+            : new WorkContainerGrant(await _client.GetHostAllocationVersionAsync(_options.Hostname, ct),
+                _client.AcknowledgedWorkAllocationVersion, WorkContainerShadow.ProvisionalGrantHalfCores);
         var receipt = await RunClaimedGitReadAsync(slot, workspace.RepositoryUrl, workspace.BaseSha, settings,
             new CliWorkContainerRuntime(settings.Runtime, launcher), image, grant, ct);
         ct.ThrowIfCancellationRequested();
@@ -1456,9 +1467,24 @@ public sealed class RemoteTaskRunner
                 throw new RemoteClaimPreparationException(DescribePreparationFailure(ex), ex);
             }
         }
-        var projectPreparation = await RunProjectPreparationAsync(
-            workspace, conflictPreparation, hasSavedResolution, resultsDir, slot.PreparationCopyId,
-            message => shipper.Add("system", "[runner] " + message), stopRun.Token);
+        WorkerCgroup? cgroup = null;
+        ProjectPreparationResult? projectPreparation;
+        try
+        {
+            (WorkerCgroup Cgroup, PhysicalHostGrant Grant)? preparationLaunch = null;
+            if (slot.PhysicalGrant is { } grant)
+            {
+                cgroup = WorkerCgroup.PreparePhysical(_options, slot.WorkerDirectory, grant, _log);
+                preparationLaunch = (cgroup, grant);
+            }
+            projectPreparation = await RunProjectPreparationAsync(
+                workspace, conflictPreparation, hasSavedResolution, resultsDir, slot.PreparationCopyId,
+                message => shipper.Add("system", "[runner] " + message), stopRun.Token, preparationLaunch);
+        }
+        catch (PhysicalLaunchException exception)
+        {
+            throw new RemoteClaimPreparationException(exception.Message, exception);
+        }
         stopRun.Token.ThrowIfCancellationRequested();
         if (projectPreparation is { Configured: true, Succeeded: false })
         {
@@ -1671,7 +1697,7 @@ public sealed class RemoteTaskRunner
                 // `--no-restore` build resolves against a package folder the
                 // prepare restore never wrote to (TE-52).
                 environment: launchEnvironment,
-                log: _log, modelCallCapture: ModelCallCapture(slot));
+                log: _log, modelCallCapture: ModelCallCapture(slot), physicalGrant: slot.PhysicalGrant, preparedCgroup: cgroup);
         }
         catch (Exception ex)
         {
@@ -1726,16 +1752,32 @@ public sealed class RemoteTaskRunner
 
     internal static async Task<ProjectPreparationResult?> RunProjectPreparationAsync(
         GitWorkspace workspace, ContinuationMergePreparation? conflictPreparation, bool hasSavedResolution,
-        string resultsDir, Guid? copyId, Action<string> log, CancellationToken ct)
+        string resultsDir, Guid? copyId, Action<string> log, CancellationToken ct,
+        (WorkerCgroup Cgroup, PhysicalHostGrant Grant)? physicalLaunch = null)
     {
         if (conflictPreparation?.Outcome == ContinuationMergePreparationOutcome.Conflicted || hasSavedResolution)
             return null;
 
-        return await ProjectPreparationExecutor.RunAsync(
-            workspace.RepoPath,
-            workspace.PreparationCachePath,
-            Path.Combine(resultsDir, ProjectPreparationPaths.ManifestFileName),
-            workspace.BaseSha, log, TimeSpan.FromMinutes(20), ct, copyId);
+        Task<ProjectPreparationResult> RunAsync(Action<ProcessStartInfo>? configureLaunch = null)
+            => ProjectPreparationExecutor.RunAsync(
+                workspace.RepoPath, workspace.PreparationCachePath,
+                Path.Combine(resultsDir, ProjectPreparationPaths.ManifestFileName),
+                workspace.BaseSha, log, TimeSpan.FromMinutes(20), ct, copyId, configureLaunch);
+
+        if (physicalLaunch is not { } launch) return await RunAsync();
+
+        var receiptDirectory = Directory.CreateTempSubdirectory("agent-cgroup-attach-");
+        try
+        {
+            var receipt = Path.Combine(receiptDirectory.FullName, "attached");
+            var result = await RunAsync(start => launch.Cgroup.WrapStart(start, receipt));
+            // An exit code means the launcher ran. Definition errors, cancellation,
+            // and start failures have no exit code and retain their preparation outcome.
+            if (result.ExitCode is not null && !File.Exists(receipt))
+                throw new PhysicalLaunchException(launch.Grant, "The prepare command did not confirm cgroup attachment.");
+            return result;
+        }
+        finally { receiptDirectory.Delete(recursive: true); }
     }
 
     private async Task<RemoteExecutionResult> AwaitDetachedAsync(
@@ -1826,8 +1868,11 @@ public sealed class RemoteTaskRunner
                     var completedGeneration = processResult.ExitCode == 0
                         ? SameGenerationForCompletedWork(invocation.FileName, slot.ProcessStartedAtUtc) : null;
                     if (processResult.ExitCode == 0 && !string.IsNullOrWhiteSpace(invocation.Model)
-                        && classified.Decision.Outcome is ExecutionOutcomeKind.SuccessfulCompletion
+                        && classified.Decision.Outcome is (ExecutionOutcomeKind.SuccessfulCompletion
                             or ExecutionOutcomeKind.ExplicitAgentBlocker)
+                        && (invocation.CliType != CliSelection.ClaudeCli
+                            || ClaudeCliRelease.MinimumVersionForModel(invocation.Model) is null
+                            || RunnerModelAcceptanceProbe.ObservedRequestedModel(processResult, invocation.Model)))
                         RunnerModelAcceptanceProbe.Shared.RecordSuccess(invocation.CliType, invocation.Model, completedGeneration ?? modelGeneration);
                     var stopped = operatorStopRequested?.Invoke() == true;
                     var raw = classified.Decision.RawFacts;
@@ -1965,7 +2010,7 @@ public sealed class RemoteTaskRunner
                             // own worker specification.
                             environment: previousSpec?.Environment,
                             statusGuardDirectory: previousSpec?.StatusGuardDirectory,
-                            log: _log, modelCallCapture: ModelCallCapture(resumeSlot));
+                            log: _log, modelCallCapture: ModelCallCapture(resumeSlot), physicalGrant: resumeSlot.PhysicalGrant);
                         resumeSlot = _state.Save(resumeSlot with
                         {
                             ProcessId = resumed.ProcessId,
@@ -2039,13 +2084,21 @@ public sealed class RemoteTaskRunner
     /// operator having to have been watching at the time. Reading the counters
     /// has to happen before the cgroup is removed.
     /// </summary>
+    private int ReleaseWorkerCgroup(PersistedRunnerSlot slot)
+    {
+        WorkerCgroup.LogPhysical(slot.WorkerDirectory, slot.PhysicalGrant, _log);
+        return slot.PhysicalGrant is { } grant
+            ? WorkerCgroup.ReleasePhysical(slot.WorkerDirectory, grant, _log)
+            : WorkerCgroup.ReleaseFor(slot.WorkerDirectory);
+    }
+
     private void ReportWorkerEnvelope(PersistedRunnerSlot slot, LogShipper shipper)
     {
         var envelope = WorkerResourceEnvelope.FromOptions(_options);
         var usage = WorkerCgroup.ReadUsageFor(slot.WorkerDirectory);
         // AGT-2868: the release kills whatever the run left behind in its own
         // cgroup, so the count has to be taken before the line is composed.
-        var leftovers = WorkerCgroup.ReleaseFor(slot.WorkerDirectory);
+        var leftovers = ReleaseWorkerCgroup(slot);
         var line = usage is null
             ? $"[runner] worker-envelope attempt={slot.AttemptId} applied=no {envelope.Describe()}; "
               + "no per-worker cgroup on this host, so CPU seconds and peak tasks were not measured"
