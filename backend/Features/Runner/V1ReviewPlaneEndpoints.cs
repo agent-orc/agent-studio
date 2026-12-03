@@ -546,10 +546,10 @@ public static class V1ReviewPlaneEndpoints
                 if (!AllowsProject(pending.TaskKey)) continue;
                 var recoveryTask = FindTask(scanner, pending.TaskKey);
                 if (recoveryTask is null || recoveryTask.State != TaskStates.AutoReview) continue;
-                if (authority.DeferredPlanFailure(pending.AttemptId) is { } failure)
+                if (authority.DeferredPlanFailure(pending.AttemptId) is { } deferredFailure)
                 {
                     deferredAttempts.Add(pending.AttemptId);
-                    deferredResponse ??= PlanUnavailable(pending, failure.Reason);
+                    deferredResponse ??= PlanUnavailable(pending, deferredFailure.Reason);
                     continue;
                 }
                 try
