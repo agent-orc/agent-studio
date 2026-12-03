@@ -7,6 +7,7 @@ using System.Net.Http.Json;
 using System.Net.Sockets;
 using AgentStudio.CliHosting;
 using AgentStudio.OrchestrationDecisions;
+using AgentStudio.Security;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Hosting;
@@ -66,9 +67,16 @@ public sealed class HostPlacementTests
             var cache = Path.Combine(Runner.GitWorkspace.CachePathForProject(options.WorkDir, project.ProjectId), "repo");
             Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
             await GitAsync(temp.Path, ct, "clone", origin, cache);
-            var codingToken = await RunnerTokenAsync(store, options.RunnerId, ct);
+            var clock = authority.Services.GetRequiredService<TimeProvider>();
+            var owner = await store.BootstrapStudioAuthAsync(
+                new StudioBootstrapRequest("owner", "fixture owner password " + Guid.NewGuid().ToString("N")), false, ct);
+            var secret = await store.BeginStudioTotpAsync(owner.SessionToken, ct);
+            var recoveryCodes = await store.ConfirmStudioTotpAsync(owner.SessionToken,
+                SecondFactorCodes.CurrentTotp(secret, clock.GetUtcNow().UtcDateTime), ct);
+            await store.VerifyStudioStepUpAsync(owner.SessionToken, recoveryCodes[0], ct);
+            var codingToken = await RunnerTokenAsync(store, options, ct, owner.SessionToken);
             var reviewOptions = DaemonOptions(temp.Path, "review");
-            var reviewToken = await RunnerTokenAsync(store, reviewOptions.RunnerId, ct);
+            var reviewToken = await RunnerTokenAsync(store, reviewOptions, ct);
             await RegisterReviewAsync("review-first");
             await store.UpdateHostProjectPolicyAsync("host", new(false, [project.ProjectId], 0), "test", ct);
             Assert.Null(await store.GetHostPlacementAsync("host", ct));
@@ -210,9 +218,16 @@ public sealed class HostPlacementTests
             ClaudeCliBin = Path.Combine(root, "missing-claude"),
         };
 
-    private static async Task<string> RunnerTokenAsync(TaskServerStore store, string runner, CancellationToken ct)
-        => (await store.CreatePrincipalAsync(new CreatePrincipalRequest("fixture-" + runner,
-            TaskServerPrincipalKinds.Runner, RunnerId: runner), "test", ct)).Credential!;
+    private static async Task<string> RunnerTokenAsync(
+        TaskServerStore store, Runner.RunnerOptions options, CancellationToken ct, string? ownerSession = null)
+    {
+        var host = options.Role == RunnerCredentialRoles.Coding ? options.Hostname : null;
+        var enrolment = await store.CreateEnrolmentAsync(new CreateEnrolmentRequest("fixture-" + options.RunnerId,
+            TaskServerPrincipalKinds.Runner, options.RunnerId, Role: options.Role, HostId: host), "test", ct, ownerSession);
+        var exchanged = await store.ExchangeEnrolmentAsync(
+            new ExchangeEnrolmentRequest(enrolment.EnrolmentCode, enrolment.InstallationId), ct);
+        return exchanged.Issued.Credential!;
+    }
 
     private static async Task GitAsync(string cwd, CancellationToken ct, params string[] args)
     {
