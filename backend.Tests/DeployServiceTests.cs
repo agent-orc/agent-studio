@@ -872,6 +872,7 @@ public sealed class DeployServiceTests : IDisposable
             runbookCapability: PortableScriptCapabilities.BoundRunbook, hostBinary: RunbookBinary);
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void Runbook_approval_keeps_original_script_digest_and_requires_a_capable_host()
     {
         var (_, environments, store) = Build();
@@ -900,6 +901,7 @@ public sealed class DeployServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public void Runbook_request_fails_when_the_commit_has_no_helper()
     {
         var (_, environments, store) = Build();
