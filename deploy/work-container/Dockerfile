@@ -1,9 +1,12 @@
-# DP-S3 role image for fresh per-attempt work containers (coding, review and
-# gate). The host agent runs it by digest only, never by tag, as user 10001
-# with a read-only root, no host container socket, a writable attempt volume
-# at /work and versioned npm, NuGet and repository-mirror caches below /cache.
-# Build context is this directory: docker build -f deploy/work-container/Dockerfile deploy/work-container
-FROM mcr.microsoft.com/dotnet/sdk:10.0
+# Build context is the repository root.
+ARG NODE_VERSION=22.23.1
+FROM node:${NODE_VERSION}-bookworm-slim AS node
+FROM mcr.microsoft.com/dotnet/sdk:10.0.301 AS build
+WORKDIR /src
+COPY . ./
+RUN dotnet publish runner/AgentRunner.csproj -c Release -o /app /p:UseAppHost=false
+
+FROM mcr.microsoft.com/dotnet/sdk:10.0.301
 ARG VERSION=0.0.0-dev
 ARG SHA=unknown
 ARG CODEX_CLI_VERSION=0.172.0
@@ -12,10 +15,19 @@ LABEL org.opencontainers.image.title="agent-work" \
       org.opencontainers.image.version="$VERSION" \
       org.opencontainers.image.revision="$SHA" \
       org.opencontainers.image.source="https://github.com/agent-orc/agent-studio"
-RUN apt-get update \
+COPY --from=node /usr/local/bin/node /usr/local/bin/node
+COPY --from=node /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/npm
+COPY --from=node /usr/local/lib/node_modules/corepack /usr/local/lib/node_modules/corepack
+COPY frontend/package-lock.json /tmp/project-package-lock.json
+RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+ && ln -s ../lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx \
+ && ln -s ../lib/node_modules/corepack/dist/corepack.js /usr/local/bin/corepack \
+ && corepack --version \
+ && apt-get update \
  && apt-get install -y --no-install-recommends git curl ca-certificates \
- && curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
- && apt-get install -y --no-install-recommends nodejs \
+ && playwright="$(node -p "require('/tmp/project-package-lock.json').packages['node_modules/playwright'].version")" \
+ && npx --yes "playwright@$playwright" install-deps chromium \
+ && rm /tmp/project-package-lock.json \
  && npm install --global \
       "@openai/codex@${CODEX_CLI_VERSION}" \
       "@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}" \
@@ -23,17 +35,16 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --gid 10001 runner \
  && useradd --uid 10001 --gid runner --no-create-home --home-dir /work/home --shell /bin/sh runner \
- && mkdir -p /work /cache/npm /cache/nuget /cache/repo \
+ && mkdir -p /work /cache/npm /cache/nuget /cache/playwright /cache/repo \
  && chown -R 10001:10001 /work /cache
 # The host may bind a read-only bare source repository owned by another uid.
 RUN git config --system --add safe.directory /mnt/source
-COPY git-credential-helper.sh /usr/local/bin/agent-git-credential-helper
+COPY --from=build /app /opt/agent-work
+COPY deploy/work-container/git-credential-helper.sh /usr/local/bin/agent-git-credential-helper
 RUN chmod 0755 /usr/local/bin/agent-git-credential-helper
 # No VOLUME declaration: the host agent mounts named volumes on every path, and
 # an empty named volume copies this ownership so user 10001 can write it.
 ENV HOME=/work/home \
-    npm_config_cache=/cache/npm \
-    NUGET_PACKAGES=/cache/nuget \
     DOTNET_CLI_TELEMETRY_OPTOUT=1 \
     DOTNET_NOLOGO=1
 WORKDIR /work

@@ -4068,6 +4068,13 @@
           <td>Malformed replies repeated the same prompt. Route admission happened after rendering, and quota refusals could enter the summary retry budget.</td>
           <td>A format rejection leaves the prior Result intact. Quota waits retain one recoverable pending summary for the current evidence. On capacity recovery, successful finalization reaches <code>Ready</code> with a fingerprint-bound Result and assessment.</td>
         </tr>
+        <tr id="case-prepared-container-lineage-and-exit">
+          <td>2026-11-30</td>
+          <td><code>AGT-4449</code><br><span class="small">prepared-container-lineage-and-exit</span></td>
+          <td>Synthetic runner tests reproduced <code>sha-mismatch</code> from a mirror missing an ancestor and <code>preparation-failed</code> after verification exited 88. No live CLI crashed.</td>
+          <td>The borrowed checkout was accepted before validating ancestry. The receipt classified numeric exits before reading the phase log.</td>
+          <td>The runner retries a private fetch from the approved source at the same SHA and records success if lineage and verification pass. A verification command that exits 88 reaches <code>failed</code> with exit code 88.</td>
+        </tr>
         <tr id="case-after-merge-host-integration-recovery">
           <td>2026-11-28</td>
           <td><code>AGT-4433</code><br><span class="small">after-merge-host-integration-recovery</span></td>

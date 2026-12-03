@@ -55,6 +55,8 @@ public class WorkContainerExecutorTests : IDisposable
             "2026-10-28T10:00:00.200000000Z AGENT_CACHE repo miss",
             "2026-10-28T10:00:01.000000000Z AGENT_SHA_VERIFIED " + WorkContainerPolicyTests.Sha,
             "2026-10-28T10:00:01.050000000Z AGENT_CACHE npm hit",
+            "2026-10-28T10:00:01.060000000Z AGENT_MIRROR_REJECTED old-generation.git",
+            "2026-10-28T10:00:01.070000000Z AGENT_ALLOCATED_BYTES checkout 4096",
             "2026-10-28T10:00:01.100123456Z AGENT_PHASE first-command",
             "2026-10-28T10:00:03.100123456Z AGENT_PHASE exit 0") };
         var executor = new WorkContainerExecutor(runtime, Settings, () => Memory);
@@ -67,6 +69,9 @@ public class WorkContainerExecutorTests : IDisposable
         Assert.True(receipt.CleanupVerified);
         Assert.Equal("miss", receipt.Cache["repo"]);
         Assert.Equal("hit", receipt.Cache["npm"]);
+        Assert.Equal(4096, receipt.AllocatedBytes!["checkout"]);
+        Assert.Equal("old-generation.git", receipt.RejectedMirrorGeneration);
+        Assert.Equal(Settings.CacheVersion, receipt.SeedVersion);
         Assert.Equal(1000.1, receipt.Timings.MaterializeMs!.Value, 1);
         Assert.Equal(2000, receipt.Timings.CommandMs!.Value, 1);
         Assert.NotNull(receipt.Timings.ImagePullMs);
@@ -130,6 +135,32 @@ public class WorkContainerExecutorTests : IDisposable
             new WorkContainerGrant(1, 1, 2), CancellationToken.None);
 
         Assert.Equal("sha-mismatch", receipt.Outcome);
+        Assert.True(receipt.CleanupVerified);
+    }
+
+    [Theory]
+    [InlineData(88, true, true, "failed")]
+    [InlineData(86, true, true, "failed")]
+    [InlineData(88, true, false, "preparation-failed")]
+    [InlineData(88, false, false, "failed")]
+    public async Task Reserved_exit_codes_use_phase_evidence(
+        int exitCode, bool prepareFinished, bool commandStarted, string expected)
+    {
+        var log = new List<string> { "2026-10-28T10:00:00Z AGENT_PHASE prepare" };
+        if (prepareFinished) log.Add("2026-10-28T10:00:01Z AGENT_PHASE prepare-finished");
+        if (commandStarted)
+        {
+            log.Add("2026-10-28T10:00:02Z AGENT_PHASE first-command");
+            log.Add($"2026-10-28T10:00:03Z AGENT_PHASE exit {exitCode}");
+        }
+        var runtime = new FakeRuntime { ExitCode = exitCode, Log = string.Join('\n', log) };
+        var executor = new WorkContainerExecutor(runtime, Settings, () => Memory);
+
+        var receipt = await executor.RunAsync(WorkContainerPolicyTests.Attempt() with { PrepareProject = true },
+            WorkContainerPolicyTests.Digest, new WorkContainerGrant(1, 1, 2), CancellationToken.None);
+
+        Assert.Equal(expected, receipt.Outcome);
+        Assert.Equal(exitCode, receipt.ExitCode);
         Assert.True(receipt.CleanupVerified);
     }
 

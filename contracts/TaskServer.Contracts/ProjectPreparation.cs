@@ -1231,6 +1231,16 @@ public sealed record ProjectPreparationResult(
 /// </summary>
 public static class PreparationCacheEnvironment
 {
+    /// <summary>Private cache paths shared by container preparation and verification.</summary>
+    public static IReadOnlyDictionary<string, string> ContainerPaths(string root) =>
+        new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["npm_config_cache"] = Path.Combine(root, "npm"),
+            ["NUGET_PACKAGES"] = Path.Combine(root, "nuget"),
+            ["PLAYWRIGHT_BROWSERS_PATH"] = Path.Combine(root, "playwright"),
+            ["PLAYWRIGHT_SKIP_BROWSER_GC"] = "1",
+        };
+
     /// <summary>Applies the resolved cache locations to a process launch.</summary>
     public static void Apply(
         ProcessStartInfo start,
@@ -1306,7 +1316,20 @@ public static partial class ProjectPreparationExecutor
         Json.Converters.Add(new JsonStringEnumConverter());
     }
 
-    public static async Task<ProjectPreparationResult> RunAsync(
+    public static Task<ProjectPreparationResult> RunAsync(
+        string workspace, string productCacheRoot, string manifestPath, string? subjectSha,
+        Action<string>? log, TimeSpan timeout, CancellationToken cancellationToken, Guid? attemptCopyId = null,
+        Action<ProcessStartInfo>? configureLaunch = null) =>
+        RunCoreAsync(workspace, productCacheRoot, manifestPath, subjectSha, log, timeout, cancellationToken,
+            attemptCopyId, privateContainerCacheRoot: null, configureLaunch: configureLaunch);
+
+    public static Task<ProjectPreparationResult> RunInContainerAsync(
+        string workspace, string privateCacheRoot, string manifestPath, string? subjectSha,
+        Action<string>? log, TimeSpan timeout, CancellationToken cancellationToken) =>
+        RunCoreAsync(workspace, privateCacheRoot, manifestPath, subjectSha, log, timeout, cancellationToken,
+            attemptCopyId: null, privateContainerCacheRoot: privateCacheRoot, configureLaunch: null);
+
+    private static async Task<ProjectPreparationResult> RunCoreAsync(
         string workspace,
         string productCacheRoot,
         string manifestPath,
@@ -1314,8 +1337,9 @@ public static partial class ProjectPreparationExecutor
         Action<string>? log,
         TimeSpan timeout,
         CancellationToken cancellationToken,
-        Guid? attemptCopyId = null,
-        Action<ProcessStartInfo>? configureLaunch = null)
+        Guid? attemptCopyId,
+        string? privateContainerCacheRoot,
+        Action<ProcessStartInfo>? configureLaunch)
     {
         var definitionPath = Path.Combine(workspace, ProjectPreparationPaths.Definition.Replace('/', Path.DirectorySeparatorChar));
         if (!File.Exists(definitionPath)) return ProjectPreparationResult.NotConfigured();
@@ -1328,15 +1352,18 @@ public static partial class ProjectPreparationExecutor
         var started = DateTimeOffset.UtcNow;
         var stopwatch = Stopwatch.StartNew();
         var previousManifest = ReadManifest(manifestPath);
-        if (attemptCopyId is null) PruneStaleRunRoots(productCacheRoot, log);
-        var runRoot = Path.Combine(productCacheRoot, ProjectPreparationCacheSweep.RunsDirectoryName,
+        var privateEnvironment = privateContainerCacheRoot is null
+            ? null
+            : PreparationCacheEnvironment.ContainerPaths(privateContainerCacheRoot);
+        if (privateEnvironment is null && attemptCopyId is null) PruneStaleRunRoots(productCacheRoot, log);
+        var runRoot = privateContainerCacheRoot ?? Path.Combine(productCacheRoot, ProjectPreparationCacheSweep.RunsDirectoryName,
             (attemptCopyId ?? Guid.NewGuid()).ToString("N"));
         void ReleaseFailedPreparation()
         {
-            if (attemptCopyId is null) DeleteBestEffort(runRoot);
+            if (privateEnvironment is null && attemptCopyId is null) DeleteBestEffort(runRoot);
         }
         var entryLockWait = EntryLockWait(timeout);
-        var cacheBindings = BuildCacheBindings(
+        var cacheBindings = privateEnvironment is not null ? [] : BuildCacheBindings(
             workspace,
             productCacheRoot,
             runRoot,
@@ -1385,6 +1412,8 @@ public static partial class ProjectPreparationExecutor
         foreach (var argument in entryPoint.Arguments) processStart.ArgumentList.Add(argument);
         configureLaunch?.Invoke(processStart);
         processStart.Environment.Clear();
+        if (privateEnvironment is not null)
+            foreach (var entry in read.Definition.Environment) processStart.Environment[entry.Key] = entry.Value;
         CopySafeHostEnvironment(processStart.Environment);
         if (selectedNodeBin is not null)
         {
@@ -1392,9 +1421,18 @@ public static partial class ProjectPreparationExecutor
             processStart.Environment["PATH"] = selectedNodeBin + Path.PathSeparator + currentPath;
             processStart.Environment["NVM_BIN"] = selectedNodeBin;
         }
-        foreach (var entry in read.Definition.Environment) processStart.Environment[entry.Key] = entry.Value;
+        if (privateEnvironment is null)
+            foreach (var entry in read.Definition.Environment) processStart.Environment[entry.Key] = entry.Value;
         foreach (var binding in cacheBindings)
             processStart.Environment[binding.EnvironmentVariable] = binding.WorkingPath;
+        if (privateEnvironment is not null)
+        {
+            foreach (var entry in privateEnvironment)
+                processStart.Environment[entry.Key] = entry.Value;
+            var fallback = Environment.GetEnvironmentVariable("NUGET_FALLBACK_PACKAGES");
+            if (!string.IsNullOrWhiteSpace(fallback))
+                processStart.Environment["NUGET_FALLBACK_PACKAGES"] = fallback;
+        }
         // AGT-3005: the environment was cleared above, so the worker's own
         // build-server fence does not reach the prepare script by inheritance.
         // Applied after the repository definition so no definition can re-enable
@@ -1465,29 +1503,34 @@ public static partial class ProjectPreparationExecutor
         }
 
         var succeeded = failureKind == PreparationFailureKind.None;
-        if (succeeded) Publish(productCacheRoot, cacheBindings, log, entryLockWait, cancellationToken);
-        else
+        // The container owns the cache root until teardown. Its restore has
+        // no publication, eviction or sweep authority over shared seeds.
+        if (privateEnvironment is null)
         {
-            if (failureKind == PreparationFailureKind.Cache)
-                QuarantineCacheFailureEntries(
-                    productCacheRoot,
-                    cacheBindings,
-                    log,
-                    entryLockWait,
-                    cancellationToken);
-            ReleaseFailedPreparation();
+            if (succeeded) Publish(productCacheRoot, cacheBindings, log, entryLockWait, cancellationToken);
+            else
+            {
+                if (failureKind == PreparationFailureKind.Cache)
+                    QuarantineCacheFailureEntries(
+                        productCacheRoot,
+                        cacheBindings,
+                        log,
+                        entryLockWait,
+                        cancellationToken);
+                ReleaseFailedPreparation();
+            }
+            // AGT-2858: published entries used to accumulate without any bound. The
+            // sweep runs after publication so the entries this preparation just
+            // restored from or created are the ones it protects.
+            ProjectPreparationCacheSweep.Run(
+                productCacheRoot,
+                PreparationCacheRetentionPolicy.FromEnvironment(),
+                DateTime.UtcNow,
+                cacheBindings.Select(binding => binding.EntryPath).ToArray(),
+                log,
+                RunRootRetention,
+                pruneRunRoots: attemptCopyId is null);
         }
-        // AGT-2858: published entries used to accumulate without any bound. The
-        // sweep runs after publication so the entries this preparation just
-        // restored from or created are the ones it protects.
-        ProjectPreparationCacheSweep.Run(
-            productCacheRoot,
-            PreparationCacheRetentionPolicy.FromEnvironment(),
-            DateTime.UtcNow,
-            cacheBindings.Select(binding => binding.EntryPath).ToArray(),
-            log,
-            RunRootRetention,
-            pruneRunRoots: attemptCopyId is null);
         // A failed prepare is unreadable while only its exit code survives. The
         // bounded tail goes into the manifest and, shortened, into the reason
         // that the gate hands to the card's integration failure detail.
@@ -1497,17 +1540,21 @@ public static partial class ProjectPreparationExecutor
         var manifest = Manifest(read, subjectSha, started, stopwatch, succeeded, tools,
             cacheBindings, failureKind, signature, reason, outputTail, previousManifest);
         WriteManifest(manifestPath, manifest);
-        log?.Invoke($"project-prepare completed succeeded={succeeded} durationMs={stopwatch.ElapsedMilliseconds} cacheHit={manifest.Caches.All(cache => cache.State == "hit")}");
+        var completion = $"project-prepare completed succeeded={succeeded} durationMs={stopwatch.ElapsedMilliseconds}";
+        log?.Invoke(privateEnvironment is null ? $"{completion} cacheHit={manifest.Caches.All(cache => cache.State == "hit")}" : completion);
         return new(true, succeeded, manifest, [], Bound(stdout, stderr), exitCode,
             failureKind, signature, reason)
         {
             Environment = succeeded
-                ? cacheBindings.ToDictionary(
-                    binding => binding.EnvironmentVariable,
-                    binding => binding.WorkingPath,
-                    StringComparer.Ordinal)
+                ? privateEnvironment is not null
+                    ? processStart.Environment.Where(entry => entry.Value is not null)
+                        .ToDictionary(entry => entry.Key, entry => entry.Value!, StringComparer.Ordinal)
+                    : cacheBindings.ToDictionary(
+                        binding => binding.EnvironmentVariable,
+                        binding => binding.WorkingPath,
+                        StringComparer.Ordinal)
                 : new Dictionary<string, string>(StringComparer.Ordinal),
-            RunRoot = succeeded ? runRoot : null,
+            RunRoot = succeeded && privateEnvironment is null ? runRoot : null,
         };
     }
 

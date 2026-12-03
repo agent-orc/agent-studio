@@ -506,13 +506,16 @@ admits under a host-wide grant lock, then creates the attempt volume and
 container, runs it, flushes the timestamped log, removes the container and
 attempt volume, and verifies that nothing remains. A launch that is over
 budget or on a stale allocation is refused before any runtime call.
-Containers run as uid 10001 with a read-only root, all capabilities dropped,
-`no-new-privileges`, `--restart no`, a tmpfs secret directory, and no runtime
-socket or provider home. Each mounts a writable attempt volume plus the
-versioned npm, NuGet and repository-mirror cache volumes. The entry script
-verifies the exact SHA before the work command runs. A mirror that cannot
-supply that SHA is quarantined and rebuilt. Restart reconciliation removes
-every resource without a live lease and fence, and never starts a container.
+Containers run as an attempt-specific UID with a read-only root, all
+capabilities dropped, `no-new-privileges`, `--restart no`, and a tmpfs secret
+directory. Each mounts one writable attempt volume and read-only, versioned
+repository, npm, NuGet and Playwright seeds scoped to its repository. The entry
+script resolves the active Git generation once, borrows its object directory,
+and verifies the exact SHA. A missing or rejected generation falls back to a
+private fetch. Operator quarantine withdraws the generation from new borrowers
+while retaining its object path for active attempts. Restart reconciliation
+removes attempt resources without a live lease and fence and never starts a
+container.
 Role images are digest-pinned in a manifest that keeps the previous digest
 for rollback; the release builds `agent-work` from
 `deploy/work-container/Dockerfile`. `RUNNER_WORK_CONTAINER_MODE` defaults to
@@ -535,9 +538,13 @@ injects a one-repository read token through runtime stdin into the container's
 private tmpfs, and revokes it on teardown. AGT-4448 adds an explicit,
 single-task daemon checkout canary. The broker checks the credential-free
 GitHub HTTPS origin against the project's registered repository. Under the
-live coding lease, the container fetches the prepared input SHA directly into
-its private checkout. The daemon records the SHA, issuance ID, successful
-credential refreshes and deletion. The canary runs a fixed checkout command.
+live coding lease, the container uses the prepared input SHA and recreates the
+work branch with its delivery and integration lineage. The daemon records the
+SHA, lineage, cache states, allocated bytes, timings, issuance ID, credential
+refreshes and deletion. The canary prepares dependencies and runs a fixed
+verification command in the private checkout with the same cache paths and
+project environment. A continuation with an active conflicted index requires
+the original worktree.
 The coding worker and its platform-owned result handoff stay on the existing
 execution path. The Git helper accepts only the claimed GitHub repository path.
 Windows has an encrypted-volume and ACL file

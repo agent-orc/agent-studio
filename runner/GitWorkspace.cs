@@ -141,6 +141,14 @@ public sealed partial class GitWorkspace
     public SalvageReconciliationResult? PickupReconciliation => _pickupReconciliation;
     public PushProtectionCause? PushProtectionRecovery => _pushProtectionRecovery;
     public ContinuationMergePreparation? ContinuationPreparation { get; private set; }
+    internal WorkContainers.WorkContainerSourceLineage ContainerSourceLineage()
+    {
+        if (ContinuationPreparation is { Outcome: ContinuationMergePreparationOutcome.Conflicted })
+            throw new InvalidOperationException("An active continuation merge requires its prepared worktree and index.");
+        return new(WorkBranch, IntegrationBranchRef, ContinuationPreparation?.DeliverySha ?? _continuationBaseSha,
+            ContinuationPreparation?.IntegrationSha);
+    }
+
     private string PushProtectionMarkerPath => WorktreeLeasePath + ".push-protection.json";
     private string RetainedWorktreeMarkerPath => WorktreeLeasePath + ".retained.json";
     private string CleanupPendingPath => WorktreeLeasePath + ".cleanup-pending.json";

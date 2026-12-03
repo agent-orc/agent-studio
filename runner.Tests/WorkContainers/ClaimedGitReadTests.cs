@@ -53,8 +53,10 @@ public sealed class ClaimedGitReadTests : IDisposable
             settings, runtime, WorkContainerPolicyTests.Digest, grant, deadline.Token));
         Assert.Empty(runtime.Calls);
 
+        var lineage = new WorkContainerSourceLineage("task/task-42", "refs/heads/main", sha, null);
         var running = runner.RunClaimedGitReadAsync(slot, claim.RepositoryUrl, sha, settings, runtime,
-            WorkContainerPolicyTests.Digest, grant, deadline.Token, () => new HostMemory(56L << 30, 62L << 30), clock);
+            WorkContainerPolicyTests.Digest, grant, deadline.Token, () => new HostMemory(56L << 30, 62L << 30), clock,
+            sourceLineage: lineage, prepareProject: true);
         await runtime.WaitEntered.Task.WaitAsync(deadline.Token);
         Assert.Equal(broker.InitialToken, runtime.InjectedToken);
         await client.RenewLeaseAsync(new RunLeaseHeartbeatRequest(
@@ -66,6 +68,7 @@ public sealed class ClaimedGitReadTests : IDisposable
         var receipt = await running;
         Assert.Equal("succeeded", receipt.Outcome);
         Assert.Equal(sha, receipt.ExactSha);
+        Assert.Equal(lineage, receipt.SourceLineage);
         Assert.True(receipt.ShaVerified);
         Assert.True(receipt.CleanupVerified);
         Assert.Equal("issuance", receipt.CredentialIssuanceId);
@@ -77,6 +80,9 @@ public sealed class ClaimedGitReadTests : IDisposable
         var arguments = Assert.IsAssignableFrom<IReadOnlyList<string>>(runtime.CreateArguments);
         Assert.Contains("AGENT_REPOSITORY_SOURCE=" + Source, arguments);
         Assert.Contains("AGENT_EXPECTED_SHA=" + sha, arguments);
+        Assert.Contains("AGENT_PREPARE_PROJECT=1", arguments);
+        Assert.Contains("AGENT_WORK_BRANCH=task/task-42", arguments);
+        Assert.Contains("AGENT_DELIVERY_SHA=" + sha, arguments);
         Assert.Equal("/bin/true", arguments[^1]);
         Assert.DoesNotContain(arguments, value => value.Contains(broker.RunnerBearer, StringComparison.Ordinal)
             || value.Contains(broker.InitialToken, StringComparison.Ordinal) || value.Contains(broker.RenewedToken, StringComparison.Ordinal));
