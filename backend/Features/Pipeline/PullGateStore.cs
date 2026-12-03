@@ -12,7 +12,11 @@ public sealed record PullGateHost(string Id, string Name, int Slots, int Process
 public sealed record PullGateClaim(string RunId, string Lease, DateTimeOffset ExpiresAt);
 internal sealed record PullGateJob(string RunId, string BundleSha256, string State,
     string? HostId, string? Lease, DateTimeOffset ExpiresAt, string? Progress,
-    DateTimeOffset? EnqueuedAt = null, bool IntegrationPriority = false, DateTimeOffset? ClaimedAtUtc = null);
+    DateTimeOffset? EnqueuedAt = null, bool IntegrationPriority = false, DateTimeOffset? ClaimedAtUtc = null, bool StackedIntegration = false)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesReservedIntegrationSlot => IntegrationPriority && !StackedIntegration;
+}
 
 /// <summary>Durable bundle and result authority. Every mutation is serialized and lease fenced.</summary>
 public sealed class PullGateStore
@@ -214,7 +218,8 @@ public sealed class PullGateStore
         lock (_gate)
         {
             var job = new PullGateJob(invocation.RunId, invocation.BundleSha256, "queued",
-                null, null, default, null, Now, invocation.Request.IntegrationPriority);
+                null, null, default, null, Now, invocation.Request.IntegrationPriority,
+                StackedIntegration: invocation.Request.StackedIntegration);
             Save(job);
             return job.RunId;
         }
@@ -238,12 +243,12 @@ public sealed class PullGateStore
                 ProcessorCount = capacity.ProcessorsPerGate };
             var active = _jobs.Values.Where(job => job.HostId == hostId && job.State == "claimed"
                 && job.ExpiresAt > Now).ToArray();
-            var regular = active.Count(job => !job.IntegrationPriority);
-            var integration = active.Count(job => job.IntegrationPriority);
+            var regular = active.Count(job => !job.UsesReservedIntegrationSlot);
+            var integration = active.Length - regular;
             var job = _jobs.Values
                 .Where(item => (item.State == "queued" || item.State == "claimed" && item.ExpiresAt <= Now)
                     && AgentStudio.Runner.MonolithTransitionAdapter.MayClaimMergeCheck(
-                        item.IntegrationPriority, regular, integration, host.Slots))
+                        item.UsesReservedIntegrationSlot, regular, integration, host.Slots))
                 .OrderBy(item => AgentStudio.Runner.MonolithTransitionAdapter.MergeCheckQueuePriority(item.IntegrationPriority))
                 .ThenBy(item => item.EnqueuedAt).ThenBy(item => item.RunId).FirstOrDefault();
             if (job is null) return null;

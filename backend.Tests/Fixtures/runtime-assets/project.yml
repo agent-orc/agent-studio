@@ -1,0 +1,16 @@
+schemaVersion: 1
+stack: [dotnet]
+commands:
+  prepare: .agent-studio/prepare
+  test:
+    - dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
+testSuites:
+  - id: backend-routine
+    category: routine
+    expectedDurationSeconds: 90
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: orchestrator-engine-routine
+    category: routine
+    expectedDurationSeconds: 10
+    command: dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound

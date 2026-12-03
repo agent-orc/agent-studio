@@ -11,6 +11,42 @@ namespace AgentRunner.Tests;
 
 public sealed class CodexSessionCaptureTests
 {
+    [Theory]
+    [InlineData("2>/dev/null")]
+    [InlineData(">/dev/null")]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    public void Registration_records_the_first_version_line_while_a_descendant_holds_a_stream_open(string redirect)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var directory = new TempWorkspace("codex-ledger");
+        var executable = Path.Combine(directory.Path, "version-probe");
+        File.WriteAllText(executable, $"""
+            #!/bin/sh
+            [ "$1" = "--version" ] || exit 1
+            printf 'codex-cli 0.154.0\nextra output\n'
+            /bin/sleep 30 {redirect} &
+            echo "$!" > descendant.pid
+            """);
+        File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var capture = new CodexSessionCapture(new(directory.Path, "runner", "host", "project", "run", "lease", "instance", 1),
+            _ => { });
+
+        capture.Register(executable, directory.Path, new Dictionary<string, string?> { ["HOME"] = directory.Path }, null);
+
+        using var descendant = Process.GetProcessById(int.Parse(File.ReadAllText(Path.Combine(directory.Path, "descendant.pid"))));
+        try
+        {
+            Assert.False(descendant.HasExited);
+            var launch = Assert.Single(new CodexCallOutbox(directory.Path).OpenCaptures("runner")).Launch;
+            Assert.Equal("0.154.0", launch.CliVersion);
+        }
+        finally
+        {
+            if (!descendant.HasExited) descendant.Kill();
+        }
+    }
+
     [Fact]
     public void Reader_uses_confirmed_thread_and_child_and_resumes_across_partial_lines_and_rotation()
     {

@@ -46,7 +46,7 @@ internal static class TaskJsonFile
             var path = Path.Combine(jobDir, "task.json");
             var before = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(snapshot, ReadOpts)
                 ?? throw new JsonException("Decision migration snapshot is invalid.");
-            var current = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(File.ReadAllText(path), ReadOpts)
+            var current = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(TaskIndexWork.ReadText(path), ReadOpts)
                 ?? throw new JsonException("Decision migration card is invalid.");
             var fields = fieldNames.ToHashSet(StringComparer.Ordinal);
             var restored = new Dictionary<string, object>();
@@ -205,7 +205,7 @@ internal static class TaskJsonFile
         }
     }
 
-    private static Dictionary<string, JsonElement> ReadFields(string path)
+    internal static Dictionary<string, JsonElement> ReadFields(string path)
         => JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(File.ReadAllText(path), ReadOpts)
             ?? new Dictionary<string, JsonElement>();
 
@@ -264,7 +264,7 @@ internal static class TaskJsonFile
     /// concurrent lane writer moved or deleted must make the rewrite fail, never
     /// re-create the folder around it (AGT-2867).
     /// </summary>
-    private static string Write<T>(string path, T value, IAtomicJsonFileWriter? fileWriter = null)
+    internal static string Write<T>(string path, T value, IAtomicJsonFileWriter? fileWriter = null)
     {
         var content = JsonSerializer.Serialize(value, WriteOpts);
         (fileWriter ?? FileWriter).ReplaceExisting(path, content);

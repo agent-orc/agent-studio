@@ -263,6 +263,36 @@ The board owns one header notice for reached workspace or project limits,
 including amounts and reset. Cards show a quiet admission marker with detail
 in the tooltip. Acute refusal components remain tied to actual refused work.
 
+## Unpriced marker for runs without usage (AGT-4660)
+
+Every finished remote attempt owns at least one row in `task.json`
+`tokenSummary`. When `RemoteTokenReceiptService.PersistFromLog` finds no
+priceable usage for the attempt, it writes one zero-token row with
+participant `agent:remote-runner:{attempt}`, `modelPriced: false` and
+`unpricedReason`:
+
+| Reason | Meaning |
+|---|---|
+| `no-usage-reported` | The log holds no provider usage frame for the attempt, for example a mechanical fallback stopped before Codex finished its first turn. |
+| `no-usage-parser` | No usage parser is registered for the run CLI. |
+| `usage-not-summarized` | Usage frames were found but could not be summarized. |
+
+Usage rows already saved for the attempt are never replaced by a marker,
+and a later receipt with usage replaces the marker. Each remote completion
+also writes the receipt of every earlier finished attempt of the card that
+has none, such as a run closed as superseded by its successor's start
+(`PersistMissingAttemptReceipts`). The receipt sweep also checks terminal
+authority attempts, including those in the authority archive, and leases
+expired by more than 30 minutes. It retries missing receipts without an age
+cutoff and checks the card's stored receipts after restart. The project
+receipt ledger (`ProjectTokenReceiptReader`) skips zero-token rows, so project token totals
+are unchanged. The board card shows the
+token bubble with "no usage reported" when markers are its only rows.
+Rows written before markers have no `unpricedReason` and load unchanged.
+
+Deep review in `shadow` mode records a decision only (`dispatched: false`)
+and starts no run, so it has no usage to record.
+
 ## Remote receipt replay and missing cache evidence (AGT-3973)
 
 Remote log ingestion preserves each line's full UTC date and time. The CLI

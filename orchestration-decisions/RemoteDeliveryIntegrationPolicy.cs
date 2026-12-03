@@ -30,6 +30,32 @@ public sealed record RemoteDeliveryIntegrationDecision(
 /// </summary>
 public static class RemoteDeliveryIntegrationPolicy
 {
+    public static bool AdmitsEngineTransition(string? action)
+        => action is nameof(TransitionAction.AcceptAndIntegrate) or nameof(TransitionAction.DegradeWithFollowUp);
+
+    public static string? ReplayRefusal(RemoteDeliveryReplayAdmissionFacts facts)
+    {
+        if (facts.DecisionPending) return "review-admission-pending";
+        if (!facts.CurrentDelivery) return "review-admission-obsolete";
+        if (facts.HasDeliverySettlement && !facts.IntegrationAdmitted)
+            return "review-admission-refused";
+        if (!facts.HasEngineDecision)
+            return facts.LiteralPass ? null : "review-admission-missing";
+        if (!facts.HasDeliverySettlement || !AdmitsEngineTransition(facts.EngineAction))
+            return "review-admission-refused";
+        return facts.EngineAction == nameof(TransitionAction.DegradeWithFollowUp) && !facts.FollowUpRouted
+            ? "review-admission-follow-up-pending" : null;
+    }
+
+    public static string ExplainReplayRefusal(string code) => code switch
+    {
+        "review-admission-pending" => "The review or integration admission decision is still pending.",
+        "review-admission-obsolete" => "The admission receipt no longer matches the current review, delivery or integration branch.",
+        "review-admission-refused" => "The settled decision did not admit this delivery to integration.",
+        "review-admission-follow-up-pending" => "The admission still owes its linked follow-up routing receipt.",
+        _ => "The current review has no settled integration admission to reuse.",
+    };
+
     public static RemoteDeliveryIntegrationDecision Decide(
         bool hasSettledResultEnvelope,
         string? reviewOutcome,
@@ -116,6 +142,16 @@ public static class RemoteDeliveryIntegrationPolicy
             + (integrationBranchDefect ? " A gate was already red on the integration branch; its defect remains recorded." : ""));
     }
 }
+
+public sealed record RemoteDeliveryReplayAdmissionFacts(
+    bool LiteralPass,
+    bool CurrentDelivery,
+    bool DecisionPending,
+    bool HasDeliverySettlement,
+    bool IntegrationAdmitted,
+    bool HasEngineDecision,
+    string? EngineAction,
+    bool FollowUpRouted);
 
 public enum ReviewMeasurementDisposition
 {

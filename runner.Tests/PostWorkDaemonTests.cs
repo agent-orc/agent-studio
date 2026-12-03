@@ -37,7 +37,7 @@ public sealed class PostWorkDaemonTests : IDisposable
             "registry/post@sha256:abc", "none", "/state/post-work/pwa_1-3");
 
         Assert.Equal("run", argv[0]);
-        Assert.Contains("--rm", argv);
+        Assert.DoesNotContain("--rm", argv);
         Assert.Contains("--read-only", argv);
         Assert.Equal("1.0", argv[argv.ToList().IndexOf("--cpus") + 1]);
         Assert.Equal("2g", argv[argv.ToList().IndexOf("--memory") + 1]);
@@ -45,6 +45,103 @@ public sealed class PostWorkDaemonTests : IDisposable
         Assert.Contains("agent-studio.post-work.attempt=pwa_1", argv);
         Assert.DoesNotContain(argv, item => item.Contains("docker.sock", StringComparison.Ordinal));
         Assert.Equal(["registry/post@sha256:abc", "npm", "run", "lint"], argv.TakeLast(4));
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("max 100000\n134217728\n180", false)]
+    [InlineData("150000 100000\n67108864\n180", false)]
+    [InlineData("150000 100000\n134217728\n179", false)]
+    [InlineData("75000 50000\n134217728\n180", true)]
+    public void Post_readiness_requires_the_pinned_container_limits(string? launchOutput, bool ready)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var settings = new PostWorkHostOptions("container", "podman", "registry/post@sha256:abc", "none", 120);
+        var grant = new PhysicalHostGrant("parent", 12, 3, new(128L << 20, 180));
+        var calls = new List<IReadOnlyList<string>>();
+        string? Probe(string runtime, IReadOnlyList<string> argv)
+        {
+            Assert.Equal(settings.ContainerRuntime, runtime);
+            calls.Add(argv);
+            return argv[0] == "info" ? "v2" : argv[0] == "run" ? launchOutput : "";
+        }
+
+        if (ready) PhysicalLaunch.VerifyPostContainer(grant, settings, Probe);
+        else Assert.Equal(grant, Assert.Throws<PhysicalLaunchException>(
+            () => PhysicalLaunch.VerifyPostContainer(grant, settings, Probe)).Grant);
+
+        Assert.Equal(new[] { "info", "run", "rm" }, calls.Select(args => args[0]));
+        var command = calls[1].ToList();
+        Assert.Contains("--pull=never", command);
+        Assert.Equal("1.5", command[command.IndexOf("--cpus") + 1]);
+        Assert.Equal("134217728", command[command.IndexOf("--memory") + 1]);
+        Assert.Equal("134217728", command[command.IndexOf("--memory-swap") + 1]);
+        Assert.Equal("180", command[command.IndexOf("--pids-limit") + 1]);
+        Assert.Equal(settings.Image, command[^4]);
+        Assert.Equal(["rm", "-f", command[command.IndexOf("--name") + 1]], calls[2]);
+    }
+
+    [Theory]
+    [InlineData(125, 0, "2026-11-30T18:00:00.123Z", false)] // clock-independent: inspect output is parsed, never compared with now
+    [InlineData(125, 0, "0001-01-01T00:00:00Z", true)]
+    [InlineData(125, 0, "0001-01-01 00:00:00 +0000 UTC", true)]
+    [InlineData(125, 0, "", false)]
+    [InlineData(125, 0, "0001-01-01T12:00:00Z", false)]
+    [InlineData(125, 1, "", false)] // a failed inspect proves nothing about the start
+    [InlineData(1, 1, "", false)]
+    [InlineData(0, 0, "0001-01-01T00:00:00Z", false)]
+    public void Only_a_container_that_never_started_counts_as_a_launch_refusal(
+        int exitCode, int inspectExitCode, string startedAt, bool refused)
+        => Assert.Equal(refused, PostWorkContainerCommand.IsLaunchRefusal(exitCode, inspectExitCode, startedAt));
+
+    [Theory]
+    [InlineData("printf '2026-11-30T18:00:00.123Z\\n'", false)]
+    [InlineData("printf '0001-01-01T00:00:00Z\\n'; exit 1", false)]
+    [InlineData("printf '0001-01-01T00:00:00Z\\n' >&2", false)]
+    [InlineData("exit 0", false)]
+    [InlineData("printf '0001-01-01T00:00:00Z\\n'", true)]
+    public async Task Exit_125_holds_claims_only_when_inspect_confirms_no_start(string inspect, bool refused)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        Directory.CreateDirectory(_root);
+        var runtime = Path.Combine(_root, "runtime");
+        await File.WriteAllTextAsync(runtime, $$"""
+            #!/bin/sh
+            cd "$(dirname "$0")"
+            printf '%s\n' "$1" >> calls
+            case "$1" in
+                run) exit 125 ;;
+                inspect) {{inspect}} ;;
+            esac
+            """);
+        File.SetUnixFileMode(runtime, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var options = new PostWorkHostOptions("container", runtime, "registry/post@sha256:abc", "none", 120);
+        var executor = new ContainerPostWorkStepExecutor(options, _ => { });
+        var authority = new FakeAuthority();
+        var holds = new List<long>();
+        var daemon = new PostWorkDaemon(authority, executor, "post-runner", () => "instance", _root,
+            60, TimeSpan.FromMilliseconds(10), _ => { })
+        {
+            HoldPhysicalLaunch = (version, _) => holds.Add(version),
+        };
+        var grant = new PhysicalHostGrant("host", 12, 2, new(128L << 20, 180));
+        var report = await daemon.ExecuteAsync(Subject(1), Lease() with { PhysicalGrant = grant }, CancellationToken.None);
+
+        Assert.NotNull(report);
+        Assert.Equal("clean", report.CleanupStatus);
+        Assert.Equal(["run", "inspect", "rm", "ps", "ps"], await File.ReadAllLinesAsync(Path.Combine(_root, "calls")));
+        Assert.Null(PostWorkDaemon.ReadPersistedClaim(_root));
+        if (refused)
+        {
+            Assert.Equal(grant.AllocationVersion, Assert.Single(holds));
+            Assert.Empty(report.Evidence);
+        }
+        else
+        {
+            Assert.Empty(holds);
+            Assert.Equal("step-failed:s0", report.Reason);
+            Assert.Equal(125, Assert.Single(report.Evidence).ExitCode);
+        }
     }
 
     [Theory]

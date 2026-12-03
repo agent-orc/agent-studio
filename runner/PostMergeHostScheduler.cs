@@ -17,6 +17,8 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
     public const int DefaultWindowMinutes = 30;
     public const int NightlyRunsPerDay = 1;
 
+    private enum ProjectOutcome { None, NightlyCandidate, YieldedToWindow }
+
     internal static HttpClient CreateClient(RunnerOptions options, string clientId, HttpMessageHandler? handler = null)
     {
         var http = new HttpClient(handler ?? TaskServerClient.CreateServiceHandler(options), disposeHandler: handler is null)
@@ -85,32 +87,44 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
 
     public Task TickAsync(CancellationToken ct) => TickProjectsAsync(activeProjectId: null, ct);
 
-    private async Task TickProjectsAsync(string? activeProjectId, CancellationToken ct)
+    private async Task TickProjectsAsync(string? activeProjectId, CancellationToken ct, Action? requestWindowCapacity = null)
     {
         if (hostOptions is { } options && (!options.PostMergeEnabled || IsDrained(options))) return;
         using var http = createClient();
         var projects = await http.GetFromJsonAsync<PostMergeProjectTarget[]>("api/runner/post-merge/projects", ct) ?? [];
-        foreach (var project in projects)
+        var placementOnly = activeProjectId is not null;
+        var nightlyCandidates = new List<PostMergeProjectTarget>();
+        await RunPassAsync(projects, "window");
+        if (!placementOnly) await RunPassAsync(nightlyCandidates, "nightly");
+
+        async Task RunPassAsync(IEnumerable<PostMergeProjectTarget> targets, string mode)
         {
-            ct.ThrowIfCancellationRequested();
-            if (hostOptions is { } host && IsDrained(host)) break;
-            if (project.ProjectId == activeProjectId) continue;
-            try { await TryRunAsync(project, placementOnly: activeProjectId is not null, ct); }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-            catch (Exception exception)
+            foreach (var project in targets)
             {
-                log($"post-merge project={project.ProjectId}: {exception.GetType().Name}: {exception.Message}");
+                ct.ThrowIfCancellationRequested();
+                if (hostOptions is { } host && IsDrained(host)) break;
+                if (project.ProjectId == activeProjectId) continue;
+                try
+                {
+                    var outcome = await TryRunAsync(project, mode, placementOnly, requestWindowCapacity, ct);
+                    if (outcome == ProjectOutcome.YieldedToWindow) break;
+                    if (outcome == ProjectOutcome.NightlyCandidate)
+                        nightlyCandidates.Add(project);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+                catch (Exception exception)
+                {
+                    log($"post-merge project={project.ProjectId}: {exception.GetType().Name}: {exception.Message}");
+                }
             }
         }
     }
 
-    private async Task TryRunAsync(PostMergeProjectTarget project, bool placementOnly, CancellationToken ct)
+    private async Task<ProjectOutcome> TryRunAsync(PostMergeProjectTarget project, string mode, bool placementOnly,
+        Action? requestWindowCapacity, CancellationToken ct)
     {
-        var load = probeHost();
         if (!System.Text.RegularExpressions.Regex.IsMatch(project.ProjectId, "^PROJ-[0-9]{3,}$"))
             throw new IOException("Post-merge target has an invalid stable project ID.");
-        var tip = await ProbeRepositoryAsync(project, ct);
-        if (tip is null || hostOptions is { } host && IsDrained(host)) return;
 
         // Each project grant has a dedicated client so concurrent observations, receipts
         // and renewals always carry the grant for the project they address.
@@ -124,39 +138,54 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             {
                 RepositoryUrl = project.RepositoryUrl, RecordSkips = false, UseGateCapacity = true,
                 StateProjectId = project.ProjectId,
-            }, writer, clock, http, probeHost, hostOptions);
+            }, writer, clock, http, probeHost, hostOptions) { OnWindowNeedsCodingCapacity = requestWindowCapacity };
 
-        var worker = Command("window", output);
+        var worker = Command(mode, output);
+        var journal = placementOnly ? null : worker.RecoveryJournal();
+        var nightly = mode == "nightly";
+        var recoveryOnly = nightly && !NightlyHours(clock.GetUtcNow());
+        if (nightly && (journal is not null && journal.Started.Kind != mode || recoveryOnly && journal is null))
+            return ProjectOutcome.None;
+
+        var load = probeHost();
+        var tip = await ProbeRepositoryAsync(project, ct);
+        if (tip is null || hostOptions is { } host && IsDrained(host)) return ProjectOutcome.None;
         using var response = await http.PostAsJsonAsync(StateUrl(project.ProjectId) + "/claim",
             new PostMergeClaimRequest(project.RepositoryUrl, project.Branch, tip, load.ActiveSlots,
-                load.LoadPerCore, placementOnly ? null : worker.RecoveryOwner()) { PlacementOnly = placementOnly }, ct);
-        if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound) return;
+                load.LoadPerCore, journal?.Owner) { PlacementOnly = placementOnly }, ct);
+        if (response.StatusCode is HttpStatusCode.NoContent or HttpStatusCode.NotFound) return ProjectOutcome.None;
         response.EnsureSuccessStatusCode();
         var grant = await response.Content.ReadFromJsonAsync<PostMergeGrant>(ct)
             ?? throw new IOException("Post-merge claim response was empty.");
 
         http.DefaultRequestHeaders.Add(PostMergeClaimProtocol.GrantHeader, grant.Id);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var yieldToWindow = nightly && !grant.PlacementOnly ? new CancellationTokenSource() : null;
         var renew = RenewAsync(http, project.ProjectId, lifetime);
-        var otherProjects = placementOnly || grant.PlacementOnly ? Task.CompletedTask
-            : ObserveOtherProjectsAsync(project.ProjectId, lifetime.Token);
         try
         {
-            if (placementOnly && !grant.PlacementOnly || hostOptions is not null && IsDrained(hostOptions)) return;
-            await ExecuteAsync(worker, "window", lifetime.Token);
-            var now = clock.GetUtcNow();
-            if (hostOptions is not null && IsDrained(hostOptions)
-                || now.TimeOfDay < new TimeSpan(2, 15, 0) || now.TimeOfDay >= new TimeSpan(6, 15, 0)) return;
-            var state = await http.GetFromJsonAsync<PostMergeProjectState>(StateUrl(project.ProjectId), lifetime.Token);
-            if (state is not null && state.Runs.Count(run => run.Kind == "nightly"
-                && run.StartedAtUtc.UtcDateTime.Date == now.UtcDateTime.Date
-                && run.Status is "green" or "red") < NightlyRunsPerDay)
-                await ExecuteAsync(Command("nightly", output), "nightly", lifetime.Token);
+            if (placementOnly && !grant.PlacementOnly || hostOptions is not null && IsDrained(hostOptions))
+                return ProjectOutcome.None;
+            if (nightly)
+            {
+                var now = clock.GetUtcNow();
+                var state = await http.GetFromJsonAsync<PostMergeProjectState>(StateUrl(project.ProjectId), lifetime.Token);
+                recoveryOnly = !NightlyHours(now) || !NeedsNightly(state, now);
+                if (recoveryOnly && (journal is null || grant.PlacementOnly)) return ProjectOutcome.None;
+            }
+            await ExecuteAsync(lifetime.Token);
+            if (yieldToWindow?.IsCancellationRequested == true) return ProjectOutcome.YieldedToWindow;
+            if (nightly || placementOnly) return ProjectOutcome.None;
+            if (journal?.Started.Kind == "nightly") return ProjectOutcome.NightlyCandidate;
+            var completedAt = clock.GetUtcNow();
+            return NightlyHours(completedAt) && NeedsNightly(
+                await http.GetFromJsonAsync<PostMergeProjectState>(StateUrl(project.ProjectId), lifetime.Token), completedAt)
+                ? ProjectOutcome.NightlyCandidate : ProjectOutcome.None;
         }
         finally
         {
             lifetime.Cancel();
-            try { await Task.WhenAll(renew, otherProjects); }
+            try { await renew; }
             finally
             {
                 try
@@ -170,16 +199,27 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             }
         }
 
-        async Task ExecuteAsync(PostMergeRunCommand command, string mode, CancellationToken token)
+        async Task ExecuteAsync(CancellationToken token)
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(mode == "nightly" ? TimeSpan.FromHours(12) : TimeSpan.FromHours(3));
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, yieldToWindow?.Token ?? default);
+            deadline.CancelAfter(nightly ? TimeSpan.FromHours(12) : TimeSpan.FromHours(3));
             var observation = ObserveActiveAsync(deadline.Token);
-            try { await command.ExecuteAsync(deadline.Token, placementOnly: grant.PlacementOnly); }
+            Action? yieldNightly = yieldToWindow is null ? null : yieldToWindow.Cancel;
+            var otherProjects = grant.PlacementOnly ? Task.CompletedTask
+                : ObserveOtherProjectsAsync(project.ProjectId, deadline.Token, yieldNightly);
+            try
+            {
+                await worker.ExecuteAsync(deadline.Token, placementOnly: grant.PlacementOnly,
+                    deferNightlyRecovery: !nightly, recoveryOnly: recoveryOnly);
+            }
+            catch (OperationCanceledException) when (yieldToWindow?.IsCancellationRequested == true && !token.IsCancellationRequested)
+            {
+                log($"post-merge project={project.ProjectId}: nightly yielded coding capacity to a due window");
+            }
             finally
             {
                 deadline.Cancel();
-                await observation;
+                await Task.WhenAll(observation, otherProjects);
             }
         }
 
@@ -201,9 +241,17 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
         }
     }
 
+    private static bool NightlyHours(DateTimeOffset now)
+        => now.TimeOfDay >= new TimeSpan(2, 15, 0) && now.TimeOfDay < new TimeSpan(6, 15, 0);
+
+    private static bool NeedsNightly(PostMergeProjectState? state, DateTimeOffset now)
+        => state is not null && state.Runs.Count(run => run.Kind == "nightly"
+            && run.StartedAtUtc.UtcDateTime.Date == now.UtcDateTime.Date
+            && run.Status is "green" or "red") < NightlyRunsPerDay;
+
     private static string StateUrl(string projectId) => $"api/runner/post-merge/projects/{Uri.EscapeDataString(projectId)}";
 
-    private async Task ObserveOtherProjectsAsync(string activeProjectId, CancellationToken ct)
+    private async Task ObserveOtherProjectsAsync(string activeProjectId, CancellationToken ct, Action? requestWindowCapacity)
     {
         try
         {
@@ -211,7 +259,7 @@ public sealed class PostMergeHostScheduler(Func<HttpClient> createClient, string
             {
                 await Task.Delay(PollInterval, clock, ct);
                 if (hostOptions is { } host && IsDrained(host)) return;
-                try { await TickProjectsAsync(activeProjectId, ct); }
+                try { await TickProjectsAsync(activeProjectId, ct, requestWindowCapacity); }
                 catch (Exception exception) when (!ct.IsCancellationRequested
                     && exception is HttpRequestException or OperationCanceledException or System.Text.Json.JsonException)
                 {

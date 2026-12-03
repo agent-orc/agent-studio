@@ -36,7 +36,10 @@ public static partial class ObservedStructureProjection
     ];
 
     public static string RoleOf(RunnerCapabilitySnapshotDto report)
-        => report.Telemetry?.Structure?.Role is "coding" or "review" or "post" or "gate" ? report.Telemetry.Structure.Role
+        => RoleOf(report, report.Telemetry?.Structure);
+
+    internal static string RoleOf(RunnerCapabilitySnapshotDto report, HostStructureReading? structure)
+        => structure?.Role is "coding" or "review" or "post" or "gate" ? structure.Role
             : report.Capabilities.Any(capability => capability.Key is CapabilityProtocol.ReviewExecutor
             or ReviewCapabilities.ReviewExecutor) ? "review"
             : report.Capabilities.Any(capability => capability.Key == GateCapabilities.Executor) ? "gate" : "coding";

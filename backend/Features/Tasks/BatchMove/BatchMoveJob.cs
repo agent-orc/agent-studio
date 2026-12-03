@@ -22,6 +22,10 @@ public sealed record BatchMoveJobItemResult
     public string Status { get; init; } = "";
     public string? Message { get; init; }
     public double DurationMs { get; init; }
+    /// <summary>The written reason the item carried (AGT-4309 receipt).</summary>
+    public string? Reason { get; init; }
+    /// <summary>The caller correlation the item carried, for example a desk occurrence id.</summary>
+    public string? Correlation { get; init; }
 }
 
 public sealed record BatchMoveJobMetrics
@@ -46,6 +50,8 @@ public sealed record BatchMoveJobResponse
     public int Completed { get; init; }
     public int Succeeded { get; init; }
     public int Failed { get; init; }
+    /// <summary>Items not applied because the card changed after the caller's preview.</summary>
+    public int Skipped { get; init; }
     public IReadOnlyList<BatchMoveJobItemResult> Results { get; init; } = [];
     public BatchMoveJobMetrics Metrics { get; init; } = new();
     public string? Message { get; init; }
@@ -61,6 +67,7 @@ internal sealed class BatchMoveJob
     private string _status = BatchMoveJobStates.Queued;
     private int _succeeded;
     private int _failed;
+    private int _skipped;
     private BatchMoveJobMetrics _metrics = new();
     private string? _message;
     private DateTimeOffset? _startedAt;
@@ -70,9 +77,11 @@ internal sealed class BatchMoveJob
         string id,
         IReadOnlyList<BatchMoveItem> items,
         IReadOnlyList<string?> projectNames,
-        string cause)
+        string cause,
+        string? idempotencyKey = null)
     {
         Id = id;
+        IdempotencyKey = idempotencyKey;
         Items = items;
         ProjectNames = projectNames;
         Cause = cause;
@@ -87,6 +96,7 @@ internal sealed class BatchMoveJob
     public IReadOnlyList<BatchMoveItem> Items { get; }
     public IReadOnlyList<string?> ProjectNames { get; }
     public string Cause { get; }
+    public string? IdempotencyKey { get; }
     public DateTimeOffset CreatedAt { get; }
 
     public void Start()
@@ -103,7 +113,8 @@ internal sealed class BatchMoveJob
         lock (_gate)
         {
             _results.Add(result);
-            if (string.Equals(result.Status, "moved", StringComparison.Ordinal)) _succeeded++;
+            if (string.Equals(result.Status, BatchMoveItemStatuses.Moved, StringComparison.Ordinal)) _succeeded++;
+            else if (string.Equals(result.Status, BatchMoveItemStatuses.Skipped, StringComparison.Ordinal)) _skipped++;
             else _failed++;
         }
     }
@@ -141,6 +152,7 @@ internal sealed class BatchMoveJob
                 Completed = _results.Count,
                 Succeeded = _succeeded,
                 Failed = _failed,
+                Skipped = _skipped,
                 Results = _results.ToArray(),
                 Metrics = _metrics,
                 Message = _message,
@@ -235,6 +247,8 @@ public sealed class BatchMoveJobCoordinator : BackgroundService
     private readonly Channel<BatchMoveJob> _queue = Channel.CreateUnbounded<BatchMoveJob>(
         new UnboundedChannelOptions { SingleReader = true, SingleWriter = false });
     private readonly ConcurrentDictionary<string, BatchMoveJob> _jobs = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _idempotent = new(StringComparer.Ordinal);
+    private readonly object _enqueueGate = new();
     private readonly IBatchMoveItemExecutor _executor;
     private readonly ILogger<BatchMoveJobCoordinator> _logger;
 
@@ -246,23 +260,50 @@ public sealed class BatchMoveJobCoordinator : BackgroundService
         _logger = logger;
     }
 
-    public BatchMoveJobResponse Enqueue(
+    /// <summary>
+    /// Queues a job, or returns the job this actor already queued under
+    /// <paramref name="idempotencyKey"/> so a caller that lost the response can
+    /// resubmit without moving any card twice (AGT-4309).
+    /// </summary>
+    public (BatchMoveJobResponse Job, bool Replayed) EnqueueOnce(
         IReadOnlyList<BatchMoveItem> items,
         IReadOnlyList<string?> projectNames,
-        string cause)
+        string cause,
+        string? idempotencyKey)
     {
-        PruneCompletedJobs();
-        var id = $"batch-{Guid.NewGuid():N}";
-        var job = new BatchMoveJob(id, items.ToArray(), projectNames.ToArray(), cause);
-        if (!_jobs.TryAdd(id, job) || !_queue.Writer.TryWrite(job))
+        var key = IdempotentKey(cause, idempotencyKey);
+        lock (_enqueueGate)
         {
-            _jobs.TryRemove(id, out _);
-            throw new InvalidOperationException("The batch move queue is unavailable.");
-        }
+            if (key is not null && _idempotent.TryGetValue(key, out var existingId)
+                && _jobs.TryGetValue(existingId, out var existing))
+                return (existing.Snapshot(), true);
 
-        _logger.LogInformation("batch-move-queued batchId={BatchId} total={Total}", id, items.Count);
-        return job.Snapshot();
+            PruneCompletedJobs();
+            var id = $"batch-{Guid.NewGuid():N}";
+            var job = new BatchMoveJob(id, items.ToArray(), projectNames.ToArray(), cause, key);
+            if (!_jobs.TryAdd(id, job) || !_queue.Writer.TryWrite(job))
+            {
+                _jobs.TryRemove(id, out _);
+                throw new InvalidOperationException("The batch move queue is unavailable.");
+            }
+            if (key is not null) _idempotent[key] = id;
+
+            _logger.LogInformation("batch-move-queued batchId={BatchId} total={Total}", id, items.Count);
+            return (job.Snapshot(), false);
+        }
     }
+
+    /// <summary>The job <paramref name="cause"/> already queued under <paramref name="idempotencyKey"/>.</summary>
+    public bool TryGetIdempotent(string cause, string? idempotencyKey, out BatchMoveJobResponse? response)
+    {
+        response = IdempotentKey(cause, idempotencyKey) is { } key
+            && _idempotent.TryGetValue(key, out var id) && _jobs.TryGetValue(id, out var job)
+            ? job.Snapshot() : null;
+        return response is not null;
+    }
+
+    private static string? IdempotentKey(string cause, string? idempotencyKey)
+        => string.IsNullOrWhiteSpace(idempotencyKey) ? null : $"{cause}\n{idempotencyKey.Trim()}";
 
     public bool TryGet(string id, out BatchMoveJobResponse? response)
     {
@@ -344,6 +385,8 @@ public sealed class BatchMoveJobCoordinator : BackgroundService
                     Status = result.Status,
                     Message = result.Message,
                     DurationMs = itemTimer.Elapsed.TotalMilliseconds,
+                    Reason = item.Reason,
+                    Correlation = item.Correlation,
                 });
 
                 if (!string.Equals(result.Status, "moved", StringComparison.Ordinal))
@@ -423,6 +466,8 @@ public sealed class BatchMoveJobCoordinator : BackgroundService
             .Where(snapshot => BatchMoveJobStates.IsTerminal(snapshot.Status))
             .OrderBy(snapshot => snapshot.FinishedAt)
             .Take(Math.Max(1, _jobs.Count - RetainedJobLimit + 1));
-        foreach (var snapshot in removable) _jobs.TryRemove(snapshot.Id, out _);
+        foreach (var snapshot in removable)
+            if (_jobs.TryRemove(snapshot.Id, out var removed) && removed.IdempotencyKey is { } key)
+                _idempotent.TryRemove(key, out _);
     }
 }

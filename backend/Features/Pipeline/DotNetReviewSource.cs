@@ -107,7 +107,7 @@ internal sealed class DotNetReviewSource(string source)
             inheritableMethods, Categories(type.AttributeLists), methods);
     }
 
-    private static string[] Categories(SyntaxList<AttributeListSyntax> attributes)
+    internal static string[] Categories(SyntaxList<AttributeListSyntax> attributes)
         => attributes.Where(list => list.Target is null).SelectMany(list => list.Attributes)
             .Where(attribute => attribute.Name.ToString() is "Trait" or "TraitAttribute" or "Xunit.Trait" or "Xunit.TraitAttribute")
             .Where(attribute => attribute.ArgumentList?.Arguments is

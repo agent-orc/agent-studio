@@ -569,6 +569,84 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         Assert.DoesNotContain(selected.Commands, command => command.Command == BackendTest);
     }
 
+    [Fact]
+    public void Future_inventory_fields_warn_and_keep_known_checks_in_the_review_plan()
+    {
+        ReviewBaseInventory(mapped: false);
+        Write(ReviewBaseChecks.InventoryPath, """
+            [{ "suite": "backend-routine", "paths": ["*"], "category": "ReviewBase",
+               "requiredClasses": ["Example.ContractTests"], "futureSelector": true }]
+            """);
+        var plan = Build(Settings(TestingStrategies.Fast), new string('a', 40), null);
+        Assert.Contains(plan.Commands, command => command.RequiredTests?.Classes.Contains("Example.ContractTests") == true);
+        Assert.Contains(plan.SuiteSelection!.Reasons, message => message.Contains("futureSelector")
+            && message.Contains(ReviewBaseChecks.InventoryPath) && message.Contains("version"));
+    }
+
+    [Fact]
+    public void Candidate_compatibility_reads_the_merge_SHA_and_unreadable_checks_reach_the_review_report()
+    {
+        ReviewRepositoryCompatibilityFixture.Write(_repo, "futureOption");
+        Git("add", ".");
+        Git("commit", "-qm", "future declarations");
+        var commit = Git("rev-parse", "HEAD").Trim();
+        Write(ReviewBaseChecks.InventoryPath, "[null]");
+        var config = new ConfigurationBuilder().Build();
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
+            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
+        var warnings = RepositoryFileCompatibility.CandidateWarnings(git, _repo, commit,
+            [ReviewBaseChecks.InventoryPath, Contract.ProjectPreparationPaths.Definition, Contract.TestQuarantineFile.RelativePath]);
+        foreach (var file in new[] { "review-base.json", "project.yml", "test-quarantine.json" })
+            Assert.Contains(warnings, warning => warning.Contains(file) && warning.Contains("futureOption"));
+        Assert.DoesNotContain(warnings, warning => warning.Contains("A valid project definition is required."));
+
+        var definitionPath = Path.Combine(_repo, Contract.ProjectPreparationPaths.Definition);
+        File.WriteAllText(definitionPath, File.ReadAllText(definitionPath).Replace("id: checks", "id: renamed"));
+        Git("add", Contract.ProjectPreparationPaths.Definition);
+        Git("commit", "-qm", "rename routine suite");
+        var renamed = Git("rev-parse", "HEAD").Trim();
+        Assert.Contains(RepositoryFileCompatibility.CandidateWarnings(git, _repo, renamed,
+            [Contract.ProjectPreparationPaths.Definition]), warning => warning.Contains(ReviewBaseChecks.InventoryPath)
+                && warning.Contains("Invalid routine suite 'checks'"));
+
+        var plan = Build(Settings(TestingStrategies.Fast), new string('a', 40), null);
+        Assert.Contains(plan.SkippedAspects!, item => item.Aspect == ReviewBaseChecks.Scope
+            && item.Reason.Contains("Fixed check set unreadable") && item.Reason.Contains("reader version"));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Inventory_only_validation_warns_when_the_candidate_definition_cannot_run(bool missingPrepareFile)
+    {
+        ReviewRepositoryCompatibilityFixture.Write(_repo, "futureOption");
+        var prepare = Path.Combine(_repo, ".agent-studio", "prepare");
+        var definition = Path.Combine(_repo, Contract.ProjectPreparationPaths.Definition);
+        var yaml = File.ReadAllText(definition);
+        if (missingPrepareFile)
+            File.Delete(prepare);
+        else
+            File.WriteAllText(definition, yaml + "\nrequiredCapabilities: [future.commands]\n");
+        var runtime = Contract.ProjectDefinitionReader.ReadWorkspace(_repo);
+        Assert.False(runtime.IsValid);
+        Assert.NotNull(runtime.Parsed);
+
+        Git("add", "-A");
+        Git("commit", "-qm", "unusable project definition");
+        var candidate = Git("rev-parse", "HEAD").Trim();
+        ReviewRepositoryCompatibilityFixture.Write(_repo, "futureOption");
+        Assert.True(Contract.ProjectDefinitionReader.ReadWorkspace(_repo).IsValid);
+
+        var config = new ConfigurationBuilder().Build();
+        var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
+            new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
+        Assert.Contains(RepositoryFileCompatibility.CandidateWarnings(git, _repo, candidate,
+            [ReviewBaseChecks.InventoryPath]), warning => warning.Contains(ReviewBaseChecks.InventoryPath)
+                && warning.Contains("A valid project definition is required."));
+    }
+
     [Theory]
     [InlineData("Bad|Category=Guard")]
     [InlineData("Bad\"; echo unsafe")]
@@ -582,8 +660,9 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         var verify = VerifyCommandPlanner.Plan(_repo, null);
         var selection = new StagedVerifyPlan([], new TestSelectionAudit());
 
-        Assert.Throws<InvalidDataException>(() => PerCardVerifyPlanner.WithReviewBase(
-            _repo, verify, selection, ["backend/FooService.cs"]));
+        var plan = PerCardVerifyPlanner.WithReviewBase(_repo, verify, selection, ["backend/FooService.cs"]);
+        Assert.Empty(plan.Commands);
+        Assert.Contains(plan.Audit.Reasons, reason => reason.Contains("Fixed check set unreadable"));
     }
 
     private void ReviewBaseInventory(bool mapped)
@@ -737,6 +816,8 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         }
         var command = Assert.Single(plan.Commands, command => command.RequiredTests is not null);
         Assert.Equal("build-tests", command.Aspect);
+        Assert.True(command.CompareToBaseline);
+        Assert.Equal(Contract.ReviewBaselineModes.TestFailures, command.BaselineMode);
         Assert.Equal(["Example.ContractTests", "Example.ScannerTests"], command.RequiredTests!.Classes);
         Assert.Equal(command.RequiredTests.Filter, Contract.ReviewRequiredTestPolicy.Filter(command.Arguments));
         Assert.Contains(plan.Commands, command => command.Arguments.Any(argument =>
@@ -745,6 +826,17 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         Assert.DoesNotContain(plan.Commands, command => command.Arguments.Any(argument =>
             argument.Contains("engine.Tests/", StringComparison.Ordinal)
             && argument.Contains("Example.ContractTests", StringComparison.Ordinal)));
+
+        var selected = new VerifyCommand(VerifyEcosystem.DotNet, VerifyCommandKind.Test,
+            command.WorkingSubdir, command.Arguments[1])
+        {
+            TestScope = ReviewBaseChecks.Scope,
+            RequiredTests = command.RequiredTests,
+        };
+        var lint = new VerifyCommand(VerifyEcosystem.Node, VerifyCommandKind.Lint, "", "npm run lint");
+        var shifted = V1ReviewPlaneEndpoints.FallbackPlan(_root, null, null, changedFiles: null,
+            verifyOverride: new VerifyPlan([lint, selected], VerifyPlan.SourceProjectDefinition));
+        Assert.Equal(command.StepId, Assert.Single(shifted.Commands, step => step.RequiredTests is not null).StepId);
     }
 
     [Fact]

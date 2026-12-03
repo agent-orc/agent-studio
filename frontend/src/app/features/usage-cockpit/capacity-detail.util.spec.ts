@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
-import { buildCapacityDetailView } from './capacity-detail.util';
-import type { CapacityQueuedCard } from './models/operator-capacity.model';
+import { buildCapacityDetailView, buildReviewParallelismView } from './capacity-detail.util';
+import type { CapacityQueuedCard, ReviewParallelismSnapshot } from './models/operator-capacity.model';
 
 const NOW = Date.parse('2026-09-25T14:58:00Z');
 const NOTE = 'Not offered by the installed claude-code 2.1.300.';
@@ -53,5 +53,43 @@ describe('buildCapacityDetailView', () => {
     expect(view.cards[0]).toMatchObject({
       outcomeLabel: 'Would be held', configured: 'claude / claude-opus-5 / Unknown', reset: null, countdown: null,
     });
+  });
+});
+
+describe('buildReviewParallelismView', () => {
+  const snapshot = (overrides: Partial<ReviewParallelismSnapshot> = {}): ReviewParallelismSnapshot => ({
+    evaluatedAt: '2026-11-29T06:00:00Z', queueDepth: 34, queueStagnant: false, baselineParallelism: 2,
+    raiseQueueDepthThreshold: 5, defaultRaiseQueueDepthThreshold: 5, raiseOnStagnation: true, gateReserveCores: 4,
+    hosts: [
+      { runnerId: 'runner_b', hostId: 'kori-review-2', machineKey: 'kernel:k', action: 'raise',
+        recommendedParallelism: 3, reason: 'queue depth 34 at or above the raise threshold (5)',
+        gateColocated: true, planeCpuCores: 24, loadPerCore: 0.74 },
+      { runnerId: 'runner_a', hostId: 'agent-runner-01', machineKey: 'host:a', action: 'hold',
+        recommendedParallelism: 2, reason: 'host saturated', gateColocated: false, planeCpuCores: null, loadPerCore: null },
+    ],
+    ...overrides,
+  });
+
+  it('shows the live threshold beside its default and one row per review executor', () => {
+    const view = buildReviewParallelismView(snapshot())!;
+
+    expect(view.settings).toBe('Raise threshold 5 (default 5) · baseline 2 · queue 34');
+    expect(view.thresholdWarning).toBeNull();
+    expect(view.hosts.map(h => [h.hostId, h.recommended, h.actionLabel, h.tone, h.facts])).toEqual([
+      ['agent-runner-01', 2, 'Hold', 'neutral', 'no fresh host budget'],
+      ['kori-review-2', 3, 'Raise', 'success', 'load/core 0.74 · plane 24 cores · gate reserve 4 cores'],
+    ]);
+  });
+
+  it('warns when the live threshold is above the default', () => {
+    const view = buildReviewParallelismView(snapshot({ raiseQueueDepthThreshold: 1000, queueStagnant: true }))!;
+
+    expect(view.settings).toBe('Raise threshold 1000 (default 5) · baseline 2 · queue 34, stagnant');
+    expect(view.thresholdWarning).toBe('Review hosts raise only once 1000 reviews wait; the queue holds 34.');
+  });
+
+  it('is absent for an older backend or a project-scoped reader', () => {
+    expect(buildReviewParallelismView(undefined)).toBeNull();
+    expect(buildReviewParallelismView(null)).toBeNull();
   });
 });

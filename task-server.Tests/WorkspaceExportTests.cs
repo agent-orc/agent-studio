@@ -171,6 +171,38 @@ public sealed class WorkspaceExportTests
         Assert.Equal("github.com/example/source", write.Fetch?.Repository);
     }
 
+    [Fact]
+    [Trait("Category", "Git")]
+    public async Task Workspace_push_acknowledged_before_a_crash_stays_in_the_write_inventory()
+    {
+        using var temp = new TempDirectory();
+        var (store, remote, clone, _, _) = await SeedRepositoryAsync(temp.Path);
+        var git = new WorkspaceExportGit("git", (_, args, _, _) =>
+        {
+            if (args[0] == "remote")
+                return Task.FromResult(new WorkspaceExportGitResult(0, "git@github.com:example/backup.git\n", ""));
+            var result = RunGit(clone, args);
+            // The remote acknowledged the update; the process stops before any evidence is staged.
+            if (args[0] == "push") throw new OperationCanceledException("simulated process loss");
+            return Task.FromResult(result);
+        });
+        var job = Job(store, new WorkspaceExportStatus(), clone, push: true, git, evidence: true);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => job.RunOnceAsync(default));
+        Assert.Equal(Git(remote, "rev-parse", "refs/heads/main").Trim(), Git(clone, "rev-parse", "HEAD").Trim());
+
+        var reopened = TaskArtifactsContentTests.Store(Path.Combine(temp.Path, "store"));
+        await reopened.InitializeAsync();
+        var restarted = Job(reopened, new WorkspaceExportStatus(), clone, push: true, git, evidence: true);
+        var cycle = await restarted.RunOnceAsync(default);
+
+        Assert.Equal(0, cycle.AheadCommits);
+        var inventory = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
+        var observation = Assert.Single(inventory.GitHubOperations!.Writes);
+        Assert.Equal(("workspace-export", "github.com/example/backup", "ssh", 1),
+            (observation.Caller, observation.Target.Repository, observation.Target.Transport, observation.CommitsToPublish));
+        Assert.False(File.Exists(Path.Combine(reopened.DataDirectory, "workspace-push.intent.json")));
+    }
+
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -210,27 +242,30 @@ public sealed class WorkspaceExportTests
         });
         var status = new WorkspaceExportStatus();
         var job = Job(store, status, clone, push: true, git, evidence: true);
-        if (blockInventory)
-            await Assert.ThrowsAsync<SqliteException>(() => job.RunOnceAsync(default));
-        else
-            await job.RunOnceAsync(default);
-        var published = Git(remote, "rev-parse", "refs/heads/main").Trim();
-        Assert.Equal(published, Git(clone, "rev-parse", "refs/remotes/origin/main").Trim());
-        Assert.True(status.Current.LastPushSucceeded);
-        if (blockJournal) Assert.False(File.Exists(journal));
-        if (blockJournal && blockInventory)
+        if (blockJournal)
         {
+            var failure = await Record.ExceptionAsync(() => job.RunOnceAsync(default));
+            Assert.True(failure is IOException or UnauthorizedAccessException, failure?.ToString());
+            Assert.Equal(0, pushes);
+            Assert.Null(status.Current.LastPushSucceeded);
             Directory.Delete(stagingPath);
-            // The original batch is staged on the next cycle before any Git work.
-            await Assert.ThrowsAsync<SqliteException>(() => job.RunOnceAsync(default));
+            // A restart can also find an empty reservation or a partial serialization.
+            await File.WriteAllTextAsync(stagingPath, blockInventory ? "[{" : "");
         }
+        else if (blockInventory)
+            await Assert.ThrowsAsync<SqliteException>(() => job.RunOnceAsync(default));
+
         string? staged = null;
-        if (blockInventory)
+        if (!blockJournal)
         {
+            Assert.True(status.Current.LastPushSucceeded);
             var before = await store.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
             Assert.Empty(before.GitHubOperations!.Writes);
-            staged = await File.ReadAllTextAsync(journal);
+            staged = await File.ReadAllTextAsync(stagingPath);
             Assert.DoesNotContain(userInfo, staged);
+        }
+        if (blockInventory)
+        {
             command.CommandText = "DROP TRIGGER reject_workspace_observation;";
             await command.ExecuteNonQueryAsync();
         }
@@ -239,6 +274,8 @@ public sealed class WorkspaceExportTests
         var restarted = Job(reopened, new WorkspaceExportStatus(), clone, push: true, git, evidence: true);
         var cycle = await restarted.RunOnceAsync(default);
 
+        var published = Git(remote, "rev-parse", "refs/heads/main").Trim();
+        Assert.Equal(published, Git(clone, "rev-parse", "refs/remotes/origin/main").Trim());
         Assert.Equal(0, cycle.AheadCommits);
         Assert.Equal(1, pushes);
         var inventory = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);
@@ -248,13 +285,14 @@ public sealed class WorkspaceExportTests
         Assert.Equal("github.com/example/source", observation.Fetch?.Repository);
         Assert.Equal("ssh", observation.Fetch?.Transport);
         Assert.Equal(1, observation.CommitsToPublish);
-        Assert.Equal(status.Current.LastRemoteUpdateAt, observation.SucceededAt.UtcDateTime);
+        Assert.Equal(status.Current.LastRemoteUpdateAt ?? cycle.LastRemoteUpdateAt, observation.SucceededAt.UtcDateTime);
         Assert.DoesNotContain(userInfo, JsonSerializer.Serialize(inventory));
         Assert.False(File.Exists(journal));
+        Assert.False(File.Exists(stagingPath));
 
         if (staged is not null)
         {
-            // Restart after the transaction committed but before the journal was removed.
+            // A journal published by older versions still replays after the transaction committed.
             await File.WriteAllTextAsync(journal, staged);
             await restarted.RunOnceAsync(default);
             var replayed = await reopened.GetCredentialInventoryAsync(StudioUserRoles.Owner, default);

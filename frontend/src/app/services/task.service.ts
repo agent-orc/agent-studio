@@ -1,4 +1,6 @@
-import { Injectable, signal, inject } from '@angular/core';
+import { AuthSessionState } from './auth.service';
+import { projectRegistryIdentity, type TaskServerProjectRegistryEntry } from '../models/project-registry';
+import { computed, Injectable, signal, inject } from '@angular/core';
 import { HttpClient, HttpErrorResponse, HttpHeaders, HttpParams } from '@angular/common/http';
 import { Subject, catchError, finalize, forkJoin, map, switchMap, tap, throwError, timer, type Observable } from 'rxjs';
 import { isGitFactsWarming, retryWhileWarming } from '../utils/git-facts-warming';
@@ -260,6 +262,25 @@ const STATE_TO_LANE: Record<string, LaneKey> = {
   [TaskState.Archive]: 'archive',
 };
 
+/** Select only lanes, including when the Task Server sends a generatedAt timestamp. */
+function boardLanes(snapshot: Partial<GroupedJobs>): GroupedJobs {
+  return {
+    backlog: snapshot.backlog ?? [],
+    preparation: snapshot.preparation ?? [],
+    orchestratorPrep: snapshot.orchestratorPrep ?? [],
+    ready: snapshot.ready ?? [],
+    progress: snapshot.progress ?? [],
+    failedPickup: snapshot.failedPickup ?? [],
+    codeNotComplete: snapshot.codeNotComplete ?? [],
+    review: snapshot.review ?? [],
+    autoReview: snapshot.autoReview ?? [],
+    humanReview: snapshot.humanReview ?? [],
+    escalated: snapshot.escalated ?? [],
+    completed: snapshot.completed ?? [],
+    archive: snapshot.archive ?? [],
+  };
+}
+
 /**
  * The grouped response already contains every live board task. Build the flat
  * signal from that same snapshot so one refresh cannot launch two equivalent
@@ -394,8 +415,33 @@ export interface HumanReviewDecisionResponse {
   followUp?: string | null;
 }
 
+class RefreshQueue {
+  private inFlight = false;
+  // Null means no trailing read. A foreground request takes precedence.
+  private queuedSilent: boolean | null = null;
+
+  tryStart(silent: boolean): boolean {
+    if (this.inFlight) {
+      this.queuedSilent = (this.queuedSilent ?? true) && silent;
+      return false;
+    }
+
+    this.inFlight = true;
+    return true;
+  }
+
+  finish(): boolean | null {
+    const queuedSilent = this.queuedSilent;
+    this.inFlight = false;
+    this.queuedSilent = null;
+    return queuedSilent;
+  }
+}
+
 @Injectable({ providedIn: 'root' })
 export class TaskService {
+  private readonly session = inject(AuthSessionState);
+  readonly standaloneRegistry = computed(() => this.session.status()?.standaloneTaskServer === true);
   private readonly shellAccess = inject(ShellAccessService);
   private http = inject(HttpClient);
   private errorDialog = inject(ErrorDialogService);
@@ -409,20 +455,17 @@ export class TaskService {
 
   private liveUpdateTimer: ReturnType<typeof setInterval> | null = null;
   private pushRefreshHandle: ReturnType<typeof setTimeout> | null = null;
-  private groupedRefreshInFlight = false;
-  private groupedRefreshQueued = false;
-  private groupedRefreshQueuedSilent = true;
+  private readonly groupedRefreshQueue = new RefreshQueue();
+  private boardRevision = 0;
   /**
    * AGT-2703: validator of the board snapshot currently held in `grouped`.
    * Sent back as `If-None-Match` so an unchanged board answers 304 with an
    * empty body instead of re-sending the measured ~1.9 MB payload. Cleared
-   * whenever a response is rejected or dropped, so the tag can never claim we
-   * hold a snapshot we did not keep.
+   * when a response is rejected or a push changes the board, so the tag never
+   * claims we hold a snapshot we did not keep.
    */
   private groupedETag: string | null = null;
-  private runnerRefreshInFlight = false;
-  private runnerRefreshQueued = false;
-  private runnerRefreshQueuedSilent = true;
+  private readonly runnerRefreshQueue = new RefreshQueue();
 
   // Push (SignalR `/hubs/v1/studio`) is the primary update path. The poll is
   // demoted to a slow heartbeat that reconciles drift and backs up the socket
@@ -504,21 +547,7 @@ export class TaskService {
   }
 
   readonly jobs = signal<TaskInfo[]>([]);
-  readonly grouped = signal<GroupedJobs>({
-    backlog: [],
-    preparation: [],
-    orchestratorPrep: [],
-    ready: [],
-    progress: [],
-    failedPickup: [],
-    codeNotComplete: [],
-    review: [],
-    autoReview: [],
-    humanReview: [],
-    escalated: [],
-    completed: [],
-    archive: [],
-  });
+  readonly grouped = signal<GroupedJobs>(boardLanes({}));
   readonly loading = signal(false);
   readonly error = signal<string | null>(null);
   readonly runnerStatus = signal<RunnerStatus>({ projects: {} });
@@ -586,16 +615,19 @@ export class TaskService {
    * collapse all of them into one trailing read instead of allowing an
    * unbounded queue of full snapshots to build up behind the backend.
    */
-  private refreshGrouped(silent: boolean): void {
-    if (this.groupedRefreshInFlight) {
-      this.groupedRefreshQueued = true;
-      this.groupedRefreshQueuedSilent &&= silent;
-      return;
-    }
+  private refreshGrouped(silent: boolean, allowPushRetry = true): void {
+    if (!this.groupedRefreshQueue.tryStart(silent)) return;
 
-    this.groupedRefreshInFlight = true;
-
+    const revisionAtStart = this.boardRevision;
     const versionAtStart = this.mutationVersion;
+    let retryAfterPushRace = false;
+    const rejectRacedSnapshot = () => {
+      if (this.boardRevision === revisionAtStart) return false;
+      // The push invalidated the validator. Retry once, then let the next
+      // independently triggered refresh reconcile if pushes raced both reads.
+      retryAfterPushRace = allowPushRetry;
+      return true;
+    };
     const acceptOptimisticTarget = () => {
       if (!silent) return true;
       if (this.mutationVersion !== versionAtStart) return false;
@@ -618,18 +650,19 @@ export class TaskService {
       params: new HttpParams().set('includeLegacyReviewLane', false),
       observe: 'response',
     }).pipe(
-      finalize(() => this.finishGroupedRefresh()),
+      finalize(() => this.finishGroupedRefresh(silent, retryAfterPushRace)),
     ).subscribe({
       next: (response) => {
+        if (rejectRacedSnapshot()) return;
         const body = response.body;
         if (body && acceptOptimisticTarget()) {
-          const { gitStateAt, stale, ...grouped } = body;
+          const grouped = boardLanes(body);
           // Restores each card's taskKey before either signal publishes it.
           const jobs = uniqueJobsFromGrouped(grouped);
           this.grouped.set(grouped);
           this.jobs.set(jobs);
-          this.gitStateAt.set(gitStateAt);
-          this.gitStateStale.set(stale);
+          this.gitStateAt.set(body.gitStateAt ?? null);
+          this.gitStateStale.set(body.stale ?? false);
           this.groupedETag = response.headers.get('ETag');
           this.taskEventSubject.next({ kind: 'snapshot' });
         } else {
@@ -647,7 +680,8 @@ export class TaskService {
         // unchanged, so the last payload stays exactly as rendered and only the
         // validator is refreshed for the next poll.
         if (err instanceof HttpErrorResponse && err.status === 304) {
-          this.groupedETag = err.headers.get('ETag') ?? this.groupedETag;
+          if (rejectRacedSnapshot()) return;
+          if (this.groupedETag) this.groupedETag = err.headers.get('ETag') ?? this.groupedETag;
           if (silent) this.error.set(null);
           return;
         }
@@ -670,18 +704,23 @@ export class TaskService {
     });
   }
 
-  private finishGroupedRefresh(): void {
-    this.groupedRefreshInFlight = false;
-    if (!this.groupedRefreshQueued) {
+  private finishGroupedRefresh(silent: boolean, retryAfterPushRace: boolean): void {
+    const queuedSilent = this.groupedRefreshQueue.finish();
+    if (queuedSilent === null && !retryAfterPushRace) {
       this.loading.set(false);
       return;
     }
 
-    const silent = this.groupedRefreshQueuedSilent;
-    this.groupedRefreshQueued = false;
-    this.groupedRefreshQueuedSilent = true;
-    this.loading.set(!silent);
-    this.refreshGrouped(silent);
+    const nextSilent = (queuedSilent ?? true) && (!retryAfterPushRace || silent);
+    if (this.pushRefreshHandle) {
+      // The trailing board read also covers push hints received before it
+      // starts. Preserve the runner part of the debounced refresh.
+      clearTimeout(this.pushRefreshHandle);
+      this.pushRefreshHandle = null;
+      if (this.shellAccess.operator()) this.refreshRunnerStatus(true);
+    }
+    this.loading.set(!nextSilent);
+    this.refreshGrouped(nextSilent, !retryAfterPushRace);
   }
 
   /**
@@ -1101,7 +1140,9 @@ export class TaskService {
     return forkJoin({ paths: this.getWatchPaths(), projects: this.getRegistryProjects() }).pipe(
       map(({ paths, projects }) => {
         const knownNames = new Set(paths.map(path => path.name));
-        return [...paths, ...projects.filter(project => !project.archived && !knownNames.has(project.displayName))
+        // A standalone Task Server registration has no local watch path.
+        return [...paths, ...projects.filter(project => project.storageLocation && project.displayName
+          && !project.archived && !knownNames.has(project.displayName))
           .map(project => ({ name: project.displayName, path: project.storageLocation,
             rootPath: project.rootPath ?? project.repositoryPath ?? '' }))];
       }),
@@ -1118,6 +1159,15 @@ export class TaskService {
     const params = opts?.includeArchived
       ? new HttpParams().set('includeArchived', 'true')
       : undefined;
+    if (this.standaloneRegistry() && !this.shellAccess.limited()) {
+      return forkJoin({
+        workspaces: this.http.get<{ workspaceId: string; name: string; createdAt: string }[]>('/api/v1/workspaces'),
+        projects: this.getRegistryProjects(),
+      }).pipe(map(({ workspaces, projects }) => workspaces.map((workspace, sortOrder) => ({
+        id: workspace.workspaceId, displayName: workspace.name, sortOrder, createdAt: workspace.createdAt,
+        color: null, isDefault: false, projects: projects.filter(project => project.workspaceId === workspace.workspaceId),
+      }))));
+    }
     // Product sessions read the legacy listing, filtered by their project bindings.
     return this.http.get<RegistryWorkspaceListItem[]>(
       this.shellAccess.limited() ? '/api/workspaces' : '/api/v1/workspaces', { params });
@@ -1132,12 +1182,24 @@ export class TaskService {
     const params = opts?.includeArchived
       ? new HttpParams().set('includeArchived', 'true')
       : undefined;
+    if (this.standaloneRegistry() && !this.shellAccess.limited()) {
+      return this.http.get<(TaskServerProjectRegistryEntry & { createdAt: string })[]>('/api/v1/projects', { params })
+        .pipe(map(rows => rows.map((row, sortOrder): RegistryProjectSummary => ({
+          ...projectRegistryIdentity(row), createdAt: row.createdAt, sortOrder, color: null, sourceType: 'local-folder',
+          storageLocation: '', repositoryPath: null, repositoryUrl: null, rootPath: null, urls: [],
+          cliDefault: null, modelDefault: null,
+        }))));
+    }
     return this.http.get<RegistryProjectSummary[]>(
       this.shellAccess.limited() ? '/api/projects' : '/api/v1/projects', { params });
   }
 
   /** F45b — create a workspace. Returns the new record. */
   createRegistryWorkspace(displayName: string, color?: string | null) {
+    if (this.standaloneRegistry()) {
+      return this.http.post<{ workspaceId: string; name: string }>('/api/v1/workspaces', { name: displayName })
+        .pipe(map(row => ({ id: row.workspaceId, displayName: row.name })));
+    }
     return this.http.post<{ id: string; displayName: string }>(
       '/api/v1/workspaces', { displayName, color: color ?? null });
   }
@@ -1189,7 +1251,14 @@ export class TaskService {
   }
 
   /** Create a registry project. Backend chooses projects/PROJ-NNN/tasks; no storage path is accepted from the UI. */
-  createRegistryProject(body: CreateRegistryProjectRequest) {
+  createRegistryProject(body: CreateRegistryProjectRequest, registration?: { projectId: string; integrationRef: string }):
+    Observable<Pick<RegistryProjectSummary, 'id' | 'displayName' | 'repositoryPath'>> {
+    if (registration) {
+      return this.http.post<{ projectId: string }>('/api/v1/projects/registrations', {
+        ...registration, workspaceId: body.workspaceId, name: body.displayName, taskKeyPrefix: body.shortCode,
+        repositoryUrl: body.repositoryUrl, pinnedRunnerId: body.executionRunner,
+      }).pipe(map(row => ({ id: row.projectId, displayName: body.displayName, repositoryPath: null })));
+    }
     return this.http.post<RegistryProjectSummary>('/api/v1/projects', body);
   }
 
@@ -1450,11 +1519,14 @@ export class TaskService {
    * checks the named decider, writes the wiki record, and moves the card to
    * the completed lane, which unblocks its dependants. Rationale is optional.
    */
-  decideCard(jobId: string, optionId: string, rationale: string, watchPath?: string) {
+  decideCard(jobId: string, optionId: string, rationale: string, watchPath?: string,
+    fence?: { project: string; revision: string },
+  ) {
     return this.http.post<DecisionActionResponse>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/decision`,
       { optionId, rationale },
-      this.withWatchPath(watchPath),
+      fence ? { params: { project: fence.project }, headers: { 'If-Match': fence.revision } }
+        : this.withWatchPath(watchPath),
     );
   }
 
@@ -2260,10 +2332,11 @@ export class TaskService {
     );
   }
 
-  setJobModel(jobId: string, model: string | null, watchPath?: string, pinMode?: 'preference' | 'hard') {
+  setJobModel(jobId: string, model: string | null, watchPath?: string, pinMode?: 'preference' | 'hard',
+    thinkingLevel?: string) {
     return this.http.put(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/model`,
-      { model, ...(pinMode ? { pinMode } : {}) },
+      { model, ...(pinMode ? { pinMode } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) },
       this.withWatchPath(watchPath),
     ).pipe(this.afterMutation(jobId, watchPath));
   }
@@ -2682,6 +2755,8 @@ export class TaskService {
       enabled?: boolean | null;
       economyModel?: boolean | null;
       maxIterations?: number | null;
+      nonBlockingReviewer?: PipelineStepSetting['nonBlockingReviewer'];
+      clearNonBlockingReviewer?: boolean;
       mode?: string | null;
       cliType?: string | null;
       model?: string | null;
@@ -2694,6 +2769,7 @@ export class TaskService {
     return this.http.put<{
       stepId: string;
       pipelineType: string;
+      modelAcceptanceWarning?: string | null;
       pipelineSteps: Record<string, PipelineStepSetting>;
       pipelineStepsByType: Record<string, Record<string, PipelineStepSetting>>;
     }>(
@@ -3233,13 +3309,8 @@ export class TaskService {
 
   refreshRunnerStatus(silent = false): void {
     if (!this.shellAccess.operator()) return;
-    if (this.runnerRefreshInFlight) {
-      this.runnerRefreshQueued = true;
-      this.runnerRefreshQueuedSilent &&= silent;
-      return;
-    }
+    if (!this.runnerRefreshQueue.tryStart(silent)) return;
 
-    this.runnerRefreshInFlight = true;
     this.getRunnerStatus().pipe(
       finalize(() => this.finishRunnerRefresh()),
     ).subscribe({
@@ -3257,13 +3328,8 @@ export class TaskService {
   }
 
   private finishRunnerRefresh(): void {
-    this.runnerRefreshInFlight = false;
-    if (!this.runnerRefreshQueued) return;
-
-    const silent = this.runnerRefreshQueuedSilent;
-    this.runnerRefreshQueued = false;
-    this.runnerRefreshQueuedSilent = true;
-    this.refreshRunnerStatus(silent);
+    const queuedSilent = this.runnerRefreshQueue.finish();
+    if (queuedSilent !== null) this.refreshRunnerStatus(queuedSilent);
   }
 
   startLiveUpdates(intervalMs = 2000): void {
@@ -3375,6 +3441,11 @@ export class TaskService {
     }, TaskService.PUSH_DEBOUNCE_MS);
   }
 
+  private advanceBoardRevision(): void {
+    this.boardRevision++;
+    this.groupedETag = null;
+  }
+
   /**
    * Insert-or-update a single task in the local `jobs` + `grouped` signals,
    * keyed by `watchPath::id`. Removes the row from whatever lane currently
@@ -3384,6 +3455,7 @@ export class TaskService {
    */
   private upsertJobLocal(info: TaskInfo): void {
     if (!info || !info.id) return;
+    this.advanceBoardRevision();
     // A pushed card is published without the grouped snapshot pass, so restore
     // the values a board card may leave out here as well.
     info.taskKey ||= `${info.watchPath}::${info.id}`;
@@ -3417,6 +3489,8 @@ export class TaskService {
 
   /** Remove a task from the local `jobs` + `grouped` signals. Idempotent. */
   private removeJobLocal(jobId: string, watchPath: string): void {
+    // An in-flight snapshot may still contain a task the board has never seen.
+    this.advanceBoardRevision();
     const key = `${watchPath}::${jobId}`;
     const flat = this.jobs();
     const nextFlat = flat.filter((j) => `${j.watchPath}::${j.id}` !== key);

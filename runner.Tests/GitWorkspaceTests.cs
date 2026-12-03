@@ -20,6 +20,318 @@ public sealed class GitWorkspaceTests : IDisposable
 
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Stalled_fetch_times_out_without_blocking_another_project_and_aliases_share_the_gate()
+    {
+        PlatformGate.LinuxOnly("the fetch stalls inside a local upload-pack helper");
+        using var failSafe = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var ct = failSafe.Token;
+        await SeedOriginAsync();
+
+        var options = PreflightOptions();
+        var deadlines = ShortGitDeadlines with { Network = TimeSpan.FromSeconds(5) };
+        var blocked = new GitWorkspace(options, "BLOCKED", _ => { }, "PROJ-A", _origin)
+        {
+            GitDeadlines = deadlines,
+        };
+        var other = new GitWorkspace(options, "OTHER", _ => { }, "PROJ-B", _origin,
+            sourceRunAttemptId: "run_other", fencingToken: 1);
+        await blocked.PrepareAsync(ct);
+        await other.PrepareAsync(ct);
+        await File.WriteAllTextAsync(Path.Combine(other.RepoPath, "delivery.txt"), "ready", ct);
+
+        // Invoke Git's normal transport with a helper that leaves its pipes open.
+        var entered = Path.Combine(_root, "fetch-entered");
+        var uploadPack = Path.Combine(_root, "upload-pack");
+        await WriteHookAsync(uploadPack, $"touch '{entered}'\nsleep 15\n");
+        await GitAsync(blocked.SharedRepoPath, "config", "remote.origin.uploadpack", uploadPack);
+        var stalled = blocked.PrepareAsync(ct);
+        await WaitForFileAsync(entered, ct);
+
+        var aliasRoot = Path.Combine(_root, "alias");
+        Directory.CreateSymbolicLink(aliasRoot, options.WorkDir);
+        var aliasLogs = new List<string>();
+        var alias = new GitWorkspace(PreflightOptions(aliasRoot), "ALIAS", aliasLogs.Add, "PROJ-A", _origin);
+        using var aliasDeadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(250));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => alias.PrepareAsync(aliasDeadline.Token));
+        Assert.DoesNotContain("git fetch origin --prune", aliasLogs);
+
+        var handedOff = await other.SecureForHandoffAsync("Done", "run_other", ct);
+        Assert.NotNull(handedOff.ImmutableResultRef);
+        Assert.False(stalled.IsCompleted, "an unrelated handoff waited for the stalled project's network operation");
+
+        var preparation = new GitWorkspace(options, "SECOND", _ => { }, "PROJ-B", _origin);
+        Assert.Equal("main", await preparation.PrepareAsync(ct));
+        Assert.False(stalled.IsCompleted, "an unrelated preparation waited for the stalled project's network operation");
+
+        var timeout = await Assert.ThrowsAsync<RunnerGitTimeoutException>(() => stalled);
+        Assert.Equal(RunnerGitOperation.Network, timeout.Operation);
+        Assert.Equal("fetch", timeout.Command);
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Stalled_push_reports_network_timeout_and_preserves_the_fenced_worktree()
+    {
+        PlatformGate.LinuxOnly("the push stalls inside a local receive-pack hook");
+        await SeedOriginAsync();
+        var workspace = new GitWorkspace(PreflightOptions(), "PUSH-TIMEOUT", _ => { }, "PROJ-A", _origin,
+            sourceRunAttemptId: "run_push", fencingToken: 17)
+        {
+            GitDeadlines = ShortGitDeadlines,
+        };
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "delivery.txt"), "ready");
+        var hook = Path.Combine(_origin, "hooks", "pre-receive");
+        await WriteHookAsync(hook, "sleep 15\n");
+
+        using var failSafe = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var failure = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.SecureForHandoffAsync("Done", "run_push", failSafe.Token));
+        var timeout = Assert.IsType<RunnerGitTimeoutException>(failure.InnerException);
+        Assert.Equal(RunnerGitOperation.Network, timeout.Operation);
+        Assert.Equal("push", timeout.Command);
+        Assert.Equal("runner-git-timeout", timeout.FailureCode);
+        Assert.NotNull(failure.LocalCommitSha);
+        Assert.True(File.Exists(workspace.WorktreeLeasePath + ".retained.json"));
+        Assert.True(File.Exists(workspace.WorktreeLeasePath + ".cleanup-pending.json"));
+
+        File.Delete(hook);
+        var retried = await workspace.SecureForHandoffAsync("Done", "run_push", failSafe.Token);
+        Assert.Equal(failure.LocalCommitSha, retried.ResultSha);
+        Assert.StartsWith("refs/heads/agent-studio/results/run_push/fence-17/", retried.ImmutableResultRef);
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Stopped_salvage_bounds_the_gate_wait_and_retains_the_checkout()
+    {
+        PlatformGate.LinuxOnly("the runner isolates Git in a Linux process group");
+        await SeedOriginAsync();
+        var workspace = new GitWorkspace(PreflightOptions(), "STOP-TIMEOUT", _ => { }, "PROJ-A", _origin,
+            sourceRunAttemptId: "run_stop", fencingToken: 19)
+        {
+            GitDeadlines = ShortGitDeadlines with { Cleanup = TimeSpan.FromMilliseconds(500) },
+        };
+        await workspace.PrepareAsync(CancellationToken.None);
+        var file = Path.Combine(workspace.RepoPath, "uncommitted.txt");
+        await File.WriteAllTextAsync(file, "recoverable");
+
+        var gate = await GitWorkspace.EnterRepositoryAsync(
+            workspace.SharedRepoPath, ShortGitDeadlines, CancellationToken.None);
+        try
+        {
+            var failure = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+                workspace.TeardownAsync("Stopped", "run_stop", CancellationToken.None)
+                    .WaitAsync(TimeSpan.FromSeconds(5)));
+            Assert.Equal(RunnerGitOperation.Cleanup,
+                Assert.IsType<RunnerGitTimeoutException>(failure.InnerException).Operation);
+            Assert.Equal("recoverable", await File.ReadAllTextAsync(file));
+            Assert.True(File.Exists(workspace.WorktreeLeasePath + ".cleanup-pending.json"));
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        using var retryDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var recovered = await workspace.TeardownAsync("Stopped", "run_stop", retryDeadline.Token);
+        Assert.True(recovered.SecuredWork);
+        Assert.False(File.Exists(workspace.WorktreeLeasePath + ".cleanup-pending.json"));
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Cancelled_preflight_keeps_a_probe_cleanup_record_and_the_next_probe_repairs_it()
+    {
+        PlatformGate.LinuxOnly("the local origin uses executable receive hooks");
+        using var failSafe = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        using var cancelProbe = CancellationTokenSource.CreateLinkedTokenSource(failSafe.Token);
+        await SeedOriginAsync();
+        var entered = Path.Combine(_root, "probe-published");
+        var postReceive = Path.Combine(_origin, "hooks", "post-receive");
+        var preReceive = Path.Combine(_origin, "hooks", "pre-receive");
+        await WriteHookAsync(postReceive, $"touch '{entered}'\nsleep 15\n");
+        await WriteHookAsync(preReceive, """
+            read old new ref
+            case "$new" in *[!0]*) ;; *) sleep 15 ;; esac
+            """);
+
+        var options = PreflightOptions();
+        var deadlines = ShortGitDeadlines with { Network = TimeSpan.FromSeconds(10) };
+        var preflight = GitWorkspace.PreflightProjectAsync(options, "PROJ-A", _origin, "main",
+            _ => { }, deadlines, cancelProbe.Token);
+        await WaitForFileAsync(entered, failSafe.Token);
+        await cancelProbe.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => preflight.WaitAsync(TimeSpan.FromSeconds(6)));
+        var pending = Directory.EnumerateFiles(Path.Combine(_workDir, "PROJ-A", ".git-probe-cleanup"),
+            "*.pending", SearchOption.AllDirectories);
+        Assert.Single(pending);
+        Assert.Contains("delivery-preflight-", (await GitAsync(_origin, "for-each-ref", "refs/heads/runner")).StdOut);
+        File.Delete(postReceive);
+        File.Delete(preReceive);
+
+        var repaired = await GitWorkspace.PreflightProjectAsync(options, "PROJ-A", _origin, "main",
+            _ => { }, deadlines, failSafe.Token);
+        Assert.True(repaired.Succeeded, repaired.Detail);
+        Assert.Empty(pending);
+        Assert.Empty((await GitAsync(_origin, "for-each-ref", "refs/heads/runner")).StdOut);
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Git_past_its_termination_budget_keeps_the_repository_fenced_until_exit_is_confirmed()
+    {
+        PlatformGate.LinuxOnly("the fetch stalls inside a local upload-pack helper");
+        using var failSafe = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await SeedOriginAsync();
+        var clone = Path.Combine(_root, "fenced");
+        await GitAsync(_root, "clone", _origin, clone);
+        var uploadPack = Path.Combine(_root, "upload-pack-fenced");
+        await WriteHookAsync(uploadPack, "sleep 15\n");
+        await GitAsync(clone, "config", "remote.origin.uploadpack", uploadPack);
+
+        // A zero termination budget gives up on the kill before exit is observed.
+        var deadlines = ShortGitDeadlines with
+        {
+            Network = TimeSpan.FromMilliseconds(500), Termination = TimeSpan.Zero,
+        };
+        Task? pending = null;
+        await Assert.ThrowsAsync<RunnerGitTimeoutException>(() => deadlines.RunAsync(
+            ["fetch", "origin"], clone, failSafe.Token, onTerminationPending: stopped => pending = stopped));
+
+        Assert.NotNull(pending);
+        var next = deadlines.RunAsync(["status", "--porcelain"], clone, failSafe.Token);
+        var first = await Task.WhenAny(pending, next);
+        Assert.Same(pending, first);
+        Assert.True((await next).Success);
+    }
+
+    private static readonly RunnerGitDeadlines ShortGitDeadlines = new(
+        Network: TimeSpan.FromSeconds(2), Local: TimeSpan.FromSeconds(10),
+        Cleanup: TimeSpan.FromSeconds(2), Termination: TimeSpan.FromMilliseconds(250));
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Symlinked_worktree_metadata_resolves_relative_common_directory_before_taking_gate()
+    {
+        PlatformGate.LinuxOnly("the fixture creates a symlink to linked worktree metadata");
+        var main = Path.Combine(_root, "main");
+        var common = Path.Combine(main, ".git");
+        var metadata = Path.Combine(common, "worktrees", "linked");
+        Directory.CreateDirectory(metadata);
+        await File.WriteAllTextAsync(Path.Combine(metadata, "commondir"), "../..\n");
+
+        var linked = Path.Combine(_root, "linked");
+        Directory.CreateDirectory(linked);
+        var alias = Path.Combine(linked, "metadata");
+        Directory.CreateSymbolicLink(alias, metadata);
+        await File.WriteAllTextAsync(Path.Combine(linked, ".git"), "gitdir: metadata\n");
+
+        Assert.Equal(GitWorkspace.SharedGitDirectory(main), GitWorkspace.SharedGitDirectory(linked));
+    }
+
+    [Fact]
+    public async Task Pending_git_exit_fences_gate_and_git_commands_until_termination_is_confirmed()
+    {
+        Directory.CreateDirectory(_root);
+        var gitDirectory = GitWorkspace.SharedGitDirectory(_root);
+        var stopped = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var deadlines = ShortGitDeadlines with { Local = TimeSpan.FromMilliseconds(200) };
+        var owner = await GitWorkspace.EnterRepositoryAsync(_root, deadlines, CancellationToken.None);
+        GitWorkspace.RecordPendingGitTermination(gitDirectory, stopped.Task);
+        owner.Release();
+        try
+        {
+            var gateTimeout = await Assert.ThrowsAsync<RunnerGitTimeoutException>(() =>
+                GitWorkspace.EnterRepositoryAsync(_root, deadlines, CancellationToken.None));
+            Assert.Equal("repository gate", gateTimeout.Command);
+
+            var commandTimeout = await Assert.ThrowsAsync<RunnerGitTimeoutException>(() =>
+                deadlines.RunAsync(["version"], _root, CancellationToken.None));
+            Assert.Equal("version", commandTimeout.Command);
+        }
+        finally
+        {
+            stopped.TrySetResult();
+        }
+        var reopened = await GitWorkspace.EnterRepositoryAsync(_root, ShortGitDeadlines, CancellationToken.None);
+        reopened.Release();
+    }
+
+    [Fact]
+    public async Task Project_chat_waits_for_the_same_clone_gate_before_cloning()
+    {
+        await SeedOriginAsync();
+        var options = PreflightOptions();
+        var workspace = new GitWorkspace(options, "CODING", _ => { }, "PROJ-A", _origin);
+        var chat = new ProjectChatWorkspace(options, "PROJ-A", _origin, "main", _ => { });
+        var gate = await GitWorkspace.EnterRepositoryAsync(
+            workspace.SharedRepoPath, ShortGitDeadlines, CancellationToken.None);
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => chat.PrepareAsync(deadline.Token));
+            Assert.False(Directory.Exists(workspace.SharedRepoPath));
+        }
+        finally
+        {
+            chat.Release();
+            gate.Release();
+        }
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Existing_non_project_clone_recovers_a_stale_ref_lock_before_fetch()
+    {
+        PlatformGate.LinuxOnly("the lock guard proves absence of a Git owner through procfs");
+        await SeedOriginAsync();
+        var logs = new List<string>();
+        var workspace = CreateWorkspace(logs.Add);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await workspace.PrepareAsync(deadline.Token);
+        await PublishRemoteCommitAsync("main", "updated.txt", "next commit", "advance origin");
+        var stale = Path.Combine(workspace.SharedRepoPath, ".git", "refs", "remotes", "origin", "main.lock");
+        Directory.CreateDirectory(Path.GetDirectoryName(stale)!);
+        await File.WriteAllTextAsync(stale, "");
+        File.SetLastWriteTimeUtc(stale, DateTime.UnixEpoch);
+
+        await CreateWorkspace(logs.Add).PrepareAsync(deadline.Token);
+
+        Assert.False(File.Exists(stale));
+        Assert.Contains(logs, line => line.StartsWith("project-cache-stale-git-lock-cleared", StringComparison.Ordinal));
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Git_deadline_includes_redirected_pipes_that_outlive_the_git_process()
+    {
+        PlatformGate.LinuxOnly("Git runs a shell alias with a background child");
+        await SeedOriginAsync();
+        var deadlines = ShortGitDeadlines with { Local = TimeSpan.FromMilliseconds(500) };
+        using var failSafe = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        var timeout = await Assert.ThrowsAsync<RunnerGitTimeoutException>(() => deadlines.RunAsync(
+            ["-c", "alias.wait-pipe=!sleep 15 &", "wait-pipe"], _origin, failSafe.Token));
+        Assert.Equal(RunnerGitOperation.Local, timeout.Operation);
+        Assert.Equal("wait-pipe", timeout.Command);
+    }
+
+    private static async Task WriteHookAsync(string path, string script)
+    {
+        await File.WriteAllTextAsync(path, "#!/bin/sh\n" + script);
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    private static async Task WaitForFileAsync(string path, CancellationToken ct)
+    {
+        while (!File.Exists(path))
+            await Task.Delay(25, ct);
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public async Task Split_remote_verification_resolves_only_after_the_push_remote_has_the_retained_head()
     {
         PlatformGate.LinuxOnly("the push remote refuses through an executable POSIX pre-receive hook");
@@ -31,7 +343,7 @@ public sealed class GitWorkspaceTests : IDisposable
         workspace.ResultPushRecorded = receipt => { receipts.Add(receipt); return Task.CompletedTask; };
         await workspace.PrepareAsync(CancellationToken.None);
         await CommitFileAsync(workspace.RepoPath, "work.txt", "finished work", "work");
-        await FailPushesAsync(1, "remote: rejected", origin: pushRemote);
+        await FailPushesAsync(1, "remote: protected branch", origin: pushRemote);
 
         await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
             workspace.TeardownAsync("Done", CancellationToken.None));
@@ -144,7 +456,7 @@ public sealed class GitWorkspaceTests : IDisposable
                     delays.Add(delay);
                     return Task.CompletedTask;
                 }));
-        workspace.PushRetryRecorded = timeline.Add;
+        workspace.PushRefusalRecorded = timeline.Add;
         var receipts = new List<ResultPushReceipt>();
         workspace.ResultPushRecorded = receipt => { receipts.Add(receipt); return Task.CompletedTask; };
         await workspace.PrepareAsync(CancellationToken.None);
@@ -157,8 +469,8 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.NotNull(secured.ImmutableResultRef);
         Assert.Equal(4, int.Parse(await File.ReadAllTextAsync(attempts)));
         Assert.Equal(RepositoryPushRecoveryPolicy.Delays.Take(2), delays);
-        Assert.Equal(2, logs.Count(line => line.StartsWith("worktree-push-transient-retry ", StringComparison.Ordinal)));
-        Assert.Equal(2, timeline.Count(line => line.Contains("worktree-push-transient-retry", StringComparison.Ordinal)));
+        Assert.Equal(2, logs.Count(line => line.StartsWith("worktree-push-refused ", StringComparison.Ordinal)));
+        Assert.Equal(2, timeline.Count(line => line.Contains("worktree-push-refused", StringComparison.Ordinal)));
         Assert.Equal("finished work", (await GitAsync(_origin, "show", $"refs/heads/{secured.Branch}:work.txt")).StdOut);
         Assert.False(Directory.Exists(workspace.RepoPath));
         Assert.Equal(new[] { $"refs/heads/{secured.Branch}", secured.ImmutableResultRef },
@@ -194,7 +506,7 @@ public sealed class GitWorkspaceTests : IDisposable
             first.TeardownAsync("Done", "run_a", CancellationToken.None));
 
         Assert.Null(refused.PushProtection);
-        Assert.Contains("transient push retries exhausted after 4 retries", refused.InnerException?.Message);
+        Assert.Contains("failed after 5 push attempts", refused.InnerException?.Message);
         Assert.Equal(RepositoryPushRecoveryPolicy.Delays, delays);
         Assert.Equal(5, int.Parse(await File.ReadAllTextAsync(attempts)));
         Assert.True(Directory.Exists(first.RepoPath));
@@ -241,7 +553,8 @@ public sealed class GitWorkspaceTests : IDisposable
 
         var pending = Assert.IsType<ResultPushReceiptPersistenceException>(refused.InnerException).Receipt;
         Assert.Equal(ResultPushCustody.RemoteSalvageVerified, pending.Custody);
-        Assert.Equal(ResultPushRefusal.RemoteRejected, pending.Refusal);
+        Assert.Equal(ResultPushRefusal.TransientRetriesExhausted, pending.Refusal);
+        Assert.Equal(RepositoryPushRecoveryPolicy.Delays.Count, pending.Retries);
         Assert.True(workspace.HasUnretainedResultPushReceipt);
         Assert.True(Directory.Exists(workspace.RepoPath));
     }
@@ -298,7 +611,7 @@ public sealed class GitWorkspaceTests : IDisposable
 
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
-    public async Task Exhausted_result_ref_push_names_the_retries_in_the_missing_envelope()
+    public async Task Exhausted_result_ref_push_retains_the_worktree_and_names_the_attempts()
     {
         PlatformGate.LinuxOnly("the origin refuses through an executable POSIX pre-receive hook");
         await SeedOriginAsync();
@@ -313,13 +626,110 @@ public sealed class GitWorkspaceTests : IDisposable
         await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "work.txt"), "finished work");
         var attempts = await FailPushesAsync(int.MaxValue, "remote: Internal Server Error", resultsOnly: true);
 
-        var secured = await workspace.TeardownAsync("Done", "run_a", CancellationToken.None);
+        var refused = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+            workspace.TeardownAsync("Done", "run_a", CancellationToken.None));
 
-        Assert.Null(secured.ImmutableResultRef);
-        Assert.Contains("transient push retries exhausted after 4 retries", secured.ResultRefFailure);
+        var reason = RemoteTaskRunner.BuildUnsecuredWorktreeReason(refused);
+        Assert.Contains("failed after 5 push attempts", reason);
+        Assert.Contains("Internal Server Error", reason);
         Assert.Equal(5, int.Parse(await File.ReadAllTextAsync(attempts)));
         Assert.Equal(RepositoryPushRecoveryPolicy.Delays, delays);
-        Assert.False(Directory.Exists(workspace.RepoPath));
+        Assert.True(Directory.Exists(workspace.RepoPath));
+    }
+
+    [SkippableTheory]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    [InlineData(false, 1)]
+    [InlineData(true, 1)]
+    [InlineData(false, int.MaxValue)]
+    [InlineData(true, int.MaxValue)]
+    public async Task Remote_refusals_wait_with_the_worktree_retained_and_log_each_attempt(
+        bool resultsOnly, int failureCount)
+    {
+        PlatformGate.LinuxOnly("the origin refuses through an executable POSIX pre-receive hook");
+        await SeedOriginAsync();
+        var delays = new List<TimeSpan>();
+        var logs = new List<string>();
+        var workspace = CreateWorkspace(logs.Add, sourceRunAttemptId: "run_a", fencingToken: 56,
+            pushRecovery: new RepositoryPushRecovery((delay, _) =>
+            {
+                Assert.True(Directory.Exists(Path.Combine(_workDir, "worktrees", "AGT-2147")));
+                delays.Add(delay);
+                return Task.CompletedTask;
+            }));
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "work.txt"), "finished work");
+        var secret = Guid.NewGuid().ToString("N");
+        var attempts = await FailPushesAsync(failureCount,
+            $"Create a pull request by visiting https://user:{secret}@example.invalid/repo\n" +
+            $"Remote diagnostic line two. https://{secret}@example.invalid/repo",
+            resultsOnly);
+
+        if (failureCount == 1)
+        {
+            var secured = await workspace.SecureForHandoffAsync("Done", "run_a", CancellationToken.None);
+            Assert.NotNull(secured.ImmutableResultRef);
+            Assert.Equal(secured.ResultSha, (await GitAsync(_origin, "rev-parse", secured.ImmutableResultRef!)).StdOut);
+            Assert.Equal(RepositoryPushRecoveryPolicy.Delays.Take(1), delays);
+            Assert.Equal(resultsOnly ? "2" : "3", (await File.ReadAllTextAsync(attempts)).Trim());
+        }
+        else
+        {
+            var error = await Assert.ThrowsAsync<WorktreeSalvageException>(() =>
+                workspace.SecureForHandoffAsync("Done", "run_a", CancellationToken.None));
+            var reason = RemoteTaskRunner.BuildUnsecuredWorktreeReason(error);
+            Assert.Contains("failed after 5 push attempts", reason);
+            Assert.Contains("Remote diagnostic line two.", reason);
+            Assert.DoesNotContain(secret, reason);
+            Assert.Equal(RepositoryPushRecoveryPolicy.Delays, delays);
+            Assert.Equal("5", (await File.ReadAllTextAsync(attempts)).Trim());
+        }
+
+        var refusals = logs.Where(line => line.StartsWith("worktree-push-refused ", StringComparison.Ordinal)).ToArray();
+        Assert.Equal(failureCount == 1 ? 1 : 5, refusals.Length);
+        Assert.All(refusals, line =>
+        {
+            Assert.Contains("Create a pull request", line);
+            Assert.Contains("Remote diagnostic line two.", line);
+            Assert.Contains("[remote rejected]", line);
+            Assert.DoesNotContain(secret, line);
+        });
+    }
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Result_ref_that_landed_despite_a_refusal_is_verified_without_another_push()
+    {
+        PlatformGate.LinuxOnly("the fake remote uses executable POSIX hooks");
+        await SeedOriginAsync();
+        var workspace = CreateWorkspace(sourceRunAttemptId: "run_a", fencingToken: 57);
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "work.txt"), "finished work");
+        var count = Path.Combine(_root, "client-pushes");
+        var prePush = Path.Combine(workspace.SharedRepoPath, ".git", "hooks", "pre-push");
+        var preReceive = Path.Combine(_origin, "hooks", "pre-receive");
+        await File.WriteAllTextAsync(prePush, $"#!/bin/sh\necho push >> '{count}'\n");
+        await File.WriteAllTextAsync(preReceive,
+            """
+            #!/bin/sh
+            read old new ref
+            case "$ref" in
+                refs/heads/agent-studio/results/*)
+                    # The preceding salvage push has already uploaded this commit.
+                    unset GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+                    git update-ref "$ref" "$new" "$old" || exit 2
+                    echo "Ref stored before the error response" >&2
+                    exit 1 ;;
+            esac
+            """);
+        foreach (var hook in new[] { prePush, preReceive })
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var secured = await workspace.SecureForHandoffAsync("Done", "run_a", CancellationToken.None);
+
+        Assert.NotNull(secured.ImmutableResultRef);
+        Assert.Equal(secured.ResultSha, (await GitAsync(_origin, "rev-parse", secured.ImmutableResultRef!)).StdOut);
+        Assert.Equal(new[] { "push", "push" }, await File.ReadAllLinesAsync(count));
     }
 
     [SkippableFact]
@@ -564,6 +974,8 @@ public sealed class GitWorkspaceTests : IDisposable
         Assert.False(result.Succeeded);
         Assert.Contains("write probe failed", result.Detail, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("permission denied", result.Detail, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(Directory.EnumerateFiles(Path.Combine(_workDir, "PROJ-042", ".git-probe-cleanup"),
+            "*.pending", SearchOption.AllDirectories));
     }
 
     [Fact]
@@ -1589,14 +2001,14 @@ public sealed class GitWorkspaceTests : IDisposable
             ClaudeCliBin = "test",
         }, "QS-30", log ?? (_ => { }), "PROJ-016", repositoryUrl, "main");
 
-    private RunnerOptions PreflightOptions() => new()
+    private RunnerOptions PreflightOptions(string? workDir = null) => new()
     {
         ServerUrl = "http://localhost",
         RunnerId = "runner-test",
         RunnerName = "runner-test",
         Hostname = "test-host",
         BackendName = "test",
-        WorkDir = _workDir,
+        WorkDir = workDir ?? _workDir,
         BaseBranch = "main",
         ClaudeCliBin = "test",
     };

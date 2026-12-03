@@ -1,5 +1,6 @@
 {
   "schema": 1,
+  "targetEnvironment": "SET_INSTALLATION_ENVIRONMENT",
   "repository": "SET_LOCAL_OPERATOR_CHECKOUT",
   "artifactDirectory": "SET_LOCAL_PRIVATE_ARTIFACT_DIRECTORY",
   "images": {
@@ -46,6 +47,10 @@
       "runnerReleaseRoot": "SET_CODING_RELEASE_DIRECTORY",
       "runnerCurrent": "SET_CODING_CURRENT_LINK",
       "runnerIncoming": "SET_CODING_INCOMING_DIRECTORY",
+      "services": [
+        "agent-runner.service",
+        "agent-runner-review.service"
+      ],
       "modelProbes": [
         {
           "argv": [
@@ -218,14 +223,6 @@
       "{host_id}",
       "{client_id}"
     ],
-    "plan": [
-      "studio-op",
-      "deploy",
-      "plan",
-      "--target-version",
-      "{commit}",
-      "--json"
-    ],
     "drain": [
       "python3",
       "{adapter}",
@@ -264,7 +261,8 @@
       "{host_id}",
       "{api_ref}",
       "{web_ref}",
-      "{gate_worker_path}"
+      "{gate_worker_path}",
+      "{switch_fence}"
     ],
     "server_health": [
       "python3",
@@ -273,7 +271,8 @@
       "{manifest}",
       "server-health",
       "{host_id}",
-      "{commit}"
+      "{commit}",
+      "{switch_fence}"
     ],
     "engine_switch": [
       "python3",
@@ -387,7 +386,8 @@
         "{manifest}",
         "rollback-server",
         "{host_id}",
-        "{previous}"
+        "{previous}",
+        "{switch_fence}"
       ],
       "gate": [
         "python3",

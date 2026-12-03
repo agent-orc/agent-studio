@@ -1,6 +1,8 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Xunit;
 
@@ -9,6 +11,57 @@ namespace AgentRunner.Tests;
 public sealed class RemoteTaskRunnerRestartTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "remote-runner-reattach", Guid.NewGuid().ToString("N"));
+
+    [SkippableFact]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Result_push_recovery_replays_the_original_rejection_without_settling_the_unacknowledged_slot()
+    {
+        PlatformGate.LinuxOnly("the test remote rejects pushes with a POSIX Git hook");
+        var origin = Path.Combine(_root, "origin.git");
+        await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
+        var options = Options(Path.Combine(_root, "runner-work"), Path.Combine(_root, "state"), origin);
+        var lease = Lease(attemptId: "rat-rejected-push") with { AuthorityEpoch = 7 };
+        var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "retained.txt"), "finished work");
+        var hook = Path.Combine(origin, "hooks", "pre-receive");
+        await File.WriteAllTextAsync(hook, "#!/bin/sh\necho 'protected branch' >&2\nexit 1\n");
+        if (OperatingSystem.IsLinux())
+            File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var store = new RunnerStateStore(options.StateDir);
+        var slot = store.Create(lease.TaskKey, lease, workspace.RepoPath);
+        slot = store.Save(slot with { BaseSha = workspace.BaseSha, Phase = "running" });
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        await File.WriteAllTextAsync(Path.Combine(slot.WorkerDirectory, "result.json"),
+            JsonSerializer.Serialize(new DetachedJobResult(0, "[[TASK_DONE]]", "", false, lease.AcquiredAt), json));
+        foreach (var root in new[] { options.StateDir, options.WorkDir })
+            await File.WriteAllTextAsync(Path.Combine(root, "result-push-outbox"), "Blocks directory creation.");
+
+        var server = new RunnerApiHandler(lease) { RejectResultPushReceipt = true };
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        var runner = new RemoteTaskRunner(options, client, _ => { }, store);
+
+        Assert.Equal(1, await runner.ReattachAsync(slot, CancellationToken.None));
+        Assert.Equal(slot.AttemptId, Assert.Single(store.LoadAll()).AttemptId);
+        Assert.True(Directory.Exists(workspace.RepoPath));
+        Assert.DoesNotContain("/api/runner/completion", server.Paths);
+        Assert.DoesNotContain("/api/runner/lease/release", server.Paths);
+        var rejected = Assert.Single(server.ResultPushReceipts);
+        Assert.Equal(slot.AttemptId, rejected.AttemptId);
+        Assert.Equal(ResultPushRefusal.RemoteRejected, rejected.Refusal);
+        Assert.Equal(ResultPushCustody.LocalWorktreeRetained, rejected.Custody);
+        var head = await ProcessRunner.RunAsync("git", ["rev-parse", "HEAD"], workspace.RepoPath);
+        Assert.True(head.Success, head.StdErr);
+        Assert.Equal(head.StdOut.Trim(), rejected.LocalSha);
+        Assert.StartsWith("refs/heads/agent-studio/salvage/", rejected.Ref);
+
+        server.RejectResultPushReceipt = false;
+        await new MonolithResultPushOutbox(options, client, _ => { }).ReplayAsync(CancellationToken.None);
+        await new MonolithResultPushOutbox(options, client, _ => { }).ReplayAsync(CancellationToken.None);
+        Assert.Equal(new[] { rejected, rejected }, server.ResultPushReceipts);
+    }
 
     [Fact]
     [Trait("Category", "MachineBound")]
@@ -56,6 +109,100 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         Assert.Contains("[[TASK_DONE]]", server.LogBodies.ToString());
         Assert.Empty(replacementStore.LoadAll());
         Assert.False(Directory.Exists(workspace.RepoPath));
+    }
+
+    [SkippableTheory]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    [InlineData("salvage")]
+    [InlineData("results")]
+    public async Task Legacy_finalization_rechecks_unverified_publication_without_parking_or_releasing(string refKind)
+    {
+        PlatformGate.LinuxOnly("the fake remote uses an executable POSIX pre-receive hook");
+        var origin = Path.Combine(_root, "origin.git");
+        await CreateOriginAsync(origin, Path.Combine(_root, "seed"));
+        var work = Path.Combine(_root, "runner-work");
+        var stateRoot = Path.Combine(_root, "state");
+        var options = Options(work, stateRoot, origin);
+        var lease = Lease(attemptId: "attempt-legacy-refusal");
+        var workspace = new GitWorkspace(options, lease.TaskKey, _ => { });
+        await workspace.PrepareAsync(CancellationToken.None);
+        await File.WriteAllTextAsync(Path.Combine(workspace.RepoPath, "finished.txt"), "finished work");
+        var results = Path.Combine(work, "tasks", GitWorkspace.SafeSegment(lease.TaskKey), "results");
+        Directory.CreateDirectory(results);
+
+        var store = new RunnerStateStore(stateRoot);
+        var slot = store.Create(lease.TaskKey, lease, workspace.RepoPath);
+        Directory.CreateDirectory(slot.WorkerDirectory);
+        await File.WriteAllTextAsync(Path.Combine(slot.WorkerDirectory, "result.json"),
+            System.Text.Json.JsonSerializer.Serialize(
+                new DetachedJobResult(0, "[[TASK_DONE]]", "", false, lease.AcquiredAt),
+                new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web)));
+        slot = store.Save(slot with
+        {
+            BaseSha = workspace.BaseSha,
+            Phase = FinalizationRetryPolicy.Phase,
+            FinalizationStage = FinalizationRetryPolicy.ResultReadyStage,
+        });
+
+        var hook = Path.Combine(origin, "hooks", "pre-receive");
+        var refusedRefFile = Path.Combine(origin, "refused-ref");
+        await File.WriteAllTextAsync(hook, $$"""
+            #!/bin/sh
+            read old new ref
+            case "$ref" in
+              refs/heads/agent-studio/{{refKind}}/*)
+                printf '%s:%s' "$new" "$ref" > refused-ref
+                echo 'Temporary receiver failure' >&2
+                exit 1 ;;
+            esac
+            exit 0
+            """);
+        File.SetUnixFileMode(hook, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var server = new RunnerApiHandler(lease);
+        using var http = new HttpClient(server) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        var offlineOrigin = origin + ".offline";
+        var logs = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var runner = new RemoteTaskRunner(options, client, logs.Enqueue, store)
+        {
+            PushRecovery = new RepositoryPushRecovery(async (_, _) =>
+            {
+                if (Directory.Exists(offlineOrigin)) return;
+
+                // Model a receiver that published the ref before the runner
+                // could verify it, followed by an outage across two drives.
+                var refspec = await File.ReadAllTextAsync(refusedRefFile);
+                File.Delete(hook);
+                await GitAsync(workspace.RepoPath, "push", origin, refspec);
+                Directory.Move(origin, offlineOrigin);
+            }),
+        };
+
+        Assert.Equal(5, await runner.ReattachAsync(slot, CancellationToken.None));
+        var deferred = Assert.Single(store.LoadAll());
+        Assert.Equal(FinalizationRetryPolicy.Phase, deferred.Phase);
+        Assert.Equal(1, deferred.Finalization?.Attempts);
+        Assert.Equal(5, await runner.ReattachAsync(deferred, CancellationToken.None));
+
+        deferred = Assert.Single(store.LoadAll());
+        Assert.Equal(slot.AttemptId, deferred.AttemptId);
+        Assert.Equal(2, deferred.Finalization?.Attempts);
+        Assert.True(Directory.Exists(workspace.RepoPath));
+        Assert.DoesNotContain("/api/runner/completion", server.Paths);
+        Assert.DoesNotContain("/api/runner/lease/release", server.Paths);
+
+        Directory.Move(offlineOrigin, origin);
+        Assert.Equal(0, await runner.ReattachAsync(deferred, CancellationToken.None));
+        Assert.Single(server.Paths, path => path == "/api/runner/completion");
+        Assert.Single(server.Paths, path => path == "/api/runner/lease/release");
+        Assert.Single(logs, line => line.StartsWith("worktree-push-refused ", StringComparison.Ordinal));
+        using var completion = System.Text.Json.JsonDocument.Parse(server.CompletionBodies.ToString());
+        Assert.Equal("Done", completion.RootElement.GetProperty("outcome").GetString());
+        Assert.False(Directory.Exists(workspace.RepoPath));
+        Assert.Empty(store.LoadAll());
     }
 
     [Fact]
@@ -361,6 +508,8 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
         public StringBuilder LogBodies { get; } = new();
         public StringBuilder CompletionBodies { get; } = new();
         public StringBuilder ReleaseBodies { get; } = new();
+        public List<ResultPushReceipt> ResultPushReceipts { get; } = [];
+        public bool RejectResultPushReceipt { get; set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -380,6 +529,17 @@ public sealed class RemoteTaskRunnerRestartTests : IDisposable
 
             if (unauthorizedOnCompletion && path == "/api/runner/completion")
                 throw new UnauthorizedAccessException("state journal denied after worker start");
+
+            if (path == "/api/runner/logs"
+                && JsonSerializer.Deserialize<LogIngestRequest>(body, new JsonSerializerOptions(JsonSerializerDefaults.Web))
+                    ?.ResultPush is { } receipt)
+            {
+                lock (_gate) ResultPushReceipts.Add(receipt);
+                return new HttpResponseMessage(RejectResultPushReceipt ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"message":"result push receipt"}""", Encoding.UTF8, "application/json"),
+                };
+            }
 
             var json = path switch
             {

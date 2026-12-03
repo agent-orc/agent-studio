@@ -430,6 +430,12 @@ unmapped fast Remote Review selection runs build and lint, without promoting
 itself to the full suite. A mapped command that repeats an unchanged full test
 command is also deferred; narrowed class, guard and affected commands remain. Strict and balanced keep their existing T1 fallback.
 
+Remote Review schedules the declared `tools-contract` command before the
+other verification commands when studio-op, its test inputs, or its release
+entry points change. This named check also runs when the review diff is
+unavailable. The promotion and release CI gates require a complete passing
+receipt for their own candidate.
+
 The Owner chooses the strategy on the project settings page or with
 `PUT /api/projects/{name}/testing` (`{"strategy":"balanced"}`). The route
 accepts only `strategy`; a body with only `perCard` or `mode` is refused with
@@ -461,6 +467,10 @@ coding hosts with free capacity. It can issue placement-only grants when a
 connected gate can take work from a busy coding host. A coding host already
 handling a suite requests placement-only grants for other eligible projects
 so it can observe their windows even when the gate is offline.
+When placement sends a due window back to coding capacity, an active local
+nightly yields its slot. The next poll handles windows before recovering the
+nightly from its journal. Placement on a connected gate lets the nightly
+continue.
 See the [after-merge API contract](../contracts/post-merge-api.md).
 The window still closes on its merge-count
 or age threshold. The fallback runs sequentially inside the existing worker
@@ -551,6 +561,31 @@ its own compile-only gate. A card that turned the train red also runs its own
 compile, so its evidence is its own build log. Only the combined tip is
 compiled; an intermediate merge commit of a green train is not compiled on its
 own, and the merge-window run is what tests develop.
+
+**Stacked integration queue.** A project can enable parallel exact-candidate
+gates for reviewed remote deliveries with direct publication to `develop`.
+Set `{"enabled":true,"width":4}` through
+`PUT /api/projects/{projectName}/stacked-integration-queue` with
+`project.settings.write`. `GET /api/projects/settings` exposes the effective
+setting. Width defaults to 4, accepts 1 through 64, and is capped by observed
+free gate capacity. Projects with the setting off use the serial lane and its
+existing post-merge train.
+
+The coordinator uses the existing red-repair and conflict-reservation order.
+Each candidate starts on the preceding candidate and uses the project's
+integration gate level. Gates share ordinary host slots and use isolated
+workspaces. Publication follows that order and pushes the exact approved SHA
+by fast-forward. A failed gate invalidates the suffix, and a conflict stops
+preparation at that delivery until the earlier candidates settle. A moved
+publication base triggers a bounded rebuild. The precheck still examines
+waiting deliveries after each publication.
+
+The review settlement is the restart queue. A published prefix is recognized
+through origin and its gate receipts. Pending deliveries are reconstructed
+from the current tip, so gates for an unfinished suffix can run again after a
+restart. The hourly lane endpoint includes `peakConcurrentStackedGates` where
+the gate host returned execution timestamps. Lane events carry the candidate
+SHA and gate start and finish timestamps, with fresh rows for rebuilt candidates.
 
 After a green integration gate in `fast` or `balanced` the card records
 `post-merge-window-coverage.json` and a `post-merge-window` lane event: the
@@ -679,10 +714,16 @@ under `.post-merge-evidence/`. The command home stays in the checkout. New runs
 share a short, owner-checked temp directory across commands and restarts
 (`/tmp/pm-<digest>/t` on Unix). The digest covers its contents, including
 Git metadata in nested repositories. For a linked worktree, both the per-worktree
-and common Git directories must be covered by the digest. Each symlink hop must
-target a covered path, including when the link is in Git metadata. Recovery
-settles as `inconclusive` when the covered inputs change or a link points into
-an excluded or external directory.
+and common Git directories must be covered by the digest. The digest includes
+the linked worktree's effective Git configuration, including active includes.
+The pinned checkout's digest covers Git configuration, refs, and the resolved
+values of HEAD and covered refs. The object store, reflogs, and dedicated
+post-merge observation ref are excluded from the walk. Observer fetches
+disable tag auto-follow, submodule recursion, and automatic maintenance.
+Each symlink hop must target a covered path outside the pinned checkout's
+Git directory. Recovery settles as
+`inconclusive` when the covered inputs change or a link points into an excluded
+or external directory.
 Accepted delivery removes both writable roots. Older journals retain their
 checkout-local temp path when resuming completed commands. Linux recovery reaps
 orphan command groups in the checkout and the owned temp directory before settling an incomplete command. Other
@@ -1632,6 +1673,28 @@ is behind their current integration tip. They replay the final delivery tree's
 net change against the merge base as one commit on the tip. The gate and push
 use that exact commit, and the card maps each delivery commit absent from the
 tip to it. A tree conflict names its files and starts an agent round.
+
+Queued conflict precheck (AGT-4657). Every confirmed push of an integration
+branch (`MergeIntoDevelopRunner.Published`, inline or from the push worker)
+checks each delivery still waiting in `RemoteDeliveryIntegrationCoordinator`
+for that target against the pushed tip with `GitService.PrecheckQueuedDelivery`.
+The check is read-only: `git merge-tree` and the in-memory commit replay write
+unreferenced objects only, never a ref, an index or the developer checkout.
+It follows the lane stages: the net-change replay for a delivery with merge
+commits; otherwise the direct merge, then the mechanical merge, then the
+commit-by-commit replay. When a registered append-only rule or a recorded
+rerere resolution could still resolve every conflicted file, or a Git fact
+cannot be read, the verdict is undecided and the lane head decides as before.
+A conflict leaves the queue at once through the lane's own conclusion: the same
+`integration-conflict-recovery.json` receipt (its original delivery time is
+the re-entry position), the same budgeted round from `IntegrationAgentRoundService`,
+the same `ejected` lane row and conflict-ledger record. The pure
+`IntegrationConflictPolicy.Precheck` skips a delivery of another or a `main`
+target, a superseded review, a quarantined card, a delivery SHA that already
+holds a conflict receipt, and a delivery held behind an older conflict owner
+on its paths. Each check writes one `conflict-precheck` lane row with the tip
+(`receipt`) and `deliverySha`; a second push of the same tip, also after a
+restart, checks that delivery again only when no such row exists.
 When the per-task integration route creates a merge commit, its subject names
 the delivered card key and title. `MergeIntoDevelopRunner` supplies that identity
 to `GitService` for direct and mechanically recovered merges, so first-parent
@@ -2263,6 +2326,13 @@ allows oversubscription. Each change enters the control plane audit trail.
 Without a stored override, the configuration values above remain the defaults.
 `RemoteGate:HostCores` and `RemoteGate:AllowOversubscription` supply the
 optional host-core and oversubscription defaults.
+
+On a physical reservation profile, a claimed gate carries the Task Server's
+pinned launch grant through its verification commands and cleanup. For the
+unconverted SSH bridge, size the fixed physical-host exclusion from the
+bridge's verified aggregate ceilings. Existing bridge slots and processor
+controls continue to govern its execution. See the
+[runner launch contract](runner.md#shared-physical-launch-limits-agt-4404).
 
 ### Gate capacity API contract
 
@@ -3589,6 +3659,14 @@ move-error dialog.
   retries the gate on its next pass instead of returning the card to an
   operator or spending a rebase-recovery steer round - a toolchain crash is
   never a product failure and the delivery cannot fix it (CAC-18).
+- For a review that admitted integration with findings routed to a linked
+  follow-up, the gate-environment sweep and Retry integration reuse the
+  completed decision, delivery settlement and follow-up routing receipt.
+  These records must match the current review, delivery and target branch.
+  A pending decision, obsolete admission or outstanding follow-up prevents
+  replay. Legacy passed reviews remain reusable. The retry response includes
+  the admission receipt, refusal reason when applicable and replay state.
+  The existing retry ledger and host budget apply across restarts (AGT-4513).
 - AGT-2912: Windows platform verify commands use Git Bash with `-lc`. When Git
   Bash is unavailable, convention-derived commands run with direct process
   arguments: `dotnet` starts directly and `npm` runs through Node with its
@@ -5498,3 +5576,26 @@ the record marks `hasIncompleteGateTimings` and the phase totals remain unknown
 in the percentile input, rather than presenting the final attempt as the whole
 integration. Initial admission and held re-entry waits are summed. The standard
 median averages the two middle values for an even sample count.
+
+## Hourly integration-lane report (AGT-4658)
+
+`GET /api/gate-economics/lane-hours?hours=24&project=<name>` aggregates the
+`integration-lane-events.jsonl` files of every visible card folder per project
+and UTC hour. `hours` is 1 to 168 (default 24); `project` narrows to one
+project. The route uses the permission and project filter of
+`GET /api/gate-economics` (WorkspaceRead), so an operator-agent or viewer API
+token can read it from a research run.
+
+A delivery (card plus lane sequence) counts once, in the hour of its last
+`published` or `ejected` event; deliveries still in the lane and hand-offs are
+left out. Each row lists, with the delivery identifiers behind every number:
+integrated deliveries, conflict ejections (`Conflict`, `AgentRoundRequired`)
+before any gate verdict and after one, red-gate ejections, post-merge train
+members and their share of integrated deliveries, and median and p90 of
+`queueWait` (enqueue to dequeue), `mergeLockWait`, `merge`, `gateTokenWait`
+(`QueueWaitMs` of `gate-finished`), `gateRun` (`DurationMs` of
+`gate-finished`) and `push`. A reused verdict (`GateAttempts` 0, such as a
+train compile) is not a gate run. A delivery that reached a stage whose events
+carry no duration, as rows written before these fields existed do, is listed
+under that stage's `unknown` and stays out of its percentiles. Batch
+publications write no `push-finished` per member, so their push is unknown.

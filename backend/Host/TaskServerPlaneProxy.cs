@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -19,6 +20,7 @@ public static class TaskServerPlaneProxy
 {
     public const string ClientName = "standalone-task-server";
     internal const string ModelCallLedgerClientName = "model-call-ledger";
+    internal const string ModelRoutingVerificationClientName = "task-server-model-routing-verification";
     private const string ModelCallLedgerUrlKey = "InstallationPersonas:ModelCallLedgerUrl";
 
     // ForwardAsync always chooses explicitly. Requests made by backend services
@@ -56,14 +58,19 @@ public static class TaskServerPlaneProxy
 
         AddClient(ModelCallLedgerClientName, serviceProvider =>
             TryGetHttpUri(ServiceConfiguration(serviceProvider), ModelCallLedgerUrlKey, out var ledgerUri) ? ledgerUri : null);
+        AddClient(ModelRoutingVerificationClientName, serviceProvider =>
+                TryGetBaseUri(ServiceConfiguration(serviceProvider), out var routingPeer) ? routingPeer : null,
+                TimeSpan.FromSeconds(2))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 
         IConfiguration ServiceConfiguration(IServiceProvider serviceProvider) =>
             serviceProvider.GetService<IConfiguration>() ?? configuration;
 
-        void AddClient(string name, Func<IServiceProvider, Uri?> address) => services.AddHttpClient(name, (serviceProvider, client) =>
+        IHttpClientBuilder AddClient(string name, Func<IServiceProvider, Uri?> address, TimeSpan? timeout = null)
+            => services.AddHttpClient(name, (serviceProvider, client) =>
             {
                 client.BaseAddress = address(serviceProvider);
-                client.Timeout = TimeSpan.FromSeconds(100);
+                client.Timeout = timeout ?? TimeSpan.FromSeconds(100);
                 client.DefaultRequestHeaders.Add(
                     TaskServerProtocol.HeaderName,
                     TaskServerProtocol.Current.ToString());
@@ -138,6 +145,10 @@ public static class TaskServerPlaneProxy
         return true;
     }
 
+    private static bool IsInternalAuthorityPath(PathString path)
+        => path.StartsWithSegments(ExecutionLeaseObservation.TaskServerPath)
+            || path.StartsWithSegments(AgentStudio.TaskServer.OperatorDecisionJournal.AuthorityPath);
+
     internal static bool TryGetBaseUri(
         IConfiguration configuration,
         out Uri? baseUri) => TryGetHttpUri(configuration, "TaskServer:BaseUrl", out baseUri);
@@ -162,8 +173,39 @@ public static class TaskServerPlaneProxy
 
     private static Task ForwardAsync(HttpContext context) => ForwardAsync(context, ClientName);
 
+    internal static async Task<bool?> VerifyModelRoutingServiceAsync(HttpContext context, string bearer)
+    {
+        var clients = context.RequestServices.GetRequiredService<IHttpClientFactory>();
+        using var client = clients.CreateClient(ModelRoutingVerificationClientName);
+        if (client.BaseAddress is null) return false;
+        try
+        {
+            using var response = await client.PostAsJsonAsync(ModelRouteAuthorityPaths.VerifyService,
+                new ModelRouteServiceProof(ModelRouteAuthorityCredential.Digest(bearer)), context.RequestAborted);
+            return response.StatusCode switch
+            {
+                HttpStatusCode.NoContent => true,
+                HttpStatusCode.Forbidden => false,
+                _ => null,
+            };
+        }
+        catch (Exception error) when (!context.RequestAborted.IsCancellationRequested
+            && error is HttpRequestException or OperationCanceledException or IOException
+                or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
     private static async Task ForwardAsync(HttpContext context, string clientName)
     {
+        if (context.Request.Path.Value?.TrimEnd('/').Equals(ModelRouteAuthorityPaths.VerifyService,
+                StringComparison.OrdinalIgnoreCase) == true)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
         // Case requests must pass the project and reviewer checks on the Studio case routes.
         if (context.Request.Path.StartsWithSegments(AgentStudio.TaskServer.OperatorCaseEndpoints.TaskServerPrefix, out var casePath)
             && casePath.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries) is [_, var segment, ..]
@@ -203,6 +245,14 @@ public static class TaskServerPlaneProxy
             return;
         }
         var target = (author.Route ?? path) + context.Request.QueryString;
+        // Internal authority routes use the edge credential from their Studio
+        // handlers after policy checks. They cannot accept forwarded requests.
+        if (client.BaseAddress is { } upstream && Uri.TryCreate(upstream, target, out var destination)
+            && IsInternalAuthorityPath(PathString.FromUriComponent(destination.AbsolutePath)))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
         using var request = new HttpRequestMessage(
             new HttpMethod(context.Request.Method),
             target);
@@ -475,7 +525,7 @@ public static class TaskServerPlaneProxy
             : null;
     }
 
-    private static string? ReadServiceToken(IConfiguration configuration)
+    internal static string? ReadServiceToken(IConfiguration configuration)
     {
         var direct = configuration["TaskServer:AuthToken"]?.Trim();
         var file = configuration["TaskServer:AuthTokenFile"]?.Trim();

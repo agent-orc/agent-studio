@@ -10,7 +10,10 @@ commands:
     - bash scripts/check-release-build.sh
     - bash scripts/npm-frontend.sh run build
   test:
+    - node tools/studio-op/tools-contract.mjs
     - dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+    # AGT-4641: tests that may take their test host down run in their own process.
+    - dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
@@ -35,12 +38,20 @@ testSuites:
     category: base
     expectedDurationSeconds: 300
     command: bash scripts/base-product-start.sh
+  - id: tools-contract
+    category: routine
+    expectedDurationSeconds: 30
+    command: node tools/studio-op/tools-contract.mjs
   - id: backend-routine
     category: routine
     expectedDurationSeconds: 1440
     # Measured on the gate host, see "Sharded test suites in the gate" in docs/system/domains/pipeline.md.
     shards: 4
     command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: backend-isolated-routine
+    category: routine
+    expectedDurationSeconds: 30
+    command: dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
   - id: runner-routine
     category: routine
     expectedDurationSeconds: 90
@@ -86,6 +97,14 @@ testSuites:
     category: machine-bound
     expectedDurationSeconds: 300
     command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~BatchGateHostStartupCostTests|FullyQualifiedName~BatchGateStartupCostTests)"
+  - id: backend-process-proofs
+    category: machine-bound
+    expectedDurationSeconds: 300
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~RunnerCredentialRenewalEndToEndTests|FullyQualifiedName~GitStaleLockGuardTests)"
+  - id: backend-bus-cold-load-and-git-inventory
+    category: machine-bound
+    expectedDurationSeconds: 60
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~AgentMessageBusStoreTests.HighVolume_TenThousandMessages_ColdLoadBenchmark|FullyQualifiedName~GitStaleLockGuardTests)"
   - id: task-switch-workstation-budget
     category: machine-bound
     expectedDurationSeconds: 5400
@@ -98,25 +117,27 @@ testSuites:
 # Build/lint indices address commands above, starting at zero. Unknown paths
 # and * rows select the full inventory. Keep the inventory guard green.
 testSelection:
+  - paths: [tools/studio-op/, frontend/package.json, frontend/package-lock.json]
+    suites: [tools-contract]
   - paths: [frontend/]
     suites: [frontend-unit]
     build: [2]
     lint: [0]
     prepare: [bash scripts/npm-frontend.sh ci --prefer-offline]
-  - paths: [backend/, backend.Tests/]
-    suites: [backend-routine]
+  - paths: [backend/, backend.Tests/, backend.Isolated.Tests/]
+    suites: [backend-routine, backend-isolated-routine]
     build: [0, 1]
     prepare: [dotnet restore agent-taskboard.sln --locked-mode]
   - paths: [runner/, runner.Tests/]
-    suites: [backend-routine, runner-routine, task-server-routine, orchestrator-engine-routine]
+    suites: [backend-routine, backend-isolated-routine, runner-routine, task-server-routine, orchestrator-engine-routine]
     build: [0, 1]
     prepare: [dotnet restore agent-taskboard.sln --locked-mode]
   - paths: [task-server/, task-server.Tests/]
-    suites: [backend-routine, task-server-routine, orchestrator-engine-routine]
+    suites: [backend-routine, backend-isolated-routine, task-server-routine, orchestrator-engine-routine]
     build: [0, 1]
     prepare: [dotnet restore agent-taskboard.sln --locked-mode]
   - paths: [orchestrator-engine/, orchestrator-engine.Tests/]
-    suites: [backend-routine, orchestrator-engine-routine]
+    suites: [backend-routine, backend-isolated-routine, orchestrator-engine-routine]
     build: [0, 1]
     prepare: [dotnet restore agent-taskboard.sln --locked-mode]
   - paths: [docs/, README.md, ROADMAP.md, CHANGELOG.md, AGENTS.md, CLAUDE.md, GEMINI.md]
