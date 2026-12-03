@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, input } from '@angular/core';
 import type { PickupHoldResolution, PickupHoldStatus, TaskInfo } from '../../models/task.model';
-import { hostCapabilityWait, pickupHoldMechanismLabel, titleCaseToken } from '../../models/ready-wait-reason';
+import { hostCapabilityWait, pickupHoldMechanismLabel, quotaWaitHeadline, titleCaseToken } from '../../models/ready-wait-reason';
 import { AppTooltipDirective } from '@studio/ui/components/tooltip/app-tooltip.directive';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { NowTickService } from '../../services/now-tick.service';
@@ -84,6 +84,7 @@ export class PickupHoldComponent {
     const hold = this.hold();
     if (!hold) return '';
     if (hold.mechanism === 'host-capability-missing') return hostCapabilityWait(hold.reason).headline;
+    if (hold.mechanism === 'quota-wait') return quotaWaitHeadline(hold.reason);
     return hold.classification === 'unsatisfiable' || hold.unsatisfiable
       ? 'Held: this cannot clear by itself'
       : hold.classification === 'stalled'
@@ -118,7 +119,7 @@ export class PickupHoldComponent {
     // AGT-3709: a host-capability refusal is the same durable record, shown
     // below whenever the card carries it for the current lane stay.
     const duplicated = this.variant() === 'card'
-      && (hold.mechanism === 'dispatch-rejection'
+      && (hold.mechanism === 'dispatch-rejection' || hold.mechanism === 'quota-wait'
         || (hold.mechanism === 'host-capability-missing' && !!this.task().executionLocation?.lastRejection));
     return duplicated ? null : hold.reason;
   });

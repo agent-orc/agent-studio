@@ -96,6 +96,7 @@ describe('TaskService', () => {
       { displayName: 'Existing', storageLocation: '/store/first', rootPath: '/repo/first' },
       { displayName: 'New project', storageLocation: '/store/new', repositoryPath: '/repo/new' },
       { displayName: 'Archived', storageLocation: '/store/old', archived: true },
+      { projectId: 'remote', name: 'Remote', workspaceId: 'ws', taskKeyPrefix: 'REM' },
     ]);
     expect(paths).toEqual([
       { name: 'Existing', path: '/store/first', rootPath: '/repo/first' },

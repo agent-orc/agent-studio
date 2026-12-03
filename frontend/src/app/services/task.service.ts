@@ -1101,7 +1101,9 @@ export class TaskService {
     return forkJoin({ paths: this.getWatchPaths(), projects: this.getRegistryProjects() }).pipe(
       map(({ paths, projects }) => {
         const knownNames = new Set(paths.map(path => path.name));
-        return [...paths, ...projects.filter(project => !project.archived && !knownNames.has(project.displayName))
+        // A standalone Task Server registration has no local watch path.
+        return [...paths, ...projects.filter(project => project.storageLocation && project.displayName
+          && !project.archived && !knownNames.has(project.displayName))
           .map(project => ({ name: project.displayName, path: project.storageLocation,
             rootPath: project.rootPath ?? project.repositoryPath ?? '' }))];
       }),
@@ -1450,11 +1452,14 @@ export class TaskService {
    * checks the named decider, writes the wiki record, and moves the card to
    * the completed lane, which unblocks its dependants. Rationale is optional.
    */
-  decideCard(jobId: string, optionId: string, rationale: string, watchPath?: string) {
+  decideCard(jobId: string, optionId: string, rationale: string, watchPath?: string,
+    fence?: { project: string; revision: string },
+  ) {
     return this.http.post<DecisionActionResponse>(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/decision`,
       { optionId, rationale },
-      this.withWatchPath(watchPath),
+      fence ? { params: { project: fence.project }, headers: { 'If-Match': fence.revision } }
+        : this.withWatchPath(watchPath),
     );
   }
 
@@ -2260,10 +2265,11 @@ export class TaskService {
     );
   }
 
-  setJobModel(jobId: string, model: string | null, watchPath?: string, pinMode?: 'preference' | 'hard') {
+  setJobModel(jobId: string, model: string | null, watchPath?: string, pinMode?: 'preference' | 'hard',
+    thinkingLevel?: string) {
     return this.http.put(
       `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/model`,
-      { model, ...(pinMode ? { pinMode } : {}) },
+      { model, ...(pinMode ? { pinMode } : {}), ...(thinkingLevel ? { thinkingLevel } : {}) },
       this.withWatchPath(watchPath),
     ).pipe(this.afterMutation(jobId, watchPath));
   }
@@ -2682,6 +2688,8 @@ export class TaskService {
       enabled?: boolean | null;
       economyModel?: boolean | null;
       maxIterations?: number | null;
+      nonBlockingReviewer?: PipelineStepSetting['nonBlockingReviewer'];
+      clearNonBlockingReviewer?: boolean;
       mode?: string | null;
       cliType?: string | null;
       model?: string | null;

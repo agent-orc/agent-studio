@@ -7,9 +7,16 @@ public static class OperatorCaseJournal
     public const string ProjectionActor = "operator-case-api";
     private sealed record ProjectionCandidate(string? Actor, string? Text, string[]? AuditIds);
 
-    // The caller holds its existing operator-log gate. An atomic replacement
-    // keeps a failed projection from leaving a partial JSONL line behind.
     public static void Project(string path, string reference, Func<long, object> createEntry)
+        => Project(path, line =>
+        {
+            var entry = JsonSerializer.Deserialize<ProjectionCandidate>(line);
+            return entry?.Actor == ProjectionActor && entry.Text == $"Operator case {reference}."
+                && entry.AuditIds?.Contains(reference, StringComparer.Ordinal) == true;
+        }, createEntry);
+
+    // All callers hold the operator-log gate shared with ordinary appends.
+    internal static void Project(string path, Func<string, bool> matches, Func<long, object> createEntry)
     {
         long cursor = 0;
         if (File.Exists(path))
@@ -17,10 +24,7 @@ public static class OperatorCaseJournal
             foreach (var line in File.ReadLines(path))
             {
                 cursor++;
-                var entry = JsonSerializer.Deserialize<ProjectionCandidate>(line);
-                if (entry?.Actor == ProjectionActor && entry.Text == $"Operator case {reference}."
-                    && entry.AuditIds?.Contains(reference, StringComparer.Ordinal) == true)
-                    return;
+                if (matches(line)) return;
             }
         }
 

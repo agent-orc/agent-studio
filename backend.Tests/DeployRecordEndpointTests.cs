@@ -27,6 +27,26 @@ public sealed class DeployRecordEndpointTests : IDisposable
     };
 
     [Fact]
+    public async Task Partial_rollout_and_recovery_evidence_round_trip_through_history()
+    {
+        var report = Open with
+        {
+            EndedAtUtc = Open.StartedAtUtc.AddSeconds(150), Outcome = "partial",
+            Rollout = new("plan-64", "request-64", 150, "verified", "healthy", 30, "ownership-lost",
+                new() { ["gate"] = Open.ToCommit }, [], "pending", null, null, null, null, null, "pending"),
+        };
+        await using var host = Factory();
+        using var client = LocalClient(host);
+        using var result = await client.PostAsJsonAsync(Route + "/import", new[] { report });
+        result.EnsureSuccessStatusCode();
+        var row = Assert.Single((await Page(client)).Items);
+        Assert.Equal("partial", row.Outcome);
+        Assert.Equal("ownership-lost", row.Rollout?.RollbackState);
+        Assert.Equal(report.ToCommit, row.Rollout?.HostVersions?["gate"]);
+        Assert.Equal("pending", row.Rollout?.FirstPostMergeReceipt);
+    }
+
+    [Fact]
     public async Task Only_workspace_operator_token_can_report_and_its_other_installation_writes_stay_forbidden()
     {
         await using var host = Factory(networked: true);
@@ -143,6 +163,8 @@ public sealed class DeployRecordEndpointTests : IDisposable
         var closed = open with
         {
             EndedAtUtc = _clock.GetUtcNow(), Outcome = "rolled-back", OutageSeconds = 480, Steps = [step],
+            ExternalAvailability = [new("server_switch", open.StartedAtUtc, open.StartedAtUtc.AddMinutes(2), 120, 0, 0)],
+            HostConvergence = [new("server_switch", open.StartedAtUtc, open.StartedAtUtc.AddMinutes(2), 120)],
             Machines = ["host-a"], Components = ["api"], Version = "1.2", Note = "Previous API restored.",
         };
         using var finish = await resumed.PostAsJsonAsync(Route, closed);
@@ -152,6 +174,9 @@ public sealed class DeployRecordEndpointTests : IDisposable
         var row = Assert.Single((await Page(resumed)).Items);
         Assert.Equal("rolled-back", row.Outcome);
         Assert.Equal(480, row.OutageSeconds);
+        // AGT-4548: client availability and host convergence are reported separately.
+        Assert.Equal(closed.ExternalAvailability[0], Assert.Single(row.ExternalAvailability!));
+        Assert.Equal(closed.HostConvergence[0], Assert.Single(row.HostConvergence!));
         Assert.Equal(closed.Note, row.Note);
         Assert.Equal(closed.Machines, row.Machines);
         Assert.Equal(closed.Components, row.Components);
@@ -303,6 +328,9 @@ public sealed class DeployRecordEndpointTests : IDisposable
             row with { EndedAtUtc = row.StartedAtUtc.AddSeconds(-1), Outcome = "rolled-back" },
             row with { Steps = [null!] }, row with { Steps = [new("check", row.StartedAtUtc.AddSeconds(-1))] },
             row with { Machines = [" "] },
+            row with { ExternalAvailability = [new("server_switch", row.StartedAtUtc, row.StartedAtUtc, 1, 2, 0)] },
+            row with { ExternalAvailability = [new("", row.StartedAtUtc, row.StartedAtUtc, 1, 0, 0)] },
+            row with { HostConvergence = [new("server_switch", row.StartedAtUtc, row.StartedAtUtc, -1)] },
         })
         {
             using var response = await client.PostAsJsonAsync(Route, invalid);

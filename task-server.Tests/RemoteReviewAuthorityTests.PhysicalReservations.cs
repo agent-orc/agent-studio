@@ -122,12 +122,59 @@ public sealed partial class RemoteReviewAuthorityTests
         Assert.Equal("claimed", (await ClaimPhysicalTestCodingAsync(store, lower.AllocationVersion)).Status);
     }
 
+    [Fact]
+    public async Task Physical_launch_requires_verified_version_and_retains_memory_through_restart_and_cleanup()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(CheckoutFixtureAt);
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var subject = await SeedReviewSubjectAsync(store);
+        var workspace = Assert.Single(await store.ListWorkspacesAsync(default));
+        var project = Assert.Single(await store.ListProjectsAsync(workspace.WorkspaceId, default));
+        await store.CreateTaskAsync(project.ProjectId, new("Coding", "Work", "2-ready"), "test", default);
+        await RegisterReviewerAsync(store, "reviewer", "instance", "review-container");
+        await RegisterPhysicalTestCoderAsync(store);
+
+        const long gib = 1L << 30;
+        var profile = new PhysicalReservationProfile(32, 4, ["coding-container", "review-container"],
+            Resources: new(6 * gib, 1024, gib, 128, 2 * gib, 128));
+        var original = await store.UpdateRuntimeCapacitySettingsAsync("physical",
+            new(8, 80, "balanced", 0, profile), "operator", default);
+        var request = new ReviewClaimRequest("reviewer", "instance", RuntimeCapacityAppliedVersion: original.AllocationVersion);
+        Assert.Equal("physical-launch-not-applied", (await store.ClaimReviewAsync(request, "reviewer", default)).AdmissionReason);
+
+        var review = await store.ClaimReviewAsync(request with { PhysicalLaunchReady = true }, "reviewer", default);
+        Assert.Equal(subject.SubjectId, review.Subject!.SubjectId);
+        Assert.Equal(new PhysicalLaunchLimits(4 * gib, 512), review.PhysicalGrant!.Limits);
+        var lower = await store.UpdateRuntimeCapacitySettingsAsync("physical",
+            new(8, 80, "balanced", original.Version,
+                profile with { Resources = profile.Resources! with { MemoryBytesPerHalfCore = gib / 2 } }), "operator", default);
+
+        clock.Advance(TimeSpan.FromMinutes(3));
+        store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        Assert.Equal("host-grant-full", (await ClaimPhysicalTestCodingAsync(store, lower.AllocationVersion, true)).PlacementReason);
+        var lease = review.Lease!;
+        var reclaimed = await store.ReClaimReviewAsync(lease.AttemptId,
+            new("reviewer", "instance", lease.LeaseId, lease.Fence, "reclaim-launch-grant"), "reviewer", default);
+        Assert.Equal(review.PhysicalGrant, reclaimed.PhysicalGrant);
+        await store.ReportReviewAsync(lease.AttemptId, PassingReport(reclaimed with { Subject = subject }),
+            "reviewer", default);
+        Assert.Equal("host-grant-full", (await ClaimPhysicalTestCodingAsync(store, lower.AllocationVersion, true)).PlacementReason);
+        await store.CleanupReviewAsync(lease.AttemptId,
+            new("reviewer", "instance", reclaimed.Lease!.LeaseId, reclaimed.Lease.Fence, "clean-launch-grant", true),
+            "reviewer", default);
+        var coding = await ClaimPhysicalTestCodingAsync(store, lower.AllocationVersion, true);
+        Assert.Equal(new PhysicalLaunchLimits(2 * gib, 512), coding.PhysicalGrant!.Limits);
+    }
+
     private static async Task<RuntimeCapacitySettingsDto?> RegisterPhysicalTestCoderAsync(TaskServerStore store)
         => (await store.RegisterRunnerAsync("coder", new("coder", "coding-container", "instance", "1.0",
             TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor], BootstrapMaxParallelism: 8),
             "coder", default)).RuntimeCapacity;
 
-    private static Task<ClaimResponse> ClaimPhysicalTestCodingAsync(TaskServerStore store, long version)
+    private static Task<ClaimResponse> ClaimPhysicalTestCodingAsync(TaskServerStore store, long version, bool launchReady = false)
         => store.ClaimAsync(new ClaimRequest("coder", "instance", EffectiveMaxParallelism: 8,
-            RuntimeCapacityAppliedVersion: version), "coder", default);
+            RuntimeCapacityAppliedVersion: version, PhysicalLaunchReady: launchReady), "coder", default);
 }

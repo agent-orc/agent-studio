@@ -51,6 +51,21 @@ public sealed class IntegrationConflictRecovery
     private static string Sha(RemoteDeliveryIntegrationRequest request)
         => request.ReviewedResultSha ?? ReviewSubjectStore.Read(request.JobFolderPath)?.ResultSha ?? string.Empty;
 
+    /// <summary>The delivery SHA the lane merges and the conflict receipt names.</summary>
+    internal static string DeliverySha(RemoteDeliveryIntegrationRequest request) => Sha(request);
+
+    /// <summary>
+    /// AGT-4657: true when this exact delivery already holds a conflict receipt
+    /// for its target, or the receipt cannot be read. Its round was started or
+    /// refused once; the lane head replays or retries it as before.
+    /// </summary>
+    internal static bool HoldsConflict(RemoteDeliveryIntegrationRequest request, string deliverySha)
+    {
+        var receipt = Read(request.JobFolderPath, out var unreadable);
+        return unreadable || receipt is not null && receipt.Target == request.IntegrationBranch
+            && string.Equals(receipt.DeliverySha, deliverySha, StringComparison.OrdinalIgnoreCase);
+    }
+
     internal static bool SaveMechanicalFallbackBase(GitService git, string? repoRoot, string folder,
         ContinuationBaseRecord result, bool resolutionReported = false)
     {
@@ -149,13 +164,18 @@ public sealed class IntegrationConflictRecovery
         if (Read(folder) is { } receipt) Write(folder, receipt with { RecoveryQueued = true });
     }
 
+    /// <param name="tier">
+    /// AGT-4656: the queue tier of a request, given whether it holds a conflict-recovery reservation on
+    /// its target. The result is ordered by tier first, then by recovery order; null keeps one tier.
+    /// </param>
     internal IReadOnlyList<RemoteDeliveryIntegrationRequest> Eligible(IReadOnlyList<RemoteDeliveryIntegrationRequest> queue,
-        Action<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>>? observe = null)
+        Action<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>>? observe = null,
+        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null)
     {
         if (queue.Count == 0) return [];
         var reservations = Reservations(queue[0]);
-        if (reservations.Count == 0) return queue;
-        return queue.Where(request =>
+        if (reservations.Count == 0) return ByTier(queue, reservations, tier);
+        return ByTier(queue.Where(request =>
             {
                 var paths = _paths(request);
                 var blockers = MonolithTransitionAdapter.IntegrationConflictBlockers(request.JobId,
@@ -169,17 +189,33 @@ public sealed class IntegrationConflictRecovery
                     .ToArray();
                 if (matches.Length > 0) observe(request, matches);
                 return matches.Length == 0;
-            })
-            .OrderBy(request => MonolithTransitionAdapter.IntegrationConflictOrder(request.JobId,
-                request.IntegrationBranch, request.DeliveredAtUtc, reservations)).ToArray();
+            }), reservations, tier);
     }
 
-    internal IReadOnlyList<RemoteDeliveryIntegrationRequest> Order(IReadOnlyList<RemoteDeliveryIntegrationRequest> queue)
+    internal IReadOnlyList<RemoteDeliveryIntegrationRequest> Order(IReadOnlyList<RemoteDeliveryIntegrationRequest> queue,
+        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null)
     {
         if (queue.Count == 0) return [];
-        var reservations = Reservations(queue[0]);
-        return queue.OrderBy(request => MonolithTransitionAdapter.IntegrationConflictOrder(request.JobId,
-            request.IntegrationBranch, request.DeliveredAtUtc, reservations)).ToArray();
+        return ByTier(queue, Reservations(queue[0]), tier);
+    }
+
+    // Stable: equal keys keep the caller's delivery order. Tiers apply only while a red repair waits;
+    // otherwise the reservation-time and delivery-time order holds unchanged.
+    private static RemoteDeliveryIntegrationRequest[] ByTier(IEnumerable<RemoteDeliveryIntegrationRequest> queue,
+        IReadOnlyList<IntegrationRecoveryReservation> reservations,
+        Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier)
+    {
+        var items = queue.Select(request => (Request: request,
+                Placement: tier?.Invoke(request, reservations.Any(reservation => reservation.Card == request.JobId
+                    && reservation.Target == request.IntegrationBranch))))
+            .ToArray();
+        var repairWaiting = items.Any(item => item.Placement?.IsRedDevelopRepair == true);
+        return items
+            .OrderBy(item => MonolithTransitionAdapter.IntegrationQueueRank(
+                item.Placement?.Class ?? IntegrationQueueClass.Ordinary, repairWaiting))
+            .ThenBy(item => MonolithTransitionAdapter.IntegrationConflictOrder(item.Request.JobId,
+                item.Request.IntegrationBranch, item.Request.DeliveredAtUtc, reservations))
+            .Select(item => item.Request).ToArray();
     }
 
     internal static IntegrationConflictReceipt? ReadReservation(TaskInfo card)

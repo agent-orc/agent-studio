@@ -74,7 +74,8 @@ internal static class PersonaResearchCard
             var services = context.RequestServices;
             var result = await TaskCrudEndpoints.CreateTask(Compose(descriptor, project, audience, source),
                 context, services.GetRequiredService<TaskMutationService>(), projects,
-                services.GetRequiredService<ComponentRoutingService>(), services.GetRequiredService<ModelRoutingPolicyRegistry>(),
+                services.GetRequiredService<ComponentRoutingService>(), services.GetRequiredService<AgentStudio.Areas.AreaRegistryService>(),
+                services.GetRequiredService<ModelRoutingPolicyRegistry>(),
                 services.GetRequiredService<IModelRoutingModeProvider>(), services.GetRequiredService<CliRouter>(),
                 services.GetRequiredService<QuotaAdmissionService>(), services.GetRequiredService<AgentStudio.Tags.AutoTagCreationWorker>(),
                 services.GetRequiredService<IConfiguration>(), ct);

@@ -43,6 +43,17 @@ durable evidence directory remains. If tag creation succeeded before an atomic
 push failure, its local ref may remain in the operator checkout and should be
 removed before retrying the same marker.
 
+The promotion full gate runs `tools-contract` before the build and writes
+`tools-contract.json` in the gate evidence directory. Every declared studio-op
+file must report a complete passing run. This applies when the full suite's
+T4 verdict is reused. By default the gate runs the check on the candidate.
+
+For a trusted Linux runner and gate that can share a directory, set
+`STUDIO_OP_RECEIPT_DIR` on both invocations. The tools check reuses a complete
+receipt only when the candidate SHA, Node command, toolchain, environment and
+input digest match. A cache miss or incomplete receipt triggers a fresh run.
+CI runs the check on the tagged candidate and uploads its receipt.
+
 ## Operator checklist
 
 1. Ensure no other operator is promoting `main`. Normal Agent Studio pickup and

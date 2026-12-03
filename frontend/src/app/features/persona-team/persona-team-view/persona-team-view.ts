@@ -5,6 +5,7 @@ import { SegmentedControlComponent } from '@studio/ui/components/segmented-contr
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, Directive, TemplateRef, computed, effect, inject, input, signal } from '@angular/core';
 import { firstValueFrom, forkJoin } from 'rxjs';
+import { AssignmentPanelComponent } from '../assignment-panel/assignment-panel';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error';
 import type { RegistryWorkspaceListItem } from '../../../models/task.model';
@@ -31,7 +32,7 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [AssignmentPanelComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
@@ -161,6 +162,11 @@ export class PersonaTeamViewComponent {
       this.load(); this.loadSheet(this.workspaceId(), person.id);
     } catch (failure) { this.actionFailed(failure, 'Attributes could not be saved.'); }
     finally { this.busy.set(''); }
+  }
+  /** Opens the operator's decision brief for the night that started yesterday (UTC), in this workspace's Magazine. */
+  openOperatorBrief(): void {
+    const start = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    this.tabs.open({ kind: 'magazine', scope: `workspace:${this.workspaceId()}`, slug: `operator-night-${start}`, label: 'Operator brief' });
   }
   open(id: string | null): void { this.tabs.open({ kind: 'team', personaId: id }); this.tab.set('feed'); }
   async action(path: string, key: string, rollback?: () => void): Promise<void> {

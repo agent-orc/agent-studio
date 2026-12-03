@@ -5,8 +5,9 @@ import { HostAliasService } from '../../../../components/identity-chip/host-alia
 import { IdentityChipComponent } from '../../../../components/identity-chip/identity-chip.component';
 import { commitEmptyTone, decisionTone, dependencyTone, executionTone, gradeTone, issueTone, loopTone, mergeTone, phaseTone, reviewTone } from './task-card-status-tones';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, OnInit, computed, effect, inject, input, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, OnDestroy, OnInit, computed, effect, inject, input, output, signal, viewChild } from '@angular/core';
 import { TaskState, isTerminalTaskState, type AutoLoopSnapshot, type TaskExecutionLocation, type TaskInfo, type PendingIntent } from '../../../../models/task.model';
+import { readyWaitReason } from '../../../../models/ready-wait-reason';
 import { RemoteDispatchRejectionComponent } from '../../../../components/remote-dispatch-rejection/remote-dispatch-rejection.component';
 import { GitSummaryService } from '../../../../services/git-summary.service';
 import { TaskService } from '../../../../services/task.service';
@@ -142,6 +143,7 @@ export class TaskCardComponent implements OnInit, OnDestroy {
    */
   readonly pickNextRequested = output<TaskInfo>();
   private readonly hostRef = inject(ElementRef<HTMLElement>);
+  private readonly openTask = viewChild<ElementRef<HTMLButtonElement>>('openTask');
   /** True when this card should render the just-created highlight. */
   readonly isJustCreated = computed(() => this.highlightJobId() === this.job().id);
   /** Scroll a newly created card into view; take the focus the closed create dialog dropped or handed back to its opener (AGT-3834). */
@@ -150,7 +152,9 @@ export class TaskCardComponent implements OnInit, OnDestroy {
     queueMicrotask(() => {
       try {
         const active = document.activeElement;
-        if (!active || active === document.body || holdsReturnedFocus(active)) ((this.hostRef.nativeElement as HTMLElement).querySelector('.task-card') as HTMLElement | null)?.focus({ preventScroll: true });
+        if (!active || active === document.body || holdsReturnedFocus(active)) {
+          this.openTask()?.nativeElement.focus({ preventScroll: true });
+        }
         this.hostRef.nativeElement.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
       } catch { /* SSR / detached DOM — ignore */ }
     });
@@ -276,6 +280,14 @@ export class TaskCardComponent implements OnInit, OnDestroy {
   }
 
   private readonly hostAliases = inject(HostAliasService);
+  protected readonly showManualPickupStatus = computed(() => {
+    const task = this.job();
+    if (task.state !== TaskState.Ready || !task.executionLocation?.configuredRunnerId
+        || task.executionLocation.lastRejection?.code === 'host-disk-pressure') return false;
+    const wait = readyWaitReason(task);
+    return wait.kind === 'runner' && wait.code === 'manual-mode';
+  });
+
   /** Deduplicate only when the live-status presentation actually includes a host. */
   readonly statusNamesHost = computed(() => deriveActiveTaskRun(this.job())?.kind === 'remote'
     && !!taskLiveStatusHost(this.job(), this.hostAliases));

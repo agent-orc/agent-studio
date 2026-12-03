@@ -37,13 +37,29 @@ public sealed class RunnerProjectRepositoryProbeTests
         Assert.DoesNotContain(logs, line => line.Contains("example.invalid", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData("coding", true)]
+    [InlineData("review", false)]
+    public async Task Proves_only_the_origin_access_needed_by_the_role(string role, bool requiresPush)
+    {
+        var server = new ProbeServer([("ready", "https://example.invalid/ready.git")]);
+        var (probe, client, _, git) = CreateProbe(server, role);
+        using (client)
+            await probe.RunOnceAsync(CancellationToken.None);
+        Assert.Equal(requiresPush, Assert.Single(git.Bindings).RequiresPush);
+        var report = Assert.Single(server.Reports);
+        Assert.Equal(requiresPush, report.PushSucceeded);
+        Assert.Equal(requiresPush ? report.ObservedFetchUrl : null, report.ObservedPushUrl);
+    }
+
     private static (RunnerProjectRepositoryProbe Probe, TaskServerClient Client,
-        List<string> Logs, RecordingGit Git) CreateProbe(ProbeServer server)
+        List<string> Logs, RecordingGit Git) CreateProbe(ProbeServer server, string role = "coding")
     {
         var options = new RunnerOptions
         {
             ServerUrl = "http://task-server",
             RunnerId = "runner-test",
+            Role = role,
             RunnerName = "runner-test",
             Hostname = "test-host",
             BackendName = "test",
@@ -60,24 +76,26 @@ public sealed class RunnerProjectRepositoryProbeTests
 
     private sealed class RecordingGit : IRepositoryGitProof
     {
-        public List<string> Origins { get; } = [];
+        public List<RepositoryAccessBinding> Bindings { get; } = [];
+        public IEnumerable<string> Origins => Bindings.Select(binding => binding.Origin);
 
         public Task<RepositoryAccessProof> ProveAsync(
             RepositoryAccessBinding binding, string? generation, CancellationToken ct)
         {
-            Origins.Add(binding.Origin);
+            Bindings.Add(binding);
             return Task.FromResult(new RepositoryAccessProof(binding.Purpose, binding.Origin,
-                true, true, true, "ready"));
+                true, binding.RequiresPush, binding.RequiresPush, "ready"));
         }
     }
 
     private sealed class ProbeServer((string Id, string? Origin)[] projects) : HttpMessageHandler
     {
         private static readonly DateTime ObservedAt = new(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+        public List<ProjectRepositoryProbeRequest> Reports { get; } = [];
         public string? FailingProject { get; init; }
         public List<string> ReportedProjects { get; } = [];
 
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             var path = request.RequestUri!.AbsolutePath;
             if (path == "/api/v1/projects")
@@ -89,26 +107,27 @@ public sealed class RunnerProjectRepositoryProbeTests
                 if (path == $"/api/v1/projects/{project.Id}/repository")
                 {
                     if (project.Id == FailingProject)
-                        return Task.FromResult(new HttpResponseMessage(HttpStatusCode.InternalServerError));
+                        return new HttpResponseMessage(HttpStatusCode.InternalServerError);
                     return Reply(new ProjectRepositoryStatusDto(
                         new ProjectRepositoryDto(project.Id, project.Id, project.Origin!, "develop",
                             null, "default", ObservedAt, "test"), []));
                 }
                 if (path == $"/api/v1/runners/runner-test/project-probes/{project.Id}")
                 {
+                    Reports.Add((await request.Content!.ReadFromJsonAsync<ProjectRepositoryProbeRequest>(ct))!);
                     ReportedProjects.Add(project.Id);
                     return Reply(new ProjectRepositoryProbeDto(project.Id, "runner-test", true,
                         ProjectRepositoryProbeVerdicts.Admitted, null, ObservedAt));
                 }
             }
 
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+            return new HttpResponseMessage(HttpStatusCode.NotFound);
         }
 
-        private static Task<HttpResponseMessage> Reply<T>(T value)
-            => Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+        private static HttpResponseMessage Reply<T>(T value)
+            => new(HttpStatusCode.OK)
             {
                 Content = JsonContent.Create(value),
-            });
+            };
     }
 }

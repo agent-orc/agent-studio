@@ -6,11 +6,6 @@ namespace AgentRunner;
 public sealed class RunnerProjectRepositoryProbe(
     RunnerOptions options, TaskServerClient client, IRepositoryGitProof git, Action<string> log)
 {
-    // A review host holds read tokens, so its write proof fails by design. It must
-    // not fetch each private repository again every minute because of that.
-    private static readonly TimeSpan ReadOnlyHostProbeInterval = TimeSpan.FromMinutes(30);
-    private readonly Dictionary<string, DateTime> _lastReadOnlyProbe = new(StringComparer.Ordinal);
-
     internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(60);
 
     public async Task PollAsync(CancellationToken shutdown)
@@ -55,15 +50,10 @@ public sealed class RunnerProjectRepositoryProbe(
         var status = await client.GetProjectRepositoryAsync(projectId, ct);
         if (status is null || string.IsNullOrWhiteSpace(status.Registration.RepositoryUrl)) return;
         if (status.Probes.Any(probe => probe.RunnerId == options.RunnerId && probe.Admitted
+            && (options.Role == "review" || probe.Verdict == ProjectRepositoryProbeVerdicts.Admitted)
             && TimeProvider.System.GetUtcNow().UtcDateTime - probe.ObservedAt < TimeSpan.FromMinutes(5)))
             return;
-        if (options.Role == "review")
-        {
-            var now = TimeProvider.System.GetUtcNow().UtcDateTime;
-            if (_lastReadOnlyProbe.TryGetValue(projectId, out var last) && now - last < ReadOnlyHostProbeInterval)
-                return;
-            _lastReadOnlyProbe[projectId] = now;
-        }
+        var requiresPush = options.Role != "review";
         var origin = status.Registration.RepositoryUrl;
         var keyPath = RunnerFirstRunGitCredentials.Key(options.StateDir, origin);
         var helperPath = keyPath is null
@@ -77,7 +67,7 @@ public sealed class RunnerProjectRepositoryProbe(
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
             deadline.CancelAfter(TimeSpan.FromSeconds(45));
             proof = await (firstRunGit ?? git).ProveAsync(
-                new RepositoryAccessBinding("workspace", origin, RequiresPush: true),
+                new RepositoryAccessBinding("workspace", origin, requiresPush, RequireExactRemote: true),
                 firstRunGit is null ? null : "first-run",
                 deadline.Token);
         }
@@ -85,11 +75,13 @@ public sealed class RunnerProjectRepositoryProbe(
         catch (Exception exception)
         {
             log($"repository origin probe deferred projectId={projectId} type={exception.GetType().Name}");
-            proof = new RepositoryAccessProof("workspace", origin, false, false, true,
+            proof = new RepositoryAccessProof("workspace", origin, false, false, requiresPush,
                 "probe-failed");
         }
         await client.ReportProjectRepositoryProbeAsync(options.RunnerId, projectId,
-            new ProjectRepositoryProbeRequest(origin, origin,
+            new ProjectRepositoryProbeRequest(
+                proof.Status == ProjectRepositoryProbeVerdicts.OriginMismatch ? string.Empty : proof.Origin,
+                requiresPush ? proof.Origin : null,
                 proof.FetchVerified, proof.PushVerified, UsedFallbackRemote: false,
                 Detail: proof.Status), ct);
     }
