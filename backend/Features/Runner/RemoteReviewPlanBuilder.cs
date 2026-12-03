@@ -123,7 +123,9 @@ public sealed partial class RemoteReviewPlanBuilder
 
     internal Contract.ReviewPlanDto BuildForReviewAttempt(
         ReviewAttemptDto review, TaskInfo? task, string? repositoryPath, ProjectSettings? projectSettings,
-        string? integrationRef, IReadOnlyList<string>? changedFiles = null, string? immutableResultRef = null)
+        string? integrationRef, IReadOnlyList<string>? changedFiles = null, string? immutableResultRef = null,
+        Func<string?, IReadOnlyList<string>?>? changedFilesAtTarget = null, string? publishedCommit = null,
+        CancellationToken ct = default)
     {
         var hold = review.PlanReaderHold;
         // Select checks from the same bytes used by the compatibility decision.
@@ -132,8 +134,12 @@ public sealed partial class RemoteReviewPlanBuilder
             || !MonolithTransitionAdapter.ReviewPlanReaderMayBuild(hold, _reviewBaseReaderVersion, inventory.Revision)))
             throw new ReviewPlanInputUnconfirmedException();
 
-        var plan = Build(task, repositoryPath, projectSettings, integrationRef,
-            review.Subject.ExpectedResultSha, changedFiles, immutableResultRef, inventory);
+        var plan = publishedCommit is not null && repositoryPath is not null && integrationRef is not null
+            ? BuildAtPublishedCommit(task, repositoryPath, projectSettings, integrationRef, publishedCommit,
+                review.Subject.ExpectedResultSha, changedFiles ?? changedFilesAtTarget?.Invoke(publishedCommit),
+                immutableResultRef, inventory)
+            : BuildPublished(task, repositoryPath, projectSettings, integrationRef, review.Subject.ExpectedResultSha,
+                changedFiles, immutableResultRef, changedFilesAtTarget, inventory, ct);
         if (inventory is not null && inventory.Revision != ReviewBaseChecks.TryReadInventory(repositoryPath)?.Revision)
             throw new ReviewPlanInputUnconfirmedException();
         return plan;
@@ -229,6 +235,10 @@ public sealed partial class RemoteReviewPlanBuilder
     /// no-change result (<see cref="IsNoChangeResult"/>), so it must come from
     /// a diff against <paramref name="integrationRef"/>.
     /// </param>
+    /// <param name="changedFilesAtTarget">
+    /// Optional Git diff reader for callers that know the immutable result SHA.
+    /// It receives the revision selected for the review plan.
+    /// </param>
     public Contract.ReviewPlanDto Build(
         TaskInfo? task,
         string? repositoryPath,
@@ -236,13 +246,87 @@ public sealed partial class RemoteReviewPlanBuilder
         string? integrationRef,
         string? expectedResultSha = null,
         IReadOnlyList<string>? changedFiles = null,
-        string? immutableResultRef = null)
-        => Build(task, repositoryPath, projectSettings, integrationRef, expectedResultSha, changedFiles,
-            immutableResultRef, heldInventory: null);
+        string? immutableResultRef = null,
+        Func<string?, IReadOnlyList<string>?>? changedFilesAtTarget = null,
+        CancellationToken ct = default)
+        => BuildPublished(task, repositoryPath, projectSettings, integrationRef, expectedResultSha, changedFiles,
+            immutableResultRef, changedFilesAtTarget, heldInventory: null, ct);
 
-    private Contract.ReviewPlanDto Build(
+    private Contract.ReviewPlanDto BuildPublished(
         TaskInfo? task, string? repositoryPath, ProjectSettings? projectSettings, string? integrationRef,
         string? expectedResultSha, IReadOnlyList<string>? changedFiles, string? immutableResultRef,
+        Func<string?, IReadOnlyList<string>?>? changedFilesAtTarget,
+        ReviewBaseChecks.InventorySnapshot? heldInventory, CancellationToken ct)
+    {
+        if (_git is null || repositoryPath is null || integrationRef is null
+            || !_git.HasOriginRemote(repositoryPath))
+            return BuildCore(task, repositoryPath, projectSettings, integrationRef, null,
+                expectedResultSha, changedFiles ?? changedFilesAtTarget?.Invoke(integrationRef), immutableResultRef,
+                heldInventory);
+
+        var targetBranch = TaskIntegrationBranch.Name(integrationRef);
+        var published = _git.FetchPublishedIntegrationTip(repositoryPath, targetBranch, ct);
+        if (published is null)
+            return WaitingForPublishedPlan(integrationRef, $"Could not fetch origin/{targetBranch} for the review plan.");
+
+        return BuildAtPublishedCommit(task, repositoryPath, projectSettings, integrationRef, published,
+            expectedResultSha, changedFiles ?? changedFilesAtTarget?.Invoke(published), immutableResultRef, heldInventory);
+    }
+
+    internal Contract.ReviewPlanDto BuildAtPublishedCommit(
+        TaskInfo? task, string repositoryPath, ProjectSettings? settings, string integrationRef, string published,
+        string? resultSha, IReadOnlyList<string>? changedFiles = null, string? resultRef = null,
+        ReviewBaseChecks.InventorySnapshot? heldInventory = null)
+    {
+        var git = _git!;
+        if (string.Equals(git.ReadHeadShaAt(repositoryPath), published, StringComparison.OrdinalIgnoreCase)
+            && CommitCandidateGate.ReadDirtyPaths(repositoryPath) is { Count: 0 })
+            return BuildCore(task, repositoryPath, settings, integrationRef, published, resultSha, changedFiles, resultRef,
+                heldInventory);
+
+        // The developer checkout may contain unpublished command definitions or
+        // fixed checks. Read the plan at the same commit the executor will verify.
+        DirectoryInfo directory;
+        try { directory = Directory.CreateTempSubdirectory("review-plan-"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger?.LogWarning(ex, "Could not create a temporary review worktree for {PublishedCommit}", published);
+            return WaitingForPublishedPlan(integrationRef, $"Could not open published target {published} for the review plan.");
+        }
+        var worktree = Path.Combine(directory.FullName, "target");
+        var added = false;
+        try
+        {
+            added = git.WorktreeAddDetached(repositoryPath, worktree, published).Success;
+            return added
+                ? BuildCore(task, worktree, settings, integrationRef, published, resultSha, changedFiles, resultRef,
+                heldInventory)
+                : WaitingForPublishedPlan(integrationRef, $"Could not open published target {published} for the review plan.");
+        }
+        finally
+        {
+            try
+            {
+                if ((!added && !File.Exists(Path.Combine(worktree, ".git")))
+                    || git.WorktreeRemove(repositoryPath, worktree).Success)
+                    directory.Delete(recursive: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger?.LogWarning(ex, "Could not remove temporary review worktree at {Worktree}", worktree);
+            }
+        }
+    }
+
+    private static Contract.ReviewPlanDto WaitingForPublishedPlan(string integrationRef, string reason)
+        => new([V1ReviewPlaneEndpoints.CompletionOnlyCommand()], ["completion"], IntegrationRef: integrationRef)
+        {
+            PublishedPlanWaitReason = reason,
+        };
+
+    private Contract.ReviewPlanDto BuildCore(
+        TaskInfo? task, string? repositoryPath, ProjectSettings? projectSettings, string? integrationRef,
+        string? published, string? expectedResultSha, IReadOnlyList<string>? changedFiles, string? immutableResultRef,
         ReviewBaseChecks.InventorySnapshot? heldInventory)
     {
         // AGT-3077: every plan shape carries the repository visibility, so a
@@ -250,17 +334,17 @@ public sealed partial class RemoteReviewPlanBuilder
         // a read credential for it. AGT-3408: what GitHub reports through the
         // App joins the project setting; GitHub's "private" always holds.
         var fixedCheckWarnings = new List<ReviewBaseChecks.Warning>();
-        var plan = WithVerifyDefinition(task, BuildPlan(task, repositoryPath, projectSettings, integrationRef,
+        var planRevision = published ?? integrationRef;
+        var plan = WithVerifyDefinition(task, BuildPlan(task, repositoryPath, projectSettings, planRevision,
                 expectedResultSha, changedFiles, immutableResultRef, heldInventory, fixedCheckWarnings) with
             {
                 Quarantines = task is null ? [] : _postMergeMode?.ReadState(task.ProjectName)?.Quarantines ?? [],
                 PrivateRepository = task is not null && _visibility is not null
                     ? _visibility.IsPrivate(task, projectSettings)
                     : Contract.ReviewRepositoryAccessPolicy.IsPrivate(projectSettings?.RepositoryVisibility),
-                PlanCommitSha = repositoryPath is not null && integrationRef is not null
-                    ? Git(repositoryPath, "rev-parse", "--verify", integrationRef + "^{commit}")
-                    : null,
-            }, repositoryPath, projectSettings?.BuildProfile, integrationRef,
+                PlanCommitSha = published,
+                IntegrationRef = integrationRef,
+            }, repositoryPath, projectSettings?.BuildProfile, planRevision,
             changedFiles, immutableResultRef ?? (task is null ? null : ReviewSubjectStore.Read(task.FolderPath)?.ImmutableResultRef));
         // RemoteReview:ParallelToolSteps=false leaves every plan serial, for a
         // fleet whose review executors predate the tool-step scheduler.

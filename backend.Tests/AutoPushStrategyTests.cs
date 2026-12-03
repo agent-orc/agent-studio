@@ -124,7 +124,8 @@ public sealed class AutoPushStrategyTests : IDisposable
         File.WriteAllText(Path.Combine(sessionLogs, "session-events.jsonl"),
             System.Text.Json.JsonSerializer.Serialize(new SessionEvent
             {
-                Ts = DateTime.UtcNow.AddSeconds(-1), Kind = "start", Cli = "codex"
+                Ts = DateTime.UtcNow.AddSeconds(-1), Kind = "start", Cli = "codex",
+                Cwd = _repoRoot, AutoCommitBaseline = new(_repoRoot, [])
             }) + Environment.NewLine);
         File.WriteAllText(Path.Combine(_repoRoot, "immediate.txt"), "push me\n");
         var queue = new CompletedPushQueue();
@@ -160,7 +161,8 @@ public sealed class AutoPushStrategyTests : IDisposable
         File.WriteAllText(Path.Combine(sessionLogs, "session-events.jsonl"),
             System.Text.Json.JsonSerializer.Serialize(new SessionEvent
             {
-                Ts = DateTime.UtcNow.AddSeconds(-1), Kind = "start", Cli = "codex"
+                Ts = DateTime.UtcNow.AddSeconds(-1), Kind = "start", Cli = "codex",
+                Cwd = _repoRoot, AutoCommitBaseline = new(_repoRoot, [])
             }) + Environment.NewLine);
         File.WriteAllText(Path.Combine(_repoRoot, "lineage.txt"), "must integrate through develop\n");
         var queue = new CompletedPushQueue();

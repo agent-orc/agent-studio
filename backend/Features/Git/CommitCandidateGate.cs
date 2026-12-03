@@ -194,7 +194,7 @@ public sealed class CommitCandidateGate
         if (request.RequireTaskWorktree)
             ValidateWorktree(request, root, branch, findings);
 
-        var dirty = EnumerateDirty(root);
+        var dirty = ReadDirtyPaths(root) ?? [];
         var expected = request.ExpectedPaths is { Count: > 0 }
             ? request.ExpectedPaths.Select(NormalizePath).ToHashSet(StringComparer.Ordinal)
             : null;
@@ -550,10 +550,10 @@ public sealed class CommitCandidateGate
         }
     }
 
-    private static IReadOnlyList<(string Path, string Status)> EnumerateDirty(string root)
+    internal static IReadOnlyList<(string Path, string Status)>? ReadDirtyPaths(string root)
     {
-        var result = Git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=no");
-        if (result.Code != 0) return [];
+        var result = Git(root, "--no-optional-locks", "status", "--porcelain=v1", "-z", "--untracked-files=all", "--ignored=no");
+        if (result.Code != 0) return null;
         var tokens = result.Output.Split('\0', StringSplitOptions.RemoveEmptyEntries);
         var found = new Dictionary<string, string>(StringComparer.Ordinal);
         for (var i = 0; i < tokens.Length; i++)
