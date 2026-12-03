@@ -357,6 +357,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
     [InlineData(true, 0)]
     [InlineData(true, 2)]
     [InlineData(false, null)]
+    [InlineData(true, null)]
     public async Task Refused_publication_recovery_parks_once_only_if_the_budget_is_exhausted(
         bool alwaysRefuse, int? unavailableRefChecks)
     {
@@ -411,7 +412,8 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             Assert.True(Directory.Exists(workspace.RepoPath));
 
             Directory.Move(offlineOrigin, origin);
-            File.Delete(hook);
+            if (!alwaysRefuse)
+                File.Delete(hook);
             await recovery.RecoverAllAsync(default);
             first = DurableRunOutbox.Open(outboxDir, authority);
         }
@@ -431,7 +433,10 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         var schedule = RepositoryPushRecoveryPolicy.Delays;
         var pushDelays = alwaysRefuse ? schedule : schedule.Take(1);
         var proofRetries = unavailableRefChecks ?? schedule.Count;
-        Assert.Equal(pushDelays.Take(1).Concat(schedule.Take(proofRetries)).Concat(pushDelays.Skip(1)), delays);
+        var resumedDelay = unavailableRefChecks is null ? pushDelays.Take(1) : Enumerable.Empty<TimeSpan>();
+        Assert.Equal(
+            pushDelays.Take(1).Concat(schedule.Take(proofRetries)).Concat(resumedDelay).Concat(pushDelays.Skip(1)),
+            delays);
         var failedChecks = unavailableRefChecks ?? schedule.Count + 1;
         Assert.Equal(failedChecks,
             log.Count(line => line.StartsWith("worktree-push-proof-unavailable ", StringComparison.Ordinal)));
@@ -439,6 +444,13 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             log.Count(line => line.StartsWith("worktree-push-refused ", StringComparison.Ordinal)));
         if (alwaysRefuse)
         {
+            var receiptItem = Assert.Single(settled.Items, item => item.Kind == ResultPushReceipt.OutboxKind);
+            Assert.True(receiptItem.Sequence < completion.Sequence);
+            var receipt = Assert.Single(handler.ResultPushEvents);
+            Assert.Equal(ResultPushRefusal.TransientRetriesExhausted, receipt.Refusal);
+            Assert.Equal(ResultPushCustody.LocalWorktreeRetained, receipt.Custody);
+            Assert.Equal(schedule.Count, receipt.Retries);
+            Assert.Equal(0, handler.ResultPushEventsAfterCompletion);
             Assert.Equal(2, handler.CompletionCalls);
             Assert.Equal(1, handler.CompletedRuns);
             Assert.Contains("failed after 5 push attempts", request.Summary);
@@ -841,6 +853,8 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         public EventIngestRequest? LastPartialReport { get; private set; }
         public AgentStudio.TaskServer.Contracts.ArtifactIngestRequest? LastArtifact { get; private set; }
         public int EventCalls { get; private set; }
+        public List<ResultPushReceipt> ResultPushEvents { get; } = [];
+        public int ResultPushEventsAfterCompletion { get; private set; }
         public int OutboxStatusCalls { get; private set; }
         public int CodingProcessCalls { get; private set; }
         public LeaseRenewRequest? LastRenewal { get; private set; }
@@ -982,6 +996,11 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
                 EventCalls++;
                 var body = await request.Content!.ReadAsStringAsync(cancellationToken);
                 var ingest = JsonSerializer.Deserialize<EventIngestRequest>(body, WebJson)!;
+                if (ingest.Kind == $"runner.{ResultPushReceipt.OutboxKind}")
+                {
+                    ResultPushEvents.Add(JsonSerializer.Deserialize<ResultPushReceipt>(ingest.PayloadJson, WebJson)!);
+                    if (CompletionCalls > 0) ResultPushEventsAfterCompletion++;
+                }
                 if (ingest.Kind == "runner.artifact-partial")
                 {
                     PartialReportCalls++;

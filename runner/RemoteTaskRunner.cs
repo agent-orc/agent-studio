@@ -3013,7 +3013,7 @@ public sealed class RemoteTaskRunner
     {
         if (outbox is not null)
         {
-            outbox.RecordResultPush(receipt);
+            await outbox.RecordResultPushAsync(receipt);
             return;
         }
 
