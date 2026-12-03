@@ -134,7 +134,7 @@ public sealed class ProjectTestSelectionTests : IDisposable
         Assert.Equal(["backend-routine", "backend-isolated-routine", "task-server-routine", "orchestrator-engine-routine",
                 "frontend-unit", "docs-check"],
             batch.Audit.SelectedSuites);
-        Assert.Equal(["runner-routine"], batch.Audit.OmittedSuites);
+        Assert.Equal(["tools-contract", "runner-routine"], batch.Audit.OmittedSuites);
     }
 
     [Fact]

@@ -10,6 +10,7 @@ commands:
     - bash scripts/check-release-build.sh
     - bash scripts/npm-frontend.sh run build
   test:
+    - node tools/studio-op/tools-contract.mjs
     - dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
     # AGT-4641: tests that may take their test host down run in their own process.
     - dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
@@ -37,6 +38,10 @@ testSuites:
     category: base
     expectedDurationSeconds: 300
     command: bash scripts/base-product-start.sh
+  - id: tools-contract
+    category: routine
+    expectedDurationSeconds: 30
+    command: node tools/studio-op/tools-contract.mjs
   - id: backend-routine
     category: routine
     expectedDurationSeconds: 1440
@@ -92,6 +97,10 @@ testSuites:
     category: machine-bound
     expectedDurationSeconds: 300
     command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~BatchGateHostStartupCostTests|FullyQualifiedName~BatchGateStartupCostTests)"
+  - id: backend-process-proofs
+    category: machine-bound
+    expectedDurationSeconds: 300
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~RunnerCredentialRenewalEndToEndTests|FullyQualifiedName~GitStaleLockGuardTests)"
   - id: backend-bus-cold-load-and-git-inventory
     category: machine-bound
     expectedDurationSeconds: 60
@@ -108,6 +117,8 @@ testSuites:
 # Build/lint indices address commands above, starting at zero. Unknown paths
 # and * rows select the full inventory. Keep the inventory guard green.
 testSelection:
+  - paths: [tools/studio-op/, frontend/package.json, frontend/package-lock.json]
+    suites: [tools-contract]
   - paths: [frontend/]
     suites: [frontend-unit]
     build: [2]

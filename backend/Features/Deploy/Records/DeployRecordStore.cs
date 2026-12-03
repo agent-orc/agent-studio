@@ -7,8 +7,9 @@ namespace AgentStudio.Deploy;
 public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonFileWriter writer,
     ControlPlaneAuditLog audit, InstanceDeployService instance, GitService git, TimeProvider clock)
 {
+    internal const string FileName = "deploy-records.json";
     private readonly string _path = Path.Combine(configuration["TaskRepository"]
-        ?? throw new InvalidOperationException("TaskRepository is required."), "deployments", "deploy-records.json");
+        ?? throw new InvalidOperationException("TaskRepository is required."), "deployments", FileName);
     private readonly object _gate = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { IgnoreReadOnlyProperties = true };
 

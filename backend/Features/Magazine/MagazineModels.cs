@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
@@ -118,6 +119,7 @@ public sealed record MagazineRevision
     public required string Body { get; init; }
     public IReadOnlyList<MagazineSource> Sources { get; init; } = [];
     public IReadOnlyList<MagazineEditorialItem> Items { get; init; } = [];
+    public MagazinePublication? Publication { get; init; }
 }
 
 /// <summary>
@@ -139,8 +141,17 @@ public sealed record MagazineArticleHead
     public IReadOnlyList<MagazineSource> Sources { get; init; } = [];
     public int BodyBytes { get; init; }
     public int? LeadImportance { get; init; }
+    public string? ResearchOwner { get; init; }
+    public IReadOnlyDictionary<string, MagazinePublication> ResearchDeliveries { get; init; }
+        = new Dictionary<string, MagazinePublication>();
     public bool Pinned { get; init; }
     public DateTime? ArchivedAt { get; init; }
+    /// <summary>
+    /// Owner-attention events derived at each revision boundary (ED-11). Null
+    /// on a head written before ED-11; the store rebuilds it from the
+    /// immutable revisions on first use.
+    /// </summary>
+    public MagazineOwnerAttentionState? OwnerAttention { get; init; }
 }
 
 /// <summary>An article's list metadata, including the current lead importance.</summary>
@@ -190,6 +201,7 @@ public sealed record MagazineArticle(
     string Body)
 {
     public IReadOnlyList<MagazineEditorialItem> Items { get; init; } = [];
+    public MagazinePublication? Publication { get; init; }
     public int? LeadImportance => Items.FirstOrDefault()?.Importance;
 
     [JsonPropertyOrder(-1)]

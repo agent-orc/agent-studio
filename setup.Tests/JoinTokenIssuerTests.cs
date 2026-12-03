@@ -64,7 +64,7 @@ public sealed class JoinTokenIssuerTests
                 Assert.Equal("Bearer", message.Headers.Authorization?.Scheme);
                 Assert.Equal(new string('m', 64), message.Headers.Authorization?.Parameter);
             }
-            if (calls.Count == 3)
+            if (calls.Count >= 3)
             {
                 Assert.Equal("owner-session", message.Headers.GetValues("X-Studio-Session-Token").Single());
                 Assert.NotNull(message.Headers.GetValues(TaskServerProtocol.HeaderName).Single());
@@ -77,19 +77,21 @@ public sealed class JoinTokenIssuerTests
                     Content = JsonContent.Create(new StudioAuthSessionDto("owner-session", "csrf",
                         new StudioAuthStatusDto(false, true))),
                 },
+                "/api/v1/studio/auth/step-up" => new HttpResponseMessage(HttpStatusCode.OK),
                 "/api/v1/management/enrolments" => new HttpResponseMessage(HttpStatusCode.Created)
                 {
-                    Content = JsonContent.Create(Enrollment()),
+                    Content = JsonContent.Create(Enrollment() with { HostId = "physical-host-a" }),
                 },
                 _ => throw new InvalidOperationException("Unexpected request."),
             };
         });
 
-        var issued = await JoinTokenIssuer.IssueAsync(request, client, new FixedClock());
+        var issued = await JoinTokenIssuer.IssueAsync(request, client, new FixedClock(), readStepUpCode: () => "123456");
 
-        Assert.Equal(["/healthz", "/api/v1/studio/auth/login", "/api/v1/management/enrolments"], calls);
+        Assert.Equal(["/healthz", "/api/v1/studio/auth/login", "/api/v1/studio/auth/step-up", "/api/v1/management/enrolments"], calls);
         Assert.Equal("host-a", issued.RunnerId);
         var contents = await File.ReadAllTextAsync(request.OutputFile);
+        Assert.Equal("physical-host-a", JoinTokenCodec.Decode(contents).HostId);
         Assert.DoesNotContain(new string('m', 64), contents);
         Assert.DoesNotContain("owner-session", contents);
         Assert.DoesNotContain(request.OwnerPassword!, contents);

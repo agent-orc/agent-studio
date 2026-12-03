@@ -1,3 +1,4 @@
+using AgentStudio.OrchestrationDecisions;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
@@ -134,6 +135,24 @@ public sealed class AiOperatorDecisionGateway
         ArgumentNullException.ThrowIfNull(payload);
         return MonolithTransitionAdapter.Operator(payload);
     }
+
+    // Capacity measurements and restore requests are local to the capacity writer.
+    internal string? ReadCapacityTrialPressure(double? load, double? localLimit, string? gate, double stopLimit)
+        => MonolithTransitionAdapter.CapacityTrialPressure(load, localLimit, gate, stopLimit);
+
+    internal string? StopCapacityTrial(CapacityTrialStopFacts facts)
+        => MonolithTransitionAdapter.CapacityTrialStop(facts);
+
+    // Synchronous authorization at the receiving host. This fence applies to
+    // every application, including an Engine-authorized background decision.
+    internal OperatorAdmissionDecision AdmitOperatorRequest(OperatorAdmissionFacts facts)
+        => MonolithTransitionAdapter.OperatorAdmission(facts);
+
+    internal static string? ConfirmExactOperatorChange(OperatorExactChangeFacts facts)
+        => MonolithTransitionAdapter.ConfirmExactOperatorChange(facts);
+
+    internal OperatorReviewScore ReviewOperatorFamily(IReadOnlyList<OperatorReviewCase> cases, DateTimeOffset now)
+        => MonolithTransitionAdapter.OperatorFamilyReview(cases, now);
 
     /// <summary>
     /// A subject key that names the exact facts: unchanged facts map to the

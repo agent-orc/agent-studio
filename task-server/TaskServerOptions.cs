@@ -13,10 +13,12 @@ public sealed class TaskServerOptions
     public string? QuotaAdmissionBearerToken { get; set; }
     /// <summary>Require the installation routing authority for coding and agent review claims.</summary>
     public bool ModelRouteAdmissionEnabled { get; set; }
+    public int ReviewCapabilityBlockerMinutes { get; set; } = AgentStudio.OrchestrationDecisions.ReviewCapabilityBlockerPolicy.DefaultMinutes;
     public int MinimumLeaseSeconds { get; set; } = 30;
     public int MaximumLeaseSeconds { get; set; } = 900;
     /// <summary>Shadow is the default. Canary admission requires an explicit operator switch.</summary>
     public string DynamicPlacementMode { get; set; } = "shadow";
+    public string? DynamicPlacementCanaryProjectId { get; set; }
     public string[] DynamicPlacementCanaryHostIds { get; set; } = [];
     public int DynamicPlacementWarmPreferenceSeconds { get; set; } = 30;
     /// <summary>

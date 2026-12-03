@@ -205,7 +205,7 @@ internal static class ProductSetup
         {
             var preflightUser = parsed.Passthrough.SkipWhile(value => value != "--execution-user")
                 .Skip(1).FirstOrDefault() ?? Environment.GetEnvironmentVariable("SUDO_USER");
-            if (preflightUser == "root") preflightUser = null;
+            if (preflightUser == "root" || join?.Attachment is not null) preflightUser = null;
             PrintJourney(journey);
             var findings = PreflightPolicy.Evaluate(journey, target, await PreflightProbe.ObserveAsync(
                 journey, target, authorityUrl, ContactsAuthority(mode, relocation), backupPath,
@@ -270,6 +270,8 @@ internal static class ProductSetup
         if (plan.Profile == ProductProfile.Delegated)
         {
             var paths = ResolveDelegatedPaths(plan, installDirectory);
+            if (join?.Attachment is not null && command == "install")
+                return await SetupApplication.RunAsync(plan.DelegatedArguments.ToArray(), paths);
             var delegatedRoot = plan.Mode == "agent-host" ? paths.HostConfig : paths.OrchestratorConfig;
             var requestedDelegatedVersion = SetupOptions.NormalizeVersion(Get("--release-version", answers.ReleaseVersion));
             var delegatedVersion = command == "rollback"

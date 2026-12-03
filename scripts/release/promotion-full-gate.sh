@@ -54,6 +54,16 @@ done
 }
 repo=$(cd "$repo" && pwd)
 candidate_sha=$(git -C "$repo" rev-parse HEAD)
+assert_candidate() {
+  local head status
+  head=$(git -C "$repo" rev-parse HEAD)
+  status=$(git -C "$repo" status --porcelain --untracked-files=all)
+  if [[ "$head" != "$candidate_sha" || -n "$status" ]]; then
+    printf '[promotion-full-gate] candidate %s changed or has uncommitted inputs\n' "$candidate_sha" >&2
+    return 1
+  fi
+}
+assert_candidate
 verdict_digest=
 verdict_header=
 suite_attempted=0
@@ -135,6 +145,13 @@ printf '[promotion-full-gate] dotnet=%s\n' "$(dotnet --version)"
 printf '[promotion-full-gate] node=%s\n' "$(node --version)"
 printf '[promotion-full-gate] npm=%s\n' "$(cd "$repo/frontend" && corepack npm --version)"
 
+# A T4 suite verdict does not supply the tools contract receipt. The check
+# validates its own evidence against this checkout and the current toolchain.
+suite_attempted=1
+run_at "$repo" 'Tools contract (studio-op)' \
+  node tools/studio-op/tools-contract.mjs
+suite_attempted=0
+
 run_at "$repo" 'Locked dependency identity guard' \
   bash scripts/release/locked-restore.test.sh
 run_at "$repo" '.NET solution restore' \
@@ -178,7 +195,7 @@ if ((reuse == 0)); then
       --logger 'console;verbosity=normal'
 fi
 run_at "$repo/frontend" 'Frontend lint' \
-  corepack npm run lint:ci
+  corepack npm run lint
 run_at "$repo/frontend" 'Frontend type-check' \
   corepack npm run typecheck
 if ((reuse == 0)); then
@@ -187,6 +204,7 @@ if ((reuse == 0)); then
 fi
 run_at "$repo/frontend" 'Frontend production build' \
   corepack npm run build
+assert_candidate
 
 if ((reuse)); then printf '\nPROMOTION_FULL_GATE=reused\n'; fi
 printf 'PROMOTION_FULL_GATE=passed\n'

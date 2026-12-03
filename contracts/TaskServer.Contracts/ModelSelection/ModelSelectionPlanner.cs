@@ -306,7 +306,7 @@ public static class ModelSelectionPlanner
     public static ClaimRouteSelection ClaimRoute(
         MechanicalFreshRunRoute? mechanicalRoute,
         ContinuationIntentProjection? continuationIntent,
-        ProviderModelFallback? providerFallback, SelectionResult? modelSelection = null)
+        ProviderModelFallback? providerFallback, SelectionResult? modelSelection = null, SelectionPins? primaryRoute = null)
     {
         if (modelSelection is { ShouldLaunch: true })
             return new(modelSelection.Route.CliType, modelSelection.Route.Model, modelSelection.Route.ThinkingLevel,
@@ -317,6 +317,9 @@ public static class ModelSelectionPlanner
             return new(mechanicalRoute.CliType, mechanicalRoute.Model, mechanicalRoute.ThinkingLevel,
                 CleanContext: true, HasRoute: true);
         var selected = continuationIntent is { Receipt.ExplicitSelection: true } intent ? intent : null;
+        if (selected is null && providerFallback is null && primaryRoute is not null)
+            return new(primaryRoute.CliType, primaryRoute.Model, primaryRoute.ThinkingLevel,
+                CleanContext: false, HasRoute: true);
         var fields = selected?.Selection;
         var fallback = selected is null ? providerFallback : null;
         return new(
@@ -543,7 +546,7 @@ public static class ModelSelectionPlanner
             var constrainedWindow = primarySnapshot?.Windows
                 .Where(window => window.UsedPct is not null)
                 .OrderByDescending(window => window.UsedPct!.Value
-                    / Math.Max(1, caps.GetCap(cli, window.Label)))
+                    / Math.Max(1, caps.GetCap(cli, window.Label, primarySnapshot?.SubscriptionKey, window.ResetAt)))
                 .FirstOrDefault();
             var usedWindow = route.PrimaryCap.WindowLabel ?? constrainedWindow?.Label;
             var usedPct = route.PrimaryCap.Blocked
@@ -701,7 +704,7 @@ public static class ModelSelectionPlanner
         if (facts.NowUtc - active.At < TimeSpan.FromMinutes(facts.MinDwellMinutes)) return true;
         return !snapshot.Windows.Where(w => w.UsedPct is not null).Any()
             || snapshot.Windows.Where(w => w.UsedPct is not null)
-                .Any(w => w.UsedPct!.Value > facts.Caps.GetCap(cli, w.Label) - facts.ReturnBelowCapPoints);
+                .Any(w => w.UsedPct!.Value > facts.Caps.GetCap(cli, w.Label, snapshot.SubscriptionKey, w.ResetAt) - facts.ReturnBelowCapPoints);
     }
 
     /// <summary>A hard pin never switches; it waits.</summary>
@@ -728,7 +731,13 @@ public static class ModelSelectionPlanner
 
     private sealed class ReservedCaps(IQuotaCapTable caps, int reserve) : IQuotaCapTable
     {
-        public int GetCap(string cliType, string windowLabel) => SelectionQuotaMath.EffectiveCap(caps.GetCap(cliType, windowLabel), reserve);
+        public int GetCap(string cliType, string windowLabel) => GetCap(cliType, windowLabel, null);
+
+        public int GetCap(string cliType, string windowLabel, string? subscriptionKey) =>
+            SelectionQuotaMath.EffectiveCap(caps.GetCap(cliType, windowLabel, subscriptionKey), reserve);
+
+        public int GetCap(string cliType, string windowLabel, string? subscriptionKey, DateTime? resetAt) =>
+            SelectionQuotaMath.EffectiveCap(caps.GetCap(cliType, windowLabel, subscriptionKey, resetAt), reserve);
     }
 
     private static SelectionRoute PrimaryRoute(
@@ -750,15 +759,16 @@ public static class ModelSelectionPlanner
         var route = tier.VendorOverrides.Values
             .Append(new ModelRoutingVendorOverride { Model = tier.Model, ThinkingLevel = tier.ThinkingLevel });
         return route.Any(candidate =>
-            string.Equals(FamilyEquivalent(normalizeModelId(candidate.Model)), FamilyEquivalent(model), StringComparison.OrdinalIgnoreCase)
+            string.Equals(NormalizeModelForFloor(normalizeModelId(candidate.Model)), NormalizeModelForFloor(model), StringComparison.OrdinalIgnoreCase)
             && ThinkingAtLeast(thinkingLevel, candidate.ThinkingLevel));
     }
 
     /// <summary>Older generations count as their current family for the floor check.</summary>
-    private static string FamilyEquivalent(string? value) => value switch
+    public static string NormalizeModelForFloor(string? value) => value switch
     {
-        "claude-opus-4-8" or "claude-opus-4-7" or "claude-opus-4-6" or "claude-opus-4-5" => "claude-opus-5",
-        "claude-sonnet-4-6" or "claude-sonnet-4-5" => "claude-sonnet-5",
+        "claude-opus-5" or "claude-opus-4-8" or "claude-opus-4-7" or "claude-opus-4-6" or "claude-opus-4-5" => ClaudeCliRelease.Opus55,
+        "claude-sonnet-5" or "claude-sonnet-4-6" or "claude-sonnet-4-5" => ClaudeCliRelease.Sonnet55,
+        "claude-haiku-4-5" => ClaudeCliRelease.Haiku55,
         "gpt-5.6-sol" or "gpt-6-sol" or "gpt-6.1-sol" => CodexRoutingPolicy.StandardModel,
         "gpt-5.6-luna" => "gpt-6-luna",
         _ => value ?? string.Empty,

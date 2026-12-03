@@ -210,7 +210,13 @@ persona item store, then the Agent Message Bus as `Persona` messages. The
 importance service owns factor scoring, confidence caps, floors and urgency
 history. Admission refusals publish an immutable stub report with coverage,
 budget use and open items plus typed fact floors without a model call. The
-persona instance id and role id remain separate in the lease,
+stub keeps its own report ID and rating when a later sweep admits the same
+occurrence. A valid completion records its usage on that occurrence and
+publishes a separate report with its own findings, sources and rating. Pending
+publication resumes on the Watcher sweep or a repeat delivery of the same
+lease. Team Reports shows both records. Only completed reports count toward
+punctuality, and the weekly issue keeps refusal notices in the colophon.
+The persona instance id and role id remain separate in the lease,
 receipt, item and bus participant.
 Weekly investigation leases require thoroughness 4 or 5, one in-scope local
 repository checkout and a 15-minute cap. The runner clones into a fresh
@@ -403,6 +409,36 @@ for the canary, drain, and rollback sequence. Linux per-attempt containers are
 the subsequent DP-S3 executor slice; DP-S2 retains the current process and
 cgroup executor.
 
+### Shared physical launch limits (AGT-4404)
+
+Set `physicalReservation.resources` on the physical parent's runtime capacity
+profile to enable CPU, memory, and process ceilings. Supply `memoryBytes`,
+`tasksMax`, `memoryBytesPerHalfCore`, and `tasksPerHalfCore`. When an SSH
+bridge gate can run on the machine, keep its full verified CPU, memory and
+task ceilings excluded as `bridgeGateHalfCores`, `bridgeGateMemoryBytes`,
+and `bridgeGateTasksMax`, including while idle. The bridge keeps its existing
+transport and gate controls. Budget operating system and control-plane work
+outside these workload limits.
+
+Coding preparation and detached coding and review workers use the pinned
+grant in a delegated Linux cgroup v2 leaf. Claimed gate commands and the
+post-merge test envelope share the gate attempt's leaf. Post containers use
+the pinned grant at the existing container launch boundary. Configure the
+role unit with `Delegate=cpu pids memory` and `DelegateSubgroup=daemon` where
+it uses delegated process execution. The adapter acknowledges a version only
+after its launch check. A failed probe or apply holds new claims on the role
+and logs `physical-launch-not-applied`; existing attempts retain their grant
+and may renew and settle. An allocation cached before restart is never
+sufficient evidence of application.
+
+The host-agent attempt inventory keeps grants for attempts with unverified
+process identity, groups their totals by physical parent and reports observed
+effective cgroup ceilings where readable. Sample the inventory while work is
+active. The per-process-role journal also records effective ceilings and CPU
+throttle counters before removing the cgroup. The inventory covers the
+configured role roots visible to that host agent, so reconcile inventories
+from separate agents by physical parent and add the fixed bridge reserve.
+
 ### Gate adapter
 
 The optional `gate` block starts the existing `RemoteGateDaemon` in its own
@@ -414,9 +450,11 @@ project policy. The gate daemon uses the same capability registry as the other
 roles and publishes `gate-executor`, `gate:post-merge`, `gate:git`, and
 `gate:source-bundle`.
 
-On Linux the supervisor compares the device and inode of state directories to
-detect bind mount aliases. For a path that does not exist yet, it compares the
-nearest existing directory and the remaining path.
+On Linux and macOS the supervisor compares filesystem identities and follows
+parent traversal in symlink targets in filesystem order. This also detects
+Linux bind mount aliases. For a path that does not exist yet, it compares the
+nearest existing directory and the remaining path. On a case-insensitive macOS
+volume this also rejects aliases whose remaining paths differ only by case.
 
 The host inventory projects both durable gate claims, including the post-merge
 lane. A role drain closes new admission after any request already in flight,
@@ -1500,6 +1538,14 @@ unreported claim expires with its lease and is queued again.
   is evaluated first and always describes the already claimed run. Capability
   matching never rewrites the card's model or thinking selection; those remain
   governed by [the model-routing policy](model-routing-policy.md).
+- Task Server's `POST /api/v1/runners/{runnerId}/claims` includes the saved CLI,
+  model, and thinking level in `primaryRoute` when the card has a saved CLI
+  and the response has no `modelSelection`. The runner uses `primaryRoute`
+  after any mechanical fresh route, explicit continuation selection, or
+  provider-rejection fallback. For a CLI-only pin, the claim requires fresh,
+  ready CLI execution and provider authentication from the claiming runner
+  instance. A runner missing either capability skips the card before lease
+  acquisition. Named models follow the model acceptance rules.
 - Remote provider credentials use one protected host file,
   `/etc/agent-runner/provider-auth.env`, for every provider. It is installed as
   `root:agent` mode `640`, loaded by both Coding and Review units after their
@@ -2732,7 +2778,7 @@ unreported claim expires with its lease and is queued again.
   `$RUNNER_WORKDIR/outbox/<run-attempt-id>/`. `runner/GitWorkspace` first commits
   dirty work, preserves the moving salvage ref without force push, and publishes
   the exact result to
-  `refs/heads/agent-studio/results/<run-attempt-id>/<result-sha>`. Cleanup then requires
+  `refs/heads/agent-studio/results/<run-attempt-id>/fence-<fence>/<result-sha>`. Cleanup then requires
   the Task Server acknowledgement for the matching canonical envelope digest.
   Git retries remote refusals such as `[remote rejected] (failed)` and transient
   server faults for each salvage or result ref after 30 seconds, 2 minutes,
@@ -2754,13 +2800,22 @@ unreported claim expires with its lease and is queued again.
   standalone Task Server parks it in Human Review using the recovery message.
   Other transfer failures stay `transfer-recovery` and consume no coding or
   completion budget.
-- Compatibility remote teardown is fail-closed at the older artifact-upload
-  boundary too. Git salvage protects source changes only; it does not collect
-  the runner's external `JOB_RESULTS_DIR` or the Studio task folder. Therefore
-  the final recursive result upload, exact path acknowledgement, and server-side
-  `status.md` generation all precede `GitWorkspace` teardown. A transfer error
-  retains the checkout instead of converting missing evidence into a normal
-  completion.
+- On the compatibility route, the runner reserves completion under the
+  current fence, saves the verified teardown before removing the checkout, and
+  transfers bounded evidence per file. It records a partial outcome if any
+  file cannot transfer. The slot then stores the exact request to
+  `/api/runner/completion` before sending it. The server holds that attempt
+  through its card disposition and durably records the response. A replacement
+  daemon can replay the request after the running lease expires or the server
+  drops its reply. Inactivity recovery waits while the attempt owns completion.
+- On v1, the outbox takes over when it journals the immutable result. The
+  replacement daemon sends the original completion or reconstructs it from the
+  saved completion details. It keeps pending artifact evidence for replay
+  under the original fence. While completion is pending after an acknowledged
+  result handoff, lease release and both unknown-attempt resolutions
+  (`requeue` and human review) return HTTP 409 with code `completion-pending`.
+  Recovery must replay the original fenced completion. Both routes confirm
+  current authority before launching a worker for a fresh claim.
 - The compatibility Remote completion boundary also fails closed when an older
   Runner reports any coding terminal without a complete `ResultSha`, `BaseSha`,
   `ImmutableResultRef`, and `ArtifactManifestDigest` envelope. This includes
@@ -3063,6 +3118,11 @@ epoch-scoped count sees it as well. A requeue, a `/continue`, or a sweep never
 refills the budget. Every orchestrator path that starts a new reissue checks
 this lifetime budget at its common Ready move, including deterministic gates.
 Remote Review checks it before settling a finding or concern continuation.
+The fix-round sweep honors an engine `DegradeWithFollowUp` decision for the
+same settled review attempt, including when a review limit is reached before
+the card-wide cap. It displays the engine's reason with the used and allowed
+rounds for the limit that was reached. A later review attempt has its own
+disposition.
 At exhaustion, non-test findings move to one linked follow-up and test or
 evidence blocks move to Escalated with a timeline receipt that names used and
 allowed rounds and the open aspects. The local aspect path uses the same

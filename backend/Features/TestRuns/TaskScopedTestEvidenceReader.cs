@@ -119,7 +119,7 @@ internal static class TaskScopedTestEvidenceReader
         var verdictRows = ReadTable(text, "## Aspect verdicts")
             .Where(columns => columns.Count >= 4 && !IsTableHeader(columns))
             .Select(columns => columns.Count >= 6
-                ? new ReviewVerdictRow(MarkdownLinkLabel(columns[0]), columns[1], columns[2], columns[5], columns[3])
+                ? new ReviewVerdictRow(MarkdownLinkLabel(columns[0]), columns[1], columns[2], columns[5], columns[3], columns.Count >= 7 ? columns[6] : null)
                 : new ReviewVerdictRow(MarkdownLinkLabel(columns[0]), columns[1], columns[2], columns[3]))
             .ToList();
         var commandRows = ReadTable(text, "## Command evidence")
@@ -351,7 +351,8 @@ internal static class TaskScopedTestEvidenceReader
     }
 
     private static IReadOnlyList<string> ParseTableRow(string line) =>
-        line.Trim('|').Split('|').Select(value => value.Trim()).ToList();
+        System.Text.RegularExpressions.Regex.Split(line.Trim('|'), @"(?<!\\)\|")
+            .Select(value => value.Trim().Replace(@"\|", "|", StringComparison.Ordinal)).ToList();
 
     private static IEnumerable<IReadOnlyList<string>> ReadTable(string text, string heading)
     {
@@ -547,7 +548,8 @@ internal sealed record ReviewVerdictRow(
     string Status,
     string Classification,
     string Summary,
-    string? EvidenceChecked = null);
+    string? EvidenceChecked = null,
+    string? Reviewer = null);
 
 /// <summary>
 /// Plain facts parsed from one <c>remote-review-grade-*.md</c> report:

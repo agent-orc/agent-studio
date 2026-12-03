@@ -332,7 +332,6 @@ fixed-date backend.Tests/FileGenerationIndexTests.cs
 fixed-date backend.Tests/FixtureFilterTests.cs
 fixed-date backend.Tests/Fixtures/UpdateService/FakeBackendHarness.cs
 fixed-date backend.Tests/FollowUpAdmissionPolicyTests.cs
-fixed-date backend.Tests/GateEnvironmentRetryServiceTests.cs
 fixed-date backend.Tests/GateEnvironmentReviewLookupTests.cs
 fixed-date backend.Tests/GateResultCachePolicyTests.cs
 fixed-date backend.Tests/GeminiEventAdapterTests.cs
