@@ -19,6 +19,7 @@ public sealed record ReviewAspectVerdict
     public required string Status { get; init; }
     public string Classification { get; init; } = "";
     public string Summary { get; init; } = "";
+    public string? Reviewer { get; init; }
 }
 
 /// <summary>
@@ -234,6 +235,7 @@ public static class ReviewProjectionReader
                 Status = row.Status,
                 Classification = row.Classification,
                 Summary = row.Summary,
+                Reviewer = string.IsNullOrEmpty(row.Reviewer) ? null : row.Reviewer,
             })
             .ToList(),
         SubjectSha = fact.Commit,

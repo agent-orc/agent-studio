@@ -726,6 +726,8 @@ public class TaskRunnerService : BackgroundService
         _executionAdmission?.Demand(ExecutionAdmissionPath.Start);
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) throw new TaskOperationException("Job not found", 404);
+        if (MonolithTransitionAdapter.IsInstallationAssignment(info.CreationSource))
+            throw new TaskOperationException(AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal, 409);
 
         var runner = _runners.Values.FirstOrDefault(r => r.Entry.Name == info.ProjectName);
         if (runner == null) throw new TaskOperationException($"No runner configured for project '{info.ProjectName}' - check RootPath in WatchPaths config", 400);
@@ -789,6 +791,8 @@ public class TaskRunnerService : BackgroundService
         _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) throw new TaskOperationException("Job not found", 404);
+        if (MonolithTransitionAdapter.IsInstallationAssignment(info.CreationSource))
+            throw new TaskOperationException(AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal, 409);
 
         // Boundary validation before any mutation (AGT-2795): a concept or
         // planning card whose follow-up reads as a code-change request is

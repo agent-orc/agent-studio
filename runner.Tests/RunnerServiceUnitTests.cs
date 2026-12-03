@@ -81,7 +81,7 @@ public sealed class RunnerServiceUnitTests
             .Select(line => line.Trim())
             .ToArray();
 
-        Assert.Contains("Delegate=cpu pids", lines);
+        Assert.Contains("Delegate=cpu pids memory", lines);
         Assert.Contains("DelegateSubgroup=daemon", lines);
     }
 

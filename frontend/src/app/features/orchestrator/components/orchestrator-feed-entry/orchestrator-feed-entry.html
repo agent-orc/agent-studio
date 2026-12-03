@@ -43,6 +43,18 @@
       }
     </span>
     <span class="feed-entry__actions">
+      @if (item.magazine; as article) {
+        <span class="feed-entry__owner-meta"
+              data-testid="orchestrator-entry-owner-items"
+              [cacTooltip]="article.status === 'open' ? 'Requests for you in this revision' : 'No longer actionable: ' + article.status">
+          {{ ownerMeta(article) }}
+        </span>
+        <a class="feed-entry__task-link"
+           data-testid="orchestrator-entry-magazine"
+           [href]="magazineLink(article)"
+           [attr.aria-label]="'Open revision ' + article.revision + ' of ' + article.title"
+           (click)="$event.stopPropagation()">Revision {{ article.revision }}</a>
+      }
       @if (item.testingUndoSequence && auth.status()?.user?.role === 'owner') {
         <button type="button" class="btn" [disabled]="undone()" [appPendingButton]="undoBusy()" pendingLabel="Undoing…" (click)="undo($event)">{{ undone() ? 'Restored' : 'Undo' }}</button>
       }

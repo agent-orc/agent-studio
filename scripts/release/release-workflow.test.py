@@ -53,6 +53,16 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn("name: release-candidate-${{ github.sha }}", self.jobs["release-candidate"])
         self.assertIn("workflow_dispatch", self.source)
 
+    def test_tools_contract_blocks_release_build_and_uploads_receipt(self):
+        release_job = self.jobs["test-build-release"]
+        tools_step = release_job.split("- name: Tools contract (studio-op)\n", 1)[1].split("- name:", 1)[0]
+        self.assertIn("run: node tools/studio-op/tools-contract.mjs", tools_step)
+        self.assertNotIn("continue-on-error", tools_step)
+        self.assertNotIn("\n        if:", tools_step)
+        self.assertLess(release_job.index(tools_step), release_job.index("- name: Build .NET solution"))
+        self.assertIn("path: artifacts/tools-contract/tools-contract.json", release_job)
+        self.assertIn("test-build-release", self.ancestors("publish-release"))
+
     def test_staged_images_are_promoted_with_rollback_before_release_creation(self):
         self.assertIn("publish-images", self.dependencies("promote-images"))
         self.assertIn("promote-images", self.dependencies("publish-release"))

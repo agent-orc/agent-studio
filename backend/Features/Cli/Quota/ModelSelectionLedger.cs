@@ -45,6 +45,7 @@ public sealed record ModelSelectionEvent
     public bool ProviderFailure { get; init; }
     public bool NearbyResetWait { get; init; }
     public string? AdmissionOutcome { get; init; }
+    public SelectionAccountQuota? AccountQuota { get; init; }
     public ModelSelectionPrice? PricePerMTok { get; init; }
     public int Count { get; init; } = 1;
     public IReadOnlyList<string>? CollapsedIds { get; init; }
@@ -106,6 +107,7 @@ public sealed class ModelSelectionLedger
                     && e.PipelineType == sanitized.PipelineType && e.StepId == sanitized.StepId
                     && e.AttemptId == sanitized.AttemptId && e.Round == sanitized.Round
                     && e.Quota?.SubscriptionKey == sanitized.Quota?.SubscriptionKey
+                    && e.AccountQuota == sanitized.AccountQuota
                     && e.AdmissionOutcome == sanitized.AdmissionOutcome
                     && e.From == sanitized.From && e.To == sanitized.To && e.At.UtcDateTime.Date == sanitized.At.UtcDateTime.Date);
                 if (prior is not null && !string.IsNullOrWhiteSpace(prior.TaskKey))
@@ -194,6 +196,35 @@ public sealed class ModelSelectionLedger
         ProviderFailure = providerFailure, ExecutionProvider = selected.To?.CliType,
         ClosesId = null, CollapsedIds = null, ReturnToPrimaryAt = null,
     });
+
+    internal void RecordCodingStart(string selectionId, DateTime startedAt)
+    {
+        lock (_sync)
+        {
+            if (FindLaunchSelection(selectionId) is not { Consumer: SelectionConsumers.Coding, To.CliType: { } provider } selected)
+                return;
+            Append(new ModelSelectionEvent
+            {
+                Id = "started:" + selected.Id, ExecutionId = selected.Id, Kind = "started", Consumer = selected.Consumer,
+                At = new(DateTime.SpecifyKind(startedAt, DateTimeKind.Utc)), Project = selected.Project, TaskKey = selected.TaskKey,
+                From = selected.From, To = selected.To, ExecutionProvider = provider,
+                Quota = selected.Quota, AccountQuota = selected.AccountQuota,
+            });
+        }
+    }
+
+    internal int? ObservedQuotaStarts(string provider, string? subscription, DateTimeOffset from, DateTimeOffset until)
+    {
+        lock (_sync)
+        {
+            var count = _events.Count(entry => entry.Kind == "started" && entry.At >= from && entry.At < until
+                && entry.ExecutionProvider == provider && (entry.AccountQuota is { } account
+                    ? account.Binding.Provider == provider && account.Binding.SubscriptionKey == subscription
+                    : entry.From?.CliType == provider && entry.Quota?.SubscriptionKey == subscription));
+            // An empty ledger interval does not establish that no process started.
+            return count > 0 ? count : null;
+        }
+    }
 
     public IReadOnlyList<ProviderRoutingUsage> ExecutionUsage(DateTimeOffset since,
         IReadOnlySet<string> projects, bool includeUnscoped = false)
@@ -308,13 +339,17 @@ public sealed class ModelSelectionLedger
     {
         foreach (var prior in _active.Values.Where(prior => prior.Kind == "waiting"
             && prior.Consumer == entry.Consumer && prior.Project == entry.Project
-            && prior.TaskKey == entry.TaskKey && prior.StepId == entry.StepId).ToArray())
+            && prior.TaskKey == entry.TaskKey && prior.StepId == entry.StepId
+            && (entry.AccountQuota is null && prior.AccountQuota is null
+                && entry.Rule != SelectionRules.AccountQuota && prior.Rule != SelectionRules.AccountQuota
+                || prior.Host == entry.Host)).ToArray())
             _active.Remove(prior.Id);
         if (entry.Kind == "waiting") _active[entry.Id] = entry;
         if (entry.Kind is "switched" or "operator-switch")
         {
             foreach (var earlier in _active.Values.Where(e => e.Kind is "switched" or "operator-switch"
-                && e.Consumer == entry.Consumer && e.Project == entry.Project && e.TaskKey == entry.TaskKey).ToArray())
+                && e.Consumer == entry.Consumer && e.Project == entry.Project && e.TaskKey == entry.TaskKey
+                && (entry.AccountQuota is null && e.AccountQuota is null || e.Host == entry.Host)).ToArray())
                 _active.Remove(earlier.Id);
             _active[entry.Id] = entry;
         }

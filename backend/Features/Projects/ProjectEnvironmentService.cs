@@ -1229,7 +1229,7 @@ public sealed partial class ProjectEnvironmentService
             if (!Directory.Exists(root)) return null;
             var now = _clock.GetUtcNow().UtcDateTime;
             var states = new List<(string Project, State State)>();
-            foreach (var file in Directory.EnumerateFiles(root, "*.json").Order(StringComparer.Ordinal))
+            foreach (var file in EnvironmentStateFiles(root).Order(StringComparer.Ordinal))
             {
                 var project = Uri.UnescapeDataString(Path.GetFileNameWithoutExtension(file));
                 var state = Load(project);
@@ -1348,7 +1348,7 @@ public sealed partial class ProjectEnvironmentService
             var root = StoreRoot();
             if (!Directory.Exists(root)) return;
             var now = _clock.GetUtcNow().UtcDateTime;
-            foreach (var file in Directory.EnumerateFiles(root, "*.json").ToArray())
+            foreach (var file in EnvironmentStateFiles(root).ToArray())
             {
                 var project = Uri.UnescapeDataString(Path.GetFileNameWithoutExtension(file));
                 var state = Load(project);
@@ -2006,6 +2006,10 @@ public sealed partial class ProjectEnvironmentService
             throw new ArgumentException("Invalid project.", nameof(project));
         return Uri.EscapeDataString(project.ToLowerInvariant());
     }
+    private static IEnumerable<string> EnvironmentStateFiles(string root)
+        => Directory.EnumerateFiles(root, "*.json").Where(file => Path.GetFileName(file)
+            is not (DeployRecordStore.FileName or StudioReleasesService.ObservationsFileName));
+
     private State Load(string project) => File.Exists(FilePath(project))
         ? JsonSerializer.Deserialize<State>(File.ReadAllText(FilePath(project)), _json) ?? new State() : new State();
     private void Save(string project, State state)

@@ -47,6 +47,29 @@ public static class ProjectOperatorDashboardEndpoints
                 : Results.Ok(response);
         });
 
+        app.MapGet("/api/v1/operations/structure/execution", IResult (
+            HttpContext context, string? project, ProjectRegistry projects, StructureSnapshotService structure) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            // Visibility is evaluated on every read, including older frames and project filters.
+            var visibility = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            bool Visible(string id)
+            {
+                if (!visibility.TryGetValue(id, out var allowed))
+                    visibility[id] = allowed = ProjectAccessAuthorization.AllowsTasks(context, [id], IamPermissions.ProjectRead, projects);
+                return allowed;
+            }
+
+            string? projectId = null;
+            if (!string.IsNullOrWhiteSpace(project))
+            {
+                var record = projects.FindByIdOrDisplayName(project);
+                if (record is null || !Visible(record.Id)) return Results.NotFound();
+                projectId = record.Id;
+            }
+            return Results.Ok(structure.ReadExecution(projectId, Visible));
+        });
+
         app.MapGet("/api/v1/operations/structure/work-placement", async Task<IResult> (
             HttpContext context, string? project, ProjectRegistry projects, ProjectSettingsService projectSettings,
             StructureSnapshotService structure, IConfiguration configuration, ClaimedGateCanaryLedger canary,

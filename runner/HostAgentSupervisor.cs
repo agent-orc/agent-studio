@@ -32,8 +32,21 @@ public sealed record HostAttemptInventoryEntry(
     long Fence,
     long AuthorityEpoch,
     string Phase,
-    int? ProcessId);
-public sealed record HostAttemptInventory(DateTime ObservedAtUtc, IReadOnlyList<HostAttemptInventoryEntry> Attempts);
+    int? ProcessId,
+    PhysicalHostGrant? PhysicalGrant = null,
+    PhysicalCgroupObservation? EffectiveLimits = null,
+    bool ProcessUnknown = false);
+public sealed record HostAttemptInventory(DateTime ObservedAtUtc, IReadOnlyList<HostAttemptInventoryEntry> Attempts)
+{
+    public IReadOnlyList<HostReservationTotals> Reservations => Attempts
+        .Select(attempt => attempt.PhysicalGrant).OfType<PhysicalHostGrant>()
+        .GroupBy(grant => grant.HostId, StringComparer.Ordinal)
+        .Select(host => new HostReservationTotals(host.Key, host.Sum(grant => (long)grant.HalfCores),
+            host.Sum(grant => grant.Limits?.MemoryBytes ?? 0),
+            host.Sum(grant => (long)(grant.Limits?.TasksMax ?? 0)))).ToArray();
+}
+
+public sealed record HostReservationTotals(string PhysicalHostId, long HalfCores, long MemoryBytes, long TasksMax);
 
 /// <summary>
 /// One OS-supervised host service owns the coding and review adapters and
@@ -55,6 +68,8 @@ public static class HostAgentSupervisor
     }
     [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
     private static extern int SendUnixSignal(int pid, int signal);
+    [DllImport("libc", EntryPoint = "readlink", SetLastError = true)]
+    private static extern nint ReadUnixLink(string path, byte[] buffer, nuint size);
 
     public static async Task<int> ExecuteAsync(string[] args, Action<string> log, CancellationToken ct)
     {
@@ -121,14 +136,20 @@ public static class HostAgentSupervisor
         IReadOnlyDictionary<string, RunnerOptions> options, RunnerOptions gate)
     {
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        var linux = OperatingSystem.IsLinux();
-        var gateState = linux ? null : ResolveStateDirectory(gate.StateDir);
-        var gateIdentity = linux ? ReadLinuxStateDirectoryIdentity(gate.StateDir) : default;
+        var useUnixIdentity = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
+        var gateState = useUnixIdentity ? null : ResolveStateDirectory(gate.StateDir);
+        var gateIdentity = useUnixIdentity ? ReadUnixStateDirectoryIdentity(gate.StateDir) : default;
         bool SharesGateState(string path)
         {
-            return linux
-                ? gateIdentity == ReadLinuxStateDirectoryIdentity(path)
-                : pathComparer.Equals(gateState, ResolveStateDirectory(path));
+            if (!useUnixIdentity) return pathComparer.Equals(gateState, ResolveStateDirectory(path));
+
+            var otherIdentity = ReadUnixStateDirectoryIdentity(path);
+            if (gateIdentity.Directory != otherIdentity.Directory) return false;
+
+            return string.Equals(gateIdentity.Suffix, otherIdentity.Suffix, StringComparison.Ordinal)
+                || (OperatingSystem.IsMacOS()
+                    && string.Equals(gateIdentity.Suffix, otherIdentity.Suffix, StringComparison.OrdinalIgnoreCase)
+                    && !MacFileMetadata.HasCaseSensitiveNames(gateIdentity.ExistingPath!));
         }
 
         if (SharesGateState(config.StateDirectory)
@@ -139,11 +160,10 @@ public static class HostAgentSupervisor
             throw new InvalidOperationException("The gate adapter needs its own runner identity and state directory on the same host and Task Server.");
     }
 
-    private static (uint Major, uint Minor, ulong Inode, string Suffix) ReadLinuxStateDirectoryIdentity(string path)
+    private static ((uint Device, uint DeviceMinor, ulong Inode) Directory, string ExistingPath, string Suffix)
+        ReadUnixStateDirectoryIdentity(string path)
     {
-        const int currentDirectory = -100; // AT_FDCWD
         const int noEntry = 2; // ENOENT
-        const uint inodeAndType = 0x101; // STATX_INO | STATX_TYPE
         var missing = new Stack<string>();
         // Match the managed file operations on the configured path. From here on,
         // only the kernel may interpret traversal components in symlink targets.
@@ -152,15 +172,8 @@ public static class HostAgentSupervisor
         var links = 0;
         while (true)
         {
-            if (LinuxFileMetadata.Read(currentDirectory, candidate, 0, inodeAndType, out var metadata) == 0)
-            {
-                if ((metadata.Mask & inodeAndType) != inodeAndType || (metadata.Mode & 0xf000) != 0x4000)
-                    throw new IOException($"Could not establish the identity of state directory '{path}'.");
-                // Bind mounts share a device and inode even when their mount IDs differ.
-                return (metadata.DeviceMajor, metadata.DeviceMinor, metadata.Inode, string.Join('/', missing));
-            }
-
-            var error = Marshal.GetLastPInvokeError();
+            var error = ReadUnixDirectoryMetadata(candidate, out var identity);
+            if (error == 0) return (identity, candidate, string.Join('/', missing));
             if (error != noEntry)
                 throw new IOException($"Could not inspect state directory '{path}'.", new Win32Exception(error));
 
@@ -173,7 +186,7 @@ public static class HostAgentSupervisor
             // Read its literal target so a later lookup still traverses every
             // intermediate symlink before interpreting a parent component.
             linkBuffer ??= new byte[4096];
-            var length = LinuxFileMetadata.ReadLink(currentDirectory, candidate, linkBuffer, (nuint)linkBuffer.Length);
+            var length = ReadUnixLink(candidate, linkBuffer, (nuint)linkBuffer.Length);
             if (length > 0)
             {
                 if (++links > 40 || length >= linkBuffer.Length)
@@ -193,6 +206,29 @@ public static class HostAgentSupervisor
             var parent = candidate[..separator].TrimEnd('/');
             candidate = parent.Length == 0 ? "/" : parent;
         }
+    }
+
+    private static int ReadUnixDirectoryMetadata(string path, out (uint Device, uint DeviceMinor, ulong Inode) identity)
+    {
+        identity = default;
+        if (OperatingSystem.IsMacOS())
+        {
+            if (MacFileMetadata.Read(path, out var attributes) != 0) return Marshal.GetLastPInvokeError();
+            if (!attributes.IsDirectory)
+                throw new IOException($"Could not establish the identity of state directory '{path}'.");
+            identity = (attributes.Device, 0, attributes.FileId);
+            return 0;
+        }
+
+        const int currentDirectory = -100; // AT_FDCWD
+        const uint inodeAndType = 0x101; // STATX_INO | STATX_TYPE
+        if (LinuxFileMetadata.Read(currentDirectory, path, 0, inodeAndType, out var metadata) != 0)
+            return Marshal.GetLastPInvokeError();
+        if ((metadata.Mask & inodeAndType) != inodeAndType || (metadata.Mode & 0xf000) != 0x4000)
+            throw new IOException($"Could not establish the identity of state directory '{path}'.");
+        // Bind mounts share a device and inode even when their mount IDs differ.
+        identity = (metadata.DeviceMajor, metadata.DeviceMinor, metadata.Inode);
+        return 0;
     }
 
     private static string ResolveStateDirectory(string path, int linksRemaining = 40)
@@ -494,32 +530,38 @@ public static class HostAgentSupervisor
             return RemoteGateDaemon.ClaimPaths(options.StateDir)
                 .Select(RemoteGateDaemon.ReadPersistedClaim).OfType<GateClaimResponse>()
                 .Select(claim => new HostAttemptInventoryEntry(role, claim.Attempt!.AttemptId,
-                    claim.Lease!.LeaseId, claim.Lease.Fence, claim.Lease.AuthorityEpoch, claim.Attempt.State, null))
+                    claim.Lease!.LeaseId, claim.Lease.Fence, claim.Lease.AuthorityEpoch, claim.Attempt.State, null,
+                    claim.Lease.PhysicalGrant, WorkerCgroup.ObservePhysicalFor(
+                        RemoteGateDaemon.PhysicalWorkerDirectory(options.StateDir, claim.Lease)), ProcessUnknown: true))
                 .ToArray();
         if (role == "post")
             return PostWorkDaemon.ReadPersistedClaim(options.StateDir) is { } post
                 ? [new HostAttemptInventoryEntry(role, post.AttemptId, post.LeaseId, post.Fence,
-                    post.AuthorityEpoch, "claimed", null)]
+                    post.AuthorityEpoch, "claimed", null, post.PhysicalGrant, ProcessUnknown: true)]
                 : [];
         if (role == "coding")
         {
             var slots = new RunnerStateStore(options.StateDir).LoadAll()
                 .Select(slot => new HostAttemptInventoryEntry(role, slot.AttemptId,
                     slot.Lease.LeaseId, slot.Lease.FencingToken, slot.Lease.AuthorityEpoch,
-                    slot.Phase, slot.ProcessId)).ToArray();
+                    slot.Phase, slot.ProcessId, slot.PhysicalGrant,
+                    WorkerCgroup.ObservePhysicalFor(slot.WorkerDirectory),
+                    ProcessUnknown: !DurableAgentProcess.VerifyLive(slot, out _))).ToArray();
             var activeIds = slots.Select(slot => slot.AttemptId).ToHashSet(StringComparer.Ordinal);
             var accepted = new HostOrchestratorJournal(
                     Path.Combine(options.StateDir, "host-orchestrator.json"))
                 .RecoverAcceptedWork()
                 .Where(work => !activeIds.Contains(work.Run.RunId))
                 .Select(work => new HostAttemptInventoryEntry(role, work.Run.RunId,
-                    work.Lease.LeaseId, work.Lease.Fence, 0, "accepted-permit", null));
+                    work.Lease.LeaseId, work.Lease.Fence, 0, "accepted-permit", null, work.PhysicalGrant, ProcessUnknown: true));
             return slots.Concat(accepted).ToArray();
         }
         return new ReviewStateStore(options.StateDir).LoadAll()
             .Select(slot => new HostAttemptInventoryEntry(role, slot.AttemptId,
                 slot.Claim.Lease!.LeaseId, slot.Claim.Lease.Fence, slot.Claim.Lease.AuthorityEpoch,
-                slot.Phase, slot.ProcessId)).ToArray();
+                slot.Phase, slot.ProcessId, slot.Claim.PhysicalGrant,
+                WorkerCgroup.ObservePhysicalFor(slot.WorkerDirectory),
+                ProcessUnknown: !DurableReviewProcess.VerifyLive(slot, out _))).ToArray();
     }
 
     private static void ValidateRoleState(string role, HostAgentRoleState state, RunnerOptions options)

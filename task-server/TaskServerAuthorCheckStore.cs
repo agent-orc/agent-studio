@@ -400,8 +400,7 @@ public sealed partial class TaskServerStore
             bridge.Queued != 0 || Convert.ToBoolean(protectedQueued), held is not null,
             physical is not null || AuthorCheckPolicy.HasGrantRoom(legacyBudget.Occupied, legacyBudget.Limit, reserved: 1));
         var placement = HostPlacementPolicy.Decide(host, "post", pilot.ProjectId,
-            ["os:linux", "executor:container", "toolchain:" + profile.Image], now, now,
-            TimeSpan.Zero, false, capacity.AllocationVersion == request.RuntimeCapacityAppliedVersion, room);
+            ["os:linux", "executor:container", "toolchain:" + profile.Image], now, capacity.AllocationVersion == request.RuntimeCapacityAppliedVersion, room);
         if (!placement.Eligible) return null;
 
         var reservations = physical is null
@@ -430,7 +429,7 @@ public sealed partial class TaskServerStore
             {
                 var reservation = await EvaluateHostReservationAsync(connection, tx, hostId, request.ExecutorId,
                     ReservationRole.AuthorCheck, request.RuntimeCapacityAppliedVersion, capacity, reservations,
-                    ct, check.Profile.HalfCores);
+                    ct, check.Profile.HalfCores, physicalLaunchReady: request.PhysicalLaunchReady);
                 if (!reservation.Admission.Admitted) continue;
                 physicalGrant = reservation.Grant;
             }
@@ -438,7 +437,7 @@ public sealed partial class TaskServerStore
             var lease = await AcquirePostWorkAttemptAsync(connection, tx, subject, PostWorkExecutorKinds.Host,
                 request.ExecutorId, request.InstanceId, hostId, AuthorCheckProtocol.LeaseSeconds,
                 physicalGrant?.AllocationVersion ?? capacity.AllocationVersion,
-                physicalGrant?.HalfCores ?? check.Profile.HalfCores, now, ct);
+                physicalGrant?.HalfCores ?? check.Profile.HalfCores, now, ct, physicalGrant);
             var grant = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
             var executionDeadline = now.AddSeconds(plan?.TimeoutSeconds ?? check.Profile.TimeoutSeconds);
             var deadline = executionDeadline.AddSeconds(AuthorCheckProtocol.SettlementSeconds);
