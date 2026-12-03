@@ -160,19 +160,28 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
             var repository = Path.Combine(local, "source.git");
             var knownTips = new List<string>();
             var warm = false;
-            await Ssh(options, local, "umask 077; mkdir -p -- " + Quote(options.Root + "/cache")
-                + "; git init --bare --quiet -- " + Quote(cache)
-                + "; if git --git-dir=" + Quote(cache) + " fsck --full --no-reflogs --no-progress >/dev/null 2>&1; then "
-                + "if git --git-dir=" + Quote(cache) + " cat-file -e " + Quote(request.ExpectedSha! + "^{commit}")
-                + " 2>/dev/null; then printf 'CACHE_WARM\\n'; fi; "
-                + "else mv -- " + Quote(cache) + " " + Quote(cache + ".corrupt-" + runId)
-                + "; git init --bare --quiet -- " + Quote(cache) + "; fi"
-                + "; rm -rf -- " + Quote(cache + ".corrupt-" + runId)
-                + "; git --git-dir=" + Quote(cache) + " for-each-ref --sort=-committerdate --count=16 --format='%(objectname)' refs/heads/gate-cache",
+            long? cacheWaitMs = null;
+            long? cacheValidationMs = null;
+            var probe = Quote(RemoteGateWorker.SourceProbePrefix + request.ExpectedSha + ":" + cache);
+            // Older workers reject the probe argument. They can still receive a full bundle.
+            await Ssh(options, local, "umask 077; dotnet " + Quote(options.WorkerPath)
+                + " --remote-build-test-gate-worker " + probe + " || printf 'CACHE_PROBE_UNAVAILABLE\\n'",
                 infra, ct, line =>
                 {
                     if (line == "CACHE_WARM") warm = true;
-                    else if (Regex.IsMatch(line, "^[0-9a-f]{40}([0-9a-f]{24})?$")) knownTips.Add(line);
+                    else if (line == "CACHE_PROBE_UNAVAILABLE")
+                    {
+                        warm = false;
+                        knownTips.Clear();
+                        _logger.LogInformation("remote_gate_source_probe_unavailable run_id={RunId}", runId);
+                    }
+                    else if (line.StartsWith("CACHE_WAIT_MS ", StringComparison.Ordinal)
+                        && long.TryParse(line["CACHE_WAIT_MS ".Length..], out var wait))
+                        cacheWaitMs = wait;
+                    else if (line.StartsWith("CACHE_VALIDATION_MS ", StringComparison.Ordinal)
+                        && long.TryParse(line["CACHE_VALIDATION_MS ".Length..], out var validation))
+                        cacheValidationMs = validation;
+                    else if (RemoteBuildTestGateRunner.ValidSha(line)) knownTips.Add(line);
                 });
             var bundle = Path.Combine(local, "source.bundle");
             if (!warm)
@@ -328,15 +337,20 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                 : (dispatchReady + TimeSpan.FromMilliseconds(workerSourceReadyMs)).TotalSeconds;
             _logger.LogInformation("remote_gate_source_checkout_summary run_id={RunId} bytes={Bytes} ready_seconds={ReadySeconds}",
                 runId, bundleBytes, readySeconds);
+            var stages = new Dictionary<string, long>(response.Result.StageDurationsMs)
+            {
+                ["bundleTransfer"] = transfer.ElapsedMilliseconds,
+                ["bundlePreparation"] = Math.Max(0, (long)dispatchReady.TotalMilliseconds - transfer.ElapsedMilliseconds
+                    - cacheWaitMs.GetValueOrDefault() - cacheValidationMs.GetValueOrDefault()),
+                ["verdictHandBack"] = handBack.ElapsedMilliseconds,
+            };
+            if (cacheWaitMs is { } waitMs)
+                stages["sourceLockWait"] = stages.GetValueOrDefault("sourceLockWait") + waitMs;
+            if (cacheValidationMs is { } validationMs)
+                stages["sourceValidation"] = stages.GetValueOrDefault("sourceValidation") + validationMs;
             return AcceptResponse(response, runId, digest, options.Host, request.Executor,
                 bundleBytes, transfer.Elapsed, readySeconds, includeReady: true)
-                with { GrantedCores = options.ProcessorCount,
-                    StageDurationsMs = new Dictionary<string, long>(response.Result.StageDurationsMs)
-                    {
-                        ["bundleTransfer"] = transfer.ElapsedMilliseconds,
-                        ["bundlePreparation"] = Math.Max(0, (long)dispatchReady.TotalMilliseconds - transfer.ElapsedMilliseconds),
-                        ["verdictHandBack"] = handBack.ElapsedMilliseconds,
-                    } };
+                with { GrantedCores = options.ProcessorCount, StageDurationsMs = stages };
         }
         finally
         {
@@ -821,8 +835,16 @@ internal sealed record RemoteGateOptions(string Host, string WorkerPath, string 
 /// <summary>Small bounded transport processes; never used to run a local build or test.</summary>
 internal static class RemoteGateProcess
 {
-    internal static async Task RunAsync(string fileName, IReadOnlyList<string> args, string cwd,
+    internal static Task RunAsync(string fileName, IReadOnlyList<string> args, string cwd,
         TimeSpan timeout, CancellationToken ct, Action<string>? output = null)
+        => RunCoreAsync(fileName, args, cwd, timeout, ct, output, throwOnFailure: true);
+
+    internal static Task<int> RunForExitCodeAsync(string fileName, IReadOnlyList<string> args, string cwd,
+        TimeSpan timeout, CancellationToken ct)
+        => RunCoreAsync(fileName, args, cwd, timeout, ct, null, throwOnFailure: false);
+
+    private static async Task<int> RunCoreAsync(string fileName, IReadOnlyList<string> args, string cwd,
+        TimeSpan timeout, CancellationToken ct, Action<string>? output, bool throwOnFailure)
     {
         var start = new ProcessStartInfo(fileName)
         {
@@ -857,8 +879,9 @@ internal static class RemoteGateProcess
             await process.WaitForExitAsync(bounded.Token);
             await Task.WhenAll(stdout, stderr).WaitAsync(bounded.Token);
             gitSpan?.Complete(process.ExitCode);
-            if (process.ExitCode != 0)
+            if (throwOnFailure && process.ExitCode != 0)
                 throw new IOException(fileName + " exited " + process.ExitCode + ": " + string.Join("\n", diagnostics));
+            return process.ExitCode;
         }
         catch
         {
