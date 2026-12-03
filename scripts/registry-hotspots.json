@@ -108,6 +108,13 @@
       "bytes": 125741
     },
     {
+      "path": "backend/Features/Runner/AttemptAuthorityService.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract review plan retry and replan methods into a review planning partial alongside ReviewPlanReader. Split run attempt lifecycle and review report settlement into their own partials. Keep the shared authority lock, persistence, and receipt replay in the core service.",
+      "lines": 5059,
+      "bytes": 246698
+    },
+    {
       "path": "backend/Features/Runner/MonolithTransitionAdapter.cs",
       "status": "measured-backlog",
       "strategy": "Extract partial adapter files per decision family; keep the existing delegation order.",
