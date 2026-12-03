@@ -390,19 +390,22 @@ public static class PostWorkContainerCommand
         ];
     }
 
-    public static IReadOnlyList<string> StartedAt(PostWorkLease lease, PostWorkStep step)
-        => ["inspect", "--format", "{{.State.StartedAt}}", Name(lease, step)];
-
     /// <summary>
     /// Exit 125 is a launch refusal only when the runtime reports that the
     /// container never started; a started command may return 125 itself.
     /// </summary>
     public static bool IsLaunchRefusal(int? exitCode, int inspectExitCode, string startedAt)
     {
+        return exitCode == 125 && inspectExitCode == 0
+            && startedAt.Trim() is "0001-01-01T00:00:00Z" or "0001-01-01 00:00:00 +0000 UTC";
+    }
+
+    internal static async Task<bool> ConfirmLaunchRefusalAsync(string runtime, string name, int? exitCode)
+    {
         if (exitCode != 125) return false;
-        if (inspectExitCode != 0) return false;
-        var value = startedAt.Trim();
-        return value.Length == 0 || value.StartsWith("0001-01-01", StringComparison.Ordinal);
+        var inspected = await PostWorkProcess.RunAsync(runtime, ["inspect", "--format", "{{.State.StartedAt}}", name],
+            Path.GetTempPath(), TimeSpan.FromSeconds(30), CancellationToken.None, includeStandardError: false);
+        return IsLaunchRefusal(exitCode, inspected.ExitCode ?? -1, inspected.Output);
     }
 
     /// <summary>Removes every container of this attempt, including orphans of a crashed run.</summary>
@@ -426,14 +429,14 @@ public sealed class ContainerPostWorkStepExecutor(PostWorkHostOptions options, A
             PostWorkContainerCommand.Run(lease, step, options.Image!, options.Network, workDirectory),
             workDirectory, TimeSpan.FromSeconds(step.TimeoutSeconds), ct,
             onTimeout: () => PostWorkProcess.RunQuietAsync(options.ContainerRuntime, ["kill", name]));
-        var started = await PostWorkProcess.RunAsync(options.ContainerRuntime,
-            PostWorkContainerCommand.StartedAt(lease, step), Path.GetTempPath(), TimeSpan.FromSeconds(30),
-            CancellationToken.None);
-        await PostWorkProcess.RunQuietAsync(options.ContainerRuntime, ["rm", "-f", name]);
-        if (lease.PhysicalGrant is { } grant
-            && PostWorkContainerCommand.IsLaunchRefusal(result.ExitCode, started.ExitCode ?? -1, started.Output))
-            throw new PhysicalLaunchException(grant, "The post container runtime refused to launch the bounded step.");
-        return result.ToEvidence(step.StepId);
+        try
+        {
+            if (lease.PhysicalGrant is { } grant
+                && await PostWorkContainerCommand.ConfirmLaunchRefusalAsync(options.ContainerRuntime, name, result.ExitCode))
+                throw new PhysicalLaunchException(grant, "The post container runtime refused to launch the bounded step.");
+            return result.ToEvidence(step.StepId);
+        }
+        finally { await PostWorkProcess.RunQuietAsync(options.ContainerRuntime, ["rm", "-f", name]); }
     }
 
     public async Task<bool> CleanupAsync(PostWorkLease lease, string workDirectory, CancellationToken ct)
@@ -475,7 +478,7 @@ internal static class PostWorkProcess
 {
     public static async Task<PostWorkProcessResult> RunAsync(
         string fileName, IEnumerable<string> arguments, string workDirectory, TimeSpan timeout,
-        CancellationToken ct, Func<Task>? onTimeout = null)
+        CancellationToken ct, Func<Task>? onTimeout = null, bool includeStandardError = true)
     {
         var start = new ProcessStartInfo(fileName)
         {
@@ -497,7 +500,8 @@ internal static class PostWorkProcess
         {
             var output = new StringBuilder();
             process.OutputDataReceived += (_, line) => { if (line.Data is not null) lock (output) output.AppendLine(line.Data); };
-            process.ErrorDataReceived += (_, line) => { if (line.Data is not null) lock (output) output.AppendLine(line.Data); };
+            if (includeStandardError)
+                process.ErrorDataReceived += (_, line) => { if (line.Data is not null) lock (output) output.AppendLine(line.Data); };
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);

@@ -223,14 +223,15 @@ public sealed class WorkerCgroupTests : IDisposable
     [InlineData("cpu.max", "210000 150000")]
     [InlineData("memory.max", "67108864")]
     [InlineData("pids.max", "359")]
-    public void Prepared_physical_worker_rechecks_ancestor_ceilings_at_launch(string knob, string value)
+    public void Detached_coding_rechecks_the_prepared_cgroups_ancestor_ceilings_before_start(string knob, string value)
     {
         var role = Path.Combine(_root, "slice", "service");
         Directory.CreateDirectory(role);
         var envelope = WorkerResourceEnvelope.Compute(12, 1, 1) with { CpuQuotaPercent = 150, TasksMax = 360 };
         var limits = new AgentStudio.TaskServer.Contracts.PhysicalLaunchLimits(128L << 20, 360);
         var grant = new AgentStudio.TaskServer.Contracts.PhysicalHostGrant("host", 4, 3, limits);
-        var prepared = WorkerCgroup.TryCreate(role, Path.Combine(_root, "attempt"), "attempt",
+        var workerDirectory = Path.Combine(_root, "attempt");
+        var prepared = WorkerCgroup.TryCreate(role, workerDirectory, "attempt",
             envelope, Ignore, limits, required: true, createDirectory: path =>
             {
                 Directory.CreateDirectory(path);
@@ -242,7 +243,13 @@ public sealed class WorkerCgroupTests : IDisposable
 
         File.WriteAllText(Path.Combine(_root, "slice", knob), value);
 
-        Assert.Equal(grant, Assert.Throws<PhysicalLaunchException>(() => prepared.VerifyEffective(grant)).Grant);
+        var options = RunnerOptionsFixture.WithSlots(1, 1, workDir: _root);
+        // A missing working directory prevents an actual spawn if the ceiling check regresses.
+        var failure = Assert.Throws<PhysicalLaunchException>(() => DurableAgentProcess.Start(
+            options, workerDirectory, Path.Combine(_root, "missing-checkout"), "fixture", _root,
+            physicalGrant: grant, preparedCgroup: prepared));
+        Assert.Equal(grant, failure.Grant);
+        Assert.False(File.Exists(prepared.ProcsPath));
     }
 
     [Fact]
