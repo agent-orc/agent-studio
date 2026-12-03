@@ -245,6 +245,7 @@ public sealed partial class TaskServerStore
             string.Equals(item.CliType, provider, StringComparison.OrdinalIgnoreCase)
             && string.Equals(item.From, model, StringComparison.OrdinalIgnoreCase));
         ProviderModelFallback? crossProvider = null;
+        ProviderModelFallback? crossProviderSibling = null;
         // The versioned policy declares the same-class Anthropic route,
         // including the Opus route for the Sol high floor.
         if (string.Equals(provider, "codex", StringComparison.OrdinalIgnoreCase)
@@ -253,10 +254,16 @@ public sealed partial class TaskServerStore
         {
             var tier = ThinkingRank(thinking) >= ThinkingRank("high") ? "sol-high" : "sol-medium";
             if (policy.AnthropicRoutes.TryGetValue(tier, out var equivalent))
+            {
                 crossProvider = new ProviderModelFallback(model, equivalent.Model,
-                "model-capacity-equivalent", "claude",
-                ThinkingRank(thinking) >= ThinkingRank(equivalent.ThinkingLevel)
-                    ? thinking : equivalent.ThinkingLevel);
+                    "model-capacity-equivalent", "claude",
+                    ThinkingRank(thinking) >= ThinkingRank(equivalent.ThinkingLevel)
+                        ? thinking : equivalent.ThinkingLevel);
+                var equivalentSibling = policy.ProviderRejectionFallbacks.FirstOrDefault(item =>
+                    item.CliType == crossProvider.CliType && item.From == crossProvider.To);
+                if (equivalentSibling is not null)
+                    crossProviderSibling = crossProvider with { To = equivalentSibling.To };
+            }
         }
         return ProviderRejectionFallbackRoutes.Candidates(provider, false,
             sibling is null ? null : sibling with
@@ -265,7 +272,7 @@ public sealed partial class TaskServerStore
                     ? CodexRoutingPolicy.ResolveThinkingLevel(thinking) : thinking,
                 Reason = "model-capacity-sibling"
             },
-            crossProvider, null);
+            crossProvider, crossProviderSibling);
     }
 
     private static string DescribeProviderRejection(ProviderRequestRejection rejection)
@@ -328,13 +335,13 @@ public sealed partial class TaskServerStore
             : 0;
         if (CriticalProviderFallbackFloor.IsMatch(taskText)) floor = Math.Max(floor, 4);
         var thinkingRank = ThinkingRank(thinking);
-        var comparable = string.Equals(model, "gpt-5.6-sol", StringComparison.OrdinalIgnoreCase)
-            || CodexRoutingPolicy.IsSupersededSolPreference(model) ? CodexRoutingPolicy.StandardModel : model;
+        var comparable = ModelSelectionPlanner.NormalizeModelForFloor(ExecutionModelIdentity.Normalize(model));
         var routeRank = policy.Tiers
-            .Where(tier => thinkingRank >= ThinkingRank(tier.ThinkingLevel)
-                && (string.Equals(tier.Model, comparable, StringComparison.OrdinalIgnoreCase)
-                    || policy.AnthropicRoutes.TryGetValue(tier.Id, out var anthropic)
-                    && string.Equals(anthropic.Model, model, StringComparison.OrdinalIgnoreCase)))
+            .Where(tier => (string.Equals(tier.Model, comparable, StringComparison.OrdinalIgnoreCase)
+                    && thinkingRank >= ThinkingRank(tier.ThinkingLevel))
+                || (policy.AnthropicRoutes.TryGetValue(tier.Id, out var anthropic)
+                    && string.Equals(anthropic.Model, comparable, StringComparison.OrdinalIgnoreCase)
+                    && thinkingRank >= ThinkingRank(anthropic.ThinkingLevel)))
             .Select(tier => tier.Rank)
             .DefaultIfEmpty(-1)
             .Max();

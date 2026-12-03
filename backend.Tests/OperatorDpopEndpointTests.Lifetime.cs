@@ -31,6 +31,7 @@ public sealed partial class OperatorDpopEndpointTests
         renew.Headers.Add("DPoP", OperatorDpopTests.Proof(key, token, "POST", "https://studio.test" + OperatorSessionEndpoints.RenewPath, clock.GetUtcNow()));
         using var renewed = await client.SendAsync(renew);
         Assert.Equal(HttpStatusCode.OK, renewed.StatusCode);
+        Assert.True(renewed.Headers.CacheControl?.NoStore);
         Assert.Null((await renewed.Content.ReadFromJsonAsync<OperatorSessionResponse>())!.LastUsedAt);
         foreach (var (signer, expected) in new[] { (key, HttpStatusCode.Unauthorized), (next, HttpStatusCode.OK) })
         {
@@ -40,6 +41,24 @@ public sealed partial class OperatorDpopEndpointTests
             using var answer = await client.SendAsync(request);
             Assert.Equal(expected, answer.StatusCode);
         }
+    }
+
+    [Theory]
+    [InlineData(OperatorSessionEndpoints.StatusPath)]
+    [InlineData("/API/Auth/Operator-Session/Status")]
+    public async Task Status_response_is_not_cacheable_and_does_not_count_as_use(string path)
+    {
+        var (factory, store, _, _, token, key, clock) = Setup();
+        using var keyLifetime = key;
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test") });
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Add("Authorization", "Bearer " + token);
+        request.Headers.Add("DPoP", OperatorDpopTests.Proof(key, token, "GET", "https://studio.test" + path, clock.GetUtcNow()));
+        using var response = await client.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.True(response.Headers.CacheControl?.NoStore);
+        Assert.Null((await response.Content.ReadFromJsonAsync<OperatorSessionResponse>())!.LastUsedAt);
+        Assert.Null(store.ListOperatorAgents().Single().Sessions!.Single().LastUsedAt);
     }
 
     [Theory]

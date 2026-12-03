@@ -12,6 +12,9 @@ internal sealed class DotNetReviewSource(string source)
 {
     // Parse only pinned sources that a selected name could match. Keep the small
     // proof in the index so subsequent plans need not retain whole syntax trees.
+    private readonly Lazy<IReadOnlyList<DotNetReviewCase.ClassCases>> _caseDeclarations = new(() => DotNetReviewCase.Read(source));
+    internal IReadOnlyList<DotNetReviewCase.ClassCases> CaseDeclarations => _caseDeclarations.Value;
+
     private readonly Lazy<ExclusionProof?> _proof = new(() => ReadProof(source));
     private readonly string _searchText = source.Contains("\\u", StringComparison.OrdinalIgnoreCase)
         ? IdentifierEscape.Replace(source, match => int.TryParse(match.Value.AsSpan(2),
@@ -104,7 +107,7 @@ internal sealed class DotNetReviewSource(string source)
             inheritableMethods, Categories(type.AttributeLists), methods);
     }
 
-    private static string[] Categories(SyntaxList<AttributeListSyntax> attributes)
+    internal static string[] Categories(SyntaxList<AttributeListSyntax> attributes)
         => attributes.Where(list => list.Target is null).SelectMany(list => list.Attributes)
             .Where(attribute => attribute.Name.ToString() is "Trait" or "TraitAttribute" or "Xunit.Trait" or "Xunit.TraitAttribute")
             .Where(attribute => attribute.ArgumentList?.Arguments is

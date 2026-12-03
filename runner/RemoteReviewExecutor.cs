@@ -90,7 +90,7 @@ public sealed class RemoteReviewExecutor
             $"review worker relaunch attempt={stale.AttemptId} fence={claim.Lease!.Fence} " +
             $"relaunch={stale.WorkerRelaunches + 1}/{DurableReviewProcess.MaximumWorkerRelaunches} " +
             $"reclaimed=true: {reason}");
-        WorkerCgroup.ReleaseFor(stale.WorkerDirectory, _log);
+        ReleaseWorkerCgroup(stale);
         if (stale.Claim.Subject is not null && stale.Claim.Lease is not null)
             await new RemoteReviewWorkspace(_options, stale.Claim.Subject, stale.Claim.Lease, _log)
                 .CleanupAsync(stale.AttemptId);
@@ -111,6 +111,11 @@ public sealed class RemoteReviewExecutor
         // reports it. Name both on the adoption line.
         slot = DurableReviewProcess.WithWorkerProvenance(slot);
         var provenance = DurableReviewProcess.Provenance(slot);
+        if (slot.Claim.PhysicalGrant?.Limits is not null && slot.Phase == "report-accepted")
+        {
+            BindAuthority(slot);
+            return await RetryPhysicalReviewCleanupAsync(slot, cancellationToken: shutdown);
+        }
         _log(
             $"adopting persisted review attempt={slot.AttemptId} fence={slot.Claim.Lease!.Fence} " +
             $"pid={slot.ProcessId?.ToString() ?? "result-ready"} phase={slot.Phase} " +
@@ -225,6 +230,8 @@ public sealed class RemoteReviewExecutor
     {
         ValidateClaim(slot.Claim);
         BindAuthority(slot);
+        if (slot.Claim.PhysicalGrant?.Limits is not null && slot.Phase == "report-accepted")
+            return await RetryPhysicalReviewCleanupAsync(slot, cancellationToken: shutdown);
         slot = SaveSlot(slot with
         {
             Phase = "adoption-failed",
@@ -411,6 +418,8 @@ public sealed class RemoteReviewExecutor
                 }
                 catch (Exception exception)
                 {
+                    if (exception is PhysicalLaunchException launchFailure)
+                        _client.HoldPhysicalLaunch(launchFailure.Grant.AllocationVersion, launchFailure.Message);
                     return await FinalizeInfrastructureAsync(
                         slot,
                         workspace,
@@ -458,7 +467,7 @@ public sealed class RemoteReviewExecutor
                     $"relaunch={relaunches}/{DurableReviewProcess.MaximumWorkerRelaunches} " +
                     $"prepareAgain={prepareAgain} " +
                     $"resumeCompleted={progress?.CompletedStepIds.Count ?? 0}: {reason}");
-                WorkerCgroup.ReleaseFor(slot.WorkerDirectory, _log);
+                ReleaseWorkerCgroup(slot);
                 if (prepareAgain)
                 {
                     if (!await workspace.CleanupAsync(attempt.AttemptId))
@@ -567,6 +576,14 @@ public sealed class RemoteReviewExecutor
     /// <c>results/</c> delivery of its own, so the daemon journal is the
     /// operator-facing surface for it.
     /// </summary>
+    private int ReleaseWorkerCgroup(PersistedReviewSlot slot)
+    {
+        WorkerCgroup.LogPhysical(slot.WorkerDirectory, slot.Claim.PhysicalGrant, _log);
+        return slot.Claim.PhysicalGrant is { } grant
+            ? WorkerCgroup.ReleasePhysical(slot.WorkerDirectory, grant, _log)
+            : WorkerCgroup.ReleaseFor(slot.WorkerDirectory, _log);
+    }
+
     private void ReportWorkerEnvelope(PersistedReviewSlot slot)
     {
         var envelope = WorkerResourceEnvelope.FromOptions(_options);
@@ -574,7 +591,7 @@ public sealed class RemoteReviewExecutor
         // AGT-2868: releasing the cgroup kills the test fixtures, dev servers,
         // and watchers a review plan left running, so the count is taken before
         // the line is composed.
-        var leftovers = WorkerCgroup.ReleaseFor(slot.WorkerDirectory);
+        var leftovers = ReleaseWorkerCgroup(slot);
         _log(usage is null
             ? $"review worker-envelope attempt={slot.Claim.Attempt!.AttemptId} applied=no "
               + $"{envelope.Describe()}; no per-worker cgroup on this host, so CPU seconds "
@@ -827,6 +844,12 @@ public sealed class RemoteReviewExecutor
             $"classification={acceptedReport.FailureClassification ?? "none"} taskState={acceptedReport.TaskState} " +
             $"submissionAttempts={slot.ReportSubmissionAttempts}");
         slot = SaveSlot(slot with { Phase = "report-accepted" });
+        if (slot.Claim.PhysicalGrant?.Limits is not null)
+        {
+            var status = await RetryPhysicalReviewCleanupAsync(slot, ct, workspace);
+            return status != 0 ? status : acceptedReport.Outcome == "Pass" ? 0
+                : acceptedReport.Outcome == "ProductFailure" ? 2 : 3;
+        }
 
         var removed = false;
         try
@@ -876,6 +899,26 @@ public sealed class RemoteReviewExecutor
             : acceptedReport.Outcome == "ProductFailure"
                 ? 2
                 : 3;
+    }
+
+    private async Task<int> RetryPhysicalReviewCleanupAsync(PersistedReviewSlot slot,
+        CancellationToken cancellationToken, RemoteReviewWorkspace? workspace = null)
+    {
+        var lease = slot.Claim.Lease!;
+        ReleaseWorkerCgroup(slot);
+        workspace ??= new RemoteReviewWorkspace(_options, slot.Claim.Subject!, lease, _log);
+        var removed = await CleanupWorkspaceAsync(slot, workspace);
+        if (!removed)
+        {
+            _log($"review fenced cleanup remains pending attempt={slot.AttemptId}");
+            return 3;
+        }
+        await _client.CleanupReviewAsync(slot.AttemptId,
+            new ReviewCleanupRequest(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence,
+                $"review-cleanup:{slot.AttemptId}:{lease.Fence}", true, AuthorityEpoch: lease.AuthorityEpoch),
+            cancellationToken);
+        ReapSlot(slot);
+        return 0;
     }
 
     private async Task<int> FinalizeTerminalReportRejectionAsync(

@@ -1,8 +1,10 @@
+using System.Collections.Concurrent;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using System.Diagnostics;
 
 using Xunit;
+using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
@@ -16,7 +18,7 @@ namespace AgentStudio.Tests;
 /// these tests isolate the indexer's own scheduling logic with fake
 /// build/warm delegates so they run in milliseconds.
 /// </summary>
-public sealed class GitStateIndexServiceTests : IDisposable
+public sealed class GitStateIndexServiceTests(ITestOutputHelper output) : IDisposable
 {
     private readonly List<string> _tempDirs = [];
 
@@ -981,6 +983,7 @@ public sealed class GitStateIndexServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task IndexRun_ThousandsOfRefs_UsesBoundedAncestrySpawns()
     {
         var jobsPath = NewRepoWatchPath("proj");
@@ -999,8 +1002,11 @@ public sealed class GitStateIndexServiceTests : IDisposable
             File.WriteAllText(Path.Combine(refs, $"result-{i:D4}"), (i % 2 == 0 ? baseSha : tip) + "\n");
 
         var graphCache = new GitAncestryGraphCache();
+        var measureAncestry = 0;
         Task<TaskListGitProjection> Build(IReadOnlyCollection<TaskInfo> _)
         {
+            if (Volatile.Read(ref measureAncestry) == 0)
+                return Task.FromResult(TaskListGitProjection.Empty);
             var graph = graphCache.Get(repoPath, tip);
             var names = Directory.EnumerateFiles(refs).ToArray();
             Assert.Equal(3_000, names.Length);
@@ -1008,20 +1014,36 @@ public sealed class GitStateIndexServiceTests : IDisposable
                 Assert.True(graph.IsAncestor(File.ReadAllText(name).Trim(), tip));
             return Task.FromResult(TaskListGitProjection.Empty);
         }
-        var completed = new TaskCompletionSource<GitIndexRunReport>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var scanner = BuildScanner("proj", jobsPath, repoPath);
+        const string project = "proj";
+        const string trigger = "ancestry-proof";
+        var reports = new ConcurrentQueue<GitIndexRunReport>();
+        var scanner = BuildScanner(project, jobsPath, repoPath);
         using var service = new GitStateIndexService(scanner, BuildWatcher(scanner),
             new TaskListGitProjectionCache(), Build, _ => { }, NullLogger.Instance,
             FastOptions(), NewClock());
-        service.RunCompleted += report => completed.TrySetResult(report);
+        service.RunCompleted += reports.Enqueue;
         await service.StartAsync(CancellationToken.None);
         try
         {
-            var report = await completed.Task.WaitAsync(IndexerProgressBudget);
-            Assert.Equal("published", report.Outcome);
-            Assert.InRange(report.Spawns, 1, 20);
+            var startup = await WaitForRunAsync(reports, project, "startup");
+            Assert.True(startup.Outcome == "published" && startup.InputVersion is not null, startup.ToString());
+            Volatile.Write(ref measureAncestry, 1);
+            service.RequestRefresh(project, trigger);
+            var report = await WaitForRunAsync(reports, project, trigger);
+            output.WriteLine(report.ToString());
+            Assert.True(report.Outcome == "published" && report.InputVersion == startup.InputVersion, report.ToString());
+            Assert.True(report.Spawns is >= 1 and <= 20, $"Expected 1 to 20 Git spawns. Observed {report}");
+            Assert.Contains("rev-listx1=", report.Commands);
         }
         finally { await service.StopAsync(CancellationToken.None); }
+    }
+
+    private static async Task<GitIndexRunReport> WaitForRunAsync(
+        ConcurrentQueue<GitIndexRunReport> reports, string project, string trigger)
+    {
+        bool Matches(GitIndexRunReport report) => report.ProjectName == project && report.Trigger == trigger;
+        await WaitUntilAsync(() => reports.Any(Matches));
+        return reports.First(Matches);
     }
 
     [Fact]
@@ -1037,7 +1059,7 @@ public sealed class GitStateIndexServiceTests : IDisposable
         var graphCache = new GitAncestryGraphCache();
         GitAncestryGraph? firstGraph = null;
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var reports = new System.Collections.Concurrent.ConcurrentQueue<GitIndexRunReport>();
+        var reports = new ConcurrentQueue<GitIndexRunReport>();
         var calls = 0;
         async Task<TaskListGitProjection> Build(IReadOnlyCollection<TaskInfo> _)
         {
@@ -1063,8 +1085,9 @@ public sealed class GitStateIndexServiceTests : IDisposable
         {
             await entered.Task.WaitAsync(IndexerProgressBudget);
             clock.Advance(TimeSpan.FromMilliseconds(301));
-            await WaitUntilAsync(() => reports.Count >= 1 && !service.IsRunning("proj"));
-            Assert.Equal("failed", reports.First().Outcome);
+            var failed = await WaitForRunAsync(reports, "proj", "startup");
+            await WaitUntilAsync(() => !service.IsRunning("proj"));
+            Assert.True(failed.Outcome == "failed", failed.ToString());
             Assert.Equal("timeout", service.GetRepositoryStatuses().Single().ReasonCode);
             service.RequestRefresh("proj", "sweep");
             await Task.Delay(100);
@@ -1072,9 +1095,9 @@ public sealed class GitStateIndexServiceTests : IDisposable
 
             clock.Advance(TimeSpan.FromMinutes(2));
             service.RequestRefresh("proj", "sweep");
-            await WaitUntilAsync(() => reports.Count >= 2 && !service.IsRunning("proj"));
-            Assert.Equal("published", reports.Last().Outcome);
-            Assert.True(reports.First().Spawns > reports.Last().Spawns);
+            var recovered = await WaitForRunAsync(reports, "proj", "sweep");
+            Assert.True(recovered.Outcome == "published", recovered.ToString());
+            Assert.True(failed.Spawns > recovered.Spawns, $"Failed run {failed}. Recovered run {recovered}.");
             Assert.Null(service.GetRepositoryStatuses().Single().ReasonCode);
         }
         finally { await service.StopAsync(CancellationToken.None); }

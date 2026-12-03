@@ -90,7 +90,8 @@ public sealed record ContinuationBaseRecord(
     string Reason,
     string AttemptId,
     DateTime SavedAtUtc,
-    bool RetainUntilIntegrated = false);
+    bool RetainUntilIntegrated = false,
+    string? RecoveryOperation = null);
 
 /// <summary>
 /// File boundary for <see cref="ContinuationBaseRecord"/>
@@ -221,6 +222,13 @@ public static class ContinuationBaseStore
             if (Read(folderPath) is { RetainUntilIntegrated: false } record
                 && ReviewFixRoundBase.IsFixRound(record.Reason)) Clear(folderPath);
         }
+    }
+
+    internal static void ClearRecoveryOperation(string folderPath, string operation)
+    {
+        lock (Sync)
+            if (Read(folderPath)?.RecoveryOperation == operation)
+                File.Delete(Path.Combine(folderPath, FileName));
     }
 
     public static void Clear(string folderPath)

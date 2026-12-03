@@ -254,6 +254,51 @@ public sealed class RemoteQueueStarvationPolicyTests
             && entry.Message.Contains("recovered", StringComparison.Ordinal));
     }
 
+    // AGT-4692: rejected cards used to leave `causes=` empty, so a quota stall
+    // read as a dead runner. Every waiting card now names its cause.
+    [Fact]
+    public void Watchdog_NamesTheCauseOfEveryRejectedCard()
+    {
+        var logger = new CapturingLogger();
+        var watchdog = new RemoteQueueStarvationWatchdog(null!, null!, null!, new ConfigurationBuilder().Build(), logger);
+        var quota = new RemoteDispatchRejection
+        {
+            Code = RemoteDispatchRejection.QuotaAdmissionCode,
+            RunnerId = "runner_d9a38223",
+            Reason = "waiting: no accepted fallback on the claiming host",
+            QuotaCliType = "codex",
+            QuotaWindow = "Weekly",
+        };
+        var acute = new RemoteQueueStarvationSnapshot
+        {
+            Active = true,
+            WaitingTaskCount = 4,
+            AvailableSlots = 4,
+            ObservedAt = Now,
+            Items =
+            [
+                new RemoteQueueStarvationItem { TaskKey = "AGT-1", LastRejection = quota },
+                new RemoteQueueStarvationItem { TaskKey = "AGT-2", LastRejection = quota with { QuotaWindow = null } },
+                new RemoteQueueStarvationItem
+                {
+                    TaskKey = "AGT-3",
+                    LastRejection = new RemoteDispatchRejection { Code = "capability-mismatch", Reason = "missing cli:codex" },
+                },
+                new RemoteQueueStarvationItem { TaskKey = "AGT-4" },
+            ],
+        };
+
+        watchdog.PublishLogTransition(new RemoteQueueStarvationSnapshot(), acute, Now);
+
+        var warning = Assert.Single(logger.Entries, entry => entry.Level == LogLevel.Warning).Message;
+        Assert.Contains("rejectedTasks=3", warning, StringComparison.Ordinal);
+        Assert.Contains("AGT-1: quota-wait codex Weekly (waiting: no accepted fallback on the claiming host)", warning, StringComparison.Ordinal);
+        Assert.Contains("AGT-2: quota-wait codex (", warning, StringComparison.Ordinal);
+        Assert.Contains("AGT-3: capability-mismatch: missing cli:codex", warning, StringComparison.Ordinal);
+        Assert.Contains($"AGT-4: {RemoteQueueStarvationCauses.NoRefusalRecorded}", warning, StringComparison.Ordinal);
+        Assert.DoesNotContain("causes= ", warning, StringComparison.Ordinal);
+    }
+
     private static TaskInfo ReadyTask(int waitingMinutes) => new()
     {
         Id = "task-1",

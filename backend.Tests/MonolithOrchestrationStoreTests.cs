@@ -1,6 +1,9 @@
 using AgentStudio.Runner;
+using AgentStudio.Pipeline;
 using AgentStudio.Tasks;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -118,6 +121,117 @@ public sealed class MonolithOrchestrationStoreTests
         Assert.False(recovered.CanBlockCard(pending.RunId, "project", "card", TaskStates.AutoReview));
         Assert.Equal("empty", recovered.Claim(Claim("engine_one")).Status);
         Assert.Equal(1, fixture.Applier.Count);
+    }
+
+    [Fact]
+    public async Task Recovery_bounds_the_first_enqueue_wait_and_retries_without_duplicating_delivery()
+    {
+        using var fixture = new Fixture(_time);
+        var logger = new RecoveryLogger();
+        var lane = new HangingIntegrationLane(_time);
+        var setup = new MonolithOrchestrationStore(fixture.DirectoryPath, _time, lane);
+        var runs = Enumerable.Range(1, 3).Select(i =>
+        {
+            var run = setup.Create($"project-{i}", $"card-{i}", OrchestrationStage.ReviewDecision,
+                "{}", $"review-{i}", TaskStates.AutoReview, $"attempt-{i}", 2, 3, profile: "ReviewReport");
+            setup.SubmitCompletion(run.RunId, Complete(setup.Claim(Claim("engine_one"))) with
+            {
+                IdempotencyKey = $"complete-{i}",
+                OutputJson = """{"decision":"AcceptAndIntegrate"}""",
+            }, new CancellationToken(canceled: true));
+            _time.Advance(TimeSpan.FromMinutes(1));
+            return run;
+        }).ToArray();
+
+        _time.Advance(TimeSpan.FromMinutes(30));
+        var recovered = new MonolithOrchestrationStore(fixture.DirectoryPath, _time, lane, logger: logger);
+        var deadline = TimeSpan.FromSeconds(10);
+        try
+        {
+            var pass = recovered.RecoverApplyingAsync(default);
+            await lane.Waiting.Reader.ReadAsync().AsTask().WaitAsync(deadline);
+            await lane.FirstDeliveryStarted.Task.WaitAsync(deadline);
+            Assert.False(pass.IsCompleted);
+            Assert.Equal(
+                $"orchestration-application-recovery-pass applying=3 oldestAgeSeconds=1980 waitingRun={runs[0].RunId}",
+                Assert.Single(logger.Passes));
+
+            _time.Advance(MonolithOrchestrationStore.IntegrationWaitBudget);
+            await pass.WaitAsync(deadline);
+
+            Assert.All(runs[1..], run => Assert.Equal("completed", recovered.Get(run.RunId)?.Status));
+            var pending = Assert.Single(recovered.OverdueUnattemptedApplications());
+            Assert.Equal(runs[0].RunId, pending.Run.RunId);
+            Assert.Null(pending.ApplicationFailure);
+            Assert.False(recovered.IsApplying(runs[0].RunId));
+
+            recovered.ReapplyOverdueApplications(default);
+            await lane.Waiting.Reader.ReadAsync().AsTask().WaitAsync(deadline);
+            Assert.Equal(1, lane.FirstDeliveryStarts);
+            Assert.Equal("applying", recovered.Get(runs[0].RunId)?.Status);
+        }
+        finally
+        {
+            lane.Release.TrySetResult();
+            using var timeout = new CancellationTokenSource(deadline);
+            while (recovered.IsApplying(runs[0].RunId))
+                await Task.Delay(TimeSpan.FromMilliseconds(10), timeout.Token);
+        }
+        Assert.Equal("completed", recovered.Get(runs[0].RunId)?.Status);
+    }
+
+    private sealed class RecoveryLogger : ILogger<MonolithOrchestrationStore>
+    {
+        public List<string> Passes { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state,
+            Exception? exception, Func<TState, Exception?, string> formatter)
+        {
+            var message = formatter(state, exception);
+            if (message.StartsWith("orchestration-application-recovery-pass ", StringComparison.Ordinal))
+                Passes.Add(message);
+        }
+    }
+
+    private sealed class HangingIntegrationLane : IMonolithOrchestrationApplier
+    {
+        private readonly TimeProvider _time;
+        private readonly RemoteDeliveryIntegrationCoordinator _lane;
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource FirstDeliveryStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public System.Threading.Channels.Channel<bool> Waiting { get; } =
+            System.Threading.Channels.Channel.CreateUnbounded<bool>();
+        private int _firstDeliveryStarts;
+        public int FirstDeliveryStarts => Volatile.Read(ref _firstDeliveryStarts);
+
+        public HangingIntegrationLane(TimeProvider time)
+        {
+            _time = time;
+            _lane = new RemoteDeliveryIntegrationCoordinator(async request =>
+            {
+                if (request.JobId == "card-1")
+                {
+                    Interlocked.Increment(ref _firstDeliveryStarts);
+                    FirstDeliveryStarted.TrySetResult();
+                    await Release.Task;
+                }
+                return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged);
+            }, NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance);
+        }
+
+        public Task ApplyAsync(MonolithOrchestrationOccurrence item,
+            CompleteOrchestrationStageRequest completion, CancellationToken ct)
+        {
+            Assert.Equal("AcceptAndIntegrate", item.EngineReceipt?.Action);
+            var request = new RemoteDeliveryIntegrationRequest(item.Run.ProjectId, item.Run.TaskId,
+                Path.Combine(Path.GetTempPath(), item.Run.RunId), null, "develop",
+                IntegrationStrategies.DirectMerge, PipelineTypes.Task,
+                new DateTimeOffset(item.Run.CreatedAt));
+            var result = MonolithOrchestrationApplier.WaitForIntegrationAsync(_lane.EnqueueAsync(request), _time, ct);
+            if (item.Run.TaskId == "card-1") Waiting.Writer.TryWrite(true);
+            return result;
+        }
     }
 
     [Theory]

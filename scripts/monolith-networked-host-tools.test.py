@@ -174,6 +174,13 @@ def call(*args, code=0, **env):
     return result.stdout
 
 
+def pinned_preflight():
+    pinned = "sha256:" + "f" * 64
+    out = call(TOOLS / "preflight-start.sh", pinned, "0", HEALTH="true healthy")
+    assert f"@{pinned}, deadline" in out
+    assert out.splitlines()[-1].startswith("result=healthy seconds=")
+
+
 def copies(root):
     preflight = TOOLS / "preflight-start.sh"
     shadow = TOOLS / "shadow-studio.sh"
@@ -186,6 +193,7 @@ def copies(root):
         out = call(preflight, "candidate", "0", HEALTH=state, code=code)
         assert out.splitlines()[-1].startswith(f"result={result} seconds=")
         assert "startup-phase [redacted]" in out
+    pinned_preflight()
     (root / "fail-health-once").touch()
     assert call(preflight, "candidate", "0", code=1).splitlines()[-1].startswith("result=unhealthy seconds=")
     call(preflight, "candidate", MISSING_IMAGE="1", code=2)

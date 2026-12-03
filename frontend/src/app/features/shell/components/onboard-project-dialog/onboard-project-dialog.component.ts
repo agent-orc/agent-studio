@@ -38,6 +38,9 @@ export class OnboardProjectDialogComponent {
   readonly hostRegistry = inject(RemoteHostsService);
   private readonly serverCheckout = inject(ServerCheckoutStore);
 
+  readonly standaloneRegistry = this.tasks.standaloneRegistry;
+  readonly integrationRef = signal('main');
+  private registrationId = '';
   readonly workspaceId = signal('');
   readonly displayName = signal('');
   readonly shortCode = signal('');
@@ -68,7 +71,7 @@ export class OnboardProjectDialogComponent {
   readonly registryWorkspaces = signal<readonly RegistryWorkspaceListItem[]>([]);
   /** AGT-3809: a local URL project gets its server checkout in the create flow. */
   readonly createCheckout = signal(true);
-  readonly offerCheckout = computed(() => this.serverCheckout.enabled() && this.repositoryMode() === 'existing'
+  readonly offerCheckout = computed(() => !this.standaloneRegistry() && this.serverCheckout.enabled() && this.repositoryMode() === 'existing'
     && !!this.repositoryUrl().trim() && !this.repositoryPath().trim());
 
   private readonly form = viewChild(ProjectBasicsFormComponent);
@@ -92,19 +95,22 @@ export class OnboardProjectDialogComponent {
     cliDefault: this.cliDefault(),
     modelDefault: this.modelDefault(),
   }));
+  readonly validation = computed(() => validateProjectBasics(this.formValue(), {
+    registration: this.standaloneRegistry(),
+    workspaces: this.registryWorkspaces(),
+    projects: this.allProjects(),
+  }));
   readonly canSubmit = computed(() =>
     !this.submitting()
     && this.executionCapabilityLoaded()
+    && (!this.standaloneRegistry() || !!this.integrationRef().trim())
     && (this.executionRunner() === 'local'
       ? this.localCodingAdmitted()
       : this.availableRunners().some(host => host.id === this.executionRunner()))
     && (this.repositoryMode() === 'existing'
       || (/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(this.repositoryOwner().trim())
         && /^[A-Za-z0-9_.-]{1,100}$/.test(this.repositoryName().trim())))
-    && projectBasicsAreValid(validateProjectBasics(this.formValue(), {
-      workspaces: this.registryWorkspaces(),
-      projects: this.allProjects(),
-    })),
+    && projectBasicsAreValid(this.validation()),
   );
 
   constructor() {
@@ -138,22 +144,31 @@ export class OnboardProjectDialogComponent {
         this.registryWorkspaces.set(list ?? []);
         if (!this.workspaceId() && list?.length) this.workspaceId.set(list[0].id);
       },
-      error: () => this.registryWorkspaces.set([]),
+      error: () => this.errorMsg.set('Workspaces could not be loaded. Try opening this dialog again.'),
     });
     this.catalog.ensure('claude').subscribe({ error: () => void 0 });
     this.hostRegistry.ensureLoaded();
-    this.http.get<{ localCodingAdmitted: boolean }>('/api/projects/execution-capability').subscribe({
-      next: capability => {
-        this.localCodingAdmitted.set(capability.localCodingAdmitted);
-        this.executionCapabilityLoaded.set(true);
-        if (capability.localCodingAdmitted && !this.executionRunner()) this.executionRunner.set('local');
-      },
-      error: () => {
-        this.errorMsg.set('Execution capability could not be loaded. Try opening this dialog again.');
-        this.executionCapabilityLoaded.set(false);
-      },
-    });
+    if (this.standaloneRegistry()) {
+      this.executionCapabilityLoaded.set(true);
+    } else {
+      this.http.get<{ localCodingAdmitted: boolean }>('/api/projects/execution-capability').subscribe({
+        next: capability => {
+          this.localCodingAdmitted.set(capability.localCodingAdmitted);
+          this.executionCapabilityLoaded.set(true);
+          if (capability.localCodingAdmitted && !this.executionRunner()) this.executionRunner.set('local');
+        },
+        error: () => {
+          this.errorMsg.set('Execution capability could not be loaded. Try opening this dialog again.');
+          this.executionCapabilityLoaded.set(false);
+        },
+      });
+    }
     queueMicrotask(() => this.form()?.focusDisplayName());
+  }
+
+  createWorkspace(): void {
+    this.manager.closeProjectOnboard();
+    this.manager.openCreate();
   }
 
   onCancel(): void {
@@ -205,10 +220,12 @@ export class OnboardProjectDialogComponent {
         template: this.repositoryTemplate(),
       } : undefined,
       executionRunner: this.executionRunner() === 'local' ? undefined : this.executionRunner(),
-    }).subscribe({
+    }, this.standaloneRegistry() ? { projectId: this.registrationId, integrationRef: this.integrationRef().trim() } : undefined).subscribe({
       next: (project) => {
         this.submitting.set(false);
-        this.notifications.success(`Project "${project.displayName}" created.`);
+        this.notifications.success(this.standaloneRegistry()
+          ? `Project "${project.displayName}" created (${project.id}).`
+          : `Project "${project.displayName}" created.`);
         if (checkout && !project.repositoryPath) {
           this.serverCheckout.startForNewProject(project.id);
         }
@@ -225,6 +242,8 @@ export class OnboardProjectDialogComponent {
   }
 
   private reset(workspaceId: string): void {
+    this.registrationId = this.standaloneRegistry() ? 'prj_' + crypto.randomUUID() : '';
+    this.integrationRef.set('main');
     this.workspaceId.set(workspaceId);
     this.displayName.set('');
     this.shortCode.set('');
@@ -249,7 +268,8 @@ export class OnboardProjectDialogComponent {
 
 function formatError(error: unknown): string {
   if (error instanceof HttpErrorResponse) {
-    const body = error.error as { error?: string } | null;
+    const body = error.error as { message?: string; error?: string } | null;
+    if (body?.message) return body.message;
     if (body?.error) return body.error;
     if (error.status === 0) return 'Backend unreachable.';
     return `Create failed (HTTP ${error.status}).`;

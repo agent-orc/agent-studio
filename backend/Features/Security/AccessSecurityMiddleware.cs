@@ -133,6 +133,8 @@ public sealed class AccessSecurityMiddleware
             return;
         }
 
+        if (path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase))
+            context.Response.Headers.CacheControl = "no-store";
         // Binding applies before route-specific exemptions, cookies and authorization.
         // A copied terminal session is never admitted through an anonymous route.
         var operatorBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
@@ -214,7 +216,8 @@ public sealed class AccessSecurityMiddleware
         }
 
         // These endpoints enforce the bearer and proof themselves. Neither is activity.
-        if (path is OperatorSessionEndpoints.RenewPath or OperatorSessionEndpoints.StatusPath)
+        if (path.Equals(OperatorSessionEndpoints.RenewPath, StringComparison.OrdinalIgnoreCase)
+            || path.Equals(OperatorSessionEndpoints.StatusPath, StringComparison.OrdinalIgnoreCase))
         {
             await _next(context);
             return;
@@ -239,8 +242,6 @@ public sealed class AccessSecurityMiddleware
             return;
         }
         context.Items[AttributionClientIdItem] = context.Request.Headers["X-Client-Id"].FirstOrDefault();
-        if (path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase))
-            context.Response.Headers.CacheControl = "no-store";
         var sessionToken = context.Request.Cookies[AccessSecurityStore.SessionCookieName]
                            ?? (SecurityProfiles.IsNetworked(_configuration)
                                ? null
@@ -671,7 +672,9 @@ public sealed class AccessSecurityMiddleware
         // route, which declares the permission only that role adds.
         if (!safeMethod && projected.LegacyRole == StudioRoles.Viewer
             && required.Permission is not (IamPermissions.EnvironmentProductionDeployApprove
-                or IamPermissions.ProjectCardsReview))
+                or IamPermissions.ProjectCardsReview)
+            && !(required.Permission == IamPermissions.MagazineRead
+                && endpoint.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is not null))
         {
             await Reject(context, 403, "role-denied", "Viewer role is read-only.");
             return;
@@ -1054,7 +1057,7 @@ public sealed class AccessSecurityMiddleware
         }
         if (breakGlass is null && operation is { Tier: OperatorTier.T2 })
         {
-            var elevated = _store.AdmitOperatorElevation(account.AccountId, account.Operator!.SessionId, operation,
+            var elevated = submission?.RequiresExactApproval == true ? null : _store.AdmitOperatorElevation(account.AccountId, account.Operator!.SessionId, operation,
                 target.Projects is [{ Length: > 0 } elevationProject]
                     ? (_projects?.FindByIdOrDisplayName(elevationProject) ?? _projects?.FindByShortCode(elevationProject))?.Id ?? elevationProject : null,
                 StatedReason(context.Request.Headers[OperatorApprovalHeaders.Reason].ToString()));
@@ -1119,7 +1122,8 @@ public sealed class AccessSecurityMiddleware
             {
                 requested = _store.RequestOperatorApproval(new OperatorApprovalRequestFacts(
                     account.AccountId, op.SessionId, op.Actor, op.DelegatedBy, operation, context.Request.Method.ToUpperInvariant(), path,
-                    context.Request.QueryString.Value ?? "", await OperatorApprovalParameters.DisplayAsync(context.Request), digest.Value,
+                    context.Request.QueryString.Value ?? "", await OperatorApprovalParameters.DisplayAsync(context.Request,
+                        bodyExpected: desk is not null), digest.Value,
                     AuditTarget(context, path),
                     OperatorInstructionSources.Normalize(context.Request.Headers[OperatorApprovalHeaders.InstructionSource].ToString()),
                     StatedReason(context.Request.Headers[OperatorApprovalHeaders.Reason].ToString())));
@@ -1168,7 +1172,7 @@ public sealed class AccessSecurityMiddleware
         string decoded;
         try { decoded = Uri.UnescapeDataString(header); }
         catch (UriFormatException) { decoded = header; }
-        decoded = decoded.Trim();
+        decoded = CredentialRedactor.Redact(decoded.Trim());
         return decoded.Length <= 500 ? decoded : decoded[..500];
     }
 
@@ -1224,7 +1228,8 @@ public sealed class AccessSecurityMiddleware
             hash.AppendData(System.Text.Encoding.UTF8.GetBytes($"body-length:{request.ContentLength}"));
             complete = false;
         }
-        else if (request.ContentLength is > 0 || request.Headers.TransferEncoding.Count > 0)
+        else if (request.ContentLength is > 0 || request.Headers.TransferEncoding.Count > 0
+            || request.HttpContext.GetEndpoint()?.Metadata.GetMetadata<DecisionDeskActionEndpoints.Command>() is not null)
         {
             request.EnableBuffering();
             var buffer = new byte[81920];
@@ -1610,6 +1615,7 @@ public sealed class AccessSecurityMiddleware
                // AGT-3753: a dry run of the completion checks; it changes nothing.
                || path.Equals("/api/tasks/acceptance-readiness", StringComparison.OrdinalIgnoreCase)
                || path.Equals(AgentStudio.Operator.DecisionDeskReadEndpoints.ReadPath, StringComparison.OrdinalIgnoreCase)
+               || path.Equals("/api/operator" + DecisionDeskActionEndpoints.AcceptanceDispositionPath, StringComparison.OrdinalIgnoreCase)
                || path.Equals("/api/operator/deploy/plan", StringComparison.OrdinalIgnoreCase)
                || IsProjectionPost(method, path));
 

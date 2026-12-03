@@ -1,0 +1,42 @@
+@use "../../../../../styles/mixins" as m;
+@include m.action-buttons;
+:host { display: block; min-width: 0; }
+a.btn { text-decoration: none; }
+.coding-readiness {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  margin: var(--studio-spacing-3) 0;
+  padding: var(--studio-spacing-3);
+  border-radius: var(--studio-compat-radius-6);
+  background: var(--studio-surface-muted);
+}
+.coding-readiness__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); }
+.coding-readiness__head h4 { margin: 0; color: var(--studio-fg-strong); font-size: var(--studio-font-size-md); }
+.coding-readiness__reason,
+.coding-readiness__checked { color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); }
+.coding-readiness__next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  color: var(--studio-fg);
+  font-size: var(--studio-font-size-sm);
+}
+.coding-readiness__proofs { display: grid; gap: var(--studio-spacing-2); margin: 0; }
+.coding-readiness__proofs > div {
+  display: grid;
+  grid-template-columns: minmax(7rem, 0.25fr) minmax(0, 1fr);
+  gap: var(--studio-spacing-3);
+}
+.coding-readiness__proofs > div[data-state='failed'] { background: var(--notify-error-tint); }
+.coding-readiness__proofs dt { color: var(--studio-fg-dim); font-size: var(--studio-font-size-sm); }
+.coding-readiness__proofs dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.coding-readiness__detail { min-width: 0; }

@@ -30,6 +30,7 @@ export const sessionSecurityInterceptor: HttpInterceptorFn = (req, next) => {
       auth.stepUpRequired.next();
     } else if (error instanceof HttpErrorResponse
         && error.status === 401
+        && (!auth.status()?.standaloneTaskServer || req.url.startsWith('/api/v1/'))
         && !(req.url.endsWith('/auth/step-up') && ['totp-already-used', 'invalid-second-factor', 'second-factor-required',
           'invalid-passkey', 'passkey-challenge-expired'].includes(code ?? ''))
         && !req.url.endsWith('/api/v1/studio/auth/login')

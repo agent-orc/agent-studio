@@ -460,33 +460,67 @@ public sealed class TaskFileHistoryService
         return TaskFileLookupResult<IReadOnlyList<WorkspaceResultFileVersion>>.Ok(versions, TaskFileSources.Workspace);
     }
 
-    internal bool IsAcceptedMagazineResult(TaskInfo task, string version)
+    internal IReadOnlyDictionary<string, string>? ReadMagazineResult(TaskInfo task, string? acceptedVersion) =>
+        ReadReviewedResult(task, acceptedVersion, AgentStudio.TaskServer.Contracts.MagazineDeliverableContract.ResultFiles,
+            AgentStudio.Magazine.AcceptedResearchArticlePublisher.FileLimit);
+
+    internal bool IsAcceptedAssignmentResult(TaskInfo task, string version) =>
+        ReadReviewedResult(task, version, ["results/deliverables.md", ReportDeliverable.ResearchReportPath],
+            _ => BoundedFileRead.EvidenceTextBytes) is { } result
+            && !string.IsNullOrWhiteSpace(result["results/deliverables.md"])
+            && ReportDeliverable.IsResearchReportHtml(result[ReportDeliverable.ResearchReportPath]);
+
+    private IReadOnlyDictionary<string, string>? ReadReviewedResult(TaskInfo task, string? acceptedVersion,
+        IReadOnlyList<string> files, Func<string, int> fileLimit)
     {
-        if (version.Length != 44 || !version.StartsWith("git-", StringComparison.Ordinal)
-            || !IsSha(version[4..])) return false;
-        var sha = version[4..];
         var budget = new GitCallBudget(_gitCallBudget, clock: _clock);
         var root = ResolveGitRoot(budget, task.WatchPath);
-        if (root is null) return false;
-        // Only a commit retained on the workspace's own history can attest acceptance.
-        if (RunGit(budget, root, "merge-base", "--is-ancestor", sha, "HEAD").Code != 0)
-            return false;
+        if (root is null) return null;
 
-        var path = Path.GetRelativePath(root, Path.Combine(task.FolderPath, "task.json")).Replace('\\', '/');
-        if (Path.IsPathRooted(path) || path.StartsWith("..", StringComparison.Ordinal)) return false;
-        var paths = LanePaths(path, task.State).Distinct(StringComparer.Ordinal).ToArray();
+        var currentPath = Path.GetRelativePath(root, Path.Combine(task.FolderPath, "task.json")).Replace('\\', '/');
+        if (Path.IsPathRooted(currentPath) || currentPath.StartsWith("..", StringComparison.Ordinal)) return null;
+        var paths = LanePaths(currentPath, task.State).Distinct(StringComparer.Ordinal).ToArray();
         var key = task.Key ?? task.Id;
-        bool HasState(string commit, string candidate, string state)
+        if (acceptedVersion is null)
         {
-            var file = ReadFirstAt(budget, root, commit, candidate);
-            if (!file.Success || file.Value is null) return false;
+            // Cards already in review at rollout can use the committed copy
+            // of this same lane entry. A commit of an older review is insufficient.
+            var head = RunGit(budget, root, "rev-parse", "HEAD").Out.Trim();
+            if (!IsSha(head) || !HasState(head, currentPath, TaskStates.HumanReview, task.EnteredLaneAt)
+                || ReadBoundedBlob(head, currentPath, BoundedFileRead.SidecarBytes) is not { } metadata)
+                return null;
+            using var card = JsonDocument.Parse(metadata);
+            var stamp = card.RootElement.GetProperty("enteredLaneAt").GetString()!;
+            var entry = RunGit(budget, root, "log", "-1", "--format=%H", "-S", stamp, head, "--", currentPath).Out.Trim();
+            return IsSha(entry) && HasState(entry, currentPath, TaskStates.HumanReview, task.EnteredLaneAt)
+                ? ReadBundle(entry, currentPath) : null;
+        }
+
+        if (acceptedVersion.Length != 44 || !acceptedVersion.StartsWith("git-", StringComparison.Ordinal)
+            || !IsSha(acceptedVersion[4..])) return null;
+        var sha = acceptedVersion[4..];
+        if (RunGit(budget, root, "merge-base", "--is-ancestor", sha, "HEAD").Code != 0)
+            return null;
+
+        // The first parent has the reviewed card. The accepted commit has
+        // to contain the very same regular blobs at its Completed address.
+        var parent = sha + "^1";
+        var reviewed = paths.FirstOrDefault(candidate => HasState(parent, candidate, TaskStates.HumanReview));
+        var accepted = paths.FirstOrDefault(candidate => HasState(sha, candidate, TaskStates.Completed));
+        return reviewed is not null && accepted is not null ? ReadBundle(parent, reviewed, sha, accepted) : null;
+
+        bool HasState(string commit, string candidate, string state, DateTime? entered = null)
+        {
+            if (ReadBoundedBlob(commit, candidate, BoundedFileRead.SidecarBytes) is not { } text) return false;
             try
             {
-                using var metadata = JsonDocument.Parse(file.Value);
+                using var metadata = JsonDocument.Parse(text);
                 var card = metadata.RootElement;
                 var identity = card.TryGetProperty("key", out var saved) ? saved : card.GetProperty("id");
                 return string.Equals(identity.GetString(), key, StringComparison.OrdinalIgnoreCase)
-                    && card.GetProperty("state").GetString() == state;
+                    && card.GetProperty("state").GetString() == state
+                    && (entered is null || card.TryGetProperty("enteredLaneAt", out var date)
+                        && date.TryGetDateTime(out var at) && at.ToUniversalTime() == entered.Value.ToUniversalTime());
             }
             catch (Exception ex) when (ex is JsonException or InvalidOperationException or KeyNotFoundException)
             {
@@ -494,29 +528,53 @@ public sealed class TaskFileHistoryService
             }
         }
 
-        // The first parent has the reviewed card. A later edit in Completed
-        // cannot supply new bytes under the guise of historical acceptance.
-        var parent = sha + "^1";
-        var reviewed = paths.FirstOrDefault(candidate => HasState(parent, candidate, TaskStates.HumanReview));
-        var accepted = paths.FirstOrDefault(candidate => HasState(sha, candidate, TaskStates.Completed));
-        if (reviewed is null || accepted is null) return false;
-        var reviewedPrefix = reviewed[..(reviewed.LastIndexOf('/') + 1)];
-        var acceptedPrefix = accepted[..(accepted.LastIndexOf('/') + 1)];
-        return AgentStudio.TaskServer.Contracts.MagazineDeliverableContract.ResultFiles.All(file =>
+        IReadOnlyDictionary<string, string>? ReadBundle(
+            string commit, string metadata, string? acceptedCommit = null, string? acceptedMetadata = null)
         {
-            var reviewedBlob = ReadRegularBlob(parent, reviewedPrefix + file);
-            return reviewedBlob is not null && reviewedBlob == ReadRegularBlob(sha, acceptedPrefix + file);
-        });
+            var prefix = metadata[..(metadata.LastIndexOf('/') + 1)];
+            var acceptedPrefix = acceptedMetadata is null ? null : acceptedMetadata[..(acceptedMetadata.LastIndexOf('/') + 1)];
+            var bundle = new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var file in files)
+            {
+                var blob = RegularBlob(commit, prefix + file);
+                if (blob is null || acceptedPrefix is not null && blob != RegularBlob(acceptedCommit!, acceptedPrefix + file)
+                    || ReadBlob(blob, fileLimit(file)) is not { } text)
+                    return null;
+                bundle.Add(file, text);
+            }
+            return bundle;
+        }
 
-        string? ReadRegularBlob(string commit, string file)
+        string? ReadBoundedBlob(string commit, string file, int limit)
+            => RegularBlob(commit, file) is { } blob ? ReadBlob(blob, limit) : null;
+
+        string? ReadBlob(string blob, int limit)
+        {
+            var size = RunGit(budget, root, "cat-file", "-s", blob);
+            if (size.Code != 0 || !long.TryParse(size.Out.Trim(), CultureInfo.InvariantCulture, out var bytes)
+                || bytes < 0 || bytes > limit) return null;
+            var content = RunGit(budget, root, "cat-file", "blob", blob);
+            if (content.Code != 0) return null;
+            var text = content.Out;
+            var byteCount = Encoding.UTF8.GetByteCount(text);
+            if (byteCount + 3 == bytes) text = "\uFEFF" + text;
+            if (Encoding.UTF8.GetByteCount(text) != bytes) return null;
+            // Verify the round trip through the Git process text decoder.
+            var data = Encoding.UTF8.GetBytes($"blob {bytes.ToString(CultureInfo.InvariantCulture)}\0{text}");
+            var hash = System.Security.Cryptography.SHA1.HashData(data);
+            return Convert.ToHexString(hash).Equals(blob, StringComparison.OrdinalIgnoreCase) ? text : null;
+        }
+
+        string? RegularBlob(string commit, string file)
         {
             var entry = RunGit(budget, root, "--literal-pathspecs", "ls-tree", commit, "--", file);
             var separator = entry.Out.IndexOf('\t');
             if (entry.Code != 0 || separator < 0) return null;
             var objectInfo = entry.Out[..separator];
-            return objectInfo.StartsWith("100644 blob ", StringComparison.Ordinal)
-                   || objectInfo.StartsWith("100755 blob ", StringComparison.Ordinal)
-                ? objectInfo : null;
+            if (!objectInfo.StartsWith("100644 blob ", StringComparison.Ordinal)
+                && !objectInfo.StartsWith("100755 blob ", StringComparison.Ordinal)) return null;
+            var identity = objectInfo[12..];
+            return IsSha(identity) ? identity : null;
         }
     }
 

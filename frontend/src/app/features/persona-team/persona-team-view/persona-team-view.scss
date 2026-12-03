@@ -40,6 +40,8 @@
 .team-importance { min-width: 30px; font-size: var(--studio-font-size-2xl); font-weight: 700; font-variant-numeric: tabular-nums; }
 .team-row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--studio-compat-space-5); padding: var(--studio-compat-space-3) var(--studio-spacing-4); }
 .team-row small { display: block; }
+.team-report-usage { font-variant-numeric: tabular-nums; }
+.team-report-items { margin-block: var(--studio-spacing-2); padding-inline-start: var(--studio-spacing-4); }
 .team-charter, .team-catalogue { margin-top: var(--studio-compat-space-8); padding: var(--studio-compat-space-8); }
 .team-charter h2:not(:first-child) { margin-top: var(--studio-compat-space-9); }
 .team-message, .team-error { padding: var(--studio-spacing-4); color: var(--studio-text-muted, var(--studio-compat-ink-22)); }

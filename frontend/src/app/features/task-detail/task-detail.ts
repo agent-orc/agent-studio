@@ -1,3 +1,4 @@
+import { EvidenceRouteFocusService } from '../../services/evidence-route-focus.service';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -7,7 +8,7 @@ import {
   inject,
   input,
   output,
-  signal, effect,
+  signal, effect, untracked,
   OnDestroy,
   ViewChild, ViewEncapsulation,
 } from '@angular/core';
@@ -59,6 +60,7 @@ import { DecisionBlockedNoticeComponent } from './components/decision-blocked-no
 import { CauseBreakerRecheckComponent } from './components/cause-breaker-recheck/cause-breaker-recheck.component';
 import { decisionBlockReason, decisionBlockers } from '../../models/decision-card-presentation';
 import { DetailHeaderComponent } from './components/detail-header/detail-header.component';
+import { ReviewCapabilityBlockersComponent } from '../../components/review-capability-blockers/review-capability-blockers';
 import { TaskLiveStatusComponent } from '../../components/task-live-status/task-live-status.component';
 import { TaskPreviewComponent } from '../../components/task-preview/task-preview.component';
 import { freshestRunInfo, isTaskRunActive } from '../../services/run-activity.util';
@@ -97,6 +99,7 @@ import { HealthIncidentCardComponent } from './components/health-incident-card/h
     DecisionBlockedNoticeComponent, CauseBreakerRecheckComponent,
     DetailHeaderComponent,
     TaskLiveStatusComponent,
+    ReviewCapabilityBlockersComponent,
     TaskPreviewComponent,
     PaneToggleBarComponent,
     ArchivedTaskNoticeComponent,
@@ -591,6 +594,13 @@ export class TaskDetailComponent implements OnDestroy {
         },
       });
     }
+  });
+
+  private readonly evidenceRoute = inject(EvidenceRouteFocusService);
+  private readonly routedRun = computed(() => this.evidenceRoute.task(this.detail().info, 'run'));
+  private readonly evidenceRouteEffect = effect(() => {
+    const run = this.routedRun();
+    if (run) untracked(() => this.openReviewAttempt(run));
   });
 
   private routeInspectorEffect = effect(() => {
