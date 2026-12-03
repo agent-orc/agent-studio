@@ -17,10 +17,8 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
     private static readonly DateTime Gpt61SolRelease = new(2026, 9, 29, 0, 0, 0, DateTimeKind.Utc);
     private static readonly DateOnly StudioSolListingVerifiedOn = new(2026, 12, 1);
 
-    // Ids whose listing comes from a local seed with only the short-context
-    // tariff; CreateCatalog fills it. Empty once the pinned package publishes
-    // them (TE-82), whose prompt-size tiers then price long context.
-    private static readonly HashSet<string> ShortContextOnlySeeds = new(StringComparer.OrdinalIgnoreCase);
+    // CreateCatalog tracks the active Studio listings that carry only a short-context tariff.
+    private static readonly HashSet<string> ShortContextOnlyListings = new(StringComparer.OrdinalIgnoreCase);
 
     private static readonly EconomyPricing.ModelPriceCatalog Source = CreateCatalog();
 
@@ -28,13 +26,13 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
     public const decimal CodexCreditsPerUsd = 25m;
 
     /// <summary>
-    /// Largest request prompt the local GPT-6.2 seeds price. Above it the
+    /// Largest request prompt the Studio GPT listings price. Above it the
     /// provider bills the whole request at the long-context tariff, which the
-    /// seeds record only in their note.
+    /// listings record only in their notes.
     /// </summary>
     public const long Gpt62ShortContextMaxPromptTokens = 272_000;
 
-    /// <summary>Incomplete reason for a seeded GPT-6.2 request above the short-context limit.</summary>
+    /// <summary>Incomplete reason for a request above the limit of a Studio short-context listing.</summary>
     public const string UnsupportedLongContext = "unsupported-long-context";
 
     private static EconomyPricing.ModelPriceCatalog CreateCatalog()
@@ -71,9 +69,6 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
             }
             .Where(seed => published.Find(seed.ModelId) is null)
             .ToArray();
-        foreach (var seed in seeds.Where(seed => seed.Vendor == "openai"))
-            ShortContextOnlySeeds.Add(seed.ModelId);
-
         // AGT-4660: Studio-dated listings that replace the published entry.
         // The published GPT-6.1 Sol price carries a 272K prompt-size tier, so
         // every Codex turn receipt above 272K resolved to AmbiguousPromptSize
@@ -94,6 +89,8 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
                 : listing)
             .ToArray();
         var replacedIds = overrides.Select(listing => listing.ModelId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        ShortContextOnlyListings.UnionWith(replacedIds);
+        ShortContextOnlyListings.UnionWith(seeds.Where(seed => seed.Vendor == "openai").Select(seed => seed.ModelId));
         return new EconomyPricing.ModelPriceCatalog(published.Listings
             .Where(listing => !replacedIds.Contains(listing.ModelId))
             .Concat(seeds)
@@ -176,13 +173,13 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
             cost = Source.ComputeCost(key, new EconomyPricing.TokenUsage(inputTokens, outputTokens,
                 cacheReadTokens, cacheCreationTokens, PromptTokens: promptUpperBound), atUtc);
 
-        // A seeded GPT-6.2 request with known prompt size above the limit
+        // A request on a Studio short-context listing with known prompt size above the limit
         // belongs to the long-context tariff: never report the short-context
         // amount for it. Aggregates without request-size evidence keep the
         // standard short-context estimate that the price note describes.
         if (promptTokens > Gpt62ShortContextMaxPromptTokens && cost.HasPrice
-            && cost.ModelId is { } seededId && ShortContextOnlySeeds.Contains(seededId))
-            return new TokenCostEstimate(0m, 0m, 0m, 0m, 0m, seededId, ModelKnown: false,
+            && cost.ModelId is { } shortContextId && ShortContextOnlyListings.Contains(shortContextId))
+            return new TokenCostEstimate(0m, 0m, 0m, 0m, 0m, shortContextId, ModelKnown: false,
                 EconomyPricing.PriceStatus.NoPriceForDate,
                 PriceBasis: null, IncompleteReason: UnsupportedLongContext);
 
