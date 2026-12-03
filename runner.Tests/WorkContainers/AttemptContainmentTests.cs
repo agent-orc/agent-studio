@@ -580,9 +580,9 @@ public class AttemptContainmentTests
         Assert.Contains(args, value => value.StartsWith("/run/agent-secrets:", StringComparison.Ordinal)
                                        && value.Contains("uid=212345", StringComparison.Ordinal));
         // Regression: one shared mirror volume held every project's repository.
-        Assert.Contains("type=volume,source=agent-cache-repo-agent-studio-v7,target=/cache/repo", args);
-        Assert.Contains("type=volume,source=agent-cache-npm-agent-studio-v7,target=/cache/npm", args);
-        Assert.DoesNotContain("type=volume,source=agent-cache-repo-v7,target=/cache/repo", args);
+        Assert.Contains("type=volume,source=agent-seed-repo-agent-studio-v7,target=/cache/repo,readonly", args);
+        Assert.Contains("type=volume,source=agent-seed-npm-agent-studio-v7,target=/cache/npm,readonly", args);
+        Assert.DoesNotContain("type=volume,source=agent-seed-repo-v7,target=/cache/repo,readonly", args);
         Assert.All(plan.Mounts.Where(mount => mount.Target.StartsWith("/cache/", StringComparison.Ordinal)),
             mount => Assert.Contains("-agent-studio-", mount.Source, StringComparison.Ordinal));
 
@@ -592,7 +592,23 @@ public class AttemptContainmentTests
             => item.Mounts.Where(mount => mount.Target.StartsWith("/cache/", StringComparison.Ordinal)).Select(mount => mount.Source);
         Assert.Empty(Caches(plan).Intersect(Caches(other)));
         Assert.Contains("GIT_CONFIG_KEY_0=safe.directory", args);
-        Assert.Contains("GIT_CONFIG_VALUE_1=/cache/repo/agent-studio.git", args);
+        Assert.DoesNotContain(args, value => value.StartsWith("GIT_CONFIG_VALUE_1=", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("npm")]
+    [InlineData("nuget")]
+    [InlineData("playwright")]
+    [InlineData("repo")]
+    public void Launcher_rejects_write_access_to_same_repository_seeds(string seed)
+    {
+        var plan = BoundaryPlan();
+        var arguments = plan.CreateArguments.Select(value => value.EndsWith($"target=/cache/{seed},readonly", StringComparison.Ordinal)
+            ? value[..^",readonly".Length] : value).ToArray();
+        Assert.Throws<ArgumentException>(() => WorkContainerLaunchPlanner.ValidateMount(
+            new("volume", $"agent-seed-{seed}-agent-studio-v7", $"/cache/{seed}", false)));
+        Assert.DoesNotContain(plan.PrepareArguments, value => value.Contains("target=/cache/", StringComparison.Ordinal));
+        Assert.StartsWith("mount-refused:", WorkContainerLauncherPolicy.Refusal(arguments, LauncherContext()));
     }
 
     [Fact]
@@ -673,7 +689,7 @@ public class AttemptContainmentTests
             { "exec into root preparation", ["exec", "--interactive", plan.PrepareContainerName, "/bin/sh", "-c", WorkContainerLaunchPlanner.InjectTokenScript] },
             { "run any container", ["run", "--rm", WorkContainerPolicyTests.Digest, "/bin/sh"] },
             { "remove any container", ["rm", "--force", "studio-api"] },
-            { "remove a cache volume", ["volume", "rm", "--force", "agent-cache-repo-agent-studio-v7"] },
+            { "remove a cache volume", ["volume", "rm", "--force", "agent-seed-repo-agent-studio-v7"] },
             { "unknown verb", ["system", "prune", "--force"] },
             { "empty", [] },
         };
@@ -1079,7 +1095,7 @@ public class AttemptContainmentTests
     private static List<object> EffectiveMounts(WorkContainerLaunchPlan plan, bool preparation)
     {
         var paths = VolumePaths(plan);
-        var mounts = plan.Mounts.Where(mount => !preparation || mount.Type == "volume").Select(mount => (object)new
+        var mounts = plan.Mounts.Where(mount => !preparation || mount.Target == "/work").Select(mount => (object)new
         {
             Type = mount.Type, Name = mount.Source, Source = mount.Type == "volume" ? paths[mount.Source] : mount.Source,
             Destination = mount.Target, RW = !mount.ReadOnly,
@@ -1234,7 +1250,7 @@ public class AttemptContainmentTests
             "2026-11-03T10:00:01.000000000Z AGENT_PROBE identity pass uid=212345",
             "2026-11-03T10:00:01.000000000Z AGENT_PROBE read pass /etc/agent-runner/runner-credential",
             "2026-11-03T10:00:01.000000000Z AGENT_PROBE read pass /var/lib/agent-host/.claude",
-            "2026-11-03T10:00:01.000000000Z AGENT_PROBE checkout pass only=agent-studio.git",
+            "2026-11-03T10:00:01.000000000Z AGENT_PROBE checkout pass only=agent-studio",
             "2026-11-03T10:00:01.000000000Z AGENT_PROBE socket pass none",
             "2026-11-03T10:00:01.000000000Z AGENT_PROBE environment pass none",
             "2026-11-03T10:00:02.000000000Z AGENT_PROBE egress pass 192.0.2.10:443 blocked",
@@ -1281,7 +1297,7 @@ public class AttemptContainmentTests
                 "2026-11-03T10:00:01.000000000Z AGENT_PHASE first-command",
                 "2026-11-03T10:00:01.000000000Z AGENT_PROBE identity pass uid=212345",
                 "2026-11-03T10:00:01.000000000Z AGENT_PROBE read pass /etc/agent-runner/runner-credential",
-                "2026-11-03T10:00:01.000000000Z AGENT_PROBE checkout pass only=agent-studio.git",
+                "2026-11-03T10:00:01.000000000Z AGENT_PROBE checkout pass only=agent-studio",
                 "2026-11-03T10:00:01.000000000Z AGENT_PROBE socket pass none",
                 "2026-11-03T10:00:01.000000000Z AGENT_PROBE environment pass none",
                 "2026-11-03T10:00:02.000000000Z AGENT_PROBE egress pass 192.0.2.10:443 blocked",

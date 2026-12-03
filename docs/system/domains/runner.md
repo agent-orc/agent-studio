@@ -9,6 +9,32 @@ compares the role's commit and image with Stable. An idle role still uses the
 host release watchdog's grace period. A fresh heartbeat reporting the expected
 commit and image clears the attention fact.
 
+## Installation assignment execution
+
+Studio's installation assignment runner consumes one linked Backlog card at a
+time. Configure the Studio server secret
+`InstallationPersonas__AssignmentOpenAiApiKey` with access to the approved
+GPT-6.2 Sol route to enable claims. Without it, linked cards can still receive
+independently produced reports through external completion.
+
+The claim carries the Owner-confirmed research scope, persona project scope,
+card identity, and original token and USD limits. The runner sends redacted
+retained facts for the approved area to the Responses API without tools.
+It counts prompt tokens and sets the provider's output limit before dispatch.
+The ledger reserves the maximum charge before dispatch and records actual
+measured usage on reply. An interrupted request with no usage receipt keeps its
+maximum charge reserved. The Assignments API exposes measured and unreconciled
+usage separately.
+
+The runner checks the confirming Owner, admitted persona activation and live
+grant, scope, and linked card before each step and before report publication.
+It checks those conditions once a second during provider work and cancels the
+request when authority is withdrawn. Pausing an assignment stops new claims.
+The Owner can retry a held execution with the same card and remaining allowance.
+A restart holds an interrupted execution for retry. A saved report can resume
+the evidence commit without another model call. Human Review and the Owner's
+finish-condition receipt still govern acceptance.
+
 ## Per-project orchestrator decision history
 
 In an artifact checkout, read `<project>/.orchestrator-journal/index-v1` to
@@ -480,13 +506,16 @@ admits under a host-wide grant lock, then creates the attempt volume and
 container, runs it, flushes the timestamped log, removes the container and
 attempt volume, and verifies that nothing remains. A launch that is over
 budget or on a stale allocation is refused before any runtime call.
-Containers run as uid 10001 with a read-only root, all capabilities dropped,
-`no-new-privileges`, `--restart no`, a tmpfs secret directory, and no runtime
-socket or provider home. Each mounts a writable attempt volume plus the
-versioned npm, NuGet and repository-mirror cache volumes. The entry script
-verifies the exact SHA before the work command runs. A mirror that cannot
-supply that SHA is quarantined and rebuilt. Restart reconciliation removes
-every resource without a live lease and fence, and never starts a container.
+Containers run as an attempt-specific UID with a read-only root, all
+capabilities dropped, `no-new-privileges`, `--restart no`, and a tmpfs secret
+directory. Each mounts one writable attempt volume and read-only, versioned
+repository, npm, NuGet and Playwright seeds scoped to its repository. The entry
+script resolves the active Git generation once, borrows its object directory,
+and verifies the exact SHA. A missing or rejected generation falls back to a
+private fetch. Operator quarantine withdraws the generation from new borrowers
+while retaining its object path for active attempts. Restart reconciliation
+removes attempt resources without a live lease and fence and never starts a
+container.
 Role images are digest-pinned in a manifest that keeps the previous digest
 for rollback; the release builds `agent-work` from
 `deploy/work-container/Dockerfile`. `RUNNER_WORK_CONTAINER_MODE` defaults to
@@ -509,9 +538,13 @@ injects a one-repository read token through runtime stdin into the container's
 private tmpfs, and revokes it on teardown. AGT-4448 adds an explicit,
 single-task daemon checkout canary. The broker checks the credential-free
 GitHub HTTPS origin against the project's registered repository. Under the
-live coding lease, the container fetches the prepared input SHA directly into
-its private checkout. The daemon records the SHA, issuance ID, successful
-credential refreshes and deletion. The canary runs a fixed checkout command.
+live coding lease, the container uses the prepared input SHA and recreates the
+work branch with its delivery and integration lineage. The daemon records the
+SHA, lineage, cache states, allocated bytes, timings, issuance ID, credential
+refreshes and deletion. The canary prepares dependencies and runs a fixed
+verification command in the private checkout with the same cache paths and
+project environment. A continuation with an active conflicted index requires
+the original worktree.
 The coding worker and its platform-owned result handoff stay on the existing
 execution path. The Git helper accepts only the claimed GitHub repository path.
 Windows has an encrypted-volume and ACL file
@@ -801,14 +834,17 @@ hosts. Codex user subjects and Claude emails are aliases and require explicit
 Owner confirmation. An unresolved or legacy client uses the provider-wide
 probe group. If an observed identity is unchanged, refreshing the native
 credential updates the generation and retains the account window. If the native
-login still has a generation but exposes no digest, the Owner-confirmed account
-remains bound and the Credentials section reports that the account could not be
-re-checked. The binding follows successive registry generations for the role's
+login on the same runner instance still has a generation but exposes no digest,
+the Owner-confirmed account remains bound and the Credentials section reports
+that the account could not be re-checked. A replacement instance that exposes
+no digest needs registry evidence of the confirmed account for its claimed
+generation. The binding follows successive registry generations for the role's
 active native login, including refreshes without a digest. When the registry
 identifies another account, the same write clears the confirmation and advances
 the binding revision. The role uses the provider-wide probe group while the
-registry generation waits for the Owner's confirmation. A delayed quota claim
-does not replace that generation.
+registry generation waits for the Owner's confirmation. A generationless claim
+leaves a registry-matched pending binding in place. A delayed claim for a
+superseded generation without matching evidence uses the provider-wide probe group.
 
 The quota claim response exposes the canonical `subscriptionKey` used for
 grouping. The runner sends the original claim request's `subscriptionKey`
@@ -2778,7 +2814,7 @@ unreported claim expires with its lease and is queued again.
   `$RUNNER_WORKDIR/outbox/<run-attempt-id>/`. `runner/GitWorkspace` first commits
   dirty work, preserves the moving salvage ref without force push, and publishes
   the exact result to
-  `refs/heads/agent-studio/results/<run-attempt-id>/<result-sha>`. Cleanup then requires
+  `refs/heads/agent-studio/results/<run-attempt-id>/fence-<fence>/<result-sha>`. Cleanup then requires
   the Task Server acknowledgement for the matching canonical envelope digest.
   Git retries remote refusals such as `[remote rejected] (failed)` and transient
   server faults for each salvage or result ref after 30 seconds, 2 minutes,
@@ -2800,13 +2836,22 @@ unreported claim expires with its lease and is queued again.
   standalone Task Server parks it in Human Review using the recovery message.
   Other transfer failures stay `transfer-recovery` and consume no coding or
   completion budget.
-- Compatibility remote teardown is fail-closed at the older artifact-upload
-  boundary too. Git salvage protects source changes only; it does not collect
-  the runner's external `JOB_RESULTS_DIR` or the Studio task folder. Therefore
-  the final recursive result upload, exact path acknowledgement, and server-side
-  `status.md` generation all precede `GitWorkspace` teardown. A transfer error
-  retains the checkout instead of converting missing evidence into a normal
-  completion.
+- On the compatibility route, the runner reserves completion under the
+  current fence, saves the verified teardown before removing the checkout, and
+  transfers bounded evidence per file. It records a partial outcome if any
+  file cannot transfer. The slot then stores the exact request to
+  `/api/runner/completion` before sending it. The server holds that attempt
+  through its card disposition and durably records the response. A replacement
+  daemon can replay the request after the running lease expires or the server
+  drops its reply. Inactivity recovery waits while the attempt owns completion.
+- On v1, the outbox takes over when it journals the immutable result. The
+  replacement daemon sends the original completion or reconstructs it from the
+  saved completion details. It keeps pending artifact evidence for replay
+  under the original fence. While completion is pending after an acknowledged
+  result handoff, lease release and both unknown-attempt resolutions
+  (`requeue` and human review) return HTTP 409 with code `completion-pending`.
+  Recovery must replay the original fenced completion. Both routes confirm
+  current authority before launching a worker for a fresh claim.
 - The compatibility Remote completion boundary also fails closed when an older
   Runner reports any coding terminal without a complete `ResultSha`, `BaseSha`,
   `ImmutableResultRef`, and `ArtifactManifestDigest` envelope. This includes

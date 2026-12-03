@@ -178,6 +178,45 @@ public sealed class RunUsageCompletenessTests : IDisposable
         Assert.Equal(0, sweep.RunOnce(later));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Sweep_recovers_missing_receipt_after_two_weeks_even_if_attempt_was_archived(bool archiveAttempt)
+    {
+        var (scanner, receipts) = BuildServices();
+        var now = StartedAt;
+        var authority = new AgentStudio.Runner.AttemptAuthorityService(Config(),
+            NullLogger<AgentStudio.Runner.AttemptAuthorityService>.Instance, () => now);
+        var lost = authority.AcquireRun("AGT-4305", "PROJ-1", null, "runner-1", "host-1", 60,
+            "lost-attempt-claim").RunAttempt!;
+        var sweep = new RemoteAttemptReceiptSweep(authority, scanner, receipts,
+            NullLogger<RemoteAttemptReceiptSweep>.Instance);
+
+        now = StartedAt.AddHours(2);
+        // The card is unavailable on the first attempt to persist its receipt.
+        Assert.Equal(0, sweep.RunOnce(now));
+        if (archiveAttempt)
+        {
+            authority.CompactTerminalTasks(["AGT-4305"]);
+            var archive = Assert.Single(Directory.GetFiles(
+                Path.Combine(_workspace, ".metadata"), "attempt-authority.archive-*.json"));
+            Assert.Contains(lost.AttemptId, File.ReadAllText(archive));
+        }
+
+        now = StartedAt.AddDays(15);
+        WriteTask(tokenSummary: null);
+        var restarted = new AgentStudio.Runner.AttemptAuthorityService(Config(),
+            NullLogger<AgentStudio.Runner.AttemptAuthorityService>.Instance, () => now);
+        var restartedSweep = new RemoteAttemptReceiptSweep(restarted, scanner, receipts,
+            NullLogger<RemoteAttemptReceiptSweep>.Instance);
+
+        Assert.Equal(1, restartedSweep.RunOnce(now));
+        var marker = Assert.Single(ReadReceipt().Entries);
+        Assert.Equal($"agent:remote-runner:{lost.AttemptId}", marker.ParticipantId);
+        Assert.Equal(TokenUsageUnpricedReasons.SessionEvidenceMissing, marker.UnpricedReason);
+        Assert.Equal(0, restartedSweep.RunOnce(now));
+    }
+
     [Fact]
     public void Receipt_written_before_markers_still_loads()
     {

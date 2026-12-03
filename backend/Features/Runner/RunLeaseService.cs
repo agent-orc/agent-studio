@@ -96,6 +96,9 @@ public sealed class RunLeaseService
 
     public RunLeaseResponse Renew(RunLeaseHeartbeatRequest request, Func<string?>? beforeRenew = null)
     {
+        if (request.Finalizing && (Blank(request.TaskKey) || Blank(request.LeaseId)
+            || Blank(request.RunnerId) || Blank(request.AttemptId) || request.AuthorityEpoch is null))
+            return new RunLeaseResponse("Invalid", false, null, "Completion custody requires the exact fenced lease.");
         var reference = ResolveReference(
             request.TaskKey, request.AttemptId, request.FencingToken, request.AuthorityEpoch,
             request.IdempotencyKey, "lease-renew");
@@ -103,7 +106,8 @@ public sealed class RunLeaseService
             return new RunLeaseResponse("NotHeld", false, null, "No canonical RunAttempt is held for this task.");
 
         var result = _authority.RenewRun(
-            reference, request.RunnerId, request.RequestedTtlSeconds, request.LeaseId, beforeRenew);
+            reference, request.RunnerId, request.RequestedTtlSeconds, request.LeaseId, beforeRenew,
+            expectedTaskKey: request.TaskKey, finalizing: request.Finalizing);
         return MapMutation(result, "Renewed");
     }
 
@@ -142,6 +146,8 @@ public sealed class RunLeaseService
         var mapped = MapMutation(result, "Released");
         return mapped with { Lease = mapped.Lease ?? ToLease(before) };
     }
+
+    internal bool IsCompletionPending(string taskKey) => Current(taskKey)?.CompletionPending == true;
 
     public RunLeaseResponse Peek(string taskKey)
     {

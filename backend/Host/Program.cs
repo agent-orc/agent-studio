@@ -199,6 +199,7 @@ builder.Services.AddSingleton<AgentStudio.Personas.PersonaSweepCoordinator>();
 builder.Services.AddSingleton<AgentStudio.Personas.FleetDiagnosisGrounds>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationModelWatch>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationDuties>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationTeam>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationOperationsDuty>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationOperationsSources>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource, AgentStudio.Personas.InstallationWardenHandoffs>();
@@ -206,6 +207,11 @@ builder.Services.AddSingleton<AgentStudio.Personas.InstallationSpendSources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationQualitySources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationResearchCards>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignments>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignmentModel>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignmentFacts>();
+builder.Services.AddHttpClient(AgentStudio.Personas.InstallationAssignmentModel.ClientName, client =>
+    client.Timeout = TimeSpan.FromMinutes(3))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchInventory>();
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchSources>();
 builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClientName, client =>
@@ -1028,6 +1034,8 @@ builder.Services.AddHostedService<AttemptArchiveIndexWarmupService>();
 builder.Services.AddSingleton<ReviewAttemptTaskLifecycleService>();
 builder.Services.AddSingleton<V1ReviewExecutorRegistry>();
 builder.Services.AddSingleton<ReviewClaimUnclaimableLog>();
+builder.Services.AddSingleton<ReviewQueueEvidence>();
+builder.Services.AddSingleton<AgentStudio.Watcher.QueueEvidenceProjection>();
 builder.Services.AddSingleton<RemoteDispatchRejectionStore>();
 builder.Services.AddSingleton<RemoteQueueStarvationWatchdog>();
 builder.Services.AddSingleton<AutoReviewQueueStagnationWatchdog>();
@@ -1261,6 +1269,7 @@ builder.Services.AddSingleton<AgentStudio.Pipeline.MergeIntoDevelopRunner>();
 builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.BatchGateStore(
     AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "batch-gates")));
+builder.Services.AddSingleton<AgentStudio.Pipeline.ActiveBatchMemberGuard>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.BatchIsolationGuard>();
 builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.BatchGateLeaseService(
     AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
@@ -1634,7 +1643,10 @@ builder.Services.AddSingleton<AgentStudio.Watcher.IWatcherSignalProbe, AgentStud
 builder.Services.AddSingleton<AgentStudio.Watcher.IWatcherSignalProbe, AgentStudio.Watcher.OperationalStallProbe>();
 builder.Services.AddSingleton<AgentStudio.Watcher.WatcherHostedService>();
 if (!publicDemoExecutionProfile)
+{
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Watcher.WatcherHostedService>());
+    builder.Services.AddHostedService<AgentStudio.Personas.InstallationAssignmentRunner>();
+}
 // Operator agent level OP-2: the decision stream publishes facts the
 // sources below already hold as typed events, and keeps the installation's
 // one watcher lease. It moves no card; transition rules stay in

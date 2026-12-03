@@ -3154,6 +3154,17 @@ public sealed class TaskTransitionService
         TaskInfo job, string strategy, CancellationToken ct = default, CompletedPushCycle? cycle = null)
         => await PushJobCommitsDetailedAsync(job, strategy, requireCompletedState: true, ct, cycle);
 
+    internal CompletedPushCycle PrepareCompletedPushCycle(IReadOnlyCollection<TaskInfo> jobs)
+        => new()
+        {
+            IntegrationStatuses = _integrationStatus?.BuildLookup(jobs
+                .Where(job => PushCommits(job).Any(commit => !string.IsNullOrWhiteSpace(commit.Sha)))
+                .ToArray()),
+        };
+
+    private static IReadOnlyList<TaskCommitInfo> PushCommits(TaskInfo job)
+        => job.Commits.Count > 0 ? job.Commits : job.Commit is null ? [] : [job.Commit];
+
     public async Task<int> PushCompletedJobCommitsAsync(TaskInfo job, string strategy, CancellationToken ct = default)
         => (await PushCompletedJobCommitsDetailedAsync(job, strategy, ct)).Pushed;
 
@@ -3195,13 +3206,14 @@ public sealed class TaskTransitionService
         if (requireCompletedState && job.State != TaskStates.Completed)
             return CompletedPushCommitsResult.Empty;
 
-        var pending = (job.Commits.Count > 0 ? job.Commits : job.Commit is null ? [] : [job.Commit])
+        var pending = PushCommits(job)
             .Where(c => !string.IsNullOrWhiteSpace(c.Sha))
             .OrderBy(c => c.At)
             .ToList();
         if (pending.Count == 0) return CompletedPushCommitsResult.Empty;
 
-        var integrationStatus = _integrationStatus?.BuildLookup([job]).GetValueOrDefault(job.TaskKey)?.Status;
+        var integrationStatuses = cycle?.IntegrationStatuses ?? _integrationStatus?.BuildLookup([job]);
+        var integrationStatus = integrationStatuses?.GetValueOrDefault(job.TaskKey)?.Status;
         if (CompletedPushSelectionPolicy.IsIntegratedByLocalEvidence(integrationStatus))
             return new CompletedPushCommitsResult(0, 0, 0, CardSkippedIntegrated: true);
 

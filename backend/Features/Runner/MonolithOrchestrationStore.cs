@@ -36,6 +36,8 @@ public sealed record MonolithOrchestrationOccurrence(
 /// <summary>A lane admission refused a decision without changing the card.</summary>
 public sealed class OrchestrationApplicationRefusedException(string reason) : Exception(reason);
 
+internal sealed class OrchestrationIntegrationPendingException : TimeoutException;
+
 public interface IMonolithOrchestrationApplier
 {
     Task ApplyAsync(MonolithOrchestrationOccurrence occurrence,
@@ -60,6 +62,9 @@ public interface IOrchestrationSupersessionAudit
 public sealed class MonolithOrchestrationStore
 {
     internal const int MaximumApplicationAttempts = 3;
+    internal static readonly TimeSpan IntegrationWaitBudget = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan UnattemptedApplicationAlarmAge = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan RecoveryWaitBudget = TimeSpan.FromMinutes(1);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly object _gate = new();
     private readonly string? _directory;
@@ -838,6 +843,13 @@ public sealed class MonolithOrchestrationStore
         else
         {
             try { await _applier.ApplyAsync(item, request, ct); }
+            catch (OrchestrationIntegrationPendingException)
+            {
+                // The lane still owns the delivery. Coalesce on a later pass
+                // without spending the failure budget or confirming the effect.
+                _logger.LogDebug("orchestration-application-integration-pending run={RunId}", runId);
+                return Get(runId)!;
+            }
             catch (OrchestrationSourceStateMismatchException exception)
             {
                 Supersede(runId, exception.ObservedState);
@@ -930,22 +942,62 @@ public sealed class MonolithOrchestrationStore
         Action<MonolithOrchestrationOccurrence, Exception>? onMalformed = null,
         bool waitForApplications = true)
     {
-        MonolithOrchestrationOccurrence[] pending;
-        lock (_gate) pending = _runs.Values.Where(item => item.Run.Status == "applying"
-            && item.Completion is not null).ToArray();
+        var applying = ApplyingOccurrences();
+        var oldest = applying.FirstOrDefault();
+        var waiting = applying.FirstOrDefault(item => IsApplying(item.Run.RunId)) ?? oldest;
+        _logger.LogInformation(
+            "orchestration-application-recovery-pass applying={ApplyingCount} oldestAgeSeconds={OldestAgeSeconds} waitingRun={WaitingRunId}",
+            applying.Length, oldest is null ? 0 : Math.Max(0, (_time.GetUtcNow().UtcDateTime -
+                SubmittedAt(oldest)).TotalSeconds), waiting?.Run.RunId);
 
         var started = new List<Task<Exception?>>();
-        foreach (var item in pending)
+        foreach (var item in applying)
         {
             ct.ThrowIfCancellationRequested();
+            if (item.Completion is null) continue;
             var task = TryStartApplication(item, ct, onRetry, onSuperseded, onMalformed);
-            if (task is not null && waitForApplications) started.Add(task);
+            if (task is not null && waitForApplications)
+                started.Add(WaitForRecoveryWorkerAsync(item.Run.RunId, task, ct));
         }
         Interlocked.Increment(ref _applyingRecoveryPasses);
         if (!waitForApplications) return;
         var failures = (await Task.WhenAll(started)).OfType<Exception>().ToArray();
         if (failures.Length > 0) throw new AggregateException(
             "One or more orchestration decisions still need application.", failures);
+    }
+
+    private async Task<Exception?> WaitForRecoveryWorkerAsync(string runId, Task<Exception?> worker,
+        CancellationToken ct)
+    {
+        try { return await worker.WaitAsync(RecoveryWaitBudget, _time, ct); }
+        catch (TimeoutException)
+        {
+            // A worker in a non-cancellable write retains its fences.
+            _logger.LogWarning("orchestration-application-recovery-wait-expired run={RunId}", runId);
+            return null;
+        }
+    }
+
+    internal static DateTime SubmittedAt(MonolithOrchestrationOccurrence occurrence)
+        => occurrence.ApplicationSubmittedAt ?? occurrence.Run.UpdatedAt;
+
+    internal MonolithOrchestrationOccurrence[] OverdueUnattemptedApplications()
+    {
+        var cutoff = _time.GetUtcNow().UtcDateTime - UnattemptedApplicationAlarmAge;
+        return ApplyingOccurrences().Where(item => item.ApplicationAttempts == 0
+            && SubmittedAt(item) <= cutoff).ToArray();
+    }
+
+    internal void ReapplyOverdueApplications(CancellationToken ct)
+    {
+        foreach (var item in OverdueUnattemptedApplications())
+            if (item.Completion is not null) TryStartApplication(item, ct);
+    }
+
+    private MonolithOrchestrationOccurrence[] ApplyingOccurrences()
+    {
+        lock (_gate) return _runs.Values.Where(item => item.Run.Status == "applying")
+            .OrderBy(SubmittedAt).ThenBy(item => item.CreationSequence).ToArray();
     }
 
     private Task<Exception?>? TryStartApplication(MonolithOrchestrationOccurrence item, CancellationToken ct,

@@ -467,6 +467,10 @@ coding hosts with free capacity. It can issue placement-only grants when a
 connected gate can take work from a busy coding host. A coding host already
 handling a suite requests placement-only grants for other eligible projects
 so it can observe their windows even when the gate is offline.
+When placement sends a due window back to coding capacity, an active local
+nightly yields its slot. The next poll handles windows before recovering the
+nightly from its journal. Placement on a connected gate lets the nightly
+continue.
 See the [after-merge API contract](../contracts/post-merge-api.md).
 The window still closes on its merge-count
 or age threshold. The fallback runs sequentially inside the existing worker
