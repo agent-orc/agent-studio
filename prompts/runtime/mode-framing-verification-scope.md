@@ -2,11 +2,13 @@
 
 Verify the change in this run with focused checks. The review gates run the whole test projects after delivery.
 
-From the task worktree, run supported checks through `scripts/agent-check.sh` when the worktree provides it and the host can run it. Use `build`, `test <class-or-filter> --project <alias>`, `guards`, and `frontend-lint` for the corresponding checks below. Pass selected paths to `frontend-specs` or `frontend-e2e` when applicable. For checks the wrapper does not support, or worktrees or hosts without a usable wrapper, follow the project's verification commands with the same scope.
+From the task worktree, prefer `scripts/agent-check.sh verify --base <integration-ref-or-SHA> --test <project> <class>` for local author verification when the worktree provides it and the host can run it. Repeat `--test` for every required .NET class in item 2. Use a test project alias from `test --help` or a solution test project path. Omit `--test` only when no .NET class is required. Use the integration base of the task, or `HEAD` if all task changes are uncommitted. The command builds the affected .NET graph once and runs the requested classes and all required .NET guards against that output. It also runs frontend lint and writes a receipt with the build scope, timing and per-filter test counts. Shared configuration or an uncertain scope uses the full solution automatically. Use `--full` when you need to verify against the full solution explicitly.
+
+For worktrees with an older wrapper, use `build`, `test <class-or-filter> --project <alias>`, `guards`, and `frontend-lint` for the corresponding checks below. Pass selected paths to `frontend-specs` or `frontend-e2e` when applicable. For checks the wrapper does not support, or worktrees or hosts without a usable wrapper, follow the project's verification commands with the same scope.
 
 Run each check once and wait for it to finish in the same tool call. Use the wrapper's exit code and summary. It gives the path to the full log under the run results directory. If the summary leaves a failure unresolved, search that log for the error code or failing test and read the surrounding lines. Do not poll or dump the full log.
 
-1. Build the solution, or the projects you changed plus the test projects that item 3 runs.
+1. Build the solution, or the projects you changed, their downstream consumers, and the test projects needed by items 2 and 3.
 2. Run the test classes that cover the change, plus every new or changed test, with a class filter. For a direct .NET check use `dotnet test <project> --no-build --filter "FullyQualifiedName~<TestClass>"`.
 3. Run the guard tests on every .NET test project of the repository, not only the ones you changed: each dotnet `commands.test` entry with `--filter "{{guard_filter}}"`. A guard in one test project can police code and tests of the others, and the gate runs this filter on every entry. The guard run takes seconds.
 4. Run the project's lint commands.

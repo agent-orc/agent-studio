@@ -7,6 +7,8 @@
 #   fixed-date <file>      the file has literal dates but no controlled clock; remove the
 #                          entry once the file injects a clock or explains itself with
 #                          '// clock-independent: <reason>'.
+#   wall-clock-cli-log <file> <n>  the file mixes wall-clock reads with n time-only CLI log
+#                                  fixture timestamps. Lower n as fixtures are converted.
 #
 # On 2026-09-29 the whole suite ran with the clock shifted to 2031-06, culture de-DE and
 # time zone Pacific/Chatham; the entries below are the files that stayed green under it.
@@ -35,7 +37,7 @@ wall-clock backend.Tests/AutoReviewPostProcessingWorkerTests.cs 3
 wall-clock backend.Tests/AutoReviewQueueStagnationWatchdogAttemptAuthorityTests.cs 1
 wall-clock backend.Tests/AutoReviewRestartDrillTests.cs 12
 wall-clock backend.Tests/BackendCarExecutionParityTests.cs 3
-wall-clock backend.Tests/BackendCrashSurfaceTests.cs 3
+wall-clock backend.Tests/BackendCrashSurfaceTests.cs 2
 wall-clock backend.Tests/BatchMoveJobTests.cs 2
 wall-clock backend.Tests/BoardConditionalReadTests.cs 6
 wall-clock backend.Tests/BoardMergeStatusServiceTests.cs 1
@@ -152,7 +154,6 @@ wall-clock backend.Tests/ReviewDecisionOrchestratorTests.cs 24
 wall-clock backend.Tests/ReviewEvidenceLogTests.cs 1
 wall-clock backend.Tests/ReviewFailureAttributionPolicyTests.cs 2
 wall-clock backend.Tests/RoadmapAlignmentReviewServiceTests.cs 1
-wall-clock backend.Tests/RunCommitsLinkageTests.cs 8
 wall-clock backend.Tests/RunLivenessMonitorTests.cs 4
 wall-clock backend.Tests/RunLogStoreTests.cs 2
 wall-clock backend.Tests/RunPipelineCommitAdvancedRegressionTests.cs 2
@@ -310,7 +311,6 @@ fixed-date backend.Tests/ClaudeRateLimitEventParserTests.cs
 fixed-date backend.Tests/ClaudeSessionUsageAggregateTests.cs
 fixed-date backend.Tests/ClaudeTurnUsageBusEmitTests.cs
 fixed-date backend.Tests/CleanContextSessionStabilityTests.cs
-fixed-date backend.Tests/CliOutputLogParserTests.cs
 fixed-date backend.Tests/CliUsageParserTests.cs
 fixed-date backend.Tests/ClientDefaultsStoreTests.cs
 fixed-date backend.Tests/ClientIdentityTests.cs
@@ -332,7 +332,6 @@ fixed-date backend.Tests/FileGenerationIndexTests.cs
 fixed-date backend.Tests/FixtureFilterTests.cs
 fixed-date backend.Tests/Fixtures/UpdateService/FakeBackendHarness.cs
 fixed-date backend.Tests/FollowUpAdmissionPolicyTests.cs
-fixed-date backend.Tests/GateEnvironmentRetryServiceTests.cs
 fixed-date backend.Tests/GateEnvironmentReviewLookupTests.cs
 fixed-date backend.Tests/GateResultCachePolicyTests.cs
 fixed-date backend.Tests/GeminiEventAdapterTests.cs
@@ -489,3 +488,19 @@ fixed-date task-server.Tests/StudioP2SupervisorEndpointsTests.cs
 fixed-date task-server.Tests/StudioRunnerOrchestratorTests.cs
 fixed-date task-server.Tests/StudioWorkspaceTests.cs
 fixed-date task-server.Tests/TopologyTests.cs
+
+# Mixed fixtures already present when the CLI log check was added.
+wall-clock-cli-log backend.Tests/AspectRunnerTests.cs 2
+wall-clock-cli-log backend.Tests/AutoReviewPostProcessingWorkerTests.cs 2
+wall-clock-cli-log backend.Tests/LintScssPostStepTests.cs 2
+wall-clock-cli-log backend.Tests/LogIngestionRotationTests.cs 6
+wall-clock-cli-log backend.Tests/PipelineExecutionParallelTests.cs 2
+wall-clock-cli-log backend.Tests/ProjectObservationServiceTests.cs 2
+wall-clock-cli-log backend.Tests/Projection/ConversationProjectionTests.cs 2
+wall-clock-cli-log backend.Tests/RemoteRunnerEndToEndTests.cs 1
+wall-clock-cli-log backend.Tests/ReviewDecisionOrchestratorCompletionGateTests.cs 2
+wall-clock-cli-log backend.Tests/ReviewDecisionOrchestratorGradeStepTests.cs 2
+wall-clock-cli-log backend.Tests/ReviewDecisionOrchestratorTests.cs 42
+wall-clock-cli-log backend.Tests/RunLivenessMonitorTests.cs 1
+wall-clock-cli-log backend.Tests/StaleProgressArchiverTests.cs 4
+wall-clock-cli-log backend.Tests/TaskCommitsEndpointIntegrationTests.cs 1

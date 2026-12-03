@@ -80,6 +80,28 @@ public sealed partial class BatchGatePilotService
     private readonly Dictionary<string, BatchFlight> _flights = new(StringComparer.Ordinal);
     // Exit continuations: each completes after cleanup and the follow-up start.
     private readonly Dictionary<BatchFlight, Task> _flightExits = new();
+
+    // A test that deliberately detaches a flight can retain its exact exit
+    // handle before expiry. The normal drain must still skip hung flights.
+    internal Task? FlightExitForTesting(BatchFlightClaim claim)
+    {
+        lock (_flights)
+            return _flightExits.SingleOrDefault(exit => exit.Key.Claim.SameGrant(claim)).Value;
+    }
+
+    internal string[] PendingFlightsForTesting()
+    {
+        string[] batchExits;
+        lock (_flights)
+            batchExits = _flightExits.Select(exit =>
+                $"{exit.Key.Claim.ClaimId}/{exit.Key.Claim.Fence}/{exit.Key.Claim.Stage}"
+                + $" detached={exit.Key.Detached is not null} task={exit.Key.Task?.Status}")
+                .ToArray();
+        lock (_fallbackFlights)
+            return batchExits.Concat(_fallbackFlights.Values.Select(flight =>
+                    $"{flight.Pending.ReviewAttemptId}/{flight.Stage} task={flight.Task.Status}"))
+                .ToArray();
+    }
     // Test override of the durable lease-deadline deferral, by project.
     private readonly Dictionary<string, string> _deferredForTesting = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _startPass = new();

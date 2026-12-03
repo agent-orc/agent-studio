@@ -1,3 +1,5 @@
+extern alias RunnerAssembly;
+
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -18,6 +20,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Xunit;
+
+using Runner = RunnerAssembly::AgentRunner;
 
 namespace TaskServer.Tests;
 
@@ -229,15 +233,16 @@ public sealed class RunnerCredentialBindingTests
         var created = await server.CreateRunnerAsync("coder", role: null);
         var enrolled = await server.EnrolRunnerAsync("reviewer", RunnerCredentialRoles.Review);
 
-        Assert.Equal(Start.UtcDateTime.AddDays(30), created.ExpiresAt);
-        Assert.Equal(Start.UtcDateTime.AddDays(30), enrolled.ExpiresAt);
+        var expiresAt = Start.UtcDateTime.AddSeconds(30).AddDays(30);
+        Assert.Equal(expiresAt, created.ExpiresAt);
+        Assert.Equal(expiresAt, enrolled.ExpiresAt);
         var authenticated = await server.Store.AuthenticatePrincipalAsync(enrolled.Credential!, default);
-        Assert.Equal(Start.UtcDateTime.AddDays(30), authenticated!.CredentialExpiresAt);
+        Assert.Equal(expiresAt, authenticated!.CredentialExpiresAt);
 
         using var runner = server.Client(created.Credential);
         var response = await runner.GetAsync("/api/v1/artifact-limits");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        Assert.Equal(Start.UtcDateTime.AddDays(30),
+        Assert.Equal(expiresAt,
             DateTime.Parse(response.Headers.GetValues(RunnerRouteAuthorization.CredentialExpiresHeader).Single(),
                 null, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal));
     }
@@ -293,7 +298,7 @@ public sealed class RunnerCredentialBindingTests
         await using var server = new BoundServer(temp.Path);
         var (alpha, _) = await server.SeedProjectsAsync();
         await server.CreateTaskAsync(alpha.ProjectId, "Alpha card");
-        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding);
+        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding, "unbound-host");
         using var runner = server.Client(coder.Credential);
         await RegisterAsync(runner, Coding("coder", "unbound-host"));
 
@@ -314,7 +319,7 @@ public sealed class RunnerCredentialBindingTests
         await server.CreateTaskAsync(beta.ProjectId, "Beta card");
         var alphaTask = await server.CreateTaskAsync(alpha.ProjectId, "Alpha card");
         await server.SetPolicyAsync("host-a", alpha.ProjectId);
-        var coder = await server.CreateRunnerAsync("coder", role);
+        var coder = await server.CreateRunnerAsync("coder", role, "host-a");
         using var runner = server.Client(coder.Credential);
         await RegisterAsync(runner, Coding("coder", "host-a"));
 
@@ -325,6 +330,145 @@ public sealed class RunnerCredentialBindingTests
         Assert.Equal("empty", second.Status);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task V1_completion_outbox_survives_interruption_before_send_or_after_commit(bool commit)
+    {
+        using var temp = new TempDirectory();
+        await using var server = new BoundServer(temp.Path);
+        var (alpha, _) = await server.SeedProjectsAsync();
+        await server.CreateTaskAsync(alpha.ProjectId, "Completed delivery");
+        await server.SetPolicyAsync("host-a", alpha.ProjectId);
+        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
+        using var runner = server.Client(coder.Credential);
+        await RegisterAsync(runner, Coding("coder", "host-a"));
+        var claim = await ClaimAsync(runner, "coder");
+        var lease = claim.Lease!;
+        var authority = new Runner.RunOutboxAuthority(claim.Run!.RunId, claim.Task!.TaskKey,
+            lease.RunnerId, lease.InstanceId, lease.LeaseId, lease.Fence);
+        var workDir = Path.Combine(temp.Path, "work");
+        var options = new Runner.RunnerOptions
+        {
+            ServerUrl = runner.BaseAddress!.ToString(), RunnerId = lease.RunnerId,
+            RunnerName = "coder", Hostname = "host-a", WorkDir = workDir,
+            StateDir = Path.Combine(temp.Path, "runner-state"), BackendName = "task-server", BaseBranch = "main",
+        };
+        var root = Path.Combine(workDir, "outbox");
+        var outbox = Runner.DurableRunOutbox.Open(root, authority);
+        var evidence = Runner.RemoteTaskRunner.AttemptEvidenceDir(workDir, authority.TaskKey, authority.RunId);
+        Directory.CreateDirectory(evidence);
+        var bytes = Encoding.UTF8.GetBytes("Evidence survived the worker.");
+        await File.WriteAllBytesAsync(Path.Combine(evidence, "evidence.txt"), bytes);
+        var manifest = Runner.RemoteTaskRunner.BuildArtifactManifest([
+            new Runner.ArtifactManifestEntry("results/evidence.txt",
+                Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), bytes.Length),
+        ]);
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var envelope = new ImmutableResultEnvelope(RepositoryId, authority.RunId, new string('1', 40), ResultSha,
+            FencedGitRefs.ImmutableResult(authority.RunId, authority.Fence, ResultSha), null, manifest.Digest,
+            RepositoryUrl: "https://example.invalid/product.git");
+        outbox.Enqueue("run-context", JsonSerializer.Serialize(
+            new Runner.DurableRunContextPayload(RepositoryId, null, "main", envelope.BaseSha), json));
+        outbox.Enqueue("terminal", JsonSerializer.Serialize(new Runner.DurableTerminalPayload("Done", "Delivered."), json));
+        outbox.Enqueue("artifact-manifest", manifest.Json);
+        outbox.RecordCompletionDraft(new Runner.DurableCompletionPayload("Done", "Delivered.", ResultEnvelopeDigest.Compute(envelope)));
+        outbox.Enqueue("final-result", JsonSerializer.Serialize(envelope, json));
+
+        var state = new Runner.RunnerStateStore(options.StateDir);
+        var slot = state.Create(authority.TaskKey,
+            new Runner.RunLeaseInfoDto(authority.TaskKey, authority.RunnerId, "coder", options.Hostname,
+                0, options.BackendName, authority.LeaseId, authority.Fence, lease.AcquiredAt,
+                lease.ExpiresAt, authority.RunId),
+            Path.Combine(workDir, "checkout"), authority.RunId, authority.InstanceId);
+        state.Save(slot with { Phase = "finalizing" });
+
+        var completionPath = $"/api/v1/runs/{authority.RunId}/completion";
+        var interruption = new InterruptRunCompletion(completionPath, commit);
+        using (var interrupted = new Runner.TaskServerClient(server.Client(coder.Credential, interruption),
+                   authority.RunnerId, usesDurableTaskServer: true))
+            await new Runner.DurableHandoffRecovery(options, interrupted, _ => { }).RecoverAllAsync(default, state.LoadAll());
+        var pending = Runner.DurableRunOutbox.Open(root, authority);
+        var completion = Assert.Single(pending.Pending, item => item.Kind == "completion");
+        Assert.Equal(commit, (await server.Store.GetTaskAsync(alpha.ProjectId, authority.TaskKey, default))!.State == "4-auto-review");
+        Assert.Equal("empty", (await ClaimAsync(runner, "coder")).Status);
+
+        using (var replacement = new Runner.TaskServerClient(server.Client(coder.Credential),
+                   authority.RunnerId, usesDurableTaskServer: true))
+        {
+            var reconciler = new Runner.CodingFinalizationReconciler(options, replacement, state, _ => { });
+            var inventory = new Runner.RunnerProcessInventoryTracker();
+            Assert.Empty(await reconciler.DriveAsync([], inventory, default));
+            Assert.Single(state.LoadAll());
+            await new Runner.DurableHandoffRecovery(options, replacement, _ => { }).RecoverAllAsync(default, state.LoadAll());
+            Assert.Empty(await reconciler.DriveAsync([], inventory, default));
+            Assert.Empty(state.LoadAll());
+        }
+        var recovered = Runner.DurableRunOutbox.Open(root, authority);
+        Assert.Equal("completed", recovered.Snapshot.FinalHandoffState);
+        Assert.Equal(completion.Sequence, recovered.LastAcknowledgedSequence);
+        Assert.Empty(recovered.Pending);
+        Assert.Equal("4-auto-review", (await server.Store.GetTaskAsync(alpha.ProjectId, authority.TaskKey, default))!.State);
+        Assert.Equal("results/evidence.txt", Assert.Single(
+            await server.Store.ListArtifactsAsync(authority.RunId, default), item => item.Name == "results/evidence.txt").Name);
+        Assert.Single(await server.Store.ListAuditAsync(0, default), item => item.Action == "run.completed");
+        Assert.Equal("empty", (await ClaimAsync(runner, "coder")).Status);
+
+        using var refused = await runner.PostAsJsonAsync(completionPath,
+            new CompleteRunRequest(authority.RunnerId, authority.InstanceId, authority.LeaseId,
+                authority.Fence + 1, "Done", "Delivered.", ResultEnvelopeDigest.Compute(envelope),
+                completion.IdempotencyKey, completion.Sequence));
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("stale-fence", (await refused.Content.ReadFromJsonAsync<ApiError>())?.Code);
+    }
+
+    private sealed class InterruptRunCompletion(string path, bool commit) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri?.AbsolutePath != path)
+                return await base.SendAsync(request, ct);
+            if (commit)
+            {
+                using var response = await base.SendAsync(request, ct);
+                response.EnsureSuccessStatusCode();
+            }
+            return new HttpResponseMessage(HttpStatusCode.BadGateway)
+            {
+                Content = new StringContent("Completion reply interrupted."),
+            };
+        }
+    }
+
+    [Fact]
+    public async Task A_coding_enrolment_of_a_roleless_runner_without_the_claim_scope_can_claim_coding_work()
+    {
+        using var temp = new TempDirectory();
+        await using var server = new BoundServer(temp.Path);
+        var (alpha, _) = await server.SeedProjectsAsync();
+        var alphaTask = await server.CreateTaskAsync(alpha.ProjectId, "Alpha card");
+        await server.SetPolicyAsync("host-a", alpha.ProjectId);
+        var legacy = await server.CreateRunnerAsync("coder", role: null,
+            scopes: [TaskServerScopes.RunsWrite, TaskServerScopes.TasksRead]);
+        using var legacyRunner = server.Client(legacy.Credential);
+        const string claims = "/api/v1/runners/coder/claims";
+        var claimRequest = new ClaimRequest("coder", "coder:1");
+        using var before = await legacyRunner.PostAsJsonAsync(claims, claimRequest);
+        await AssertRefusedAsync(before, "insufficient-scope");
+
+        var coder = await server.EnrolRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
+
+        Assert.Equal(RunnerCredentialRoles.Coding, coder.Principal.Role);
+        Assert.Equal("host-a", coder.Principal.BoundHostId);
+        Assert.Contains(TaskServerScopes.RunsWrite, coder.Principal.Scopes);
+        using var after = await legacyRunner.PostAsJsonAsync(claims, claimRequest);
+        Assert.Equal(HttpStatusCode.Unauthorized, after.StatusCode);
+        using var runner = server.Client(coder.Credential);
+        await RegisterAsync(runner, Coding("coder", "host-a"));
+        Assert.Equal(alphaTask.TaskId, (await ClaimAsync(runner, "coder")).Task!.TaskId);
+        Assert.Contains(TaskServerScopes.RunsClaim, coder.Principal.Scopes);
+    }
+
     [Fact]
     public async Task A_copied_credential_cannot_register_from_another_host()
     {
@@ -333,15 +477,18 @@ public sealed class RunnerCredentialBindingTests
         var (alpha, _) = await server.SeedProjectsAsync();
         await server.SetPolicyAsync("host-a", alpha.ProjectId);
         await server.SetPolicyAsync("host-b", alpha.ProjectId);
-        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding);
+        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
         using var runner = server.Client(coder.Credential);
         await RegisterAsync(runner, Coding("coder", "host-a"));
 
         var moved = await runner.PutAsJsonAsync("/api/v1/runners/coder", Coding("coder", "host-b"));
 
         await AssertRefusedAsync(moved, "runner-host-mismatch");
-        Assert.Contains(await server.Store.ListAuditAsync(0, default),
-            record => record.Action == "principal.host-bound" && record.DetailJson.Contains("host-a", StringComparison.Ordinal));
+        var audit = await server.Store.ListAuditAsync(0, default);
+        Assert.Contains(audit,
+            record => record.Action == "enrolment.exchanged" && record.DetailJson.Contains("host-a", StringComparison.Ordinal));
+        Assert.Contains(audit,
+            record => record.Action == "principal.host-refused" && record.DetailJson.Contains("host-b", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -354,7 +501,7 @@ public sealed class RunnerCredentialBindingTests
         var waiting = await server.CreateTaskAsync(alpha.ProjectId, "Second alpha card", state: "1-backlog");
         var foreign = await server.CreateTaskAsync(beta.ProjectId, "Beta card");
         await server.SetPolicyAsync("host-a", alpha.ProjectId);
-        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding);
+        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
         using var runner = server.Client(coder.Credential);
         await RegisterAsync(runner, Coding("coder", "host-a"));
         var claim = await ClaimAsync(runner, "coder");
@@ -387,7 +534,7 @@ public sealed class RunnerCredentialBindingTests
         var (alpha, _) = await server.SeedProjectsAsync();
         var task = await server.CreateTaskAsync(alpha.ProjectId, "Alpha card", body: "secret brief");
         await server.SetPolicyAsync("host-a", alpha.ProjectId);
-        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding);
+        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
         using var runner = server.Client(coder.Credential);
         await RegisterAsync(runner, Coding("coder", "host-a"));
         var claim = await ClaimAsync(runner, "coder");
@@ -412,8 +559,8 @@ public sealed class RunnerCredentialBindingTests
         var (alpha, _) = await server.SeedProjectsAsync();
         var task = await server.CreateTaskAsync(alpha.ProjectId, "Alpha card");
         await server.SetPolicyAsync("host-a", alpha.ProjectId);
-        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding);
-        var other = await server.CreateRunnerAsync("other", RunnerCredentialRoles.Coding);
+        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
+        var other = await server.CreateRunnerAsync("other", RunnerCredentialRoles.Coding, "host-b");
         using var claimant = server.Client(coder.Credential);
         using var unrelated = server.Client(other.Credential);
         await RegisterAsync(claimant, Coding("coder", "host-a"));
@@ -450,8 +597,8 @@ public sealed class RunnerCredentialBindingTests
         await server.CreateTaskAsync(alpha.ProjectId, "Alpha card");
         await server.SetPolicyAsync("host-a", alpha.ProjectId);
         await server.SetPolicyAsync("host-b", alpha.ProjectId);
-        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding);
-        var other = await server.CreateRunnerAsync("other", RunnerCredentialRoles.Coding);
+        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
+        var other = await server.CreateRunnerAsync("other", RunnerCredentialRoles.Coding, "host-b");
         using var claimant = server.Client(coder.Credential);
         using var intruder = server.Client(other.Credential);
         await RegisterAsync(claimant, Coding("coder", "host-a"));
@@ -483,7 +630,7 @@ public sealed class RunnerCredentialBindingTests
         var betaSubject = await server.SeedReviewSubjectAsync(beta.ProjectId, "Beta review");
         await server.SetPolicyAsync("review-host-b", beta.ProjectId);
         await server.SetPolicyAsync("review-host-a", alpha.ProjectId);
-        var betaReviewer = await server.CreateRunnerAsync("reviewer-b", role);
+        var betaReviewer = await server.CreateRunnerAsync("reviewer-b", role, role is null ? "review-host-b" : null);
         var alphaReviewer = await server.EnrolRunnerAsync("reviewer-a", RunnerCredentialRoles.Review);
         using var betaClient = server.Client(betaReviewer.Credential);
         using var alphaClient = server.Client(alphaReviewer.Credential);
@@ -524,7 +671,7 @@ public sealed class RunnerCredentialBindingTests
         await using var server = new BoundServer(temp.Path);
         var (alpha, _) = await server.SeedProjectsAsync();
         await server.SetPolicyAsync("host-a", alpha.ProjectId);
-        var coder = await server.EnrolRunnerAsync("coder", RunnerCredentialRoles.Coding);
+        var coder = await server.EnrolRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
         var reviewer = await server.EnrolRunnerAsync("reviewer", RunnerCredentialRoles.Review);
         using var coding = server.Client(coder.Credential);
         using var review = server.Client(reviewer.Credential);
@@ -551,7 +698,7 @@ public sealed class RunnerCredentialBindingTests
         await server.SetPolicyAsync("beta-host", beta.ProjectId);
         var alphaCredential = await server.EnrolRunnerAsync("alpha-reviewer", RunnerCredentialRoles.Review);
         var betaCredential = await server.EnrolRunnerAsync("beta-reviewer", RunnerCredentialRoles.Review);
-        var codingCredential = await server.EnrolRunnerAsync("coder", RunnerCredentialRoles.Coding);
+        var codingCredential = await server.EnrolRunnerAsync("coder", RunnerCredentialRoles.Coding, "alpha-host");
         using var alphaClient = server.Client(alphaCredential.Credential);
         using var betaClient = server.Client(betaCredential.Credential);
         using var codingClient = server.Client(codingCredential.Credential);
@@ -609,8 +756,8 @@ public sealed class RunnerCredentialBindingTests
         var alpha = await server.RegisterRepositoryProjectAsync(workspace.WorkspaceId, "prj_alpha", "Alpha", "ALP", "https://github.com/owner/alpha");
         await server.RegisterRepositoryProjectAsync(workspace.WorkspaceId, "prj_beta", "Beta", "BET", "https://github.com/owner/beta");
         await server.SetPolicyAsync("host-a", alpha);
-        var coder = await server.EnrolRunnerAsync("coder", RunnerCredentialRoles.Coding);
-        var unbound = await server.EnrolRunnerAsync("idle", RunnerCredentialRoles.Coding);
+        var coder = await server.EnrolRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
+        var unbound = await server.EnrolRunnerAsync("idle", RunnerCredentialRoles.Coding, "host-idle");
         using var runner = server.Client(coder.Credential);
         using var idle = server.Client(unbound.Credential);
         await RegisterAsync(runner, Coding("coder", "host-a"));
@@ -639,7 +786,7 @@ public sealed class RunnerCredentialBindingTests
         var (alpha, _) = await server.SeedProjectsAsync();
         await server.SetPolicyAsync("gate-host", alpha.ProjectId);
         var queued = await server.SeedGateSubjectAsync(alpha, GateSubjectKinds.Merge, "alpha");
-        var credential = await server.CreateRunnerAsync("worker", role);
+        var credential = await server.CreateRunnerAsync("worker", role, role == RunnerCredentialRoles.Review ? null : "gate-host");
         Assert.Contains(TaskServerScopes.RunsClaim, credential.Principal.Scopes);
         Assert.Contains(TaskServerScopes.ReviewsClaim, credential.Principal.Scopes);
         using var runner = server.Client(credential.Credential);
@@ -656,8 +803,8 @@ public sealed class RunnerCredentialBindingTests
         var (alpha, _) = await server.SeedProjectsAsync();
         await server.SetPolicyAsync("gate-host", alpha.ProjectId);
         var queued = await server.SeedGateSubjectAsync(alpha, GateSubjectKinds.Merge, "alpha");
-        await server.Store.CreatePrincipalAsync(new CreatePrincipalRequest("runner:worker", TaskServerPrincipalKinds.Runner,
-            [TaskServerScopes.RunsClaim, TaskServerScopes.RunsWrite, TaskServerScopes.TasksRead], "worker"), "owner", default);
+        await server.CreateRunnerAsync("worker", role: null, hostId: "gate-host",
+            scopes: [TaskServerScopes.RunsClaim, TaskServerScopes.RunsWrite, TaskServerScopes.TasksRead]);
         var credential = await server.EnrolRunnerAsync("worker", RunnerCredentialRoles.Gate);
         using var runner = server.Client(credential.Credential);
         await RegisterGateAsync(server, runner, "worker", "gate-host");
@@ -754,7 +901,7 @@ public sealed class RunnerCredentialBindingTests
         await server.SetPolicyAsync(host, alpha.ProjectId, beta.ProjectId);
         var active = await server.SeedGateSubjectAsync(alpha, GateSubjectKinds.Merge, "alpha");
         var queued = await server.SeedGateSubjectAsync(beta, GateSubjectKinds.Merge, "beta");
-        var legacy = await server.CreateRunnerAsync(id, role: null);
+        var legacy = await server.CreateRunnerAsync(id, role: null, hostId: host);
         using var worker = server.Client(legacy.Credential);
         await RegisterGateAsync(server, worker, id, host);
 
@@ -879,6 +1026,7 @@ public sealed class RunnerCredentialBindingTests
     {
         private readonly Factory _factory;
         private readonly HttpClient _manager;
+        private StudioFactorTestHelper.OwnerStepUp? _owner;
 
         public BoundServer(string dataDirectory, FakeGitHub? github = null, bool useKestrel = false)
         {
@@ -895,9 +1043,9 @@ public sealed class RunnerCredentialBindingTests
         public string StudioToken { get; }
         public TaskServerStore Store { get; }
 
-        public HttpClient Client(string? credential)
+        public HttpClient Client(string? credential, DelegatingHandler? handler = null)
         {
-            var client = _factory.CreateClient();
+            var client = handler is null ? _factory.CreateClient() : _factory.CreateDefaultClient(handler);
             client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
             if (credential is not null)
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);
@@ -928,26 +1076,39 @@ public sealed class RunnerCredentialBindingTests
             return (await response.Content.ReadFromJsonAsync<ExchangedEnrolment>())!.Issued;
         }
 
-        public async Task<IssuedPrincipalCredential> CreateRunnerAsync(string runnerId, string? role)
+        public async Task<IssuedPrincipalCredential> CreateRunnerAsync(string runnerId, string? role, string? hostId = null,
+            IReadOnlyList<string>? scopes = null)
         {
-            if (role is not null) return await EnrolRunnerAsync(runnerId, role);
-            var response = await _manager.PostAsJsonAsync("/api/v1/management/principals",
-                new CreatePrincipalRequest("runner:" + runnerId, TaskServerPrincipalKinds.Runner, null, runnerId));
+            if (role is not null) return await EnrolRunnerAsync(runnerId, role, hostId);
+            using var request = new HttpRequestMessage(HttpMethod.Post, "/api/v1/management/principals")
+            {
+                Content = JsonContent.Create(new CreatePrincipalRequest(
+                    "runner:" + runnerId, TaskServerPrincipalKinds.Runner, scopes, runnerId, hostId)),
+            };
+            request.Headers.Add("X-Studio-Session-Token", await VerifyOwnerAsync());
+            using var response = await _manager.SendAsync(request);
             response.EnsureSuccessStatusCode();
             return (await response.Content.ReadFromJsonAsync<IssuedPrincipalCredential>())!;
         }
 
-        public async Task<IssuedPrincipalCredential> EnrolRunnerAsync(string runnerId, string role)
+        public async Task<IssuedPrincipalCredential> EnrolRunnerAsync(string runnerId, string role, string? hostId = null)
         {
             // The Owner's enrolment route needs a Studio session; the code it returns is the same.
             var enrolment = await Store.CreateEnrolmentAsync(
                 new CreateEnrolmentRequest("runner:" + runnerId, TaskServerPrincipalKinds.Runner, runnerId,
-                    RepositoryWrite: role == RunnerCredentialRoles.Coding, Role: role), "owner", default);
+                    RepositoryWrite: role == RunnerCredentialRoles.Coding, Role: role, HostId: hostId), "owner", default,
+                role == RunnerCredentialRoles.Coding ? await VerifyOwnerAsync() : null);
             using var anonymous = Client(null);
             var exchanged = await anonymous.PostAsJsonAsync("/api/v1/enrolments/exchange",
                 new ExchangeEnrolmentRequest(enrolment.EnrolmentCode, enrolment.InstallationId));
             exchanged.EnsureSuccessStatusCode();
             return (await exchanged.Content.ReadFromJsonAsync<ExchangedEnrolment>())!.Issued;
+        }
+
+        private async Task<string> VerifyOwnerAsync()
+        {
+            _owner ??= await StudioFactorTestHelper.RegisterOwnerAsync(Store, UtcNow);
+            return await _owner.VerifyAsync(Store, Clock);
         }
 
         public async Task<(ProjectDto Alpha, ProjectDto Beta)> SeedProjectsAsync()

@@ -10,6 +10,12 @@ namespace AgentStudio.Shared;
 /// </summary>
 public sealed record TaskIntegrationRecord
 {
+    public const string SupersedingRepairPrefix = "superseding-repair-";
+
+    [JsonIgnore]
+    public bool IsSupersedingRepair => Classification == IntegrationRecordClasses.IntegratedVerified
+        && Id.StartsWith(SupersedingRepairPrefix, StringComparison.Ordinal);
+
     [JsonPropertyName("id")]
     public string Id { get; init; } = "";
 

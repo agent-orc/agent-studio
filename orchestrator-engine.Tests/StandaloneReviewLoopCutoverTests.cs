@@ -280,6 +280,7 @@ public sealed class StandaloneReviewLoopCutoverTests
                 ReviewCapabilities.SourceBundleMaterialization,
                 ReviewCapabilities.SemanticReview, ReviewCapabilities.BaselineComparison,
                 ReviewCapabilities.DependencyPreparation, ReviewCapabilities.LibraryStepV1,
+                ReviewCapabilities.ToolStepDependencies,
             ], BootstrapMaxParallelism: 2), "setup", default);
         await store.RegisterRunnerAsync("integration-a", new RegisterRunnerRequest(
             "integration-a", "coding-host", "integration-instance", "1.0.0", TaskServerProtocol.Current,

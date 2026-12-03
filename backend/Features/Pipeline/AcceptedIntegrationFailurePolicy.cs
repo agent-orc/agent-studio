@@ -14,7 +14,9 @@ public static class AcceptedIntegrationFailureCodes
     public const string MergeConflict = "merge-conflict";
     public const string DeliveryGateFailed = "delivery-gate-failed";
     public const string BuildGateFailed = "build-gate-failed";
+    public const string GateEvidenceUndecidable = "gate-evidence-undecidable";
     public const string SourceNeedsRebase = "source-needs-rebase";
+    public const string ReviewedAttributionPending = "reviewed-attribution-pending";
     public const string DeliveryAttributionAmbiguous = "delivery-attribution-ambiguous";
     public const string ReviewSubjectTaskKeyUnavailable = "review-subject-task-key-unavailable";
     public const string ReviewSubjectInvalid = "review-subject-invalid";
@@ -230,6 +232,14 @@ public static class AcceptedIntegrationFailurePolicy
                     verdictSummary,
                     "The build gate rejected the merged result."),
                 RebaseRecoveryAvailable: false),
+            AcceptedIntegrationFailureCodes.GateEvidenceUndecidable => new AcceptedIntegrationFailure(
+                code,
+                "Merge gate evidence inconclusive",
+                FirstNonBlank(reason, verdictSummary, "The merge gate failure has inconclusive evidence."),
+                RebaseRecoveryAvailable: false)
+            {
+                ReplayAvailable = true,
+            },
             AcceptedIntegrationFailureCodes.DeliveryGateFailed => new(
                 code,
                 "Delivery gate failed",
@@ -243,6 +253,10 @@ public static class AcceptedIntegrationFailurePolicy
                 "Rebase required",
                 "The reviewed delivery is behind the current integration branch and must be rebased before acceptance.",
                 RebaseRecoveryAvailable: true),
+            AcceptedIntegrationFailureCodes.ReviewedAttributionPending => new(
+                code, "Reviewed attribution pending",
+                FirstNonBlank(reason, verdictSummary, "The reviewed delivery needs attributable source or publication evidence."),
+                RebaseRecoveryAvailable: false),
             AcceptedIntegrationFailureCodes.DeliveryAttributionAmbiguous => new(
                 code,
                 "Merge conflict",
@@ -486,7 +500,9 @@ public static class AcceptedIntegrationFailurePolicy
             AcceptedIntegrationFailureCodes.MergeConflict => AcceptedIntegrationFailureCodes.MergeConflict,
             AcceptedIntegrationFailureCodes.DeliveryGateFailed => AcceptedIntegrationFailureCodes.DeliveryGateFailed,
             AcceptedIntegrationFailureCodes.BuildGateFailed => AcceptedIntegrationFailureCodes.BuildGateFailed,
+            AcceptedIntegrationFailureCodes.GateEvidenceUndecidable => AcceptedIntegrationFailureCodes.GateEvidenceUndecidable,
             AcceptedIntegrationFailureCodes.SourceNeedsRebase => AcceptedIntegrationFailureCodes.SourceNeedsRebase,
+            AcceptedIntegrationFailureCodes.ReviewedAttributionPending => AcceptedIntegrationFailureCodes.ReviewedAttributionPending,
             AcceptedIntegrationFailureCodes.DeliveryAttributionAmbiguous => AcceptedIntegrationFailureCodes.DeliveryAttributionAmbiguous,
             AcceptedIntegrationFailureCodes.ReviewSubjectTaskKeyUnavailable => AcceptedIntegrationFailureCodes.ReviewSubjectTaskKeyUnavailable,
             AcceptedIntegrationFailureCodes.ReviewSubjectInvalid => AcceptedIntegrationFailureCodes.ReviewSubjectInvalid,

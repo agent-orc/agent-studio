@@ -100,7 +100,12 @@ public sealed class ResearchMagazineDeclarationTests(MagazineEndpointTests.Host 
         {
             var file = Path.Combine(task.FolderPath, result);
             Directory.CreateDirectory(Path.GetDirectoryName(file)!);
-            File.WriteAllText(file, "reviewed");
+            File.WriteAllText(file, result switch
+            {
+                "results/article.json" => """{"title":"Historical research","summary":"Reviewed findings.","kind":"report","persona":"security-officer","sources":[]}""",
+                "results/items.json" => "[]",
+                _ => "Reviewed article",
+            });
         }
         var root = task.WatchPath;
         var relativeFolder = Path.GetRelativePath(root, task.FolderPath);
@@ -141,6 +146,12 @@ public sealed class ResearchMagazineDeclarationTests(MagazineEndpointTests.Host 
         Assert.Equal(version, (await Detail(id)).GetProperty("info").GetProperty("magazineDeliverable")
             .GetProperty("acceptedResultVersion").GetString());
         Assert.Equal("edited after acceptance", File.ReadAllText(later));
+        var magazine = await host.Send("GET", $"/api/magazine/{Uri.EscapeDataString(Audience.Scope)}/{task.Key!.ToLowerInvariant()}",
+            null, host.OwnerSession);
+        Assert.Equal(HttpStatusCode.OK, magazine.Status);
+        using var published = JsonDocument.Parse(magazine.Body);
+        Assert.Equal("Reviewed article", published.RootElement.GetProperty("body").GetString());
+        Assert.Equal(version, published.RootElement.GetProperty("publication").GetProperty("acceptedResultVersion").GetString());
     }
 
     private async Task<string> Create(string title, MagazineDeliverableRequest? declaration)

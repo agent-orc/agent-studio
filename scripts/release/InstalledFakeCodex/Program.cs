@@ -3,12 +3,26 @@ using System.Text.Json;
 
 if (args is ["--version"])
 {
-    Console.WriteLine("codex-scenario 1.0");
+    Console.WriteLine("codex-cli 0.172.0");
     return 0;
 }
 if (args is ["login", "status"])
 {
     Console.WriteLine("Scenario login active");
+    return 0;
+}
+if (args is ["debug", "models"])
+{
+    Console.WriteLine("""{"models":[{"slug":"gpt-6.2-sol","visibility":"list"}]}""");
+    return 0;
+}
+
+var directory = new DirectoryInfo(Directory.GetCurrentDirectory());
+if (directory.Name == "workspace"
+    && (directory.Parent?.Name == ".provider-real-probe"
+        || directory.Parent?.Parent?.Name == ".model-acceptance-probe"))
+{
+    Console.WriteLine("""{"type":"agent_message","text":"OK"}""");
     return 0;
 }
 

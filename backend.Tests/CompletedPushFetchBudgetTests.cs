@@ -93,6 +93,24 @@ public sealed class CompletedPushFetchBudgetTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Backstop_reads_integration_status_once_for_all_completed_cards()
+    {
+        var delivery = CommitOnDevelopAndPublish("delivered");
+        for (var index = 0; index < 3; index++)
+            WriteJob(TaskStates.Completed, $"card-{index}", delivery);
+        var deps = BuildDeps(status: _ => new TaskIntegrationStatus { Status = IntegrationStatuses.Integrated });
+        var backstop = new CompletedPushBackstopHostedService(
+            deps.Scanner, deps.Settings, deps.Transitions, deps.Config,
+            NullLogger<CompletedPushBackstopHostedService>.Instance);
+
+        Assert.Equal(0, await backstop.RunOnceAsync());
+
+        Assert.Equal(1, deps.Integration!.LookupCount);
+        Assert.Empty(deps.Fetches);
+    }
+
+    [Fact]
     public async Task IntegratedCard_IsSkippedWithoutAnyGitNetworkCall()
     {
         var sha = CommitOnDevelopAndPublish("delivered");
@@ -199,7 +217,7 @@ public sealed class CompletedPushFetchBudgetTests : IDisposable
             integrationStatus: integrationStatus,
             timeProvider: _clock,
             configuration: config);
-        return new Deps(config, scanner, settings, transitions, fetches);
+        return new Deps(config, scanner, settings, transitions, fetches, integrationStatus);
     }
 
     private void WriteJob(string state, string slug, string sha)
@@ -257,5 +275,6 @@ public sealed class CompletedPushFetchBudgetTests : IDisposable
         TaskScannerService Scanner,
         ProjectSettingsService Settings,
         TaskTransitionService Transitions,
-        List<string> Fetches);
+        List<string> Fetches,
+        TaskIntegrationStatusService? Integration);
 }

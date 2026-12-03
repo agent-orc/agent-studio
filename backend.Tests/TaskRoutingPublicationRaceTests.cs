@@ -1,3 +1,5 @@
+using AgentStudio.Operator;
+using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -125,6 +127,66 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
         Assert.Equal(ModelIds.ClaudeFable52, claim.Model);
     }
 
+    [Fact]
+    public void ClaimBetweenPreviewAndApply_RefusesAllCardRouteWriters()
+    {
+        var fixture = CreateFixture("""
+            {"id":"routing","key":"TST-41","title":"Routing","state":"2-ready","order":10,
+             "agent":"claude","cliType":"claude","model":"claude-opus-5-5","thinkingLevel":"high","pinMode":"hard"}
+            """);
+        var authority = new AttemptAuthorityService(fixture.Config, NullLogger<AttemptAuthorityService>.Instance);
+        var mutations = Mutations(fixture, authority);
+        var snapshot = Assert.IsType<CardRouteSnapshot>(mutations.PreviewCardRoute("routing", fixture.WatchPath));
+        var request = Request(snapshot);
+        var oldBytes = File.ReadAllText(fixture.TaskPath);
+
+        Assert.Equal("host-route-unsupported", mutations.WriteCardRoute("routing", fixture.WatchPath,
+            request, "apply", Clock, hostSupported: () => false).Status);
+        Assert.Equal(oldBytes, File.ReadAllText(fixture.TaskPath));
+
+        var lease = authority.AcquireRun("TST-41", "project", null, "runner", "host", 60, "claim-between");
+        Assert.True(lease.Accepted);
+        Assert.Equal("card-claimed", mutations.WriteCardRoute("routing", fixture.WatchPath,
+            request, "apply", Clock).Status);
+        Assert.False(mutations.SetJobCliType("routing", "codex", fixture.WatchPath));
+        Assert.False(mutations.SetJobModel("routing", ModelIds.Gpt6Sol, fixture.WatchPath));
+        Assert.False(mutations.SetJobThinkingLevel("routing", "medium", fixture.WatchPath));
+        Assert.Equal(oldBytes, File.ReadAllText(fixture.TaskPath));
+    }
+
+    [Fact]
+    public void ScopedCardUndo_RestoresRawTupleAndRejectsAnInterveningEdit()
+    {
+        var fixture = CreateFixture("""
+            {"id":"routing","title":"Routing","state":"2-ready","order":10,
+             "agent":"claude","cliType":"claude","model":"claude-opus-5-5","thinkingLevel":"high",
+             "modelExplicit":false,"pinMode":"hard","sessionName":"previous"}
+            """);
+        var mutations = Mutations(fixture);
+        var snapshot = Assert.IsType<CardRouteSnapshot>(mutations.PreviewCardRoute("routing", fixture.WatchPath));
+        var request = Request(snapshot);
+        var next = mutations.WriteCardRoute("routing", fixture.WatchPath, request, "apply", Clock);
+        Assert.Equal("applied", next.Status);
+        Assert.Equal("codex", fixture.Scanner.FindJob("routing", fixture.WatchPath)?.CliType);
+        Assert.Equal(next, mutations.WriteCardRoute("routing", fixture.WatchPath, request, "apply", Clock));
+        Assert.Equal("applied", mutations.WriteCardRoute("routing", fixture.WatchPath, request, "undo", Clock).Status);
+        var restored = Assert.IsType<CardRouteSnapshot>(mutations.PreviewCardRoute("routing", fixture.WatchPath));
+        Assert.Equal(snapshot.Tuple.OrderBy(pair => pair.Key).Select(pair => (pair.Key, pair.Value.GetRawText())),
+            restored.Tuple.OrderBy(pair => pair.Key).Select(pair => (pair.Key, pair.Value.GetRawText())));
+
+        var later = Request(restored);
+        Assert.Equal("applied", mutations.WriteCardRoute("routing", fixture.WatchPath, later, "apply", Clock).Status);
+        Assert.True(mutations.SetJobThinkingLevel("routing", "high", fixture.WatchPath));
+        Assert.Equal("target-changed", mutations.WriteCardRoute("routing", fixture.WatchPath, later, "undo",
+            Clock).Status);
+    }
+
+    private static readonly FakeTimeProvider Clock = new(new DateTimeOffset(2026, 11, 28, 12, 0, 0, TimeSpan.Zero));
+
+    private static ConfirmedRouteRequest Request(CardRouteSnapshot card) => new(Guid.NewGuid(),
+        new("workspace", "project"), "card", "routing", new("codex", ModelIds.Gpt6Sol, "medium", "preference"),
+        new("runner", "host", "Host", []), card, null, null, "operator", Clock.GetUtcNow().AddMinutes(10));
+
     public void Dispose()
     {
         try { Directory.Delete(_root, recursive: true); } catch { /* best effort */ }
@@ -159,11 +221,11 @@ public sealed class TaskRoutingPublicationRaceTests : IDisposable
         return fixture;
     }
 
-    private static TaskMutationService Mutations(Fixture fixture) => new(fixture.Scanner,
+    private static TaskMutationService Mutations(Fixture fixture, AttemptAuthorityService? authority = null) => new(fixture.Scanner,
         new ClientIdentityStore(fixture.Config, NullLogger<ClientIdentityStore>.Instance),
         new ProjectRegistry(fixture.Config, NullLogger<ProjectRegistry>.Instance),
         new TaskChangeNotifier(NullLogger<TaskChangeNotifier>.Instance),
-        NullLogger<TaskMutationService>.Instance);
+        NullLogger<TaskMutationService>.Instance, routingAuthority: authority);
 
     private sealed class Fixture(IConfiguration config, WatcherRaceScanner scanner,
         string watchPath, string folder, string taskPath)

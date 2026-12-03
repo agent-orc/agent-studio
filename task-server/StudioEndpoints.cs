@@ -23,7 +23,7 @@ public static class StudioEndpoints
 
         MapAuthEndpoints(studio);
         MapOrchestratorEndpoints(studio);
-        studio.MapGet("/operator-log", async (HttpContext context, string? project, long? after, TaskServerStore store, CancellationToken ct) =>
+        studio.MapGet("/operator-log", async (HttpContext context, string? project, long? after, string? kind, TaskServerStore store, CancellationToken ct) =>
         {
             if (after is < 0) return Results.BadRequest(new { error = "invalid-cursor" });
             IReadOnlySet<string>? allowedProjects = null;
@@ -36,13 +36,22 @@ public static class StudioEndpoints
             }
             var principal = context.TaskServerPrincipal();
             var includeCases = principal is null || principal.Kind == TaskServerPrincipalKinds.Studio;
-            var entries = await store.ReadOperatorLogAsync(project, after ?? 0, allowedProjects, includeCases, ct);
+            var entries = await store.ReadOperatorLogAsync(project, after ?? 0, allowedProjects, includeCases, ct, kind);
             return Results.Ok(new { entries });
         });
         studio.MapPost("/operator-log", (HttpContext context, TaskServerOperatorLogWrite write,
             TaskServerStore store, CancellationToken ct) => TaskServerEndpoints.InvokeAsync(
                 () => store.AppendOperatorLogAsync(write, TaskServerEndpoints.Actor(context), ct)))
             .RequireTaskServerScope(TaskServerScopes.TasksWrite);
+        var journal = studio.MapGroup("/internal/operator-log").RequireTaskServerScope(TaskServerScopes.Management);
+        journal.MapPost("/project-decision", (HttpContext context, TaskServerOperatorLogEntry entry,
+            TaskServerStore store, CancellationToken ct) => context.TaskServerPrincipal() is { Kind: not TaskServerPrincipalKinds.Studio }
+                ? Task.FromResult(Results.StatusCode(StatusCodes.Status403Forbidden))
+                : TaskServerEndpoints.InvokeAsync(() => store.ProjectOperatorDecisionAsync(entry, ct)));
+        journal.MapPost("/attach-article", (HttpContext context, OperatorJournalArticleAttachment attachment,
+            TaskServerStore store, CancellationToken ct) => context.TaskServerPrincipal() is { Kind: not TaskServerPrincipalKinds.Studio }
+                ? Task.FromResult(Results.StatusCode(StatusCodes.Status403Forbidden))
+                : TaskServerEndpoints.InvokeAsync(() => store.AttachOperatorArticleAsync(attachment, ct)));
         studio.MapTaskServerOperatorCases();
         MapRunnerEndpoints(studio);
         studio.MapGet("/board", async (HttpContext context, TaskServerStore store, CancellationToken ct)

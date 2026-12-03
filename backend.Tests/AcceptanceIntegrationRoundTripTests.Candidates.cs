@@ -153,6 +153,18 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
         Assert.Equal("candidate-verification", waiting.EvidenceRequest?.Kind);
         Assert.Equal("covering-post-merge-green", waiting.EvidenceRequest?.WaitFor);
 
+        var adapter = new AcceptanceDispositionAdapter(deps.Scanner, readiness, deps.Transitions, log,
+            new OperatorCoordinationStore(deps.Configuration, clock), clock);
+        var current = deps.Scanner.FindJob(key, _watchPath)!;
+        var request = new AcceptanceDispositionRequest(project.Id, key, waiting.OpportunityId!);
+        var handoff = adapter.Evaluate(project, current, request, default);
+        Assert.Equal(AcceptanceDispositionKind.RequestVerification, handoff.Kind);
+        Assert.Null(handoff.Command);
+        Assert.Equal(publication, handoff.VerificationRequest!.CandidateSha);
+        Assert.Contains("startedAtUtc", handoff.VerificationRequest.RequiredFields);
+        Assert.Contains("endedAtUtc", handoff.VerificationRequest.RequiredFields);
+        Assert.Contains("logHash (SHA-256)", handoff.VerificationRequest.RequiredFields);
+
         var now = clock.GetUtcNow();
         var run = new PostMergeRunRecord("candidate-green", Project, "window", publication, null, null, null,
             1, ["full suite"], [], "running", now, null);
@@ -167,10 +179,19 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
         Assert.Equal("acceptance-rail", available.AcceptanceCandidate!.RailOwner);
         Assert.Equal(publication, available.AcceptanceCandidate.Verification?.Sha);
 
+        var closedWait = await NextCandidate(log, key, "superseded");
+        Assert.Equal(waiting.OpportunityId, closedWait.AcceptanceCandidate!.OpportunityId);
+        Assert.Equal(AcceptanceDispositionKind.Wait, adapter.Evaluate(project, current, request, default).Kind);
+        var referred = adapter.Evaluate(project, current,
+            request with { OpportunityId = available.AcceptanceCandidate.OpportunityId! }, default);
+        Assert.Equal(AcceptanceDispositionKind.ReferToRail, referred.Kind);
+        Assert.Equal("acceptance-rail", referred.Owner);
+        Assert.Null(referred.Command);
+
         var card = deps.Scanner.FindJob(key, _watchPath)!;
         var newBrief = BriefVersionStore.Record(card.FolderPath, "New scope for the current brief.");
         watcher.HandleChange(_watchPath, Path.Combine(card.FolderPath, ".metadata", "brief-version"), WatcherChangeTypes.Changed);
-        var superseded = await NextCandidate(log, key, "superseded");
+        var superseded = await NextCandidate(log, key, "superseded", available.Sequence);
         Assert.Equal(available.AcceptanceCandidate.OpportunityId, superseded.AcceptanceCandidate!.OpportunityId);
         var stale = await NextCandidate(log, key, "waiting", superseded.Sequence);
         Assert.Equal(AcceptanceReadinessClasses.VerdictStale, stale.AcceptanceCandidate!.Disposition);

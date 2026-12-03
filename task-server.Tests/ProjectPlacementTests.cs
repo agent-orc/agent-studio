@@ -51,6 +51,88 @@ public sealed class ProjectPlacementTests
         Assert.Equal(ProjectRepositoryPolicy.ProbeDenied, deniedAgain.PlacementReason);
     }
 
+    [Theory]
+    [InlineData("claude", true, "cli-execution:codex")]
+    [InlineData("codex", false, "provider-auth:codex")]
+    public async Task Ready_sample_requires_its_selected_provider_and_fresh_write_proof(
+        string otherProvider, bool otherAuthenticated, string missingCapability)
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var project = await ReadyProjectAsync(store, 0);
+        const string origin = "https://github.com/org/demo.git";
+        await store.RegisterProjectRepositoryAsync(new RegisterProjectRepositoryRequest(project.ProjectId,
+            project.WorkspaceId, project.Name, project.TaskKeyPrefix, origin, "main"), "owner", default);
+        await store.CreateTaskAsync(project.ProjectId, new CreateTaskRequest("Sample", State: "2-ready")
+            { CliType = "codex" }, "owner", default);
+        var write = new ProjectRepositoryProbeRequest(origin, origin, true, true, false);
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "coder", write, default);
+        clock.Advance(TimeSpan.FromMinutes(10));
+        await HostAsync(store, clock, "coder", "box", "platform:linux", provider: "codex");
+        Assert.Equal(ProjectRepositoryPolicy.ProbeRequired,
+            (await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default)).PlacementReason);
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "coder", write, default, readOnly: true);
+        Assert.Equal(ProjectRepositoryPolicy.ProbeDenied,
+            (await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default)).PlacementReason);
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "coder", write, default);
+        await HostAsync(store, clock, "other-coder", "other-box", "platform:linux",
+            provider: otherProvider, providerAuthenticated: otherAuthenticated);
+        await store.RecordProjectRepositoryProbeAsync(project.ProjectId, "other-coder", write, default);
+        var refused = await store.ClaimAsync(AcknowledgedClaim("other-coder"), "other-coder", default);
+        Assert.Equal("empty", refused.Status);
+        Assert.Null(refused.Lease);
+        Assert.Equal("host-capability-missing", refused.PlacementReason);
+        Assert.Contains(missingCapability, refused.Message);
+
+        var claim = await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default);
+        Assert.Equal("claimed", claim.Status);
+        Assert.Equal("codex", ModelSelectionPlanner.ClaimRoute(claim.MechanicalFreshRoute, claim.ContinuationIntent,
+            claim.ModelFallback, claim.ModelSelection, claim.PrimaryRoute).CliType);
+    }
+
+    [Fact]
+    public async Task Pinned_sample_and_runner_snapshot_share_the_host_provider_veto()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var project = await ReadyProjectAsync(store, 0);
+        await store.CreateTaskAsync(project.ProjectId, new CreateTaskRequest("Sample", State: "2-ready")
+            { CliType = "codex" }, "owner", default);
+        await HostAsync(store, clock, "sibling", "box", "platform:linux", provider: "codex");
+        var key = CapabilityProtocol.ProviderAuthentication("codex");
+        await store.ReportCapabilityFailureAsync(new CapabilityFailureRequest(
+            "sibling", "sibling:1", key, "ProviderUnauthorized", "Codex returned 401",
+            clock.GetUtcNow().UtcDateTime, "unauthorized"), "sibling", default);
+
+        // The reporting runner's advertisement expires before the selected runner joins.
+        clock.Advance(TimeSpan.FromMinutes(6));
+        await HostAsync(store, clock, "coder", "box", "platform:linux", provider: "codex");
+        await HostAsync(store, clock, "other", "other-box", "platform:linux", provider: "codex");
+        await store.UpdateProjectPlacementAsync(project.ProjectId,
+            new UpdateProjectPlacementRequest(["platform:linux"], "coder", 1, 0), "owner", default);
+        var snapshots = await store.ListRunnerCapabilitySnapshotsAsync(default);
+        var coder = Assert.Single(snapshots, snapshot => snapshot.RunnerId == "coder");
+        Assert.Contains(coder.Capabilities, capability => capability.Key == key && capability.IsFresh
+            && capability.AdvertisedStatus == "ready" && capability.HealthState == "healthy");
+        Assert.Equal(["codex"], coder.ProviderAuthorizationVetoes);
+        Assert.Empty(Assert.Single(snapshots, snapshot => snapshot.RunnerId == "other").ProviderAuthorizationVetoes!);
+        var refused = await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default);
+        Assert.Equal("empty", refused.Status);
+        Assert.Null(refused.Lease);
+        Assert.Contains(key, refused.Message);
+
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "sibling", "sibling:1", CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 300, 2,
+            [new(key, "provider-auth", "ready", Signal: "ok")]), "sibling", default);
+        Assert.All(await store.ListRunnerCapabilitySnapshotsAsync(default),
+            snapshot => Assert.Empty(snapshot.ProviderAuthorizationVetoes!));
+        Assert.Equal("claimed", (await store.ClaimAsync(AcknowledgedClaim("coder"), "coder", default)).Status);
+    }
+
     [Fact]
     public async Task Matching_peer_claims_after_drain_without_task_rewrite()
     {
@@ -293,19 +375,27 @@ public sealed class ProjectPlacementTests
 
     private static async Task HostAsync(
         TaskServerStore store, ManualTimeProvider clock, string runner, string host, string platform,
-        double? cpuPercent = null)
+        double? cpuPercent = null, string? provider = null, bool providerAuthenticated = true)
     {
         await store.RegisterRunnerAsync(runner,
             new RegisterRunnerRequest(runner, host, runner + ":1", "1.0",
                 TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]),
             runner, default);
+        var capabilities = new List<AdvertisedCapabilityDto>
+        {
+            new(CapabilityProtocol.CodingExecutor, "executor"),
+            new(platform, "platform"),
+        };
+        if (provider is not null)
+        {
+            capabilities.Add(new(CapabilityProtocol.CliExecution(provider), "cli-execution"));
+            if (providerAuthenticated)
+                capabilities.Add(new(CapabilityProtocol.ProviderAuthentication(provider), "provider-auth"));
+        }
         await store.AdvertiseCapabilitiesAsync(
             new CapabilityAdvertisementRequest(runner, runner + ":1",
                 CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 300, 1,
-                [
-                    new AdvertisedCapabilityDto(CapabilityProtocol.CodingExecutor, "executor"),
-                    new AdvertisedCapabilityDto(platform, "platform"),
-                ],
+                capabilities,
                 cpuPercent is null ? null : new HostTelemetrySnapshotDto(
                     clock.GetUtcNow().UtcDateTime, cpuPercent, 0, 0, 0,
                     1, 2, 0, 0, 0, 0, 4, 0)),

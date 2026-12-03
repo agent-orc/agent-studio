@@ -286,21 +286,11 @@ public sealed class GlobalSearchService(
     {
         try
         {
+            using var work = scanner.BeginIndexWork("task-search");
             var cards = scanner.ScanAllAutomationJobsWithArchive();
+            TaskIndexWork.FilterRows(cards.Count);
             indexes.PruneTaskText(cards);
-            return cards
-                // Text last: a card matched by key, title, or lane never needs
-                // its blob, which on a cold index is a file read.
-                .Where(task => KeyContains(task.Key, query) || Contains(task.Title, query)
-                               || Contains(task.State, query) || Contains(indexes.TaskText(task), query))
-                .OrderBy(task => KeyEquals(task.Key, query) ? 0 : 1)
-                .ThenByDescending(task => task.LastActivity)
-                .Take(limit)
-                .Select(task => new GlobalSearchItem("tasks", task.ProjectName,
-                    colors.GetValueOrDefault(task.ProjectName, DefaultColor), task.Title,
-                    FirstMatchingLine(indexes.TaskText(task), query) ?? task.State, task.TaskKey, task.State,
-                    ReferenceKey: task.Key, ProjectId: ProjectId(task.ProjectName)))
-                .ToList();
+            return MatchTaskCards(cards, query, limit, colors);
         }
         catch (Exception ex)
         {
@@ -309,6 +299,22 @@ public sealed class GlobalSearchService(
             return [];
         }
     }
+
+    internal List<GlobalSearchItem> MatchTaskCards(
+        IEnumerable<TaskInfo> cards, string query, int limit, IReadOnlyDictionary<string, string> colors) =>
+        cards
+            // Text last: a card matched by key, title, or lane never needs
+            // its blob, which on a cold index is a file read.
+            .Where(task => KeyContains(task.Key, query) || Contains(task.Title, query)
+                           || Contains(task.State, query) || Contains(indexes.TaskText(task), query))
+            .OrderBy(task => KeyEquals(task.Key, query) ? 0 : 1)
+            .ThenByDescending(task => task.LastActivity)
+            .Take(limit)
+            .Select(task => new GlobalSearchItem("tasks", task.ProjectName,
+                colors.GetValueOrDefault(task.ProjectName, DefaultColor), task.Title,
+                FirstMatchingLine(indexes.TaskText(task), query) ?? task.State, task.TaskKey, task.State,
+                ReferenceKey: task.Key, ProjectId: ProjectId(task.ProjectName)))
+            .ToList();
 
     /// <summary>
     /// Dossier matches from the cached Wiki catalogue, one project at a time.
@@ -518,7 +524,7 @@ public sealed class GlobalSearchService(
         var normalized = NormalizeKey(query);
         return normalized.Length > 0 && NormalizeKey(value) == normalized;
     }
-    private static string NormalizeKey(string? value) =>
+    internal static string NormalizeKey(string? value) =>
         string.Concat((value ?? "").Where(char.IsLetterOrDigit)).ToUpperInvariant();
     private string? ProjectId(string projectName) => registry.FindByIdOrDisplayName(projectName)?.Id;
     private static string? FirstMatchingLine(string text, string query) => text.Split('\n').Select(x => x.Trim()).FirstOrDefault(x => Contains(x, query));

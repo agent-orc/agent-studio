@@ -21,7 +21,7 @@ TimeoutStopSec=120s
 KillSignal=SIGTERM
 # Detached workers must survive a host-agent restart for fenced reattachment.
 KillMode=process
-Delegate=cpu pids
+Delegate=cpu pids memory
 DelegateSubgroup=daemon
 PrivateTmp=false
 NoNewPrivileges=true
