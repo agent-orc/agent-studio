@@ -4113,6 +4113,27 @@
           <td>Blocker replanning and the integration changes overlapped in route admission, review plan updates, options, and this case log.</td>
           <td>The resolution kept the capability blocker and the integration changes in the prepared merge with target <code>d06b2e9a4c2f</code> for platform delivery.</td>
         </tr>
+        <tr id="case-agt-4616-verifier-sigterm-rollback">
+          <td>2026-12-01</td>
+          <td><code>AGT-4616</code><br><span class="small">verifier-sigterm-rollback</span></td>
+          <td>Review of AGT-4559 found that filesystem errors during terminal receipt publication or rollback could make the full verification CLI exit 1 after SIGTERM.</td>
+          <td>Publication and rollback could let a filesystem error escape before signal exit handling. The integrated fix retained the signal exit code, but failed backup renames could still remove the public receipt.</td>
+          <td>The regression fixture exits 143, republishes the incomplete checkpoint after both backup renames fail, and removes the superseded terminal log record.</td>
+        </tr>
+        <tr id="case-agt-4616-verifier-sigterm-withdrawal">
+          <td>2026-12-01</td>
+          <td><code>AGT-4616</code><br><span class="small">verifier-sigterm-withdrawal</span></td>
+          <td>The verifier exited 143 after SIGTERM while a superseded green receipt remained at the public path.</td>
+          <td>Checkpoint republication and receipt removal both failed.</td>
+          <td>The verifier exits 143 and restores the checkpoint in place when the public receipt is writable. If the overwrite fails, the retained checkpoint marks the archive incomplete.</td>
+        </tr>
+        <tr id="case-agt-4616-verifier-receipt-commit">
+          <td>2026-12-01</td>
+          <td><code>AGT-4616</code><br><span class="small">verifier-receipt-commit</span></td>
+          <td>The verifier could exit 143 with a green public receipt when every rollback write failed.</td>
+          <td>The signal handler could supersede a verdict after its receipt had already been published.</td>
+          <td>Terminal publication now defers signals across the atomic rename. The regression fixtures reach a committed green receipt with exit 0 after a successful rename, or the incomplete checkpoint with exit 143 after a failed rename.</td>
+        </tr>
       </tbody>
     </table>
 

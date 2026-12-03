@@ -2371,10 +2371,17 @@ unit-test executor. Revisit compilation reuse when Angular exposes a supported
 way to run those artifacts again with a fresh Vitest configuration.
 
 Exit 0 means green, exit 1 means red, and exit 2 means incomplete. A caught
-interrupt uses the conventional signal exit code and records an incomplete
-receipt. An attempt that ends before finalization still has its last incomplete
-receipt checkpoint. An aborted test host, missing report, stale Vitest report,
-or empty selection is incomplete, even if a report contains some passing cases.
+interrupt before the atomic receipt rename uses the conventional signal exit
+code and records an incomplete receipt when terminal publication succeeds.
+The verifier defers interrupts during the rename. A successful rename commits
+the verdict. A failed rename leaves the last incomplete checkpoint at
+`receipt.json`, and the verifier attempts to remove the terminal log record.
+An interrupt deferred during a failed rename still determines the exit code.
+Accept an archived terminal verdict only when `receipt.json` agrees with the
+log's terminal record. A `receipt.checkpoint` left by an older verifier marks
+that archive incomplete.
+An aborted test host, missing report, stale Vitest report, or empty selection
+is incomplete, even if a report contains some passing cases.
 
 Gate wall time comes from one monotonic interval. Child wall times and summed
 case times are available for attribution. Host snapshots include CPU affinity,
