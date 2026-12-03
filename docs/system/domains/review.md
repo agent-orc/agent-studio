@@ -87,6 +87,41 @@ the retry time for failed hand-outs, successor plans and missing-attempt
 recovery. After retries at one and three minutes, the scheduler parks the
 card with the last failure reason.
 
+## Review plan reader holds (AGT-4511)
+
+A `requiredClasses` member that this reader version or value shape cannot read holds plan
+construction at the Task Server. Additive members still produce a versioned warning and keep the
+known checks. The attempt authority records the reader version and the
+digest of the inventory that was rejected. It keeps the immutable review
+subject and any due infrastructure retry, and releases the reservation when
+the claim has yet to deliver the plan. An inventory that declares required
+classes but fails validation, for example with an invalid selector or a routine
+suite that the project definition does not resolve, holds the same way instead of
+dropping its required checks with a warning. The hold digest covers the inventory
+and the project definition, so repairing either one counts as a new revision.
+Unchanged inventory, project definition and reader version
+skip plan construction on claim polls and retry ticks. An unavailable inventory
+keeps an existing hold in place.
+
+The review claim endpoint returns HTTP 200 with status `empty` and reason
+`plan-reader-incompatible` when it reports a reader hold. `MissingCapabilities`
+contains the capability the Task Server reader needs. `UnclaimableAttempts`
+identifies the affected attempt and card, gives the attempt creation time, and
+repeats the required capability for that attempt.
+
+Operations groups affected cards by the required capability, with the Task
+Server as the repair owner. On a reader upgrade or an inventory revision,
+the existing builder must enforce the checks from the same inventory snapshot
+it used to evaluate compatibility for the still-current delivery. A fallback
+verify plan leaves the hold in place until a valid project definition is available.
+An eligible pending attempt keeps its identity and freezes the resulting
+plan. A scheduled infrastructure retry creates one linked successor. A new
+delivery supersedes the old hold. Required tests in a frozen plan still
+require their execution receipts at settlement.
+
+When adding support for an inventory member or value shape, advance the reader
+contract version and update the supported contract in `ReviewBaseChecks`.
+
 ## Deterministic measurement dispositions (AGT-4099)
 
 `ReviewMeasurementPolicy` in `orchestration-decisions` owns the typed
