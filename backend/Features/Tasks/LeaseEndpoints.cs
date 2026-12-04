@@ -460,7 +460,10 @@ public static class LeaseEndpoints
                 if (!RunnerMatches(context, req.RunnerId, req.RunnerName))
                     return Results.Unauthorized();
                 var logger = loggerFactory.CreateLogger("AgentStudio.Tasks.RemoteProjectChatClaim");
-                return Results.Ok(broker.TryClaim(req, candidate =>
+                return Results.Ok(broker.TryClaim(req with
+                {
+                    CaptureUsage = context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal,
+                }, candidate =>
                 {
                     if (!string.Equals(
                             candidate.Kind,

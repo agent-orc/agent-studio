@@ -3587,6 +3587,11 @@ public class ProjectRunner
                     {
                         autoCommitBaseline = new(checkout, dirty.Select(entry => entry.Path).ToArray());
                     }
+                    using var modelAttribution = ModelInvocationPublisher.Attribute(new(
+                        TaskModes.IsReadOnly(info.Mode) ? "research" : "coding", null, info.ProjectName, jobId,
+                        Guid.NewGuid().ToString("N"), plan.TriggerMetadata.TriggeredBy,
+                        plan.PromptTemplate, plan.PromptTemplate is { } template ? _prompts.TryGetEffectiveVersion(template) : null,
+                        SelectionId: admissionPlan.SelectionEventId));
                     startResult = await cli.StartAsync(
                         jobId, GetJobKey(jobId), prompt, runWorkingDir,
                         effSessionToResume, effResumeFlag, runModel, runThinkingLevel,
@@ -4748,6 +4753,9 @@ public class ProjectRunner
         var bootPrompt = BuildOrchestratorBootPrompt(modelId);
 
         _logger.LogInformation("[orchestrator] booting session for {Project} on {Model}", ProjectName, modelId);
+        using var attribution = ModelInvocationPublisher.Attribute(new("orchestrator-session", null, ProjectName,
+            null, Guid.NewGuid().ToString("N"), ManifestId: ProjectBootTemplate,
+            ManifestRevision: _prompts.TryGetEffectiveVersion(ProjectBootTemplate)));
         var result = await _orchestratorRunner.DecideAsync(bootPrompt, modelId, Entry.RootPath, ct);
         if (!result.Success || string.IsNullOrWhiteSpace(result.CapturedSessionId))
         {
@@ -4971,6 +4979,8 @@ public class ProjectRunner
                 "[orchestrator] auto-deciding for {JobId} on model {Model} (session={SessionId})",
                 jobId, modelToUse, session?.SessionId ?? "<one-shot>");
 
+            using var attribution = ModelInvocationPublisher.Attribute(new("orchestrator-decision", null,
+                info.ProjectName, jobId, Guid.NewGuid().ToString("N"), Mode: "live"));
             OrchestratorDecisionResult result;
             if (session != null && !string.IsNullOrWhiteSpace(session.SessionId))
             {

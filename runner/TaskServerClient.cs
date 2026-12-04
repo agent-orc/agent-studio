@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -583,9 +584,11 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 ? new RunSpecDto(route.CliType, route.Model, route.ThinkingLevel,
                     ContextMode: route.CleanContext ? CodingAgentRunner.Model.CliContextModes.Clean : null,
                     FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
-                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds)
+                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
+                    LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode)
                 : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
-                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds),
+                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
+                    LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode),
             FreshRunReason: acceptance.MechanicalDelta is null
                 ? acceptance.MechanicalFreshRoute?.Reason : null,
             ContinuationBaseRef: acceptance.ContinuationBaseRef,
@@ -910,7 +913,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             // resolve with normal host settings as one route.
             RunSpec: !route.HasRoute && claim.MechanicalFreshRoute is null && claim.FollowUp is null
                 ? new RunSpecDto(BriefVersion: claim.Run.BriefVersion, TaskTitle: claim.Task.Title,
-                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds)
+                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
+                    LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode)
                 : new RunSpecDto(
                     route.CliType,
                     route.Model,
@@ -919,7 +923,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     FollowUp: claim.FollowUp,
                     BriefVersion: claim.Run.BriefVersion,
                     TaskTitle: claim.Task.Title,
-                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds),
+                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
+                    LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode),
             ContinuationBaseRef: claim.ContinuationBaseRef,
             ContinuationBaseSha: claim.ContinuationBaseSha,
             ContinuationBaseReason: claim.ContinuationBaseReason,
@@ -1551,6 +1556,30 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.Conflict)
         {
             return false;
+        }
+    }
+
+    internal Task<OneShotLedgerAck> DeliverCodingInvocationAsync(CodingModelInvocation invocation, CancellationToken ct)
+        => DeliverInvocationAsync($"/api/v1/runners/{Uri.EscapeDataString(_options!.RunnerId)}/model-calls/invocations",
+            invocation, ct);
+
+    internal Task<OneShotLedgerAck> DeliverClaimedInvocationAsync(ClaimedModelInvocation invocation, CancellationToken ct)
+    {
+        const string path = "/api/runner/model-calls/invocations";
+        var url = _useV1 && _options?.PostMergeStateUrl is { } studio ? studio + path : path;
+        return DeliverInvocationAsync(url, invocation, ct);
+    }
+
+    private async Task<OneShotLedgerAck> DeliverInvocationAsync<T>(string url, T invocation, CancellationToken ct)
+    {
+        try
+        {
+            return await PostJsonAsync<T, OneShotLedgerAck>(url, invocation, ct)
+                ?? throw new InvalidDataException("Missing model-call acknowledgement.");
+        }
+        catch (TaskServerException ex) when (ex.StatusCode is >= 400 and < 500)
+        {
+            throw new ModelInvocationDeliveryRejected(ex.StatusCode);
         }
     }
 

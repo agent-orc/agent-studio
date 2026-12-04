@@ -7,6 +7,29 @@ internal sealed partial class ModelCallStore
 {
     internal const string SharedOneShotCard = "PROJECT-SHARED";
     private const int OneShotRun = int.MaxValue;
+    private const int ChatRun = int.MaxValue - 1;
+    private const int PersonaRun = int.MaxValue - 2;
+    private const int DecisionRun = int.MaxValue - 3;
+    private const int SessionRun = int.MaxValue - 4;
+
+    private static int InvocationRun(string? kind) => kind switch
+    {
+        "workspace-chat" or "project-chat" or "card-chat" or "orchestrator-session" => ChatRun,
+        "persona" => PersonaRun,
+        "orchestrator-decision" or "decision-job" => DecisionRun,
+        "coding" or "research" => SessionRun,
+        _ => OneShotRun,
+    };
+
+    private static string? InvocationRunLabel(int run) => run switch
+    {
+        OneShotRun => "One-shots",
+        ChatRun => "Chat and orchestrator sessions",
+        PersonaRun => "Personas",
+        DecisionRun => "Model decisions",
+        SessionRun => "Coding and research sessions",
+        _ => null,
+    };
 
     internal static void ValidateOneShot(OneShotLedgerDelivery delivery)
     {
@@ -31,27 +54,35 @@ internal sealed partial class ModelCallStore
             if (response is null || !IsHash(response.Alias) || !aliases.Add(response.Alias) || !Model(response.Model) ||
                 !Counter(response.FreshInput) || !Counter(response.CachedInput) || !Counter(response.CacheWrite) ||
                 !Counter(response.Output) || !Counter(response.Reasoning) || response.Reasoning > response.Output ||
-                !ValidPricingFacts(response.ServiceTier, null, delivery.FinishedAtMs, null, null) ||
+                !Counter(response.PromptTokens) || response.CachedInput > response.PromptTokens ||
+                response.SingleRequest != response.RequestStartedAtMs.HasValue ||
+                !ValidPricingFacts(response.ServiceTier, ResponsePricing(response), delivery.FinishedAtMs,
+                    response.PromptTokens, response.CachedInput) ||
                 response.CacheWritePolicy is not (null or "5m" or "1h"))
                 throw new ArgumentException("The one-shot response evidence is invalid.");
         }
     }
 
     internal async Task<OneShotLedgerAck> IngestOneShotAsync(OneShotCallAuthority authority,
-        OneShotLedgerDelivery delivery, CancellationToken ct)
+        OneShotLedgerDelivery delivery, CancellationToken ct, string receiptGranularity = "turn")
     {
         var received = clock.GetUtcNow().ToUnixTimeMilliseconds();
         if (delivery.FinishedAtMs < authority.ClaimedAtMs - ClockToleranceMs ||
             delivery.FinishedAtMs > Math.Min(received, authority.DeadlineMs) + ClockToleranceMs)
             throw new StudioAuthorizationException("one-shot-capture-time-denied",
                 "The usage observation is outside the recorded one-shot claim.");
-        if (authority.Source.Cli != "claude" && delivery.Responses.Count != 0)
-            throw new ArgumentException("This CLI supplies one-shot turn coverage.");
+        if (delivery.Responses.Any(response => response.SingleRequest
+                ? authority.Source.Invocation is null || authority.Source.Cli is not ("claude" or "codex")
+                : authority.Source.Cli != "claude" || response.PromptTokens is not null))
+            throw new ArgumentException("The response evidence does not match the invocation adapter.");
 
         var id = Digest(new[] { "one-shot-execution-v1", delivery.JobId,
             TaskServerStore.OneShotTokenHash(delivery.ClaimToken) });
         var hash = Digest(new { delivery.FinishedAtMs, delivery.Outcome, delivery.ProcessStarted,
             delivery.TurnUsage, delivery.Responses });
+        if (authority.Source.Invocation is not null)
+            hash = Digest(new { hash, source = authority.Source with { CodingProvenance = null },
+                authority.Workspace, authority.Project, authority.Task, receiptGranularity });
 
         await writer.WaitAsync(ct);
         try
@@ -71,7 +102,7 @@ internal sealed partial class ModelCallStore
             }
 
             var source = authority.Source with { Outcome = delivery.Outcome };
-            var granularity = delivery.TurnUsage is not null ? "turn"
+            var granularity = delivery.TurnUsage is not null ? receiptGranularity
                 : delivery.Outcome == "interrupted" ? "usage-gap"
                 : delivery.Responses.Count > 0 ? "response-only"
                 : delivery.ProcessStarted ? "usage-gap" : "no-process";
@@ -100,10 +131,10 @@ internal sealed partial class ModelCallStore
             using var insert = new ImportCommands(connection, transaction, scope, id, received);
             foreach (var response in delivery.Responses)
             {
-                // Anthropic message IDs identify individual provider responses. A second
-                // observation of one message keeps the response under its first owning scope.
-                var callId = "mc_" + Digest(new[] { "one-shot-anthropic-v1", authority.Workspace, response.Alias });
-                var responseHash = Digest(response);
+                // Provider response IDs keep their first owning scope on replay.
+                var family = source.Cli == "claude" ? "one-shot-anthropic-v1" : "one-shot-openai-v1";
+                var callId = "mc_" + Digest(new[] { family, authority.Workspace, response.Alias });
+                var responseHash = Digest(response with { RequestStartedAtMs = null, SingleRequest = false });
                 await using (var existing = Command(connection, transaction,
                     "SELECT response_hash FROM one_shot_call_source WHERE call_id = $call;", ("$call", callId)))
                 {
@@ -114,11 +145,9 @@ internal sealed partial class ModelCallStore
                     }
                 }
 
-                var write = response.CacheWrite;
-                var prompt = response.FreshInput + response.CachedInput + write;
-                var facts = write is > 0 ? new ModelCallPricingFacts(
-                    CacheWrite: new ModelCallCacheWrite(write.Value, response.CacheWritePolicy, "disjoint")) : null;
-                var call = new HistoricalModelCall(authority.Card ?? SharedOneShotCard, OneShotRun, ++ordinal,
+                var prompt = response.PromptTokens ?? response.FreshInput + response.CachedInput + response.CacheWrite;
+                var facts = ResponsePricing(response);
+                var call = new HistoricalModelCall(authority.Card ?? SharedOneShotCard, InvocationRun(source.Invocation?.Kind), ++ordinal,
                     delivery.FinishedAtMs, 1, "unknown", response.Model, source.RequestedThinkingLevel,
                     prompt, response.CachedInput, response.Output, response.Reasoning, ServiceTier: response.ServiceTier,
                     PricingFacts: facts);
@@ -149,6 +178,15 @@ internal sealed partial class ModelCallStore
             }
         }
         finally { writer.Release(); }
+    }
+
+    private static ModelCallPricingFacts? ResponsePricing(OneShotResponseUsage response)
+    {
+        var cacheWrite = response.CacheWrite is > 0
+            ? new ModelCallCacheWrite(response.CacheWrite.Value, response.CacheWritePolicy, "disjoint")
+            : null;
+        return response.RequestStartedAtMs is null && cacheWrite is null
+            ? null : new ModelCallPricingFacts(response.RequestStartedAtMs, cacheWrite);
     }
 
     internal static ProjectDto OneShotScope(string workspace, string project) =>

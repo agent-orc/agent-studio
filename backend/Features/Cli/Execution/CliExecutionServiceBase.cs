@@ -150,6 +150,8 @@ public partial class GenericCliExecutionService : ICliExecutionService
         IConfiguration configuration)
         => new GenericCliExecutionService(BuiltInCliBehaviors.Antigravity(), logger, configuration);
 
+    internal ModelInvocationPublisher? ModelCalls { get; set; }
+
     public string GetCliPath() => _behavior.GetCliPath(this);
 
     /// <summary>

@@ -144,7 +144,8 @@ public sealed class BatchPlanParityTests
         public string CliType => cliType;
         public bool Configured => configured;
 
-        public Task<string> AskAsync(string model, string prompt, CancellationToken ct)
+        public Task<string> AskAsync(string model, string prompt, CancellationToken ct,
+            AgentStudio.CliHosting.ModelInvocationCapture? capture = null)
         {
             Models.Add(model);
             Prompts.Add(prompt);

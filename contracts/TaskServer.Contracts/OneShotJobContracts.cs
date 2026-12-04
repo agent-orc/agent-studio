@@ -18,7 +18,7 @@ public sealed record OneShotJobUsage(long InputTokens, long OutputTokens,
 
 public sealed record OneShotJobClaimRequest(string RunnerId, string InstanceId);
 public sealed record OneShotJobWork(string JobId, string ClaimToken, OneShotJobRequest Request,
-    bool CaptureUsage = false);
+    bool CaptureUsage = false, string? UsageGrant = null);
 public sealed record OneShotJobCompletion(string RunnerId, string InstanceId, string JobId, string ClaimToken,
     bool Success, string? Text, string? Error, OneShotJobUsage? Usage);
 
@@ -34,7 +34,7 @@ public static class OneShotJobErrors
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record OneShotLedgerContext(string Step, string? Project, string? Task, string? CreationId,
     string? Template, string? Consumer, string? Workspace = null, string? Actor = null,
-    string? CardClass = null, string? CardMode = null);
+    string? CardClass = null, string? CardMode = null, ModelInvocationContext? Invocation = null);
 
 /// <summary>Usage-only delivery. Reply text, prompt and stderr are excluded.</summary>
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -49,14 +49,17 @@ public sealed record OneShotTurnCoverage(long? PromptTokens, long? FreshInput, l
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record OneShotResponseUsage(string Alias, string? Model, long? FreshInput, long? CachedInput,
     long? CacheWrite, long? Output, long? Reasoning = null, string? ServiceTier = null,
-    string? CacheWritePolicy = null);
+    string? CacheWritePolicy = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool SingleRequest = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? PromptTokens = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? RequestStartedAtMs = null);
 
 public sealed record OneShotLedgerAck(string Disposition);
 
 public sealed record OneShotCallSource(string JobId, string RunnerId, string HostId, string Cli,
     string RequestedModel, string? RequestedThinkingLevel, string Step, string? Consumer, string Actor,
     string PromptHash, string? Template, string? CreationId, string Outcome, string? CardClass = null,
-    string? CardMode = null);
+    string? CardMode = null, ModelInvocationContext? Invocation = null, ModelCallProvenance? CodingProvenance = null, bool Truncated = false);
 
 public sealed record OneShotCoverageRow(string InvocationId, string? TaskId, string? Card, long FinishedAtMs,
     OneShotCallSource Source, string Granularity, OneShotTurnCoverage? TurnUsage, int ObservedResponses, int Quarantined);

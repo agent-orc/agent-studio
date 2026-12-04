@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
@@ -15,13 +16,13 @@ internal sealed class OneShotUsageOutbox(string stateRoot, string runner, Action
         using var transaction = db.BeginTransaction();
         using var command = db.CreateCommand();
         command.Transaction = transaction;
-        var used = CodexCallOutbox.UsedBytes(db, transaction);
-        const long limit = CodexCallOutbox.VolumeLimit;
+        var used = ModelCallOutboxDatabase.UsedBytes(db, transaction);
+        const long limit = ModelCallOutboxDatabase.VolumeLimit;
         var band = used >= limit * 9 / 10 ? 90 : used >= limit * 7 / 10 ? 70 : 0;
         if (band > capacityBand) log($"one-shot model-call outbox reached {band}% capacity");
         capacityBand = band;
         if (used >= limit) throw new IOException("The one-shot usage outbox is full.");
-        if (used >= limit - CodexCallOutbox.GapReserve)
+        if (used >= limit - ModelCallOutboxDatabase.GapReserve)
         {
             log($"one-shot model-call coverage gap job={delivery.JobId}");
             delivery = delivery with { TurnUsage = null, Responses = [] };

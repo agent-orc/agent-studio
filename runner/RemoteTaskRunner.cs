@@ -21,11 +21,11 @@ public sealed class RemoteTaskRunner
 {
     private CodexCaptureRegistration? ModelCallCapture(PersistedRunnerSlot slot,
         bool conflictResolution = false, bool technicalRetry = false)
-        => _client.CanDeliverCodexCalls && slot.ProjectId is { } project
+        => _client.CanDeliverCodexCalls && (slot.RunSpec?.LedgerProjectId ?? slot.ProjectId) is { } project
             && slot.LeaseInstanceId is { } instance && slot.RunId is { } run
             ? new(_options.StateDir, slot.Lease.RunnerId, _options.Hostname, project, run, slot.Lease.LeaseId,
                 instance, slot.Lease.FencingToken, ConflictResolution: conflictResolution,
-                TechnicalRetry: technicalRetry) : null;
+                TechnicalRetry: technicalRetry, CardMode: slot.RunSpec?.CardMode) : null;
 
     internal static int? EffectiveRunTimeoutSeconds(RunSpecDto? runSpec, bool mechanicalResume)
         => mechanicalResume

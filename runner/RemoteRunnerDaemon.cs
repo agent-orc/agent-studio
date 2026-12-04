@@ -533,6 +533,7 @@ public sealed class RemoteRunnerDaemon
             ? PostMergeHostScheduler.RunForHostAsync(_options, _client,
                 () => active.Count + interactiveChat.HeavyCount, _log, postMergeStop.Token)
             : Task.CompletedTask;
+        var invocationPoll = ClaimedInvocationCapture.PollAsync(_options, _client, _log, auxiliaryStop.Token);
         var decisionPoll = new OrchestratorDecisionJobAdmission(_options, _client, _log).PollAsync(auxiliaryStop.Token);
         var personaPoll = new PersonaLeaseRunner(_options, _client, _log).PollAsync(auxiliaryStop.Token);
         var oneShotPoll = new OneShotJobAdmission(_options, _client, _log, route: _oneShotClaimRoute).PollAsync(auxiliaryStop.Token);
@@ -1104,6 +1105,7 @@ public sealed class RemoteRunnerDaemon
             await Task.WhenAll(codingHandoffs);
         await interactivePoll;
         await decisionPoll;
+        await invocationPoll;
         await personaPoll;
         await oneShotPoll;
         await repositoryProbePoll;

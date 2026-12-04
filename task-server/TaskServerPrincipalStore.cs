@@ -18,6 +18,7 @@ public sealed partial class TaskServerStore
                     TaskServerScopes.OperationsIssue,
                     TaskServerScopes.Management,
                     TaskServerScopes.ModelCallsImport,
+                    TaskServerScopes.ModelCallsPublish,
                     TaskServerScopes.EventsSubscribe,
                 ],
                 StringComparer.Ordinal),
@@ -26,6 +27,7 @@ public sealed partial class TaskServerStore
                     TaskServerScopes.TasksRead,
                     TaskServerScopes.OrchestrationClaim,
                     TaskServerScopes.OrchestrationWrite,
+                    TaskServerScopes.ModelCallsPublish,
                     TaskServerScopes.OperationsIssue,
                     TaskServerScopes.EventsSubscribe,
                 ],
@@ -290,6 +292,7 @@ public sealed partial class TaskServerStore
         var scopes = AllowedScopesByKind[NormalizeKind(kind)].ToHashSet(StringComparer.Ordinal);
         // Unattended imports require an explicit grant, including on Studio principals.
         scopes.Remove(TaskServerScopes.ModelCallsImport);
+        scopes.Remove(TaskServerScopes.ModelCallsPublish);
         if (!repositoryWrite) scopes.Remove(TaskServerScopes.RepositoriesWrite);
         return scopes;
     }

@@ -441,7 +441,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                     var group = ReadTotals(rows, 1);
                     var key = rows.GetString(0);
                     var label = card is null && key == SharedOneShotCard ? "Shared project work"
-                        : card is not null && key == OneShotRun.ToString(CultureInfo.InvariantCulture) ? "One-shots" : null;
+                        : card is not null ? InvocationRunLabel(int.Parse(key, CultureInfo.InvariantCulture)) : null;
                     groups.Add(new ModelCallGroup(key, group, label));
                     remaining = Subtract(remaining, group);
                 }
@@ -449,7 +449,8 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
             ModelCallOneShotCoverage? coverage = null;
             await using (var command = WindowCommand($"""
                 SELECT COUNT(CASE WHEN granularity = 'turn' THEN 1 END),
-                       COUNT(CASE WHEN granularity = 'usage-gap' THEN 1 END)
+                       COUNT(CASE WHEN granularity = 'usage-gap' OR json_extract(source_json, '$.Truncated') = 1 THEN 1 END),
+                       COUNT(CASE WHEN granularity = 'session' THEN 1 END)
                   FROM one_shot_execution
                  WHERE workspace_id = $workspace AND project_id = $project
                    AND finished_ms >= $from AND finished_ms < $until
@@ -458,8 +459,8 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
             await using (var row = await command.ExecuteReaderAsync(ct))
             {
                 await row.ReadAsync(ct);
-                if (row.GetInt64(0) > 0 || row.GetInt64(1) > 0)
-                    coverage = new(row.GetInt64(0), row.GetInt64(1));
+                if (row.GetInt64(0) > 0 || row.GetInt64(1) > 0 || row.GetInt64(2) > 0)
+                    coverage = new(row.GetInt64(0), row.GetInt64(1), row.GetInt64(2));
             }
             return new ModelCallWindow(totals, groups, remaining.Calls == 0 ? null : remaining, [], null,
                 OneShotCoverage: coverage);
@@ -573,10 +574,12 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
             var price = String(row, 18) is { } evidence ? JsonSerializer.Deserialize<ModelCallPriceEvidence>(evidence) : null;
             return new ModelCallDetail(row.GetString(0), row.GetString(1), row.GetString(2), row.GetInt32(3),
                 row.GetInt32(4), row.GetInt64(5), oneShot is null ? "response-time-observed" : "process-end-observed",
-                oneShot is not null ? "claude-message-response" : live is not null ? "codex-response-record" :
+                oneShot is not null ? (facts?.RequestStartedAtMs is not null ? "single-request" : "claude-message-response")
+                    : live is not null ? "codex-response-record" :
                     row.GetInt32(19) > 1 ? "historical-usage-revision" : aliased ? "codex-response-record" : "codex-export-response",
                 oneShot is not null
-                    ? (row.GetString(2).Length == 0 ? "shared-scope" : oneShot.CreationId is null ? "dispatch-task" : "creation-correlation")
+                    ? (row.GetString(2).Length == 0 ? "shared-scope" : oneShot.CodingProvenance is not null ? "fenced-launch"
+                        : oneShot.CreationId is null ? "dispatch-task" : "creation-correlation")
                     : live is not null ? "fenced-launch" : "inferred-export-turn-join", kind,
                 oneShot is not null ? null : live is not null ? "codex-tools-v1" : wait is not null ? "exact-process-evidence-v1" : kind == "unknown" ? null : "agt-4375-v1",
                 String(row, 8), String(row, 9), String(row, 10), Long(row, 11), Long(row, 12), Long(row, 13),

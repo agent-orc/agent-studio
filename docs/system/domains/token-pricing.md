@@ -289,6 +289,11 @@ the effective component rates and exact decimal amounts. The ledger sums
 fixed-scale USD. Reasoning is already included in output. List-price totals
 are separate from observed response-attributable provider points and their
 native units. A response without point evidence has status `unknown`.
+Installation assignment and engine batch-advisor responses use the same call
+resolver. Their provider response ID supports single-request attribution,
+and an observed request start selects the dated tariff. CLI turn or session
+totals stay in receipt coverage. A reported provider subscription window does
+not supply response-attributable points.
 
 The Task Server accepts price repair at
 `POST /api/v1/management/model-calls/{project}/{id}/repair-price`. The operator

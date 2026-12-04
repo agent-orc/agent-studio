@@ -53,19 +53,21 @@ public sealed class ClaudeOneShot : ICliOneShot
     private readonly ICliUsageParser _claudeUsage;
     private readonly ICliModelRegistry _modelRegistry;
     private readonly AdHocUsageRecorder? _usage;
+    private readonly ModelInvocationPublisher? _modelCalls;
 
     public ClaudeOneShot(
         IConfiguration configuration,
         ILogger<ClaudeOneShot> logger,
         CliUsageParserRegistry parsers,
         ICliModelRegistry modelRegistry,
-        AdHocUsageRecorder? usage = null)
+        AdHocUsageRecorder? usage = null, ModelInvocationPublisher? modelCalls = null)
     {
         _configuration = configuration;
         _logger = logger;
         _claudeUsage = parsers.Get("claude") ?? new ClaudeUsageParser();
         _modelRegistry = modelRegistry;
         _usage = usage;
+        _modelCalls = modelCalls;
     }
 
     public string CliType => "claude";
@@ -140,6 +142,8 @@ public sealed class ClaudeOneShot : ICliOneShot
         timeoutCts.CancelAfter(timeout);
         var effectiveCt = timeoutCts.Token;
 
+        var renderedPrompt = HostOneShotIsolation.PreparePrompt(request.Prompt, isolated);
+        using var capture = _modelCalls?.Start(request, renderedPrompt, CliTypes.Claude);
         Process? p = null;
         try
         {
@@ -152,6 +156,10 @@ public sealed class ClaudeOneShot : ICliOneShot
                 return fail;
             }
 
+            capture?.Started();
+            var stdoutTask = capture is null ? p.StandardOutput.ReadToEndAsync(effectiveCt)
+                : capture.ReadOutputAsync(p.StandardOutput, effectiveCt, document: true);
+            var stderrTask = p.StandardError.ReadToEndAsync(effectiveCt);
             // stdin-piped prompt. See class-level remarks for the why.
             // Multimodal path emits a single NDJSON line wrapping the
             // prompt + image content blocks in the stream-json envelope
@@ -162,14 +170,13 @@ public sealed class ClaudeOneShot : ICliOneShot
             {
                 if (multimodal)
                 {
-                    var envelope = BuildStreamJsonUserMessage(
-                        HostOneShotIsolation.PreparePrompt(request.Prompt, isolated), request.InlineImages!);
+                    var envelope = BuildStreamJsonUserMessage(renderedPrompt, request.InlineImages!);
                     await p.StandardInput.WriteAsync(envelope.AsMemory(), effectiveCt).ConfigureAwait(false);
                 }
                 else
                 {
                     await p.StandardInput.WriteAsync(
-                        HostOneShotIsolation.PreparePrompt(request.Prompt, isolated).AsMemory(), effectiveCt)
+                        renderedPrompt.AsMemory(), effectiveCt)
                         .ConfigureAwait(false);
                 }
                 await p.StandardInput.FlushAsync(effectiveCt).ConfigureAwait(false);
@@ -179,8 +186,6 @@ public sealed class ClaudeOneShot : ICliOneShot
                 try { p.StandardInput.Close(); } catch (Exception __ex) { SilentCatch.Note(__ex, "ClaudeOneShot: idempotent"); /* idempotent */ }
             }
 
-            var stdoutTask = p.StandardOutput.ReadToEndAsync(effectiveCt);
-            var stderrTask = p.StandardError.ReadToEndAsync(effectiveCt);
             await p.WaitForExitAsync(effectiveCt).ConfigureAwait(false);
             var stdout = await stdoutTask.ConfigureAwait(false);
             var stderr = await stderrTask.ConfigureAwait(false);
@@ -193,11 +198,13 @@ public sealed class ClaudeOneShot : ICliOneShot
                     "Claude one-shot non-zero exit {ExitCode} ({Source}, job={Job}): {Stderr}",
                     p.ExitCode, request.Source ?? "(none)", request.JobId ?? "(none)", stderr.Trim());
             }
+            capture?.Finish(result.Ok ? "completed" : "failed");
             RecordIfRequested(request, result);
             return result;
         }
         catch (OperationCanceledException)
         {
+            capture?.Finish(ct.IsCancellationRequested ? "cancelled" : "failed");
             var completedAt = DateTime.UtcNow;
             var reason = !ct.IsCancellationRequested && timeoutCts.IsCancellationRequested
                 ? $"timeout after {timeout.TotalSeconds:F0}s"
@@ -212,6 +219,7 @@ public sealed class ClaudeOneShot : ICliOneShot
         }
         catch (Exception ex)
         {
+            capture?.Finish("failed");
             var completedAt = DateTime.UtcNow;
             // ExceptionType is named explicitly because the bare message
             // ("The pipe is being closed.", "Cannot access a closed pipe.")

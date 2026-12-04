@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Runner;
 
 namespace AgentStudio.Orchestrator;
@@ -36,6 +37,8 @@ internal sealed class OrchestratorTurnWorkItem
     public string? CliType { get; init; }
     public string? ThinkingLevel { get; init; }
     public string? WorkingDirectory { get; init; }
+    public string? Actor { get; init; }
+    public bool IsDecision { get; init; }
 }
 
 public sealed class OrchestratorTurnService
@@ -78,7 +81,7 @@ public sealed class OrchestratorTurnService
     }
 
     public OrchestratorTurnResponse Enqueue(string rawContextKey, OrchestratorTurnRequest request,
-        string? askTurnId = null)
+        string? askTurnId = null, string? actor = null)
     {
         _executionAdmission?.Demand(ExecutionAdmissionPath.Chat);
         if (!OrchestratorContextKey.TryParse(rawContextKey, out var key))
@@ -98,7 +101,9 @@ public sealed class OrchestratorTurnService
             Model = request.Model,
             CliType = request.CliType,
             ThinkingLevel = request.ThinkingLevel,
-            WorkingDirectory = request.WorkingDirectory
+            WorkingDirectory = request.WorkingDirectory,
+            Actor = actor,
+            IsDecision = askTurnId is not null
         };
 
         _registry.GetOrCreate(key.Value);
@@ -205,6 +210,15 @@ public sealed class OrchestratorTurnService
                 ? CliTypes.Claude
                 : item.CliType.Trim().ToLowerInvariant();
             var prompt = await BuildPromptAsync(item, ct).ConfigureAwait(false);
+            OrchestratorContextKey.TryParse(item.ContextKey, out var context);
+            var kind = item.IsDecision ? "orchestrator-decision" : context?.Kind switch
+            {
+                OrchestratorContextKey.GlobalKind => "workspace-chat",
+                OrchestratorContextKey.TaskKind => "card-chat",
+                _ => "orchestrator-session",
+            };
+            using var attribution = ModelInvocationPublisher.Attribute(new(kind, null,
+                context?.ProjectId, context?.TaskKey, item.TurnId, item.Actor, Mode: item.IsDecision ? "live" : null));
             OrchestratorDecisionResult result;
 
             if (cliType == CliTypes.Claude && !string.IsNullOrWhiteSpace(before.SessionId))

@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Text;
 using System.Diagnostics;
 using System.Text.Json;
@@ -69,7 +70,8 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
         var directory = Path.Combine(Path.GetTempPath(), "agent-one-shot", work.JobId);
         Directory.CreateDirectory(directory);
         OneShotJobCompletion completion;
-        var capture = work.CaptureUsage ? new OneShotUsageCapture(request.Cli) : null;
+        var capture = work.CaptureUsage ? new ModelUsageCapture(request.Cli) : null;
+        using var claimedCapture = ClaimedInvocationCapture.Create(options, work.UsageGrant, request.Cli, log);
         var started = false;
         var registered = false;
         var captureGate = new object();
@@ -123,7 +125,8 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
             timeout.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds));
             registered = work.CaptureUsage && Persist(Evidence("interrupted"));
             var process = await RunBoundedTurnAsync(request, directory, timeout.Token,
-                onStarted: () => started = true, observeStdout: capture is null ? null : Observe);
+                onStarted: () => { started = true; claimedCapture?.Started(); },
+                observeStdout: capture is not null ? Observe : claimedCapture is null ? null : claimedCapture.Observe);
             var parsed = request.Cli == "claude"
                 ? RemoteProjectChatRunner.ParseClaude(process, request.Model, request.ClaudeMaxOutputTokens != null)
                 : RemoteProjectChatRunner.ParseCodex(process, request.Model);
@@ -138,6 +141,7 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
+            claimedCapture?.Finish("cancelled");
             FinalizeUsage("cancelled");
             throw;
         }
@@ -156,7 +160,9 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { log($"one-shot-job-cleanup-failed job={work.JobId} error={ex.Message}"); }
         }
-        FinalizeUsage(completion.Success ? "completed" : "failed");
+        var outcome = completion.Success ? "completed" : "failed";
+        claimedCapture?.Finish(outcome);
+        FinalizeUsage(outcome);
         if (!await client.CompleteOneShotJobAsync(completion, CancellationToken.None))
             log($"one-shot-job-completion-rejected job={work.JobId}");
     }

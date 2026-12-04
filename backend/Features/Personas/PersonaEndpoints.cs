@@ -142,12 +142,20 @@ public static class PersonaEndpoints
         }).RequirePermission(IamPermissions.WorkspaceAdminister);
 
         app.MapPost("/api/runner/personas/claim", async (HttpContext context,
-            PersonaLeaseClaimRequest request, PersonaOccurrenceService occurrences, TimeProvider time, CancellationToken ct) =>
+            PersonaLeaseClaimRequest request, PersonaOccurrenceService occurrences, TimeProvider time,
+            ModelInvocationPublisher modelCalls, CancellationToken ct) =>
         {
             if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal principal
                 && principal.RunnerId != request.RunnerId) return Results.Unauthorized();
             var lease = await occurrences.ClaimAsync(request, time.GetUtcNow().UtcDateTime, ct);
-            return lease is null ? Results.NoContent() : Results.Ok(lease);
+            if (lease is null) return Results.NoContent();
+            var usageGrant = context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal
+                ? modelCalls.Grant(request.RunnerId, lease.Host ?? request.RunnerId, "claude", lease.Model,
+                    lease.Thinking, new("persona", lease.WorkspaceId, lease.Project, null, lease.Key,
+                        ManifestId: lease.RoleId, ManifestRevision: lease.DescriptorRevision,
+                        Persona: lease.PersonaId, Mode: lease.ModelMode), lease.Prompt)
+                : null;
+            return Results.Ok(lease with { UsageGrant = usageGrant });
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim);
         app.MapPost("/api/runner/personas/complete", async (HttpContext context,
             PersonaLeaseCompletion completion, PersonaOccurrenceService occurrences, CancellationToken ct) =>

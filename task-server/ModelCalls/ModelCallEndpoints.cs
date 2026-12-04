@@ -6,6 +6,39 @@ internal static class ModelCallEndpoints
 {
     internal static void MapModelCallEndpoints(this WebApplication app)
     {
+        app.MapPost("/api/v1/model-calls/invocations",
+            async (HttpContext http, ModelInvocationDelivery delivery, TaskServerStore tasks,
+                ModelCallStore ledger, CancellationToken ct) =>
+                await TaskServerEndpoints.InvokeAsync(async () =>
+                {
+                    if (http.TaskServerPrincipal() is not { Kind: TaskServerPrincipalKinds.Studio or TaskServerPrincipalKinds.Engine } principal ||
+                        principal.Kind == TaskServerPrincipalKinds.Engine &&
+                        delivery.Context is not { Kind: "decision-job", Mode: "live", Project: not null } ||
+                        !principal.Scopes.Contains(TaskServerScopes.ModelCallsPublish) ||
+                        http.Request.Headers.ContainsKey(TaskServerProtocol.BrowserRequestHeader))
+                        throw new StudioAuthorizationException("producer-required", "A model-call producer credential is required.");
+                    tasks.RequireWritable();
+                    return await ledger.IngestInvocationAsync(tasks, delivery, principal.PrincipalId, ct);
+                }))
+            .RequireTaskServerScope(TaskServerScopes.ModelCallsPublish)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(128 * 1024));
+
+        app.MapPost("/api/v1/runners/{runnerId}/model-calls/invocations",
+            async (HttpContext http, string runnerId, CodingModelInvocation invocation, TaskServerStore tasks,
+                ModelCallStore ledger, CancellationToken ct) =>
+            {
+                if (http.TaskServerPrincipal() is not { Kind: TaskServerPrincipalKinds.Runner } principal ||
+                    principal.RunnerId != runnerId)
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                return await TaskServerEndpoints.InvokeAsync(async () =>
+                {
+                    tasks.RequireWritable();
+                    return await ledger.IngestCodingInvocationAsync(tasks, principal, invocation, ct);
+                });
+            })
+            .RequireTaskServerScope(TaskServerScopes.RunsWrite)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(128 * 1024));
+
         var calls = app.MapGroup("/api/v1/projects/{project}/model-calls")
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
 

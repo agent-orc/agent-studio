@@ -6,7 +6,7 @@ namespace AgentRunner;
 public sealed record PersonaLeaseWire(string Key, string ClaimToken, string WorkspaceId,
     string PersonaId, string RoleId, string Prompt, string Model, string Thinking,
     int TimeoutSeconds, int MaxInputTokens, int MaxOutputTokens, bool Investigation,
-    string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false);
+    string? SessionId, IReadOnlyList<string>? RepositoryPaths, bool EvidenceOnly = false, string? UsageGrant = null);
 public sealed record PersonaLeaseCompletionWire(string RunnerId, string WorkspaceId, string Key,
     string ClaimToken, bool Success, string? Response, long InputTokens, long OutputTokens,
     string? Model, string? Error, long CacheReadTokens = 0, long CacheWriteTokens = 0, bool? UsageMetered = null);
@@ -38,10 +38,11 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
         }
     }
 
-    private async Task RunAsync(PersonaLeaseWire lease, CancellationToken shutdown)
+    internal async Task RunAsync(PersonaLeaseWire lease, CancellationToken shutdown)
     {
         var directory = Path.Combine(Path.GetTempPath(), "agent-persona", lease.ClaimToken);
         Directory.CreateDirectory(directory);
+        using var capture = ClaimedInvocationCapture.Create(options, lease.UsageGrant, "claude", log);
         var completion = new PersonaLeaseCompletionWire(options.RunnerId, lease.WorkspaceId,
             lease.Key, lease.ClaimToken, false, null, 0, 0, lease.Model, "persona-call-failed");
         try
@@ -63,7 +64,9 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
                 : directory;
             var process = await new OneShotJobAdmission(options, client, log)
                 .RunBoundedTurnAsync(request, workingDirectory, timeout.Token,
-                    readOnlyTools: readOnlyTools, personaIsolation: true);
+                    readOnlyTools: readOnlyTools, personaIsolation: true,
+                    onStarted: capture is null ? null : capture.Started,
+                    observeStdout: capture is null ? null : capture.Observe);
             var parsed = RemoteProjectChatRunner.ParseClaude(process, lease.Model,
                 boundedOutput: lease.EvidenceOnly, requireMeter: lease.EvidenceOnly);
             completion = completion with { Success = parsed.Success, Response = parsed.ReplyText,
@@ -74,7 +77,12 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
                 Model = parsed.TokenUsage?.Model ?? lease.Model, Error = parsed.ErrorMessage,
                 UsageMetered = lease.EvidenceOnly ? parsed.TokenUsage is not null : null };
         }
-        catch (Exception ex) when (ex is not OperationCanceledException || !shutdown.IsCancellationRequested)
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
+        {
+            capture?.Finish("cancelled");
+            throw;
+        }
+        catch (Exception ex)
         {
             completion = completion with { Error = ex.Message };
         }
@@ -95,6 +103,7 @@ internal sealed class PersonaLeaseRunner(RunnerOptions options, TaskServerClient
             catch (IOException ex) { log($"persona-checkout-cleanup-failed: {ex.Message}"); }
             catch (UnauthorizedAccessException ex) { log($"persona-checkout-cleanup-denied: {ex.Message}"); }
         }
+        capture?.Finish(completion.Success ? "completed" : "failed");
         if (!await client.CompletePersonaAsync(completion, CancellationToken.None))
             log($"persona-lease-completion-rejected key={lease.Key}");
     }

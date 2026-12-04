@@ -206,10 +206,61 @@ before attempting delivery to `POST /api/v1/one-shot-jobs/usage`. A claim
 snapshot authorizes delayed replay separately from job completion. The
 acknowledgement covers a committed envelope, an identical replay, or a
 durably quarantined conflict. If the runner stops during an invocation,
-the outbox replays the last usage checkpoint or the pre-launch gap marker. The existing ad hoc
-receipts continue to provide reconciliation evidence. Local CLI fallback
-paths and direct chat, persona, and decision-provider clients use their
-existing evidence paths.
+the outbox replays the last usage checkpoint or the pre-launch gap marker.
+Existing ad hoc receipts continue to provide reconciliation evidence.
+
+### Chat, personas, decision jobs and CLI sessions
+
+Studio records the turn or occurrence at dispatch and captures the resulting
+usage on the execution host. Chat keeps its project, workspace or card scope
+and carries the prompt context receipt ID when available. Resumed or fallback
+launches keep the parent correlation and have their own invocation IDs.
+Remote chat uses an assembly hash because the runner adds its checkout
+framing. Other Studio launches can carry the HMAC of the rendered prompt and
+inline images. Template and persona descriptor revisions are carried when
+available. Raw prompts, output, tool input and credential values stay outside
+the ledger.
+
+Claude stream JSON assistant frames with a stable message ID provide individual
+response observations. The same launch may also supply a terminal control
+receipt. Claude JSON-only results and Codex CLI terminal counters in interactive
+or read-only turns supply unsplit turn receipts. Remote Claude coding and
+research and Studio-local Claude coding keep a session receipt when reported.
+The Studio-local Codex process supplies turn counters when it exposes them.
+Antigravity, stored under the Gemini CLI identity in Studio, supplies a
+coverage gap on opaque output. The current Studio and runner launch routes
+do not dispatch Copilot. The fenced Codex journal source continues to capture
+individual responses for managed remote coding.
+
+Installation assignment generations and the engine batch advisor capture an
+individual response when the provider supplies a stable response ID. Counting
+input tokens for an assignment does not submit a generation request.
+Deterministic orchestration steps and transcript-only writes produce no ledger
+entries. The project and workspace one-shot usage routes also return these
+invocations, labeled as `turn`, `session`, `response-only` or `usage-gap`.
+Project response queries price observed responses and carry unsplit turn and
+session receipt counts separately.
+
+The Studio host and worker outbox use `model-call-outbox/codex.sqlite` under
+their existing local state roots. When a producer exits during capture, its
+last checkpoint can replay as interrupted. A successful response from the
+usage endpoint acknowledges a committed, replayed or quarantined envelope.
+Runner-hosted chat, personas, decisions and combined-host one-shots carry a
+usage-only grant bound to the claiming runner. Studio verifies the grant and
+relays the evidence to Task Server. Managed Claude coding uploads against
+its recorded project, runner, host, instance and fence. Usage delivery
+does not extend execution custody.
+
+In Studio, use the Task Server configured by `TaskServer:BaseUrl` or
+`InstallationPersonas:ModelCallLedgerUrl`. The service credential used for
+this server needs the explicit `model-calls:publish` scope to submit Studio
+captures and relay runner grants. Keep the Studio state root persistent for
+both the outbox and the grant key ring. Engine batch advisors on a standalone
+Task Server use their existing engine credential with an explicit
+`model-calls:publish` grant and a persistent writable
+`ENGINE_MODEL_CALL_STATE_DIR`. The standard Task Server Compose presets
+provide the engine state volume. The engine submits project-scoped live advice
+usage and leaves the prompt reference empty when it has no workspace key.
 
 ## Source and precedence
 
