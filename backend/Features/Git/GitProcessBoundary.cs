@@ -47,7 +47,7 @@ internal static class GitProcessBoundary
         using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, GitProcessBudget.Token))
         {
             result = GitNetworkProcessRunner.Run(startInfo, stdin, timeout, linked.Token);
-            span.Complete(result.ExitCode, result.FailureKind == GitProcessFailureKind.TimedOut);
+            span.Complete(result.ExitCode, result.FailureKind, result.StandardError);
         }
         ReleaseLocksOfKilledCommand(startInfo, result.FailureKind, started);
         return result;
@@ -67,7 +67,7 @@ internal static class GitProcessBoundary
         using (var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, GitProcessBudget.Token))
         {
             result = GitNetworkProcessRunner.RunBinary(startInfo, stdin, maxOutputBytes, timeout, linked.Token);
-            span.Complete(result.ExitCode, result.FailureKind == GitProcessFailureKind.TimedOut);
+            span.Complete(result.ExitCode, result.FailureKind, result.StandardError);
         }
         ReleaseLocksOfKilledCommand(startInfo, result.FailureKind, started);
         return result;
@@ -88,7 +88,7 @@ internal static class GitProcessBoundary
         {
             result = await GitNetworkProcessRunner.RunAsync(startInfo, stdin, timeout, linked.Token, startProcess)
                 .ConfigureAwait(false);
-            span.Complete(result.ExitCode, result.FailureKind == GitProcessFailureKind.TimedOut);
+            span.Complete(result.ExitCode, result.FailureKind, result.StandardError);
         }
         ReleaseLocksOfKilledCommand(startInfo, result.FailureKind, started);
         return result;
@@ -198,12 +198,16 @@ internal sealed class GitProcessSpan : IDisposable
 
     internal string Command { get; }
 
+    internal void Complete(int exitCode, GitProcessFailureKind failureKind, string error)
+        => Complete(exitCode, failureKind == GitProcessFailureKind.TimedOut,
+            failureKind == GitProcessFailureKind.None ? null : $"{failureKind} (exit {exitCode}): {error}");
+
     /// <summary>Records the finished process once; later calls are ignored.</summary>
-    internal void Complete(int exitCode, bool timedOut = false)
+    internal void Complete(int exitCode, bool timedOut = false, string? processFailure = null)
     {
         if (Interlocked.Exchange(ref _completed, 1) != 0) return;
         GitProcessTelemetry.Record(Command, (long)Stopwatch.GetElapsedTime(_started).TotalMilliseconds,
-            exitCode, timedOut);
+            exitCode, timedOut, processFailure);
     }
 
     /// <summary>A span disposed without completion records the start as failed (exit -1).</summary>

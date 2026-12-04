@@ -8,6 +8,8 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -97,6 +99,80 @@ public sealed class EngineContractTests
 
         using var body = JsonDocument.Parse(requestJson!);
         Assert.Equal(0, body.RootElement.GetProperty("supportedStages")[0].GetInt32());
+    }
+
+    [Fact]
+    public async Task Engine_logs_an_applying_receipt_as_submitted_and_does_not_release_its_lease()
+    {
+        var now = new DateTime(2026, 11, 27, 0, 0, 0, DateTimeKind.Utc);
+        var run = new OrchestrationRunDto("orch_wait", "project", "card", 1, "leased",
+            OrchestrationStage.ReviewDecision, "{}", 0, now, now, null);
+        var server = new ProtocolRangeDto(TaskServerProtocol.Current, 1, TaskServerProtocol.Current,
+            "1.0.0", "server-1", [TaskServerProtocol.EngineClientKind]);
+        var requests = new ConcurrentQueue<string>();
+        var claims = 0;
+        using var http = new HttpClient(new CaptureHandler(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            requests.Enqueue(path);
+            if (path.EndsWith("/compatibility", StringComparison.Ordinal))
+                return Reply(new ProtocolCompatibilityResponse(true, server));
+            if (path.EndsWith("/claims", StringComparison.Ordinal))
+            {
+                var claim = (await request.Content!.ReadFromJsonAsync<OrchestrationClaimRequest>())!;
+                if (claim.SupportedStages.Single() == OrchestrationStage.ReviewDecision
+                    && Interlocked.Increment(ref claims) == 1)
+                    return Reply(new OrchestrationClaimResponse("claimed", run,
+                        new("lease", run.RunId, claim.EngineId, claim.InstanceId, 1, now, now.AddMinutes(2), "active")));
+                return Reply(new OrchestrationClaimResponse("empty"));
+            }
+            if (path.EndsWith("/stages/complete", StringComparison.Ordinal))
+                return Reply(run with { Status = "applying" });
+            return new HttpResponseMessage(HttpStatusCode.Conflict);
+        })) { BaseAddress = new Uri("http://localhost") };
+        using var client = new EngineTaskServerClient(http);
+        var log = new SubmissionLogger();
+        using var service = new OrchestratorEngineService(
+            new EngineOptions { ServerUrl = "http://localhost", ClientId = "engine", ReviewConcurrency = 1 },
+            client, Enum.GetValues<OrchestrationStage>().Select(stage => new FixedDecision(stage)), log);
+        await service.StartAsync(default);
+        try
+        {
+            var message = await log.Submitted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Contains("status=applying", message);
+            Assert.DoesNotContain(requests, path => path.EndsWith("/lease/release", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await service.StopAsync(default);
+        }
+        Assert.DoesNotContain(log.Levels, level => level >= LogLevel.Warning);
+
+        static HttpResponseMessage Reply<T>(T response) => new(HttpStatusCode.OK)
+            { Content = JsonContent.Create(response) };
+    }
+
+    private sealed class FixedDecision(OrchestrationStage stage) : IOrchestrationStageHandler
+    {
+        public OrchestrationStage Stage => stage;
+        public Task<OrchestrationStageDecision> ExecuteAsync(OrchestrationRunDto run, CancellationToken ct)
+            => Task.FromResult(new OrchestrationStageDecision(OrchestrationAction.Continue, "{}"));
+    }
+
+    private sealed class SubmissionLogger : ILogger<OrchestratorEngineService>
+    {
+        public TaskCompletionSource<string> Submitted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentQueue<LogLevel> Levels { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Levels.Enqueue(logLevel);
+            var message = formatter(state, exception);
+            if (message.StartsWith("orchestration decision submitted;", StringComparison.Ordinal))
+                Submitted.TrySetResult(message);
+        }
     }
 
     [Fact]

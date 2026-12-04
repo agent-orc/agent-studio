@@ -106,6 +106,8 @@ public sealed class ProjectUrlProcessService : IProjectUrlProcessStarter, IProje
 
     private readonly ILogger<ProjectUrlProcessService> _logger;
     private readonly IHttpClientFactory _httpFactory;
+    private readonly ProjectUrlDestinationConnector _destinationConnector;
+    private readonly Func<string, ProjectRecord?>? _findProject;
     private readonly IProjectUrlPortInspector _portInspector;
     private readonly bool _isHostIsolated;
     private readonly bool _networked;
@@ -120,9 +122,22 @@ public sealed class ProjectUrlProcessService : IProjectUrlProcessStarter, IProje
         IHttpClientFactory httpFactory,
         IProjectUrlPortInspector? portInspector = null,
         IConfiguration? configuration = null)
+        : this(logger, httpFactory, new ProjectUrlDestinationConnector(), null, portInspector, configuration)
+    {
+    }
+
+    internal ProjectUrlProcessService(
+        ILogger<ProjectUrlProcessService> logger,
+        IHttpClientFactory httpFactory,
+        ProjectUrlDestinationConnector destinationConnector,
+        Func<string, ProjectRecord?>? findProject = null,
+        IProjectUrlPortInspector? portInspector = null,
+        IConfiguration? configuration = null)
     {
         _logger = logger;
         _httpFactory = httpFactory;
+        _destinationConnector = destinationConnector;
+        _findProject = findProject;
         _portInspector = portInspector ?? new ProjectUrlPortInspector();
         _isHostIsolated = configuration is null || !SecurityProfiles.IsLocal(configuration);
         _networked = configuration is not null && !SecurityProfiles.IsLocal(configuration);
@@ -323,8 +338,26 @@ public sealed class ProjectUrlProcessService : IProjectUrlProcessStarter, IProje
             || snapshot?.State == ProjectUrlProcessStates.Starting
                 && seed?.Classification == ProjectUrlDiagnosisClasses.Starting)
             return Save(project.Id, url.Id, seed with { CheckedAt = DateTimeOffset.UtcNow });
-        var evidence = await ProbeTargetAsync(project.Id, url.Id, url.StartRule, url.Url, seed, cancellationToken);
-        return Save(project.Id, url.Id, evidence);
+        if (!Uri.TryCreate(url.StartRule?.HealthUrl ?? url.Url, UriKind.Absolute, out var target)
+            || target.Scheme is not ("http" or "https"))
+            return Save(project.Id, url.Id, InvalidDiagnostic(url.StartRule, url.Url, "The URL or health target is not a valid HTTP address."));
+        if (url.StartRule?.Port is <= 0 or > 65535)
+            return Save(project.Id, url.Id, InvalidDiagnostic(url.StartRule, url.Url, "The preview port is invalid."));
+
+        var basis = (seed ?? Base(url.StartRule, url.Url, url.StartRule?.Cwd)) with
+        {
+            PortReachable = false, HttpStatus = null, ContentReady = false, IframeReady = null,
+            FramePolicy = null, TimedOut = false, CheckedAt = DateTimeOffset.UtcNow,
+        };
+        try
+        {
+            var evidence = await ProbeTargetAsync(project, url, target, basis, cancellationToken);
+            return Save(project.Id, url.Id, evidence);
+        }
+        catch (HttpRequestException ex) when (ex.GetBaseException() is ProjectUrlDestinationDeniedException)
+        {
+            return Save(project.Id, url.Id, Unreachable(basis, url.StartRule));
+        }
     }
 
     /// <summary>
@@ -472,16 +505,15 @@ public sealed class ProjectUrlProcessService : IProjectUrlProcessStarter, IProje
                     return exited;
                 }
 
-                var port = rule.Port ?? target.Port;
-                everPortReachable |= await IsPortReachableAsync(target.Host, port, cancellationToken);
-                if (everPortReachable)
+                try
                 {
                     var (stdoutTail, stderrTail) = OutputTails(project.Id, url.Id);
-                    var ready = await ProbeTargetAsync(project.Id, url.Id, rule, url.Url, Base(rule, url.Url, cwd) with
+                    var ready = await ProbeTargetAsync(project, url, target, Base(rule, url.Url, cwd) with
                     {
-                        ProcessCreated = true, PortReachable = true,
+                        ProcessCreated = true,
                         StdoutTail = Redact(stdoutTail), StderrTail = Redact(stderrTail),
                     }, cancellationToken);
+                    everPortReachable |= ready.PortReachable;
                     if (ready.Classification is ProjectUrlDiagnosisClasses.Running
                         or ProjectUrlDiagnosisClasses.HttpError
                         or ProjectUrlDiagnosisClasses.ContentNotRenderable)
@@ -490,6 +522,10 @@ public sealed class ProjectUrlProcessService : IProjectUrlProcessStarter, IProje
                         MarkReadinessReady(project.Id, url.Id);
                         return settled;
                     }
+                }
+                catch (HttpRequestException ex) when (ex.GetBaseException() is ProjectUrlDestinationDeniedException)
+                {
+                    everPortReachable = false;
                 }
 
                 var now = DateTime.UtcNow;
@@ -627,29 +663,30 @@ public sealed class ProjectUrlProcessService : IProjectUrlProcessStarter, IProje
         }
     }
 
-    private async Task<ProjectUrlDiagnostic> ProbeTargetAsync(string projectId, string urlId,
-        ProjectUrlStartRule? rule, string url, ProjectUrlDiagnostic? seed, CancellationToken cancellationToken)
+    private static ProjectUrlDiagnostic Unreachable(ProjectUrlDiagnostic basis, ProjectUrlStartRule? rule) => basis with
     {
-        if (!Uri.TryCreate(rule?.HealthUrl ?? url, UriKind.Absolute, out var target) ||
-            (target.Scheme != Uri.UriSchemeHttp && target.Scheme != Uri.UriSchemeHttps))
-            return InvalidDiagnostic(rule, url, "The URL or health target is not a valid HTTP address.");
+        Classification = basis.ProcessCreated ? ProjectUrlDiagnosisClasses.PortNeverOpened : ProjectUrlDiagnosisClasses.NotStarted,
+        Summary = "The configured preview address could not be reached.",
+        RecommendedAction = rule == null ? "Open Settings and add a start configuration." : "Start the service or review its setup.",
+    };
 
-        var port = rule?.Port ?? target.Port;
-        var portReachable = await IsPortReachableAsync(target.Host, port, cancellationToken);
-        var basis = (seed ?? Base(rule, url, rule?.Cwd)) with { PortReachable = portReachable };
-        if (!portReachable)
-            return basis with
-            {
-                Classification = seed?.ProcessCreated == true ? ProjectUrlDiagnosisClasses.PortNeverOpened : ProjectUrlDiagnosisClasses.NotStarted,
-                Summary = "Nothing is accepting connections at the configured preview address.",
-                RecommendedAction = rule == null ? "Open Settings and add a start configuration." : "Start the service or review its setup.",
-            };
+    private async Task<ProjectUrlDiagnostic> ProbeTargetAsync(ProjectRecord project, ProjectUrlRecord url,
+        Uri target, ProjectUrlDiagnostic basis, CancellationToken cancellationToken)
+    {
+        var portTarget = url.StartRule?.Port is { } port && port != target.Port
+            ? new UriBuilder(target) { Port = port }.Uri : target;
+        var registered = _findProject is null ? project : _findProject(project.Id);
+        var permission = ProjectUrlDestinationConnector.ResolvePermission(registered, url.Id, portTarget, Get);
+        if (!await IsPortReachableAsync(portTarget, permission, cancellationToken))
+            return Unreachable(basis, url.StartRule);
+
+        basis = basis with { PortReachable = true };
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, target);
-            request.Options.Set(ProjectUrlDestinationConnector.ProjectUrlOption, (projectId, urlId));
-            using var response = await _httpFactory.CreateClient("project-url-readiness")
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+            request.Options.Set(ProjectUrlDestinationConnector.ProjectUrlOption, (project.Id, url.Id));
+            using var client = _httpFactory.CreateClient("project-url-readiness");
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
             var status = (int)response.StatusCode;
             if (status >= 400)
                 return basis with
@@ -691,7 +728,8 @@ public sealed class ProjectUrlProcessService : IProjectUrlProcessStarter, IProje
                 RecommendedAction = "No recovery action is needed.", HttpStatus = status, ContentReady = true,
             };
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+        catch (Exception ex) when (ex is HttpRequestException && ex.GetBaseException() is not ProjectUrlDestinationDeniedException
+            || ex is TaskCanceledException && !cancellationToken.IsCancellationRequested)
         {
             return basis with
             {
@@ -761,15 +799,22 @@ public sealed class ProjectUrlProcessService : IProjectUrlProcessStarter, IProje
         string.IsNullOrWhiteSpace(configured) ? project.RepositoryPath ?? project.RootPath :
         Path.IsPathRooted(configured) ? configured : Path.Combine(project.RepositoryPath ?? project.RootPath ?? "", configured);
 
-    private static async Task<bool> IsPortReachableAsync(string host, int port, CancellationToken cancellationToken)
+    private async Task<bool> IsPortReachableAsync(Uri target, ProjectUrlLocalPreviewPermission? permission,
+        CancellationToken cancellationToken)
     {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeout.CancelAfter(TimeSpan.FromMilliseconds(350));
         try
         {
-            using var tcp = new TcpClient();
-            await tcp.ConnectAsync(host, port, cancellationToken).AsTask().WaitAsync(TimeSpan.FromMilliseconds(350), cancellationToken);
+            using var connection = await _destinationConnector.ConnectAsync(target, permission, timeout.Token);
             return true;
         }
-        catch { return false; }
+        catch (Exception ex) when (ex is SocketException or ArgumentOutOfRangeException
+            || ex is HttpRequestException and not ProjectUrlDestinationDeniedException
+            || ex is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+        {
+            return false;
+        }
     }
 
     private static async Task<byte[]> ReadBoundedAsync(HttpContent content, int limit, CancellationToken cancellationToken)

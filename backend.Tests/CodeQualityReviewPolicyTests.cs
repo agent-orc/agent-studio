@@ -129,6 +129,39 @@ public class CodeQualityReviewPolicyTests
     }
 
     [Theory]
+    [InlineData("pass", "The previous contract was not rechecked.")]
+    [InlineData("block", "I did not recheck the previous contract.")]
+    [InlineData("pass", "The recheck was skipped.")]
+    [InlineData("block", "Recheck not performed.")]
+    [InlineData("pass", "I did not verify the prior contract.")]
+    [InlineData("pass", "I did not perform the recheck.")]
+    [InlineData("block", "We did not perform the recheck.")]
+    public void An_explicitly_unperformed_same_contract_recheck_preserves_the_finding(string status, string summary)
+    {
+        var prompt = CodeQualityReviewPolicy.WithPreviousFinding(Prompt, "previous-review", SiblingClaim);
+        var candidate = SiblingClaim with { Status = status, Classification = CodeQualityReviewPolicy.Rechecked, Summary = summary };
+
+        var settled = Settle(candidate, prompt, [Parser]);
+
+        Assert.Equal("concerns", settled.Status);
+        Assert.Contains(SiblingClaim.Summary, settled.Summary);
+        Assert.False(Decide(settled).StartsCodingRound);
+    }
+
+    [Fact]
+    public void A_recheck_can_observe_a_missing_verification_in_the_delivery()
+    {
+        var prompt = CodeQualityReviewPolicy.WithPreviousFinding(Prompt, "previous-review", Migration);
+        var candidate = Migration with
+        {
+            Classification = CodeQualityReviewPolicy.Rechecked,
+            Summary = "The runner did not verify the release before starting the launcher.",
+        };
+
+        Assert.True(Decide(Settle(candidate, prompt, [Runbook])).StartsCodingRound);
+    }
+
+    [Theory]
     [InlineData(Parser + " AssertionFingerprint passing sibling branch", false)]
     [InlineData(Parser + " AssertionFingerprint passing sibling branch", true)]
     [InlineData(Parser + " in the passing sibling branch of AssertionFingerprint", true)]
@@ -180,6 +213,9 @@ public class CodeQualityReviewPolicyTests
     [InlineData(null, "The assertion fingerprint excludes the passing sibling output.")]
     [InlineData(Parser + " OtherSymbol", "The assertion fingerprint excludes the passing sibling output.")]
     [InlineData(Parser + " AssertionFingerprint", "none")]
+    [InlineData(Parser + " AssertionFingerprint", "I couldn't recheck the assertion fingerprint.")]
+    [InlineData(Parser + " AssertionFingerprint", "I didn't perform the recheck.")]
+    [InlineData(Parser + " AssertionFingerprint", "Not rechecked")]
     public void A_different_defect_needs_the_exact_prior_citation_and_current_observation(
         string? priorEvidence, string observation)
     {
@@ -204,6 +240,29 @@ public class CodeQualityReviewPolicyTests
         var candidate = DifferentBlockAfterRecheck() with { EvidenceChecked = SiblingClaim.EvidenceChecked };
 
         Assert.False(Decide(Settle(candidate, prompt, [Parser])).StartsCodingRound);
+    }
+
+    [Theory]
+    [InlineData(Parser + " passing sibling branch AssertionFingerprint", Parser + " AssertionFingerprint", false)]
+    [InlineData(Parser + " AssertionFingerprint", Parser + " in the passing sibling branch, at AssertionFingerprint", false)]
+    [InlineData(Parser + " in the passing sibling branch, at AssertionFingerprint", Parser + " AssertionFingerprint", false)]
+    [InlineData(Parser + " AssertionFingerprint", Parser + "\tAssertionFingerprint", false)]
+    [InlineData(Parser + ":42", Parser + " #L42", false)]
+    [InlineData(Parser + ":42", Parser + ":167, " + Runbook + ":42", true)]
+    [InlineData(Parser + ":42", Runbook + ":42, " + Parser + ":167", true)]
+    [InlineData(Parser + " AssertionFingerprint", Parser + " DifferentSymbol, " + Runbook + " AssertionFingerprint", true)]
+    public void Independent_citations_are_compared_at_each_path_and_location(
+        string previousEvidence, string evidence, bool startsCodingRound)
+    {
+        var previous = SiblingClaim with { EvidenceChecked = previousEvidence };
+        var prompt = CodeQualityReviewPolicy.WithPreviousFinding(Prompt, "previous-review", previous);
+        var candidate = DifferentBlockAfterRecheck() with
+        {
+            EvidenceChecked = evidence,
+            PreviousEvidenceChecked = previousEvidence,
+        };
+
+        Assert.Equal(startsCodingRound, Decide(Settle(candidate, prompt, [Parser, Runbook])).StartsCodingRound);
     }
 
     [Fact]

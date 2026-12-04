@@ -1,3 +1,4 @@
+import { credentialFreeRepositoryUrl } from './project-registry';
 import type { CliType, RegistryProjectSummary, RegistryWorkspaceListItem } from './task.model';
 
 export const PROJECT_COLOR_SWATCHES = [
@@ -33,6 +34,7 @@ export type ProjectBasicsField =
 export type ProjectBasicsValidationErrors = Partial<Record<ProjectBasicsField, string>>;
 
 export interface ProjectBasicsValidationContext {
+  registration?: boolean;
   workspaces?: readonly RegistryWorkspaceListItem[];
   projects?: readonly RegistryProjectSummary[];
   currentProjectId?: string | null;
@@ -102,7 +104,9 @@ export function validateProjectBasics(
   }
 
   const repositoryUrl = value.repositoryUrl.trim();
-  if (repositoryUrl && !isHttpUrl(repositoryUrl)) {
+  if (context.registration && !credentialFreeRepositoryUrl(repositoryUrl)) {
+    errors.repositoryUrl = 'Enter a credential-free Git origin using HTTPS, SSH, or loopback git://.';
+  } else if (!context.registration && repositoryUrl && !isHttpUrl(repositoryUrl)) {
     errors.repositoryUrl = 'Enter an absolute http or https URL.';
   }
 

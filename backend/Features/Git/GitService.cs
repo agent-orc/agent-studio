@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting.RuntimeAssets;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Formats.Tar;
@@ -27,7 +28,10 @@ public record GitStatusResult(
     bool IsWorktree = false);
 
 public record GitCommitResult(bool Success, string? Sha, string? Error, CommitGateResult? Gate = null);
-public record GitPushResult(bool Success, string Sha, string Status, string? Error);
+public record GitPushResult(bool Success, string Sha, string Status, string? Error)
+{
+    public string? RuntimeCompatibilityReceipt { get; init; }
+}
 public record GitDiffLookupResult(bool Success, string Diff, string? Error);
 public record GitWorkerCommitCleanupResult(bool Success, string Status, string? Error);
 
@@ -752,7 +756,8 @@ public partial class GitService
         IEnumerable<ICommitCandidateScanner>? commitCandidateScanners = null,
         ProjectSettingsService? projectSettings = null,
         GitRefLockJanitor? lockJanitor = null,
-        CliOneShotRegistry? oneShotRegistry = null, AgentStudio.Dispatch.DispatchStore? dispatchStore = null)
+        CliOneShotRegistry? oneShotRegistry = null, AgentStudio.Dispatch.DispatchStore? dispatchStore = null,
+        RuntimeAssetPublication? runtimeAssetPublication = null)
     {
         _logger = logger;
         _scanner = scanner;
@@ -766,6 +771,8 @@ public partial class GitService
         _projectSettings = projectSettings;
         _lockJanitor = lockJanitor;
         _studioCommitIdentity = StudioCommitIdentity.From(config);
+        _runtimeAssetPublication = runtimeAssetPublication ?? new RuntimeAssetPublication(null, string.Empty,
+            _ => throw new InvalidDataException("The deployed reader cohort is unavailable."), typeof(GitService).Assembly);
         // Give the ambient git-spawn telemetry a logger for out-of-scope
         // slow-spawn warnings (the per-request rollup uses its own logger).
         GitProcessTelemetry.Logger ??= logger;
@@ -3743,9 +3750,8 @@ public partial class GitService
     /// one pushes a completed task's commit SHA to a target branch; this one
     /// pushes the local integration branch ref by name after
     /// <see cref="MergeBranchIntoIntegration"/> has folded the task branch into
-    /// it. Never force-pushes: a diverged remote is reported
-    /// <c>remote-rejected</c> (the caller surfaces it, git leaves the remote
-    /// untouched). Status values mirror <see cref="PushShaAsync"/>:
+    /// it. Only verified fast-forwards are eligible for the exact-target lease.
+    /// A diverged remote returns <c>remote-rejected</c>. Status values mirror <see cref="PushShaAsync"/>:
     /// <c>pushed</c> / <c>already-remote</c> / <c>remote-rejected</c> /
     /// <c>failed</c>, plus <c>no-remote</c> (no <c>origin</c> configured -
     /// a local-only project, treated as a benign skip, not a failure) and
@@ -3769,7 +3775,8 @@ public partial class GitService
         string repoRoot,
         string branch,
         CancellationToken ct = default,
-        string? approvedSha = null)
+        string? approvedSha = null,
+        string? candidateParent = null)
     {
         if (ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, string.Empty, "cancelled", "Push cancelled."));
@@ -3806,8 +3813,15 @@ public partial class GitService
             // Fail closed rather than push an object the line does not contain:
             // that would advance origin/<branch> to something the integration
             // line never carried (e.g. after a gate rollback).
-            var (_, _, containedCode) =
-                RunGitArgs(repoRoot, "merge-base", "--is-ancestor", approved, lineRef);
+            var detachedCandidate = candidateParent is not null
+                && string.Equals(sha, candidateParent, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(GetFirstParent(repoRoot, approved), candidateParent, StringComparison.OrdinalIgnoreCase);
+            if (candidateParent is not null && !detachedCandidate)
+                return Task.FromResult(new GitPushResult(false, approved, "candidate-base-moved",
+                    "The local integration lane no longer matches the stacked candidate's first parent."));
+            var (_, _, containedCode) = detachedCandidate
+                ? (string.Empty, string.Empty, 0)
+                : RunGitArgs(repoRoot, "merge-base", "--is-ancestor", approved, lineRef);
             // AGT-3695: a lane that stayed on the merge its document-key amend
             // replaced follows the approved amend instead of refusing it.
             if (containedCode != 0 && AdoptDocumentKeyAmend(repoRoot, branch, approved))
@@ -3834,25 +3848,37 @@ public partial class GitService
         if (fetchCode != 0 && ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, sha, "cancelled", fetchErr.Trim()));
 
-        var (_, remoteErr, remoteCode) = RunGitArgs(repoRoot, "rev-parse", "--verify", $"origin/{branch}");
-        if (remoteCode == 0)
+        if (candidateParent is not null && fetchCode != 0)
+            return Task.FromResult(new GitPushResult(false, sha, "failed", fetchErr.Trim()));
+
+        var refName = $"refs/heads/{branch}";
+        var (remote, lookupError, lookupCode) = RunGitArgs(repoRoot, ct, "ls-remote", "--heads", "origin", refName);
+        if (lookupCode != 0)
+            return Task.FromResult(new GitPushResult(false, sha, ct.IsCancellationRequested ? "cancelled" : "failed",
+                lookupError.Trim()));
+        var target = string.IsNullOrWhiteSpace(remote) ? null : remote.Split('\t')[0].Trim();
+        if (target is not null && IsAncestor(repoRoot, sha, target))
+            return ConfirmPublication("already-remote");
+        if (target is not null && !IsAncestor(repoRoot, target, sha))
+            return Task.FromResult(new GitPushResult(false, sha, "remote-rejected",
+                "The candidate does not descend from the remote integration tip."));
+
+        if (candidateParent is not null
+            && !string.Equals(target, candidateParent, StringComparison.OrdinalIgnoreCase))
         {
-            var (_, ancestorErr, ancestorCode) = RunGitArgs(repoRoot, "merge-base", "--is-ancestor", sha, $"origin/{branch}");
-            if (ancestorCode == 0)
-                return Task.FromResult(new GitPushResult(true, sha, "already-remote", null));
-            if (ancestorCode != 1)
-                _logger.LogInformation("Integration-branch push ancestor check for {Branch} returned {Code}: {Error}", branch, ancestorCode, ancestorErr.Trim());
-        }
-        else
-        {
-            _logger.LogInformation("Integration-branch push did not find origin/{Branch} before pushing: {Error}", branch, remoteErr.Trim());
+            return Task.FromResult(new GitPushResult(false, sha, "candidate-base-moved",
+                "The published branch no longer matches the stacked candidate's first parent."));
         }
 
-        // Non-force push of the exact object resolved above (the gate-approved
-        // merge result, or the branch tip when no approval SHA was handed in). A
-        // non-fast-forward (diverged remote) is reported, never overwritten.
+        var compatibility = VerifyRuntimeAssetPublicationAsync(repoRoot, branch, target, sha, ct)
+            .GetAwaiter().GetResult();
+        if (!compatibility.Allowed)
+            return Task.FromResult(new GitPushResult(false, sha, compatibility.Status, compatibility.Detail));
+
+        // An explicit lease is a compare-and-swap on the target used by the receipt.
+        // An ancestry check above ensures this remains a fast-forward.
         var (pushOut, pushErr, pushCode) = RunGitArgs(
-            repoRoot, ct, "push", "origin", $"{sha}:refs/heads/{branch}");
+            repoRoot, ct, "push", $"--force-with-lease={refName}:{target}", "origin", $"{sha}:{refName}");
         if (pushCode == 0)
         {
             // A push by object ID does not advance origin/<branch> in every Git
@@ -3872,18 +3898,43 @@ public partial class GitService
                         $"Origin accepted the integration push, but origin/{branch} could not be refreshed: {fetchAfterPushError.Trim()}"));
                 }
             }
-            return Task.FromResult(new GitPushResult(true, sha, "pushed", null));
+            return ConfirmPublication("pushed", compatibility.Receipt);
         }
         if (ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, sha, "cancelled", pushErr.Trim()));
 
         var err = string.IsNullOrWhiteSpace(pushErr) ? pushOut.Trim() : pushErr.Trim();
         var status = err.Contains("non-fast-forward", StringComparison.OrdinalIgnoreCase)
+            || err.Contains("stale info", StringComparison.OrdinalIgnoreCase)
             || err.Contains("fetch first", StringComparison.OrdinalIgnoreCase)
             || err.Contains("rejected", StringComparison.OrdinalIgnoreCase)
                 ? "remote-rejected"
                 : "failed";
+        if (candidateParent is not null && status == "remote-rejected")
+        {
+            var (_, _, refreshed) = RunGitArgs(repoRoot, ct, "fetch", "origin", branch);
+            var updated = refreshed == 0 ? GetBranchTip(repoRoot, $"refs/remotes/origin/{branch}") : null;
+            if (updated is not null && !string.Equals(updated, candidateParent, StringComparison.OrdinalIgnoreCase))
+            {
+                if (IsAncestor(repoRoot, sha, updated))
+                    return ConfirmPublication("already-remote");
+                status = "candidate-base-moved";
+            }
+        }
         return Task.FromResult(new GitPushResult(false, sha, status, err));
+
+        Task<GitPushResult> ConfirmPublication(string pushStatus,
+            string? receipt = null)
+        {
+            // Origin is authoritative if this best-effort lane update is
+            // interrupted. Normal lane synchronization advances it on replay.
+            if (candidateParent is not null)
+                UpdateLaneRef(repoRoot, branch, sha, candidateParent);
+            return Task.FromResult(new GitPushResult(true, sha, pushStatus, null)
+            {
+                RuntimeCompatibilityReceipt = receipt,
+            });
+        }
     }
 
     private bool RecordPushedIntegrationTip(string repoRoot, string branch, string pushedSha)
@@ -6432,6 +6483,13 @@ public partial class GitService
                 $"'{sourceRef}' is not a fast-forward of '{integrationBranch}'.");
         }
 
+        var compatibility = VerifyRuntimeAssetPublicationAsync(repoRoot, integrationBranch, branchTip, sourceSha!,
+            CancellationToken.None).GetAwaiter().GetResult();
+        if (!compatibility.Allowed)
+            return new GitWorktreeResult(false, repoRoot, compatibility.Detail);
+        if (GetRefShaFresh(repoRoot, $"refs/heads/{integrationBranch}") != branchTip)
+            return new GitWorktreeResult(false, repoRoot, "The local integration tip moved before publication.");
+
         if (AdvanceIntegrationBranch(repoRoot, integrationBranch, sourceSha!, branchTip) is { } error)
             return new GitWorktreeResult(false, repoRoot, error);
 
@@ -6684,9 +6742,10 @@ public partial class GitService
         string sourceRef,
         string integrationBranch,
         string? mergeSubject,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? detachedBase = null)
     {
-        var integrationLine = IntegrationLineAt(repoRoot, integrationBranch);
+        var integrationLine = detachedBase ?? IntegrationLineAt(repoRoot, integrationBranch);
         if (GetBranchTip(repoRoot, integrationLine) is null)
             return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: $"Integration branch '{integrationBranch}' does not exist.");
 
@@ -6702,7 +6761,7 @@ public partial class GitService
             return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error:
                 $"Integration working tree has uncommitted changes; refusing to merge. Dirty files: {string.Join(", ", changed.Keys.OrderBy(path => path, StringComparer.OrdinalIgnoreCase))}.");
 
-        if (EnterIntegrationHead(repoRoot, integrationBranch) is { } headError)
+        if (detachedBase is null && EnterIntegrationHead(repoRoot, integrationBranch) is { } headError)
         {
             return MergeIntoIntegrationResult.Of(
                 MergeIntoIntegrationOutcome.Error,
@@ -6872,7 +6931,8 @@ public partial class GitService
                 error: recovery.Error);
         }
 
-        var currentIntegrationTip = GetBranchTip(repoRoot, integrationLine);
+        var currentIntegrationTip = detachedBase is null
+            ? GetBranchTip(repoRoot, integrationLine) : ReadHeadShaAt(repoRoot);
         if (!string.Equals(
                 currentIntegrationTip,
                 integrationTip,
@@ -7284,6 +7344,11 @@ public partial class GitService
         if (!string.Equals(remoteBefore, preTipSha, StringComparison.OrdinalIgnoreCase))
             return new GitPushResult(false, testedCandidateSha, "stale-base",
                 lookupCode == 0 ? "Remote integration tip moved before publication." : lookupError.Trim());
+        var compatibility = VerifyRuntimeAssetPublicationAsync(repoRoot, integrationBranch, preTipSha,
+            testedCandidateSha, ct).GetAwaiter().GetResult();
+        if (!compatibility.Allowed)
+            return new GitPushResult(false, testedCandidateSha, compatibility.Status, compatibility.Detail);
+
         // The network lookup can outlive either lease. Check both fences at
         // the last host boundary before the remote ref mutation.
         if (mutationFenceCurrent is not null && !mutationFenceCurrent())
@@ -7303,6 +7368,9 @@ public partial class GitService
         var remoteAfter = verifyCode == 0 ? after.Split('\t')[0].Trim() : null;
         return string.Equals(remoteAfter, testedCandidateSha, StringComparison.OrdinalIgnoreCase)
             ? new GitPushResult(true, testedCandidateSha, "verified", null)
+            {
+                RuntimeCompatibilityReceipt = compatibility.Receipt,
+            }
             : new GitPushResult(false, testedCandidateSha, "integration-unverified", verifyError.Trim());
     }
 

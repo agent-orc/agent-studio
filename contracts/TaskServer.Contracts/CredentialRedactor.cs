@@ -21,7 +21,7 @@ public static class CredentialRedactor
     // name ordinary words (an "api." host name), so they require the issued
     // id and secret lengths.
     private static readonly Regex ProductSecret = new(
-        @"\b(?:(?:rnr|enr|ssn|otl)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:inv|sat|api)\.[0-9a-f]{32}\.[A-Za-z0-9_-]{20,})\b",
+        @"\b(?:(?:rnr|enr|ssn|otl)\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+|(?:inv|sat|api|oas|osp)\.[0-9a-f]{32}\.[A-Za-z0-9_-]{20,})\b",
         Linear);
 
     // GitHub personal, OAuth, user-to-server, installation and refresh tokens,

@@ -44,6 +44,15 @@ public sealed class RemoteTokenReceiptService
         string runnerId,
         string? effectiveModel = null,
         AgentStudio.TaskServer.Contracts.SessionContinuationLedgerEntry? sessionContinuation = null)
+        => PersistFromLog(task, runAttemptId, runnerId, effectiveModel, sessionContinuation, requireSession: false);
+
+    private RemoteTokenReceiptResult PersistFromLog(
+        TaskInfo task,
+        string runAttemptId,
+        string runnerId,
+        string? effectiveModel,
+        AgentStudio.TaskServer.Contracts.SessionContinuationLedgerEntry? sessionContinuation,
+        bool requireSession)
     {
         var continuation = sessionContinuation ?? SessionContinuationLedgerStore.Latest(task.FolderPath);
         if (!string.Equals(continuation?.AttemptId, runAttemptId, StringComparison.Ordinal))
@@ -61,16 +70,6 @@ public sealed class RemoteTokenReceiptService
             .Select(item => StatusCommandRunSummary.FromLogLine(item.Line.Text))
             .LastOrDefault(item => item?.AttemptId == runAttemptId)?.Commands;
 
-        RemoteTokenReceiptResult PersistWithoutUsage(string warning)
-        {
-            if (statusCommands is null)
-                return new RemoteTokenReceiptResult(false, 0, warning);
-            var written = _mutations.SetRemoteTokenSummaryOnFolder(
-                task.FolderPath, runAttemptId, new TaskTokenSummary(), statusCommands);
-            return new RemoteTokenReceiptResult(written, 0,
-                written ? warning : "The status command receipt could not be persisted.", StatusCommands: statusCommands);
-        }
-
         var run = _sessions.ReadSessionEvents(task.Id, task.WatchPath)
             .LastOrDefault(entry => string.Equals(
                 entry.RunAttemptId,
@@ -79,9 +78,55 @@ public sealed class RemoteTokenReceiptService
         var runModel = FirstNonBlank(run?.Model, effectiveModel, task.Model);
         var runCli = FirstNonBlank(run?.Cli, ModelIdentity.Resolve(runModel)?.Cli, task.CliType, task.Agent);
         if (!CliTypes.IsValid(runCli)) runCli = ModelIdentity.Resolve(runModel)?.Cli;
+        // The fenced session is the durable source of execution dimensions.
+        var cliType = NormalizeCli(runCli);
+        var thinkingLevel = FirstNonBlank(run?.ThinkingLevel, task.ThinkingLevel);
+        var host = FirstNonBlank(runnerId, run?.ExecutionLocation?.RunnerId) ?? TokenUsageHost.UnrecordedRemote;
+
+        // AGT-4660: a run without priceable usage still leaves one explicit,
+        // zero-token unpriced row for its attempt, so a missing receipt is
+        // visible instead of silently absent. A later replay that finds usage
+        // replaces the marker, because both share the attempt participant.
+        RemoteTokenReceiptResult PersistWithoutUsage(string reason, string warning)
+        {
+            var marker = new TaskTokenCall
+            {
+                Ts = run?.FinishedAt ?? DateTime.UtcNow,
+                Model = runModel,
+                DisplayModel = runModel is null ? null : ModelIdentity.Label(runModel) ?? runModel,
+                ThinkingLevel = thinkingLevel,
+                SessionMode = continuation?.SessionMode,
+                ParticipantId = $"{TokenUsageHost.RemoteRunnerParticipantPrefix}{runAttemptId}",
+                CliType = cliType,
+                Host = host,
+                ModelPriced = false,
+                EstimatedApiCostUsd = 0m,
+                UnpricedReason = reason,
+            };
+            var written = _mutations.SetRemoteUnpricedMarkerOnFolder(
+                task.FolderPath, runAttemptId, marker, statusCommands);
+            if (!written)
+            {
+                _logger.LogWarning(
+                    "remote-token-receipt-marker-write-failed task={TaskKey} attempt={Attempt} reason={Reason}",
+                    task.Key ?? task.Id, runAttemptId, reason);
+                return new RemoteTokenReceiptResult(false, 0,
+                    statusCommands is null ? warning : "The status command receipt could not be persisted.",
+                    StatusCommands: statusCommands);
+            }
+            return new RemoteTokenReceiptResult(true, 0, warning, StatusCommands: statusCommands,
+                UnpricedReason: reason);
+        }
+
+        // A recovered attempt without a session has no safe window in the shared card log.
+        if (requireSession && run is null)
+            return PersistWithoutUsage(TokenUsageUnpricedReasons.SessionEvidenceMissing,
+                "The ended remote attempt has no session record to identify its usage.");
+
         var parser = _parsers.Get(runCli);
         if (parser is null)
-            return PersistWithoutUsage("No usage parser is registered for the run CLI.");
+            return PersistWithoutUsage(TokenUsageUnpricedReasons.NoUsageParser,
+                "No usage parser is registered for the run CLI.");
         if (run is not null)
         {
             // One task log can contain several continuation attempts. Restrict
@@ -93,10 +138,6 @@ public sealed class RemoteTokenReceiptService
                 .Where(item => item.Line.Timestamp >= from && item.Line.Timestamp <= through)
                 .ToList();
         }
-        // The fenced session is the durable source of execution dimensions.
-        var cliType = NormalizeCli(runCli);
-        var thinkingLevel = FirstNonBlank(run?.ThinkingLevel, task.ThinkingLevel);
-        var host = FirstNonBlank(runnerId, run?.ExecutionLocation?.RunnerId) ?? TokenUsageHost.UnrecordedRemote;
         var observed = new List<ObservedUsage>();
         foreach (var (line, lineIndex) in lines)
         {
@@ -175,11 +216,13 @@ public sealed class RemoteTokenReceiptService
             .ToList();
 
         if (entries.Count == 0)
-            return PersistWithoutUsage("The remote CLI log contains no token usage frames.");
+            return PersistWithoutUsage(TokenUsageUnpricedReasons.NoUsageReported,
+                "The remote CLI log contains no token usage frames.");
 
         var summary = TaskTokenSummaryFold.PerJob(_pricing.Price(entries)).GetValueOrDefault(task.Id);
         if (summary is null)
-            return PersistWithoutUsage("Token usage frames could not be summarized.");
+            return PersistWithoutUsage(TokenUsageUnpricedReasons.UsageNotSummarized,
+                "Token usage frames could not be summarized.");
 
         var written = _mutations.SetRemoteTokenSummaryOnFolder(
             task.FolderPath,
@@ -197,6 +240,101 @@ public sealed class RemoteTokenReceiptService
         }
 
         return new RemoteTokenReceiptResult(true, entries.Count, null, summary.TotalTokens, statusCommands);
+    }
+
+    /// <summary>
+    /// AGT-4660: writes the receipt of every finished remote attempt of the
+    /// card that has no receipt row yet. A run closed as superseded by its
+    /// successor's start, or lost before its completion arrived, never passed
+    /// through <see cref="PersistFromLog"/>; 46 coding runs of cards finished
+    /// 27-30 November 2026 had no row at all. Each such attempt gets its logged
+    /// usage, or the explicit unpriced marker. Attempts with any row are left
+    /// alone, so the pass is idempotent and costs one task.json read when
+    /// nothing is missing. A completion calls it for the earlier attempts of
+    /// its card; <see cref="RemoteAttemptReceiptSweep"/> calls it for attempts
+    /// that ended with no later completion.
+    /// </summary>
+    public int PersistMissingAttemptReceipts(TaskInfo task, string? exceptAttemptId = null)
+        => PersistMissing(task, exceptAttemptId, endedAttempts: null).Written;
+
+    /// <summary>
+    /// Sweep entry: like <see cref="PersistMissingAttemptReceipts"/>, limited
+    /// to the attempts the authority reports as ended; such an attempt counts
+    /// as finished even when its session row is still open (a lost attempt
+    /// nothing superseded).
+    /// An ended attempt without a session gets an unpriced marker.
+    /// <c>Complete</c> is true when every ended attempt owns a receipt row.
+    /// </summary>
+    public (int Written, bool Complete) PersistEndedAttemptReceipts(TaskInfo task, IReadOnlySet<string> endedAttempts)
+        => PersistMissing(task, exceptAttemptId: null, endedAttempts);
+
+    private (int Written, bool Complete) PersistMissing(TaskInfo task, string? exceptAttemptId,
+        IReadOnlySet<string>? endedAttempts)
+    {
+        var recorded = RecordedAttempts(task.FolderPath);
+        if (recorded is null) return (0, false);
+        if (endedAttempts is not null && endedAttempts.All(recorded.Contains)) return (0, true);
+        var written = 0;
+        var complete = true;
+        var finished = _sessions.ReadSessionEvents(task.Id, task.WatchPath)
+            .Where(entry => !string.IsNullOrWhiteSpace(entry.RunAttemptId)
+                            && (endedAttempts is null || endedAttempts.Contains(entry.RunAttemptId!)))
+            .GroupBy(entry => entry.RunAttemptId!, StringComparer.Ordinal)
+            .Select(group => group.LastOrDefault(entry => entry.FinishedAt is not null)
+                             ?? (endedAttempts is not null ? group.Last() : null))
+            .OfType<SessionEvent>()
+            .ToDictionary(run => run.RunAttemptId!, StringComparer.Ordinal);
+        foreach (var attemptId in (IEnumerable<string>?)endedAttempts ?? finished.Keys)
+        {
+            if (string.Equals(attemptId, exceptAttemptId, StringComparison.Ordinal)
+                || recorded.Contains(attemptId)) continue;
+            try
+            {
+                var run = finished.GetValueOrDefault(attemptId);
+                var receipt = PersistFromLog(task, attemptId,
+                    FirstNonBlank(run?.ExecutionLocation?.RunnerId) ?? TokenUsageHost.UnrecordedRemote,
+                    run?.Model, sessionContinuation: null, requireSession: true);
+                if (receipt.Persisted) written++;
+                else complete = false;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Best effort beside a settled completion: the next completion or sweep retries.
+                complete = false;
+                _logger.LogWarning(ex, "remote-token-receipt-predecessor-failed task={TaskKey} attempt={Attempt}",
+                    task.Key ?? task.Id, attemptId);
+            }
+        }
+        return (written, complete);
+    }
+
+    /// <summary>Attempt ids that already own a receipt row, or null when task.json cannot be read.</summary>
+    private HashSet<string>? RecordedAttempts(string folderPath)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllText(Path.Combine(folderPath, "task.json")));
+            var summary = document.RootElement.TryGetProperty("tokenSummary", out var tokenSummary)
+                          && tokenSummary.ValueKind == JsonValueKind.Object
+                ? tokenSummary.Deserialize<TaskTokenSummary>(TaskJsonFile.ReadOpts)
+                : null;
+            var attempts = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var participant in (summary?.Entries ?? []).Select(entry => entry.ParticipantId))
+            {
+                if (participant is null
+                    || !participant.StartsWith(TokenUsageHost.RemoteRunnerParticipantPrefix, StringComparison.Ordinal))
+                    continue;
+                var rest = participant[TokenUsageHost.RemoteRunnerParticipantPrefix.Length..];
+                var end = rest.IndexOf(':');
+                attempts.Add(end < 0 ? rest : rest[..end]);
+            }
+            return attempts;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            _logger.LogWarning(ex, "remote-token-receipt-scan-failed folder={Folder}", folderPath);
+            return null;
+        }
     }
 
     /// <summary>
@@ -239,4 +377,4 @@ public sealed class RemoteTokenReceiptService
 }
 
 public sealed record RemoteTokenReceiptResult(bool Persisted, int Calls, string? Warning,
-    long? TotalTokens = null, StatusCommandSummary? StatusCommands = null);
+    long? TotalTokens = null, StatusCommandSummary? StatusCommands = null, string? UnpricedReason = null);

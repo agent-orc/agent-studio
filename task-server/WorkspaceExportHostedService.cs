@@ -104,13 +104,30 @@ public sealed class WorkspaceExportHostedService(
         var exportedAt = clock.GetUtcNow().UtcDateTime;
         WorkspaceExportCommit? commit = null;
         WorkspaceExportPush? push = null;
+        DateTime? updatedAt = null;
         if (WorkspaceExportGit.IsRepository(root))
             commit = await _git.CommitAsync(root, result, ct);
         if (configured.WorkspaceExportPush && commit is { Error: null })
+        {
+            using var journal = evidence?.ReserveWorkspacePushJournal();
+            // The intent is durable before Git can advance the remote: a crash between the remote's
+            // acknowledgement and the journal still leaves a (conservative) write observation to replay.
             push = await _git.PushAsync(root, branch,
-                TimeSpan.FromSeconds(Math.Clamp(configured.WorkspaceExportPushTimeoutSeconds, 10, 3600)), ct);
-        DateTime? updatedAt = push is { Updated: true, CommitsToPublish: > 0 }
-            ? clock.GetUtcNow().UtcDateTime : null;
+                TimeSpan.FromSeconds(Math.Clamp(configured.WorkspaceExportPushTimeoutSeconds, 10, 3600)), ct,
+                evidence is null ? null : (target, fetch, ahead) => target is null ? Task.CompletedTask
+                    : evidence.WriteWorkspacePushIntentAsync(
+                        [new GitHubWriteObservation("workspace-export", target, clock.GetUtcNow(), fetch, ahead)]));
+            if (push is { Updated: true, CommitsToPublish: > 0 })
+            {
+                updatedAt = clock.GetUtcNow().UtcDateTime;
+                if (journal is not null && push.Targets is { Count: > 0 } destinations)
+                    await evidence!.StageWorkspacePushAsync(journal, destinations.Select(target =>
+                        new GitHubWriteObservation("workspace-export", target, updatedAt.Value, push.Fetch, push.CommitsToPublish)).ToArray());
+            }
+            // The exact evidence is staged or Git reported no update. A killed (timed out) push may
+            // still have been acknowledged, so its intent stays for replay.
+            if (push is not { TimedOut: true }) evidence?.ClearWorkspacePushIntent();
+        }
         logger.LogInformation(
             "workspace-export root={Root} tasks={Tasks} written={Written} removed={Removed} commit={Commit} push={Push} ahead={Ahead}",
             root, result.Tasks, result.FilesWritten, result.FilesRemoved, commit?.Sha ?? "none",
@@ -128,9 +145,7 @@ public sealed class WorkspaceExportHostedService(
             error,
             updatedAt ?? current.LastRemoteUpdateAt,
             updatedAt is not null ? push?.CommitsToPublish : current.LastPublishedBacklog));
-        if (updatedAt is { } succeededAt && evidence is not null && push?.Targets is { Count: > 0 } destinations)
-            await evidence.RecordWorkspacePushAsync(destinations.Select(target =>
-                new GitHubWriteObservation("workspace-export", target, succeededAt, push.Fetch, push.CommitsToPublish)).ToArray(), ct);
+        if (push is not null && evidence is not null) await evidence.ReplayWorkspacePushAsync(ct);
         return status.Current;
     }
 }

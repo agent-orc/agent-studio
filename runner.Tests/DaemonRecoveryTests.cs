@@ -106,6 +106,26 @@ public sealed class DaemonRecoveryTests
     }
 
     [Fact]
+    public async Task Capability_conflict_for_replaced_instance_does_not_reregister()
+    {
+        var conflict = new TaskServerException(409, "Runner instance does not own this advertisement.",
+            "runner-instance-mismatch");
+        var registrations = 0;
+        var thrown = await Assert.ThrowsAsync<TaskServerException>(() =>
+            CapabilityAdvertisementRecovery.ExecuteAsync(
+                "capability advertisement", _ => Task.FromException(conflict),
+                _ =>
+                {
+                    registrations++;
+                    return Task.CompletedTask;
+                },
+                new TaskServerConnectivityMonitor(_ => { }), () => 0, 1, TimeSpan.FromSeconds(5),
+                _ => { }, CancellationToken.None));
+        Assert.Same(conflict, thrown);
+        Assert.Equal(0, registrations);
+    }
+
+    [Fact]
     [Trait("Category", "MachineBound")]
     [Trait("Category", "ReviewFlaky")]
     public async Task Capability_post_obeys_the_configured_request_timeout()

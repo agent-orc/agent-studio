@@ -40,8 +40,7 @@ internal sealed class ModelAcceptanceProbeProcess : IDisposable
                 Directory.CreateDirectory(worker);
                 if (!Directory.Exists(Path.Combine(workspace, ".git")))
                 {
-                    var init = await ProcessRunner.RunAsync("git", ["init", "-q"],
-                        workingDirectory: workspace, ct: deadline);
+                    var init = await ProcessRunner.InitializeGitRepositoryAsync(workspace, deadline);
                     if (!init.Success)
                         return (new ProcessResult(1, "", "probe workspace unavailable"), false, false);
                 }

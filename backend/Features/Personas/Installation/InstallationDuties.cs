@@ -22,7 +22,7 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
     ProjectRegistry projects, TaskScannerService scanner, PersonaSchedulingService scheduling,
     InstallationSpendSources spend, InstallationQualitySources quality, InstallationResearchCards research,
     InstallationOperationsDuty operations,
-    TimeProvider clock, ILogger<InstallationDuties> logger)
+    TimeProvider clock, ILogger<InstallationDuties> logger, InstallationAssignments assignments)
 {
     private const string Daily = "daily";
     private readonly SemaphoreSlim _sweep = new(1, 1);
@@ -54,15 +54,17 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
             {
                 row.Key, row.WindowEndUtc, row.CreatedAtUtc, row.InstallationDuty!.CoverageStatus, row.InstallationDuty.Research, row.InstallationDuty.Handoffs,
             }),
-            nextRunUtc = active is null ? (DateTime?)null : duty == InstallationMeasurements.Hosts
-                ? InstallationOperationsDuty.Slot(clock.GetUtcNow().UtcDateTime).Add(InstallationOperationsDuty.Interval)
-                : Next(MeasurementPeriod.DailyCutoff(clock.GetUtcNow().UtcDateTime)),
+            nextRunUtc = active is null ? (DateTime?)null : NextRun(duty, clock.GetUtcNow().UtcDateTime),
             catalogue = InstallationMeasurements.Catalogue.Where(rule => rule.Owner == role &&
                 (duty != InstallationMeasurements.Hosts || rule == InstallationMeasurements.HostCoverage) &&
                 (duty != InstallationMeasurements.SecurityBackup || rule != InstallationMeasurements.HostCoverage)),
             rollIn = "GP-D1 B, GP-D2 B, GP-D3 B, GP-D4 B, GP-D5 B, GP-D6 B",
         };
     }
+
+    internal static DateTime NextRun(string duty, DateTime now) => duty == InstallationMeasurements.Hosts
+        ? InstallationOperationsDuty.Slot(now).Add(InstallationOperationsDuty.Interval)
+        : Next(MeasurementPeriod.DailyCutoff(now));
 
     internal async Task SweepAsync(DateTime now, CancellationToken ct)
     {
@@ -78,6 +80,9 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
             var cost = Active(InstallationMeasurements.CostRole);
             var tests = Active(InstallationMeasurements.QualityRole);
             research.RecoverStoppedReservations(cost?.Activation.ActivationRevision, tests?.Activation.ActivationRevision);
+            try { assignments.Sweep(now, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            { logger.LogWarning(ex, "Installation assignment sweep failed"); }
             if (cost is null && tests is null) return;
 
             var cutoff = MeasurementPeriod.DailyCutoff(now);

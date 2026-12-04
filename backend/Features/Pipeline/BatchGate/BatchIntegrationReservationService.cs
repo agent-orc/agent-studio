@@ -216,6 +216,8 @@ public sealed class BatchIntegrationReservationService
     public Task<IDisposable> AcquireBatchAsync(string project, CancellationToken ct)
         => AcquireBatchAsync(project, null, ct);
 
+    internal Action<string>? BatchReservingForTesting { get; set; }
+
     public async Task<IDisposable> AcquireBatchAsync(string project,
         Func<PendingIntegrationPush, bool>? isStale, CancellationToken ct,
         Action? beginPass = null, string? batchId = null)
@@ -228,6 +230,7 @@ public sealed class BatchIntegrationReservationService
         lock (gate) gate.ReservingBatches.Add(reserving);
         try
         {
+            BatchReservingForTesting?.Invoke(project);
             while (true)
             {
                 var grant = await AcquireAsync(project, IntegrationReservationKinds.BatchFlight, batchId, ct)

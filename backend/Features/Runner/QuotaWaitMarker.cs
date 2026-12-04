@@ -56,8 +56,8 @@ public static class QuotaWaitMarker
         try
         {
             var path = Path.Combine(jobFolder, FileName);
-            if (!File.Exists(path)) return null;
-            return JsonSerializer.Deserialize<QuotaWaitRecord>(File.ReadAllText(path), Options);
+            if (!TaskIndexWork.Exists(path)) return null;
+            return JsonSerializer.Deserialize<QuotaWaitRecord>(TaskIndexWork.ReadText(path), Options);
         }
         catch (Exception ex)
         {

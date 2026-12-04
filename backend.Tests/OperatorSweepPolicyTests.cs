@@ -153,6 +153,43 @@ public sealed class OperatorSweepPolicyTests
             TaskStates.HumanReview, review with { Outcome = ReviewTerminalOutcome.Pass }, Sha('a'), []));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void FollowUpDisposition_AppliesOnlyToTheReviewedAttempt(bool legacy)
+    {
+        const string reason = "The review budget is spent.";
+        var disposition = new TimelineEvent
+        {
+            Kind = legacy ? TimelineEventKinds.LaneChanged : TimelineEventKinds.ReviewFollowUpRouted,
+            Actor = legacy ? "engine-decision" : TimelineActors.System,
+            Details = legacy
+                ? new()
+                {
+                    ["attemptId"] = "r1",
+                    ["to"] = TaskStates.HumanReview,
+                    [LaneChangeCauses.DetailQualifierKey] = nameof(TransitionAction.DegradeWithFollowUp),
+                    ["reason"] = reason,
+                }
+                : new()
+                {
+                    ["reviewAttemptId"] = "r1",
+                    ["orchestrationRunId"] = "engine-run",
+                    ["reason"] = reason,
+                },
+        };
+        var review = new OperatorSweepReviewFacts("r1", ReviewTerminalOutcome.ProductFailure, Sha('a'));
+        var trigger = OperatorSweepTriggers.FixRound(TaskStates.HumanReview, review, Sha('a'), [disposition]);
+        var successor = OperatorSweepTriggers.FixRound(TaskStates.HumanReview,
+            review with { AttemptId = "r2" }, Sha('a'), [disposition]);
+
+        Assert.Equal(reason, trigger!.ReviewBudgetReason);
+        Assert.Equal(OperatorSweepAction.WaitForPerson,
+            OperatorSweepPolicy.Decide(OperatorSweepKinds.FixRounds, trigger, Facts()).Action);
+        Assert.Equal(OperatorSweepAction.Act,
+            OperatorSweepPolicy.Decide(OperatorSweepKinds.FixRounds, successor, Facts()).Action);
+    }
+
     [Fact]
     public void Receipt_MarksOnlyItsOwnSweepAndSubjectHandled()
     {

@@ -4,7 +4,8 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { of } from 'rxjs';
-import { describe, expect, it, vi } from 'vitest';
+import { aroundEach, describe, expect, it, vi } from 'vitest';
+import { withStorageValues } from '../../../../../testing/browser-storage';
 import {
   WorkbenchDecisionPoint,
   WorkbenchDecisionResponse,
@@ -66,6 +67,8 @@ const DOCUMENT: WorkbenchDocument = {
   },
 };
 
+const draftKey = 'atp.workbench-decision-drafts.v1';
+
 describe('WorkbenchDecisionPanelComponent', () => {
   let fixture: ComponentFixture<WorkbenchDecisionPanelComponent>;
   let http: HttpTestingController;
@@ -84,12 +87,17 @@ describe('WorkbenchDecisionPanelComponent', () => {
   const getWatchPaths = vi.fn(() => of([{ name: 'Agent Studio', path: '/tasks/agent-studio' }]));
   const refresh = vi.fn();
 
+  aroundEach(runTest => withStorageValues(sessionStorage, { [draftKey]: null }, () =>
+    withStorageValues(localStorage, {
+      [draftKey]: null,
+      defaultCliType: 'codex',
+      'defaultModel:codex': 'gpt-5.6-sol',
+      'defaultThinkingLevel:codex': 'high',
+      'defaultModel:claude': null,
+      'defaultThinkingLevel:claude': null,
+    }, runTest)));
+
   beforeEach(async () => {
-    sessionStorage.clear();
-    localStorage.clear();
-    localStorage.setItem('defaultCliType', 'codex');
-    localStorage.setItem('defaultModel:codex', 'gpt-5.6-sol');
-    localStorage.setItem('defaultThinkingLevel:codex', 'high');
     createJob.mockClear();
     getDetailByProject.mockClear();
     getReferenceStatuses.mockClear();

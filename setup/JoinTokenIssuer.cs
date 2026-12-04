@@ -12,7 +12,8 @@ internal static class JoinTokenIssuer
 {
     internal sealed record Request(string AuthorityUrl, string HostUrl, string Route, string RunnerId,
         string ReleaseVersion, string ManagementTokenFile, string? OwnerSessionFile, string OutputFile,
-        string? OwnerName = null, string? OwnerPassword = null);
+        string? OwnerName = null, string? OwnerPassword = null, string Role = "coding",
+        string? OwnerLoginCode = null, string? PhysicalHostId = null, CodingRoleAttachmentTarget? Attachment = null);
 
     public static async Task<int> RunAsync(string[] args)
     {
@@ -21,6 +22,7 @@ internal static class JoinTokenIssuer
             if (args.Contains("--help"))
             {
                 Console.WriteLine("join-token --runner-name NAME --join-token-file PATH [--route reverse-tunnel|lan|https] [--server-url URL] [--ssh-target HOST] [--remote-port PORT]");
+                Console.WriteLine("To attach coding, use the physical host ID as NAME and pass --observed-runner RUNNER --machine-fingerprint SHA256.");
                 return 0;
             }
             if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux())
@@ -38,6 +40,7 @@ internal static class JoinTokenIssuer
             {
                 "--runner-name", "--role", "--token-file", "--owner-session-file", "--join-token-file",
                 "--route", "--server-url", "--authority-url", "--release-version", "--ssh-target", "--remote-port",
+                "--observed-runner", "--machine-fingerprint",
             };
             if (values.Keys.FirstOrDefault(key => !allowed.Contains(key)) is { } unknown)
                 throw new ArgumentException($"Unknown join-token option: {unknown}");
@@ -45,7 +48,12 @@ internal static class JoinTokenIssuer
             var role = values.GetValueOrDefault("--role", "coding");
             if (role is not ("coding" or "review"))
                 throw new ArgumentException("--role must be coding or review.");
-            var runnerId = role == "coding" ? hostName : $"{hostName}-review";
+            var observedRunner = values.GetValueOrDefault("--observed-runner");
+            var fingerprint = values.GetValueOrDefault("--machine-fingerprint");
+            if ((observedRunner is null) != (fingerprint is null) || observedRunner is not null && role != "coding")
+                throw new ArgumentException("Coding attachment requires both --observed-runner and --machine-fingerprint.");
+            var attachment = observedRunner is null ? null : new CodingRoleAttachmentTarget(observedRunner, fingerprint!);
+            var runnerId = role == "coding" && attachment is null ? hostName : $"{hostName}-{role}";
             var sshTarget = ResolveSshTarget(hostName, values.GetValueOrDefault("--ssh-target"));
             var prompter = new ConsolePrompter(false);
             var route = values.GetValueOrDefault("--route")
@@ -66,8 +74,11 @@ internal static class JoinTokenIssuer
                     : Path.Combine(InstallPaths.Load().OrchestratorConfig, "studio.token")),
                 values.GetValueOrDefault("--owner-session-file"), Required("--join-token-file"),
                 values.ContainsKey("--owner-session-file") ? null : prompter.Ask("Studio owner username"),
-                values.ContainsKey("--owner-session-file") ? null : prompter.Secret("Studio owner password"));
-            if (route == "reverse-tunnel" && OperatingSystem.IsWindows())
+                values.ContainsKey("--owner-session-file") ? null : prompter.Secret("Studio owner password"),
+                role,
+                values.ContainsKey("--owner-session-file") ? null : prompter.Secret("Studio owner sign-in authenticator code"),
+                PhysicalHostId: attachment is null ? null : hostName, Attachment: attachment);
+            if (route == "reverse-tunnel" && OperatingSystem.IsWindows() && attachment is null)
             {
                 var scripts = Path.Combine(WindowsServiceLayout.ForHost(Path.GetTempPath()).InstallBase,
                     "current", "deploy-windows", "agent-runner-tunnel", "register-tunnel-keeper.ps1");
@@ -76,7 +87,7 @@ internal static class JoinTokenIssuer
                      "-SshTarget", sshTarget, "-RemotePort", remotePort.ToString(), "-OrchestratorPort", "5071",
                      "-TaskName", TunnelTaskName(hostName)]);
             }
-            await IssueAsync(request);
+            await IssueAsync(request, readStepUpCode: () => prompter.Secret("New authenticator code for coding enrolment"));
             Console.WriteLine($"Join token written to {Path.GetFullPath(request.OutputFile)}. Transfer the protected file to the Linux host and run install.sh --join --join-token-file PATH.");
             return 0;
         }
@@ -124,7 +135,7 @@ internal static class JoinTokenIssuer
     }
 
     internal static async Task<JoinPayload> IssueAsync(Request request, HttpClient? client = null,
-        TimeProvider? clock = null, CancellationToken cancellationToken = default)
+        TimeProvider? clock = null, CancellationToken cancellationToken = default, Func<string>? readStepUpCode = null)
     {
         var path = Path.GetFullPath(request.OutputFile);
         if (File.Exists(path))
@@ -157,38 +168,46 @@ internal static class JoinTokenIssuer
                 {
                     Content = JsonContent.Create(new StudioLoginRequest(
                         request.OwnerName ?? throw new ArgumentException("Studio owner username is required."),
-                        request.OwnerPassword ?? throw new ArgumentException("Studio owner password is required."))),
+                        request.OwnerPassword ?? throw new ArgumentException("Studio owner password is required."),
+                        request.OwnerLoginCode)),
                 };
-                login.Headers.Authorization = new AuthenticationHeaderValue("Bearer", management);
-                login.Headers.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
-                login.Headers.Add(TaskServerProtocol.ClientVersionHeaderName, ReleaseArtifacts.CurrentVersion());
-                login.Headers.Add("X-Client-Id", AuthorityApi.ClientId);
+                SetAuthorityHeaders(login, management);
                 using var loginResponse = await client.SendAsync(login, cancellationToken);
                 if (!loginResponse.IsSuccessStatusCode)
                     throw new InvalidOperationException($"Studio owner login failed ({(int)loginResponse.StatusCode}).");
                 session = (await loginResponse.Content.ReadFromJsonAsync<StudioAuthSessionDto>(cancellationToken: cancellationToken))?.SessionToken
                     ?? throw new InvalidDataException("Task Server returned no owner session.");
             }
+            if (request.Role == "coding" && request.OwnerSessionFile is null && readStepUpCode is not null)
+            {
+                using var stepUp = new HttpRequestMessage(HttpMethod.Post, "/api/v1/studio/auth/step-up")
+                {
+                    Content = JsonContent.Create(new StudioStepUpRequest(readStepUpCode())),
+                };
+                SetAuthorityHeaders(stepUp, management, session);
+                using var verified = await client.SendAsync(stepUp, cancellationToken);
+                if (!verified.IsSuccessStatusCode)
+                    throw new InvalidOperationException("Owner verification failed. Use an authenticator code from a later time step than sign-in.");
+            }
             using var issue = new HttpRequestMessage(HttpMethod.Post, "/api/v1/management/enrolments")
             {
                 Content = JsonContent.Create(new CreateEnrolmentRequest(
-                    $"runner:{request.RunnerId}", TaskServerPrincipalKinds.Runner, request.RunnerId, 600)),
+                    $"runner:{request.RunnerId}", TaskServerPrincipalKinds.Runner, request.RunnerId, 600,
+                    Role: request.Role, HostId: request.PhysicalHostId, Attachment: request.Attachment)),
             };
-            issue.Headers.Authorization = new AuthenticationHeaderValue("Bearer", management);
-            issue.Headers.Add("X-Studio-Session-Token", session);
-            issue.Headers.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
-            issue.Headers.Add(TaskServerProtocol.ClientVersionHeaderName, ReleaseArtifacts.CurrentVersion());
-            issue.Headers.Add("X-Client-Id", AuthorityApi.ClientId);
+            SetAuthorityHeaders(issue, management, session);
             using var response = await client.SendAsync(issue, cancellationToken);
             if (!response.IsSuccessStatusCode)
-                throw new InvalidOperationException($"Task Server refused enrolment issuance ({(int)response.StatusCode}). Verify the owner session and management token.");
+                throw new InvalidOperationException($"Task Server refused enrolment issuance ({(int)response.StatusCode}). Check the owner session, step-up and management token.");
             var issued = await response.Content.ReadFromJsonAsync<IssuedEnrolment>(cancellationToken: cancellationToken)
                 ?? throw new InvalidDataException("Task Server returned an empty enrolment.");
-            if (issued.RunnerId != request.RunnerId || issued.Kind != TaskServerPrincipalKinds.Runner)
+            if (issued.RunnerId != request.RunnerId || issued.Kind != TaskServerPrincipalKinds.Runner
+                || request.Attachment is not null && (issued.Attachment != request.Attachment || issued.HostId != request.PhysicalHostId))
                 throw new InvalidDataException("Task Server returned the wrong Runner identity.");
             var payload = new JoinPayload(2, host.ToString().TrimEnd('/'), issued.EnrolmentCode,
                 request.ReleaseVersion, (clock ?? TimeProvider.System).GetUtcNow().UtcDateTime,
-                issued.InstallationId, issued.RunnerId, issued.ExpiresAt);
+                issued.InstallationId, issued.RunnerId, issued.ExpiresAt, HostId: issued.HostId,
+                EnrolmentId: request.Attachment is null ? null : issued.EnrolmentId, Attachment: issued.Attachment);
             await using (var reserved = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None))
             {
                 // Reserve the name before setting permissions; no secret exists in the blank file.
@@ -211,6 +230,16 @@ internal static class JoinTokenIssuer
         {
             if (ownsClient) client.Dispose();
         }
+    }
+
+    private static void SetAuthorityHeaders(HttpRequestMessage request, string management, string? session = null)
+    {
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", management);
+        if (session is not null)
+            request.Headers.Add("X-Studio-Session-Token", session);
+        request.Headers.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+        request.Headers.Add(TaskServerProtocol.ClientVersionHeaderName, ReleaseArtifacts.CurrentVersion());
+        request.Headers.Add("X-Client-Id", AuthorityApi.ClientId);
     }
 
     [SupportedOSPlatform("windows")]

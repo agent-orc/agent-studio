@@ -30,6 +30,8 @@ public sealed class BatchGatePilotFlightLivenessTests : BatchGatePilotServiceTes
             pilot.RequestCloseNow(ProjectName);
             await pilot.TickAsync(CancellationToken.None);
             var blocked = Assert.Single(store.ListRecoverableManifests());
+            var firstClaim = AssertLiveClaim(store, blocked.BatchId, BatchFlightStage.Reserving);
+            var blockedExit = CaptureExit(pilot, firstClaim);
             SeedMember(factory, "CODE-HUNG-B1", "src/hung-b1.cs");
             SeedMember(factory, "CODE-HUNG-B2", "src/hung-b2.cs");
             _clock = _clock.AddSeconds(1);
@@ -41,7 +43,7 @@ public sealed class BatchGatePilotFlightLivenessTests : BatchGatePilotServiceTes
             Assert.Equal(BatchPhase.Formed, store.LatestState(blocked.BatchId).Phase);
             Assert.Equal(0, _gate.BatchRuns);
 
-            _clock = _clock.AddMinutes(6);
+            _clock = firstClaim.StageDeadlineUtc.AddTicks(1);
             await pilot.TickAsync(CancellationToken.None);
 
             var cancelled = store.LatestState(blocked.BatchId);
@@ -56,8 +58,10 @@ public sealed class BatchGatePilotFlightLivenessTests : BatchGatePilotServiceTes
 
             // The stuck holder lets go: the next batch runs without a restart,
             // and the cancelled batch is retried after it.
+            await AcknowledgeAsync(blockedExit, "expired reservation exited", pilot, store);
             held.Dispose();
-            await pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None);
+            await AcknowledgeAsync(pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None),
+                "next formed batch finished", pilot, store);
 
             Assert.Equal(BatchPhase.Published, store.LatestState(next.BatchId).Phase);
             Assert.True(Published("CODE-HUNG-A1") && Published("CODE-HUNG-A2"), _errors.ToString());
@@ -86,10 +90,10 @@ public sealed class BatchGatePilotFlightLivenessTests : BatchGatePilotServiceTes
         _gate.Batch = request => Green(request.ExpectedSha);
         // The first flight hangs before its lease and ignores the cancellation.
         var hang = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        string? hungBatchId = null;
+        var entered = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task? detachedExit = null;
         pilot.BeforeReservationForTesting = manifest =>
-            Interlocked.CompareExchange(ref hungBatchId, manifest.BatchId, null) is null
-                || hungBatchId == manifest.BatchId ? hang.Task : Task.CompletedTask;
+            entered.TrySetResult(manifest.BatchId) ? hang.Task : Task.CompletedTask;
         try
         {
             SeedMember(factory, "CODE-DETACH-A1", "src/detach-a1.cs");
@@ -97,6 +101,10 @@ public sealed class BatchGatePilotFlightLivenessTests : BatchGatePilotServiceTes
             pilot.RequestCloseNow(ProjectName);
             await pilot.TickAsync(CancellationToken.None);
             var hung = Assert.Single(store.ListRecoverableManifests());
+            var claim = AssertLiveClaim(store, hung.BatchId, BatchFlightStage.Reserving);
+            detachedExit = CaptureExit(pilot, claim);
+            await AcknowledgeAsync(entered.Task, "first flight reached reservation barrier", pilot, store);
+            Assert.Equal(hung.BatchId, await entered.Task);
             SeedMember(factory, "CODE-DETACH-B1", "src/detach-b1.cs");
             SeedMember(factory, "CODE-DETACH-B2", "src/detach-b2.cs");
             _clock = _clock.AddSeconds(1);
@@ -105,12 +113,12 @@ public sealed class BatchGatePilotFlightLivenessTests : BatchGatePilotServiceTes
             var next = Assert.Single(store.ListRecoverableManifests(), manifest =>
                 manifest.BatchId != hung.BatchId);
 
-            _clock = _clock.AddMinutes(6);
+            _clock = claim.StageDeadlineUtc.AddTicks(1);
             await pilot.TickAsync(CancellationToken.None);
             await pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None)
                 .WaitAsync(TimeSpan.FromSeconds(60));
 
-            Assert.Equal(hung.BatchId, hungBatchId);
+            Assert.False(detachedExit.IsCompleted);
             Assert.Equal(BatchPhase.Published, store.LatestState(next.BatchId).Phase);
             Assert.Equal(BatchPhase.Formed, store.LatestState(hung.BatchId).Phase);
             using var state = System.Text.Json.JsonDocument.Parse(
@@ -119,19 +127,22 @@ public sealed class BatchGatePilotFlightLivenessTests : BatchGatePilotServiceTes
             Assert.Equal(hung.BatchId, detached.GetProperty("BatchId").GetString());
             Assert.Equal(5, detached.GetProperty("DeadlineMinutes").GetInt32());
             Assert.Equal(BatchGateStartPolicy.LeaseDeadlineReason(5), detached.GetProperty("Reason").GetString());
+            var finalClaim = store.ReadFlightClaim(ProjectName);
+            var history = store.StateHistory(hung.BatchId);
+            hang.SetResult();
+            await AcknowledgeAsync(detachedExit, "detached reservation exited", pilot, store);
+            Assert.Equal(finalClaim, store.ReadFlightClaim(ProjectName));
+            Assert.Equal(history, store.StateHistory(hung.BatchId));
+            Assert.Empty(store.ListRuns(hung.BatchId));
+            Assert.Null(store.ReadPublication(hung.BatchId));
         }
         finally
         {
             hang.TrySetResult();
-            for (var poll = 0; poll < 600 && DetachedShown(); poll++) await Task.Delay(50);
-            await pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None);
-        }
-
-        bool DetachedShown()
-        {
-            using var state = System.Text.Json.JsonDocument.Parse(
-                System.Text.Json.JsonSerializer.Serialize(pilot.State(ProjectName)));
-            return state.RootElement.GetProperty("detachedFlights").GetArrayLength() > 0;
+            if (detachedExit is not null)
+                await AcknowledgeAsync(detachedExit, "detached reservation cleanup", pilot, store);
+            await AcknowledgeAsync(pilot.WaitForFlightsAsync(includeFallbacks: true, CancellationToken.None),
+                "attached flight cleanup", pilot, store);
         }
     }
 
@@ -191,6 +202,7 @@ public sealed class BatchGatePilotFlightLivenessTests : BatchGatePilotServiceTes
         Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> factory,
         int flightLeaseDeadlineMinutes)
     {
+        factory.Services.GetRequiredService<BatchGatePilotService>().HeartbeatInterval = Timeout.InfiniteTimeSpan;
         var settings = factory.Services.GetRequiredService<AgentStudio.Projects.ProjectSettingsService>();
         settings.SetIntegrationBranch(ProjectName, "develop");
         settings.SetBatchGate(ProjectName, new BatchGateFormationOptions(

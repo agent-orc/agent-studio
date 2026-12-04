@@ -56,6 +56,12 @@ public static class DiagnosticsEndpoints
         // written to. Cheap and load-bearing: a sibling agent or the
         // user can paste the path into a tail command without guessing
         // where the log lives this run.
+        // AGT-4651: largest long-lived collections per owner. Returns the
+        // latest periodic census, or takes one when none has run yet or
+        // ?fresh=true is given.
+        group.MapGet("/memory-footprint", (MemoryFootprintCensusService service, bool? fresh) =>
+            Results.Ok(fresh == true || service.Latest is null ? service.LogCensus() : service.Latest));
+
         group.MapGet("/log-location", (BackendFileLogSink sink) => Results.Ok(new
         {
             directory = sink.ResolvedDirectory,

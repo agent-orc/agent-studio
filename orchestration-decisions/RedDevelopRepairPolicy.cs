@@ -84,6 +84,12 @@ public static class RedDevelopRepairPolicy
         _ => RecurringRepairCardAction.Reopen,
     };
 
+    public static bool ConfirmedHandoff(bool red, bool currentReceipt, bool namedTest, bool sameTipFailure,
+        bool provenRegression, bool existingRepair)
+        => red && currentReceipt && namedTest && (existingRepair || sameTipFailure && provenRegression);
+
+    public static string DraftLane => TaskStates.Preparation;
+
     public static string CreationLane => TaskStates.Ready;
 
     public static RedTestModelRung SharedRepairRung(RedTestModelRung requested,

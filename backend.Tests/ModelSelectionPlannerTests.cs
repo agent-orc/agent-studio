@@ -209,20 +209,23 @@ public sealed class ModelSelectionPlannerTests
         Assert.Contains("hard pin", hardHold.Reason);
     }
 
-    [Fact]
-    public void Same_session_continuation_keeps_the_session_provider()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Same_session_continuation_keeps_the_session_provider(bool accountScoped)
     {
         var request = Request() with
         {
             Pins = new SelectionPins(CliTypes.Codex, ModelIds.Gpt6Sol, "high"),
             Continuation = new SelectionContinuation(CliTypes.Claude, ModelIds.ClaudeOpus5),
+            AccountBindings = accountScoped ? [] : null,
         };
 
         var capped = ModelSelectionPlanner.Plan(request, Facts(claudeUsed: 97));
         var healthy = ModelSelectionPlanner.Plan(request, Facts(claudeUsed: 30));
 
-        Assert.Equal(SelectionOutcome.Fallback, capped.Outcome);
-        Assert.Equal(CliTypes.Codex, capped.Route.CliType);
+        Assert.Equal(accountScoped ? SelectionOutcome.Wait : SelectionOutcome.Fallback, capped.Outcome);
+        Assert.Equal(accountScoped ? CliTypes.Claude : CliTypes.Codex, capped.Route.CliType);
         Assert.Equal(SelectionOutcome.Primary, healthy.Outcome);
         Assert.Equal(new SelectionRoute(CliTypes.Claude, ModelIds.ClaudeOpus5, "high"), healthy.Route);
     }

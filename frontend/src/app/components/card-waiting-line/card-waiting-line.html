@@ -1,5 +1,10 @@
 @if (task().waitingReason; as reason) {
-  <div class="waiting-line" data-testid="card-waiting-reason" [title]="reason">{{ reason }}</div>
+  @if (dispatchPlanExpired()) {
+    <div class="waiting-line" data-testid="card-waiting-reason" data-expired="true"
+      title="The dispatch plan deadline passed; the board has not refreshed this card yet.">dispatch plan expired, awaiting refresh</div>
+  } @else {
+    <div class="waiting-line" data-testid="card-waiting-reason" [title]="reason">@if (dispatchPosition(); as position) {<span data-testid="dispatch-plan-position">Dispatch #{{ position }}</span> · }{{ reason }}</div>
+  }
 }
 @if (detail()) {
   @if (task().transitiveWaiters; as impact) {

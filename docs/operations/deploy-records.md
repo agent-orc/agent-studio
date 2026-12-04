@@ -47,7 +47,9 @@ post "$records" "$closed"
 
 Use one stable `id` per attempt, its actual `startedAtUtc`, and the full target commit SHA. Send timestamps with an explicit UTC offset. Supply the full `fromCommit`, version, steps, machines, components, note and outage duration when observed. Omit an unknown value or send `null`. Derive outage seconds from the observed loss and recovery of service. If either boundary is missing, leave the duration null. Send an empty array or zero only when the chain measured that result. Each step needs a name and can carry its start, end, outcome (`running`, `succeeded`, `failed` or `skipped`) and note.
 
-Close with `endedAtUtc` and one of `succeeded`, `rolled-back` or `stopped-before-switch`. An open record reads as `running` until two hours from its reported start, then as `unknown-outcome`. Its end stays null until the chain reports one. A late close works. Reposting an open snapshot after a close returns HTTP 409.
+Keep client impact apart from host work (AGT-4548). `externalAvailability` lists what the public path answered during each server window: `window`, `startedAtUtc`, `endedAtUtc`, `samples`, `failures` and `longestFailureSeconds`. `hostConvergence` lists how long the hosts took to switch and confirm each window: `window`, `startedAtUtc`, `endedAtUtc` and `seconds`. The networked deploy journal writes both arrays in this shape, so the chain can copy them unchanged, for example `jq -c '{externalAvailability, hostConvergence}' journal.json`. A long convergence with zero failures means the edge held clients through the switch.
+
+Close with `endedAtUtc` and one of `succeeded`, `rolled-back`, `stopped-before-switch` or `partial`. An open record reads as `running` until two hours from its reported start, then as `unknown-outcome`. Its end stays null until the chain reports one. A late close works. Reposting an open snapshot after a close returns HTTP 409.
 
 ## Import historical attempts
 
@@ -73,3 +75,12 @@ printf 'Authorization: Bearer %s\n' "$(cat "$OPERATOR_TOKEN_FILE")" |
 The response contains `items`, `total`, `offset` and `limit`. Results sort by start time descending, then by ID ascending. Paging defaults to offset 0 and limit 25. The maximum page size is 100.
 
 On a write, the API reads the source repository identified by the existing instance deployment service (`InstanceDeploy:SourceProject` can select it explicitly). `cardsInRange` lists distinct card keys from integration subjects in `fromCommit..toCommit`, including the target and excluding the base. A successful deploy's `cardsShipped` contains those keys. A rollback or stop ships no lasting change. While the outcome is open or unknown, `cardsShipped` is null. When the source project, base or full Git history is unavailable, `cardsInRange` is null and `cardRangeDetail` describes what to supply. Repost the snapshot once that evidence is available.
+
+
+Networked deploy journals include a `deployRecord` object ready for the single-row
+report route. Its optional `rollout` carries the exact plan and request references,
+elapsed time, preflight result, rollback state, checked host versions, completed
+idle review rolls, and fleet recovery receipts. `partial` is a closed outcome for
+an attempt that reached a release-changing operation and stopped before the
+rollout completed. A successful rollout can still have pending fleet recovery.
+See the [networked deploy procedure](setup/networked-deploy.md#switch-and-observe).

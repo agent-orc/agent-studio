@@ -27,10 +27,10 @@ internal static class RepositoryPushRecoveryPolicy
     ];
 
     public static TimeSpan? NextDelay(string failure, int retriesSoFar)
-    {
-        if (!IsTransient(failure) || retriesSoFar < 0 || retriesSoFar >= Delays.Count) return null;
-        return Delays[retriesSoFar];
-    }
+        => NextDelay(IsRetryable(failure), retriesSoFar);
+
+    public static TimeSpan? NextDelay(bool retryable, int retriesSoFar)
+        => retryable && retriesSoFar >= 0 && retriesSoFar < Delays.Count ? Delays[retriesSoFar] : null;
 
     public static ResultPushRefusal Refusal(string failure)
     {
@@ -38,7 +38,7 @@ internal static class RepositoryPushRecoveryPolicy
             return ResultPushRefusal.PushProtection;
         if (GitPushProbe.IsWorkflowScopeFailure(failure))
             return ResultPushRefusal.WorkflowScope;
-        if (IsTransient(failure))
+        if (IsRetryable(failure))
             return ResultPushRefusal.TransientRetriesExhausted;
         if (failure.Contains("non-fast-forward", StringComparison.OrdinalIgnoreCase)
             || failure.Contains("fetch first", StringComparison.OrdinalIgnoreCase))
@@ -49,7 +49,7 @@ internal static class RepositoryPushRecoveryPolicy
             ? ResultPushRefusal.RemoteRejected : ResultPushRefusal.GitFailure;
     }
 
-    public static bool IsTransient(string failure)
+    public static bool IsRetryable(string failure)
     {
         if (string.IsNullOrWhiteSpace(failure)
             || PushProtection.ParseGitHubRejection(failure) is not null
@@ -58,7 +58,9 @@ internal static class RepositoryPushRecoveryPolicy
             return false;
         if (failure.Contains("Internal Server Error", StringComparison.OrdinalIgnoreCase)
             || failure.Contains("fatal error in commit_refs", StringComparison.OrdinalIgnoreCase)
-            || failure.Contains("connection reset", StringComparison.OrdinalIgnoreCase))
+            || failure.Contains("connection reset", StringComparison.OrdinalIgnoreCase)
+            || failure.Split('\n').Any(line =>
+                line.TrimStart().StartsWith("! [remote rejected]", StringComparison.Ordinal)))
             return true;
         for (var code = 500; code <= 599; code++)
         {
@@ -70,12 +72,18 @@ internal static class RepositoryPushRecoveryPolicy
     }
 }
 
-/// <summary>The wait between pushes, replaceable by tests.</summary>
+/// <summary>The wait between publication attempts or remote ref checks, replaceable by tests.</summary>
 internal sealed record RepositoryPushRecovery(Func<TimeSpan, CancellationToken, Task> DelayAsync)
 {
     public static RepositoryPushRecovery Host { get; } = new((delay, ct) => Task.Delay(delay, ct));
 }
 
-internal sealed class RepositoryPushFailedException(string message) : InvalidOperationException(message)
+internal sealed class RepositoryPushFailedException(
+    string message, bool retryable, bool remoteOutcomeKnown, Exception? inner = null)
+    : InvalidOperationException(message, inner)
 {
+    public bool Retryable { get; } = retryable;
+    public bool RemoteOutcomeKnown { get; } = remoteOutcomeKnown;
 }
+
+internal sealed class RepositoryRefLookupException(string message) : InvalidOperationException(message);

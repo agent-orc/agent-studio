@@ -11,6 +11,15 @@
     "commands"
   ],
   "properties": {
+    "extensions": {
+      "type": "object",
+      "description": "Optional informational fields. Readers give them no execution, authority or evidence semantics."
+    },
+    "requiredCapabilities": {
+      "type": "array",
+      "items": { "enum": ["project.commands"] },
+      "description": "Reader capabilities required to apply this document."
+    },
     "schemaVersion": {
       "enum": [
         1,

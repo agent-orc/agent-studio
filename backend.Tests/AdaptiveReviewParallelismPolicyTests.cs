@@ -454,6 +454,46 @@ public sealed class AdaptiveReviewParallelismPolicyTests
         Assert.Contains("RaiseOnStagnation=false", decision.Reason);
     }
 
+    [Theory]
+    // AGT-4653: a 24-core KORI VM, three review containers, gate beside them.
+    // machineCores, gateReserve, peers, current, expectedAction, expectedTarget
+    [InlineData(24, 4.0, 6, 3, ReviewParallelismAction.Raise, 4)]
+    [InlineData(24, 4.0, 7, 3, ReviewParallelismAction.Hold, 3)]
+    [InlineData(24, 0.0, 7, 3, ReviewParallelismAction.Raise, 4)]
+    [InlineData(12, 4.0, 2, 2, ReviewParallelismAction.Hold, 2)]
+    public void Evaluate_RaisesOnlyWithinTheMachineShareLeftAfterTheGateReserve(
+        int machineCores,
+        double gateReserve,
+        int peers,
+        int current,
+        ReviewParallelismAction expectedAction,
+        int expectedTarget)
+    {
+        var decision = AdaptiveReviewParallelismPolicy.Evaluate(
+            current, 20, false, Now, Now.AddMinutes(-10), null, Options,
+            Plane(machineCores, 900, 0.02),
+            hostTelemetry: Host(load1: 4, memoryUsedGb: 20),
+            machineShare: new ReviewMachineShare(machineCores, gateReserve, peers));
+
+        Assert.Equal(expectedAction, decision.Action);
+        Assert.Equal(expectedTarget, decision.RecommendedParallelism);
+        if (expectedAction == ReviewParallelismAction.Hold)
+            Assert.Contains("raise refused: machine has", decision.Reason);
+    }
+
+    [Fact]
+    public void Evaluate_AdoptsARaisedBaselineOnlyUpToTheMachineShare()
+    {
+        var decision = AdaptiveReviewParallelismPolicy.Evaluate(
+            2, 3, false, Now, Now, null, Options with { BaselineParallelism = 4 },
+            Plane(24, 900, 0.02),
+            hostTelemetry: Host(load1: 4, memoryUsedGb: 20),
+            machineShare: new ReviewMachineShare(24, 4, 7));
+
+        Assert.Equal(ReviewParallelismAction.Raise, decision.Action);
+        Assert.Equal(3, decision.RecommendedParallelism);
+    }
+
     [Fact]
     public void Evaluate_ClosesThePlaneWhenQuotaCannotSupplyTheDocumentedMinimum()
     {

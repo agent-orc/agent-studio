@@ -1,12 +1,24 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { aroundEach, describe, it, expect, beforeEach, vi } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
+import { withStorageValues } from '../../../../testing/browser-storage';
 import { BoardFiltersService } from './board-filters.service';
 import { TaskService } from '../../../services/task.service';
 import type { GroupedJobs, TaskInfo } from '../../../models/task.model';
 import { CardDeploymentService } from '../../deployments/services/card-deployment.service';
+
+aroundEach(async runTest => {
+  const originalUrl = window.location.href;
+  const originalState = history.state;
+  try {
+    history.replaceState(null, '', window.location.pathname);
+    await withStorageValues(localStorage, { activeProjects: null, sharedTagFilters: null }, runTest);
+  } finally {
+    history.replaceState(originalState, '', originalUrl);
+  }
+});
 
 /**
  * Regression test for the cross-project counter "leak": ensure that
@@ -55,7 +67,6 @@ function makeGrouped(jobs: TaskInfo[]): GroupedJobs {
 
 describe('BoardFiltersService environment state', () => {
   it('filters Staging without Production and round-trips the facet in the URL', () => {
-    localStorage.clear();
     history.replaceState(null, '', '/#/board');
     const states = new Map<string, { staging: boolean; production: boolean }>([
       ['stage', { staging: true, production: false }],
@@ -96,7 +107,6 @@ describe('BoardFiltersService project selection', () => {
   let jobs: TaskService;
 
   beforeEach(() => {
-    localStorage.clear();
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
@@ -277,7 +287,6 @@ describe('BoardFiltersService.filteredGroupedForProject (count-badge scope)', ()
   let jobs: TaskService;
 
   beforeEach(() => {
-    localStorage.clear();
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
@@ -339,8 +348,6 @@ describe('BoardFiltersService URL-hash coexistence with a route overlay', () => 
   let svc: BoardFiltersService;
 
   beforeEach(() => {
-    localStorage.clear();
-    history.replaceState(null, '', window.location.pathname + window.location.search);
     TestBed.configureTestingModule({
       providers: [
         provideZonelessChangeDetection(),
@@ -451,7 +458,6 @@ describe('BoardFiltersService waiting-for-release facet', () => {
   };
 
   beforeEach(() => {
-    localStorage.clear();
     history.replaceState(null, '', '/#/board');
     TestBed.configureTestingModule({
       providers: [
@@ -559,7 +565,6 @@ describe('BoardFiltersService shared tag selection across routes', () => {
   const stored = () => JSON.parse(localStorage.getItem('sharedTagFilters') ?? '[]');
 
   beforeEach(() => {
-    localStorage.clear();
     history.replaceState(null, '', '/#/board');
     TestBed.configureTestingModule({
       providers: [
