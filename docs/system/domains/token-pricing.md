@@ -80,7 +80,8 @@ standard-tier, short-context list-price estimate.
   short-context estimate described by the note. They do not claim that no
   request crossed 272K.
 - The model-call ledger prices only calls with a recorded `standard` service
-  tier. Historical import rejects any other tier, and live capture records no
+  tier. Historical import accepts any well-formed tier; a call with another
+  tier stays unpriced as `unsupported-service-tier`. Live capture records no
   tier, so those calls stay `unknown-service-tier`. No Fast or Ultrafast
   multiplier is applied anywhere.
 
@@ -108,7 +109,10 @@ release dates from the [API changelog](https://developers.openai.com/api/docs/ch
 | `gpt-6-sol` | 2026-09-22 | 2.00 | 0.20 | 2.50 | 10.00 |
 
 Long context above 272K input: GPT-6.1 Sol 4 / 0.20 / 5 / 15, GPT-6 Sol
-4 / 0.40 / 5 / 15. Every other local seed is used only while the pinned
+4 / 0.40 / 5 / 15. These listings price aggregates only. A call with request-size
+evidence (`ITokenPricing.EstimateCall`, used by the model-call ledger and
+calculate items with call evidence) resolves against the published entry, so
+its dated prompt-size tier and cache-retention rates still apply above 272K. Every other local seed is used only while the pinned
 package has no entry for its id. Rows already saved at 0 USD are repriced
 by readers that recompute unpriced calls; the stored receipt keeps its
 values until its attempt is written again.

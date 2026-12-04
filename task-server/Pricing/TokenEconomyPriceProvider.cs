@@ -20,6 +20,11 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
     // CreateCatalog tracks the active Studio listings that carry only a short-context tariff.
     private static readonly HashSet<string> ShortContextOnlyListings = new(StringComparer.OrdinalIgnoreCase);
 
+    // Published listings that the Studio short-context overrides replace for aggregates.
+    // Call-level pricing has request-size evidence and keeps their dated prompt-size tiers.
+    private static readonly HashSet<string> CallTieredListings = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly EconomyPricing.ModelPriceCatalog Published = EconomyPricing.ModelPriceCatalog.Default;
+
     private static readonly EconomyPricing.ModelPriceCatalog Source = CreateCatalog();
     private const string Gpt62SeedNote = "Standard short-context API tariff (<=272K input), 30-minute cache writes. ";
 
@@ -91,6 +96,7 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
             .ToArray();
         var replacedIds = overrides.Select(listing => listing.ModelId).ToHashSet(StringComparer.OrdinalIgnoreCase);
         ShortContextOnlyListings.UnionWith(replacedIds);
+        CallTieredListings.UnionWith(replacedIds.Where(id => published.Find(id) is not null));
         ShortContextOnlyListings.UnionWith(seeds.Where(seed => seed.Vendor == "openai").Select(seed => seed.ModelId));
         return new EconomyPricing.ModelPriceCatalog(published.Listings
             .Where(listing => !replacedIds.Contains(listing.ModelId))
@@ -157,6 +163,8 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
         var key = call.Model?.Trim() ?? "";
         var at = (call.RequestStartedAt ?? call.RespondedAt).ToUniversalTime();
         var listing = Source.Find(key);
+        // A call carries its request size, so a replaced published listing prices it at its dated tier.
+        var catalog = listing is not null && CallTieredListings.Contains(listing.ModelId) ? Published : Source;
         TokenCostEstimate Gap(string reason, EconomyPricing.PriceStatus status = EconomyPricing.PriceStatus.UsageUnavailable)
             => new(0, 0, 0, 0, 0, key, false, status, null, reason);
 
@@ -173,7 +181,7 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
             return Gap("invalid-usage");
         if (at > call.RespondedAt.ToUniversalTime())
             return Gap("invalid-request-time");
-        var dated = Source.ResolvePrice(key, at);
+        var dated = catalog.ResolvePrice(key, at);
         if (dated.Price is not { } price)
             return Gap(dated.Status.ToString(), dated.Status);
         if (price.Unconfirmed)
@@ -201,7 +209,7 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
             && (defaultPolicy is null || call.CacheWritePolicy != defaultPolicy))
             return Gap("unsupported-cache-write-policy", EconomyPricing.PriceStatus.UnsupportedCacheRetention);
 
-        var estimate = EstimateCore(key, input, output, cached, call.CacheWrite, at, prompt, retention);
+        var estimate = EstimateCore(key, input, output, cached, call.CacheWrite, at, prompt, retention, catalog);
         return estimate.PriceBasis is not { } basis ? estimate : estimate with
         {
             PriceBasis = basis with
@@ -215,11 +223,13 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
 
     private static TokenCostEstimate EstimateCore(string? modelId, long inputTokens, long outputTokens,
         long cacheReadTokens, long cacheCreationTokens, DateTime? recordedAt, long? promptTokens,
-        EconomyPricing.CacheWriteRetention retention = EconomyPricing.CacheWriteRetention.Default)
+        EconomyPricing.CacheWriteRetention retention = EconomyPricing.CacheWriteRetention.Default,
+        EconomyPricing.ModelPriceCatalog? catalog = null)
     {
+        catalog ??= Source;
         var key = modelId?.Trim() ?? "";
         var atUtc = (recordedAt ?? DateTime.UtcNow).ToUniversalTime();
-        var cost = Source.ComputeCost(
+        var cost = catalog.ComputeCost(
             key,
             new EconomyPricing.TokenUsage(
                 inputTokens,
@@ -233,14 +243,14 @@ public sealed class TokenEconomyPriceProvider : ITokenPriceProvider, ITokenPrici
         var promptUpperBound = Math.Max(0, inputTokens) + Math.Max(0, cacheReadTokens) + Math.Max(0, cacheCreationTokens);
         if (cost.Status == EconomyPricing.PriceStatus.AmbiguousPromptSize && cost.Price is { } datedPrice
             && datedPrice.PromptSizeTiers.All(tier => promptUpperBound < tier.MinPromptTokens))
-            cost = Source.ComputeCost(key, new EconomyPricing.TokenUsage(inputTokens, outputTokens,
+            cost = catalog.ComputeCost(key, new EconomyPricing.TokenUsage(inputTokens, outputTokens,
                 cacheReadTokens, cacheCreationTokens, PromptTokens: promptUpperBound), atUtc);
 
         // A request on a Studio short-context listing with known prompt size above the limit
         // belongs to the long-context tariff: never report the short-context
         // amount for it. Aggregates without request-size evidence keep the
         // standard short-context estimate that the price note describes.
-        if (promptTokens > Gpt62ShortContextMaxPromptTokens && cost.HasPrice
+        if (promptTokens > Gpt62ShortContextMaxPromptTokens && cost.HasPrice && ReferenceEquals(catalog, Source)
             && cost.ModelId is { } shortContextId && ShortContextOnlyListings.Contains(shortContextId))
             return new TokenCostEstimate(0m, 0m, 0m, 0m, 0m, shortContextId, ModelKnown: false,
                 EconomyPricing.PriceStatus.NoPriceForDate,
