@@ -1,0 +1,24 @@
+<section aria-labelledby="execution-quota">
+  <div class="section-head">
+    <h3 id="execution-quota" tabindex="-1">Quota forecast</h3>
+    <a [href]="href('/workspace/settings/caps?focus=quota-forecast')">Open Quota forecast</a>
+  </div>
+  <p class="meta">Weekly provider windows · rate from the backend forecast</p>
+  @for (row of histories(); track row.cli) {
+    @for (window of weekly(row.history); track window.label) {
+      @let forecast = window.forecast;
+      <div class="evidence-row" [attr.data-quota-cli]="row.cli">
+        <strong>{{ cliLabel(row.cli) }} · {{ window.label }}</strong>
+        <p>{{ forecastState(forecast, row.failed) }} · {{ (forecast.currentPct | number:'1.0-1') ?? 'Unknown' }}% used</p>
+        <p class="meta">Sample {{ (forecast.currentAt | date:'MMM d, HH:mm:ss':'UTC') ?? 'unavailable' }}</p>
+        <dl class="quota-facts">
+          <dt>Rate</dt><dd>{{ (forecast.ratePctPerHour | number:'1.2-3') ?? 'Unavailable' }}@if (forecast.ratePctPerHour !== null) { percentage points / h }</dd>
+          <dt>100% at</dt><dd>{{ (forecast.forecastFullAt | date:'MMM d, HH:mm':'UTC') ?? 'Unavailable' }}</dd>
+          <dt>Reset</dt><dd>{{ (forecast.resetAt | date:'MMM d, HH:mm':'UTC') ?? 'Unknown' }}</dd>
+        </dl>
+      </div>
+    } @empty {
+      <p class="evidence-row">{{ cliLabel(row.cli) }} · {{ row.failed ? 'Quota history unavailable' : 'No weekly samples' }}</p>
+    }
+  } @empty { <p>Reading quota history…</p> }
+</section>

@@ -43,7 +43,8 @@ export class ModelMigrationCatalogStore {
    * including when the catalog has not loaded yet.
    */
   proposalFor(modelId: string | null | undefined): ModelMigrationEntry | null {
-    const needle = (modelId ?? '').trim().toLowerCase();
+    const id = (modelId ?? '').trim().toLowerCase();
+    const needle = id.startsWith('claude-') ? id.replace(/-\d{8}$/, '').replace(/(\d)\.(?=\d)/g, '$1-') : id;
     if (!needle) return null;
     return this.entries().find((entry) => entry.from.toLowerCase() === needle) ?? null;
   }

@@ -42,9 +42,11 @@ test('fresh local installation shows no invented runner and explains unavailable
   const card = page.getByTestId('project-execution-card');
   await expect(card).toBeVisible({ timeout: 60_000 });
   const select = card.getByTestId('project-execution-host-select');
-  await expect(select.locator('option')).toHaveCount(1, { timeout: 30_000 });
-  await expect(select.locator('option')).toContainText(['Local (Local coding is disabled)']);
-  await expect(select.locator('option')).toHaveJSProperty('disabled', true);
+  // Local plus the host class; no concrete runner is invented (AGT-4664 adds the class option).
+  await expect(select.locator('option')).toHaveCount(2, { timeout: 30_000 });
+  await expect(select.locator('option')).toContainText(['Local (Local coding is disabled)', 'Any Linux host']);
+  await expect(select.locator('option[value="local"]')).toHaveJSProperty('disabled', true);
+  await expect(card.getByTestId('project-execution-class')).toHaveCount(0);
   await expect(card.getByTestId('project-execution-probe')).toBeDisabled();
   await expect(card).toContainText('Select a remote runner to check delivery readiness.');
   for (const theme of ['light', 'dark'] as const) {
@@ -316,4 +318,84 @@ test('shows server readiness for a main integration branch beside passed deliver
     await setTheme(page, theme);
     await card.screenshot({ path: path.join(shotDir, `main-integration-probe--${theme}.png`) });
   }
+});
+
+test('selects Any Linux host, lists qualifying hosts, and switches back to one host', async ({ page, devBackend }) => {
+  test.setTimeout(90_000);
+  const projectName = 'Agent Studio Worktree';
+  const now = new Date().toISOString();
+  const puts: unknown[] = [];
+  await page.route('**/api/v1/studio/auth/status', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ profile: 'local', bootstrapRequired: false, authenticated: true, user: null }),
+  }));
+  await page.route('**/api/watch-paths', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify([{ name: projectName, path: devBackend.workspace, rootPath: devBackend.workspace }]),
+  }));
+  await page.route('**/api/projects/settings', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ [projectName]: {
+      pickupMode: 'auto', executionLocation: 'run-host-a', integrationBranch: 'main', maxParallelism: 2,
+    } }),
+  }));
+  await page.route('**/api/clients', route => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify(['run-host-a', 'kori'].map(id => ({
+      id, displayName: id, kind: 'service', registeredAt: now, lastSeenAt: now,
+    }))),
+  }));
+  const capability = (key: string) => ({ key, isFresh: true, healthState: 'healthy', advertisedStatus: 'ready' });
+  await page.route('**/api/v1/management/remote-hosts', route => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(['run-host-a', 'kori'].map(id => ({
+      runnerId: id, name: id, lastSeenAt: now,
+      capabilities: [capability('executor:coding'), capability('platform:linux')],
+      hostAdmission: { admissionState: 'open' },
+    }))),
+  }));
+  await page.route('**/api/projects/*/execution-runner', async route => {
+    expect(route.request().method()).toBe('PUT');
+    const body = route.request().postDataJSON();
+    puts.push(body);
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ pickupMode: 'auto', executionLocation: body.executionLocation }),
+    });
+  });
+  await page.route('**/api/projects/*/execution-readiness-probe', async route => {
+    expect(route.request().postDataJSON()).toEqual({ hostId: 'kori' });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([
+      { key: 'code', label: 'Code channel', passed: true, detail: 'ok' },
+      { key: 'branch', label: 'Integration branch', passed: true, detail: 'ok' },
+      { key: 'toolchain', label: 'Toolchain', passed: true, detail: 'ok' },
+      { key: 'noop', label: 'Host readiness', passed: true, detail: 'ok' },
+    ]) });
+  });
+
+  await page.goto(`/#/projects/${slugFor(projectName)}/settings`, { waitUntil: 'domcontentloaded' });
+  const card = page.getByTestId('project-execution-card');
+  await expect(card).toBeVisible({ timeout: 60_000 });
+  const select = card.getByTestId('project-execution-host-select');
+  await expect(select).toHaveValue('run-host-a', { timeout: 30_000 });
+  await select.selectOption('class:linux');
+  await expect(select).toHaveValue('class:linux');
+  await expect(card.getByTestId('project-execution-save-confirmation')).toHaveText('Execution location saved.');
+  await expect(card.getByTestId('project-execution-class-limit')).toContainText('up to 2 parallel runs');
+  const hosts = card.getByTestId('project-execution-class-hosts');
+  await expect(hosts.locator('li')).toHaveCount(2);
+  await hosts.getByTestId('project-execution-class-host-kori').locator('input').check();
+  await card.getByTestId('project-execution-probe').click();
+  await expect(card.getByTestId('project-execution-ready')).toContainText('kori');
+  const shotDir = process.env.JOB_RESULTS_DIR ?? SCREENSHOT_DIR;
+  fs.mkdirSync(shotDir, { recursive: true });
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await card.screenshot({ path: path.join(shotDir, `any-linux-host--${theme}.png`) });
+  }
+
+  await select.selectOption('run-host-a');
+  await expect(select).toHaveValue('run-host-a');
+  await expect(card.getByTestId('project-execution-class')).toHaveCount(0);
+  await expect(card.getByTestId('project-execution-selected-host')).toContainText('run-host-a');
+  expect(puts).toEqual([{ executionLocation: 'class:linux' }, { executionLocation: 'run-host-a' }]);
 });

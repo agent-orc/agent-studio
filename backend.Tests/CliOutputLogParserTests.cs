@@ -4,6 +4,8 @@ using System.Text.Json;
 
 namespace AgentStudio.Tests;
 
+// clock-independent: recorded timestamps are interpreted using explicit fallback or file write dates.
+
 public class CliOutputLogParserTests
 {
     [Fact]
@@ -14,6 +16,32 @@ public class CliOutputLogParserTests
             new DateTime(2026, 11, 18, 0, 0, 0, DateTimeKind.Utc));
         Assert.Equal(new DateTime(2026, 11, 17, 9, 31, 0, DateTimeKind.Utc), Assert.Single(parsed).Timestamp);
         Assert.Equal("receipt", parsed[0].Text);
+    }
+
+    [Fact]
+    public void ParseFile_LegacyMarkersUseTheWriteDateEvenAcrossMidnight()
+    {
+        var path = Path.GetTempFileName();
+        try
+        {
+            var writtenAt = new DateTime(2026, 11, 30, 0, 0, 30, DateTimeKind.Utc);
+            File.WriteAllLines(path,
+            [
+                "[23:59:31.000] [system] [taskboard] Started claude CLI (PID 1234)",
+                "[00:00:29.000] [system] [taskboard] claude CLI exited: status=completed, exitCode=0, duration=58.0s"
+            ]);
+            File.SetLastWriteTimeUtc(path, writtenAt);
+
+            var lines = CliOutputLogParser.ParseFile(path);
+
+            Assert.Equal(writtenAt.Date.AddHours(23).AddMinutes(59).AddSeconds(31), lines[0].Timestamp);
+            Assert.Equal(writtenAt.AddSeconds(-1), lines[1].Timestamp);
+            Assert.True(lines[0].Timestamp > lines[1].Timestamp);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
     }
 
     [Fact]

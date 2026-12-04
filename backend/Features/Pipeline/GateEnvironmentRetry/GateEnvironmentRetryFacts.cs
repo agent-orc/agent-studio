@@ -140,7 +140,10 @@ public static class GateEnvironmentRetryFactsReader
             lastAttemptAt,
             failedAt,
             now,
-            IsTransportFailure(integration));
+            IsTransportFailure(integration),
+            GateEvidenceFailure: IsGateEvidenceFailure(integration),
+            GateEvidenceParked: task.State == TaskStates.Escalated,
+            OomKilled: IsOomKilled(integration));
     }
 
     /// <summary>
@@ -155,6 +158,9 @@ public static class GateEnvironmentRetryFactsReader
     private static readonly string ShutdownCancellationReason =
         $"Gate cancelled: {GateCancellationReasons.Shutdown}.";
 
+    public static bool IsGateEvidenceFailure(TaskIntegrationStatus? integration)
+        => integration?.Failure?.Code == AcceptedIntegrationFailureCodes.GateEvidenceUndecidable;
+
     /// <summary>
     /// The failures "Retry integration" may replay against the same reviewed
     /// delivery: every gate-environment fault the ladder replays, the gate
@@ -165,12 +171,14 @@ public static class GateEnvironmentRetryFactsReader
     /// AGT-3964: a refused Dossier placement is replayable by the operator too.
     /// The replay runs the placement check again on the same reviewed concept
     /// delivery, so a refusal the check itself caused (AGT-3951) or an
-    /// operator-placed Dossier no longer needs a new agent round.
+    /// operator-placed Dossier no longer needs a new agent round. A Git command
+    /// timeout has already spent its automatic retries inside the integration.
     /// </summary>
     public static bool IsOperatorReplayable(TaskIntegrationStatus? integration)
         => IsGateEnvironmentFailure(integration)
            || IsTransportFailure(integration)
            || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.ServerCheckoutMissing, ReplayAvailable: true }
+           || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.GitCommandTimeout, ReplayAvailable: true }
            || integration?.Failure?.Code == AcceptedIntegrationFailureCodes.ConceptDossierRejected;
 
     /// <summary>
@@ -201,8 +209,18 @@ public static class GateEnvironmentRetryFactsReader
     /// </summary>
     public static bool IsTransportFailure(TaskIntegrationStatus? integration)
         => IsGateHostFailure(integration)
+           && !IsOomKilled(integration)
            && GateFailureTriagePolicy.ContainsTransportMarker(
                integration!.Failure!.Reason + "\n" + integration.Failure.EvidenceExcerpt);
+
+    public static bool IsOomKilled(TaskIntegrationStatus? integration)
+        => integration?.Failure?.Code == AcceptedIntegrationFailureCodes.GateEnvironmentFailure
+           && GateEnvironmentKinds.NamesOomKill(integration.Failure.Reason);
+
+    public static bool IsPersistentHostFailure(TaskIntegrationStatus? integration, string? gateFailureReason = null)
+        => (gateFailureReason is not null || IsGateEnvironmentFailure(integration))
+           && !IsTransportFailure(integration) && !IsServiceShutdownInterruption(integration)
+           && !IsOomKilled(integration) && !GateEnvironmentKinds.NamesOomKill(gateFailureReason);
 
     private static bool IsGateHostFailure(TaskIntegrationStatus? integration)
         => integration?.Failure?.Code is AcceptedIntegrationFailureCodes.GateEnvironmentFailure

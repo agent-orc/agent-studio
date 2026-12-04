@@ -46,7 +46,9 @@ card.
 **Rule.** A page with more than four sections gets an outline: one entry per
 section with the same count as the section, a jump on click, and a mark on the
 section in view. It is one sticky line above the sections on a narrow layout
-and a column beside them from 1180 px of page width.
+and a column beside them from 1180 px of page width. Tabbing through the
+sticky line scrolls each focused entry fully into view. Activating an entry
+jumps to its section and focuses the heading.
 
 - The outline replaces a separate summary strip: the counts are stated once.
 - The current entry reads the shared navigation tokens (`--studio-nav-active-*`).

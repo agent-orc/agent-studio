@@ -15,12 +15,26 @@ internal static class ResearchMagazineDeliverable
     {
         if (!task.TryGetProperty(Field, out var value) || value.ValueKind != JsonValueKind.Object)
             return null;
-        try { return value.Deserialize<MagazineDeliverableDeclaration>(TaskJsonFile.ReadOpts); }
+        MagazineDeliverableDeclaration? declaration;
+        try { declaration = value.Deserialize<MagazineDeliverableDeclaration>(TaskJsonFile.ReadOpts); }
         catch (JsonException ex)
         {
             SilentCatch.Note(ex, "Invalid Magazine declaration in task metadata.");
             return null;
         }
+        if (declaration is null) return null;
+
+        MagazinePublication? publication = null;
+        try
+        {
+            if (task.TryGetProperty(AcceptedResearchArticlePublisher.PublicationField, out var receipt))
+                publication = receipt.Deserialize<MagazinePublication>(TaskJsonFile.ReadOpts);
+        }
+        catch (JsonException ex)
+        {
+            SilentCatch.Note(ex, "Invalid Magazine publication receipt in task metadata.");
+        }
+        return declaration with { Publication = publication };
     }
 
     internal static MagazineAccess.Resolution Authorize(HttpContext context, MagazineDeliverableRequest request,
@@ -43,21 +57,22 @@ internal static class ResearchMagazineDeliverable
             string jobId, string? project, string? watchPath, AttachMagazineDeliverableRequest request,
             HttpContext context, ProjectRegistry projects, WorkspaceRegistry workspaces,
             PersonaCatalogue catalogue, TaskScannerService scanner, TaskMutationService mutations,
-            TaskFileHistoryService history) => Attach(jobId, project, watchPath, request, context,
-                projects, workspaces, catalogue, scanner, mutations, history, previewOnly: true));
+            TaskFileHistoryService history, AcceptedResearchArticlePublisher publisher) => Attach(jobId, project, watchPath, request, context,
+                projects, workspaces, catalogue, scanner, mutations, history, publisher, previewOnly: true));
 
         group.MapPut("/{jobId}/magazine-deliverable", (
             string jobId, string? project, string? watchPath, AttachMagazineDeliverableRequest request,
             HttpContext context, ProjectRegistry projects, WorkspaceRegistry workspaces,
             PersonaCatalogue catalogue, TaskScannerService scanner, TaskMutationService mutations,
-            TaskFileHistoryService history) => Attach(jobId, project, watchPath, request, context,
-                projects, workspaces, catalogue, scanner, mutations, history, previewOnly: false));
+            TaskFileHistoryService history, AcceptedResearchArticlePublisher publisher) => Attach(jobId, project, watchPath, request, context,
+                projects, workspaces, catalogue, scanner, mutations, history, publisher, previewOnly: false));
     }
 
     private static IResult Attach(string jobId, string? project, string? watchPath,
         AttachMagazineDeliverableRequest request, HttpContext context, ProjectRegistry projects,
         WorkspaceRegistry workspaces, PersonaCatalogue catalogue, TaskScannerService scanner,
-        TaskMutationService mutations, TaskFileHistoryService history, bool previewOnly)
+        TaskMutationService mutations, TaskFileHistoryService history, AcceptedResearchArticlePublisher publisher,
+        bool previewOnly)
     {
         var task = scanner.FindJob(jobId, TaskEndpointHelpers.ResolveWatchPath(projects, project, watchPath));
         if (task is null) return Results.NotFound();
@@ -69,6 +84,6 @@ internal static class ResearchMagazineDeliverable
         var resolved = Authorize(context, request.MagazineDeliverable, projects, workspaces, catalogue);
         if (resolved.Refusal is { } refusal) return refusal;
         return mutations.AttachMagazineDeliverable(task, request, resolved.Scope!.ToString(),
-            Actor(context), history, previewOnly);
+            Actor(context), history, publisher, previewOnly);
     }
 }

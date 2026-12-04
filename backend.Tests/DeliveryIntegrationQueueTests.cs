@@ -19,6 +19,7 @@ public sealed class DeliveryIntegrationQueueTests
     {
         var board = new DeliveryIntegrationQueueBoard();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var headStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var allowClear = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var timeout = TimeSpan.FromSeconds(30);
         var trains = new List<string[]>();
@@ -27,7 +28,11 @@ public sealed class DeliveryIntegrationQueueTests
             async request =>
             {
                 lock (integrated) integrated.Add(request.JobId);
-                if (request.JobId == "AGT-1") await release.Task;
+                if (request.JobId == "AGT-1")
+                {
+                    headStarted.TrySetResult();
+                    await release.Task;
+                }
                 return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged);
             },
             NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
@@ -43,6 +48,7 @@ public sealed class DeliveryIntegrationQueueTests
             queueBoard: board);
 
         var head = coordinator.EnqueueAsync(Request("AGT-1", 0));
+        await headStarted.Task.WaitAsync(timeout);
         var waiting = new[] { ("AGT-6", 6), ("AGT-3", 3), ("AGT-2", 2), ("AGT-5", 5), ("AGT-4", 4) }
             .Select(item => coordinator.EnqueueAsync(Request(item.Item1, item.Item2))).ToArray();
 
@@ -74,6 +80,42 @@ public sealed class DeliveryIntegrationQueueTests
             Assert.True(SpinWait.SpinUntil(() => board.ReadProject("project") is null, timeout),
                 "The drain did not clear the published project queue after reclaim.");
         }
+    }
+
+    [Fact]
+    public async Task Drain_retries_a_failed_admission_read_and_keeps_each_pending_train_member()
+    {
+        var failNextAdmission = false;
+        var failedReads = 0;
+        var conflictRecovery = new IntegrationConflictRecovery(
+            _ => null, (_, _, _) => false, _ => [], _ =>
+            {
+                if (failNextAdmission && Interlocked.Increment(ref failedReads) == 1)
+                    throw new IOException("Reservation facts are temporarily unavailable.");
+                return [];
+            });
+        var train = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new RemoteDeliveryIntegrationCoordinator(
+            _ => Task.FromResult(MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged)),
+            NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
+            planTrain: queue =>
+            {
+                train.TrySetResult(queue.Select(request => request.JobId).ToArray());
+                return Task.CompletedTask;
+            }, conflictRecovery: conflictRecovery)
+        {
+            HoldRetryDelay = TimeSpan.FromMilliseconds(10),
+        };
+        coordinator.HoldForStartupRecovery(TimeSpan.FromMinutes(1));
+        var old = coordinator.EnqueueAsync(Request("older-delivery", 0));
+        var recent = coordinator.EnqueueAsync(Request("just-settled", 1));
+        failNextAdmission = true;
+        coordinator.ReleaseStartupRecovery();
+
+        var timeout = TimeSpan.FromSeconds(10);
+        Assert.Equal(["older-delivery", "just-settled"], await train.Task.WaitAsync(timeout));
+        Assert.All(await Task.WhenAll(old, recent).WaitAsync(timeout),
+            result => Assert.Equal(MergeIntoIntegrationOutcome.Merged, result.Outcome));
     }
 
     [Fact]

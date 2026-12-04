@@ -341,11 +341,13 @@ public sealed partial class TaskServerStore
             var occupiedGrants = occupied.Coding + occupied.Post + occupied.LegacyGrantGates;
             var gateAdmission = GateGrantAdmissionPolicy.Decide(usesGrant && !physical, occupied.Gates, allocation, occupiedGrants);
             var reservation = await EvaluateHostReservationAsync(connection, transaction, hostId, request.ExecutorId,
-                ReservationRole.Gate, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct);
+                ReservationRole.Gate, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct,
+                physicalLaunchReady: request.PhysicalLaunchReady);
             if (!reservation.Admission.Admitted || (usesGrant && !physical && !gateAdmission.Admitted))
             {
                 response = new GateClaimResponse("empty", Message: reservation.Admission.Message ?? gateAdmission.Message,
-                    AdmissionReason: reservation.Admission.Reason ?? gateAdmission.Reason);
+                    AdmissionReason: reservation.Admission.Reason ?? gateAdmission.Reason,
+                    RuntimeCapacity: CapacityForRoleHost(capacity, hostId));
                 return;
             }
             var grantHalfCores = reservation.Grant?.HalfCores
@@ -438,7 +440,8 @@ public sealed partial class TaskServerStore
                         {
                             physicalPostMergeAdmission ??= (await EvaluateHostReservationAsync(connection, transaction,
                                 hostId, request.ExecutorId, ReservationRole.Gate, request.RuntimeCapacityAppliedVersion,
-                                capacity, occupied, ct, gateSubjectKind: candidate.Subject.Kind)).Admission;
+                                capacity, occupied, ct, gateSubjectKind: candidate.Subject.Kind,
+                                physicalLaunchReady: request.PhysicalLaunchReady)).Admission;
                             if (!physicalPostMergeAdmission.Admitted)
                             { quotaReason = physicalPostMergeAdmission.Message; continue; }
                         }
@@ -508,6 +511,7 @@ public sealed partial class TaskServerStore
                         ("$namespace", resourceNamespace), ("$portBase", portBase),
                         ("$grant", grantHalfCores), ("$allocation", allocationVersion),
                         ("$deadline", Iso(deadline)), ("$attempt", candidate.AttemptId));
+                    await SavePhysicalLaunchGrantAsync(connection, transaction, candidate.AttemptId, reservation.Grant, ct);
                     await AuditAsync(connection, transaction, actorId, "gate.claimed", "gate-attempt",
                         candidate.AttemptId, JsonSerializer.Serialize(new
                         {
@@ -521,7 +525,7 @@ public sealed partial class TaskServerStore
                     response = new GateClaimResponse("claimed", candidate.Subject, attempt,
                         new GateLease(leaseId, candidate.AttemptId, request.ExecutorId, request.InstanceId,
                             hostId, fence, 0, now, expiry, resourceNamespace, portBase,
-                            grantHalfCores, allocationVersion), quotaWarning);
+                            grantHalfCores, allocationVersion, reservation.Grant), quotaWarning);
                     return;
                 }
                 if (candidates.Count < pageSize) break;
@@ -548,6 +552,8 @@ public sealed partial class TaskServerStore
             await ExecuteAsync(connection, "UPDATE runners SET last_seen_at = $now WHERE id = $runner;", ct,
                 transaction, ("$now", Iso(UtcNow)), ("$runner", request.Authority.ExecutorId));
             lease = await ReadGateLeaseAsync(connection, transaction, attemptId, ct);
+            var physicalGrant = await ReadPhysicalLaunchGrantAsync(connection, transaction, attemptId, ct);
+            if (physicalGrant is not null) lease = lease with { PhysicalGrant = physicalGrant };
         }, ct);
         return lease!;
     }

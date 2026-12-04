@@ -266,7 +266,7 @@ public sealed class ProjectUrlPreviewProxyTests
         });
         var target = new Uri("https://changing.example/app");
         using var first = await connector.ConnectAsync(target, null, CancellationToken.None);
-        await Assert.ThrowsAsync<HttpRequestException>(() => connector.ConnectAsync(target, null, CancellationToken.None));
+        await Assert.ThrowsAsync<ProjectUrlDestinationDeniedException>(() => connector.ConnectAsync(target, null, CancellationToken.None));
         fail = true;
         await Assert.ThrowsAsync<HttpRequestException>(() => connector.ConnectAsync(target, null, CancellationToken.None));
         Assert.Equal([publicIp, publicIp], connections.Select(endpoint => endpoint.Address));
@@ -304,7 +304,7 @@ public sealed class ProjectUrlPreviewProxyTests
         // Even an approved localhost name cannot rebind to a private network.
         var connector = new ProjectUrlDestinationConnector((_, _) => Task.FromResult(new[] { IPAddress.Parse("10.0.0.5") }),
             (_, _) => throw new InvalidOperationException("Blocked endpoint connected"));
-        await Assert.ThrowsAsync<HttpRequestException>(() => connector.ConnectAsync(target, permission, CancellationToken.None));
+        await Assert.ThrowsAsync<ProjectUrlDestinationDeniedException>(() => connector.ConnectAsync(target, permission, CancellationToken.None));
     }
 
     [Fact]
@@ -372,19 +372,17 @@ public sealed class ProjectUrlPreviewProxyTests
     }
 
     [Fact]
-    [Trait("Category", "MachineBound")]
     public async Task Diagnostic_requests_carry_the_project_url_owner()
     {
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
-        var port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        var url = Project.Urls.Single() with { Url = $"http://127.0.0.1:{port}/app" };
+        var url = Project.Urls.Single() with { Url = "http://preview.example/app" };
+        var connector = new ProjectUrlDestinationConnector(
+            (_, _) => Task.FromResult<IPAddress[]>([IPAddress.Parse("93.184.216.34")]),
+            (_, _) => Task.FromResult<Stream>(new MemoryStream()));
         using var handler = new OwnerCheckingHandler(Project.Id, url.Id);
         using var client = new HttpClient(handler);
         using var processes = new ProjectUrlProcessService(NullLogger<ProjectUrlProcessService>.Instance,
-            new SingleClientFactory(client));
-        var result = await processes.ProbeAsync(Project, url, timeout.Token);
+            new SingleClientFactory(client), connector);
+        var result = await processes.ProbeAsync(Project, url, CancellationToken.None);
         Assert.Equal(ProjectUrlDiagnosisClasses.Running, result.Classification);
         Assert.Equal(1, handler.Requests);
     }

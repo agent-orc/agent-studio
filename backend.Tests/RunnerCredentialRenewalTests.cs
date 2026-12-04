@@ -186,6 +186,51 @@ public sealed class RunnerCredentialRenewalTests : IDisposable
     }
 
     [Fact]
+    public async Task Claims_prove_three_successors_and_stop_after_owner_revocation()
+    {
+        using var factory = CreateFactory();
+        using var ownerClient = factory.CreateClient(new() { BaseAddress = Origin });
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var owner = store.Bootstrap(new("renewal.owner", "a strong test password", null));
+        var enrolled = Enroll(store);
+        var path = WriteToken(enrolled.Secret);
+        using var host = NewHost(path, factory.Server.CreateHandler(), _clock);
+        var claim = new RunnerClaimRequest(enrolled.Runner.Id, enrolled.Runner.Name, "renewal-test", 123, "test");
+
+        for (var generation = 1; generation <= 3; generation++)
+        {
+            _clock.Advance(TimeSpan.FromMinutes(2));
+            using var install = await host.PostAsJsonAsync("/api/runner/claim", claim);
+            Assert.Equal(HttpStatusCode.OK, install.StatusCode);
+            var pending = Assert.Single(Assert.Single(store.ListRunners()).Credentials,
+                credential => credential.RenewalProvenAt is null && credential.PredecessorId is not null);
+            Assert.Null(pending.RenewalProvenAt);
+            Assert.True(Protocol.TryReadCredentialId(File.ReadAllText(path).Trim(), out var installed));
+            Assert.Equal(pending.Id, installed);
+
+            using var proof = await host.PostAsJsonAsync("/api/runner/claim", claim);
+            Assert.Equal(HttpStatusCode.OK, proof.StatusCode);
+            var credentials = Assert.Single(store.ListRunners()).Credentials;
+            Assert.Equal(generation + 1, credentials.Count);
+            Assert.All(credentials.Where(credential => credential.Id != installed),
+                predecessor => Assert.NotNull(predecessor.SupersededAt));
+            Assert.Equal(_clock.GetUtcNow().UtcDateTime,
+                Assert.Single(credentials, credential => credential.Id == installed).RenewalProvenAt);
+        }
+
+        using var revoke = new HttpRequestMessage(HttpMethod.Delete, $"/api/auth/runners/{enrolled.Runner.Id}");
+        revoke.Headers.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={owner.SessionToken}");
+        revoke.Headers.Add("Origin", Origin.GetLeftPart(UriPartial.Authority));
+        revoke.Headers.Add("Sec-Fetch-Site", "same-origin");
+        revoke.Headers.Add("X-CSRF-Token", owner.CsrfToken);
+        using var revoked = await ownerClient.SendAsync(revoke);
+        Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
+        using var denied = await host.PostAsJsonAsync("/api/runner/claim", claim);
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+        Assert.Equal(4, Assert.Single(store.ListRunners()).Credentials.Count);
+    }
+
+    [Fact]
     public async Task A_full_token_filesystem_preserves_the_live_file_and_reports_the_failure()
     {
         using var factory = CreateFactory();

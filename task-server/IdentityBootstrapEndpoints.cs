@@ -126,7 +126,9 @@ internal static class IdentityBootstrapEndpoints
             => await TaskServerEndpoints.InvokeAsync(async () =>
             {
                 var owner = await RequireOwnerAsync(context, store, bootstrap, ct);
-                return await store.CreateEnrolmentAsync(request, ActorOf(context, owner), ct);
+                context.Response.Headers.CacheControl = "no-store";
+                return await store.CreateEnrolmentAsync(request, ActorOf(context, owner), ct,
+                    StudioEndpoints.StudioSessionToken(context));
             }, StatusCodes.Status201Created));
 
         enrolments.MapPost("/{enrolmentId}/revoke", async (
@@ -175,20 +177,31 @@ internal static class IdentityBootstrapEndpoints
             => await TaskServerEndpoints.InvokeNullableAsync(async () =>
             {
                 var registration = await store.GetProjectRepositoryAsync(projectId, ct);
-                return registration is null
-                    ? null
-                    : new ProjectRepositoryStatusDto(
-                        registration, await store.ListProjectRepositoryProbesAsync(projectId, ct));
+                if (registration is null) return null;
+                var review = await store.GetProjectReviewPlanAsync(projectId, ct);
+                return new ProjectRepositoryStatusDto(registration,
+                    await store.ListProjectRepositoryProbesAsync(projectId, ct),
+                    await store.GetProjectPlacementAsync(projectId, ct),
+                    review?.Plan.Commands.Where(command => ReviewCommandKinds.IsAgent(command.ExecutionKind))
+                        .Select(command => command.ModelSelection?.Route.CliType ?? command.CliType ?? command.FileName)
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                    review?.Plan.RequireDifferentHostFailureDomain == true, store.RequiresHostProjectPolicy);
             }))
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
 
         // The runner id comes from the route; the authentication middleware
         // binds a runner principal to its own route runner id.
         api.MapPost("/runners/{runnerId}/project-probes/{projectId}", async (
-            string runnerId, string projectId, ProjectRepositoryProbeRequest request,
+            HttpContext context, string runnerId, string projectId, ProjectRepositoryProbeRequest request,
             TaskServerStore store, CancellationToken ct)
             => await TaskServerEndpoints.InvokeAsync(
-                () => store.RecordProjectRepositoryProbeAsync(projectId, runnerId, request, ct)))
+                async () =>
+                {
+                    var binding = await RunnerRouteAuthorization.RunnerBindingAsync(context, store);
+                    return await store.RecordProjectRepositoryProbeAsync(projectId, runnerId, request, ct,
+                        readOnly: binding?.Role == RunnerCredentialRoles.Review
+                            || binding?.Role is null && request.ObservedPushUrl is null && !request.PushSucceeded);
+                }))
             .RequireTaskServerScope(TaskServerScopes.RunsWrite);
     }
 

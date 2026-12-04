@@ -1,8 +1,7 @@
 /**
  * AGT-2716 — model-family migration catalog served by
  * `GET /api/cli/model-migrations`. Lists safe (and, in future, non-safe)
- * upgrades from a superseded model id to its current generation, e.g.
- * `claude-opus-4-8 -> claude-opus-5`. The orchestrator auto-applies
+ * upgrades from a superseded model id to its current generation. The orchestrator auto-applies
  * `safeAuto` entries for non-explicit task models at run admission; explicit
  * pins (card model, pipeline-step override) only ever see an offer through
  * this catalog — the backend never rewrites them silently.
@@ -16,6 +15,7 @@ export interface ModelMigrationEntry {
   to: string;
   family: string;
   safeAuto: boolean;
+  thinkingLevel?: string | null;
   reason: string;
 }
 

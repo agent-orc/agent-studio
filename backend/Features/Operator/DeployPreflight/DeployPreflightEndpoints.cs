@@ -3,7 +3,7 @@ using AgentStudio.Security;
 namespace AgentStudio.Operator;
 
 public sealed record DeployPlanRequest(string TargetVersion, int WindowMinutes = 30,
-    bool OverrideBlocker = false);
+    bool OverrideBlocker = false, DeployOperatorRequest? OperatorRequest = null);
 
 /// <summary>Read-only preflight and an expiring server-first update plan.</summary>
 public static class DeployPreflightEndpoints
@@ -30,7 +30,17 @@ public static class DeployPreflightEndpoints
                 return Results.BadRequest(new { error = "invalid-plan-window", minMinutes = 5, maxMinutes = 120 });
             var preflight = service.Check("deploy");
             if (!preflight.Allowed) return Results.Conflict(preflight);
-            try { return Results.Ok(await service.PlanAsync(request.TargetVersion, request.WindowMinutes, ct)); }
+            try
+            {
+                var plan = await service.PlanAsync(request.TargetVersion, request.WindowMinutes, ct);
+                if (request.OperatorRequest is { } proposed)
+                    plan = plan with
+                    {
+                        OperatorRequest = proposed,
+                        EvidenceGaps = proposed.EvidenceGaps(plan.TargetVersion, plan.CreatedAtUtc),
+                    };
+                return Results.Ok(plan);
+            }
             catch (HttpRequestException)
             {
                 return Results.Json(new { error = "task-server-version-unavailable" }, statusCode: 503);
