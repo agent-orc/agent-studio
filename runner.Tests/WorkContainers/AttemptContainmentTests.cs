@@ -249,6 +249,34 @@ public class AttemptContainmentTests
     }
 
     [Fact]
+    public void Scoped_reconciliation_releases_only_the_persisted_generation()
+    {
+        var launcher = new WorkContainerLauncherAuthority();
+        var old = Capability();
+        var other = Capability(old.Attempt with { Role = "review", AttemptId = "review-2", LeaseId = "review-lease" });
+        var oldToken = launcher.Issue(old);
+        var otherToken = launcher.Issue(other);
+        var owner = WorkResultOwner.From(old.Attempt);
+        var live = owner.Authority(live: true);
+
+        var daemon = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        WorkContainerLauncherResponse? Reconcile(string operation, WorkAttemptAuthority target) =>
+            WorkContainerLauncherCommand.Authenticate(
+                new(["capability", operation], null, daemon, Reconciliation: new(owner.Host, [target], target)),
+                LauncherContext(), launcher, daemon).Response;
+        Assert.Equal(0, Reconcile("reconcile-attempt", live)?.ExitCode);
+        Assert.NotNull(launcher.Resolve(oldToken));
+        Assert.NotNull(launcher.Resolve(otherToken));
+
+        var fenced = owner.Authority(live: false);
+        Assert.Equal(WorkContainerLauncherCommand.RefusedExitCode, Reconcile("reconcile", fenced)?.ExitCode);
+        Assert.Equal(0, Reconcile("reconcile-attempt", fenced)?.ExitCode);
+        Assert.Equal(0, Reconcile("reconcile-attempt", fenced)?.ExitCode);
+        Assert.Null(launcher.Resolve(oldToken));
+        Assert.NotNull(launcher.Resolve(otherToken));
+    }
+
+    [Fact]
     public async Task Trusted_reconciliation_can_reap_an_orphan_after_attempt_revocation()
     {
         using var state = new TempDir();

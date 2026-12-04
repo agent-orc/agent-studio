@@ -15,6 +15,7 @@ public sealed class RemoteReviewExecutor
     private readonly TaskServerClient _client;
     private readonly ReviewStateStore _state;
     private readonly Action<string> _log;
+    private readonly TimeProvider _clock;
     private readonly object _slotGate = new();
     private readonly SemaphoreSlim _authorityOperationGate = new(1, 1);
 
@@ -56,12 +57,14 @@ public sealed class RemoteReviewExecutor
         RunnerOptions options,
         TaskServerClient client,
         ReviewStateStore state,
-        Action<string> log)
+        Action<string> log,
+        TimeProvider? clock = null)
     {
         _options = options;
         _client = client;
         _state = state;
         _log = log;
+        _clock = clock ?? TimeProvider.System;
     }
 
     public async Task<int> RunClaimedAsync(ReviewClaimResponse claim, CancellationToken shutdown)
@@ -278,8 +281,10 @@ public sealed class RemoteReviewExecutor
         var attempt = slot.Claim.Attempt!;
         var subject = slot.Claim.Subject!;
         var lease = slot.Claim.Lease!;
-        var workerStarted = slot.ProcessId is not null || DurableReviewProcess.HasCompleted(slot)
-            || WorkContainerResultSpool.For(slot) is { IsPending: true } or { IsMissing: true };
+        var containerSpool = WorkContainerResultSpool.For(slot);
+        if (containerSpool.OwnsAttempt)
+            return await RunContainerAsync(slot, workspace, containerSpool, shutdown);
+        var workerStarted = slot.ProcessId is not null || DurableReviewProcess.HasCompleted(slot);
 
         // Adoption verifies before the first heartbeat. A handed-off lease that
         // the Task Server no longer honours must be repaired now, while the
@@ -303,36 +308,6 @@ public sealed class RemoteReviewExecutor
         var heartbeat = RenewLoopAsync(attempt.TaskId, heartbeatStop.Token);
         try
         {
-            // A completed persisted slot is terminal work from the previous
-            // daemon generation. Reporting it must never materialize or launch
-            // another worker under the adopted fence.
-            var containerSpool = WorkContainerResultSpool.For(slot);
-            if (containerSpool.IsPending || containerSpool.IsMissing)
-            {
-                await _authorityOperationGate.WaitAsync(shutdown);
-                try
-                {
-                    if (WorkResultOwner.From(slot with { Claim = slot.Claim with { Lease = _authority.Lease } }) != WorkResultOwner.From(slot))
-                        throw new InvalidDataException("Review authority changed before container result recovery.");
-                }
-                finally { _authorityOperationGate.Release(); }
-                await WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir,
-                    WorkResultOwner.From(slot), subject.ExpectedResultSha, shutdown);
-                if (!containerSpool.IsExported && !containerSpool.IsAcknowledged)
-                    return await FinalizeInfrastructureAsync(slot, workspace, "ExecutorRestarted",
-                        WorkContainerResultSpool.MissingResultReason, shutdown, WorkResultOwner.From(slot));
-            }
-            if (containerSpool.ReadExport() is { } exported)
-            {
-                if (exported.Input.Owner != WorkResultOwner.From(slot) || exported.Input.InputSha != subject.ExpectedResultSha)
-                    throw new InvalidDataException("Container report does not match the durable review claim.");
-                var result = exported.Payload.Review!;
-                if (result.Evidence?.Workspace is { } proof &&
-                    (proof.RepositoryId != subject.RepositoryId || proof.ExpectedResultSha != subject.ExpectedResultSha))
-                    throw new InvalidDataException("Container report proof does not match the review subject.");
-                slot = SaveSlot(slot with { Phase = "finalizing" });
-                return await FinalizeResultAsync(slot, workspace, result, shutdown, exported.Input.Owner);
-            }
             if (reattach && DurableReviewProcess.HasCompleted(slot))
             {
                 var completedResult = DurableReviewProcess.Attach(slot).ReadResult();
@@ -543,6 +518,103 @@ public sealed class RemoteReviewExecutor
                 _log($"review heartbeat stopped with error: {exception.Message}");
             }
         }
+    }
+
+    private async Task<int> RunContainerAsync(PersistedReviewSlot slot, RemoteReviewWorkspace workspace,
+        WorkContainerResultSpool spool, CancellationToken shutdown)
+    {
+        var attempt = slot.Claim.Attempt!;
+        var subject = slot.Claim.Subject!;
+        var owner = WorkResultOwner.From(slot);
+        var interval = TimeSpan.FromSeconds(Math.Max(5, _options.HeartbeatSeconds));
+        var authority = DurableLeaseAuthority.Open(slot.WorkerDirectory, slot.Claim.Lease!.ExpiresAt,
+            interval, initiallyConfirmed: false, () => _clock.GetUtcNow().UtcDateTime, honorHandoffRenewal: true);
+        using var observe = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        var heartbeat = RenewContainerAuthorityAsync(authority, interval, observe);
+        try
+        {
+            await authority.WaitForConfirmedAsync(observe.Token);
+            await WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir, owner,
+                subject.ExpectedResultSha, observe.Token, authority.WaitForConfirmedAsync);
+            if (spool.IsAcknowledged)
+                return await RetryAcceptedReviewCleanupAsync(slot, shutdown, workspace);
+            if (spool.ReadExport() is not { } exported)
+                return await FinalizeInfrastructureAsync(slot, workspace, "ExecutorRestarted",
+                    WorkContainerResultSpool.MissingResultReason, observe.Token, owner);
+
+            if (exported.Input.Owner != owner || exported.Input.InputSha != subject.ExpectedResultSha)
+                throw new InvalidDataException("Container report does not match the durable review claim.");
+            var result = exported.Payload.Review!;
+            if (result.Evidence?.Workspace is { } proof &&
+                (proof.RepositoryId != subject.RepositoryId || proof.ExpectedResultSha != subject.ExpectedResultSha))
+                throw new InvalidDataException("Container report proof does not match the review subject.");
+            return await FinalizeResultAsync(SaveSlot(slot with { Phase = "finalizing" }),
+                workspace, result, observe.Token, owner);
+        }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
+        {
+            await HandOffAsync(attempt);
+            return 0;
+        }
+        catch (Exception ex) when (observe.IsCancellationRequested || _clock.GetUtcNow().UtcDateTime >= authority.StopBeforeUtc)
+        {
+            _log($"review container authority ended attempt={slot.AttemptId}: {ex.Message}");
+            await WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir, owner, subject.ExpectedResultSha,
+                CancellationToken.None, abandon: true);
+            // Reconcile report acknowledgement or invalid authority through the
+            // existing review slot pass. The spool prevents a same-fence relaunch.
+            return 3;
+        }
+        finally
+        {
+            observe.Cancel();
+            await heartbeat;
+        }
+    }
+
+    private async Task RenewContainerAuthorityAsync(DurableLeaseAuthority authority, TimeSpan interval,
+        CancellationTokenSource observe)
+    {
+        var ct = observe.Token;
+        try
+        {
+            while (!ct.IsCancellationRequested)
+            {
+                var remaining = authority.StopBeforeUtc - _clock.GetUtcNow().UtcDateTime;
+                if (remaining <= TimeSpan.Zero) break;
+                using var renewal = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                renewal.CancelAfter(remaining);
+                try
+                {
+                    await _authorityOperationGate.WaitAsync(renewal.Token);
+                    try { await RenewOnceAsync(_options.TtlSeconds, renewal.Token, exactContainerAuthority: true); }
+                    finally { _authorityOperationGate.Release(); }
+                    if (_clock.GetUtcNow().UtcDateTime >= authority.StopBeforeUtc) break;
+                    authority.Confirm(_authority.Lease.ExpiresAt, "exact review container lease renewed");
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested &&
+                    (ex is HttpRequestException or TaskCanceledException
+                    || ex is TaskServerException && IsAmbiguousAuthorityMutation(ex)))
+                {
+                    authority.MarkUncertain("review container lease renewal unavailable");
+                    _log($"review container lease renewal will retry: {ex.Message}");
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested)
+                {
+                    _log($"review container lease rejected: {ex.Message}");
+                    break;
+                }
+                remaining = authority.StopBeforeUtc - _clock.GetUtcNow().UtcDateTime;
+                if (remaining <= TimeSpan.Zero) break;
+                await Task.Delay(remaining < interval ? remaining : interval, _clock, ct);
+            }
+            if (!ct.IsCancellationRequested)
+            {
+                authority.Reject("review container authority ended");
+                observe.Cancel();
+            }
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
     }
 
     private async Task<int> FinalizeResultAsync(
@@ -762,7 +834,7 @@ public sealed class RemoteReviewExecutor
                     authorityAdvanced = !SameAuthority(lease, _authority.Lease);
                     var transportFailure = exception is HttpRequestException or TaskCanceledException;
                     var authorityRecovered = false;
-                    if (!authorityAdvanced
+                    if (!authorityAdvanced && containerOwner is null
                         && ReviewLeaseRecoveryPolicy.IsRecoverableReportAuthorityRejection(
                             taskServer?.StatusCode,
                             taskServer?.ErrorCode))
@@ -882,7 +954,7 @@ public sealed class RemoteReviewExecutor
         slot = SaveSlot(slot with { Phase = "report-accepted" });
         if (containerOwner is not null)
             WorkContainerResultSpool.For(slot).Acknowledge();
-        if (slot.Claim.PhysicalGrant?.Limits is not null)
+        if (containerOwner is not null || slot.Claim.PhysicalGrant?.Limits is not null)
         {
             var status = await RetryAcceptedReviewCleanupAsync(slot, ct, workspace);
             return status != 0 ? status : acceptedReport.Outcome == "Pass" ? 0
@@ -943,6 +1015,8 @@ public sealed class RemoteReviewExecutor
         CancellationToken cancellationToken, RemoteReviewWorkspace? workspace = null)
     {
         var lease = slot.Claim.Lease!;
+        await WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir, WorkResultOwner.From(slot),
+            slot.Claim.Subject!.ExpectedResultSha, cancellationToken, abandon: true);
         WorkContainerResultSpool.For(slot).Acknowledge();
         ReleaseWorkerCgroup(slot);
         workspace ??= new RemoteReviewWorkspace(_options, slot.Claim.Subject!, lease, _log);
@@ -1068,7 +1142,7 @@ public sealed class RemoteReviewExecutor
     /// Renews the current lease and adopts the server's answer, so the persisted
     /// slot carries a live expiry for the next reconciliation pass.
     /// </summary>
-    private async Task RenewOnceAsync(int ttlSeconds, CancellationToken ct)
+    private async Task RenewOnceAsync(int ttlSeconds, CancellationToken ct, bool exactContainerAuthority = false)
     {
         var lease = _authority.Lease;
         var sequence = Interlocked.Increment(ref _renewSequence);
@@ -1083,6 +1157,9 @@ public sealed class RemoteReviewExecutor
                 ttlSeconds,
                 AuthorityEpoch: lease.AuthorityEpoch),
             ct);
+        if (exactContainerAuthority && (!SameAuthority(lease, renewed) || lease.AttemptId != renewed.AttemptId
+            || lease.SubjectId != renewed.SubjectId || lease.HostId != renewed.HostId))
+            throw new InvalidDataException("Review container lease identity changed.");
         _authority.Rebind(_authority.Attempt, renewed);
         if (BeforeAuthorityPersistOverride is not null) await BeforeAuthorityPersistOverride();
         ReviewReClaimRequest? disprovedPendingReClaim;
@@ -1469,7 +1546,8 @@ public sealed class RemoteReviewExecutor
         await _authorityOperationGate.WaitAsync(CancellationToken.None);
         try
         {
-            await RenewOnceAsync(_options.HandoffLeaseTtlSeconds, CancellationToken.None);
+            await RenewOnceAsync(_options.HandoffLeaseTtlSeconds, CancellationToken.None,
+                exactContainerAuthority: WorkContainerResultSpool.For(_slot).OwnsAttempt);
             _log(
                 $"review handoff lease extended attempt={attemptId} " +
                 $"fence={_authority.Lease.Fence} " +

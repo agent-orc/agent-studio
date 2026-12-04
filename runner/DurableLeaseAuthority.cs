@@ -78,7 +78,8 @@ public sealed class DurableLeaseAuthority
         DateTime leaseExpiresAt,
         TimeSpan uncertaintyMargin,
         bool initiallyConfirmed,
-        Func<DateTime>? utcNow = null)
+        Func<DateTime>? utcNow = null,
+        bool honorHandoffRenewal = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(workerDirectory);
         Directory.CreateDirectory(workerDirectory);
@@ -104,6 +105,15 @@ public sealed class DurableLeaseAuthority
             }
             else
             {
+                // Handoff saves the renewed lease in the slot before it
+                // updates the authority file. Either write can survive a crash.
+                var expires = leaseExpiresAt.ToUniversalTime();
+                if (honorHandoffRenewal && expires > persisted.LeaseExpiresAtUtc)
+                    persisted = persisted with
+                    {
+                        LeaseExpiresAtUtc = expires,
+                        StopBeforeUtc = ComputeStopBefore(expires, uncertaintyMargin),
+                    };
                 snapshot = persisted with
                 {
                     State = "uncertain",
@@ -205,6 +215,7 @@ public sealed class DurableLeaseAuthority
 
     public async Task WaitForConfirmedAsync(CancellationToken ct)
     {
+        ct.ThrowIfCancellationRequested();
         Task wait;
         lock (_gate)
         {

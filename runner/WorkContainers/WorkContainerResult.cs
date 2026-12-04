@@ -8,6 +8,8 @@ namespace AgentRunner.WorkContainers;
 
 internal sealed record WorkResultOwner(string Host, string Role, string Attempt, string Lease, long Fence, long Epoch)
 {
+    internal WorkAttemptAuthority Authority(bool live) => new(Attempt, Lease, Fence, live, Epoch);
+
     internal static WorkResultOwner From(WorkContainerAttempt attempt) =>
         new(attempt.HostId, attempt.Role, attempt.AttemptId, attempt.LeaseId, attempt.Fence, attempt.AuthorityEpoch);
 
@@ -92,16 +94,25 @@ internal sealed record WorkResultPayload(
 internal sealed class WorkContainerResultSpool(string stateDirectory, WorkResultOwner owner)
 {
     internal sealed record Intent(WorkResultOwner Owner, string InputSha, string Image,
-        WorkContainerSourceLineage? SourceLineage, string RepositoryKey, int Uid, WorkContainerLimits Limits, string? Capability);
+        WorkContainerSourceLineage? SourceLineage, string RepositoryKey, int Uid, WorkContainerLimits Limits, string? Capability,
+        string? ContainerName = null, string? RepositorySource = null,
+        string? CredentialIssuanceId = null, DateTime CredentialExpiresAt = default,
+        string? CredentialRevocation = null, bool CredentialDeletionRecorded = false,
+        bool RuntimeRemoved = false)
+    {
+        internal Intent ResultIdentity() => new(Owner, InputSha, Image, SourceLineage, RepositoryKey, Uid, Limits, null);
+    }
     internal sealed record Export(Intent Input, int ExitCode, WorkResultPayload Payload);
-    internal sealed record MissingExport(Intent Input, int ExitCode);
+    internal sealed record MissingExport(Intent Input, int? ExitCode);
     internal const string MissingResultReason = "Container stopped before producing a recoverable export.";
 
     private const UnixFileMode PrivateDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     private readonly string _directory = Path.Combine(stateDirectory, "result-spool",
         Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(owner, WorkResultPayload.Json))));
 
-    internal static string StateDirectory(string runnerState) => Path.Combine(runnerState, "work-containers");
+    internal static string StateDirectory(string runnerState) =>
+        Environment.GetEnvironmentVariable(WorkContainerSettings.StateDirectoryVariable) is { Length: > 0 } directory
+            ? directory : Path.Combine(runnerState, "work-containers");
     internal static WorkContainerResultSpool For(PersistedRunnerSlot slot) =>
         new(StateDirectory(Path.GetDirectoryName(slot.WorkerDirectory)!), WorkResultOwner.From(slot));
 
@@ -112,6 +123,7 @@ internal sealed class WorkContainerResultSpool(string stateDirectory, WorkResult
     internal bool IsExported => File.Exists(ExportPath);
     internal bool IsMissing => File.Exists(MissingPath);
     internal bool IsAcknowledged => File.Exists(AckPath);
+    internal bool OwnsAttempt => IsPending || IsExported || IsMissing || IsAcknowledged;
     private string IntentPath => Path.Combine(_directory, "intent.json");
     private string ExportPath => Path.Combine(_directory, "export.json");
     private string MissingPath => Path.Combine(_directory, "missing-export.json");
@@ -157,7 +169,7 @@ internal sealed class WorkContainerResultSpool(string stateDirectory, WorkResult
     internal void Store(Intent intent, int exitCode, string wire)
     {
         var payload = WorkResultPayload.Parse(wire, owner, intent.InputSha);
-        var exported = new Export(intent with { Capability = null }, exitCode, payload);
+        var exported = new Export(intent.ResultIdentity(), exitCode, payload);
         if (payload.Coding is { } coding && coding.ExitCode != exitCode)
             throw new InvalidDataException("Coding result exit code disagrees with the runtime.");
         Write(ExportPath, exported);
@@ -169,16 +181,17 @@ internal sealed class WorkContainerResultSpool(string stateDirectory, WorkResult
         if (OperatingSystem.IsLinux()) SyncDirectory(_directory);
     }
 
-    internal void RecordMissing(Intent input, int exitCode)
+    internal void RecordMissing(Intent input, int? exitCode)
     {
-        Write(MissingPath, new MissingExport(input with { Capability = null }, exitCode));
+        Write(MissingPath, new MissingExport(input.ResultIdentity(), exitCode));
         ConfirmExportDurable();
     }
 
     internal void FinishCleanup()
     {
-        File.Delete(IntentPath);
         File.Delete(StartedPath);
+        File.Delete(IntentPath);
+        ConfirmExportDurable();
     }
 
     // Keep an acknowledgement tombstone so a repeated executor call cannot launch again.

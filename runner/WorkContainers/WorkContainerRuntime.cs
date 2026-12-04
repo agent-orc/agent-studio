@@ -104,7 +104,10 @@ public sealed class CliWorkContainerRuntime(string runtime, string? launcher = n
             return await ProcessRunner.RunAsync(runtime, arguments, stdin: stdin, clearEnvironment: stdin is not null, ct: ct);
         var capability = daemon ? null : WorkContainerLauncherSession.CurrentToken;
         capability ??= await WorkContainerLauncherCommand.ReadDaemonCapabilityAsync(ct);
-        return await WorkContainerLauncherClient.RunAsync(launcher, arguments, stdin, ct, capability);
+        var result = await WorkContainerLauncherClient.RunAsync(launcher, arguments, stdin, ct, capability);
+        if (result.ExitCode == WorkContainerLauncherClient.UnavailableExitCode)
+            throw new IOException(result.StdErr);
+        return result;
     }
 
     public async Task<WorkRuntimeResult> InjectGitTokenAsync(string container, string token, CancellationToken ct)
