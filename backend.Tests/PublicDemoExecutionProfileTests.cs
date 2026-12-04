@@ -243,8 +243,9 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // Like the run-target routes they serve host work, so public demo denies both.
         // AGT-4306 adds Decision Desk accept and accept-with-reason on Start,
         // and send-back on Continue.
+        // Commissioning a Ready research card also crosses Start admission.
         // AGT-4499 adds replanning of a queued review attempt on Review.
-        Assert.Equal(175, routes.Count);
+        Assert.Equal(176, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -325,6 +326,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/workspaces/{workspaceId}/decision-rules/versions/{versionId}/rollback", ExecutionAdmissionPath.Continue),
             ("/api/v1/orchestration/host-decisions", ExecutionAdmissionPath.Start),
             ("/api/v1/orchestration/decision-jobs", ExecutionAdmissionPath.Start),
+            ("/api/workspaces/{id}/personas/{personaId}/research-card", ExecutionAdmissionPath.Start),
             ("/api/runner/personas/claim", ExecutionAdmissionPath.Claim),
             ("/api/runner/personas/complete", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
@@ -378,7 +380,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             new Dictionary<ExecutionAdmissionPath, int>
             {
                 [ExecutionAdmissionPath.Claim] = 15,
-                [ExecutionAdmissionPath.Start] = 42,
+                [ExecutionAdmissionPath.Start] = 43,
                 [ExecutionAdmissionPath.Continue] = 40,
                 [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 9,

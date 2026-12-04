@@ -180,6 +180,8 @@ public static class RoutePermissionCatalog
         void BodyEnvironment(string methods, string permission, string pattern, string field)
             => rules.Add(new Rule(methods, Split(pattern), new RequiredPermissionMetadata(permission, EnvironmentBodyField: field)));
 
+        Add("POST", IamPermissions.MagazineRead, "/api/magazine/{}/{}/" + AgentStudio.Magazine.MagazineEndpoints.ReadStateSuffix);
+
         // --- Anonymous, own session, and access administration -------------
         // The move tool reads this health probe from inside the API container;
         // the endpoint itself rejects non-loopback callers before returning host facts.
@@ -403,6 +405,7 @@ public static class RoutePermissionCatalog
         Under("POST", IamPermissions.ProjectCardsWrite, "/api/projects/{}/operator-admission/{}", "preview");
         Under("POST", IamPermissions.ProjectCardsReview, "/api/projects/{}/operator-admission/{}", "rating");
         Under("POST", IamPermissions.ProjectSettingsWrite, "/api/projects/{}/operator-admission/{}", "enable", "disable");
+        Under("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-recovery", "observe", "{}/withdraw");
         Under("W", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-admission/route-change", "requests", "requests/{}/{}");
         Under("R", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-admission/route-change", "requests/{}");
         Under("POST", IamPermissions.ProjectRunsOperate, "/api/projects/{}/operator-admission/{}", "permits/{}/apply", "permits/{}/undo");

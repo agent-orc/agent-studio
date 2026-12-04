@@ -30,6 +30,8 @@ public sealed class IntegrationConflictRecovery
     private readonly Func<RemoteDeliveryIntegrationRequest, string, IReadOnlyList<string>, bool> _touches;
     private readonly Func<RemoteDeliveryIntegrationRequest, IReadOnlyList<string>?> _paths;
     private readonly Func<RemoteDeliveryIntegrationRequest, IReadOnlyList<TaskInfo>> _cards;
+    private readonly IntegrationConflictOwnership? _ownership;
+    private readonly TaskScannerService? _scanner;
 
     private readonly TimelineLog? _timeline;
 
@@ -40,7 +42,10 @@ public sealed class IntegrationConflictRecovery
             request => git.DeliveryChangedPaths(Repository(git, request), Sha(request), request.IntegrationBranch),
             request => string.IsNullOrWhiteSpace(request.WatchPath) ? []
                 : scanner.ScanAutomationJobsWithArchive(request.WatchPath), timeline)
-    { }
+    {
+        _ownership = new IntegrationConflictOwnership(scanner);
+        _scanner = scanner;
+    }
 
     private static string Repository(GitService git, RemoteDeliveryIntegrationRequest request)
         => git.ResolveRepoRootForWatchPath(request.WatchPath) ?? request.WatchPath ?? string.Empty;
@@ -99,6 +104,10 @@ public sealed class IntegrationConflictRecovery
 
     internal MergeIntoIntegrationResult? Replay(RemoteDeliveryIntegrationRequest request)
     {
+        if (_scanner?.FindJob(request.JobId, request.WatchPath) is { } card
+            && _ownership?.ForDelivery(card, request.IntegrationBranch) is { } conflict
+            && (conflict.Publication is not null || conflict.Candidate is not null))
+            return null;
         var receipt = Read(request.JobFolderPath, out var unreadable);
         if (unreadable)
             return MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.IntegrationError,
@@ -241,7 +250,8 @@ public sealed class IntegrationConflictRecovery
         var reservations = new List<IntegrationRecoveryReservation>();
         foreach (var card in _cards(request))
         {
-            if (ReadReservation(card) is not { } receipt || !targets.Contains(receipt.Target)) continue;
+            if (ReadReservation(card) is not { } receipt || !targets.Contains(receipt.Target)
+                || _ownership?.ClaimHold(card, receipt.Target) is not null) continue;
             if (owners.Contains((card.Id, receipt.Target)) || HasActiveConflictRound(card))
             {
                 reservations.Add(new(card.Id, receipt.Target, receipt.OriginalDeliveredAtUtc,

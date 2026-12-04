@@ -14,6 +14,7 @@ public static class AcceptedIntegrationFailureCodes
     public const string MergeConflict = "merge-conflict";
     public const string DeliveryGateFailed = "delivery-gate-failed";
     public const string BuildGateFailed = "build-gate-failed";
+    public const string GateEvidenceUndecidable = "gate-evidence-undecidable";
     public const string SourceNeedsRebase = "source-needs-rebase";
     public const string ReviewedAttributionPending = "reviewed-attribution-pending";
     public const string DeliveryAttributionAmbiguous = "delivery-attribution-ambiguous";
@@ -78,9 +79,13 @@ public static class AcceptedIntegrationFailureCodes
     /// </summary>
     public const string GitCredentialUnavailable = "git-credential-unavailable";
 
+    /// <summary>A Git command exhausted its delivery integration timeout budget.</summary>
+    public const string GitCommandTimeout = "integration-git-command-timeout";
+
     /// <summary>The typed code of a failed integration-branch sync.</summary>
-    public static string ForBranchSync(string? error)
-        => RunFailureClassifier.IsGitCredentialRefusal(error) ? GitCredentialUnavailable : BranchSyncFailed;
+    public static string ForBranchSync(IntegrationBranchSyncResult sync)
+        => sync.GitTimedOut ? GitCommandTimeout
+            : RunFailureClassifier.IsGitCredentialRefusal(sync.Error) ? GitCredentialUnavailable : BranchSyncFailed;
 
     /// <summary>
     /// The main/develop lineage forbids advancing the release line (main is not
@@ -231,6 +236,14 @@ public static class AcceptedIntegrationFailurePolicy
                     verdictSummary,
                     "The build gate rejected the merged result."),
                 RebaseRecoveryAvailable: false),
+            AcceptedIntegrationFailureCodes.GateEvidenceUndecidable => new AcceptedIntegrationFailure(
+                code,
+                "Merge gate evidence inconclusive",
+                FirstNonBlank(reason, verdictSummary, "The merge gate failure has inconclusive evidence."),
+                RebaseRecoveryAvailable: false)
+            {
+                ReplayAvailable = true,
+            },
             AcceptedIntegrationFailureCodes.DeliveryGateFailed => new(
                 code,
                 "Delivery gate failed",
@@ -347,6 +360,16 @@ public static class AcceptedIntegrationFailurePolicy
                     verdictSummary,
                     "The integration branch could not be fetched because the Git credential for origin was missing or refused."),
                 RebaseRecoveryAvailable: false),
+            AcceptedIntegrationFailureCodes.GitCommandTimeout => new(
+                code,
+                "Integration Git command timed out",
+                FirstNonBlank(reason, verdictSummary, "A Git command timed out during delivery integration."),
+                RebaseRecoveryAvailable: false,
+                FailureClass: RunFailureClass.Infrastructure,
+                FailureSignature: code)
+            {
+                ReplayAvailable = true,
+            },
             AcceptedIntegrationFailureCodes.LineageBlocked => new(
                 code,
                 "Lineage blocked",
@@ -422,7 +445,7 @@ public static class AcceptedIntegrationFailurePolicy
                 RunFailureSignatures.GatePreparationCacheTorn,
                 "The gate's private NuGet preparation cache was torn before verification completed.");
         }
-        return failure with
+        return code == AcceptedIntegrationFailureCodes.GitCommandTimeout ? failure : failure with
         {
             FailureClass = classified.Class,
             FailureSignature = classified.Signature,
@@ -491,6 +514,7 @@ public static class AcceptedIntegrationFailurePolicy
             AcceptedIntegrationFailureCodes.MergeConflict => AcceptedIntegrationFailureCodes.MergeConflict,
             AcceptedIntegrationFailureCodes.DeliveryGateFailed => AcceptedIntegrationFailureCodes.DeliveryGateFailed,
             AcceptedIntegrationFailureCodes.BuildGateFailed => AcceptedIntegrationFailureCodes.BuildGateFailed,
+            AcceptedIntegrationFailureCodes.GateEvidenceUndecidable => AcceptedIntegrationFailureCodes.GateEvidenceUndecidable,
             AcceptedIntegrationFailureCodes.SourceNeedsRebase => AcceptedIntegrationFailureCodes.SourceNeedsRebase,
             AcceptedIntegrationFailureCodes.ReviewedAttributionPending => AcceptedIntegrationFailureCodes.ReviewedAttributionPending,
             AcceptedIntegrationFailureCodes.DeliveryAttributionAmbiguous => AcceptedIntegrationFailureCodes.DeliveryAttributionAmbiguous,
@@ -508,6 +532,7 @@ public static class AcceptedIntegrationFailurePolicy
             AcceptedIntegrationFailureCodes.ServerCheckoutMissing => AcceptedIntegrationFailureCodes.ServerCheckoutMissing,
             AcceptedIntegrationFailureCodes.BranchSyncFailed => AcceptedIntegrationFailureCodes.BranchSyncFailed,
             AcceptedIntegrationFailureCodes.GitCredentialUnavailable => AcceptedIntegrationFailureCodes.GitCredentialUnavailable,
+            AcceptedIntegrationFailureCodes.GitCommandTimeout => AcceptedIntegrationFailureCodes.GitCommandTimeout,
             AcceptedIntegrationFailureCodes.LineageBlocked => AcceptedIntegrationFailureCodes.LineageBlocked,
             AcceptedIntegrationFailureCodes.RebaseAttributionFailed => AcceptedIntegrationFailureCodes.RebaseAttributionFailed,
             AcceptedIntegrationFailureCodes.IntegrationRefUnresolved => AcceptedIntegrationFailureCodes.IntegrationRefUnresolved,

@@ -1,3 +1,5 @@
+extern alias RunnerAssembly;
+
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -18,6 +20,8 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 using Xunit;
+
+using Runner = RunnerAssembly::AgentRunner;
 
 namespace TaskServer.Tests;
 
@@ -324,6 +328,116 @@ public sealed class RunnerCredentialBindingTests
 
         Assert.Equal(alphaTask.TaskId, claim.Task!.TaskId);
         Assert.Equal("empty", second.Status);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task V1_completion_outbox_survives_interruption_before_send_or_after_commit(bool commit)
+    {
+        using var temp = new TempDirectory();
+        await using var server = new BoundServer(temp.Path);
+        var (alpha, _) = await server.SeedProjectsAsync();
+        await server.CreateTaskAsync(alpha.ProjectId, "Completed delivery");
+        await server.SetPolicyAsync("host-a", alpha.ProjectId);
+        var coder = await server.CreateRunnerAsync("coder", RunnerCredentialRoles.Coding, "host-a");
+        using var runner = server.Client(coder.Credential);
+        await RegisterAsync(runner, Coding("coder", "host-a"));
+        var claim = await ClaimAsync(runner, "coder");
+        var lease = claim.Lease!;
+        var authority = new Runner.RunOutboxAuthority(claim.Run!.RunId, claim.Task!.TaskKey,
+            lease.RunnerId, lease.InstanceId, lease.LeaseId, lease.Fence);
+        var workDir = Path.Combine(temp.Path, "work");
+        var options = new Runner.RunnerOptions
+        {
+            ServerUrl = runner.BaseAddress!.ToString(), RunnerId = lease.RunnerId,
+            RunnerName = "coder", Hostname = "host-a", WorkDir = workDir,
+            StateDir = Path.Combine(temp.Path, "runner-state"), BackendName = "task-server", BaseBranch = "main",
+        };
+        var root = Path.Combine(workDir, "outbox");
+        var outbox = Runner.DurableRunOutbox.Open(root, authority);
+        var evidence = Runner.RemoteTaskRunner.AttemptEvidenceDir(workDir, authority.TaskKey, authority.RunId);
+        Directory.CreateDirectory(evidence);
+        var bytes = Encoding.UTF8.GetBytes("Evidence survived the worker.");
+        await File.WriteAllBytesAsync(Path.Combine(evidence, "evidence.txt"), bytes);
+        var manifest = Runner.RemoteTaskRunner.BuildArtifactManifest([
+            new Runner.ArtifactManifestEntry("results/evidence.txt",
+                Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant(), bytes.Length),
+        ]);
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var envelope = new ImmutableResultEnvelope(RepositoryId, authority.RunId, new string('1', 40), ResultSha,
+            FencedGitRefs.ImmutableResult(authority.RunId, authority.Fence, ResultSha), null, manifest.Digest,
+            RepositoryUrl: "https://example.invalid/product.git");
+        outbox.Enqueue("run-context", JsonSerializer.Serialize(
+            new Runner.DurableRunContextPayload(RepositoryId, null, "main", envelope.BaseSha), json));
+        outbox.Enqueue("terminal", JsonSerializer.Serialize(new Runner.DurableTerminalPayload("Done", "Delivered."), json));
+        outbox.Enqueue("artifact-manifest", manifest.Json);
+        outbox.RecordCompletionDraft(new Runner.DurableCompletionPayload("Done", "Delivered.", ResultEnvelopeDigest.Compute(envelope)));
+        outbox.Enqueue("final-result", JsonSerializer.Serialize(envelope, json));
+
+        var state = new Runner.RunnerStateStore(options.StateDir);
+        var slot = state.Create(authority.TaskKey,
+            new Runner.RunLeaseInfoDto(authority.TaskKey, authority.RunnerId, "coder", options.Hostname,
+                0, options.BackendName, authority.LeaseId, authority.Fence, lease.AcquiredAt,
+                lease.ExpiresAt, authority.RunId),
+            Path.Combine(workDir, "checkout"), authority.RunId, authority.InstanceId);
+        state.Save(slot with { Phase = "finalizing" });
+
+        var completionPath = $"/api/v1/runs/{authority.RunId}/completion";
+        var interruption = new InterruptRunCompletion(completionPath, commit);
+        using (var interrupted = new Runner.TaskServerClient(server.Client(coder.Credential, interruption),
+                   authority.RunnerId, usesDurableTaskServer: true))
+            await new Runner.DurableHandoffRecovery(options, interrupted, _ => { }).RecoverAllAsync(default, state.LoadAll());
+        var pending = Runner.DurableRunOutbox.Open(root, authority);
+        var completion = Assert.Single(pending.Pending, item => item.Kind == "completion");
+        Assert.Equal(commit, (await server.Store.GetTaskAsync(alpha.ProjectId, authority.TaskKey, default))!.State == "4-auto-review");
+        Assert.Equal("empty", (await ClaimAsync(runner, "coder")).Status);
+
+        using (var replacement = new Runner.TaskServerClient(server.Client(coder.Credential),
+                   authority.RunnerId, usesDurableTaskServer: true))
+        {
+            var reconciler = new Runner.CodingFinalizationReconciler(options, replacement, state, _ => { });
+            var inventory = new Runner.RunnerProcessInventoryTracker();
+            Assert.Empty(await reconciler.DriveAsync([], inventory, default));
+            Assert.Single(state.LoadAll());
+            await new Runner.DurableHandoffRecovery(options, replacement, _ => { }).RecoverAllAsync(default, state.LoadAll());
+            Assert.Empty(await reconciler.DriveAsync([], inventory, default));
+            Assert.Empty(state.LoadAll());
+        }
+        var recovered = Runner.DurableRunOutbox.Open(root, authority);
+        Assert.Equal("completed", recovered.Snapshot.FinalHandoffState);
+        Assert.Equal(completion.Sequence, recovered.LastAcknowledgedSequence);
+        Assert.Empty(recovered.Pending);
+        Assert.Equal("4-auto-review", (await server.Store.GetTaskAsync(alpha.ProjectId, authority.TaskKey, default))!.State);
+        Assert.Equal("results/evidence.txt", Assert.Single(
+            await server.Store.ListArtifactsAsync(authority.RunId, default), item => item.Name == "results/evidence.txt").Name);
+        Assert.Single(await server.Store.ListAuditAsync(0, default), item => item.Action == "run.completed");
+        Assert.Equal("empty", (await ClaimAsync(runner, "coder")).Status);
+
+        using var refused = await runner.PostAsJsonAsync(completionPath,
+            new CompleteRunRequest(authority.RunnerId, authority.InstanceId, authority.LeaseId,
+                authority.Fence + 1, "Done", "Delivered.", ResultEnvelopeDigest.Compute(envelope),
+                completion.IdempotencyKey, completion.Sequence));
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("stale-fence", (await refused.Content.ReadFromJsonAsync<ApiError>())?.Code);
+    }
+
+    private sealed class InterruptRunCompletion(string path, bool commit) : DelegatingHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri?.AbsolutePath != path)
+                return await base.SendAsync(request, ct);
+            if (commit)
+            {
+                using var response = await base.SendAsync(request, ct);
+                response.EnsureSuccessStatusCode();
+            }
+            return new HttpResponseMessage(HttpStatusCode.BadGateway)
+            {
+                Content = new StringContent("Completion reply interrupted."),
+            };
+        }
     }
 
     [Fact]
@@ -929,9 +1043,9 @@ public sealed class RunnerCredentialBindingTests
         public string StudioToken { get; }
         public TaskServerStore Store { get; }
 
-        public HttpClient Client(string? credential)
+        public HttpClient Client(string? credential, DelegatingHandler? handler = null)
         {
-            var client = _factory.CreateClient();
+            var client = handler is null ? _factory.CreateClient() : _factory.CreateDefaultClient(handler);
             client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
             if (credential is not null)
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);

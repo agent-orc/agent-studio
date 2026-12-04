@@ -33,6 +33,7 @@ internal static class ReviewRestartOutcomePolicy
 /// </summary>
 public static class V1ReviewPlaneEndpoints
 {
+    private static readonly object PlanSkewPreparationGate = new();
     private const string LoggerName = "AgentStudio.Runner.V1ReviewPlaneEndpoints";
     internal static int CountPriorAutomaticReissues(string? workspace, string project, string taskId)
     {
@@ -445,6 +446,7 @@ public static class V1ReviewPlaneEndpoints
             AgentStudio.Registry.ProjectRegistry projects,
             AgentStudio.Projects.ProjectSettingsService settings,
             RemoteReviewPlanBuilder remoteReviewPlans,
+            GitService git,
             HumanReviewEscalation escalation,
             TaskMutationService mutations,
             TimelineLog timeline,
@@ -453,6 +455,7 @@ public static class V1ReviewPlaneEndpoints
             QuotaAdmissionRecorder quotaAdmissionRecorder,
             AgentStudio.Quota.WorkspaceQuotaService workspaceQuota,
             ReviewClaimUnclaimableLog unclaimableLog,
+            ReviewQueueEvidence queueEvidence,
             CauseBreakerService causeBreakers,
             AgentStudio.Projects.ProjectRepositoryVisibility repositoryVisibility,
             AgentStudio.Clients.ClientIdentityStore clients,
@@ -536,26 +539,83 @@ public static class V1ReviewPlaneEndpoints
                 || RunnerProjectBinding.Allows(reviewer, ReviewAttemptProject(taskKey, projects, scanner), projects);
 
             var deferredAttempts = new HashSet<string>(StringComparer.Ordinal);
+            var verifiedPlanCommits = new Dictionary<string, string>(StringComparer.Ordinal);
             IResult? deferredResponse = null;
             foreach (var pending in authority.ListPendingReviewAttempts())
             {
                 if (!AllowsProject(pending.TaskKey)) continue;
                 var recoveryTask = FindTask(scanner, pending.TaskKey);
                 if (recoveryTask is null || recoveryTask.State != TaskStates.AutoReview) continue;
-                if (authority.DeferredPlanFailure(pending.AttemptId) is { } failure)
+                if (authority.DeferredPlanFailure(pending.AttemptId) is { } deferredFailure)
                 {
                     deferredAttempts.Add(pending.AttemptId);
-                    deferredResponse ??= PlanUnavailable(pending, failure.Reason);
+                    deferredResponse ??= PlanUnavailable(pending, deferredFailure.Reason);
                     continue;
                 }
                 try
                 {
-                    if (PreparePlanSkewReview(recoveryTask, pending, authority, projects, settings,
-                        remoteReviewPlans, timeline)) continue;
+                    if (pending.Subject.Plan is not ({ PlanCommitSha: not null } or { PublishedPlanWaitReason: not null })
+                        && ReviewPlanSkewAllowance.ReadPlan(recoveryTask.FolderPath) is null)
+                        continue;
+
+                    var project = projects.FindByStorageLocation(recoveryTask.WatchPath)
+                        ?? projects.FindByIdOrDisplayName(recoveryTask.ProjectName);
+                    var repository = git.ResolveRepoRoot(recoveryTask) ?? project?.RepositoryPath;
+                    var integrationRef = pending.Subject.Plan?.IntegrationRef
+                        ?? ResolveBaselineBranch(recoveryTask, project, settings).IntegrationRef;
+                    var taskSettings = settings.Get(recoveryTask.ProjectName);
+                    // A held plan without new reader facts stays with the plan reader hold below.
+                    if (!remoteReviewPlans.MayBuild(pending.PlanReaderHold, repository, taskSettings)) continue;
+                    var wait = PreparePublishedPlan(recoveryTask, pending, repository, integrationRef,
+                        taskSettings, git, remoteReviewPlans, authority, ct, out var prepared, out var published);
+                    if (wait is not null)
+                    {
+                        deferredAttempts.Add(pending.AttemptId);
+                        deferredResponse ??= PublishedPlanUnavailable(pending, wait);
+                        continue;
+                    }
+                    var verifiedCommit = prepared.Subject.Plan?.PlanCommitSha;
+                    if (PreparePlanSkewReview(recoveryTask, prepared, authority, timeline, commit =>
+                    {
+                        if (!git.IsObservedDeliveryPublished(repository!, commit, published!, exactCommit: true))
+                        {
+                            wait = $"Pinned review plan commit {commit} is unavailable on {integrationRef}.";
+                            return prepared.Subject.Plan! with { PlanCommitSha = null };
+                        }
+                        var pinned = remoteReviewPlans.BuildForReviewAttempt(prepared, recoveryTask, repository,
+                            taskSettings, integrationRef, immutableResultRef: prepared.Subject.ResultRef,
+                            publishedCommit: commit, ct: ct);
+                        wait = pinned.PublishedPlanWaitReason;
+                        verifiedCommit = pinned.PlanCommitSha;
+                        return pinned;
+                    }))
+                    {
+                        if (verifiedCommit is not null) verifiedPlanCommits[pending.AttemptId] = verifiedCommit;
+                        continue;
+                    }
+                    if (wait is not null)
+                    {
+                        deferredAttempts.Add(pending.AttemptId);
+                        deferredResponse ??= PublishedPlanUnavailable(pending, wait);
+                        continue;
+                    }
                     const string reason = "The pinned recovery plan could not be prepared before claiming review.";
                     authority.RecordPlanFailure(pending.AttemptId, reason);
                     deferredResponse ??= Results.Json(new Contract.ApiError("review-plan-skew-replan-pending", reason),
                         statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (ReviewPlanReaderIncompatibleException failure)
+                {
+                    authority.HoldReviewPlan(pending, failure);
+                    continue;
+                }
+                catch (ReviewPlanInputUnconfirmedException)
+                {
+                    continue;
                 }
                 catch (Exception ex)
                 {
@@ -633,13 +693,31 @@ public static class V1ReviewPlaneEndpoints
                 };
                 return placement == Contract.ReviewHostPlacementDecision.Admit;
             }
+            IResult? planReaderRefusal = null;
             bool Admit(ReviewAttemptDto candidate)
             {
                 if (deferredAttempts.Contains(candidate.AttemptId))
                     return false;
+                if (candidate.Subject.Plan?.PublishedPlanWaitReason is not null
+                    || candidate.Lease is null && candidate.Subject.Plan?.PlanCommitSha is { } commit
+                        && !string.Equals(verifiedPlanCommits.GetValueOrDefault(candidate.AttemptId), commit,
+                            StringComparison.OrdinalIgnoreCase))
+                    return false;
                 // SM-9: a review credential claims only reviews of its bound projects.
                 if (!AllowsProject(candidate.TaskKey))
                     return false;
+                if (candidate.PlanReaderHold is { } hold)
+                {
+                    var task = FindTask(scanner, candidate.TaskKey);
+                    var project = task is null ? null : projects.FindByStorageLocation(task.WatchPath)
+                        ?? projects.FindByIdOrDisplayName(task.ProjectName);
+                    if (candidate.Subject.Plan is not null || !remoteReviewPlans.MayBuild(
+                            hold, project?.RepositoryPath, task is null ? null : settings.Get(task.ProjectName)))
+                    {
+                        planReaderRefusal ??= PlanReaderRefusal(candidate, hold.RequiredCapability);
+                        return false;
+                    }
+                }
                 if (quotaBlocked.TryGetValue(candidate.TaskKey, out var refusal))
                 {
                     quotaWaitReason ??= refusal;
@@ -670,6 +748,7 @@ public static class V1ReviewPlaneEndpoints
                     repositoryFacts, routeAgentProviders: true);
                 if (claimed.Status == AttemptWriteStatus.NotFound)
                 {
+                    if (planReaderRefusal is not null) return planReaderRefusal;
                     if (deferredResponse is not null) return deferredResponse;
                     if (hostWaitReason is not null)
                         return Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(
@@ -686,8 +765,11 @@ public static class V1ReviewPlaneEndpoints
                     // AGT-2987: an empty queue and a queue this executor cannot
                     // serve used to read the same. Name the unclaimable attempts
                     // and the capability keys they need instead.
-                    var unclaimable = authority.ListUnclaimableReviews(executor.Capabilities, repositoryFacts)
-                        .Where(item => AllowsProject(item.TaskKey)).ToArray();
+                    var refusals = authority.ListReviewClaimRefusals(executor.Capabilities, repositoryFacts)
+                        .Where(item => AllowsProject(item.Refusal.TaskKey)).ToArray();
+                    var unclaimable = refusals.Select(item => item.Refusal).ToArray();
+                    foreach (var (refusal, plan) in refusals.Take(100))
+                        RecordEvidence(refusal, plan);
                     unclaimableLog.Record(runnerId, unclaimable);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.ForQueue(
                         unclaimable,
@@ -720,21 +802,46 @@ public static class V1ReviewPlaneEndpoints
                 deferredResponse ??= response;
             }
 
+            void RecordEvidence(Contract.ReviewUnclaimableAttemptDto refusal, Contract.ReviewPlanDto? plan,
+                string reason = Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements,
+                IReadOnlyList<ReviewStepRequirement>? steps = null)
+                => queueEvidence.RecordRefusal(runnerId, request.InstanceId, executor.HostId, refusal, plan, reason, steps);
+
             static IResult PlanUnavailable(ReviewAttemptDto review, string reason)
                 => Results.Ok(Contract.ReviewClaimEmptyResponses.Empty("review-plan-unavailable",
                     $"Review plan unavailable for {review.AttemptId}: {reason}"));
 
             IResult HandOut(ReviewAttemptDto review)
             {
-                var subject = ToSubject(
-                    review,
-                    scanner,
-                    projects,
-                    settings,
-                    remoteReviewPlans,
-                    out var subjectTask,
-                    out var baseline,
-                    authority);
+                Contract.ReviewSubjectDto subject;
+                TaskInfo? subjectTask;
+                ReviewBaselineBranchDecision? baseline;
+                try
+                {
+                    subject = ToSubject(review, scanner, projects, settings, remoteReviewPlans,
+                        out subjectTask, out baseline, authority);
+                }
+                catch (ReviewPlanReaderIncompatibleException failure)
+                {
+                    var held = authority.HoldReviewPlan(review, failure);
+                    deferredAttempts.Add(review.AttemptId);
+                    if (held) return PlanReaderRefusal(review, failure.RequiredCapability);
+                    return Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(
+                        Contract.ReviewClaimEmptyReasons.QueueEmpty, "The reserved review could not be handed out."));
+                }
+                catch (ReviewPlanInputUnconfirmedException)
+                {
+                    if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId,
+                            fence: review.LastFence))
+                        return AttemptError(new AttemptWriteResult(AttemptWriteStatus.StaleFence, review.AttemptId));
+                    deferredAttempts.Add(review.AttemptId);
+                    return PlanReaderRefusal(review, review.PlanReaderHold!.RequiredCapability);
+                }
+                if (review.Subject.Plan is null
+                    && (review.PlanReaderHold is not null || subject.Plan.Commands.Any(command => command.RequiredTests is not null))
+                    && !authority.FreezeReadReviewPlan(review, subject.Plan))
+                    return AttemptError(new AttemptWriteResult(AttemptWriteStatus.Superseded, review.AttemptId));
+
                 bool Defer(string reason)
                 {
                     if (!authority.DeferReviewClaim(review.AttemptId, runnerId, request.InstanceId, review.LastFence))
@@ -756,6 +863,15 @@ public static class V1ReviewPlaneEndpoints
                     return true;
                 }
 
+                if (subject.Plan.PublishedPlanWaitReason is { } wait)
+                {
+                    if (!Defer(wait))
+                        return Results.Conflict(new Contract.ApiError("review-plan-lease-changed",
+                            "Review plan became unavailable after lease ownership changed."));
+                    deferredAttempts.Add(review.AttemptId);
+                    return PublishedPlanUnavailable(review, wait);
+                }
+
                 // AGT-3077: the queue filter judged this attempt from the same
                 // project facts. Only a visibility or URL change between that
                 // selection and this hand-out lands here; the deferred attempt is
@@ -773,6 +889,7 @@ public static class V1ReviewPlaneEndpoints
                         new(review.AttemptId, review.TaskKey, review.CreatedAt, missingRepositoryAccess),
                     ];
                     unclaimableLog.Record(runnerId, unclaimable);
+                    RecordEvidence(unclaimable[0], review.Subject.Plan);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.ForQueue(
                         unclaimable,
                         Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements,
@@ -794,6 +911,7 @@ public static class V1ReviewPlaneEndpoints
                             missing),
                     ];
                     unclaimableLog.Record(runnerId, unclaimable);
+                    RecordEvidence(unclaimable[0], review.Subject.Plan);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.ForQueue(
                         unclaimable,
                         Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements,
@@ -820,6 +938,7 @@ public static class V1ReviewPlaneEndpoints
                 string? quotaDeferredReason;
                 string? hostCapabilityDeferredCode;
                 var checkoutRouteUnavailable = false;
+                var deniedSteps = new List<ReviewStepRequirement>();
                 var missingModelAcceptance = new Dictionary<string, string>(StringComparer.Ordinal);
                 if (subjectTask is not null)
                     subject = ApplyQuotaFallbackToAspects(
@@ -841,6 +960,7 @@ public static class V1ReviewPlaneEndpoints
                         out quotaDeferredReason,
                         out hostCapabilityDeferredCode,
                         out checkoutRouteUnavailable,
+                        deniedSteps,
                         immutablePlan: subject.Plan.Commands.Any(command => command.LibraryStep is not null),
                         decisionIdentity: review.AttemptId);
                 else
@@ -869,16 +989,20 @@ public static class V1ReviewPlaneEndpoints
                         Contract.ReviewUnclaimableAttemptDto[] unclaimable =
                             [new(review.AttemptId, review.TaskKey, review.CreatedAt, missing)];
                         unclaimableLog.Record(runnerId, unclaimable, reason);
+                        var requiredKeys = deniedSteps.Select(step => step.CapabilityKey)
+                            .Distinct(StringComparer.Ordinal).ToArray();
+                        RecordEvidence(unclaimable[0] with { MissingCapabilities = requiredKeys },
+                            review.Subject.Plan, hostCapabilityDeferredCode!, deniedSteps);
                         return Results.Ok(new Contract.ReviewClaimResponse(
                             "empty", Message: reason,
                             Reason: hostCapabilityDeferredCode,
                             MissingCapabilities: missing,
                             UnclaimableAttempts: unclaimable));
                     }
-                    unclaimableLog.Record(runnerId,
-                        [new Contract.ReviewUnclaimableAttemptDto(
-                            review.AttemptId, review.TaskKey, review.CreatedAt,
-                            [quotaDeferredReason])],
+                    var quotaRefusal = new Contract.ReviewUnclaimableAttemptDto(
+                        review.AttemptId, review.TaskKey, review.CreatedAt, [quotaDeferredReason]);
+                    unclaimableLog.Record(runnerId, [quotaRefusal], Contract.ReviewClaimEmptyReasons.QuotaDeferred);
+                    RecordEvidence(quotaRefusal with { MissingCapabilities = [] }, review.Subject.Plan,
                         Contract.ReviewClaimEmptyReasons.QuotaDeferred);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(
                         Contract.ReviewClaimEmptyReasons.QuotaDeferred,
@@ -894,6 +1018,7 @@ public static class V1ReviewPlaneEndpoints
                     Contract.ReviewUnclaimableAttemptDto[] unclaimable =
                         [new(review.AttemptId, review.TaskKey, review.CreatedAt, [Contract.ReviewCapabilities.CodexCheckoutRead])];
                     unclaimableLog.Record(runnerId, unclaimable);
+                    RecordEvidence(unclaimable[0], review.Subject.Plan);
                     return Results.Ok(Contract.ReviewClaimEmptyResponses.ForQueue(unclaimable,
                         Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements,
                         $"Codex checkout reads are unavailable on host '{executor.HostId}'."));
@@ -909,6 +1034,12 @@ public static class V1ReviewPlaneEndpoints
                 }
                 unclaimableLog.Clear(review.AttemptId);
                 var lease = ToLease(authority, review);
+                context.Response.OnCompleted(() =>
+                {
+                    if (context.Response.StatusCode == StatusCodes.Status200OK && !ct.IsCancellationRequested)
+                        queueEvidence.RecordDelivery(review.TaskKey, lease);
+                    return Task.CompletedTask;
+                });
                 return Results.Ok(new Contract.ReviewClaimResponse(
                     "claimed",
                     ToAttempt(review),
@@ -2942,19 +3073,59 @@ public static class V1ReviewPlaneEndpoints
                 command, command.CliType ?? command.FileName, capabilities));
     }
 
-    internal static bool PreparePlanSkewReview(
-        TaskInfo task, ReviewAttemptDto pending, AttemptAuthorityService authority,
-        ProjectRegistry projects, AgentStudio.Projects.ProjectSettingsService settings,
-        RemoteReviewPlanBuilder plans, TimelineLog timeline)
+    private static IResult PublishedPlanUnavailable(ReviewAttemptDto review, string reason)
+        => Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(Contract.ReviewClaimEmptyReasons.PublishedPlanUnavailable,
+            $"Review {review.AttemptId} waits for a published plan. {reason}"));
+
+    internal static string? PreparePublishedPlan(
+        TaskInfo task, ReviewAttemptDto pending, string? repository, string integrationRef, ProjectSettings settings,
+        GitService git, RemoteReviewPlanBuilder plans, AttemptAuthorityService authority, CancellationToken ct,
+        out ReviewAttemptDto prepared, out string? published)
     {
-        if (ReviewPlanSkewAllowance.ReadPlan(task.FolderPath) is null) return true;
-        var project = projects.FindByStorageLocation(task.WatchPath)
-            ?? projects.FindByIdOrDisplayName(task.ProjectName);
-        if (project?.RepositoryPath is not { } repository) return false;
-        return PreparePlanSkewReview(task, pending, authority, timeline, commit =>
-            plans.Build(task, repository, settings.Get(task.ProjectName), commit,
-                pending.Subject.ExpectedResultSha, immutableResultRef: pending.Subject.ResultRef)
-                with { IntegrationRef = pending.Subject.Plan?.IntegrationRef });
+        prepared = pending;
+        var branch = TaskIntegrationBranch.Name(integrationRef);
+        published = repository is null ? null : git.ObservePublishedIntegrationTip(repository, branch, ct).Tip;
+        if (published is null || repository is null) return $"Could not fetch origin/{branch} for the review plan.";
+
+        lock (PlanSkewPreparationGate)
+        {
+            // Concurrent polls replan one observed attempt at most once.
+            if (authority.GetReview(pending.AttemptId) is not { State: AttemptLifecycleState.Pending } current
+                || !authority.IsReviewedDeliveryCurrent(pending.AttemptId))
+                return $"Review {pending.AttemptId} is no longer pending.";
+            prepared = pending = current;
+            return ReplanAtPublishedCommit(task, pending, repository, integrationRef, settings, git, plans, authority,
+                published, ct, out prepared);
+        }
+    }
+
+    private static string? ReplanAtPublishedCommit(
+        TaskInfo task, ReviewAttemptDto pending, string repository, string integrationRef, ProjectSettings settings,
+        GitService git, RemoteReviewPlanBuilder plans, AttemptAuthorityService authority, string published,
+        CancellationToken ct, out ReviewAttemptDto prepared)
+    {
+        prepared = pending;
+        var previous = pending.Subject.Plan;
+        // A stored plan commit that origin cannot reach (for example a local
+        // developer-checkout commit that was never pushed) would never become
+        // claimable; replan at the newest published commit instead of waiting.
+        if (previous?.PlanCommitSha is { } commit
+            && git.IsObservedDeliveryPublished(repository, commit, published, exactCommit: true))
+            return null;
+
+        // A plan reader hold is checked against the same inventory bytes the plan reads.
+        var plan = plans.BuildForReviewAttempt(pending, task, repository, settings, integrationRef,
+            RemoteReviewPlanBuilder.DeliveryChangedFiles(git, repository, published, pending.Subject.ExpectedResultSha),
+            pending.Subject.ResultRef, publishedCommit: published, ct: ct);
+        if (plan.PublishedPlanWaitReason is { } wait) return wait;
+        var replanned = authority.ReplanPendingReview(pending, plan with
+        {
+            VerifyReuseFromAttemptIds = previous?.VerifyReuseFromAttemptIds,
+        }, planReaderValidated: true);
+        if (!replanned.Accepted || replanned.ReviewAttempt is null)
+            return replanned.Message ?? "Could not save the published review plan.";
+        prepared = replanned.ReviewAttempt;
+        return null;
     }
 
     internal static bool PreparePlanSkewReview(
@@ -2975,8 +3146,16 @@ public static class V1ReviewPlaneEndpoints
         }
         var plan = buildPlan(pin.CommitSha);
         if (!string.Equals(plan.PlanCommitSha, pin.CommitSha, StringComparison.OrdinalIgnoreCase)) return false;
-        return authority.ReplanPendingReview(pending.AttemptId, plan).Accepted;
+        return authority.ReplanPendingReview(pending, plan, planReaderValidated: true).Accepted;
     }
+
+    private static IResult PlanReaderRefusal(ReviewAttemptDto review, string capability)
+        => Results.Ok(new Contract.ReviewClaimResponse(
+            "empty",
+            Message: $"Update the Task Server review plan reader to support '{capability}'.",
+            Reason: Contract.ReviewClaimEmptyReasons.PlanReaderIncompatible,
+            MissingCapabilities: [capability],
+            UnclaimableAttempts: [new(review.AttemptId, review.TaskKey, review.CreatedAt, [capability])]));
 
     private static Contract.ReviewReportRequest RecordFindingRound(
         Contract.ReviewReportRequest report, TaskInfo task, ReviewAttemptDto review,
@@ -3031,12 +3210,12 @@ public static class V1ReviewPlaneEndpoints
         var integrationRef = baseline?.IntegrationRef;
         var taskSettings = task is null ? null : settings.Get(task.ProjectName);
         var plan = review.Subject.Plan
-                   ?? (remoteReviewPlans.Build(
+                   ?? (remoteReviewPlans.BuildForReviewAttempt(
+                       review,
                        task,
                        project?.RepositoryPath,
                        taskSettings,
-                       integrationRef,
-                       review.Subject.ExpectedResultSha) with { LibraryVersion = 0 });
+                       integrationRef) with { LibraryVersion = 0 });
         // Legacy plans retain the AGT-2220 integration-ref correction at
         // hand-out. Versioned library plans keep the ref sealed at creation;
         // correcting it requires a pending replan or a new eligible attempt.
@@ -3121,6 +3300,7 @@ public static class V1ReviewPlaneEndpoints
         out string? deferredReason,
         out string? hostCapabilityDeferredCode,
         out bool checkoutRouteUnavailable,
+        List<ReviewStepRequirement> deniedSteps,
         bool immutablePlan = false,
         string? decisionIdentity = null)
     {
@@ -3187,6 +3367,7 @@ public static class V1ReviewPlaneEndpoints
                     var capabilityKey = checkoutBlocked
                         ? Contract.ReviewCapabilities.CodexCheckoutRead
                         : deniedFallbackKey ?? Contract.CapabilityProtocol.ModelAcceptance(plan.CliType, plan.Model!);
+                    deniedSteps.Add(new(command.StepId, capabilityKey));
                     capabilityDeferred = modelDecision == Contract.ModelAcceptanceAdmission.Unavailable
                         ? Contract.ReviewClaimEmptyReasons.HostModelUnavailable
                         : Contract.ReviewClaimEmptyReasons.HostCapabilityMissing;

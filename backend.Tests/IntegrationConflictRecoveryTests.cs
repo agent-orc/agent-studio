@@ -138,7 +138,7 @@ public sealed class IntegrationConflictRecoveryTests : IDisposable
 
         var replay = AutoReviewDeliveryResumeService.BuildIntegrationRequest(card, settlement, review, settings,
             monolithOwned: false);
-        await coordinator.EnqueueAsync(replay, discardCompletedReplay: true);
+        await coordinator.EnqueueAsync(replay, discardReplayCompletedBefore: settlement.RecordedAtUtc);
         Assert.Equal(["A", "B", "C"], entered);
     }
 
@@ -194,15 +194,17 @@ public sealed class IntegrationConflictRecoveryTests : IDisposable
         var health = new PipelineHealthService(new(), scanner, timeline, log,
             NullLogger<PipelineHealthService>.Instance, deliveryQueue: queue);
 
+        coordinator.HoldForStartupRecovery(TimeSpan.FromSeconds(10));
         var b = coordinator.EnqueueAsync(laterB);
         var c = coordinator.EnqueueAsync(laterC);
+        coordinator.ReleaseStartupRecovery();
         try
         {
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             while (queue.ReadProject(owner.Project)?.Rows.Count(row => row.Holds.Count > 0) != 2
                    || Volatile.Read(ref pathReads) < 7)
                 await Task.Delay(10, timeout.Token);
-            Assert.Equal(2, laneLog.Changes.Count);
+            Assert.Single(laneLog.Changes);
             var heldAt = clock.GetUtcNow();
             Assert.Contains($"B held by A on develop since {heldAt:O}", laneLog.Changes.Last());
             Assert.Contains($"C held by A on develop since {heldAt:O}", laneLog.Changes.Last());
@@ -231,7 +233,7 @@ public sealed class IntegrationConflictRecoveryTests : IDisposable
 
         await health.EvaluateAsync(clock.GetUtcNow().UtcDateTime);
         Assert.Empty(health.Snapshot(owner.Project, clock.GetUtcNow().UtcDateTime)!.Alerts);
-        Assert.Equal(3, laneLog.Changes.Count);
+        Assert.Equal(2, laneLog.Changes.Count);
         Assert.EndsWith("holds=none", laneLog.Changes.Last());
     }
 

@@ -345,9 +345,10 @@ public sealed class AutoReviewDeliveryResumeService
             // every card behind it, for that caller's whole gate.
             if (!_integration.TryEnqueueUnlessInFlight(
                     BuildIntegrationRequest(task, settlement!, review!, _settings, monolithOwned: true),
-                    settlement!.DiscardCompletedReplay
-                    || decision.Reason == AutoReviewResumePolicy.Reasons.OperatorReentry,
-                    out var started))
+                    discardCompletedReplay: !settlement!.DiscardCompletedReplay
+                        && decision.Reason == AutoReviewResumePolicy.Reasons.OperatorReentry,
+                    out var started,
+                    discardReplayCompletedBefore: settlement.DiscardCompletedReplay ? settlement.RecordedAtUtc : null))
             {
                 if (retry is null) AutoReviewResumeRetryStore.Clear(task.FolderPath, review.AttemptId);
                 else AutoReviewResumeRetryStore.Write(task.FolderPath, retry);
@@ -630,10 +631,7 @@ public sealed class AutoReviewDeliveryResumeService
             settlement.DeliveredAtUtc,
             settlement.ReviewAttemptId,
             review.Subject.ExpectedResultSha,
-            MonolithOwnedResume: monolithOwned)
-        {
-            DiscardReplayBeforeUtc = settlement.DiscardCompletedReplay ? settlement.RecordedAtUtc : null,
-        };
+            MonolithOwnedResume: monolithOwned);
 
     /// <summary>
     /// Git-derived integration verdict for one card. Never throws: an

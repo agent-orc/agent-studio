@@ -123,7 +123,10 @@ public sealed record RegisterProjectRepositoryRequest(
     string IntegrationRef,
     string? ReleaseRef = null,
     string DeliveryPolicy = ProjectDeliveryPolicies.ReviewedPublication,
-    string? RepositoryVisibility = null);
+    string? RepositoryVisibility = null)
+{
+    public string? PinnedRunnerId { get; init; }
+}
 
 /// <summary>Updates visibility for an already registered repository from the project setting.</summary>
 public sealed record SetProjectRepositoryVisibilityRequest(string RepositoryUrl, string? Visibility);
@@ -150,7 +153,8 @@ public sealed record ProjectRepositoryProbeRequest(
     bool FetchSucceeded,
     bool PushSucceeded,
     bool UsedFallbackRemote,
-    string? Detail = null);
+    string? Detail = null,
+    string? InstanceId = null);
 
 public sealed record ProjectRepositoryProbeDto(
     string ProjectId,
@@ -158,7 +162,8 @@ public sealed record ProjectRepositoryProbeDto(
     bool Admitted,
     string Verdict,
     string? Detail,
-    DateTime ObservedAt);
+    DateTime ObservedAt,
+    string? InstanceId = null);
 
 public sealed record ProjectRepositoryStatusDto(
     ProjectRepositoryDto Registration,

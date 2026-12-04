@@ -14,7 +14,8 @@ public sealed record HostPlacementAdvertisement(
     IReadOnlyList<string> RepositoryIds,
     IReadOnlyList<string> WarmRepositoryIds,
     long Version,
-    DateTime UpdatedAt);
+    DateTime UpdatedAt,
+    bool RunnerObserved = false);
 
 public sealed record UpsertHostPlacementRequest(
     string RunnerId,
@@ -27,7 +28,15 @@ public sealed record UpsertHostPlacementRequest(
     IReadOnlyList<string> ProviderBindings,
     IReadOnlyList<string> RepositoryIds,
     IReadOnlyList<string> WarmRepositoryIds,
-    long ExpectedVersion);
+    long ExpectedVersion,
+    bool RunnerObserved = false);
+
+public static class HostPlacementProtocol
+{
+    public const string Capability = "host-placement-observation";
+    public static readonly TimeSpan RepositoryProofLifetime = TimeSpan.FromMinutes(5);
+    public static readonly TimeSpan ObservationLifetime = TimeSpan.FromMinutes(3);
+}
 
 public sealed record PlacementShadowReceipt(
     long Id,

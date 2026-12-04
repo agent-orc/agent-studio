@@ -1518,7 +1518,8 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
             [
                 .. providers.SelectMany(cli => new AdvertisedCapabilityDto[]
                 {
-                    new(CapabilityProtocol.CliExecution(cli), "cli"),
+                    new(CapabilityProtocol.CliExecution(cli), "cli",
+                        Version: cli == "claude" ? ClaudeCliRelease.MinimumVersionForModel(ClaudeCliRelease.Opus55) : null),
                     new(CapabilityProtocol.ProviderAuthentication(cli), "provider-auth", CredentialGeneration: cli + "-login"),
                 }),
                 .. models.Select(model => new AdvertisedCapabilityDto(

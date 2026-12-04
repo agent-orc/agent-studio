@@ -123,23 +123,47 @@ public sealed partial class TaskServerStore
             || InstalledCliVersionPolicy.IsAtLeast(
                 await ReadReadyClaudeVersionAsync(connection, transaction, runnerId, ct), minimum);
 
+    private const string ActiveProviderAuthorizationVetoSql = """
+          FROM runner_capabilities capability
+          JOIN runners failed ON failed.id = capability.runner_id
+         WHERE capability.capability_key LIKE 'provider-auth:%'
+           AND capability.health_state = 'draining'
+           AND capability.reason LIKE 'ProviderUnauthorized:%'
+           AND capability.cooldown_until > $now
+        """;
+
     private async Task<bool> ProviderUnauthorizedOnHostAsync(
         SqliteConnection connection, SqliteTransaction transaction, string runnerId,
         string provider, CancellationToken ct)
     {
-        var count = Convert.ToInt64(await ScalarAsync(connection, """
-            SELECT count(*) FROM runner_capabilities capability
-              JOIN runners failed ON failed.id = capability.runner_id
-              JOIN runners target ON target.host_id = failed.host_id
-             WHERE target.id = $runner
-               AND capability.capability_key = $key
-               AND capability.health_state = 'draining'
-               AND capability.reason LIKE 'ProviderUnauthorized:%'
-               AND capability.cooldown_until > $now;
+        var count = Convert.ToInt64(await ScalarAsync(connection, $"""
+            SELECT count(*) {ActiveProviderAuthorizationVetoSql}
+               AND failed.host_id = (SELECT host_id FROM runners WHERE id = $runner)
+               AND capability.capability_key = $key;
             """, ct, transaction, ("$runner", runnerId),
             ("$key", CapabilityProtocol.ProviderAuthentication(provider)),
             ("$now", Iso(UtcNow))), CultureInfo.InvariantCulture);
         return count > 0;
+    }
+
+    private async Task<PinnedCodingProviderReadinessDto> ReadPinnedCodingProviderReadinessAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string runnerId,
+        string provider, CancellationToken ct)
+    {
+        var execution = CapabilityProtocol.CliExecution(provider);
+        var executionUntil = await RunnerCapabilityReadyUntilAsync(connection, transaction, runnerId, execution, ct);
+        if (executionUntil is null)
+            return new(provider, null, $"Required capability '{execution}' is not ready on runner '{runnerId}'.");
+
+        if (await ProviderUnauthorizedOnHostAsync(connection, transaction, runnerId, provider, ct))
+            return new(provider, null, $"Provider authorization for '{provider}' is blocked on this host.");
+
+        var auth = CapabilityProtocol.ProviderAuthentication(provider);
+        var authUntil = await RunnerCapabilityReadyUntilAsync(connection, transaction, runnerId, auth, ct);
+        if (authUntil is null)
+            return new(provider, null, $"Required capability '{auth}' is not ready on runner '{runnerId}'.");
+
+        return new(provider, executionUntil < authUntil ? executionUntil : authUntil, null);
     }
 
     private static async Task RecordModelRejectionAsync(
@@ -259,14 +283,7 @@ public sealed partial class TaskServerStore
         {
             if (selected is not null || !requirePrimaryProvider || !usesSavedCli)
                 return null;
-            var execution = CapabilityProtocol.CliExecution(provider);
-            if (!await IsRunnerCapabilityReadyAsync(connection, transaction, runnerId, execution, ct))
-                return $"Required capability '{execution}' is not ready on runner '{runnerId}'.";
-            var auth = CapabilityProtocol.ProviderAuthentication(provider);
-            if (!await IsRunnerCapabilityReadyAsync(connection, transaction, runnerId, auth, ct)
-                || await ProviderUnauthorizedOnHostAsync(connection, transaction, runnerId, provider, ct))
-                return $"Required capability '{auth}' is not ready on runner '{runnerId}'.";
-            return null;
+            return (await ReadPinnedCodingProviderReadinessAsync(connection, transaction, runnerId, provider, ct)).Refusal;
         }
         var claudeMinimum = provider == "claude" ? ClaudeCliRelease.MinimumVersionForModel(model) : null;
         if (claudeMinimum is not null)

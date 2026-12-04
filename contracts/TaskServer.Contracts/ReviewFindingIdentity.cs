@@ -104,7 +104,8 @@ public static class ReviewFindingIdentity
                     && item.Disposition is "still-present" or "addressed" or "withdrawn")
                 .GroupBy(item => item.Id, StringComparer.Ordinal))
             {
-                if (group.Select(item => item.Disposition).Distinct(StringComparer.Ordinal).Skip(1).Any())
+                if (group.Select(item => item.Disposition).Distinct(StringComparer.Ordinal).Skip(1).Any()
+                    || group.Any(item => !CodeQualityReviewPolicy.HasRecheckObservation(item.Evidence)))
                     continue;
                 var item = group.First();
                 var evidence = item.Evidence!.Trim();
@@ -121,9 +122,9 @@ public static class ReviewFindingIdentity
             }
 
             var unique = claims.Where(item => current.TryAdd(item.Id!, item)).ToArray();
-            var suppliedBlockClaims = blocking && (verdict.FindingClaims is not null
+            var requiresFindingIdentity = blocking && (open.Count > 0 || verdict.FindingClaims is not null
                 || verdict.FindingRechecks?.Any(item => item?.Disposition == "still-present") == true);
-            return suppliedBlockClaims ? clean with { FindingClaims = unique } : clean;
+            return requiresFindingIdentity ? clean with { FindingClaims = unique } : clean;
         }).ToArray();
 
         if (!delivered || (previous is null && current.Count == 0))

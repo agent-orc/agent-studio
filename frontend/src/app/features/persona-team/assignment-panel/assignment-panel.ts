@@ -1,6 +1,6 @@
 import { DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse, HttpParams } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, input, output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { firstValueFrom } from 'rxjs';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -72,6 +72,8 @@ export class AssignmentPanelComponent {
   private readonly http = inject(HttpClient);
   private readonly auth = inject(AuthService);
   private readonly navigation = inject(TaskReferenceNavigationService);
+  readonly defaultPersona = input<string>();
+  readonly changed = output<void>();
   readonly owner = computed(() => this.auth.status()?.user?.role === 'owner');
   readonly open = signal(false);
   readonly busy = signal(false);
@@ -111,12 +113,16 @@ export class AssignmentPanelComponent {
   }
 
   show(): void {
+    const persona = this.defaultPersona();
+    if (!this.open() && persona && !this.persona()) this.persona.set(persona);
     this.open.set(true);
     if (!this.busy()) void this.run(() => this.refresh());
   }
 
   private async refresh(): Promise<void> {
-    this.history.set(await firstValueFrom(this.http.get<AssignmentHistory>(endpoint)));
+    const persona = this.defaultPersona();
+    const params = persona ? new HttpParams().set('persona', persona) : undefined;
+    this.history.set(await firstValueFrom(this.http.get<AssignmentHistory>(endpoint, { params })));
   }
 
   private async run(work: () => Promise<void>): Promise<void> {
@@ -206,8 +212,14 @@ export class AssignmentPanelComponent {
   }
 
   private remember(row: Assignment): void {
+    const persona = this.defaultPersona();
+    const matchesPersona = !persona || this.latest(row).draft.persona === persona;
+    const revisions = row.revisions.filter(revision => !persona || revision.preview.draft.persona === persona);
+    const visible = new Set(revisions.map(revision => revision.preview.revision));
+    const historyRow = { ...row, revisions, occurrences: row.occurrences.filter(item => visible.has(item.revision)) };
     this.history.update(current => current && {
-      ...current, assignments: [row, ...current.assignments.filter(item => item.id !== row.id)],
+      ...current, assignments: [...(matchesPersona ? [historyRow] : []), ...current.assignments.filter(item => item.id !== row.id)],
     });
+    this.changed.emit();
   }
 }

@@ -497,6 +497,26 @@ before using the replacement. If the operation was consumed and its local
 receipt or credential is lost, the Owner must recover the same principal
 through credential management. Preserve the existing review and gate data.
 
+#### Verify coding readiness
+
+Open Settings, then Environment, and select the machine. The
+**Coding readiness** block on the host detail shows, for the machine's coding
+role only, whether each proof is proved, missing, failed, stale or unknown:
+coding identity (join exchanged and connected), coding executor, repository
+push with every project origin preflight, provider login and a named-model
+acceptance. Proofs of a review or gate role on the same machine never count
+for coding. The block reports "Coding claims closed" until every proof is fresh
+and passed and host admission is open. The Task Server placement gates still
+decide claims; the block only projects them.
+
+For the Owner, the block offers the smallest missing Owner step through
+existing Owner routes: issue a coding join (first-run checklist), authorize
+repository access (GitHub settings), open the failing project's Git setup, or
+start the native device login on the coding role. An operator sees the same
+states and reasons, plus which step waits for the Owner, without action
+controls. A stale proof has no Owner step; the role refreshes it on its next
+advertisement.
+
 #### Coding attachment API contract
 
 The installer and issuer above wrap these Task Server contracts
@@ -654,6 +674,74 @@ changes a project's parallelism or placement.
 with `host-removed`; in-flight work settles through leases and fences. To
 re-enrol, issue a new `PUT` at the removed generation, normally with freshly
 enrolled principals.
+
+**Remove only the coding role (H9, decision D4 A).** When review or gate must
+stay on the machine, remove the coding role with one resumable operation
+instead of the whole-host routes above. Every step can be repeated after a
+lost response or a restart; a repeat returns the recorded operation.
+
+1. Drain. An owner, an operator session, or a management principal within
+   delegated operator authority stops new coding claims. Renewals, reports,
+   salvage and result publication continue. The deadline defaults to 30
+   minutes (5 to 240 allowed). A passed deadline only sets
+   `drainDeadlinePassed`; the owner then waits or chooses emergency.
+
+   ```bash
+   curl -fsS -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
+     --data '{"reason":"move coding off build-02","deadlineMinutes":30}' \
+     "$TASK_SERVER/api/v1/management/remote-hosts/build-02/coding-role/drain"
+   curl -fsS -H "Authorization: Bearer $ADMIN_TOKEN" \
+     "$TASK_SERVER/api/v1/management/remote-hosts/build-02/coding-role/removal"
+   ```
+
+   Coding claims from that runner are refused with `coding-role-draining`.
+   On the machine, `agent-host host-agent drain-role <config> coding` stops
+   the local adapter once the Task Server shows zero attempts.
+
+2. Revoke (owner session only, `X-Studio-Session-Token`). `graceful` requires
+   `liveAttempts`, `processUnknownAttempts` and `unsettledResults` (retryable
+   result finalizations and live post-work attempts) to be zero, otherwise it
+   fails with `coding-role-not-settled`. `emergency` is for a lost or
+   compromised machine: it fences every remaining coding attempt at once,
+   returns a task still in progress to Ready, and needs no prior drain.
+   Unpublished local work on that machine may be lost.
+
+   ```bash
+   curl -fsS -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H "X-Studio-Session-Token: $OWNER_SESSION" \
+     -H 'Content-Type: application/json' --data '{"mode":"graceful","reason":"coding moved"}' \
+     "$TASK_SERVER/api/v1/management/remote-hosts/build-02/coding-role/revoke"
+   ```
+
+   In one transaction the Task Server removes only the coding binding from the
+   host enrolment (coding cap set to 0, generation increased), revokes only the
+   coding runner principal, and records the `task-server-revocation` receipt.
+   Review and gate bindings, principals and credentials are unchanged. Later
+   coding claims are refused with `coding-role-removed`, and the removed
+   identity cannot be enrolled again; a replacement uses a new identity that
+   only the owner can issue.
+
+3. Record cleanup (owner session only). Each receipt comes from an existing
+   adapter and is tracked separately:
+
+   | Kind | Existing adapter | Allowed outcomes |
+   |---|---|---|
+   | `upstream-credential` | The Task Server attempt-credential sweep (`outstandingAttemptCredentials` must be 0) and `agent-host --renew-repository-access` for a role-owned deploy key | `recorded`, `not-applicable`, `unreachable` |
+   | `provider-sign-out` | The provider CLI sign-out in the coding account, where the provider offers one | `recorded`, `not-applicable`, `unreachable` |
+   | `host-file-deletion` | Host administrator deletes the coding token file, provider home and state directories after `drain-role` | `recorded`, `unreachable` |
+
+   ```bash
+   curl -fsS -X POST -H "Authorization: Bearer $ADMIN_TOKEN" -H "X-Studio-Session-Token: $OWNER_SESSION" \
+     -H 'Content-Type: application/json' \
+     --data '{"kind":"host-file-deletion","outcome":"unreachable","detail":"build-02 offline"}' \
+     "$TASK_SERVER/api/v1/management/remote-hosts/build-02/coding-role/receipts"
+   ```
+
+   The operation stays `cleanup-pending` while any receipt is `pending` or
+   `unreachable`; remote revocation is not proof of disk erasure, and this
+   operation makes no secure-wipe promise. When all three are terminal it
+   becomes `completed` and stays as a tombstone next to the attempt history.
+   Revoking a provider account that other hosts share affects those hosts as
+   well; check before signing out.
 
 **Typed claim refusals.** No lease or review attempt is minted when a claim
 is refused. Coding claims report `placementReason`; review claims report
@@ -3143,7 +3231,7 @@ never needs Docker. The switch is host-local; since SM-11 it defaults to
 | `RUNNER_WORK_CONTAINER_MAX_CPUS` | host cores minus 2 | Host profile ceiling for one grant and for all live grants. |
 | `RUNNER_WORK_CONTAINER_MAX_MEMORY_MB` | RAM minus max(4 GiB, 15%) | Host profile memory ceiling. |
 | `RUNNER_WORK_CONTAINER_MEMORY_MB_PER_HALF_CORE` | `2048` | Memory limit granted per AGT-3019 half-core. |
-| `RUNNER_WORK_CONTAINER_CACHE_VERSION` | `1` | Generation of the npm, NuGet and repository-mirror cache volumes. |
+| `RUNNER_WORK_CONTAINER_CACHE_VERSION` | `1` | Generation of the read-only npm, NuGet, Playwright and repository seed volumes. |
 | `RUNNER_WORK_CONTAINER_NETWORK` | `agent-work` in contained mode, else `bridge` | `host` and `container:*` are refused; the launcher admits only networks of the applied work zone. |
 | `RUNNER_WORK_CONTAINER_LAUNCHER` | `/run/agent-work-launcher.sock` in contained mode | Every runtime call goes to the socket-activated root launcher; set it in canary mode to use the launcher there too. |
 | `RUNNER_WORK_CONTAINER_GIT_READ_TASK` | unset | Selects a single task key for the daemon checkout canary. Equivalent to `--work-container-git-read-task <TASK-KEY>`. |
@@ -3156,6 +3244,27 @@ In canary mode, `agent-host
 work-container run --attempt <attempt.json> --grant-half-cores <n>
 --allocation-version <v>` executes one attempt that needs no provider
 credential. Routing claimed gate subjects to it belongs to DP-S4.
+
+**Breaking change in AGT-4449.** The optional `environment` object in
+`attempt.json` can supply project-specific, non-secret string values. The
+runner now rejects reserved names before creating the attempt container,
+including for canaries without brokered credentials. A reserved entry fails
+the command with `Environment '<name>' is reserved for the work container.`
+The runner reserves the `AGENT_` and `GIT_` prefixes and the names below.
+These checks are case-sensitive.
+
+- Home and CPU settings `HOME`, `DOTNET_CLI_HOME`, `DOTNET_PROCESSOR_COUNT`.
+- Cache settings `npm_config_cache`, `NUGET_PACKAGES`,
+  `NUGET_FALLBACK_PACKAGES`, `PLAYWRIGHT_BROWSERS_PATH`,
+  `PLAYWRIGHT_SKIP_BROWSER_GC`.
+- Build-server settings `MSBUILDDISABLENODEREUSE`, `DOTNET_CLI_USE_MSBUILD_SERVER`.
+
+Remove these entries from existing attempt templates, even when their values
+match the runner defaults. Use `exactSha`, `repositoryKey`, `repositorySource`,
+`sourceLineage`, and `prepareProject` to describe the checkout and preparation.
+The runner supplies the container homes, CPU hint, private caches, and
+build-server settings. Omit `environment` when the command needs no custom
+values. Invalid or secret-shaped variable names are still rejected.
 
 To prepare the DP-S5 repository credential canary, place a 32-byte base64
 wrapping key in a mode-0600 file outside the Task Server data directory and
@@ -3180,6 +3289,143 @@ lease and fence. The broker requests one registered repository with
 `contents:read`, records issuance metadata, and revokes on teardown; an
 unavailable issuer leaves at most the token's one-hour expiry backstop.
 
+#### Publish and verify prepared checkout seeds
+
+On the maintenance host, use the following commands after the four launcher
+prerequisites listed below are integrated and verified. Use an approved bare
+source and a trusted dependency restore created using the same pinned role
+image and input commit. Use a fresh cache version when preparing a new set.
+The new `agent-seed-*` namespace excludes the legacy writable volumes.
+
+From the release checkout, set `REPOSITORY_KEY` to the registered repository
+key, `EXACT_SHA` to the claimed input commit, `TRUSTED_BARE_SOURCE` to the
+approved local bare repository, and `TRUSTED_PREPARATION` to the retained
+trusted restore directory containing `npm`, `nuget`, and `playwright`.
+Use the same cache version in the enrolled runner's environment.
+
+```bash
+: "${REPOSITORY_KEY:?}" "${EXACT_SHA:?}" "${TRUSTED_BARE_SOURCE:?}" "${TRUSTED_PREPARATION:?}"
+export RUNNER_WORK_CONTAINER_CACHE_VERSION=2
+for seed in repo npm nuget playwright; do
+  volume="agent-seed-$seed-$REPOSITORY_KEY-v$RUNNER_WORK_CONTAINER_CACHE_VERSION"
+  sudo docker volume create --driver local \
+    --label agent-studio.work-container=1 --label "agent-studio.repository=$REPOSITORY_KEY" "$volume"
+  mountpoint=$(sudo docker volume inspect --format '{{.Mountpoint}}' "$volume")
+  if [ "$seed" = repo ]; then
+    sudo bash scripts/work-container-seed.sh mirror "$mountpoint" "$EXACT_SHA" "$TRUSTED_BARE_SOURCE"
+  else
+    sudo bash scripts/work-container-seed.sh package "$mountpoint" "$EXACT_SHA" "$TRUSTED_PREPARATION/$seed"
+  fi
+done
+```
+
+For each of two claimed attempts on the same commit, write a separate attempt
+JSON file using the live claim and the authoritative prepared worktree. Use
+this example as a template and replace the sample claim and repository values.
+
+```json
+{
+  "hostId": "coding-host",
+  "role": "coding",
+  "attemptId": "run-example",
+  "leaseId": "lease-example",
+  "fence": 7,
+  "authorityEpoch": 7,
+  "repositoryKey": "repo_0e97036043bd9f6a4378dc5734c440d5d5ab77440eeaf086dc79131be2022e86",
+  "repositorySource": "https://github.com/example/private.git",
+  "exactSha": "3333333333333333333333333333333333333333",
+  "sourceLineage": {
+    "workBranch": "runner/coding-runner/PILOT-1",
+    "integrationRef": "refs/heads/main",
+    "deliverySha": "1111111111111111111111111111111111111111",
+    "integrationSha": "2222222222222222222222222222222222222222"
+  },
+  "prepareProject": true,
+  "command": ["dotnet", "build", "--no-restore"]
+}
+```
+
+Use the enrolled host ID and copy the attempt ID, lease ID, fence and authority
+epoch from the claim. For the coding canary, use the registered repository key
+and its canonical GitHub HTTPS clone URL. Keep the broker bearer in the host
+file passed via `--broker-bearer-file`.
+
+The optional `environment` object accepts additional variables. Every attempt
+rejects keys beginning with `AGENT_` or `GIT_` and keys that override values
+set by the launcher. This also applies when `prepareProject` is omitted or
+`false`. Remove reserved keys from existing attempt JSON files before reuse.
+Launcher-owned settings include `HOME`, `DOTNET_CLI_HOME`,
+`DOTNET_PROCESSOR_COUNT`, build-server settings, and the cache variables
+`npm_config_cache`, `NUGET_PACKAGES`, `NUGET_FALLBACK_PACKAGES`,
+`PLAYWRIGHT_BROWSERS_PATH`, and `PLAYWRIGHT_SKIP_BROWSER_GC`.
+
+Copy `exactSha` from the prepared worktree's HEAD. The Git seed must contain
+that commit or the registered GitHub HTTPS source must serve it. Set
+`sourceLineage.workBranch` to the short work branch name. Set
+`sourceLineage.integrationRef` to the full integration branch ref. The
+container recreates the local work branch at `exactSha` and carries
+`integrationRef` as metadata. Set `deliverySha` to the
+retained delivery commit and `integrationSha` to the integration commit used
+in continuation preparation. Omit either SHA or use JSON `null` when that
+parent is absent. Each supplied SHA must be a full lowercase commit ID
+reachable from `exactSha`, including `exactSha` itself. The checkout fails if
+the Git seed and the approved source both fail to establish the required
+lineage. When the seed can check out the commit but lacks the required
+history, the container discards its private checkout and fetches the same
+`exactSha` from `repositorySource`. The receipt records a repository cache
+miss and identifies the rejected generation if the fresh checkout establishes
+the required lineage. An active conflicted continuation requires the original
+worktree and index.
+
+Older attempt files may omit `sourceLineage` for a detached checkout and
+`prepareProject` to run the command without project preparation. For this
+verification, supply the prepared lineage and set `prepareProject` to `true`
+so the command inherits the prepared environment. Use the enrolled runner's
+configuration and supply the live grant and broker options for each claim
+after the runner acknowledges the allocation version.
+
+```bash
+set -o pipefail
+: "${GRANT_HALF_CORES:?}" "${ALLOCATION_VERSION:?}" "${BROKER_URL:?}" "${BROKER_BEARER_FILE:?}"
+: "${RUNNER_ID:?}" "${INSTANCE_ID:?}" "${SUBJECT_ID:?}" "${ATTEMPT_JSON:?}"
+agent-host work-container run --attempt "$ATTEMPT_JSON" --grant-half-cores "$GRANT_HALF_CORES" \
+  --allocation-version "$ALLOCATION_VERSION" --acknowledged-version "$ALLOCATION_VERSION" \
+  --broker-url "$BROKER_URL" --broker-bearer-file "$BROKER_BEARER_FILE" \
+  --runner-id "$RUNNER_ID" --instance-id "$INSTANCE_ID" --subject-id "$SUBJECT_ID" |
+  sed -n '/^{/,$p' |
+  jq '{outcome,exitCode,exactSha,sourceLineage,shaVerified,seedVersion,cache,allocatedBytes,timings,cleanupVerified,rejectedMirrorGeneration}'
+```
+
+Compare `exactSha` and `sourceLineage` with the attempt JSON, and check
+`shaVerified` and `cleanupVerified` on both successful attempts.
+A verification command that returns 88 produces `outcome: "failed"` with
+`exitCode: 88`. A `preparation-failed` outcome records a preparation failure
+before verification started.
+
+NuGet reads an exact-input seed as a fallback folder and writes missing
+packages to its private global-packages directory. npm and Playwright use
+reflinks when supported. For those caches, `cow-unavailable` means the attempt
+restored into an empty private directory. A `hit` indicates a seed was bound. Playwright uses the attempt's browser directory, disables shared
+browser garbage collection, and installs the Chromium revisions required by
+the installed Playwright package. Builds, installed project dependencies and
+browser writes stay in the attempt volume. The byte counts use filesystem
+block accounting, which can attribute shared reflink extents to both trees.
+The checkout sample precedes preparation, and the prepared and dependency
+cache samples follow it.
+
+If a receipt reports `rejectedMirrorGeneration`, withdraw that generation
+using the name from the receipt. Keep the generation directory at its original
+path while any attempt can still reference the seed version. Publish a new
+validated generation or allow the container to fetch privately. Drain attempts
+before removing retired versions and their generations.
+
+```bash
+: "${REJECTED_GENERATION:?}"
+volume="agent-seed-repo-$REPOSITORY_KEY-v$RUNNER_WORK_CONTAINER_CACHE_VERSION"
+mountpoint=$(sudo docker volume inspect --format '{{.Mountpoint}}' "$volume")
+sudo bash scripts/work-container-seed.sh quarantine "$mountpoint" "$REJECTED_GENERATION"
+```
+
 #### Daemon checkout canary for one coding claim
 
 After AGT-4106, AGT-4107, AGT-4113 and AGT-4147 are integrated and the selected
@@ -3187,9 +3433,10 @@ host has passed launcher and work-zone validation, use one test task with a
 registered private GitHub repository. The coding daemon must be enrolled with
 Task Server, have its server allocation applied and have platform Git access
 to prepare and publish for that same registered repository. The input commit
-must be fetchable from GitHub. Give the test card a fresh published base and
-hold it until the host is ready. The isolated checkout runs a fixed command
-before project preparation and the coding CLI. The platform publishes the
+must be fetchable from GitHub or present in the approved Git seed. Give the
+test card a fresh published base and hold it until the host is ready. The
+isolated checkout runs project preparation and a fixed verification command.
+The coding CLI uses the host's existing preparation path. The platform publishes the
 coding result through its existing fenced result handoff.
 
 Set `RUNNER_WORK_CONTAINER_GIT_READ_TASK` in the daemon environment or pass
@@ -3295,7 +3542,10 @@ every over-budget launch denied before any runtime mutation; zero resurrected
 attempts; warm grant-to-first-command no more than 3 s (p50) and 5 s (p90)
 above the process executor; gate wall time within 1.10x (p50) and 1.20x (p90)
 of the process executor; cold repository materialization within 1.5x (p50);
-a cold image pull within 180 s; and a warm cache hit rate of at least 95%.
+a cold image pull within 180 s; and a warm cache hit rate of at least 95%. The wrapper uses a
+fresh seed version for its cold run. For warm evidence, publish trusted seeds
+and pass their version to `agent-host work-container proof --cache-version`
+with the same repository key and exact SHA.
 
 The first proof ran on agent-runner-01 on 28 October 2026: 100 attempts per
 executor, parallelism 4, grant 3 half-cores, Docker 29 with the containerd
@@ -3368,11 +3618,9 @@ no coding or review work until it is fixed. To roll back, set
 `RUNNER_WORK_CONTAINER_MODE=off`; removing `rollout-verdict.json` returns the
 host to the pre-canary process executor.
 
-Each attempt now runs under its own UID from 200000 and mounts per-repository
-caches named `agent-cache-<cache>-<repository>-v<n>`. The former shared
-volumes (`agent-cache-npm-v<n>`, `agent-cache-nuget-v<n>`,
-`agent-cache-repo-v<n>`) are no longer mounted; remove them with `docker
-volume rm` once no canary attempt from before the upgrade is running.
+Each attempt uses a dedicated UID and read-only per-repository seeds named
+`agent-seed-<kind>-<repository>-v<n>`. Drain older attempts before removing
+their legacy `agent-cache-*` volumes.
 Detached Claude and Codex sessions keep the process executor until provider
 attempt tokens exist; see the
 [security overview](../security/overview.md#per-attempt-containment-sm-11).

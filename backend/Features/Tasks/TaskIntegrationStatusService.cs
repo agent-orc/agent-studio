@@ -76,6 +76,7 @@ public sealed class TaskIntegrationStatusService
     private readonly GitAncestryGraphCache _verificationGraphs = new();
     private readonly BatchGateStore _batchGates;
     private readonly PostMergeRunStore? _postMerge;
+    private readonly AttemptAuthorityService? _attemptAuthority;
     private readonly TimeProvider _clock;
 
     /// <summary>The delivered lanes this verdict applies to. Cards outside get no entry.</summary>
@@ -99,6 +100,7 @@ public sealed class TaskIntegrationStatusService
     private readonly ConcurrentDictionary<string, (long Version, IntegrationVerificationRecord? Record)> _verificationRecords
         = new(FileSystemPathComparer.Instance);
     private readonly ConcurrentDictionary<string, string> _netChangeSources = new(StringComparer.OrdinalIgnoreCase);
+    private readonly IntegrationConflictOwnership? _conflicts;
     private int _computationCount;
     private int _lookupCount;
 
@@ -113,9 +115,12 @@ public sealed class TaskIntegrationStatusService
         GitOriginStore? originStore = null,
         GitReachabilityIndex? reachability = null,
         BatchGateStore? batchGates = null,
-        PostMergeRunStore? postMerge = null)
+        PostMergeRunStore? postMerge = null,
+        IntegrationConflictOwnership? conflicts = null,
+        AttemptAuthorityService? attemptAuthority = null)
         : this(git, settings, pipelineLog, logger, TimeProvider.System, registry,
-            originStore: originStore, reachability: reachability, batchGates: batchGates, postMerge: postMerge)
+            originStore: originStore, reachability: reachability, batchGates: batchGates, postMerge: postMerge, conflicts: conflicts,
+            attemptAuthority: attemptAuthority)
     {
     }
 
@@ -130,7 +135,9 @@ public sealed class TaskIntegrationStatusService
         GitOriginStore? originStore = null,
         GitReachabilityIndex? reachability = null,
         BatchGateStore? batchGates = null,
-        PostMergeRunStore? postMerge = null)
+        PostMergeRunStore? postMerge = null,
+        IntegrationConflictOwnership? conflicts = null,
+        AttemptAuthorityService? attemptAuthority = null)
     {
         _git = git;
         _settings = settings;
@@ -146,6 +153,8 @@ public sealed class TaskIntegrationStatusService
         _reachability = reachability;
         _batchGates = batchGates ?? new BatchGateStore();
         _postMerge = postMerge;
+        _conflicts = conflicts;
+        _attemptAuthority = attemptAuthority;
         _clock = timeProvider;
         _cache = new GenerationSingleFlightCache<RepoIntegration>(timeProvider);
         _contentCache = new GenerationSingleFlightCache<bool?>(timeProvider);
@@ -294,8 +303,12 @@ public sealed class TaskIntegrationStatusService
                 roots[watchPath] = root = _git.ResolveRepoRootForWatchPath(job.WatchPath);
             return root;
         }
-        foreach (var job in jobs.Where(job => !deliveredOnly || DeliveredLanes.Contains(job.State)))
+        var linkedReceipts = new Dictionary<TaskInfo, ConflictPublication>();
+        foreach (var job in jobs)
         {
+            var linked = _conflicts?.ReadPublication(job, ConfiguredIntegrationBranch(job));
+            if (linked is not null) linkedReceipts[job] = linked;
+            if (deliveredOnly && !DeliveredLanes.Contains(job.State) && linked is null) continue;
             if (TestStatusOverride?.Invoke(job) is { } testStatus)
             {
                 result[job.TaskKey] = memoizeVerification && job.State == TaskStates.HumanReview
@@ -339,6 +352,27 @@ public sealed class TaskIntegrationStatusService
 
         foreach (var (job, card) in work)
         {
+            if (linkedReceipts.TryGetValue(job, out var publication)
+                && card.PrimaryKey is { } key && reaches.TryGetValue(key, out var reach)
+                && reach.HasPublishedBranch && AncestorSetContains(reach.PublishedAncestors, publication.Sha))
+            {
+                result[job.TaskKey] = Integrated(Short(publication.Sha), reach.IntegrationBranch,
+                    DeliveryRefFor(job), $"Linked integration conflict published by gate {publication.GateId}.") with
+                {
+                    ContainingPublishedTip = reach.PublishedHead,
+                    CurrentResultReleased = AncestorSetContains(reach.ReleaseAncestors, publication.Sha),
+                    TargetRefFingerprint = $"{key.Root}:{key.Branch}:{reach.PublishedHead}",
+                    Verification = new TaskIntegrationVerification
+                    {
+                        State = IntegrationVerificationStates.Verified,
+                        Sha = publication.Sha,
+                        Evidence = IntegrationVerificationEvidence.PublishedGate,
+                        GateVerdict = nameof(BuildTestGateVerdict.Ok),
+                        Reason = publication.Reason,
+                    },
+                };
+                continue;
+            }
             var classified = !AcceptanceIntegrationPolicy.IsIntegrationRequired(job)
                 ? new TaskIntegrationStatus
                 {
@@ -1536,15 +1570,18 @@ public sealed class TaskIntegrationStatusService
             // could answer is a host fault, not a verdict on the delivery.
             // 2 November 2026: a fetch refused for a missing credential is the
             // same kind of host fault and waits on the same bounded replay.
+            // Integration command timeouts already spent their automatic retries.
             if (failure.Code is AcceptedIntegrationFailureCodes.GateEnvironmentFailure
                 or AcceptedIntegrationFailureCodes.GateInterrupted
                 or AcceptedIntegrationFailureCodes.GitCredentialUnavailable
+                or AcceptedIntegrationFailureCodes.GitCommandTimeout
                 or AcceptedIntegrationFailureCodes.ReviewedAttributionPending)
             {
                 var prefix = failure.Code switch
                 {
                     AcceptedIntegrationFailureCodes.GateInterrupted => "gate interrupted",
                     AcceptedIntegrationFailureCodes.GitCredentialUnavailable => "git credential unavailable",
+                    AcceptedIntegrationFailureCodes.GitCommandTimeout => "integration environment",
                     AcceptedIntegrationFailureCodes.ReviewedAttributionPending => "reviewed attribution pending",
                     _ => "gate environment",
                 };
@@ -1563,6 +1600,9 @@ public sealed class TaskIntegrationStatusService
                         Stage = failedStep?.StepId,
                         EvidenceExcerpt = evidenceExcerpt,
                         RebaseRecoveryAvailable = failure.RebaseRecoveryAvailable,
+                        ReplayAvailable = failure.ReplayAvailable,
+                        FailureClass = failure.FailureClass,
+                        FailureSignature = failure.FailureSignature,
                     },
                 };
             }
@@ -1707,8 +1747,45 @@ public sealed class TaskIntegrationStatusService
                 step.Reason,
                 step.VerdictSummary,
                 step.FailureCode);
+            if (mergeFailure?.Code == AcceptedIntegrationFailureCodes.BuildGateFailed
+                && job.State == TaskStates.Escalated
+                && job.ParkedBlocker is { BlockerType: GateFailureParkCategories.Undecidable,
+                    Cause: LaneChangeCauses.AcceptanceIntegrationFailed })
+            {
+                // Older parks predate the replayable failure code.
+                var triage = GateFailureRouter.Classify(mergeFailure.Code,
+                    GateFailureRouter.NewestGateLog(job.FolderPath), step);
+                var previous = GateFailureRouter.ReadReceipt(job.FolderPath);
+                var repeatsRetryablePark = previous is { Triage.CanReplayEvidence: true,
+                    Route.Action: GateFailureRouteAction.ParkUndecidable, DeliverySha: not null }
+                    && string.Equals(previous.DeliverySha, ReviewSubjectStore.Read(job.FolderPath)?.ResultSha,
+                        StringComparison.OrdinalIgnoreCase);
+                if ((triage.CanReplayEvidence || (triage.Class == Pipeline.GateFailureClasses.Undecidable && repeatsRetryablePark))
+                    && AcceptedIntegrationFailurePolicy.Classify(step.Status, step.Verdict, triage.ReasonLine,
+                        step.VerdictSummary, AcceptedIntegrationFailureCodes.GateEvidenceUndecidable) is { } evidenceFailure)
+                {
+                    var passedReview = _attemptAuthority is not null
+                        && GateEnvironmentRetryService.HasPassedReview(_attemptAuthority, _logger, job.Key ?? job.TaskKey,
+                            GateFailureRouter.DeliverySha(job)).Passed;
+                    mergeFailure = evidenceFailure with { ReplayAvailable = passedReview };
+                }
+            }
             if (mergeFailure is not null)
+            {
+                if (mergeFailure.Code == AcceptedIntegrationFailureCodes.GateEvidenceUndecidable
+                    && job.State == TaskStates.Escalated
+                    && GateFailureRouter.ReadReceipt(job.FolderPath) is { } receipt
+                    && receipt.Route?.Reason == GateFailureRoutingPolicy.EvidenceRetryWithoutPassedReview
+                    && string.Equals(receipt.DeliverySha, GateFailureRouter.DeliverySha(job),
+                        StringComparison.OrdinalIgnoreCase)
+                    // The receipt may record a transient lookup failure. Current
+                    // review authority decides, as the retry endpoint does.
+                    && !(_attemptAuthority is not null
+                        && GateEnvironmentRetryService.HasPassedReview(_attemptAuthority, _logger,
+                            job.Key ?? job.TaskKey, receipt.DeliverySha).Passed))
+                    mergeFailure = mergeFailure with { ReplayAvailable = false };
                 return mergeFailure with { ConflictReport = step.ConflictReport };
+            }
         }
 
         // AGT-2688: the merge into the integration branch can succeed locally
