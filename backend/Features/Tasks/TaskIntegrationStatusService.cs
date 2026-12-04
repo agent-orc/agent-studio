@@ -1570,15 +1570,18 @@ public sealed class TaskIntegrationStatusService
             // could answer is a host fault, not a verdict on the delivery.
             // 2 November 2026: a fetch refused for a missing credential is the
             // same kind of host fault and waits on the same bounded replay.
+            // Integration command timeouts already spent their automatic retries.
             if (failure.Code is AcceptedIntegrationFailureCodes.GateEnvironmentFailure
                 or AcceptedIntegrationFailureCodes.GateInterrupted
                 or AcceptedIntegrationFailureCodes.GitCredentialUnavailable
+                or AcceptedIntegrationFailureCodes.GitCommandTimeout
                 or AcceptedIntegrationFailureCodes.ReviewedAttributionPending)
             {
                 var prefix = failure.Code switch
                 {
                     AcceptedIntegrationFailureCodes.GateInterrupted => "gate interrupted",
                     AcceptedIntegrationFailureCodes.GitCredentialUnavailable => "git credential unavailable",
+                    AcceptedIntegrationFailureCodes.GitCommandTimeout => "integration environment",
                     AcceptedIntegrationFailureCodes.ReviewedAttributionPending => "reviewed attribution pending",
                     _ => "gate environment",
                 };
@@ -1597,6 +1600,9 @@ public sealed class TaskIntegrationStatusService
                         Stage = failedStep?.StepId,
                         EvidenceExcerpt = evidenceExcerpt,
                         RebaseRecoveryAvailable = failure.RebaseRecoveryAvailable,
+                        ReplayAvailable = failure.ReplayAvailable,
+                        FailureClass = failure.FailureClass,
+                        FailureSignature = failure.FailureSignature,
                     },
                 };
             }

@@ -1,3 +1,4 @@
+using AgentStudio.Pipeline;
 using AgentStudio.Registry;
 using AgentStudio.Shared;
 
@@ -17,7 +18,7 @@ public sealed partial class GitService
             var add = AddMechanicalWorktree(repoRoot, worktree, parent);
             if (!add.Success) return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: add.Error);
             added = true;
-            var merge = MergeRefIntoIntegrationCore(worktree, delivery, branch, message, detachedBase: parent);
+            var merge = MergeRefIntoIntegrationCore(worktree, delivery, branch, message, CancellationToken.None, detachedBase: parent);
             if (!merge.Outcome.IsFreshMerge() || merge.MergedSha is not { } sha) return merge;
 
             if (project is not null && registry is not null)
@@ -38,6 +39,10 @@ public sealed partial class GitService
             var (_, error, code) = RunGitArgs(repoRoot, "update-ref",
                 $"refs/agent-studio/stacked-integration/{branch}", merge.MergedSha!);
             return code == 0 ? merge : MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: error.Trim());
+        }
+        catch (IntegrationGitTimeoutException ex)
+        {
+            return MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.GitCommandTimeout, ex.Message);
         }
         finally
         {
