@@ -23,6 +23,7 @@ async function fixture(t) {
     ['DEMO-5', { key: 'DEMO-5', id: 'five', projectName: 'Demo', state: '2-ready', order: 1, model: 'other-model', thinkingLevel: 'low', references: { dependsOn: ['DEMO-3'] } }],
   ]);
   const requests = [];
+  let routePreview;
   const revisions = new Map();
   const leases = new Set();
   const state = { cards, requests, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false };
@@ -33,9 +34,23 @@ async function fixture(t) {
     let text = '';
     for await (const chunk of req) text += chunk;
     const body = text ? JSON.parse(text) : undefined;
-    requests.push({ method: req.method, route, query: url.search, body, ifMatch: req.headers['if-match'], auth: req.headers.authorization });
+    requests.push({ method: req.method, route, query: url.search, body, ifMatch: req.headers['if-match'], auth: req.headers.authorization, approval: req.headers['x-operator-approval'] });
     const send = (status, answer) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(answer)); };
     if (req.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'unauthenticated' });
+    const routeRequests = '/api/projects/Demo/operator-admission/route-change/requests';
+    if (route === routeRequests && req.method === 'POST') {
+      routePreview = {
+        request: { id: 'preview-1', target: body.target, expiresAt: '2026-11-28T00:00:00Z',
+          route: { cli: body.cli, model: body.model, thinking: body.thinking, pin: body.pin },
+          host: { name: body.host } },
+        applyDigest: 'frozen-request-digest',
+      };
+      return send(200, routePreview);
+    }
+    if (route === `${routeRequests}/preview-1` && req.method === 'GET') return send(200, routePreview);
+    if (route === `${routeRequests}/preview-1/apply` && req.method === 'POST')
+      return req.headers['x-operator-approval'] === 'approval-1'
+        ? send(200, { status: 'applied' }) : send(403, { code: 'approval-required', approvalId: 'approval-1' });
     if (route === '/api/watch-paths') return send(200, [{ name: 'Demo', path: '/resolved/demo', rootPath: '/wrong/repository' }]);
     if (route === '/api/tasks/archive') return send(200, { total: 12, items: [] });
     if (route === '/api/tasks/grouped') {
@@ -140,7 +155,7 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   ]));
   const commands = [['snap'], ['card', 'DEMO-1', 'DEMO-3'], ['ready'], ['deps', 'ready'],
     ['continue', 'DEMO-4', f.prompt, 'high', 'codex', 'demo-model'], ['move', 'humanReview', 'DEMO-1', 'DEMO-2'],
-    ['top', 'DEMO-1', 'DEMO-2'], ['route', 'codex', 'new-model', 'low', 'DEMO-1', 'DEMO-2'],
+    ['top', 'DEMO-1', 'DEMO-2'], ['route', 'codex', 'new-model', 'low', 'DEMO-1', '--project', 'Demo', '--host', 'coding-runner'],
     ['depends', 'DEMO-1', 'DEMO-3'], ['accept', 'DEMO-3'], ['accept-with-reason', 'DEMO-4', 'A code-free delivery accepted by the authorized owner.'],
     ['create', file], ['quota'], ['why', 'DEMO-1'], ['get', '/api/echo'], ['post', '/api/echo', '{"value":1}'],
     ['put', '/api/echo', '{"value":2}'], ['put', '/api/tasks/DEMO-1/model?project=Demo', '{"model":"raw-model"}'],
@@ -152,6 +167,10 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
     if (!json && args[0] === 'card') assert.match(output.stdout, /integration=integrated/);
   }
   assert.ok(f.requests.every(req => req.auth === `Bearer ${f.token}`));
+  const scopedRoute = f.requests.find(req => req.route.endsWith('/route-change/requests'));
+  assert.deepEqual(scopedRoute.body, { kind: 'card', target: 'DEMO-1', cli: 'codex', model: 'new-model',
+    thinking: 'low', pin: 'preference', host: 'coding-runner' });
+  assert.equal(f.cards.get('DEMO-1').thinkingLevel, 'high', 'preview does not edit the current route');
   const continued = f.requests.find(req => req.route.endsWith('/continue'));
   assert.deepEqual(continued.body, { prompt: 'Fix the parser.\n', mode: 'continue', model: 'demo-model', cliType: 'codex', thinkingLevel: 'high' });
   const create = f.requests.filter(req => req.route === '/api/tasks/' && req.method === 'POST');
@@ -168,6 +187,24 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   assert.deepEqual(referenceWrite.body.relatedTo, ['DEMO-3'], 'depends preserves other relations');
   const writes = f.requests.filter(req => req.method !== 'GET' && /^\/api\/tasks\/[^/]+\//.test(req.route) && !req.route.endsWith('/attention'));
   for (const write of writes) assert.match(write.ifMatch, /^"\d+"$/, `${write.route} has the attention revision`);
+});
+
+test('a review route previews one step and redeems the same exact approval request', async t => {
+  const f = await fixture(t);
+  const preview = await f.run(['routing', 'set-step', '--step', 'aspect-code-quality', '--cli', 'codex',
+    '--model', 'gpt-6-sol', '--thinking', 'medium', '--project', 'Demo', '--host', 'review-runner']);
+  assert.equal(preview.code, 0, preview.stderr);
+  const apply = ['routing', 'apply', 'preview-1', '--project', 'Demo'];
+  assert.equal((await f.run([...apply, '--force'])).code, 2);
+  assert.notEqual((await f.run(apply)).code, 0);
+  assert.equal((await f.run([...apply, '--approval', 'approval-1'])).code, 0);
+  const writes = f.requests.filter(req => req.method === 'POST' && req.route.endsWith('/apply'));
+  assert.equal(writes.length, 2);
+  assert.deepEqual(writes[0].body, writes[1].body);
+  assert.deepEqual(writes[1].body, { digest: 'frozen-request-digest', target: 'aspect-code-quality',
+    route: { cli: 'codex', model: 'gpt-6-sol', thinking: 'medium', pin: 'preference' }, reviewAttemptId: null });
+  assert.equal(writes[1].approval, 'approval-1');
+  assert.ok(!f.requests.some(req => req.method === 'PUT' && req.route.endsWith('/pipeline-step')));
 });
 
 test('snap renders lane counts, running CLI, dated escalation first line, accept verdict, slots, pending work and batches', async t => {
@@ -213,7 +250,7 @@ test('not found is 3; attention-held and stale revisions are 4 and never blindly
   assert.equal((await f.run(['card', 'MISSING'])).code, 3);
   assert.equal((await f.run(['move', 'ready', 'MISSING'])).code, 3);
   f.state.refuse = 'attention';
-  const held = await f.run(['route', 'codex', 'demo-model', 'high', 'DEMO-1']);
+  const held = await f.run(['put', '/api/tasks/DEMO-1/cli-type', '{"cliType":"codex"}']);
   assert.equal(held.code, 4); assert.match(held.stderr, /attention-held/);
   assert.ok(!f.requests.some(req => req.route.endsWith('/cli-type')));
   f.state.refuse = null; f.state.stale = true;

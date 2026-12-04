@@ -1,6 +1,10 @@
+using AgentStudio.CliHosting.RuntimeAssets;
 using AgentRunner;
 using AgentStudio.CliHosting;
 using System.Runtime.InteropServices;
+
+if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAssetProbeExit))
+    return runtimeAssetProbeExit;
 
 if (WindowsProviderBridge.IsBridgeProcess(Environment.ProcessPath, out var bridgeProvider))
     return await WindowsProviderBridge.RunAsync(bridgeProvider, args);
@@ -265,9 +269,8 @@ ProviderAuthProbe.Shared.UseRealRequest(
                 Directory.CreateDirectory(worker);
                 if (!Directory.Exists(Path.Combine(workspace, ".git")))
                 {
-                    var init = await ProcessRunner.RunAsync("git", ["init", "-q"],
-                        workingDirectory: workspace, ct: deadline);
-                    if (init.ExitCode != 0)
+                    var init = await ProcessRunner.InitializeGitRepositoryAsync(workspace, deadline);
+                    if (!init.Success)
                         return (new ProcessResult(1, "", "probe workspace unavailable"), false, false);
                 }
                 // The probe deadline stops the CLI, so the host-local lock is
@@ -462,6 +465,7 @@ try
                 options.RunnerId, () => client.RunnerInstanceId, options.StateDir, postOptions.LeaseSeconds,
                 TimeSpan.FromSeconds(Math.Max(1, options.PollSeconds)), Log)
             {
+                HoldPhysicalLaunch = client.HoldPhysicalLaunch,
                 AuthorCheckWorker = OperatingSystem.IsLinux()
                     ? new AuthorCheckWorker(client, postOptions, AuthorCheckWorker.Configured
                         ? Environment.GetEnvironmentVariable("RUNNER_AUTHOR_CHECK_BASE") : null)

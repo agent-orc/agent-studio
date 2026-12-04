@@ -171,7 +171,7 @@ public static class ProjectAccessAuthorization
             }
             : (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Role;
 
-    private static bool Matches(ProjectRecord project, string allowed)
+    internal static bool Matches(ProjectRecord project, string allowed)
         => string.Equals(project.Id, allowed, StringComparison.OrdinalIgnoreCase)
            || string.Equals(project.DisplayName, allowed, StringComparison.OrdinalIgnoreCase)
            || string.Equals(project.ShortCode, allowed, StringComparison.OrdinalIgnoreCase)

@@ -43,9 +43,9 @@ public static class BatchGateOwnershipStore
 
     private static BatchGateOwnership? ReadFile(string path)
     {
-        if (!File.Exists(path)) return null;
+        if (!TaskIndexWork.Exists(path)) return null;
         AgentStudio.Git.GitProcessTelemetry.RecordFileRead();
-        return JsonSerializer.Deserialize<BatchGateOwnership>(File.ReadAllBytes(path), Json)
+        return JsonSerializer.Deserialize<BatchGateOwnership>(TaskIndexWork.ReadBytes(path), Json)
             ?? throw new InvalidDataException("batch-gate-evidence-missing");
     }
 

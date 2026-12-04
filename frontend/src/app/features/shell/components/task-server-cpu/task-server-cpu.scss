@@ -1,0 +1,29 @@
+.service-cpu {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  padding-block: var(--studio-spacing-4);
+  border-bottom: 1px solid var(--studio-border);
+  font-variant-numeric: tabular-nums;
+}
+
+.service-cpu h3,
+.service-cpu p,
+.service-cpu dl,
+.service-cpu dd {
+  margin: var(--studio-spacing-0);
+}
+
+.service-cpu header p,
+.service-cpu dt {
+  color: var(--studio-text-secondary);
+}
+
+.service-cpu header p {
+  overflow-wrap: anywhere;
+}
+
+.service-cpu__facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  gap: var(--studio-spacing-2);
+}

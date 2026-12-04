@@ -4,11 +4,14 @@ import hashlib
 import json
 import math
 import os
+from pathlib import Path
 import re
 import shutil
 import sqlite3
+import stat
 import sys
 import time
+import tomllib
 
 
 TOOLS = frozenset("tail head cat rg grep ls test [ ps pgrep date wc pwd".split())
@@ -173,10 +176,11 @@ def record(database, command_key, interval, cap):
 
 
 def guard(database, interval, command, cwd):
-    tools = status_tools(command)
+    tools = status_tools(command) if interval > 0 else None
     key = None
     if tools and tools <= trusted_tools() and not (
-            "rg" in tools and os.environ.get("RIPGREP_CONFIG_PATH")
+            os.environ.get("BASH_ENV") or os.environ.get("ENV")
+            or "rg" in tools and os.environ.get("RIPGREP_CONFIG_PATH")
             or "grep" in tools and os.environ.get("GREP_OPTIONS")):
         key = hashlib.sha256(os.fsencode(cwd) + b"\0" + os.fsencode(command)).digest()
     delay, capped = record(database, key, interval, WAIT_CAP_SECONDS)
@@ -187,7 +191,63 @@ def guard(database, interval, command, cwd):
     return ""
 
 
-def pre_tool_use(database, interval):
+STARTUP_VARIABLE = re.compile(r"\b(?:BASH_ENV|ENV)\b")
+
+
+def declares_startup_override(content):
+    # Decode the TOML as Codex does, so escaped or quoted keys are compared
+    # by their real names. A file that does not parse is treated as unsafe.
+    try:
+        document = tomllib.loads(content.decode("utf-8"))
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError, RecursionError):
+        return True
+
+    def mentions_startup(value):
+        if isinstance(value, dict):
+            return any(STARTUP_VARIABLE.search(key) or mentions_startup(item) for key, item in value.items())
+        if isinstance(value, list):
+            return any(mentions_startup(item) for item in value)
+        return isinstance(value, str) and STARTUP_VARIABLE.search(value) is not None
+
+    def policies(value):
+        if isinstance(value, dict):
+            for key, item in value.items():
+                if key == "shell_environment_policy":
+                    yield item
+                yield from policies(item)
+        elif isinstance(value, list):
+            for item in value:
+                yield from policies(item)
+
+    return any(mentions_startup(policy) for policy in policies(document))
+
+
+def codex_startup_override(cwd):
+    # The Codex hook and tool have different environments. Inspect the local
+    # config layers for startup variable declarations without sourcing them.
+    home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+    configs = {Path("/etc/codex/config.toml"), home / "config.toml"}
+    try:
+        configs.update(home.glob("*.config.toml"))
+        for directory in (Path.cwd(), Path(cwd)):
+            configs.update(parent / ".codex/config.toml" for parent in (directory, *directory.parents))
+        for config in configs:
+            try:
+                # Reject non-regular files without blocking on a named pipe.
+                with os.fdopen(os.open(config, os.O_RDONLY | os.O_NONBLOCK), "rb") as stream:
+                    if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                        return True
+                    content = stream.read(1024 * 1024 + 1)
+                if len(content) > 1024 * 1024 or declares_startup_override(content):
+                    return True
+            except FileNotFoundError:
+                continue
+    except OSError:
+        return True
+    return False
+
+
+def pre_tool_use(database, interval, codex=False):
     event = json.load(sys.stdin)
     if event.get("hook_event_name") != "PreToolUse" or event.get("tool_name") != "Bash":
         return
@@ -195,7 +255,10 @@ def pre_tool_use(database, interval):
     cwd = event.get("cwd")
     if not isinstance(command, str) or not isinstance(cwd, str):
         return
-    notice = guard(database, int(interval), command, cwd)
+    interval = int(interval)
+    if interval > 0 and codex and codex_startup_override(cwd):
+        interval = 0
+    notice = guard(database, interval, command, cwd)
     if notice:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": notice}}))
 
@@ -207,8 +270,8 @@ if __name__ == "__main__":
                 print(*connection.execute(
                     "SELECT COUNT(*), COALESCE(SUM(delayed), 0), COALESCE(SUM(repeated), 0) FROM calls"
                 ).fetchone())
-        elif len(sys.argv) == 4 and sys.argv[1] == "bash-hook":
-            pre_tool_use(*sys.argv[2:])
+        elif len(sys.argv) == 4 and sys.argv[1] in ("bash-hook", "codex-hook"):
+            pre_tool_use(*sys.argv[2:], codex=sys.argv[1] == "codex-hook")
     except (OSError, sqlite3.Error, ValueError):
         # Telemetry is best effort. The original command still runs.
         sys.exit(1)

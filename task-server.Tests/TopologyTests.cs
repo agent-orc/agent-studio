@@ -439,7 +439,7 @@ public sealed class TopologyTests
         Assert.Contains(history.Events, item => item.Kind == LifecycleEventKinds.RunCompleted);
     }
 
-    [Fact(Timeout = 120000)]
+    [Fact(Timeout = 300000)]
     public async Task Https_topology_authenticates_studio_and_runner_event_streams()
     {
         if (!OperatingSystem.IsLinux())
@@ -455,7 +455,7 @@ public sealed class TopologyTests
         var fakeCli = await CreateFakeCliAsync(fixture.Path);
         var releaseFile = Path.Combine(fixture.Path, "release");
         await File.WriteAllTextAsync(releaseFile, "continue");
-        var invocationCounter = Path.Combine(fixture.Path, "invocations");
+        await File.WriteAllTextAsync(Path.Combine(fixture.Path, "done-on-first"), "");
         var certificatePath = Path.Combine(fixture.Path, "topology-server.pfx");
         const string certificatePassword = "topology-rehearsal";
         using var certificate = CreateServerCertificate();
@@ -465,6 +465,7 @@ public sealed class TopologyTests
         var certificateSha = Convert.ToHexString(SHA256.HashData(certificate.RawData));
         var studioToken = $"studio.{Guid.NewGuid():N}";
         var engineToken = $"engine.{Guid.NewGuid():N}";
+        var runnerToken = $"runner.{Guid.NewGuid():N}";
         var serverUrl = $"https://127.0.0.1:{FreePort()}";
         var studioUrl = $"http://127.0.0.1:{FreePort()}";
 
@@ -479,31 +480,12 @@ public sealed class TopologyTests
                 ["AUTH"] = "bearer",
                 ["STUDIO_AUTH_TOKEN"] = studioToken,
                 ["ENGINE_AUTH_TOKEN"] = engineToken,
+                ["BOOTSTRAP_RUNNER_ID"] = "tls-runner",
+                ["BOOTSTRAP_RUNNER_AUTH_TOKEN"] = runnerToken,
             },
             "--urls", serverUrl,
             "--TaskServer:DataDirectory", data.Path);
         await WaitForHttpsAsync(serverUrl + "/readyz", server, certificateSha);
-
-        using var principalHandler = PinnedHandler(certificateSha);
-        using var principalClient = new HttpClient(principalHandler)
-        {
-            BaseAddress = new Uri(serverUrl),
-            Timeout = TimeSpan.FromSeconds(5),
-        };
-        principalClient.DefaultRequestHeaders.Authorization =
-            new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", studioToken);
-        principalClient.DefaultRequestHeaders.Add(
-            TaskServerProtocol.HeaderName,
-            TaskServerProtocol.Current.ToString());
-        var runnerPrincipalResponse = await principalClient.PostAsJsonAsync(
-            "/api/v1/management/principals",
-            new CreatePrincipalRequest(
-                "runner:tls-runner",
-                TaskServerPrincipalKinds.Runner,
-                RunnerId: "tls-runner"));
-        runnerPrincipalResponse.EnsureSuccessStatusCode();
-        var runnerToken = (await runnerPrincipalResponse.Content
-            .ReadFromJsonAsync<IssuedPrincipalCredential>())!.Credential;
 
         using var studio = StartBuilt(
             root,
@@ -527,6 +509,8 @@ public sealed class TopologyTests
         Assert.Equal(HttpStatusCode.NotFound,
             (await studioClient.GetAsync("/api/not-owned")).StatusCode);
         var (project, task) = await SeedReadyTaskAsync(studioClient, "TLS");
+        await PutAsync(studioClient, "/api/v1/hosts/tls-host/project-policy",
+            new UpdateHostProjectPolicyRequest(false, [project.ProjectId], 0));
 
         using var anonymousHandler = PinnedHandler(certificateSha);
         using var anonymous = new HttpClient(anonymousHandler, disposeHandler: false)
@@ -542,15 +526,12 @@ public sealed class TopologyTests
             root,
             "runner",
             "agent-host.dll",
-            new Dictionary<string, string?>
+            new Dictionary<string, string?>(RunnerProcessFixture.EnvironmentFor(fixture.Path))
             {
                 ["RUNNER_AUTH_TOKEN"] = runnerToken,
                 ["RUNNER_TLS_CERTIFICATE_SHA256"] = certificateSha,
                 ["RUNNER_HEARTBEAT_SECONDS"] = "5",
-                ["RUNNER_RUN_TIMEOUT_SECONDS"] = "30",
-                ["TOPOLOGY_DONE_ON_FIRST"] = "1",
-                ["TOPOLOGY_RELEASE_FILE"] = releaseFile,
-                ["TOPOLOGY_INVOCATION_COUNTER"] = invocationCounter,
+                ["RUNNER_RUN_TIMEOUT_SECONDS"] = "75",
             },
             "--poll",
             "--server", serverUrl,
@@ -572,7 +553,7 @@ public sealed class TopologyTests
             runner,
             // Allow bounded provider probes and detached-worker startup on
             // shared release hosts before asserting the authentication flow.
-            TimeSpan.FromSeconds(60));
+            TimeSpan.FromSeconds(150));
         var history = await WaitForTaskEventsAsync(
             studioClient,
             project.ProjectId,
@@ -858,6 +839,9 @@ public sealed class TopologyTests
               printf 'topology-agent 1.0.0\n'
               exit 0
             fi
+            fixture_dir=$(dirname "$0")
+            TOPOLOGY_INVOCATION_COUNTER=${TOPOLOGY_INVOCATION_COUNTER:-"$fixture_dir/invocations"}
+            TOPOLOGY_RELEASE_FILE=${TOPOLOGY_RELEASE_FILE:-"$fixture_dir/release"}
             input_count=0
             if [ -f "$TOPOLOGY_INVOCATION_COUNTER" ]; then
               input_count=$(cat "$TOPOLOGY_INVOCATION_COUNTER")
@@ -885,7 +869,7 @@ public sealed class TopologyTests
             printf 'artifact from attempt %s\n' "$attempt" > "$JOB_RESULTS_DIR/proof-attempt-$attempt.txt"
             printf '{"type":"agent_message","text":"attempt %s complete"}\n' "$attempt"
             printf '{"type":"tool","name":"fixture-tool","attempt":%s}\n' "$attempt"
-            if [ "${TOPOLOGY_DONE_ON_FIRST:-}" = "1" ] || [ "$attempt" -ne 1 ]; then
+            if [ "${TOPOLOGY_DONE_ON_FIRST:-}" = "1" ] || [ -f "$fixture_dir/done-on-first" ] || [ "$attempt" -ne 1 ]; then
               printf '[[TASK_DONE]]\n'
             else
               printf '[[TASK_BLOCKED:bounded-review-reissue]]\n'

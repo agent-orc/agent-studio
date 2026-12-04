@@ -438,6 +438,35 @@ public sealed class CredentialViewTests
         Assert.Equal(HttpStatusCode.OK,
             (await operatorClient.GetAsync("/api/v1/management/credential-inventory")).StatusCode);
 
+        const string sampleRoute = "/api/v1/studio/diagnostics/cpu-sample";
+        using var bareSampler = Client(factory, studioToken);
+        bareSampler.DefaultRequestHeaders.Add(CredentialViewProtocol.ActingRoleHeader, StudioUserRoles.Owner);
+        Assert.Equal(HttpStatusCode.Forbidden, (await bareSampler.PostAsync(sampleRoute, null)).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, (await viewerClient.PostAsync(sampleRoute, null)).StatusCode);
+        var store = factory.Services.GetRequiredService<TaskServerStore>();
+        Assert.Equal(0, await AuditCountAsync(store, "diagnostics.cpu-sample.requested"));
+
+        (await operatorClient.PostAsJsonAsync("/api/v1/studio/auth/change-password",
+            new StudioChangePasswordRequest("alex password 1234", "alex updated password 1234"))).EnsureSuccessStatusCode();
+        using var sample = await operatorClient.PostAsync(sampleRoute, null);
+        // On Unix TestTempRoot redirects TMPDIR after the CLR opens its diagnostics socket.
+        // Authenticated admission and auditing still work if the runtime socket is unavailable.
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Equal(HttpStatusCode.OK, sample.StatusCode);
+            Assert.Equal("text/plain", sample.Content.Headers.ContentType?.MediaType);
+            Assert.Contains("Samples with named stacks:", await sample.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, sample.StatusCode);
+        }
+        Assert.True(sample.Headers.CacheControl?.NoStore);
+        var actor = (await store.GetStudioAuthStatusAsync(operatorSession, default)).User!.UserId;
+        var audit = Assert.Single(await store.ListAuditAsync(0, default),
+            entry => entry.Action == "diagnostics.cpu-sample.requested");
+        Assert.Equal(actor, audit.ActorId);
+
         // A session always outranks an acting-role claim.
         viewerClient.DefaultRequestHeaders.Add(CredentialViewProtocol.ActingRoleHeader, StudioUserRoles.Owner);
         Assert.Equal(StudioUserRoles.Viewer,

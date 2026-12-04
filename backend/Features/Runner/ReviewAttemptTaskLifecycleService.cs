@@ -11,18 +11,20 @@ public sealed class ReviewAttemptTaskLifecycleService
     private readonly AttemptAuthorityService _authority;
     private readonly TaskScannerService _scanner;
     private readonly TimelineLog _timeline;
+    private readonly IConfiguration _configuration;
     private readonly ILogger<ReviewAttemptTaskLifecycleService> _logger;
 
     public ReviewAttemptTaskLifecycleService(
         AttemptAuthorityService authority,
         TaskScannerService scanner,
         TimelineLog timeline,
-        ILogger<ReviewAttemptTaskLifecycleService> logger)
+        ILogger<ReviewAttemptTaskLifecycleService> logger, IConfiguration? configuration = null)
     {
         _authority = authority;
         _scanner = scanner;
         _timeline = timeline;
         _logger = logger;
+        _configuration = configuration ?? new ConfigurationBuilder().Build();
     }
 
     /// <summary>
@@ -207,6 +209,25 @@ public sealed class ReviewAttemptTaskLifecycleService
         }
     }
 
+    internal AttemptWriteResult ReplaceBlockedReview(TaskInfo task, ReviewAttemptDto attempt,
+        AgentStudio.TaskServer.Contracts.ReviewPlanDto plan, DateTime cutoff, string reason)
+    {
+        lock (_gate)
+        {
+            if (_scanner.FindJob(task.Id, task.WatchPath)?.State != TaskStates.AutoReview)
+                return new(AttemptWriteStatus.InvalidState, attempt.AttemptId, "The card left Auto Review.");
+            var result = _authority.ReplaceBlockedReview(attempt, plan, cutoff, reason);
+            if (result.Status == AttemptWriteStatus.Accepted)
+                _timeline.Append(task.FolderPath, TimelineEventKinds.ReviewAttemptReplanned, TimelineActors.System,
+                    reason, runId: result.AttemptId, details: new Dictionary<string, string>
+                    {
+                        ["attemptId"] = result.AttemptId,
+                        ["supersededAttemptId"] = attempt.AttemptId,
+                    });
+            return result;
+        }
+    }
+
     /// <summary>
     /// AGT-2827: a project's build profile or a review pipeline step just
     /// changed. Every current ReviewAttempt still queued (Pending, unclaimed)
@@ -220,7 +241,8 @@ public sealed class ReviewAttemptTaskLifecycleService
     /// re-checks the Pending guard under its own lock so a claim that wins a
     /// race is never overwritten. The task lookup and the authority mutation
     /// share this lifecycle lock, matching every other review-attempt mutation
-    /// in this class.
+    /// in this class. Aged capability blockers keep their original attempt
+    /// until the operator requests a replacement.
     /// </summary>
     public IReadOnlyList<ReviewAttemptDto> ReplanQueuedReviewAttempts(
         string projectName,
@@ -230,10 +252,14 @@ public sealed class ReviewAttemptTaskLifecycleService
 
         var tasks = BuildTaskIndex(_scanner.ScanAllJobsWithArchive());
         var pending = _authority.ListPendingReviewAttempts();
+        var blocked = _authority.ListReviewCapabilityBlockers(DateTime.UtcNow - TimeSpan.FromMinutes(Math.Max(1,
+            _configuration.GetValue("TaskServer:ReviewCapabilityBlockerMinutes",
+                AgentStudio.OrchestrationDecisions.ReviewCapabilityBlockerPolicy.DefaultMinutes))))
+            .Select(item => item.AttemptId).ToHashSet(StringComparer.Ordinal);
         var replanned = new List<ReviewAttemptDto>();
         foreach (var review in pending)
         {
-            if (!tasks.TryGetValue(review.TaskKey, out var task)
+            if (blocked.Contains(review.AttemptId) || !tasks.TryGetValue(review.TaskKey, out var task)
                 || !string.Equals(task.ProjectName, projectName, StringComparison.OrdinalIgnoreCase))
                 continue;
 
@@ -406,7 +432,7 @@ public sealed class ReviewAttemptTaskLifecycleService
         }
     }
 
-    private static Dictionary<string, TaskInfo> BuildTaskIndex(IEnumerable<TaskInfo> tasks)
+    internal static Dictionary<string, TaskInfo> BuildTaskIndex(IEnumerable<TaskInfo> tasks)
     {
         var result = new Dictionary<string, TaskInfo>(StringComparer.OrdinalIgnoreCase);
         foreach (var task in tasks)

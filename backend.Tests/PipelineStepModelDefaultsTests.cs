@@ -92,12 +92,19 @@ public class PipelineStepModelDefaultsTests
     }
 
     [Fact]
-    public void SupportingSteps_ProjectCodexSolMediumRoute()
+    public void CodeQualityStages_ExposeFinderAndVerifierDefaults()
     {
         var step = Step("aspect-code-quality");
         Assert.Equal(CliTypes.Codex, PipelineStepModelDefaults.RuntimeDefaultCliFor(step));
         Assert.Equal(ModelIds.Gpt62Sol, PipelineStepModelDefaults.RuntimeDefaultFor(step));
         Assert.Equal("medium", PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(step));
+        var verifier = PipelineCatalogue.CodeQualityVerifierStep;
+        var enabled = new ProjectSettings { PipelineSteps = new() { [verifier.Id] = new() { Enabled = true } } };
+        Assert.Equal("high", PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(step, enabled));
+        Assert.False(verifier.DefaultEnabled);
+        Assert.Equal(CliTypes.Claude, PipelineStepModelDefaults.RuntimeDefaultCliFor(verifier));
+        Assert.Equal(ModelIds.ClaudeOpus55, PipelineStepModelDefaults.RuntimeDefaultFor(verifier));
+        Assert.Equal("medium", PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(verifier));
     }
 
     [Fact]

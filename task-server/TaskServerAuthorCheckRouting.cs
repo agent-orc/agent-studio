@@ -122,8 +122,8 @@ public sealed partial class TaskServerStore
         var admission = await ReadAuthorCheckAdmissionAsync(connection, tx, request, hostId, host, capacity, pilot, ct);
         if (admission is null) return false;
         if (admission.Reservations is { } occupied && !(await EvaluateHostReservationAsync(connection, tx, hostId,
-            request.ExecutorId, ReservationRole.Post, request.RuntimeCapacityAppliedVersion, capacity, occupied,
-            ct, profile.HalfCores, reserveForAuthorCheck: true)).Admission.Admitted)
+            request.ExecutorId, ReservationRole.AuthorCheck, request.RuntimeCapacityAppliedVersion, capacity, occupied,
+            ct, profile.HalfCores, physicalLaunchReady: request.PhysicalLaunchReady)).Admission.Admitted)
             return false;
 
         // A route is advisory. Submission and claim still enforce quotas and

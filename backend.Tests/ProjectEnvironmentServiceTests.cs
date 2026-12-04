@@ -1567,6 +1567,13 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
         IntegrationVerificationStore.Write(Path.Combine(watch, "card"), new IntegrationVerificationRecord
         { State = IntegrationVerificationStates.Verified, Sha = commit, IntegrationBranch = "develop" });
         Assert.True(QueueGateRelease(service, _artifact, commit));
+        var deployments = Path.Combine(_root, "workspace", "deployments");
+        var deployRecords = Path.Combine(deployments, "deploy-records.json");
+        var releaseObservations = Path.Combine(deployments, "studio-release-observations.json");
+        const string siblingState = "[]";
+        File.WriteAllText(deployRecords, siblingState);
+        File.WriteAllText(releaseObservations, siblingState);
+
         var stageJob = service.Claim("stage-host")!;
         Assert.True(service.Report("demo", stageJob.Id, new(stageJob.LeaseToken!, true, "health-ok")));
         Assert.True(service.Decide("demo", _artifact, true, "operator"));
@@ -1583,6 +1590,8 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
 
         // The running stage gets its slot; the recorded stop of production is honored.
         service.ReconcileHostingSlots();
+        Assert.Equal(siblingState, File.ReadAllText(deployRecords));
+        Assert.Equal(siblingState, File.ReadAllText(releaseObservations));
         Assert.Equal([ProjectEnvironmentService.SlotKey("stage")], quota.ProjectEnvironmentIds("demo"));
         quota.SetLimits(workspaceId, null, new AgentStudio.Quota.QuotaLimits(null, null, 1));
         Assert.Throws<InvalidOperationException>(() => quota.ReserveProjectEnvironment("demo", "website"));

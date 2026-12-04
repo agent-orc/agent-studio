@@ -276,11 +276,10 @@ batch keeps recovering, planning and publishing.
   `--soon` keeps what needs action within 14 days. It only reads: report an
   entry to the Owner, because credentials, second factors and the kill switch
   stay with the Owner.
-- Review step models: `studio-op routing` shows the central model selection
-  policy and pins; `studio-op routing set-step --step <step id> --cli <cli> --model <model> --all`
-  changes one step for every readable project through its model selection step
-  override, keeping the step's other settings. The central consumer policy is
-  an installation-wide setting and stays with the Owner.
+- Review step models use [scoped route requests](../../../docs/operations/setup/studio-op.md#routing).
+  Preview one project step with `studio-op routing set-step` and ask the Owner
+  to confirm the exact request. Read the one-canary receipt before requesting
+  extension. The central policy stays with the Owner.
 
 ## Anti-patterns
 

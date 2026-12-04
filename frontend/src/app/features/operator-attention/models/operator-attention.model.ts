@@ -31,7 +31,7 @@ export interface OperatorAttentionResponse {
 export function isAttentionDecision(item: OperatorAttentionItem): boolean {
   return item.isDecision ?? (Boolean(item.ownerOptions?.length) || [
     'human-review.ready', 'escalation.opened', 'decision-card.opened', 'dossier.decision-open',
-    'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable',
+    'operator-approval.pending', 'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable',
   ].includes(item.type));
 }
 
@@ -83,6 +83,7 @@ const CLASSES: readonly AttentionClassSpec[] = [
 
 const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
   'operator-approval.pending': 'approval',
+  'host-onboarding.requested': 'host',
   'elevation.rate-ended': 'elevation',
   'dispatch.overlap-starved': 'overlap',
   'environment.incident-open': 'incident',

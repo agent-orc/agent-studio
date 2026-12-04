@@ -390,7 +390,17 @@ public sealed class PlatformRepositoryGitProof(
                 directory, environment: env, ct: ct);
             if (!(await Git("init", "-q")).Success)
                 return new(binding.Purpose, binding.Origin, false, false, binding.RequiresPush, "git-init-failed");
-            var fetch = await Git("fetch", "--no-tags", remote, "HEAD");
+            if (binding.RequireExactRemote)
+            {
+                var configured = await Git("remote", "add", "origin", remote);
+                var fetchUrl = await Git("remote", "get-url", "--all", "origin");
+                var pushUrl = binding.RequiresPush ? await Git("remote", "get-url", "--push", "--all", "origin") : null;
+                if (!configured.Success || !fetchUrl.Success || fetchUrl.StdOut.Trim() != remote
+                    || pushUrl is not null && (!pushUrl.Success || pushUrl.StdOut.Trim() != remote))
+                    return new(binding.Purpose, binding.Origin, false, false, binding.RequiresPush, "origin-mismatch");
+                remote = "origin";
+            }
+            var fetch = await Git("fetch", "--no-tags", "--", remote, binding.Ref ?? "HEAD");
             if (!fetch.Success)
                 return new(binding.Purpose, binding.Origin, false, false, binding.RequiresPush, "fetch-failed");
             if (!binding.RequiresPush)
@@ -400,8 +410,14 @@ public sealed class PlatformRepositoryGitProof(
             if (!push.Success)
                 return new(binding.Purpose, binding.Origin, true, false, true, "push-denied");
             var delete = await Git("push", remote, ":" + probeRef);
+            var commit = binding.Ref is not null && delete.Success
+                ? await Git("rev-parse", "--verify", "FETCH_HEAD^{commit}")
+                : null;
             return new(binding.Purpose, binding.Origin, true, delete.Success, true,
-                delete.Success ? "verified" : "probe-cleanup-required");
+                delete.Success ? "verified" : "probe-cleanup-required")
+            {
+                CommitSha = commit is { Success: true } ? commit.StdOut.Trim() : null,
+            };
         }
         finally
         {

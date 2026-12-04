@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.OrchestrationDecisions;
 
@@ -8,7 +10,7 @@ namespace AgentRunner;
 /// deliveries to their project's integration ref while holding the project's
 /// publication lease from the Task Server. The server decides when a delivery
 /// is accepted and which lane follows the report; this host only merges and
-/// pushes, never with force.
+/// publishes fast-forwards under an exact-target lease.
 /// </summary>
 public sealed class RemoteIntegrationDaemon
 {
@@ -57,10 +59,10 @@ public sealed class RemoteIntegrationDaemon
                     var report = await _client.ReportIntegrationAsync(command.IntegrationId,
                         new IntegrationReportRequest(lease.RunnerId, lease.InstanceId, lease.LeaseId, lease.Fence,
                             $"integration:{command.IntegrationId}:{lease.Fence}", result.Outcome,
-                            result.IntegratedSha, result.Detail), shutdown);
+                            result.IntegratedSha, result.Detail, result.RuntimeCompatibilityReceipt), shutdown);
                     _log($"integration {command.IntegrationId} for {command.TaskId}: {result.Outcome}; " +
                          $"lane {report.TaskState ?? "unchanged"}");
-                    if (result.Outcome == IntegrationOutcomeKinds.BlockedFailingArea)
+                    if (result.Outcome is IntegrationOutcomeKinds.BlockedFailingArea or IntegrationOutcomeKinds.RuntimeCompatibilityHeld)
                         await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, _options.PollSeconds)), shutdown);
                     continue;
                 }
@@ -97,8 +99,12 @@ public sealed class RemoteIntegrationDaemon
         try
         {
             var develop = await _client.GetPostMergeStateAsync(command.ProjectId, leaseLoss.Token);
+            var compatibility = new RuntimeAssetPublication(
+                RunnerOptions.Env("RUNTIME_COMPATIBILITY_ARTIFACT_ROOT"),
+                Path.Combine(_options.StateDir, "runtime-compatibility-receipts"),
+                ct => _client.GetRuntimeReadersAsync(command.ProjectId, ct), typeof(RemoteIntegrationDaemon).Assembly);
             return await IntegrationPublisher.PublishAsync(command, lease.Fence, root, _log,
-                leaseLoss.Token, develop);
+                leaseLoss.Token, develop, compatibility);
         }
         catch (OperationCanceledException) when (leaseLoss.IsCancellationRequested && !shutdown.IsCancellationRequested)
         {
@@ -161,12 +167,15 @@ public sealed class PublicationLeaseRenewer(
     }
 }
 
-public sealed record IntegrationPublishResult(string Outcome, string? IntegratedSha, string Detail);
+public sealed record IntegrationPublishResult(string Outcome, string? IntegratedSha, string Detail)
+{
+    public string? RuntimeCompatibilityReceipt { get; init; }
+}
 
 /// <summary>
 /// Git side of one integration in a disposable repository: fetch the
 /// integration ref and the fenced result ref, fast-forward or merge, and push
-/// the new tip without force. A tip that moved since the fetch is reported as
+/// the new tip only under an exact-target lease. A tip that moved since the fetch is reported as
 /// a stale base; the Task Server decides whether to retry.
 /// </summary>
 public static class IntegrationPublisher
@@ -176,7 +185,7 @@ public static class IntegrationPublisher
 
     public static async Task<IntegrationPublishResult> PublishAsync(
         IntegrationCommandDto command, long fence, string root, Action<string> log, CancellationToken ct,
-        PostMergeProjectState? develop = null)
+        PostMergeProjectState? develop = null, RuntimeAssetPublication? compatibility = null)
     {
         var branch = BranchRef(command.IntegrationRef);
         var directory = Path.Combine(root, $"{SafeSegment(command.IntegrationId)}-{fence}");
@@ -223,12 +232,25 @@ public static class IntegrationPublisher
                     return new(IntegrationOutcomeKinds.Conflict, null, OneLine(merge.StdOut + " " + merge.StdErr));
                 tip = (await Git(["rev-parse", "HEAD"], directory, ct)).StdOut.Trim();
             }
+            compatibility ??= new RuntimeAssetPublication(null, string.Empty,
+                _ => throw new InvalidDataException("The deployed reader cohort is unavailable."), typeof(IntegrationPublisher).Assembly);
+            var evidence = await compatibility.VerifyAsync((args, token) => ReadPublicationGitAsync(directory, args, token),
+                branch, target, tip, ct);
+            if (!evidence.Allowed)
+                return new(IntegrationOutcomeKinds.RuntimeCompatibilityHeld, null, $"{evidence.Status}: {evidence.Detail}");
+
+            // Both possible candidate topologies above are descendants of target.
             var push = await ProcessRunner.RunAsync("git",
-                ["push", "-q", command.RepositoryUrl, $"{tip}:{branch}"], workingDirectory: directory, ct: ct);
+                ["push", "-q", $"--force-with-lease={branch}:{target}", command.RepositoryUrl, $"{tip}:{branch}"],
+                workingDirectory: directory, ct: ct);
             if (push.Success)
-                return new(IntegrationOutcomeKinds.Integrated, tip, $"{branch} advanced from {target} to {tip}.");
+                return new(IntegrationOutcomeKinds.Integrated, tip, $"{branch} advanced from {target} to {tip}.")
+                {
+                    RuntimeCompatibilityReceipt = evidence.Receipt,
+                };
             var error = OneLine(push.StdErr);
             return error.Contains("non-fast-forward", StringComparison.OrdinalIgnoreCase)
+                   || error.Contains("stale info", StringComparison.OrdinalIgnoreCase)
                    || error.Contains("fetch first", StringComparison.OrdinalIgnoreCase)
                    || error.Contains("rejected", StringComparison.OrdinalIgnoreCase)
                 ? new(IntegrationOutcomeKinds.StaleBase, null, error)
@@ -250,6 +272,14 @@ public static class IntegrationPublisher
                 log($"integration workspace {directory} was not removed: {exception.Message}");
             }
         }
+    }
+
+    private static Task<byte[]> ReadPublicationGitAsync(string directory, string[] args, CancellationToken ct)
+    {
+        var start = new ProcessStartInfo("git") { WorkingDirectory = directory, CreateNoWindow = true };
+        start.Environment["GIT_NO_REPLACE_OBJECTS"] = "1";
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        return RuntimeAssetProcess.ReadAsync(start, 8 * 1024 * 1024, ct);
     }
 
     internal static string BranchRef(string integrationRef)

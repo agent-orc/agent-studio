@@ -70,7 +70,7 @@ export class NotificationService {
 
   dismissTopmost(): void {
     const all = this.notifications();
-    if (all.length > 0) this.dismiss(all[0].id);
+    if (all.length > 0) this.requestDismiss(all[0].id);
   }
 
   /**
@@ -83,7 +83,7 @@ export class NotificationService {
     const sticky = this.notifications().filter((n) => !n.durationMs);
     const newest = sticky[sticky.length - 1];
     if (!newest) return false;
-    this.dismiss(newest.id);
+    this.requestDismiss(newest.id);
     return true;
   }
 
@@ -101,6 +101,12 @@ export class NotificationService {
 
   error(message: string, title?: string): number {
     return this.notify({ message, title, kind: 'error' });
+  }
+
+  requestDismiss(id: number): void {
+    const handler = this.notifications().find((notification) => notification.id === id)?.onDismissRequest;
+    if (handler) handler();
+    else this.dismiss(id);
   }
 
   dismiss(id: number): void {

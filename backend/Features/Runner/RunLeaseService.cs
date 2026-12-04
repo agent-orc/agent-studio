@@ -1,3 +1,5 @@
+using AgentStudio.Pipeline;
+
 namespace AgentStudio.Runner;
 
 /// <summary>
@@ -22,6 +24,7 @@ public sealed class RunLeaseService
 
     private readonly AttemptAuthorityService _authority;
     private readonly Func<DateTime> _utcNow;
+    private readonly IntegrationConflictOwnership? _conflicts;
 
     [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
     public RunLeaseService(ILogger<RunLeaseService> logger, AttemptAuthorityService authority)
@@ -29,9 +32,11 @@ public sealed class RunLeaseService
     {
     }
 
-    internal RunLeaseService(ILogger<RunLeaseService> logger, AttemptAuthorityService authority, Func<DateTime>? utcNow)
+    internal RunLeaseService(ILogger<RunLeaseService> logger, AttemptAuthorityService authority,
+        Func<DateTime>? utcNow, IntegrationConflictOwnership? conflicts = null)
     {
         _authority = authority;
+        _conflicts = conflicts;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
     }
 
@@ -42,6 +47,17 @@ public sealed class RunLeaseService
             Microsoft.Extensions.Logging.Abstractions.NullLogger<AttemptAuthorityService>.Instance,
             _utcNow);
     }
+
+    internal string? ConflictHold(TaskInfo card, string branch)
+        => _conflicts?.ClaimHold(card, branch);
+
+    internal RunLeaseResponse GuardClaim(TaskInfo card, string branch, Func<RunLeaseResponse> acquire)
+        => _conflicts?.Acquire(card, branch, acquire,
+            prior => _authority.GetRun(prior.AttemptId) is not { State: AttemptLifecycleState.Leased, Lease: { } lease }
+                || lease.ExpiresAt <= _utcNow(),
+            lease => Release(new RunLeaseReleaseRequest(lease.TaskKey, lease.LeaseId, lease.FencingToken,
+                lease.RunnerId, lease.AttemptId, lease.AuthorityEpoch, $"conflict-claim-refused:{lease.LeaseId}")))
+            ?? acquire();
 
     public RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request)
     {
@@ -96,6 +112,9 @@ public sealed class RunLeaseService
 
     public RunLeaseResponse Renew(RunLeaseHeartbeatRequest request, Func<string?>? beforeRenew = null)
     {
+        if (request.Finalizing && (Blank(request.TaskKey) || Blank(request.LeaseId)
+            || Blank(request.RunnerId) || Blank(request.AttemptId) || request.AuthorityEpoch is null))
+            return new RunLeaseResponse("Invalid", false, null, "Completion custody requires the exact fenced lease.");
         var reference = ResolveReference(
             request.TaskKey, request.AttemptId, request.FencingToken, request.AuthorityEpoch,
             request.IdempotencyKey, "lease-renew");
@@ -103,7 +122,8 @@ public sealed class RunLeaseService
             return new RunLeaseResponse("NotHeld", false, null, "No canonical RunAttempt is held for this task.");
 
         var result = _authority.RenewRun(
-            reference, request.RunnerId, request.RequestedTtlSeconds, request.LeaseId, beforeRenew);
+            reference, request.RunnerId, request.RequestedTtlSeconds, request.LeaseId, beforeRenew,
+            expectedTaskKey: request.TaskKey, finalizing: request.Finalizing);
         return MapMutation(result, "Renewed");
     }
 
@@ -142,6 +162,8 @@ public sealed class RunLeaseService
         var mapped = MapMutation(result, "Released");
         return mapped with { Lease = mapped.Lease ?? ToLease(before) };
     }
+
+    internal bool IsCompletionPending(string taskKey) => Current(taskKey)?.CompletionPending == true;
 
     public RunLeaseResponse Peek(string taskKey)
     {

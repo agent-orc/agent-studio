@@ -74,6 +74,7 @@ public sealed record WatcherSignalObservation
     public DateTime? SinceUtc { get; init; }
     public int BlockedCount { get; init; }
     public string? SuggestedAction { get; init; }
+    public bool RepairOwned { get; init; }
 }
 
 /// <summary>

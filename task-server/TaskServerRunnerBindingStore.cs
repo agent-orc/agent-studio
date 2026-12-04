@@ -46,6 +46,14 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "principals", "role", "TEXT", ct);
         await EnsureColumnAsync(connection, "principals", "bound_host_id", "TEXT", ct);
         await EnsureColumnAsync(connection, "service_enrolments", "role", "TEXT", ct);
+        await EnsureColumnAsync(connection, "service_enrolments", "bound_host_id", "TEXT", ct);
+        // Pending coding codes from before owner step-up cannot authorize a new grant.
+        await ExecuteAsync(connection, """
+            UPDATE service_enrolments SET revoked_at = $now
+             WHERE kind = 'runner' AND bound_host_id IS NULL
+               AND (role IS NULL OR role = 'coding' OR repository_write <> 0)
+               AND consumed_at IS NULL AND revoked_at IS NULL;
+            """, ct, ("$now", Iso(UtcNow)));
         if (await ReadMetaAsync(connection, null, RunnerBindingMigrationKey, ct) is not null) return;
 
         var now = Iso(UtcNow);

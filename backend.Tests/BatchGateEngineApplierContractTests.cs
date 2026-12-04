@@ -1,3 +1,5 @@
+extern alias EngineAssembly;
+
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
@@ -82,6 +84,67 @@ public abstract partial class BatchGatePilotServiceTests
 /// </summary>
 public sealed class BatchGateEngineApplierContractTests : BatchGatePilotServiceTests
 {
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(2, TransitionAction.DegradeWithFollowUp, TaskStates.HumanReview)]
+    [InlineData(3, TransitionAction.FindingRound, TaskStates.Ready)]
+    public async Task Fix_sweep_honors_the_engine_review_budget(
+        int maximumDeliveredRounds, TransitionAction expected, string expectedLane)
+    {
+        using var factory = ContractFactory(expected.ToString(), "");
+        var member = SeedMember(factory, ContractKey, "docs/applier.md", settleReview: false, deferredPlan: false);
+        var review = Settle(factory, member, ReviewTerminalOutcome.ProductFailure);
+        ReviewDecisionLog.Append(_workspace, new ReviewDecisionRecord(
+            _clock.UtcDateTime, member.Key, ProjectName, ReviewDecisionKind.Reissue,
+            "An earlier review opened a round.", "", "", ""));
+        var payload = new StagePayload(ReviewOutcome: Contract.ReviewOutcomeKinds.ProductFailure,
+            ReviewAttemptId: review.AttemptId, ResultSha: member.ResultSha, ResultRef: review.Subject.ResultRef,
+            Verdicts: [new("code-quality", "block", "quality:concerns", "The retry drops the error.")],
+            AutomaticRoundsUsed: 1, MaximumCardRounds: 4, ReissuesUsed: 0,
+            DeliveredRounds: new([new("prior-review", ["documentation-impact"], [])]),
+            MaximumDeliveredRounds: maximumDeliveredRounds);
+        var orchestration = factory.Services.GetRequiredService<MonolithOrchestrationStore>();
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var run = orchestration.Create(ProjectName, member.Key, Contract.OrchestrationStage.ReviewDecision,
+            JsonSerializer.Serialize(payload, json), "review-budget:" + review.AttemptId, TaskStates.AutoReview,
+            review.AttemptId, review.LastFence, review.AuthorityEpoch, profile: "ReviewReport");
+        EngineDecisionWaitMarker.Write(CardFolder(member.Key), run.RunId);
+        ReviewRoundBudgetStore.RecordAcceptedEngineReview(CardFolder(member.Key), payload);
+        if (expected == TransitionAction.DegradeWithFollowUp) SeedEngineFollowUp(factory, run.RunId);
+        var claim = orchestration.Claim(new Contract.OrchestrationClaimRequest("engine", "instance", [run.CurrentStage]));
+        Assert.Equal(run.RunId, claim.Run!.RunId);
+        var verdict = await new EngineAssembly::AgentStudio.OrchestratorEngine.ReviewDecisionOrchestratorLoop()
+            .ExecuteAsync(claim.Run, CancellationToken.None);
+        using var output = JsonDocument.Parse(verdict.OutputJson);
+        var transition = output.RootElement.GetProperty("transition").Deserialize<TransitionDecision>()!;
+        Assert.Equal(expected, transition.Action);
+        await orchestration.CompleteAsync(run.RunId, new Contract.CompleteOrchestrationStageRequest(
+            "engine", "instance", claim.Lease!.LeaseId, claim.Lease.Fence, run.CurrentStage, verdict.Action,
+            verdict.OutputJson, "complete:" + run.RunId), CancellationToken.None);
+        AssertLane(member.Key, expectedLane);
+
+        var sweep = factory.Services.GetRequiredService<OperatorSweepService>();
+        var tick = await sweep.RunOnceAsync();
+
+        Assert.Equal(0, tick.Acted);
+        Assert.Equal(0, tick.Failed);
+        AssertLane(member.Key, expectedLane);
+        var timeline = factory.Services.GetRequiredService<TimelineLog>().ReadAll(CardFolder(member.Key));
+        Assert.DoesNotContain(timeline, entry => entry.Kind == TimelineEventKinds.OperatorSweepRoundStarted);
+        if (expected == TransitionAction.DegradeWithFollowUp)
+        {
+            var card = Assert.Single(sweep.Project(ProjectName).Cards, item => item.JobId == member.Key);
+            Assert.Equal((1, 4), (card.RoundsUsed, card.RoundsAllowed));
+            var decision = Assert.Single(card.Decisions,
+                item => item.Sweep == OperatorSweepKinds.FixRounds);
+            Assert.Equal(nameof(OperatorSweepAction.WaitForPerson), decision.Action);
+            Assert.Equal(OperatorSweepReasons.BudgetExhausted, decision.Reason);
+            Assert.Contains("2 of 2 delivered review rounds", decision.Detail);
+            Assert.Equal((2, 2), (transition.Receipt.RoundsUsed, transition.Receipt.RoundsAllowed));
+            Assert.Equal(transition.Reason, decision.Detail);
+        }
+    }
+
     [Fact]
     public async Task Engine_gate_infrastructure_park_retains_the_gate_category_and_sentence()
     {

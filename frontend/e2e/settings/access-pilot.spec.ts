@@ -351,6 +351,52 @@ test('the outline counts what each grid shows and jumps to its section', async (
   await expect(outline.getByTestId('access-outline-access-runners')).toHaveAttribute('aria-current', 'location');
 });
 
+for (const mode of ['light', 'dark'] as const) {
+  test(`Tab reveals each Access outline button in the phone strip in ${mode}`, async ({ page }) => {
+    test.setTimeout(150_000);
+    await stubPilotOwner(page);
+    const access = await openAccess(page, PHONE);
+    await theme(page, mode);
+    const strip = access.getByTestId('access-outline').getByRole('list');
+    const items = strip.getByRole('button');
+    const factor = strip.getByRole('button', { name: /Factor activity/ });
+    const outerScroll = () => strip.evaluate(list => {
+      const positions = [];
+      for (let node = list.parentElement; node; node = node.parentElement) positions.push([node.scrollLeft, node.scrollTop]);
+      return positions;
+    });
+    await access.getByTestId('access-reload').focus();
+    await page.keyboard.press('Tab');
+    await expect(items.first()).toBeFocused();
+    const initial = await outerScroll();
+    for (let i = 0; i < await items.count(); i++) {
+      if (i) await page.keyboard.press('Tab');
+      const item = items.nth(i);
+      await expect(item).toBeFocused();
+      const clipped = await item.evaluate(button => {
+        const bounds = button.getBoundingClientRect();
+        const list = button.closest('ul')!;
+        const viewport = list.getBoundingClientRect();
+        const style = getComputedStyle(button);
+        const ring = Math.max(0, parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset));
+        return Math.max(viewport.left - bounds.left, bounds.right - viewport.left - list.clientWidth,
+          viewport.top - bounds.top, bounds.bottom - viewport.top - list.clientHeight) + ring;
+      });
+      expect.soft(clipped, await item.innerText()).toBeLessThanOrEqual(0.5);
+      if (await factor.evaluate(button => button.matches(':focus'))) break;
+    }
+    await expect(factor).toBeFocused();
+    await expect(factor).toHaveCSS('outline-style', 'solid');
+    expect(await outerScroll()).toEqual(initial);
+    await page.screenshot({ path: join(results, `access-factor-focus-${mode}.png`) });
+    await page.keyboard.press('Enter');
+    const heading = access.getByRole('heading', { name: /^Factor activity/ });
+    await expect(heading).toBeFocused();
+    await expect(heading).toBeInViewport();
+    await expect(factor).toHaveAttribute('aria-current', 'location');
+  });
+}
+
 test('an empty installation says what belongs in each section', async ({ page }) => {
   await stubPilotOwner(page, { empty: true });
   const access = await openAccess(page);
@@ -578,16 +624,21 @@ for (const mode of ['light', 'dark'] as const) {
       await panel.getByTestId('sidesheet-close').click();
       const code = access.getByTestId('access-enrollment-enr_3');
       await expect(code).toContainText('Read repositories');
+      const codeCapture = size === 'phone' ? code : access.getByTestId('access-enrollments');
+      await codeCapture.screenshot({ path: join(folder, `codes-${size}-${mode}.png`) });
       await rowOpen(access, 'access-enrollment-enr_3').click();
       await expect(panel.getByTestId('access-enrollment-detail')).toContainText('Read repositories');
       await panel.getByTestId('sidesheet-close').click();
 
       const runner = access.getByTestId('access-runner-runner_review');
       await expect(runner).toContainText('No repository access');
+      const runnerCapture = size === 'phone' ? runner : access.getByTestId('access-enrolled-runners');
+      await runnerCapture.screenshot({ path: join(folder, `runners-${size}-${mode}.png`) });
       await rowOpen(access, 'access-runner-runner_review').click();
       await expect(panel).toContainText('No repository access');
       await panel.getByTestId('access-runner-new-credential').click();
       await panel.getByTestId('access-runner-credential-access').selectOption('read');
+      await panel.getByTestId('access-runner-credential-form').screenshot({ path: join(folder, `credential-form-${size}-${mode}.png`) });
       await panel.getByTestId('access-runner-issue-credential').click();
       const reveal = panel.getByTestId('access-runner-credential-reveal');
       await expect(reveal.locator('..')).toBeFocused();

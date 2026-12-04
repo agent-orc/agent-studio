@@ -17,7 +17,10 @@ public sealed record FollowUpDeliveryDto(
     DateTime SavedAt,
     string SavedReason,
     string? Author = null,
-    string? ClaimId = null);
+    string? ClaimId = null)
+{
+    public const string DiagnosticRecoveryReason = "operator-diagnostic";
+}
 
 public static class FollowUpPromptDigest
 {
@@ -99,9 +102,22 @@ public sealed record PhysicalReservationProfile(
     int CodingHalfCores = 4,
     int ReviewHalfCores = 4,
     int PostHalfCores = 2,
-    int GateHalfCores = 12);
+    int GateHalfCores = 12,
+    PhysicalResourceProfile? Resources = null);
 
-public sealed record PhysicalHostGrant(string HostId, long AllocationVersion, int HalfCores);
+/// <summary>Aggregate and bridge ceilings, with immutable per-half-core launch limits.</summary>
+public sealed record PhysicalResourceProfile(
+    long MemoryBytes,
+    int TasksMax,
+    long MemoryBytesPerHalfCore,
+    int TasksPerHalfCore,
+    long BridgeGateMemoryBytes = 0,
+    int BridgeGateTasksMax = 0);
+
+public sealed record PhysicalLaunchLimits(long MemoryBytes, int TasksMax);
+
+public sealed record PhysicalHostGrant(string HostId, long AllocationVersion, int HalfCores,
+    PhysicalLaunchLimits? Limits = null);
 
 /// <summary>
 /// Server-owned project admission policy for one execution host. The Task
@@ -141,7 +157,8 @@ public sealed record ClaimRequest(
     RunnerProcessInventory? Inventory = null,
     IReadOnlyList<string>? RequiredCapabilities = null,
     int? EffectiveMaxParallelism = null,
-    long? RuntimeCapacityAppliedVersion = null);
+    long? RuntimeCapacityAppliedVersion = null,
+    bool PhysicalLaunchReady = false);
 
 public sealed record ClaimResponse(
     string Status,
@@ -168,7 +185,8 @@ public sealed record ClaimResponse(
     string? ContinuationBaseReason = null,
     SelectionResult? ModelSelection = null,
     PhysicalHostGrant? PhysicalGrant = null,
-    int? StatusCommandIntervalSeconds = null);
+    int? StatusCommandIntervalSeconds = null,
+    SelectionPins? PrimaryRoute = null);
 
 /// <summary>A run-scoped sibling route selected after a provider refusal.</summary>
 public sealed record ProviderModelFallback(

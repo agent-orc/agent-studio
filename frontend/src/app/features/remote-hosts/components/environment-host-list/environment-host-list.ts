@@ -23,7 +23,9 @@ export class EnvironmentHostListComponent {
   readonly slots = input.required<(host: RemoteHost) => number>();
   readonly now = input<number>(Date.now());
   readonly stableRelease = input<StableReleaseIdentity | null>(null);
-  readonly selectedChange = output<string>();
+  readonly browsed = output<string>();
+  readonly activated = output<string>();
+  private opener?: HTMLButtonElement;
   private readonly list = viewChild<ElementRef<HTMLElement>>('list');
   /** "differs from Stable 3d61e8b" for a machine whose worst role is another build (AGT-3689). */
   differsLabel(group: PhysicalHostGroup): string | null {
@@ -70,11 +72,27 @@ export class EnvironmentHostListComponent {
     return group.roles.reduce((sum, role) => sum + this.slots()(role), 0)
       + this.gates().filter(gate => gate.name === group.name).reduce((sum, gate) => sum + gate.busy, 0);
   }
+  private rows(): HTMLButtonElement[] {
+    return Array.from(this.list()?.nativeElement.querySelectorAll<HTMLButtonElement>('[data-host-row]') ?? []);
+  }
+
+  activate(row: HTMLButtonElement): void {
+    // A machine and its coding role can share a host id.
+    this.opener = row;
+    this.activated.emit(row.dataset['hostRow']!);
+  }
+
+  focusRow(id: string | null): void {
+    const row = this.opener?.isConnected && this.opener.dataset['hostRow'] === id
+      ? this.opener
+      : this.rows().find(button => button.dataset['hostRow'] === id);
+    this.opener = undefined;
+    (row ?? this.list()?.nativeElement)?.focus();
+  }
+
   onKeydown(event: KeyboardEvent): void {
     if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable="true"]')) return;
-    const surface = this.list()?.nativeElement;
-    if (!surface) return;
-    const rows = [...surface.querySelectorAll<HTMLButtonElement>('[data-host-row]')];
+    const rows = this.rows();
     const index = rows.findIndex(row => row === document.activeElement);
     let next: number;
     switch (event.key) {
@@ -87,6 +105,6 @@ export class EnvironmentHostListComponent {
       default: return;
     }
     event.preventDefault(); event.stopPropagation();
-    if (rows[next]) { rows[next].focus(); this.selectedChange.emit(rows[next].dataset['hostRow']!); }
+    if (rows[next]) { rows[next].focus(); this.browsed.emit(rows[next].dataset['hostRow']!); }
   }
 }

@@ -36,10 +36,11 @@
     @if (machineCount()) {
       <div class="rh__layout" data-testid="remote-hosts-active">
         <app-environment-host-list [groups]="orderedGroups()" [gates]="gateWorkers()"
-          [selected]="currentSelection()" [slots]="slotFn" [now]="now()" [stableRelease]="stableRelease()" (selectedChange)="selectHost($event)" />
-        <main class="rh__detail" [class.rh__detail--mobile]="selectedId()" aria-label="Selected host detail"
+          [selected]="currentSelection()" [slots]="slotFn" [now]="now()" [stableRelease]="stableRelease()"
+          (browsed)="selectedId.set($event)" (activated)="selectHost($event)" />
+        <main class="rh__detail" [class.rh__detail--mobile]="detailOpen()" aria-label="Selected host detail"
           tabindex="0" (keydown)="onDetailKeydown($event)">
-          <button type="button" class="rh__back" (click)="backToList()">Back to hosts</button>
+          <button #backButton type="button" class="rh__back" (click)="backToList()">Back to hosts</button>
           @if (selectedHost(); as host) {
             <app-remote-host-card [host]="host" [roles]="selectedRoles()"
               [repositoryAccess]="selectedRepositoryAccess()"
