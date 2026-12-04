@@ -27,9 +27,33 @@ public sealed class ModelPinAdmissionPolicyTests
             CliTypes.Claude,
             "claude-opus-5-5",
             explicitlyPinned: true,
-            installedCliVersion: "2.1.281");
+            installedCliVersion: "2.1.281",
+            supportedModels: [ModelIds.ClaudeOpus55]);
 
         Assert.True(decision.IsAllowed);
+    }
+
+    [Theory]
+    [InlineData("2.1.292", true, true, false)]
+    [InlineData("2.1.293-beta.1", true, true, false)]
+    [InlineData(null, true, true, false)]
+    [InlineData("2.1.293", false, true, false)]
+    [InlineData("2.1.293", null, true, false)]
+    [InlineData("2.1.293", null, false, false)]
+    [InlineData("2.1.293", true, true, true)]
+    [InlineData("2.1.293", true, false, true)]
+    public void Haiku55_requires_the_cli_floor_and_provider_listing(
+        string? version, bool? listed, bool explicitlyPinned, bool allowed)
+    {
+        var decision = ModelPinAdmissionPolicy.Evaluate(CliTypes.Claude, "claude-haiku-5.5",
+            explicitlyPinned, installedCliVersion: version,
+            supportedModels: listed switch
+            {
+                true => [ModelIds.ClaudeHaiku55],
+                false => [ModelIds.ClaudeHaiku45],
+                null => null,
+            });
+        Assert.Equal(allowed, decision.IsAllowed);
     }
 
     [Fact]

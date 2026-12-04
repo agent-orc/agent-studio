@@ -128,7 +128,7 @@ public static class PostMergeRunEndpoints
           .AddEndpointFilter(PostMergeWindowClaims.AuthorizeWriteAsync);
         app.MapGet("/api/runner/post-merge/projects/{project}", (string project,
             ProjectRegistry registry, PostMergeRunStore store, ProjectSettingsService settings, PostMergeIncidentService incidents,
-            HttpContext context, TimeProvider clock) =>
+            HttpContext context, TimeProvider clock, bool? runtimeReaders, StudioRuntimeReaders readers) =>
         {
             var record = registry.FindByIdOrDisplayName(project) ?? registry.FindByShortCode(project);
             if (record is null || !PostMergeWindowClaims.Allows(context, registry, record)) return Results.NotFound();
@@ -146,7 +146,11 @@ public static class PostMergeRunEndpoints
                     // AGT-3965: fast selects the affected routine suites, balanced every routine suite.
                     WindowSuites = TestingStrategies.WindowSuites(strategy),
                 };
-            return Results.Ok(state with { Quarantines = incidents.ActiveQuarantines(record), Holds = incidents.ActiveHolds(record) });
+            return Results.Ok(state with
+            {
+                Quarantines = incidents.ActiveQuarantines(record), Holds = incidents.ActiveHolds(record),
+                RuntimeReaders = runtimeReaders == true ? readers.ReadLocal() : null,
+            });
         });
         app.MapPost("/api/runner/post-merge/projects/{project}/escalation-check", (string project,
             ProjectRegistry registry, PostMergeIncidentService incidents) =>

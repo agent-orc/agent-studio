@@ -6,11 +6,13 @@ using AgentStudio.Tasks;
 
 namespace AgentStudio.Operator;
 
-public sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publisher, ProjectRegistry projects,
-    TaskScannerService scanner, AttemptAuthorityService attempts, OperatorAttentionDismissals dismissals)
+internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publisher, ProjectRegistry projects,
+    TaskScannerService scanner, AttemptAuthorityService attempts, OperatorAttentionDismissals dismissals,
+    DecisionDeskPersonSteps personSteps)
 {
     public async Task<OperatorAttentionResponse> Read(HttpContext context, CancellationToken ct)
     {
+        if (personSteps.UsesStandalone) return personSteps.StandaloneAttention(context);
         var facts = await publisher.CurrentFactsAsync(ct);
         var registry = projects.List();
         var archived = registry.Where(project => project.Archived)
@@ -26,7 +28,7 @@ public sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publish
             project => !archived.Contains(project), board);
         var hidden = dismissals.Hidden();
         var items = open.Items.Where(item => !hidden.Contains(item.Id))
-            .Select(item => item with { CanDismiss = CanDismiss(context, item.Project) }).ToArray();
+            .Select(item => item with { CanDismiss = !item.RequiresPersonalApproval && CanDismiss(context, item.Project) }).ToArray();
         return new(items, items.Length);
     }
 

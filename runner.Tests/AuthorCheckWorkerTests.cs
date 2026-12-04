@@ -110,6 +110,10 @@ public sealed class AuthorCheckWorkerTests
     [InlineData(false, false, "write", false)]
     [InlineData(true, false, "write", false)]
     [InlineData(true, false, "rename", false)]
+    [InlineData(true, false, "read-final", false)]
+    [InlineData(true, true, "read-reserve", false)]
+    [InlineData(true, true, "read-all", false)]
+    [InlineData(true, false, "fifo-final", false)]
     [InlineData(false, false, null, true)]
     public async Task Completed_result_survives_cleanup_and_settlement_failures(
         bool restart, bool settlementAlreadyCommitted, string? checkpointFailure, bool namedPlan)
@@ -178,17 +182,17 @@ public sealed class AuthorCheckWorkerTests
                 case "settle":
                     Assert.False(Directory.Exists(workDirectory));
                     reports.Add((await request.Content!.ReadFromJsonAsync<AuthorCheckSettlement>())!);
-                    var savedPath = checkpointFailure switch
-                    {
-                        "write" => checkpoint + ".reserve",
-                        "rename" => checkpoint + ".tmp",
-                        _ => checkpoint,
-                    };
-                    var saved = JsonSerializer.Deserialize<AuthorCheckSettlement>(await File.ReadAllTextAsync(savedPath))!;
-                    Assert.Equal(safeLog, Encoding.UTF8.GetString(saved.Log));
-                    Assert.True(saved.LogRedacted);
                     if (reports.Count == 1)
                     {
+                        var savedPath = checkpointFailure switch
+                        {
+                            "write" => checkpoint + ".reserve",
+                            "rename" => checkpoint + ".tmp",
+                            _ => checkpoint,
+                        };
+                        var saved = JsonSerializer.Deserialize<AuthorCheckSettlement>(await File.ReadAllTextAsync(savedPath))!;
+                        Assert.Equal(safeLog, Encoding.UTF8.GetString(saved.Log));
+                        Assert.True(saved.LogRedacted);
                         if (restart) shutdown.Cancel();
                         return new(HttpStatusCode.ServiceUnavailable);
                     }
@@ -213,6 +217,15 @@ public sealed class AuthorCheckWorkerTests
             Assert.Equal(0, contained);
             if (checkpointFailure == "rename")
                 Assert.True(File.Exists(checkpoint + ".tmp"));
+            if (checkpointFailure == "fifo-final")
+            {
+                File.Move(checkpoint, checkpoint + ".reserve", overwrite: true);
+                using var mkfifo = System.Diagnostics.Process.Start("mkfifo", [checkpoint]);
+                await mkfifo.WaitForExitAsync();
+                Assert.Equal(0, mkfifo.ExitCode);
+            }
+            using var lockedFinal = checkpointFailure is "read-final" or "read-all" ? LockCheckpoint(checkpoint) : null;
+            using var lockedReserve = checkpointFailure is "read-reserve" or "read-all" ? LockCheckpoint(checkpoint + ".reserve") : null;
             var recoveredWorker = new AuthorCheckWorker(client, Options(runtime), repo, clock);
             await File.WriteAllTextAsync(PostWorkDaemon.ClaimPath(root.Path),
                 System.Text.Json.JsonSerializer.Serialize(lease));
@@ -240,9 +253,14 @@ public sealed class AuthorCheckWorkerTests
             : new[] { "dotnet-build", "./check.sln" };
         Assert.Equal(expected, args[^expected.Length..]);
         Assert.Contains("--network=none", args);
-        Assert.Equal(2, reports.Count);
-        Assert.Equal(reports[0].Authority, reports[1].Authority);
-        Assert.Equal(reports[0].ElapsedMs, reports[1].ElapsedMs);
+        if (checkpointFailure == "read-all")
+            Assert.Single(reports);
+        else
+        {
+            Assert.Equal(2, reports.Count);
+            Assert.Equal(reports[0].Authority, reports[1].Authority);
+            Assert.Equal(reports[0].ElapsedMs, reports[1].ElapsedMs);
+        }
         Assert.All(reports, report =>
         {
             Assert.Equal("failed", report.Status);
@@ -310,6 +328,10 @@ public sealed class AuthorCheckWorkerTests
         Assert.Equal(shutdownDuringImport ? null : "timed-out", result?.Status);
     }
 
+    [Fact]
+    public Task Exit_125_before_step_evidence_is_preserved_when_inspect_cannot_confirm_refusal()
+        => Named_worker_runs_approved_steps_and_settles_observed_results("exit-125-before-evidence", "unavailable");
+
     [Theory]
     [Trait("Category", "MachineBound")]
     [Trait("Category", "ReviewFlaky")]
@@ -343,10 +365,19 @@ public sealed class AuthorCheckWorkerTests
         await Git(repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "Base");
         var prerequisite = (await Git(repo, "rev-parse", "HEAD")).Trim();
         var snapshot = await AuthorCheckGit.CaptureAsync(repo, capture, prerequisite, [], default);
-        var runtime = Path.Combine(root.Path, scenario == "slow-build" ? "slow-runtime" : "runtime");
+        var runtime = Path.Combine(root.Path, scenario switch
+        {
+            "slow-build" => "slow-runtime",
+            "exit-125-before-evidence" => "exit-125-runtime",
+            _ => "runtime",
+        });
         await File.WriteAllTextAsync(runtime, """
             #!/bin/sh
             set -eu
+            if [ "${0##*/}" = exit-125-runtime ]; then
+                [ "$1" != inspect ] || exit 1
+                [ "$1" != run ] || exec sh -c 'exit 125'
+            fi
             [ "$1" = run ] || exit 0
             shift
             while [ "$1" != --entrypoint ]; do
@@ -374,7 +405,7 @@ public sealed class AuthorCheckWorkerTests
         var name = scenario switch
         {
             "class" or "missing-class" => "test",
-            "red-build" or "exit-124" or "unavailable-build" or "slow-build" or "expired-build" => "build",
+            "red-build" or "exit-124" or "exit-125-before-evidence" or "unavailable-build" or "slow-build" or "expired-build" => "build",
             _ => scenario,
         };
         var planSteps = new List<AuthorCheckPlanStep> { new("prepare", "test -f source.txt; touch prepared") };
@@ -406,6 +437,8 @@ public sealed class AuthorCheckWorkerTests
         var acquired = scenario == "expired-build" ? now.AddSeconds(-budget - 1) : now;
         var lease = new PostWorkLease("attempt", "ac_check", "lease", "container", "executor", "instance",
             "host", 1, 1, acquired, now.AddSeconds(30), 1, 4);
+        if (scenario == "exit-125-before-evidence")
+            lease = lease with { PhysicalGrant = new("host", 1, 4, new(512L << 20, 256)) };
         var work = new AuthorCheckWork(snapshot, profile, AuthorCheckProtocol.PlanDigest(profile.PlanRevision!, name),
             now.AddSeconds(AuthorCheckProtocol.WorkSeconds), Plan: new(name, AuthorCheckProtocol.ProfileDigest(profile), budget, planSteps, selector));
         AuthorCheckSettlement? settlement = null;
@@ -442,7 +475,7 @@ public sealed class AuthorCheckWorkerTests
             Assert.Empty(observed);
             Assert.False(Directory.Exists(checkout));
         }
-        else if (scenario == "unavailable-build")
+        else if (scenario is "unavailable-build" or "exit-125-before-evidence")
             Assert.Empty(observed);
         else
             Assert.Equal(planSteps.Select(step => step.Id), observed.Select(step => step.Id));
@@ -459,6 +492,7 @@ public sealed class AuthorCheckWorkerTests
             Assert.Contains("Error: fixture build failed", log);
         }
         if (scenario == "exit-124") Assert.Equal(124, observed[^1].ExitCode);
+        if (scenario == "exit-125-before-evidence") Assert.Equal(125, settlement.ExitCode);
         if (expectedStatus == "timed-out")
         {
             Assert.Equal(124, settlement.ExitCode);
@@ -491,6 +525,13 @@ public sealed class AuthorCheckWorkerTests
 
     private static PostWorkHostOptions Options(string runtime)
         => new("container", runtime, "fixture@sha256:" + new string('a', 64), "none", 30);
+
+    private static FileStream LockCheckpoint(string path)
+    {
+        var locked = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None);
+        Assert.Throws<IOException>(() => File.OpenRead(path));
+        return locked;
+    }
 
     private static HttpResponseMessage JsonResponse<T>(T value)
         => new(HttpStatusCode.OK) { Content = JsonContent.Create(value) };

@@ -35,10 +35,37 @@ namespace AgentStudio.TaskServer.Contracts;
 /// then has no output to reset its clock against. Per-test progress lines give
 /// the watchdog something real to watch, so it only fires on genuine silence.
 /// </para>
+/// <para>
+/// AGT-4654: the frozen cap stays the plan's deterministic value, and the
+/// executor rewrites only its number when the command starts
+/// (<see cref="ForEnvelope"/>). The number is the share of the attempt's
+/// test envelope that the step holds, so a build that runs alone uses every
+/// core of the envelope and steps that run side by side split it. The
+/// plan, its library digest and the evidence keep the frozen arguments.
+/// </para>
 /// </summary>
 public static partial class ReviewPlanResourcePolicy
 {
     public const int DefaultDotNetMaxCpuCount = 2;
+
+    /// <summary>
+    /// The arguments with every frozen <c>-maxcpucount:N</c> cap set to
+    /// <paramref name="cores"/>; the same instance when there is none.
+    /// </summary>
+    public static IReadOnlyList<string> ForEnvelope(IReadOnlyList<string> arguments, int cores)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(cores, 1);
+        var replacement = $"-maxcpucount:{cores}";
+        string[]? rewritten = null;
+        for (var index = 0; index < arguments.Count; index++)
+        {
+            var value = FrozenCap().Replace(arguments[index], replacement);
+            if (string.Equals(value, arguments[index], StringComparison.Ordinal)) continue;
+            rewritten ??= arguments.ToArray();
+            rewritten[index] = value;
+        }
+        return rewritten ?? arguments;
+    }
 
     public static ReviewPlanDto Apply(
         ReviewPlanDto plan,
@@ -284,5 +311,8 @@ public static partial class ReviewPlanResourcePolicy
 
     [GeneratedRegex(@"(?<!\S)--blame-hang-dump-type(?:\s+|=)\S+", RegexOptions.IgnoreCase)]
     private static partial Regex BlameHangDumpTypeShellArgument();
+
+    [GeneratedRegex(@"(?<!\S)-maxcpucount:\d+(?!\S)")]
+    private static partial Regex FrozenCap();
 
 }

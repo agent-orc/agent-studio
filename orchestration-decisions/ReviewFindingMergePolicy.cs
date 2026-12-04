@@ -18,7 +18,7 @@ public static class ReviewFindingMergePolicy
             {
                 // A structured verdict has its own identity even when settlement rejected every claim.
                 FindingId = verdict.FindingClaims?.FirstOrDefault()?.Id
-                    ?? (verdict.FindingClaims is not null ? string.Empty : null),
+                    ?? (verdict.FindingClaims is not null || verdict.FindingVerification is not null ? string.Empty : null),
             })).ToArray();
         return Merge(pairs.Select(pair => pair.Finding))
             .Select(finding => pairs.First(pair => ReferenceEquals(pair.Finding, finding)).Verdict)

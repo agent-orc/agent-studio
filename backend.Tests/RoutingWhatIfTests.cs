@@ -75,7 +75,7 @@ public class RoutingWhatIfTests
     {
         var entry = Receipt("agent:one", Start);
         var card = new TaskDetail { Info = new TaskInfo { ModelExplicit = false, TaskType = "chore", Title = "P0 fencing repair" } };
-        Assert.Equal("claude-opus-5", RoutingWhatIf.EconomyModel(new(), entry, card, true));
+        Assert.Equal(ModelIds.ClaudeOpus55, RoutingWhatIf.EconomyModel(new(), entry, card, true));
         Assert.Null(RoutingWhatIf.EconomyModel(new(), entry, null, true));
     }
 
