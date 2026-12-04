@@ -180,6 +180,28 @@ capacity, loss of the published board, or loss of fresh host capacity resets
 the observation; after a process restart the 20-minute observation starts anew.
 The board header renders the selected project or fleet count as one quiet line.
 
+## Queue evidence
+
+`GET /api/watcher/queue-evidence?limit=50` reads Ready cards, current pending
+Auto Review attempts, and recent stall episodes. The endpoint requires
+`workspace.operate` and filters project evidence by `project.read` before
+applying the limit. Workspace cases require workspace-wide project visibility.
+The limit applies separately to waiting work and stall episodes and accepts
+values from 1 to 100. The response marks truncated collections and reports
+whether a board snapshot is available.
+
+`laneEntryAt`, `attemptCreatedAt`, and the project's `lastDeliveredClaim` carry
+separate clocks. A missing timestamp or cause is null. Ready dependency
+status uses the published dependency graph and cached integration facts.
+Review refusal coverage is per capability. A fleet verdict requires current
+executor instances and corresponding capability evidence. A stale or missing
+model probe leaves coverage incomplete. A repair shows `claim-observed` when
+an in-scope review claim follows the matching receipt. Otherwise it reports
+`unconfirmed`. Claim and watchdog history comes from the Studio monolith and
+is retained in memory for up to 24 hours, subject to the evidence count bounds.
+Persisted watcher and checkout-recovery receipts can still appear after a
+server restart with an unconfirmed claim outcome.
+
 ## Attention
 
 `GET /api/operator/attention` returns the current visible occurrences in

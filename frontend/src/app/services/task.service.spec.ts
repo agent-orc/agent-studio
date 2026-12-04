@@ -655,21 +655,84 @@ describe('TaskService', () => {
     });
   });
 
-  it('coalesces overlapping board and runner refreshes into one trailing request', () => {
-    service.refresh(true);
-    service.refresh(true);
-    service.refresh(true);
-
+  it.each(['board', 'runner'])('coalesces overlapping refreshes when %s finishes first', (firstEndpoint) => {
+    service.refresh();
     const firstGrouped = http.expectOne(groupedRequest);
     const firstRunner = http.expectOne('/api/v1/studio/runner/status');
 
-    firstGrouped.flush(emptyGrouped);
-    firstRunner.flush({ projects: {} });
-
-    http.expectOne(groupedRequest).flush(emptyGrouped);
-    http.expectOne('/api/v1/studio/runner/status').flush({ projects: {} });
+    service.refresh(true);
+    service.refresh(true);
     http.expectNone(groupedRequest);
     http.expectNone('/api/v1/studio/runner/status');
+
+    const finishBoard = () => {
+      firstGrouped.flush(emptyGrouped, { headers: { ETag: '"board-v1"' } });
+      expect(service.loading()).toBe(false);
+      const trailing = http.expectOne(groupedRequest);
+      expect(trailing.request.headers.get('If-None-Match')).toBe('"board-v1"');
+      trailing.flush(null, { status: 304, statusText: 'Not Modified' });
+      http.expectNone(groupedRequest);
+    };
+    const finishRunner = () => {
+      firstRunner.flush({ projects: {} });
+      http.expectOne('/api/v1/studio/runner/status').flush({ projects: {} });
+      http.expectNone('/api/v1/studio/runner/status');
+    };
+
+    if (firstEndpoint === 'board') {
+      finishBoard();
+      http.expectNone('/api/v1/studio/runner/status');
+      finishRunner();
+    } else {
+      finishRunner();
+      http.expectNone(groupedRequest);
+      expect(service.loading()).toBe(true);
+      finishBoard();
+    }
+  });
+
+  it('drains queued foreground refreshes after silent HTTP failures and resets both queues', () => {
+    const show = vi.spyOn(TestBed.inject(ErrorDialogService), 'show');
+    const runnerUrl = '/api/v1/studio/runner/status';
+    const unavailable = { status: 503, statusText: 'Service Unavailable' };
+    service.refresh(true);
+    const firstGrouped = http.expectOne(groupedRequest);
+    const firstRunner = http.expectOne(runnerUrl);
+
+    service.refresh(true);
+    service.refresh();
+    service.refresh(true);
+    http.expectNone(groupedRequest);
+    http.expectNone(runnerUrl);
+    expect(service.loading()).toBe(true);
+
+    firstGrouped.flush({ error: 'Board temporarily unavailable' }, unavailable);
+    firstRunner.flush(null, unavailable);
+    expect(service.error()).toBe('Board temporarily unavailable');
+    expect(show).not.toHaveBeenCalled();
+    expect(service.loading()).toBe(true);
+
+    http.expectOne(runnerUrl).flush(null, unavailable);
+    expect(service.error()).toBe('Board temporarily unavailable');
+    expect(service.loading()).toBe(true);
+    http.expectOne(groupedRequest).flush({ error: 'Board still unavailable' }, unavailable);
+    expect(service.error()).toBe('Board still unavailable');
+    expect(service.loading()).toBe(false);
+    expect(show).toHaveBeenCalledTimes(2);
+    expect(show).toHaveBeenNthCalledWith(1, expect.anything(), expect.objectContaining({ source: 'Runner status' }));
+    expect(show).toHaveBeenNthCalledWith(2, expect.anything(), expect.objectContaining({ source: 'Board refresh' }));
+    http.expectNone(groupedRequest);
+    http.expectNone(runnerUrl);
+
+    service.refresh(true);
+    service.refresh(true);
+    http.expectOne(groupedRequest).flush(emptyGrouped);
+    http.expectOne(runnerUrl).flush({ projects: {} });
+    expect(service.loading()).toBe(false);
+    http.expectOne(groupedRequest).flush(emptyGrouped);
+    http.expectOne(runnerUrl).flush(null, unavailable);
+    expect(service.error()).toBeNull();
+    expect(show).toHaveBeenCalledTimes(2);
   });
 
   it('keeps the initial hub pull during the boot read to one conditional follow-up', () => {

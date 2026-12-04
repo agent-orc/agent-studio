@@ -61,7 +61,7 @@ public sealed record DeliveryIntegrationQueuePosition(
 /// live status. Before AGT-4020 a waiting card said only "waiting for delivery
 /// integration", so six accepted cards behind one 55-minute gate looked idle.
 /// </summary>
-public sealed class DeliveryIntegrationQueueBoard(TimeProvider? time = null)
+public sealed class DeliveryIntegrationQueueBoard(TimeProvider? time = null, GateSlotUsageTracker? gateRuns = null)
 {
     public const string Waiting = "waiting";
     public const string Integrating = "integrating";
@@ -82,7 +82,26 @@ public sealed class DeliveryIntegrationQueueBoard(TimeProvider? time = null)
         => _queues[project] = new(rows.ToArray(), ObservationTime);
 
     internal DeliveryIntegrationQueueSnapshot? ReadProject(string project)
-        => _queues.GetValueOrDefault(project);
+        => _queues.GetValueOrDefault(project) is { } snapshot
+            ? snapshot with { Rows = WithGateOverrun(project, snapshot.Rows) }
+            : null;
+
+    /// <summary>
+    /// AGT-4696: the running delivery of a project whose gate is past its class
+    /// budget reads <c>gate running longer than usual (stage, minutes)</c>, so a
+    /// stalled gate is visible on the lane instead of looking like normal work.
+    /// </summary>
+    private IReadOnlyList<DeliveryIntegrationQueueRow> WithGateOverrun(string project,
+        IReadOnlyList<DeliveryIntegrationQueueRow> rows)
+    {
+        if (gateRuns?.Overrun(project) is not { } overrun) return rows;
+        var running = rows.FirstOrDefault(row => row.Activity != Waiting);
+        if (running is null) return rows;
+        var label = running.Activity == Integrating
+            ? overrun.Describe()
+            : $"{running.Activity}; {overrun.Describe()}";
+        return rows.Select(row => ReferenceEquals(row, running) ? row with { Activity = label } : row).ToArray();
+    }
 
     internal void RecordCompletion(string project) => _completions[project] = ObservationTime;
 
@@ -92,7 +111,7 @@ public sealed class DeliveryIntegrationQueueBoard(TimeProvider? time = null)
     /// <summary>A detached fleet snapshot, including current work and pending deliveries.</summary>
     public IReadOnlyDictionary<string, IReadOnlyList<DeliveryIntegrationQueueRow>> Read()
         => _queues.ToDictionary(item => item.Key,
-            item => (IReadOnlyList<DeliveryIntegrationQueueRow>)item.Value.Rows.ToArray(),
+            item => (IReadOnlyList<DeliveryIntegrationQueueRow>)WithGateOverrun(item.Key, item.Value.Rows).ToArray(),
             StringComparer.OrdinalIgnoreCase);
 
     public void Clear(string project) => _queues.TryRemove(project, out _);
@@ -108,7 +127,7 @@ public sealed class DeliveryIntegrationQueueBoard(TimeProvider? time = null)
     public DeliveryIntegrationQueuePosition? PositionOf(string project, string jobId)
     {
         if (!_queues.TryGetValue(project, out var snapshot)) return null;
-        var rows = snapshot.Rows;
+        var rows = WithGateOverrun(project, snapshot.Rows);
         var index = -1;
         for (var i = 0; i < rows.Count; i++)
         {

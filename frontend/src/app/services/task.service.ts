@@ -415,6 +415,29 @@ export interface HumanReviewDecisionResponse {
   followUp?: string | null;
 }
 
+class RefreshQueue {
+  private inFlight = false;
+  // Null means no trailing read. A foreground request takes precedence.
+  private queuedSilent: boolean | null = null;
+
+  tryStart(silent: boolean): boolean {
+    if (this.inFlight) {
+      this.queuedSilent = (this.queuedSilent ?? true) && silent;
+      return false;
+    }
+
+    this.inFlight = true;
+    return true;
+  }
+
+  finish(): boolean | null {
+    const queuedSilent = this.queuedSilent;
+    this.inFlight = false;
+    this.queuedSilent = null;
+    return queuedSilent;
+  }
+}
+
 @Injectable({ providedIn: 'root' })
 export class TaskService {
   private readonly session = inject(AuthSessionState);
@@ -432,9 +455,7 @@ export class TaskService {
 
   private liveUpdateTimer: ReturnType<typeof setInterval> | null = null;
   private pushRefreshHandle: ReturnType<typeof setTimeout> | null = null;
-  private groupedRefreshInFlight = false;
-  private groupedRefreshQueued = false;
-  private groupedRefreshQueuedSilent = true;
+  private readonly groupedRefreshQueue = new RefreshQueue();
   private boardRevision = 0;
   /**
    * AGT-2703: validator of the board snapshot currently held in `grouped`.
@@ -444,9 +465,7 @@ export class TaskService {
    * claims we hold a snapshot we did not keep.
    */
   private groupedETag: string | null = null;
-  private runnerRefreshInFlight = false;
-  private runnerRefreshQueued = false;
-  private runnerRefreshQueuedSilent = true;
+  private readonly runnerRefreshQueue = new RefreshQueue();
 
   // Push (SignalR `/hubs/v1/studio`) is the primary update path. The poll is
   // demoted to a slow heartbeat that reconciles drift and backs up the socket
@@ -597,13 +616,7 @@ export class TaskService {
    * unbounded queue of full snapshots to build up behind the backend.
    */
   private refreshGrouped(silent: boolean, allowPushRetry = true): void {
-    if (this.groupedRefreshInFlight) {
-      this.groupedRefreshQueued = true;
-      this.groupedRefreshQueuedSilent &&= silent;
-      return;
-    }
-
-    this.groupedRefreshInFlight = true;
+    if (!this.groupedRefreshQueue.tryStart(silent)) return;
 
     const revisionAtStart = this.boardRevision;
     const versionAtStart = this.mutationVersion;
@@ -692,15 +705,13 @@ export class TaskService {
   }
 
   private finishGroupedRefresh(silent: boolean, retryAfterPushRace: boolean): void {
-    this.groupedRefreshInFlight = false;
-    if (!this.groupedRefreshQueued && !retryAfterPushRace) {
+    const queuedSilent = this.groupedRefreshQueue.finish();
+    if (queuedSilent === null && !retryAfterPushRace) {
       this.loading.set(false);
       return;
     }
 
-    const nextSilent = this.groupedRefreshQueuedSilent && (!retryAfterPushRace || silent);
-    this.groupedRefreshQueued = false;
-    this.groupedRefreshQueuedSilent = true;
+    const nextSilent = (queuedSilent ?? true) && (!retryAfterPushRace || silent);
     if (this.pushRefreshHandle) {
       // The trailing board read also covers push hints received before it
       // starts. Preserve the runner part of the debounced refresh.
@@ -3298,13 +3309,8 @@ export class TaskService {
 
   refreshRunnerStatus(silent = false): void {
     if (!this.shellAccess.operator()) return;
-    if (this.runnerRefreshInFlight) {
-      this.runnerRefreshQueued = true;
-      this.runnerRefreshQueuedSilent &&= silent;
-      return;
-    }
+    if (!this.runnerRefreshQueue.tryStart(silent)) return;
 
-    this.runnerRefreshInFlight = true;
     this.getRunnerStatus().pipe(
       finalize(() => this.finishRunnerRefresh()),
     ).subscribe({
@@ -3322,13 +3328,8 @@ export class TaskService {
   }
 
   private finishRunnerRefresh(): void {
-    this.runnerRefreshInFlight = false;
-    if (!this.runnerRefreshQueued) return;
-
-    const silent = this.runnerRefreshQueuedSilent;
-    this.runnerRefreshQueued = false;
-    this.runnerRefreshQueuedSilent = true;
-    this.refreshRunnerStatus(silent);
+    const queuedSilent = this.runnerRefreshQueue.finish();
+    if (queuedSilent !== null) this.refreshRunnerStatus(queuedSilent);
   }
 
   startLiveUpdates(intervalMs = 2000): void {

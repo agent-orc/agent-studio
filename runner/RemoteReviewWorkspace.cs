@@ -1112,12 +1112,42 @@ public sealed class RemoteReviewWorkspace
             }
             if (!ReviewCommandKinds.IsAgent(command.ExecutionKind) && !execution.Process.Success)
             {
-                comparison = await CompareToBaselineAsync(
+                var (measured, missingReport) = await CompareToBaselineAsync(
                     command,
                     execution.Process,
                     commands,
                     artifacts,
                     ct);
+                if (missingReport is not null)
+                {
+                    if (retryPerformed || execution.Signal is not null || execution.Process.ExitCode is <= 0 or >= 124)
+                        throw await InfrastructureFailureAsync(
+                            missingReport.Classification, missingReport.Message, commands, artifacts, ct);
+
+                    commands.Add(await AddCommandEvidenceAsync(
+                        command.StepId, command.Aspect, command.FileName, command.Arguments,
+                        headBefore, treeBefore, execution.Process, execution.StartedAt,
+                        execution.FinishedAt, execution.Signal, command.TimeoutSeconds,
+                        "verification", "candidate-report-first", null, null, false, false, null,
+                        artifacts, ct, command, envelope: execution.Envelope));
+                    RecordCandidateDependencyLoss($"{command.StepId} baseline comparison");
+                    // A targeted repeat could miss a failure hidden by the incomplete report.
+                    var repeat = await RunCleanRepeatAsync(command, command, [], commands, artifacts, ct,
+                        role: ReviewRepeatFilterPolicy.CandidateReportRetryRolePrefix + command.StepId);
+                    if (repeat.Signal is not null || !repeat.Process.Success
+                        || ReviewTestReportPolicy.Missing(command, repeat.Process)
+                        || !ReviewBaselineTestResultPolicy.HasResult([], repeat.Process.StdOut, repeat.Process.StdErr)
+                        || ReviewTestFailureAttribution.TestHostAborted(repeat.Process.StdOut + repeat.Process.StdErr))
+                        throw await InfrastructureFailureAsync(
+                            missingReport.Classification, missingReport.Message, commands, artifacts, ct);
+
+                    verdicts.Add(new(command.Aspect, "pass", "BaselineUnavailableCandidatePassed",
+                        $"Baseline unavailable, candidate passed the full test selection on retry. {missingReport.Message}",
+                        $"command:{command.StepId}", "none"));
+                    PurgeStepTemp(command.StepId);
+                    return;
+                }
+                comparison = RequireBaselineComparison(measured, command);
                 var baselinePassed = comparison is { BaselineExitCode: 0, BaselineHostAborted: false };
                 comparison = ApplyDeclaredQuarantine(comparison);
                 RecordCandidateDependencyLoss($"{command.StepId} baseline comparison");
@@ -2867,7 +2897,7 @@ public sealed class RemoteReviewWorkspace
         return candidate;
     }
 
-    private async Task<BaselineComparison> CompareToBaselineAsync(
+    private async Task<(BaselineComparison? Comparison, ReviewInfrastructureException? MissingReport)> CompareToBaselineAsync(
         ReviewCommandDto command,
         ProcessResult subjectResult,
         ICollection<ReviewCommandEvidenceDto> commands,
@@ -2892,14 +2922,14 @@ public sealed class RemoteReviewWorkspace
         var cached = await ReviewBaselineResultCache.ReadAsync(
             cachePath, key, TestFailureParserVersion, command.BaselineMode, DateTime.UtcNow, ct);
         if (command.RequiredTests is null && cached is not null && ReviewMeasurementPolicy.MayReuseResult(_subject.Plan.VerifyReuseFromAttemptIds))
-            return await ReuseBaselineResultAsync(command, subjectResult, cached, "hit", artifacts, commands, ct);
+            return (await ReuseBaselineResultAsync(command, subjectResult, cached, "hit", artifacts, commands, ct), null);
 
         var lockPath = cachePath + ".lock";
         await using var cacheLock = await AcquireCacheLockAsync(lockPath, ct);
         cached = await ReviewBaselineResultCache.ReadAsync(
             cachePath, key, TestFailureParserVersion, command.BaselineMode, DateTime.UtcNow, ct);
         if (command.RequiredTests is null && cached is not null && ReviewMeasurementPolicy.MayReuseResult(_subject.Plan.VerifyReuseFromAttemptIds))
-            return await ReuseBaselineResultAsync(command, subjectResult, cached, "hit-after-wait", artifacts, commands, ct);
+            return (await ReuseBaselineResultAsync(command, subjectResult, cached, "hit-after-wait", artifacts, commands, ct), null);
 
         var baselinePath = Path.Combine(AttemptRoot, $"baseline-{commandHash[..12]}");
         var worktree = await ProcessRunner.RunAsync(
@@ -3056,6 +3086,9 @@ public sealed class RemoteReviewWorkspace
                 $"; report path: {ReviewTestReportPolicy.MissingReportPath(execution.Process, Path.Combine(ArtifactPath, ArtifactName(workspaceRole + "-report-retry", command.StepId, "stdout")))}",
                 baselineSha,
                 command);
+            if (command.RequiredTests is null && execution.Signal is null
+                && execution.Process.ExitCode is >= 0 and < 124 && !MissingToolchain(execution.Process))
+                return (null, unavailable);
             throw await InfrastructureFailureAsync(
                 unavailable.Classification,
                 unavailable.Message,
@@ -3087,7 +3120,7 @@ public sealed class RemoteReviewWorkspace
             $"review baseline cache fill repository={_subject.RepositoryId} baseline={baselineSha} " +
             $"step={command.StepId} mode={command.BaselineMode} exit={execution.Process.ExitCode} " +
             $"failures={failures.Count}");
-        return BaselineComparison.Create(
+        return (BaselineComparison.Create(
             baselineSha,
             failures,
             SubjectFailures(command, subjectResult),
@@ -3095,7 +3128,7 @@ public sealed class RemoteReviewWorkspace
             execution.Process.ExitCode) with
         {
             BaselineHostAborted = ReviewTestFailureAttribution.TestHostAborted(execution.Process.StdOut + execution.Process.StdErr),
-        };
+        }, null);
     }
 
     private async Task<CommandExecution> RunCleanRepeatAsync(
@@ -3106,6 +3139,8 @@ public sealed class RemoteReviewWorkspace
         ICollection<ReviewArtifactEvidenceDto> artifacts,
         CancellationToken ct, string role = "clean-repeat")
     {
+        var afterUnreadableBaseline = role.StartsWith(
+            ReviewRepeatFilterPolicy.CandidateReportRetryRolePrefix, StringComparison.Ordinal);
         var hash = CommandHash(plannedCommand);
         var path = Path.Combine(AttemptRoot, $"clean-repeat-{hash[..12]}-{Guid.NewGuid():N}");
         var cloned = await ProcessRunner.RunAsync(
@@ -3127,8 +3162,7 @@ public sealed class RemoteReviewWorkspace
             await ExecutePreparationAsync(
                 path, role, _subject.ExpectedResultSha, environment,
                 commands, artifacts, ct, restoreCache: false);
-            var head = await GitValueAtAsync(path, ["rev-parse", "HEAD"], environment, ct);
-            var tree = await GitValueAtAsync(path, ["rev-parse", "HEAD^{tree}"], environment, ct);
+            var (head, tree) = await ReadSourceAsync();
             var isolatedBuild = await BuildBeforeNoBuildAsync(
                 plannedCommand, path, environment, "CleanRepeatUnavailable", ct);
             if (isolatedBuild is { Execution.Process.Success: false })
@@ -3139,6 +3173,18 @@ public sealed class RemoteReviewWorkspace
                         isolatedBuild, head, tree, role, _baselineSha,
                         "clean-repeat", commands, artifacts, ct);
                 return isolatedBuild.Execution;
+            }
+            if (afterUnreadableBaseline)
+            {
+                if (isolatedBuild is not null)
+                    (head, tree) = await ReadSourceAsync();
+                var repeat = await RunCommandAsync(plannedCommand, path, ct, environment);
+                commands.Add(await AddCommandEvidenceAsync(
+                    plannedCommand.StepId, plannedCommand.Aspect, plannedCommand.FileName, plannedCommand.Arguments,
+                    head, tree, repeat.Process, repeat.StartedAt, repeat.FinishedAt, repeat.Signal,
+                    plannedCommand.TimeoutSeconds, "verification", "candidate", null, null, true,
+                    false, null, artifacts, ct, plannedCommand, envelope: repeat.Envelope));
+                return repeat;
             }
             var command = selectedCommand;
             // AGT-3650: the repeat must show that the failed tests ran. Vitest
@@ -3209,6 +3255,24 @@ public sealed class RemoteReviewWorkspace
                 throw await InfrastructureFailureAsync(ReviewRequiredTestPolicy.Incomplete,
                     $"Clean repeat, {command.StepId}: previously failed cases were not observed passing.", commands, artifacts, ct);
             return execution;
+
+            async Task<(string Head, string Tree)> ReadSourceAsync()
+            {
+                var actualHead = await GitValueAtAsync(path, ["rev-parse", "HEAD"], environment, ct);
+                var actualTree = await GitValueAtAsync(path, ["rev-parse", "HEAD^{tree}"], environment, ct);
+                if (afterUnreadableBaseline)
+                {
+                    var trackedChanges = await GitValueAtAsync(
+                        path, ["status", "--porcelain", "--untracked-files=no"], environment, ct);
+                    if (!string.Equals(actualHead, _subject.ExpectedResultSha, StringComparison.OrdinalIgnoreCase)
+                        || !string.Equals(actualTree, _initialTree, StringComparison.OrdinalIgnoreCase)
+                        || trackedChanges.Length > 0)
+                        throw new ReviewInfrastructureException("CommandSubjectMismatch",
+                            $"The isolated retry of '{plannedCommand.StepId}' has tracked source changes " +
+                            "or a different revision after preparation or build.");
+                }
+                return (actualHead, actualTree);
+            }
         }
         finally
         {

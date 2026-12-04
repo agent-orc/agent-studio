@@ -148,6 +148,7 @@ public sealed class DurableHandoffRecovery
             taskTitle: context.TaskTitle)
         {
             PushRecovery = PushRecovery,
+            ResultPushRecorded = outbox.RecordResultPushAsync,
         };
 
         var manifest = LatestManifest(outbox);

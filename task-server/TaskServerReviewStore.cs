@@ -1777,6 +1777,8 @@ public sealed partial class TaskServerStore
         ReviewCommandDto? plannedCommand,
         ReviewPreparationCommandDto? plannedPreparation)
     {
+        var candidateReportRetry = command.WorkspaceRole.StartsWith(
+            ReviewRepeatFilterPolicy.CandidateReportRetryRolePrefix, StringComparison.Ordinal);
         if (command.Phase == "preparation")
         {
             return plannedPreparation is not null
@@ -1785,6 +1787,7 @@ public sealed partial class TaskServerStore
                    && plannedPreparation.Arguments.SequenceEqual(command.Arguments, StringComparer.Ordinal)
                    && (command.WorkspaceRole == "candidate"
                        || command.WorkspaceRole is "clean-repeat" or ReviewRepeatFilterPolicy.ConfirmationRole
+                       || candidateReportRetry
                        || command.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
                        || IsTargetMergeRole(command.WorkspaceRole));
         }
@@ -1800,8 +1803,12 @@ public sealed partial class TaskServerStore
                    || (string.Equals(plannedCommand.Model, command.Model, StringComparison.Ordinal)
                        && string.Equals(plannedCommand.ThinkingLevel, command.ThinkingLevel, StringComparison.Ordinal)))
                && (command.WorkspaceRole == "candidate"
+                   || (command.WorkspaceRole == "candidate-report-first" && command.Phase == "verification"
+                       && !ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))
                    || command.WorkspaceRole == "clean-repeat"
                    || (command.WorkspaceRole == ReviewRepeatFilterPolicy.ConfirmationRole && command.Phase == "clean-repeat"
+                       && !ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))
+                   || (candidateReportRetry && command.Phase == "clean-repeat"
                        && !ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))
                    || command.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
                    || targetMerge);

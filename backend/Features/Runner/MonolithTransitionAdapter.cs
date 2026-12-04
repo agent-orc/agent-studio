@@ -16,6 +16,10 @@ public static class MonolithTransitionAdapter
     internal static bool AssignmentAllowsLane(string creationSource, string targetState)
         => AssignmentCardPolicy.AllowsLane(creationSource, targetState);
 
+    internal static int AssignmentOutputLimit(long tokens, decimal usd, long inputTokens,
+        decimal inputUsd, decimal outputUsdPerMillion, int maximumOutput)
+        => AssignmentCardPolicy.OutputLimit(tokens, usd, inputTokens, inputUsd, outputUsdPerMillion, maximumOutput);
+
     internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
         => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
 
@@ -102,6 +106,13 @@ public static class MonolithTransitionAdapter
         => IntegrationQueuePriorityPolicy.Place(card, holdsConflictReservation, redDevelop);
     public static int IntegrationQueueRank(IntegrationQueueClass placement, bool redRepairWaiting)
         => IntegrationQueuePriorityPolicy.Rank(placement, redRepairWaiting);
+
+    internal static ConflictClaimAction ClaimIntegrationConflict(ConflictOwner? owner, ConflictOwner claimant,
+        bool previousAttemptRetired, bool hasPublication, bool usesRecordedResolution)
+        => IntegrationConflictPolicy.Claim(owner, claimant, previousAttemptRetired, hasPublication, usesRecordedResolution);
+
+    internal static bool OwnsIntegrationConflict(ConflictOwner? owner, string cardId, string attemptId, long fence)
+        => IntegrationConflictPolicy.Owns(owner, cardId, attemptId, fence);
 
     public static int DispatchWaveOrder(int requested, int allocated, string? wave)
         => DispatchWavePolicy.InitialOrder(requested, allocated, wave);
@@ -690,6 +701,9 @@ public static class MonolithTransitionAdapter
 
     public static string? GateEnvironmentRetryPolicyOperatorReplayRefusal(GateEnvironmentRetryFacts facts)
         => GateEnvironmentRetryPolicy.OperatorReplayRefusal(facts);
+
+    public static bool GateEnvironmentRetryPolicyShouldReplayOomKill(string? terminationSignal, bool alreadyReplayed)
+        => GateEnvironmentRetryPolicy.ShouldReplayOomKill(terminationSignal, alreadyReplayed);
 
     public static string GateEnvironmentRetryPolicyParkedReason(int attempts, string integrationBranch, string? gateReason)
         => GateEnvironmentRetryPolicy.ParkedReason(attempts, integrationBranch, gateReason);

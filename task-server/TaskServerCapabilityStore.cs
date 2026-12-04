@@ -614,6 +614,17 @@ public sealed partial class TaskServerStore
                     ReadReleaseIdentity(reader, 13)));
         }
 
+        var vetoes = new List<(string HostId, string Provider)>();
+        await using (var command = Command(connection, $"""
+            SELECT DISTINCT failed.host_id, capability.capability_key
+            {ActiveProviderAuthorizationVetoSql}
+            ORDER BY failed.host_id, capability.capability_key;
+            """, ("$now", Iso(UtcNow))))
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+            while (await reader.ReadAsync(ct))
+                vetoes.Add((reader.GetString(0), reader.GetString(1)["provider-auth:".Length..]));
+        var vetoesByHost = vetoes.ToLookup(veto => veto.HostId, veto => veto.Provider, StringComparer.Ordinal);
+
         var result = new List<RunnerCapabilitySnapshotDto>();
         foreach (var runner in runners)
         {
@@ -781,6 +792,15 @@ public sealed partial class TaskServerStore
                  WHERE host_id = $host
                    AND state IN ('claimed','materializing','running','reporting','cleaning');
                 """, ct, ("$host", runner.HostId)) ?? 0);
+            PinnedCodingProviderReadinessDto[] pinnedCodingProviders;
+            using (var transaction = connection.BeginTransaction(deferred: true))
+            {
+                pinnedCodingProviders =
+                [
+                    await ReadPinnedCodingProviderReadinessAsync(connection, transaction, runner.Id, "claude", ct),
+                    await ReadPinnedCodingProviderReadinessAsync(connection, transaction, runner.Id, "codex", ct),
+                ];
+            }
             result.Add(new RunnerCapabilitySnapshotDto(
                 runner.Id,
                 runner.Name,
@@ -809,7 +829,9 @@ public sealed partial class TaskServerStore
                 CliUpdate: await ReadHostCliUpdateAsync(connection, null, runner.HostId, ct),
                 Release: runner.Release,
                 ActiveGateCount: activeGateCount,
-                Containers: telemetry?.Containers));
+                Containers: telemetry?.Containers,
+                ProviderAuthorizationVetoes: vetoesByHost[runner.HostId].ToArray(),
+                PinnedCodingProviders: pinnedCodingProviders));
         }
         return result;
     }
@@ -905,6 +927,12 @@ public sealed partial class TaskServerStore
         CancellationToken ct,
         bool healthyOnly = false)
     {
+        if (await CodingRoleRemovalStateAsync(connection, transaction, runnerId, ct) is { } removal)
+            return CapabilityAdmission.Blocked(
+                removal == CodingRoleRemovalStates.Draining
+                    ? HostAdmissionReasons.CodingRoleDraining
+                    : HostAdmissionReasons.CodingRoleRemoved,
+                $"Coding role '{runnerId}' is {removal}; it takes no new claims.");
         var host = await ReadHostAdmissionAsync(connection, transaction, hostId, ct);
         if (host.AutomaticDrainAt is not null)
             return CapabilityAdmission.Blocked(

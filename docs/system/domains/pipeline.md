@@ -467,6 +467,10 @@ coding hosts with free capacity. It can issue placement-only grants when a
 connected gate can take work from a busy coding host. A coding host already
 handling a suite requests placement-only grants for other eligible projects
 so it can observe their windows even when the gate is offline.
+When placement sends a due window back to coding capacity, an active local
+nightly yields its slot. The next poll handles windows before recovering the
+nightly from its journal. Placement on a connected gate lets the nightly
+continue.
 See the [after-merge API contract](../contracts/post-merge-api.md).
 The window still closes on its merge-count
 or age threshold. The fallback runs sequentially inside the existing worker
@@ -5431,6 +5435,24 @@ runs and envelopes whose result equals their base, so an empty NeedsInput attemp
 cannot displace that delivery. Historical review rows and review-subject sidecars
 outlive integration and do not establish this protection on their own. Without a
 retained pin, newer salvage remains eligible for an operator continuation.
+
+AGT-4539: queuing a continuation prepares the ownership record before the
+original card becomes claimable. The quarantine attaches its explicit repair
+to that record before the repair becomes claimable. Both cards use the same
+record for the original review attempt, immutable result, target branch and
+conflict tip. The first admitted run owns the conflict, including a run
+admitted before the repair was linked. Its attempt and fence authorize recording the
+verified resolution. A later claim on the owner card resumes on the recorded
+resolution when one exists. The linked card waits and retains its lane. A
+different reviewed delivery or a new target conflict that changes a conflicting
+file goes through recovery on its own evidence.
+
+The individual integration lane requires matching gate evidence and a durable
+candidate before it can publish the resolution. After a restart it can confirm
+that candidate from the remote target. Batch release uses
+the batch's durable passing publication. Both cards project the same confirmed
+receipt while it still applies to their pinned delivery. Human Review and
+operator holds remain in force. A passing candidate alone grants no acceptance.
 
 Operators can read daily UTC counts through
 `GET /api/projects/{projectName}/token-usage/integration-conflict-rounds?day=YYYY-MM-DD`.

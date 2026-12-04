@@ -793,6 +793,9 @@ public sealed partial class AttemptAuthorityService
     }
 
     public AttemptWriteResult SettleRun(SettleRunAttemptRequest request)
+        => SettleRun(request, persistCompletionReceipt: null);
+
+    internal AttemptWriteResult SettleRun(SettleRunAttemptRequest request, Func<bool>? persistCompletionReceipt)
     {
         lock (_gate)
         {
@@ -833,6 +836,7 @@ public sealed partial class AttemptAuthorityService
                     "Successful remote completion requires the immutable Result-SHA.",
                     RunAttempt: ToDto(run));
             }
+            string? computedDigest = null;
             if (request.ResultEnvelope is not null)
             {
                 try
@@ -847,7 +851,7 @@ public sealed partial class AttemptAuthorityService
                         exception.Message,
                         RunAttempt: ToDto(run));
                 }
-                var computedDigest =
+                computedDigest =
                     AgentStudio.TaskServer.Contracts.ResultEnvelopeDigest.Compute(request.ResultEnvelope);
                 if (!Same(request.ResultEnvelope.SourceRunAttemptId, run.AttemptId)
                     || !Same(request.ResultEnvelope.RepositoryId, run.RepositoryId)
@@ -861,10 +865,18 @@ public sealed partial class AttemptAuthorityService
                         "Immutable result envelope does not match the fenced RunAttempt.",
                         RunAttempt: ToDto(run));
                 }
+            }
+
+            // Keep the fenced lease retryable until the card receipt is durable.
+            // Replaying after a settlement write failure replaces the same receipt.
+            if (persistCompletionReceipt?.Invoke() == false)
+                return new AttemptWriteResult(
+                    AttemptWriteStatus.ReceiptPersistenceFailed, run.AttemptId, RunAttempt: ToDto(run));
+            if (request.ResultEnvelope is not null)
+            {
                 run.ResultEnvelope = request.ResultEnvelope;
                 run.ResultEnvelopeDigest = computedDigest;
             }
-
             run.IdempotencyKeys.Add(deliveryKey);
             run.CompletionPending |= request.RequiresCompletionReceipt;
             run.State = normalizedOutcome is "done" or "noop"
@@ -1433,6 +1445,12 @@ public sealed partial class AttemptAuthorityService
     public IReadOnlyList<AgentStudio.TaskServer.Contracts.ReviewUnclaimableAttemptDto> ListUnclaimableReviews(
         IReadOnlySet<string> capabilities,
         IReadOnlyDictionary<string, ReviewClaimRepositoryFact>? repositoryFacts = null)
+        => ListReviewClaimRefusals(capabilities, repositoryFacts).Select(item => item.Refusal).ToArray();
+
+    internal IReadOnlyList<(AgentStudio.TaskServer.Contracts.ReviewUnclaimableAttemptDto Refusal,
+        AgentStudio.TaskServer.Contracts.ReviewPlanDto? Plan)> ListReviewClaimRefusals(
+        IReadOnlySet<string> capabilities,
+        IReadOnlyDictionary<string, ReviewClaimRepositoryFact>? repositoryFacts)
     {
         lock (_gate)
         {
@@ -1451,11 +1469,11 @@ public sealed partial class AttemptAuthorityService
                 .OrderByDescending(item => item.Review.Priority == "urgent")
                 .ThenBy(item => item.Review.CreatedAt)
                 .ThenBy(item => item.Review.AttemptId)
-                .Select(item => new AgentStudio.TaskServer.Contracts.ReviewUnclaimableAttemptDto(
+                .Select(item => (new AgentStudio.TaskServer.Contracts.ReviewUnclaimableAttemptDto(
                     item.Review.AttemptId,
                     item.Review.TaskKey,
                     item.Review.CreatedAt,
-                    item.Missing))
+                    item.Missing), item.Review.Subject.Plan))
                 .ToArray();
         }
     }

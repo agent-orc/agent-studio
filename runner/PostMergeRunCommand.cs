@@ -105,6 +105,8 @@ public sealed class PostMergeRunCommand
         return await new PostMergeRunCommand(options, output, TimeProvider.System, http).ExecuteAsync(ct);
     }
 
+    internal Action? OnWindowNeedsCodingCapacity { get; init; }
+
     public async Task<int> ExecuteAsync(CancellationToken ct, bool observeOnly = false, bool placementOnly = false,
         bool deferNightlyRecovery = false, bool recoveryOnly = false)
     {
@@ -282,6 +284,8 @@ public sealed class PostMergeRunCommand
                 return 0;
             }
             if (destination?.Executor == "closed") return 0;
+            if (placementOnly && _options.Mode == "window" && destination?.Executor == "run")
+                OnWindowNeedsCodingCapacity?.Invoke();
         }
         var promoted = _options.Mode == "window"
             && PostMergeSchedulingPolicy.DeadlineReached(windowOpened, windowMinutes, now);

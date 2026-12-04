@@ -18,6 +18,7 @@ import { UpdatesSettingsComponent } from '../../../update/lazy';
 import { WorkspaceManagementComponent } from '../workspace-management/workspace-management.component';
 import { RetentionAdminComponent } from '../../../retention';
 import { BackupStatusPanelComponent } from '../../../backups/backup-status-panel/backup-status-panel.component';
+import { ExecutionMonitorComponent } from '../execution-monitor/execution-monitor';
 import { TaskServerCpuComponent } from '../task-server-cpu/task-server-cpu';
 import { OperationsSecurityComponent } from '../../../project-detail/components/operations-security/operations-security';
 import { AccessAreaComponent } from '../../../access/lazy';
@@ -92,6 +93,7 @@ interface SettingsRailItem {
     BackupStatusPanelComponent,
     OperationsSecurityComponent,
     TaskServerCpuComponent,
+    ExecutionMonitorComponent,
     AccessAreaComponent,
     FirstRunChecklistComponent,
     SectionHeaderComponent,

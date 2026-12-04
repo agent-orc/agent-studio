@@ -1,6 +1,7 @@
 using AgentStudio.Security;
 using AgentStudio.Quota;
 using AgentStudio.Magazine;
+using AgentStudio.Registry;
 using AgentStudio.Tasks;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tokens;
@@ -97,10 +98,19 @@ public static class PersonaEndpoints
         personas.MapGet("/issues/{issueId}", (string id, string issueId, WeeklyIssueService issues) =>
             AccessSecurityEndpoints.Execute(() => issues.Get(id, issueId) is { } issue
                 ? Results.Ok(issue) : Results.NotFound())).RequirePermission(IamPermissions.WorkspaceRead);
-        personas.MapGet("/issues/{issueId}/export", (string id, string issueId, WeeklyIssueService issues) =>
-            AccessSecurityEndpoints.Execute(() => issues.Get(id, issueId) is { } issue
-                ? Results.Text(WeeklyIssueHtml.Render(issue), "text/html; charset=utf-8")
-                : Results.NotFound())).RequirePermission(IamPermissions.WorkspaceRead);
+        personas.MapGet("/issues/{issueId}/export", (string id, string issueId, HttpContext context,
+            WeeklyIssueService issues, MagazineStore magazine, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
+            AccessSecurityEndpoints.Execute(() =>
+            {
+                if (issues.Get(id, issueId) is not { } issue) return Results.NotFound();
+                MagazineArticle? article = null;
+                if (issue.DailyLead is { } lead)
+                {
+                    var access = MagazineAccess.Resolve(context, lead.Scope, IamPermissions.MagazineRead, projects, workspaces);
+                    if (access.Scope is { } scope) article = magazine.Get(scope, lead.Slug, lead.Revision);
+                }
+                return Results.Text(WeeklyIssueHtml.Render(issue, article), "text/html; charset=utf-8");
+            })).RequirePermission(IamPermissions.WorkspaceRead);
         personas.MapGet("/decks", (string id, PresenterDeckService decks) =>
             Results.Ok(decks.List(id))).RequirePermission(IamPermissions.WorkspaceRead);
         personas.MapGet("/decks/{deckId}", (string id, string deckId, PresenterDeckService decks) =>
@@ -118,7 +128,7 @@ public static class PersonaEndpoints
                 : Results.Text(PresenterDeckExport.Html(deck), "text/html; charset=utf-8");
         })).RequirePermission(IamPermissions.WorkspaceRead);
         personas.MapPost("/issues/compose", async (string id, bool? daily, HttpContext context,
-            AccessSecurityStore security, WeeklyIssueService issues, CancellationToken ct) =>
+            AccessSecurityStore security, WeeklyIssueService issues, TimeProvider time, CancellationToken ct) =>
         {
             try
             {
@@ -127,7 +137,7 @@ public static class PersonaEndpoints
             }
             catch (SecurityOperationException ex)
             { return Results.Json(new { error = ex.Code, message = ex.Message }, statusCode: ex.Status); }
-            var issue = await issues.ComposeDueAsync(id, DateTime.UtcNow, daily == true, ct);
+            var issue = await issues.ComposeDueAsync(id, time.GetUtcNow().UtcDateTime, daily == true, ct);
             return issue is null ? Results.Conflict(new { error = "issue-not-due" }) : Results.Ok(issue);
         }).RequirePermission(IamPermissions.WorkspaceAdminister);
 

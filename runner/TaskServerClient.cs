@@ -191,6 +191,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (compatibility?.Supported != true || compatibility.Server.Current < RunnerOptions.ProtocolVersion)
             throw new TaskServerException(426, compatibility?.Reason ?? "Task Server protocol is not compatible.");
         var serverCapabilities = compatibility.Server.Capabilities ?? [];
+        SupportsHostPlacementObservation = serverCapabilities.Contains(Contract.HostPlacementProtocol.Capability, StringComparer.Ordinal);
         UsesStandaloneTaskServer = serverCapabilities.Contains("management-plane", StringComparer.Ordinal);
         _supportsCredentialObservationV2 = serverCapabilities.Contains("credential-observation-v2", StringComparer.Ordinal);
         _supportsCredentialHealthV2 = _supportsCredentialObservationV2
@@ -224,7 +225,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             var options = _options ?? throw new InvalidOperationException("Runner options are unavailable for v1 registration.");
             var runnerId = options.RunnerId;
             string[] capabilities = options.Role == "integration"
-                ? [Contract.IntegrationCapabilities.Executor]
+                ? [Contract.IntegrationCapabilities.Executor, Contract.IntegrationCapabilities.RuntimeCompatibility]
                 : options.Role == "post"
                 ? AuthorCheckWorker.Configured
                     ? [Contract.PostWorkCapabilities.Executor, Contract.AuthorCheckProtocol.Kind]
@@ -407,6 +408,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
 
     public bool UsesDurableTaskServer => _useV1;
     internal bool UsesStandaloneTaskServer { get; private set; }
+    internal bool SupportsHostPlacementObservation { get; private set; }
 
     internal long AcknowledgedWorkAllocationVersion => _restoredCapacityFromCache
         ? 0 : AppliedAllocationVersion() ?? 0;
@@ -1082,18 +1084,31 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
            ?? throw new TaskServerException(500, "Empty integration claim response.");
 
     public async Task<Contract.PostMergeProjectState?> GetPostMergeStateAsync(string projectId,
-        CancellationToken ct)
+        CancellationToken ct, bool includeRuntimeReaders = false)
     {
         // Standalone Task Server has no monolith develop containment ledger.
         // An explicitly configured ledger still has to answer before publishing.
         if (UsesStandaloneTaskServer && _options?.PostMergeStateUrl is null)
             return null;
         var path = $"/api/runner/post-merge/projects/{Uri.EscapeDataString(projectId)}";
+        if (includeRuntimeReaders) path += "?runtimeReaders=true";
         var url = _options?.PostMergeStateUrl is { } baseUrl ? baseUrl + path : path;
         using var response = await _http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<Contract.PostMergeProjectState>(TaskServerContractJson, ct)
             ?? throw new TaskServerException(500, "Empty post-merge project state.");
+    }
+
+    public async Task<Contract.RuntimeReaderCohort> GetRuntimeReadersAsync(string projectId, CancellationToken ct)
+    {
+        using var response = await _http.GetAsync("/api/v1/integrations/runtime-readers", ct);
+        response.EnsureSuccessStatusCode();
+        var server = await response.Content.ReadFromJsonAsync<Contract.RuntimeReaderCohort>(TaskServerContractJson, ct);
+        if (server is null || !server.Readers.Any(reader => reader.Role == Contract.RuntimeReaderRoles.TaskServer))
+            throw new InvalidDataException("Active Task Server identity is unavailable.");
+        var studio = (await GetPostMergeStateAsync(projectId, ct, includeRuntimeReaders: true))?.RuntimeReaders
+            ?? throw new InvalidDataException("Active Studio reader cohort is unavailable.");
+        return new([.. studio.Readers, .. server.Readers]);
     }
 
     public async Task<Contract.PublicationLeaseDto> RenewPublicationLeaseAsync(
@@ -1269,6 +1284,24 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                request, ct)
            ?? throw new TaskServerException(500, "Empty repository probe response.");
 
+    private static string HostPlacementPath(string hostId)
+        => $"/api/v1/hosts/{Uri.EscapeDataString(hostId)}/placement-advertisement";
+
+    internal async Task<long> GetHostPlacementVersionAsync(string hostId, CancellationToken ct)
+    {
+        using var response = await _http.GetAsync(HostPlacementPath(hostId), ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return 0;
+        response.EnsureSuccessStatusCode();
+        var current = await response.Content.ReadFromJsonAsync<Contract.HostPlacementAdvertisement>(
+            TaskServerContractJson, ct);
+        return current?.Version ?? throw new TaskServerException(500, "Empty host placement response.");
+    }
+
+    internal Task<Contract.HostPlacementAdvertisement?> AdvertiseHostPlacementAsync(
+        string hostId, Contract.UpsertHostPlacementRequest request, CancellationToken ct)
+        => SendJsonAsync<Contract.UpsertHostPlacementRequest, Contract.HostPlacementAdvertisement>(
+            HttpMethod.Put, HostPlacementPath(hostId), request, ct);
+
     public async Task<Contract.RunnerGitSetupWork?> ClaimGitSetupAsync(string runnerId, CancellationToken ct)
     {
         using var response = await _http.PostAsJsonAsync(
@@ -1299,18 +1332,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             var body = await response.Content.ReadAsStringAsync(ct);
-            var error = TryReadError<RepositoryCredentialError>(body);
-            var code = error?.Error;
+            var code = TryReadError<RepositoryCredentialError>(body)?.Error;
             // Older local servers use the same write refusal as the service credential route.
             // The reloading service handler can replace the host key before sending the request.
             if (response.StatusCode == HttpStatusCode.Forbidden && code == Contract.GitHubApp.RepositoryCredentialErrors.WriteDenied
                 && hostKey is not null && string.Equals((response.RequestMessage ?? request).Headers.Authorization?.Parameter,
                     hostKey, StringComparison.Ordinal))
                 code = Contract.GitHubApp.RepositoryCredentialErrors.HostKeyWriteDenied;
-            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", code)
-            {
-                RepositoryAppConnected = error?.AppConnected,
-            };
+            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", code);
         }
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<Contract.GitHubApp.RepositoryCredentialsResponse>(
@@ -1661,6 +1690,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     }
 
     private double? _advertisementRoundTripMs;
+    private IReadOnlyList<Contract.AdvertisedCapabilityDto> _placementCapabilities = [];
+    internal IReadOnlyList<Contract.AdvertisedCapabilityDto> PlacementCapabilities
+        => Volatile.Read(ref _placementCapabilities);
     private readonly LinuxStructureCollector? _structureCollector = OperatingSystem.IsLinux() ? LinuxStructureCollector.Local() : null;
 
     public async Task AdvertiseCapabilitiesAsync(
@@ -1727,6 +1759,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         }
         if (snapshot?.ConfiguredModelRoutes is { } configuredRoutes)
             RunnerModelAcceptanceProbe.Shared.UseConfiguredModels(configuredRoutes);
+        if (SupportsHostPlacementObservation && options.Role == "coding")
+            Volatile.Write(ref _placementCapabilities, capabilities);
     }
 
     public async Task<Contract.HostQuotaClaimResponse?> ClaimHostQuotaAsync(
@@ -2724,7 +2758,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     internal static TimeSpan EffectiveRequestTimeout(int configuredSeconds)
         => TimeSpan.FromSeconds(Math.Clamp(configuredSeconds, 1, 90));
 
-    private sealed record RepositoryCredentialError(string? Error, bool? AppConnected);
+    private sealed record RepositoryCredentialError(string? Error);
 
     private static string? TryReadApiErrorCode(string response) => TryReadError<Contract.ApiError>(response)?.Code;
 
@@ -2753,7 +2787,6 @@ public sealed class TaskServerException(int statusCode, string message, string? 
     })
 {
     public int StatusCode { get; } = statusCode;
-    internal bool? RepositoryAppConnected { get; init; }
     public string? ErrorCode { get; } = statusCode switch
     {
         413 => "ProxyBodyLimitExceeded",

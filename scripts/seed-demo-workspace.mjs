@@ -172,6 +172,8 @@ function writeTask(root, task, index) {
   const created = iso(index * 30);
   const entered = ARGS.ownerDay && ['3-progress', '4-auto-review'].includes(task.state)
     ? recentIso(3) : iso(index * 30 + 120);
+  const queued = ['0-backlog', '1-preparation', '2-ready'].includes(task.state);
+  const cliType = queued ? 'codex' : 'claude';
 
   const json = {
     id,
@@ -180,11 +182,11 @@ function writeTask(root, task, index) {
     enteredLaneAt: entered,
     state: task.state,
     order: task.decision ? 1 : (index + 1) * 10,
-    agent: 'claude',
+    agent: cliType,
     ownerClientId: OWNER,
-    model: 'claude-opus-4-8',
+    model: queued ? 'gpt-6.2-sol' : 'claude-opus-4-8',
     thinkingLevel: 'medium',
-    cliType: 'claude',
+    cliType,
     kind: 'task',
     mode: task.mode ?? 'coding',
     allowWebAccess: false,
