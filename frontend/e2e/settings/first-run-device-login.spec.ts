@@ -242,11 +242,21 @@ test('sample checks registered origin access on the coding and review runners', 
   const capability = (key: string, working = true) => ({ key, category: key.split(':')[0],
     advertisedStatus: working ? 'ready' : 'unavailable', healthState: working ? 'healthy' : 'unhealthy',
     advertisedAt: now, freshUntil: new Date(Date.now() + 300_000).toISOString(), isFresh: true });
+  const freshUntil = new Date(Date.now() + 300_000).toISOString();
   let codexExecutionReady = false;
-  let providerAuthorizationVetoes: string[] = [];
+  let authorizationVeto = false;
+  const vetoReason = "Provider authorization for 'codex' is blocked on this host.";
+  const executionReason = "Required capability 'cli-execution:codex' is not ready on runner 'coding'.";
   await page.route('**/api/v1/management/remote-hosts', route => json(['coding', 'review'].map(role => ({
     runnerId: role, name: role, hostId: 'box', instanceId: role, status: 'active', lastSeenAt: new Date().toISOString(),
-    hostAdmission: { admissionState: 'open' }, providerAuthorizationVetoes, capabilities: [capability('executor:' + role),
+    hostAdmission: { admissionState: 'open' },
+    providerAuthorizationVetoes: authorizationVeto ? ['codex'] : [],
+    pinnedCodingProviders: role === 'coding' ? [{
+      provider: 'codex',
+      readyUntil: codexExecutionReady && !authorizationVeto ? freshUntil : null,
+      refusal: !codexExecutionReady ? executionReason : authorizationVeto ? vetoReason : null,
+    }] : [],
+    capabilities: [capability('executor:' + role),
       capability('provider-auth:claude', false), ...(role === 'coding'
         ? [capability('provider-auth:codex'), capability('cli-execution:claude'),
           ...(codexExecutionReady ? [capability('cli-execution:codex')] : [])]
@@ -259,21 +269,38 @@ test('sample checks registered origin access on the coding and review runners', 
   const create = page.getByTestId('first-run-create-proof');
   const providers = page.getByTestId('first-run-providers');
   const refresh = page.getByTestId('first-run-refresh');
-  await expect(providers).toContainText('Coding (coding): Fresh, ready cli-execution:codex and provider-auth:codex capabilities are required.');
+  await expect(providers).toContainText('cli-execution:codex');
   await expect(create).toBeDisabled();
   mkdirSync(shots, { recursive: true });
   await providers.screenshot({ path: join(shots, 'sample-coding-cli-missing.png') });
+  const proof = page.getByTestId('first-run-proof');
+  const capture = async (state: string) => {
+    const previousViewport = page.viewportSize();
+    for (const [viewport, width, height] of [['desktop', 1440, 900], ['phone', 390, 844]] as const) {
+      await page.setViewportSize({ width, height });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await providers.screenshot({ path: join(shots, `sample-${state}-providers-${viewport}-${theme}.png`) });
+        await proof.screenshot({ path: join(shots, `sample-${state}-create-${viewport}-${theme}.png`) });
+      }
+    }
+    if (previousViewport) await page.setViewportSize(previousViewport);
+  };
   codexExecutionReady = true;
-  providerAuthorizationVetoes = ['codex'];
+  authorizationVeto = true;
   await refresh.click({ timeout: 45_000 });
+  await expect(providers).toContainText(vetoReason);
+  await expect(providers.getByTestId('first-run-provider-state').filter({ hasText: 'ok' })).toBeVisible();
   await expect(create).toBeDisabled();
-  await expect(providers).toContainText('Coding (coding): Provider authorization for codex is blocked on this host.');
   await providers.screenshot({ path: join(shots, 'sample-provider-authorization-blocked.png') });
-  providerAuthorizationVetoes = [];
+  await capture('authorization-blocked');
+
+  authorizationVeto = false;
   await refresh.click({ timeout: 45_000 });
   await expect(create).toBeEnabled({ timeout: 45_000 });
   await expect(providers).toContainText('Codex for coding');
   await providers.screenshot({ path: join(shots, 'sample-provider-ready.png') });
+  await capture('ready');
   review = receipt('review', 'origin-mismatch');
   await page.getByTestId('first-run-refresh-git').click({ timeout: 45_000 });
   await expect(create).toBeDisabled();

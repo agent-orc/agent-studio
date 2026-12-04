@@ -61,6 +61,8 @@ describe('FirstRunChecklistComponent probes', () => {
     freshUntil: new Date(Date.now() + 300_000).toISOString(), consecutiveFailures: 0,
     affectedClaims: [], recoveryHistory: [],
   });
+  const codexReadiness = (readyUntil: string | null = codexExecution().freshUntil,
+    refusal: string | null = null) => [{ provider: 'codex', readyUntil, refusal }];
   const onlineHost = (id: string, overrides: Partial<RemoteHost> = {}): RemoteHost => ({
     id, clientId: id, name: id, role: 'remote', address: null, status: 'online', os: 'Linux',
     lastHeartbeatAt: new Date().toISOString(), uptimeLabel: null, capabilities: [], cliQuotas: [], stats: null,
@@ -139,7 +141,7 @@ describe('FirstRunChecklistComponent probes', () => {
   });
 
   it('requires an admitted fresh repository proof from a connected host', () => {
-    host.set([onlineHost('runner-a', { capabilityHealth: [codexExecution(), { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' }] })]);
+    host.set([onlineHost('runner-a', { pinnedCodingProviders: codexReadiness() })]);
     badges.set([readyBadge()]);
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
     fixture.detectChanges();
@@ -189,18 +191,25 @@ describe('FirstRunChecklistComponent probes', () => {
     component.demoRepositoryConfirmed.set(true);
     expect(component.canStartProof()).toBe(false);
     expect(component.readiness().providerReasons).toEqual([
-      'Coding (coding): Fresh, ready cli-execution:codex and provider-auth:codex capabilities are required.',
+      'Coding (coding): Fresh Task Server provider readiness is required.',
     ]);
-    const codexAuth = { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' };
-    const advertiseCodingExecution = (freshUntil: string, auth = true) => host.update(hosts => hosts.map(runner =>
-      runner.id === 'coding' ? { ...runner, capabilityHealth: [{ ...codexExecution(), freshUntil },
-        ...(auth ? [codexAuth] : [])] } : runner));
-    advertiseCodingExecution(now);
+    const updateReadiness = (facts: ReturnType<typeof codexReadiness>) => host.update(hosts => hosts.map(runner =>
+      runner.id === 'coding' ? { ...runner, pinnedCodingProviders: facts, capabilityHealth: [
+        codexExecution(), { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' },
+      ] } : runner));
+    updateReadiness(codexReadiness(now));
     expect(component.canStartProof()).toBe(false);
-    // Task Server also checks provider-auth before leasing the pinned sample.
-    advertiseCodingExecution(codexExecution().freshUntil, false);
-    expect(component.canStartProof()).toBe(false);
-    advertiseCodingExecution(codexExecution().freshUntil);
+
+    const reason = "Provider authorization for 'codex' is blocked on this host.";
+    updateReadiness(codexReadiness(null, reason));
+    fixture.detectChanges();
+    const create: HTMLButtonElement = fixture.nativeElement.querySelector('[data-testid="first-run-create-proof"]');
+    expect(create.disabled).toBe(true);
+    expect(fixture.nativeElement.querySelector('[data-testid="first-run-providers"]').textContent).toContain(reason);
+
+    updateReadiness(codexReadiness());
+    fixture.detectChanges();
+    expect(create.disabled).toBe(false);
     expect(component.canStartProof()).toBe(true);
     const repository = component.repository().value!;
     const [coding, review] = repository.probes;
@@ -235,7 +244,7 @@ describe('FirstRunChecklistComponent probes', () => {
 
   function checkPlacementExpiry(): void {
     const freshUntil = new Date(Date.now() + 5_000).toISOString();
-    host.set([onlineHost('runner-a', { capabilityHealth: [
+    host.set([onlineHost('runner-a', { pinnedCodingProviders: codexReadiness(), capabilityHealth: [
       codexExecution(),
       { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' },
       { ...codexExecution(), key: 'platform:linux', category: 'platform', freshUntil },
@@ -267,7 +276,7 @@ describe('FirstRunChecklistComponent probes', () => {
   }
 
   it('creates a proof card through the networked Task Server project route', () => {
-    host.set([onlineHost('runner-a', { capabilityHealth: [codexExecution(), { ...codexExecution(), key: 'provider-auth:codex', category: 'provider-auth' }] })]);
+    host.set([onlineHost('runner-a', { pinnedCodingProviders: codexReadiness() })]);
     badges.set([readyBadge()]);
     const fixture = TestBed.createComponent(FirstRunChecklistComponent);
     fixture.detectChanges();
@@ -281,14 +290,17 @@ describe('FirstRunChecklistComponent probes', () => {
       observedAt: new Date().toISOString() }] });
     const component = fixture.componentInstance;
     component.demoRepositoryConfirmed.set(true);
-    host.update(([runner]) => [{ ...runner, providerAuthorizationVetoes: ['codex'] }]);
+    const refusal = "Provider authorization for 'codex' is blocked on this host.";
+    host.update(([runner]) => [{ ...runner, pinnedCodingProviders: codexReadiness(null, refusal),
+      providerAuthorizationVetoes: ['codex'] }]);
     expect(component.canStartProof()).toBe(false);
     expect(component.readiness().providerReasons).toEqual([
-      'Coding (runner-a): Provider authorization for codex is blocked on this host.',
+      `Coding (runner-a): ${refusal}`,
     ]);
     component.startProof();
     http.expectNone('/api/v1/projects/PROJ-1/tasks');
-    host.update(([runner]) => [{ ...runner, providerAuthorizationVetoes: ['claude'] }]);
+    host.update(([runner]) => [{ ...runner, pinnedCodingProviders: codexReadiness(),
+      providerAuthorizationVetoes: ['claude'] }]);
     expect(component.canStartProof()).toBe(true);
     component.startProof();
     const request = http.expectOne('/api/v1/projects/PROJ-1/tasks');

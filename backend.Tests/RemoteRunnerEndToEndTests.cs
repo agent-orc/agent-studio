@@ -1083,7 +1083,8 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
 
         ReviewRepositoryCompatibilityFixture.Write(_watchPath, "futureCompletionField");
         var summaryOneShot = new StubSummaryOneShot(false, true);
-        using var factory = BuildFactory(summaryOneShot: summaryOneShot);
+        var writer = new ControllableAtomicJsonFileWriter();
+        using var factory = BuildFactory(writer: writer, summaryOneShot: summaryOneShot);
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
@@ -1093,11 +1094,15 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
         Assert.NotNull(lease.Lease);
+        var commandCounts = new Contract.StatusCommandSummary(20, 4, 5);
 
+        var loggedAt = DateTime.UtcNow;
         await client.IngestLogsAsync(new RLogIngest(TaskKey,
         [
-            new RCliLine(DateTime.UtcNow, "stdout", "Implemented and verified."),
-            new RCliLine(DateTime.UtcNow, "stdout", "[[TASK_DONE]]"),
+            new RCliLine(loggedAt, "stdout", "Implemented and verified."),
+            new RCliLine(loggedAt, "stdout", "[[TASK_DONE]]"),
+            new RCliLine(loggedAt, "system",
+                new Contract.StatusCommandRunSummary(lease.Lease!.AttemptId!, commandCounts).ToLogLine()),
         ],
             RunnerId: lease.Lease!.RunnerId,
             LeaseId: lease.Lease.LeaseId,
@@ -1193,6 +1198,16 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         var missingResult = await salvageIsNotResultAuthority.Content.ReadFromJsonAsync<RRemoteCompletionResponse>(ApiJson, ct);
         Assert.Equal(AttemptWriteStatus.Invalid.ToString(), missingResult!.FailureClassification);
 
+        var cardPath = Path.Combine(activeFolder, "task.json");
+        var beforeReceipt = File.ReadAllText(cardPath);
+        writer.ShouldFail = (path, _) => path == cardPath;
+        var failedReceipt = await http.PostAsJsonAsync("/api/runner/completion", completionRequest, ct);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, failedReceipt.StatusCode);
+        Assert.Equal(beforeReceipt, File.ReadAllText(cardPath));
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        Assert.Equal(AttemptLifecycleState.Leased, authority.GetRun(lease.Lease.AttemptId!)!.State);
+        writer.ShouldFail = null;
+
         var completion = await client.CompleteRunAsync(completionRequest, ct);
 
         Assert.NotNull(completion);
@@ -1210,6 +1225,11 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         var duplicate = await client.CompleteRunAsync(completionRequest, ct);
         Assert.Equal(completion.ReviewAttemptId, duplicate!.ReviewAttemptId);
         Assert.Equal("duplicate delivery", duplicate.Message);
+        var cardReceipt = JsonNode.Parse(File.ReadAllText(
+            Path.Combine(_watchPath, TaskStates.AutoReview, TaskKey, "task.json")))!;
+        var commandReceipts = cardReceipt["tokenSummary"]!["StatusCommandsByRun"]!.AsObject();
+        Assert.Single(commandReceipts);
+        Assert.Equal(commandCounts, commandReceipts[lease.Lease.AttemptId!]!.Deserialize<Contract.StatusCommandSummary>());
 
         var claimReviewResponse = await http.PostAsJsonAsync(
             $"/api/attempts/reviews/{completion.ReviewAttemptId}/claim",
