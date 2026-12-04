@@ -950,6 +950,8 @@ public sealed class MonolithOrchestrationStore
             applying.Length, oldest is null ? 0 : Math.Max(0, (_time.GetUtcNow().UtcDateTime -
                 SubmittedAt(oldest)).TotalSeconds), waiting?.Run.RunId);
 
+        // Each occurrence can enqueue an integration and wait for its result.
+        // Start the whole pass so an earlier queue position can run first.
         var started = new List<Task<Exception?>>();
         foreach (var item in applying)
         {

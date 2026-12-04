@@ -4285,6 +4285,13 @@
           <td>An integration wait could retain the application and card gates indefinitely. A failed queue admission read could also end the project drain with pending deliveries still assigned to it. The 15-minute completed auto-push sweep read the integration projection once per eligible card.</td>
           <td>Application waits release their gates after 30 seconds and replay the recorded decision. Recovery logs its backlog each pass, and pipeline health raises an alarm after 30 minutes without a recorded application result. The lane retries failed admission reads and recovers previously enqueued deliveries into the next eligible train. Auto-push reads the integration projection once per sweep.</td>
         </tr>
+        <tr id="case-agt-4701-integration-reservation-cycle">
+          <td>2026-12-03</td>
+          <td><code>AGT-4701</code><br><span class="small">integration reservation cycle</span></td>
+          <td>Six deliveries waited behind AGT-4449. Its engine occurrence remained <code>applying</code> and the delivery was absent from the integration queue. No coding CLI crashed.</td>
+          <td>The receipt still reserved the shared file. Serial recovery waited on AGT-4298 before reaching the reserving card. The lane repeated Git eligibility checks once per second.</td>
+          <td>The operator disabled the stale reservation and the lane head started one second later. The lane now requeues admitted owners from their durable settlement before selecting a delivery. Live holds are logged on change and alarm after 30 minutes. Engine completion acknowledges the durable decision before background application.</td>
+        </tr>
       </tbody>
     </table>
 

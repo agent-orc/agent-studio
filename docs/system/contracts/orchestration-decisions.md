@@ -34,6 +34,14 @@ claimable occurrences. An unaccepted preparation has no wait marker and, after
 a bounded grace period, receives a durable cancellation receipt. A later valid
 report can prepare the same idempotency key again.
 
+For the monolith decision plane, `stages/complete` acknowledges the fenced
+decision after durably recording it as `applying`. The host applies it with
+its shutdown token, independently of the HTTP request. The engine's 60-second
+HTTP timeout covers submission and acknowledgement. Clients can read the
+occurrence to see when its application completes or fails. On restart, the
+host starts applying occurrences independently, so a decision waiting on
+the integration lane cannot delay another decision's enqueue.
+
 An applying occurrence records each failed application. A deterministic lane
 admission refusal settles it as `failed` immediately; other retryable errors
 settle after three attempts across restarts. Recovery never reapplies a failed

@@ -299,16 +299,8 @@ public sealed class MonolithOrchestrationApplier(
             {
                 // A retry the stranding watchdog reopened must not get the
                 // failed result of the same delivery back from the replay cache.
-                request = request with
-                {
-                    DeliveredAtUtc = settlement.DeliveredAtUtc,
-                    IntegrationBranch = string.IsNullOrWhiteSpace(settlement.IntegrationBranch)
-                        ? request.IntegrationBranch : settlement.IntegrationBranch,
-                    IntegrationStrategy = string.IsNullOrWhiteSpace(settlement.IntegrationStrategy)
-                        ? request.IntegrationStrategy : settlement.IntegrationStrategy,
-                    PipelineType = string.IsNullOrWhiteSpace(settlement.PipelineType)
-                        ? request.PipelineType : settlement.PipelineType,
-                };
+                request = AutoReviewDeliveryResumeService.BuildIntegrationRequest(task, settlement, review,
+                    settings, monolithOwned: false);
                 var result = await WaitForIntegrationAsync(integration.EnqueueAsync(request,
                     discardReplayCompletedBefore: settlement.DiscardCompletedReplay ? settlement.RecordedAtUtc : null),
                     time, ct);
