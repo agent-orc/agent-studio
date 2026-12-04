@@ -3,6 +3,13 @@
   "baseline": "AGT-4078: measured hotspots explicitly tracked; measured-backlog rows are chosen follow-up strategies, not converted files.",
   "handled": [
     {
+      "path": "runner/TaskServerClient.cs",
+      "status": "measured-backlog",
+      "strategy": "Keep model invocation delivery in TaskServerClient.ModelInvocations.cs. Extract coding claim translation and other feature routes into partials while sharing transport and preserving claim defaults.",
+      "lines": 2840,
+      "bytes": 143846
+    },
+    {
       "path": "backend.Tests/PerCardReviewPlanTests.cs",
       "status": "measured-backlog",
       "strategy": "Keep class selection cases in the ClassSelection partial. Split remaining review-base, strategy fallback and frontend cases into feature partials sharing the existing repository fixture.",

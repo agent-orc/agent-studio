@@ -250,13 +250,17 @@ last checkpoint can replay as interrupted.
 | Producer | Endpoint | Authorization and attribution |
 |---|---|---|
 | Studio host, Studio relay, and standalone engine batch advisor | Task Server `POST /api/v1/model-calls/invocations` | Accepts Studio or engine service principals with `model-calls:publish`. Browser requests are denied. Task Server resolves the supplied project, workspace and card. Engine credentials can submit only project-scoped live decision jobs. |
-| Runner-hosted chat, personas, live or shadow decision jobs, and combined-host one-shots | Studio `POST /api/runner/model-calls/invocations` | Requires runner completion scope and a usage-only grant bound to the claiming runner. Studio verifies the grant and forwards the usage through the Task Server producer route. The runner receives the Task Server acknowledgement through Studio. |
+| Runner-hosted chat, personas, live or shadow decision jobs, and combined-host one-shots | Studio `POST /api/runner/model-calls/invocations` | Requires runner completion scope and a usage-only grant bound to the claiming runner. Studio verifies the grant and forwards the usage through the Task Server producer route. The runner receives the Task Server acknowledgement through Studio. Combined-host one-shots can receive a grant even without ambient chat, persona or decision attribution. |
 | Managed remote Claude coding and research | Task Server `POST /api/v1/runners/{runnerId}/model-calls/invocations` | Requires a runner principal bound to the route's runner ID with `runs:write`. Task Server checks the recorded coding claim, including the project, host, instance, fence and observation time. Eligible late usage can replay after the claim closes. |
 
 Each route accepts one usage envelope. The host outbox clears an envelope
 after Task Server acknowledges it as committed, replayed or quarantined.
 A failed delivery remains queued for retry. Usage delivery does not extend
 execution custody.
+
+One-shots claimed directly on Task Server use the claim-token delivery route
+[`POST /api/v1/one-shot-jobs/usage`](#task-server-one-shot-calls-and-card-creation).
+They continue to use that route when the job carries invocation attribution.
 
 In Studio, use the Task Server configured by `TaskServer:BaseUrl` or
 `InstallationPersonas:ModelCallLedgerUrl`. The service credential used for

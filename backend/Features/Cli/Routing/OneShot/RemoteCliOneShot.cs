@@ -37,7 +37,11 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
         var step = request.StepId ?? request.Source ?? "one-shot";
         var initiator = requestContext?.HttpContext?.Items[AgentStudio.Security.AccessSecurityMiddleware.HumanPrincipalItem]
             as AgentStudio.Security.HumanPrincipal;
-        var invocation = ModelInvocationPublisher.Current is { } context ? modelCalls?.Canonicalize(context) : null;
+        var context = ModelInvocationPublisher.Current;
+        if (context is null && !standalone && TaskServerPlaneProxy.ModelCallLedgerClient(configuration) is not null)
+            context = new("local-one-shot", request.WorkspaceId, request.Project, request.JobId,
+                Guid.NewGuid().ToString("N"), Actor: request.ActorId ?? initiator?.User.Id, ManifestId: request.TemplateRef);
+        var invocation = context is null ? null : modelCalls?.Canonicalize(context);
         var ledger = standalone || invocation is not null ? new OneShotLedgerContext(step,
             invocation?.Project ?? request.Project, invocation?.Task ?? request.JobId,
             request.CreationCorrelationId, request.TemplateRef,

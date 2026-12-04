@@ -11,11 +11,12 @@ namespace AgentStudio.Tokens;
 public sealed class ModelInvocationPublisher(
     IConfiguration configuration, IHttpClientFactory clients,
     ProjectRegistry projects, WorkspaceRegistry workspaces, ILogger<ModelInvocationPublisher> logger,
-    string? stateRoot = null) : BackgroundService
+    string? stateRoot = null, TimeProvider? timeProvider = null) : BackgroundService
 {
     private static readonly AsyncLocal<ModelInvocationContext?> Context = new();
     private readonly ModelInvocationOutbox outbox = new(stateRoot ?? LocalStateRoot.Resolve(), "studio",
         message => logger.LogWarning("{ModelCallDiagnostic}", message));
+    private readonly TimeProvider clock = timeProvider ?? TimeProvider.System;
     private readonly Lazy<IDataProtector> grants = new(() =>
     {
         var directory = Path.Combine(stateRoot ?? LocalStateRoot.Resolve(), "model-call-grants");
@@ -96,7 +97,7 @@ public sealed class ModelInvocationPublisher(
         }
         return new(Guid.NewGuid().ToString("N"), Safe(runner) ?? Opaque(runner)!,
             Safe(host) ?? Opaque(host)!, cli, Safe(model), Safe(thinking), hash, context,
-            new(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), "interrupted", false, null, []));
+            new(clock.GetUtcNow().ToUnixTimeMilliseconds(), "interrupted", false, null, []));
     }
 
     internal ModelInvocationContext Canonicalize(ModelInvocationContext context)
@@ -138,7 +139,7 @@ public sealed class ModelInvocationPublisher(
         var issued = invocation.Usage.FinishedAtMs;
         if (claim.Usage.FinishedAtMs < issued - 120_000 ||
             claim.Usage.FinishedAtMs > issued + (long)TimeSpan.FromHours(2).TotalMilliseconds ||
-            issued < DateTimeOffset.UtcNow.AddDays(-180).ToUnixTimeMilliseconds())
+            issued < clock.GetUtcNow().AddDays(-180).ToUnixTimeMilliseconds())
             return Results.BadRequest();
 
         try { return Results.Ok(await SendAsync(invocation with { Usage = claim.Usage }, ct)); }

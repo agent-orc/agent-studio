@@ -90,7 +90,8 @@ public sealed partial class TaskServerStore
                 """, ct, transaction, ("$id", id), ("$request", JsonSerializer.Serialize(request)),
                 ("$capability", capability), ("$now", Iso(UtcNow)),
                 ("$expires", Iso(UtcNow.AddSeconds(request.TimeoutSeconds + 30))));
-            if (!relayUsage) await RecordOneShotContextAsync(connection, transaction, id, request, actor, ct);
+            if (!relayUsage || request.Ledger?.Invocation is null)
+                await RecordOneShotContextAsync(connection, transaction, id, request, actor, ct);
             result = new(id, "pending", capability);
         }, ct);
         return result;
@@ -176,7 +177,7 @@ public sealed partial class TaskServerStore
                 ("$now", Iso(claimedAt)), ("$id", id));
             if (claimed == 1)
             {
-                var capture = !relayUsage && await RecordOneShotClaimAsync(connection, transaction, id, token, request,
+                var capture = await RecordOneShotClaimAsync(connection, transaction, id, token, request,
                     jobRequest, principal, claimedAt, ct);
                 result = new(id, token, relayUsage ? jobRequest : jobRequest with { Ledger = null }, capture);
             }

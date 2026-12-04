@@ -29,6 +29,7 @@ public sealed class HostRouteClassificationTests : IDisposable
     private static readonly string[] Sources =
     [
         "runner/TaskServerClient.cs",
+        "runner/TaskServerClient.ModelInvocations.cs",
         "runner/TaskServerAuthorCheckClient.cs",
         "runner/PostMergeHostScheduler.cs",
         "runner/PostMergeRunCommand.cs",
