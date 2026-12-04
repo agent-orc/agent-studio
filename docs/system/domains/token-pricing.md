@@ -49,9 +49,12 @@ Per million tokens, standard short-context tariff (up to 272K input):
 | `gpt-6.2-astra` | 8.00 | 0.40 | 10.00 | 40.00 |
 
 The long-context tariff above 272K input (Sol 4 / 0.20 / 5 / 15, Astra
-16 / 0.80 / 20 / 60) is recorded in the price note only. An explicit request above
-272K on a Studio short-context listing (GPT-6.2, GPT-6.1 Sol, GPT-6 Sol) remains
-`unsupported-long-context`. The Ultrafast
+16 / 0.80 / 20 / 60) is recorded in the price note only. A request with known
+prompt size above 272K that is priced on a Studio short-context listing
+(`ITokenPricing.Estimate` or `EstimateRequest`) is `unsupported-long-context`;
+this always applies to GPT-6.2, which has no published entry. GPT-6.1 Sol and
+GPT-6 Sol calls priced through `ITokenPricing.EstimateCall` resolve against the
+published entry and use its long-context tier instead (see below). The Ultrafast
 multiplier of 3x the standard rate through 2027-02-28 requires service-tier
 evidence. Each note also states the Codex credit rate,
 list price x `TokenEconomyPriceProvider.CodexCreditsPerUsd` (25). Studio has no
