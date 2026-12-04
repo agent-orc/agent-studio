@@ -412,13 +412,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                     filteredCalls, WindowCommand, run is null && explorer.Bucket is null && explorer.Series,
                     ct);
 
-            ModelCallTotals totals;
-            await using (var summary = WindowCommand($"SELECT {Totals} {filteredCalls};"))
-            await using (var row = await summary.ExecuteReaderAsync(ct))
-            {
-                await row.ReadAsync(ct);
-                totals = ReadTotals(row);
-            }
+            var totals = await ReadWindowTotalsAsync(WindowCommand, filteredCalls, ct);
 
             if (includeWaitCounts)
             {
@@ -463,46 +457,69 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
             var groupKey = explorer?.Group is { } dimension ? ExplorerDimensions[dimension]
                 : card is null ? "c.card" : "c.run";
             var ranking = explorer?.Rank == "usd" ? $"SUM({PriceNanos})" : $"COALESCE(SUM({KnownTokens}), 0)";
-            var groups = new List<ModelCallGroup>();
-            var remaining = totals;
-            await using (var command = WindowCommand($"""
-                SELECT CAST({groupKey} AS TEXT), {Totals}
-                {filteredCalls}
-                GROUP BY {groupKey} ORDER BY {ranking} DESC, {groupKey} LIMIT {GroupLimit};
-                """))
-            await using (var rows = await command.ExecuteReaderAsync(ct))
-            {
-                while (await rows.ReadAsync(ct))
-                {
-                    var group = ReadTotals(rows, 1);
-                    var key = rows.GetString(0);
-                    var label = groupKey == "c.card" && key == SharedOneShotCard ? "Shared project work"
-                        : groupKey == "c.run" ? InvocationRunLabel(int.Parse(key, CultureInfo.InvariantCulture)) : null;
-                    groups.Add(new ModelCallGroup(key, group, label));
-                    remaining = Subtract(remaining, group);
-                }
-            }
-            ModelCallOneShotCoverage? coverage = null;
-            if (explorer is null || !explorer.HasDimensions)
-            await using (var command = WindowCommand($"""
-                SELECT COUNT(CASE WHEN granularity = 'turn' THEN 1 END),
-                       COUNT(CASE WHEN granularity = 'usage-gap' OR json_extract(source_json, '$.Truncated') = 1 THEN 1 END),
-                       COUNT(CASE WHEN granularity = 'session' THEN 1 END)
-                  FROM one_shot_execution
-                 WHERE workspace_id = $workspace AND project_id = $project
-                   AND finished_ms >= $from AND finished_ms < $until
-                   AND ($card IS NULL OR COALESCE(card, '{SharedOneShotCard}') = $card);
-                """))
-            await using (var row = await command.ExecuteReaderAsync(ct))
-            {
-                await row.ReadAsync(ct);
-                if (row.GetInt64(0) > 0 || row.GetInt64(1) > 0 || row.GetInt64(2) > 0)
-                    coverage = new(row.GetInt64(0), row.GetInt64(1), row.GetInt64(2));
-            }
-            return new ModelCallWindow(totals, groups, remaining.Calls == 0 ? null : remaining, [], null,
-                OneShotCoverage: coverage, Explorer: coverageSnapshot);
+            var (groups, other) = await ReadGroupsAsync(WindowCommand, filteredCalls, groupKey, ranking, totals,
+                GroupLimit, ct);
+            var coverage = explorer is null || !explorer.HasDimensions ? await ReadOneShotCountsAsync(WindowCommand, ct) : null;
+            return new ModelCallWindow(totals, groups, other, [], null, OneShotCoverage: coverage, Explorer: coverageSnapshot);
         }
         finally { readers.Release(); }
+    }
+
+    private static async Task<ModelCallTotals> ReadWindowTotalsAsync(
+        Func<string, SqliteCommand> commandFor, string calls, CancellationToken ct)
+    {
+        await using var command = commandFor($"SELECT {Totals} {calls};");
+        await using var row = await command.ExecuteReaderAsync(ct);
+        await row.ReadAsync(ct);
+        return ReadTotals(row);
+    }
+
+    private static async Task<(IReadOnlyList<ModelCallGroup> Groups, ModelCallTotals? Other)> ReadGroupsAsync(
+        Func<string, SqliteCommand> commandFor, string filteredCalls, string groupKey, string ranking,
+        ModelCallTotals totals, int limit, CancellationToken ct)
+    {
+        var groups = new List<ModelCallGroup>();
+        var remaining = totals;
+        await using (var command = commandFor($"""
+            SELECT CAST({groupKey} AS TEXT), {Totals}
+            {filteredCalls}
+            GROUP BY {groupKey} ORDER BY {ranking} DESC, {groupKey} LIMIT {limit};
+            """))
+        await using (var rows = await command.ExecuteReaderAsync(ct))
+        {
+            while (await rows.ReadAsync(ct))
+            {
+                var group = ReadTotals(rows, 1);
+                var key = rows.GetString(0);
+                var label = groupKey == "c.card" && key == SharedOneShotCard ? "Shared project work"
+                    : groupKey == "c.run" ? InvocationRunLabel(int.Parse(key, CultureInfo.InvariantCulture)) : null;
+                groups.Add(new ModelCallGroup(key, group, label));
+                remaining = Subtract(remaining, group);
+            }
+        }
+        return (groups, remaining.Calls == 0 ? null : remaining);
+    }
+
+    private static async Task<ModelCallOneShotCoverage?> ReadOneShotCountsAsync(
+        Func<string, SqliteCommand> commandFor, CancellationToken ct)
+    {
+        ModelCallOneShotCoverage? coverage = null;
+        await using (var command = commandFor($"""
+            SELECT COUNT(CASE WHEN granularity = 'turn' THEN 1 END),
+                   COUNT(CASE WHEN granularity = 'usage-gap' OR json_extract(source_json, '$.Truncated') = 1 THEN 1 END),
+                   COUNT(CASE WHEN granularity = 'session' THEN 1 END)
+              FROM one_shot_execution
+             WHERE workspace_id = $workspace AND project_id = $project
+               AND finished_ms >= $from AND finished_ms < $until
+               AND ($card IS NULL OR COALESCE(card, '{SharedOneShotCard}') = $card);
+            """))
+        await using (var row = await command.ExecuteReaderAsync(ct))
+        {
+            await row.ReadAsync(ct);
+            if (row.GetInt64(0) > 0 || row.GetInt64(1) > 0 || row.GetInt64(2) > 0)
+                coverage = new(row.GetInt64(0), row.GetInt64(1), row.GetInt64(2));
+        }
+        return coverage;
     }
 
     // Preserve exact historical evidence when a linked live row represents the response.

@@ -199,6 +199,13 @@
       "bytes": 108816
     },
     {
+      "path": "task-server/ModelCalls/ModelCallEndpoints.cs",
+      "status": "split-by-feature",
+      "strategy": "Keep report query and policy route mappings in ModelCallEndpoints.Reports.cs. Put future endpoint families in feature partials and share the existing project route group and authorization helper.",
+      "lines": 368,
+      "bytes": 23718
+    },
+    {
       "path": "task-server/TaskServerStore.cs",
       "status": "measured-backlog",
       "strategy": "Extract schema bootstrap and migrations, coding claims and lease lifecycle, and run settlement into separate partials. Keep each claim and its model-call cause in the same transaction.",
@@ -225,6 +232,13 @@
       "strategy": "Registered add/add-only union inside comment bounds.",
       "lines": 3664,
       "bytes": 326472
+    },
+    {
+      "path": "docs/system/architecture/monolith-hosted-services.md",
+      "status": "measured-backlog",
+      "strategy": "Split the inventory by hosted-service class and have MonolithDecisionBoundaryTests validate the union of the class tables against service registrations.",
+      "lines": 235,
+      "bytes": 28642
     },
     {
       "path": "docs/dispatcher-personas/index.html",

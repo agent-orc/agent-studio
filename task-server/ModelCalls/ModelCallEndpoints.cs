@@ -2,7 +2,7 @@ using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.TaskServer;
 
-internal static class ModelCallEndpoints
+internal static partial class ModelCallEndpoints
 {
     internal static void MapModelCallEndpoints(this WebApplication app)
     {
@@ -65,6 +65,8 @@ internal static class ModelCallEndpoints
                 await ledger.ReconcileOneShotCreationsAsync(scope, tasks, ct, fromMs, untilMs);
                 return await ledger.QueryAsync(scope, fromMs, untilMs, card, run, cursor, ct, explorer: filters);
             }));
+
+        MapReportEndpoints(app, calls);
 
         calls.MapGet("/pipeline", (HttpContext http, string project, long fromMs, long untilMs,
             string? card, [AsParameters] ExplorerScope filters, TaskServerStore tasks, ModelCallStore ledger,

@@ -36,7 +36,15 @@ public sealed record HistoricalModelCallAck(int Inserted, int Revised, int Repla
 public sealed record ModelCallTotals(
     long Calls, long Tokens, long Waits, long StatusChecks,
     long FreshInput, long CachedInput, long Output,
-    long PricedCalls, long UnpricedTokens, long MissingUsage, decimal? ListUsd, long UnclassifiedInput = 0, long? WorkCalls = null);
+    long PricedCalls, long UnpricedTokens, long MissingUsage, decimal? ListUsd, long UnclassifiedInput = 0, long? WorkCalls = null)
+{
+    public static ModelCallTotals Add(ModelCallTotals a, ModelCallTotals b) =>
+        new(a.Calls + b.Calls, a.Tokens + b.Tokens, a.Waits + b.Waits, a.StatusChecks + b.StatusChecks,
+            a.FreshInput + b.FreshInput, a.CachedInput + b.CachedInput, a.Output + b.Output,
+            a.PricedCalls + b.PricedCalls, a.UnpricedTokens + b.UnpricedTokens, a.MissingUsage + b.MissingUsage,
+            a.ListUsd is null && b.ListUsd is null ? null : (a.ListUsd ?? 0) + (b.ListUsd ?? 0),
+            a.UnclassifiedInput + b.UnclassifiedInput, (a.WorkCalls ?? 0) + (b.WorkCalls ?? 0));
+}
 
 public sealed record ModelCallGroup(string Key, ModelCallTotals Totals, string? Label = null);
 public sealed record ModelCallRow(

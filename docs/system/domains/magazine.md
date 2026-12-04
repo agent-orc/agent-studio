@@ -462,3 +462,74 @@ are outside this selection.
 
 Opening an issue or a Magazine revision performs read operations. Enrollment
 and other protected actions remain in their owning workflows.
+
+## Model usage issues
+
+Studio publishes model usage reports after 08:00 in the configured workspace
+usage time zone. The daily issue covers the previous local calendar day.
+The Monday issue covers the previous ISO week even when the usage cockpit
+uses a different week start. Both cutoffs are local midnight converted to
+UTC. The structured response records the zone, inclusive start, exclusive
+end and scheduled publication time.
+
+- `GET /api/workspace/model-calls/reports?period=day|week&date=YYYY-MM-DD`
+  returns the latest published snapshot in the default workspace. Use
+  `workspaceId` to select a workspace, `project` for one project's issue and
+  `revision` for an earlier issue revision. Any date in an ISO week addresses
+  that week's Monday slug.
+- `GET /api/magazine/{scope}/model-usage-{day|week}-{date}?revision=N`
+  serves the same revision as a Magazine article. The stable slug names the
+  reporting period. Both routes require Magazine and project read grants
+  covering the issue's recorded source projects. Workspace-level unattributed
+  usage is restricted to Owners. A scoped reader uses the project filter.
+- Studio uses the existing Task Server model-call connection for scheduled
+  reads. The Task Server project route
+  `GET /api/v1/projects/{project}/model-calls/report-query?fromMs=&untilMs=&snapshot=`
+  uses the Explorer's canonical response totals, pricing coverage and
+  snapshot semantics. A changed Explorer revision returns 409. The
+  structured issue route retains the original query results and their
+  per-project revisions.
+- `GET /api/v1/projects/{project}/model-calls/report-policy` reads the
+  current policy for a project name or ID. It takes no query parameters
+  and returns HTTP 200 with `workspace` (the workspace ID),
+  `erasedBeforeMs` (the project's exclusive erasure cutoff in Unix
+  milliseconds, or zero when no erasure is recorded), and
+  `detailRetentionDays` (configured detail retention, 180 by default).
+  It requires a Studio credential with `tasks:read`. Browser requests
+  also require a Studio session. A session must belong to an Owner or carry
+  a grant for the resolved project. Studio uses the current policy to
+  withhold or prune published snapshots affected by erasure or retention.
+- A source with a gap, a lagging stream or unknown capture coverage produces
+  a preliminary issue. Counts are observed requests. Unsplit usage is
+  coverage evidence and provider points are separate by native unit.
+  Project breakdowns have an additive Other subtotal. The waiting hotspot
+  uses ten observed waiting or status responses and links to the filters
+  used for its evidence.
+- The scheduler checkpoints publication below `.magazine/.model-usage-schedule/`.
+  It catches up periods missed since scheduling began within retained
+  history, then rechecks older issues in a bounded rotation. New evidence,
+  including late usage or corrected prices, appends a revision. The same
+  evidence leaves the issue unchanged. If a reader's source policy cannot
+  be checked, the body and structured snapshot are temporarily unavailable.
+  Detailed issue payloads age out with the configured ledger retention and
+  are pruned when a project erasure invalidates them. Apply the same erasure
+  policy to backups of `.magazine/`.
+
+### Task Server workspace report sources
+
+Studio reads these service routes to add usage without project attribution to
+the workspace issue. `{workspace}` is the registered workspace ID. Each route
+reads the ledger scope with an empty project ID. The workspace issue combines
+that scope with separate reads for each member project.
+
+| Route | Request and response |
+|---|---|
+| `GET /api/v1/workspaces/{workspace}/model-calls/report-query` | Supply `fromMs` and `untilMs` as UTC Unix milliseconds. The start is inclusive and the end is exclusive. The window must be positive and at most 31 days. HTTP 200 returns `ModelCallReportQuery` with `project` set to `""`, `policy`, `window` and `evidence`. `window` carries totals and coverage, including the current Explorer revision. `evidence` carries breakdowns, top cards, source lag and gaps, and repeat and one-shot counts. The route reads the current ledger state. Use the Studio report route with `revision` to retrieve a published snapshot. |
+| `GET /api/v1/workspaces/{workspace}/model-calls/report-policy` | Takes no query parameters. HTTP 200 returns `ModelCallReportPolicy` with `workspace`, `erasedBeforeMs` and `detailRetentionDays`, using the same fields as the project policy route. The cutoff applies to the empty-project ledger scope. Studio checks the policies for member projects separately. |
+
+Both routes require a Studio service credential with `tasks:read`. A Studio
+session header or cookie, `X-Studio-Browser-Request`, or
+`X-Studio-Acting-Role` is rejected. Requests that reach the route with an
+ineligible principal or one of these markers receive HTTP 403
+(`studio-required`). An unknown workspace returns HTTP 404. Missing or
+invalid window parameters return HTTP 400.

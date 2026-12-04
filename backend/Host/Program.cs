@@ -1700,6 +1700,8 @@ builder.Services.AddHostedService(sp => new AgentStudio.TaskServer.OperatorCaseR
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AgentStudio.TaskServer.OperatorCaseRetentionService>>()));
 // MAG-1: magazine articles and their revisions under <TaskRepository>/.magazine.
 builder.Services.AddSingleton<AgentStudio.Magazine.MagazineStore>();
+builder.Services.AddSingleton<AgentStudio.Magazine.ModelCallUsageReports>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Magazine.ModelCallUsageReports>());
 builder.Services.AddSingleton<AgentStudio.Magazine.MagazineReadStateStore>();
 builder.Services.AddSingleton<AgentStudio.Magazine.MagazineOwnerNotifications>();
 builder.Services.AddSingleton<AgentStudio.Magazine.AcceptedResearchArticlePublisher>();
