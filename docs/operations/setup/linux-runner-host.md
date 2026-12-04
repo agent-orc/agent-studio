@@ -4322,7 +4322,8 @@ A working host prints `codex-review-checkout-read` and advertises
 `review:codex-checkout-read` as ready. A permission failure is advertised
 with its diagnostic. Codex routes that may inspect the delivery checkout
 require the proof. This includes concept-fit, which reads the full Dossier
-even when the prompt includes excerpts, and any other aspect that explicitly
+even when the prompt includes excerpts, visual review, which opens the
+delivered screenshot files, and any other aspect that explicitly
 declares `requiresCheckoutReads: true`. Ordinary aspects can still use Codex
 when the probe fails. Checkout-reading aspects can fall back to an eligible
 provider such as Claude within the configured model and review correctness rules.
@@ -4415,7 +4416,10 @@ on the machine running Compose. Render the effective config with
 `docker compose config` using both Compose files. Recreate the review service,
 verify the named profile is in enforce mode with `sudo aa-status`, and rerun
 the probe under the service UID before returning the host to review duty.
-The daemon advertises the repaired capability on startup. Codex continues to
+The daemon registers, runs the startup probe, and advertises the repaired
+capability with its authority-issued probe token. A retry excluded from this
+host can return at the next claim when the authority issued the token after
+the checkout-read failure. Codex continues to
 enforce read-only filesystem access and restricted command networking inside
 the container, which retains its outer AppArmor and seccomp profiles,
 non-root user, mounts, network restrictions and capability drops.

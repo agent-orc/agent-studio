@@ -171,7 +171,9 @@ internal sealed class QueueEvidenceProjection(
             || runner is { RevokedAt: not null } or { DrainRequestedAt: not null } or { RetireRequestedAt: not null }
             || runner?.Projects is { } bindings && !bindings.Any(bound => bound == RunnerProjectBinding.AllProjects
                 || ProjectAccessAuthorization.SameProject(bound, project, projects))
-            || authority.ReviewCheckoutRetryFailedOnHost(attempt.AttemptId, host.HostId))
+            || MonolithTransitionAdapter.ReviewCheckoutRetryExcludesHost(
+                authority.LastReviewCheckoutFailureOnHost(attempt.AttemptId, host.HostId),
+                registry.CheckoutReadProbeIssuedAt(host.RunnerId, host.InstanceId)))
             return false;
         var codingHost = attempt.Subject.CodingHostId ?? authority.GetRun(attempt.SourceRunAttemptId)?.Lease?.HostId;
         return !(requireDifferentHost || attempt.Subject.Plan?.RequireDifferentHostFailureDomain == true)

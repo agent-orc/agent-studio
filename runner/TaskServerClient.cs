@@ -207,6 +207,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             : serverCapabilities.Contains("coding-plane", StringComparer.Ordinal);
     }
 
+    internal string? CheckoutReadProbeToken { get; private set; }
+
     /// <summary>
     /// Register the runner as a client identity and adopt the server-assigned id as
     /// the X-Client-Id for every subsequent write. Idempotent on the display name;
@@ -275,6 +277,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 foreach (var adoption in registered?.AttemptAdoptions ?? [])
                     _registrationAdoptions[adoption.AttemptId] = adoption;
                 AdoptRuntimeCapacity(registered?.RuntimeCapacity);
+                CheckoutReadProbeToken = registered?.CheckoutReadProbeToken;
                 SetClientId(runnerId);
                 if (_useV1)
                     return runnerId;
@@ -1691,11 +1694,30 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         => Volatile.Read(ref _placementCapabilities);
     private readonly LinuxStructureCollector? _structureCollector = OperatingSystem.IsLinux() ? LinuxStructureCollector.Local() : null;
 
+    internal async Task RenewCheckoutReadProbeAsync(CancellationToken ct)
+    {
+        var options = _options ?? throw new InvalidOperationException("Runner options are unavailable.");
+        try
+        {
+            var response = await SendJsonAsync<Contract.CheckoutReadProbeRequest, Contract.CheckoutReadProbeResponse>(
+                HttpMethod.Put,
+                $"/api/v1/runners/{Uri.EscapeDataString(options.RunnerId)}/checkout-read-probe",
+                new(RunnerInstanceId),
+                ct);
+            CheckoutReadProbeToken = response?.Token;
+        }
+        catch (TaskServerException exception) when (exception.StatusCode == 404)
+        {
+            // Older authorities have no renewal route. Keep their original challenge.
+        }
+    }
+
     public async Task AdvertiseCapabilitiesAsync(
         IReadOnlyList<Contract.AdvertisedCapabilityDto> capabilities,
         Contract.HostTelemetrySnapshotDto? telemetry,
         long generation,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? checkoutReadProbeToken = null)
     {
         if (!_useV1 && !_supportsCapabilityAdvertisement) return;
         var options = _options ?? throw new InvalidOperationException("Runner options are unavailable.");
@@ -1735,7 +1757,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             }).ToArray(),
             telemetry,
             RunnerReleaseIdentity.CurrentIdentity,
-            _supportsCredentialHealthV2 ? 2 : _supportsCredentialObservationV2 ? 1 : null);
+            _supportsCredentialHealthV2 ? 2 : _supportsCredentialObservationV2 ? 1 : null)
+        {
+            CheckoutReadProbeToken = checkoutReadProbeToken,
+        };
         var roundTrip = System.Diagnostics.Stopwatch.StartNew();
         var snapshot = await SendJsonAsync<Contract.CapabilityAdvertisementRequest, Contract.RunnerCapabilitySnapshotDto>(
             HttpMethod.Put,

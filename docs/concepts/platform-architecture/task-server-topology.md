@@ -257,6 +257,7 @@ bodies, credentials, and raw provider frames are never included.
 `GET /api/v1/protocol`, `POST /api/v1/protocol/compatibility`,
 `PUT /api/v1/runners/{runnerId}`,
 `POST|PUT /api/v1/runners/{runnerId}/capabilities`,
+[`PUT /api/v1/runners/{runnerId}/checkout-read-probe`](../../system/contracts/review-plane.md#checkout-access-for-codex-aspects),
 `POST /api/v1/runners/{runnerId}/capability-failures`,
 `PUT /api/v1/runners/{runnerId}/outbox-status`,
 `POST /api/v1/runners/{runnerId}/review-claims`,

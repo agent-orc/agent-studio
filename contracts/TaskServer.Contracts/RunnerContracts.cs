@@ -50,6 +50,10 @@ public static class RunnerAttemptKinds
     public const string Review = "review";
 }
 
+public sealed record CheckoutReadProbeRequest(string InstanceId);
+
+public sealed record CheckoutReadProbeResponse(string Token);
+
 /// <summary>
 /// Exact fenced authority retained by a runner while the Task Server was
 /// unavailable. Registration reports only attempts whose process generation or
@@ -147,7 +151,11 @@ public sealed record RunnerDto(
     DateTime RegisteredAt,
     DateTime LastSeenAt,
     RuntimeCapacitySettingsDto? RuntimeCapacity = null,
-    IReadOnlyList<RunnerAttemptAdoption>? AttemptAdoptions = null);
+    IReadOnlyList<RunnerAttemptAdoption>? AttemptAdoptions = null)
+{
+    // Review executors echo this token only after a successful sandbox probe.
+    public string? CheckoutReadProbeToken { get; init; }
+}
 
 public sealed record ClaimRequest(
     string RunnerId,
