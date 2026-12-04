@@ -263,6 +263,65 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
     public void Aborted_host_variants_cannot_supply_completed_assertion_evidence(string output)
         => Assert.True(ReviewTestFailureAttribution.TestHostAborted(output));
 
+    private const string IncompleteCandidateRepeat =
+        "candidate exact-test repeat did not complete with only the selected failure";
+
+    [Theory]
+    [InlineData("ordinary", null)]
+    [InlineData("required-row", null)]
+    [InlineData("host-abort", "candidate exact-test repeat aborted its test host")]
+    [InlineData("failed-build", IncompleteCandidateRepeat)]
+    [InlineData("missing-command", IncompleteCandidateRepeat)]
+    [InlineData("missing-required-receipt", IncompleteCandidateRepeat)]
+    [InlineData("signal", IncompleteCandidateRepeat)]
+    [InlineData("timeout", IncompleteCandidateRepeat)]
+    [InlineData("wrong-test", IncompleteCandidateRepeat)]
+    [InlineData("extra-failure", IncompleteCandidateRepeat)]
+    [InlineData("wrong-row", IncompleteCandidateRepeat)]
+    [InlineData("different-fingerprint", "candidate exact-test repeat has a different assertion fingerprint")]
+    [InlineData("missing-fingerprint", "candidate exact-test repeat has a different assertion fingerprint")]
+    public void Exact_candidate_observation_preserves_refusal_precedence(string scenario, string? expectedReason)
+    {
+        const string testClass = "Product.Tests";
+        const string method = testClass + ".A";
+        const string row = method + "(value: 1)";
+        const string siblingRow = method + "(value: 2)";
+        var required = scenario is "required-row" or "wrong-row" or "missing-required-receipt";
+        var test = required ? row : method;
+        var output = scenario == "wrong-test" ? "  Failed Product.Tests.B [1 ms]\n" : $"  Failed {test} [1 ms]\n";
+        if (scenario == "extra-failure") output += "  Failed Product.Tests.B [1 ms]\n";
+        var process = new ProcessResult(scenario == "timeout" ? 124 : 1, output,
+            scenario == "host-abort" ? "Test Run Aborted" : "");
+        var execution = new CommandExecution(process, DateTime.UnixEpoch, DateTime.UnixEpoch,
+            scenario == "signal" ? "SIGTERM" : null);
+        var repeat = new ReviewCommandEvidenceDto("verify", "build-tests", "dotnet", [],
+            "head", "head", "tree", execution.StartedAt, execution.FinishedAt,
+            process.ExitCode, execution.Signal, "", "")
+        {
+            TestRun = required && scenario != "missing-required-receipt"
+                ? new($"FullyQualifiedName={method}", "head", "tree", new string('a', 64),
+                    scenario == "wrong-row"
+                        ? [new(testClass, row, "Passed"), new(testClass, siblingRow, "Failed")]
+                        : [new(testClass, row, "Failed"), new(testClass, siblingRow, "Passed")], null)
+                : null,
+        };
+        // A different fingerprint must only be reported after the repeat supplies qualifying evidence.
+        var repeatFingerprint = scenario switch
+        {
+            "ordinary" or "required-row" => "original",
+            "missing-fingerprint" => null,
+            _ => "different",
+        };
+
+        var observed = ReviewTestFailureAttribution.TryObserveExactCandidateRepeat(
+            execution, scenario is "failed-build" or "host-abort",
+            scenario == "missing-command" ? null : repeat, required, test, "original", repeatFingerprint,
+            out var reason);
+
+        Assert.Equal(expectedReason, reason);
+        Assert.Equal(expectedReason is null, observed);
+    }
+
     [Fact]
     public void Mixed_result_sets_select_only_original_reproduced_candidate_only_assertions()
     {
@@ -578,7 +637,13 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         var tool = Path.Combine(_root, "dotnet");
         await File.WriteAllTextAsync(tool, """
             #!/bin/sh
-            [ "$1" = test ] && printf '%s\n' "$*" >> "$0.calls"
+            if [ "$1" = test ]; then
+              side=baseline
+              if grep -q subject product.txt || [ "$PROJECT_ASSERTION_CANDIDATE" = delivery ]; then
+                side=candidate
+              fi
+              printf '%s: %s\n' "$side" "$*" >> "$0.calls"
+            fi
             exact=false
             for arg in "$@"; do
               case "$arg" in *FullyQualifiedName=Product.Tests.A*) exact=true;; esac
@@ -666,6 +731,31 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         Assert.InRange(candidate.AssertionEvidence.Count, 1, ReviewRepeatFilterPolicy.MaximumAssertionControls);
         var proof = candidate.AssertionEvidence[0];
         Assert.Equal("Product.Tests.A", proof.Test);
+        if (control is "matching" or "aborted" or "different")
+        {
+            const string filter = "FullyQualifiedName=Product.Tests.A";
+            var candidateInvocation = Assert.Single(exactInvocations,
+                invocation => invocation.StartsWith("candidate: ", StringComparison.Ordinal));
+            Assert.Contains(filter, candidateInvocation, StringComparison.Ordinal);
+            Assert.Equal(filter, proof.Filter);
+            if (control == "matching")
+            {
+                var baselineInvocation = Assert.Single(exactInvocations,
+                    invocation => invocation.StartsWith("baseline: ", StringComparison.Ordinal));
+                Assert.Equal(candidateInvocation["candidate: ".Length..], baselineInvocation["baseline: ".Length..]);
+                Assert.Equal(2, exactInvocations.Length);
+                Assert.Equal(candidateInvocation, exactInvocations[0]);
+                Assert.Equal(filter, proof.Control?.RepeatFilter);
+            }
+            else
+            {
+                Assert.Single(exactInvocations);
+                Assert.Null(proof.Control);
+                Assert.Equal(control == "aborted"
+                    ? "candidate exact-test repeat aborted its test host"
+                    : "candidate exact-test repeat has a different assertion fingerprint", proof.IncompleteReason);
+            }
+        }
         if (expected == "ReviewInfra")
         {
             Assert.NotNull(proof.IncompleteReason);
