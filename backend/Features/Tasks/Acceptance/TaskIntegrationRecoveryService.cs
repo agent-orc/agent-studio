@@ -207,7 +207,8 @@ public sealed class TaskIntegrationRecoveryService
             subject.ResultSha,
             conflict?.ConflictedFiles ?? [],
             prompt,
-            MechanicalRoundDelta.ConflictVerification));
+            MechanicalRoundDelta.ConflictVerification, subject.RunAttemptId,
+            (automaticObligation ?? operatorObligation)?.IdempotencyKey));
 
         // The operator receipt is written while the card is still in review:
         // once it enters Ready a runner may claim it and move the folder.

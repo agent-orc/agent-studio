@@ -371,6 +371,12 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.Equal(expected, stored.Cost?.EstimatedUsd);
         Assert.Equal(expected, stored.Cost?.CodeQualityEstimatedUsd);
         Assert.True(stored.Cost?.UsesPinnedModel);
+        var project = Assert.Single(await store.ListProjectsAsync(null, default));
+        var ledgerSettlement = await store.ReadReviewModelCallSettlementAsync(project.ProjectId, attemptId, default);
+        var discovery = Assert.Single(ledgerSettlement!.Discoveries!);
+        Assert.Equal(Assert.Single(stored.FindingRound.OpenFindings).Id, discovery.FindingId);
+        Assert.Equal("code-quality", discovery.Aspect);
+        Assert.Contains(ledgerSettlement.Controls, control => control.StepId == ReviewFindingVerificationPolicy.StepId);
     }
 
     [Fact]

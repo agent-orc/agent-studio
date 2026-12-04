@@ -87,6 +87,22 @@ public sealed partial class TaskServerStore
                 created_at TEXT NOT NULL,
                 UNIQUE(subject_id, attempt_number)
             );
+            CREATE TABLE IF NOT EXISTS model_call_review_claims(
+                lease_id TEXT PRIMARY KEY,
+                attempt_id TEXT NOT NULL REFERENCES review_attempts(id) ON DELETE CASCADE,
+                executor_id TEXT NOT NULL,
+                principal_id TEXT NOT NULL,
+                instance_id TEXT NOT NULL,
+                host_id TEXT NOT NULL,
+                fence INTEGER NOT NULL,
+                acquired_at TEXT NOT NULL,
+                provenance_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS model_call_coding_causes(
+                run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+                trigger_json TEXT NOT NULL,
+                conflict_json TEXT
+            );
             CREATE TABLE IF NOT EXISTS review_deliveries(
                 delivery_key TEXT PRIMARY KEY,
                 attempt_id TEXT NOT NULL REFERENCES review_attempts(id),
@@ -627,13 +643,17 @@ public sealed partial class TaskServerStore
             if (quotaCardNotice is not null)
                 await AppendLifecycleEventAsync(connection, transaction, subject.SourceRunId,
                     attempt.TaskId, 0, "quota.meter-unavailable", new { message = quotaCardNotice }, ct);
+            var openFindings = (await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct))?.OpenFindings;
+            var modelCallProject = await SaveReviewModelCallClaimAsync(connection, transaction,
+                subject, lease, attempt.AttemptNumber, claimantPrincipalId, openFindings, ct);
             response = new ReviewClaimResponse(
                 "claimed",
                 claimedAttempt,
                 subject with
                 {
                     DeliveryRange = await ReadDeliveryRangeAsync(connection, transaction, subject, ct),
-                    OpenFindings = (await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct))?.OpenFindings,
+                    OpenFindings = openFindings,
+                    ModelCallProjectId = modelCallProject,
                 },
                 lease,
                 Message: selectedQuotaWarning,
@@ -926,7 +946,8 @@ public sealed partial class TaskServerStore
         string attemptId,
         ReviewReClaimRequest request,
         string actorId,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? claimantPrincipalId = null)
     {
         // Draining closes new queue claims, but must still allow an adopted
         // worker to repair authority and finish its already-running review.
@@ -1037,10 +1058,13 @@ public sealed partial class TaskServerStore
                 ? new PhysicalHostGrant(await ResolvePhysicalHostIdAsync(connection, transaction, executor.HostId, ct),
                     allocation, charge)
                 : null;
+            var lease = ToReviewLease(reclaimed);
+            await SaveReviewModelCallClaimAsync(connection, transaction, subject, lease,
+                attempt.AttemptNumber, claimantPrincipalId, null, ct, previousLeaseId: attempt.LeaseId);
             result = new ReviewClaimResponse(
                 "claimed",
                 ToReviewAttempt(reclaimed),
-                Lease: ToReviewLease(reclaimed), PhysicalGrant: grant);
+                Lease: lease, PhysicalGrant: grant);
             var responseJson = JsonSerializer.Serialize(result, ReviewJson);
             await RecordDeliveryAsync(
                 connection,

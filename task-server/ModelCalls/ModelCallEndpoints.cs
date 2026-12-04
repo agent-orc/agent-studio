@@ -40,12 +40,41 @@ internal static class ModelCallEndpoints
                 {
                     tasks.RequireWritable();
                     ModelCallStore.Validate(batch);
+                    if (batch.Launch.ReviewStepId is not null)
+                        throw new ArgumentException("Review capture requires the review ingestion route.");
                     var authority = await tasks.AuthorizeCodexCaptureAsync(principal, batch.Launch, ct);
                     return await ledger.IngestCodexAsync(authority, batch, ct);
                 });
             })
             .RequireTaskServerScope(TaskServerScopes.RunsClaim)
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(256 * 1024));
+
+        app.MapPost("/api/v1/runners/{runnerId}/model-calls/review-codex",
+            async (HttpContext http, string runnerId, CodexCallBatch batch, TaskServerStore tasks,
+                ModelCallStore ledger, CancellationToken ct) =>
+            {
+                if (http.TaskServerPrincipal() is not { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } bound } principal
+                    || bound != runnerId)
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                return await TaskServerEndpoints.InvokeAsync(async () =>
+                {
+                    tasks.RequireWritable();
+                    ModelCallStore.Validate(batch);
+                    var authority = await tasks.AuthorizeReviewCodexCaptureAsync(principal, batch.Launch, ct);
+                    return await ledger.IngestCodexAsync(authority, batch, ct);
+                });
+            })
+            .RequireTaskServerScope(TaskServerScopes.ReviewsWrite)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(256 * 1024));
+
+        calls.MapGet("/review-settlements/{attemptId}", async (HttpContext http, string project, string attemptId,
+            TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
+            await TaskServerEndpoints.InvokeNullableAsync(async () =>
+            {
+                var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
+                var settlement = await tasks.ReadReviewModelCallSettlementAsync(scope.ProjectId, attemptId, ct);
+                return settlement is null ? null : await ledger.ReconcileReviewModelCallsAsync(scope, settlement, ct);
+            }));
 
         calls.MapGet("/{id}", async (HttpContext http, string project, string id, int? usageRevision, int? priceRevision,
             TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>

@@ -11,13 +11,18 @@ internal sealed partial class ModelCallStore
     private const long MaxUtcMs = 253402300799999;
     // Keep live fence groups distinct from the bounded export's run ordinals.
     private const int LiveRunOffset = 100_000;
+    private const int ReviewRunOffset = 1_500_000_000;
 
     internal static void Validate(CodexCallBatch batch)
     {
         if (batch is not { Version: CodexCallBatch.CurrentVersion, Launch: { } launch, Progress: { } progress }
             || !IsHash(launch.StreamId) || !IsReference(launch.ProjectId) || !IsReference(launch.RunId)
             || !IsReference(launch.LeaseId) || !IsReference(launch.InstanceId) || !IsReference(launch.HostId)
-            || launch.Fence is < 1 or > int.MaxValue - LiveRunOffset
+            || launch.Fence is < 1 or >= ReviewRunOffset - LiveRunOffset
+            || launch.ReviewStepId is not null && (!IsReference(launch.ReviewStepId)
+                || launch.ConflictResolution)
+            || launch.ReviewDeliverySha is not null && (launch.ReviewStepId is null
+                || !Matches(launch.ReviewDeliverySha, "[0-9a-f]{40}|[0-9a-f]{64}"))
             || launch.StartedAtMs is < 0 or > MaxUtcMs
             || launch.CliVersion is not null && !Matches(launch.CliVersion, "[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}(?:-[a-z0-9.]{1,20})?")
             || launch.CgroupRef is not null && !IsHash(launch.CgroupRef)
@@ -99,6 +104,26 @@ internal sealed partial class ModelCallStore
                 through = saved;
             }
 
+            var run = LiveRunOffset + (int)launch.Fence;
+            if (launch.ReviewStepId is not null)
+            {
+                await using var reviewRun = Write("""
+                    INSERT INTO model_call_review_run(attempt_id) VALUES ($attempt)
+                    ON CONFLICT(attempt_id) DO NOTHING;
+                    SELECT number FROM model_call_review_run WHERE attempt_id = $attempt;
+                    """, ("$attempt", launch.RunId));
+                run = checked(ReviewRunOffset + Convert.ToInt32(await reviewRun.ExecuteScalarAsync(ct)));
+            }
+
+            if (authority.Provenance is { } provenance)
+            {
+                await using var bind = Write("""
+                    INSERT INTO model_call_provenance(stream_id, provenance_json)
+                    VALUES ($stream, $provenance) ON CONFLICT(stream_id) DO NOTHING;
+                    """, ("$provenance", JsonSerializer.Serialize(provenance)));
+                await bind.ExecuteNonQueryAsync(ct);
+            }
+
             int inserted = 0, duplicate = 0, quarantined = 0, newQuarantined = 0;
             using var insert = new ImportCommands(connection, transaction, project, launch.StreamId, received);
             foreach (var call in batch.Events)
@@ -129,7 +154,7 @@ internal sealed partial class ModelCallStore
 
                 var result = call.HappenedAtMs > (authority.UntilMs ?? received) + ClockToleranceMs
                     ? "quarantined"
-                    : await AddLiveCallAsync(connection, transaction, authority, launch, call, insert, ct);
+                    : await AddLiveCallAsync(connection, transaction, authority, launch, run, call, insert, ct);
                 if (result == "inserted") inserted++;
                 else if (result == "duplicate") duplicate++;
                 else { quarantined++; newQuarantined++; }
@@ -166,7 +191,7 @@ internal sealed partial class ModelCallStore
     }
 
     private async Task<string> AddLiveCallAsync(SqliteConnection connection, SqliteTransaction transaction,
-        CodexCallAuthority authority, CodexCallLaunch launch, CodexCallEvent call, ImportCommands write, CancellationToken ct)
+        CodexCallAuthority authority, CodexCallLaunch launch, int run, CodexCallEvent call, ImportCommands write, CancellationToken ct)
     {
         var project = authority.Project;
         var id = LiveId(project, call.EventKey);
@@ -200,7 +225,7 @@ internal sealed partial class ModelCallStore
             }
         }
 
-        var usage = new HistoricalModelCall(authority.Card, LiveRunOffset + (int)launch.Fence, (int)call.Sequence,
+        var usage = new HistoricalModelCall(authority.Card, run, (int)call.Sequence,
             call.HappenedAtMs, 1, call.Kind, call.Model, call.ReasoningLevel,
             call.PromptTokens, call.CachedInput, call.Output, call.Reasoning,
             ServiceTier: call.ServiceTier, PricingFacts: call.PricingFacts);

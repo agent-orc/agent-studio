@@ -581,7 +581,7 @@ public static class TaskServerEndpoints
             if (RunnerIdentityMismatch(context, request.ExecutorId) is { } mismatch) return mismatch;
             var binding = await RunnerRouteAuthorization.RunnerBindingAsync(context, store);
             return await InvokeAsync(() => store.ClaimReviewPackageAsync(request, Actor(context), ct,
-                binding?.Projects));
+                binding?.Projects, context.TaskServerPrincipal()?.PrincipalId));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim)
             .RequireTaskServerScope(TaskServerScopes.ReviewsClaim);
         runners.MapPost("/{runnerId}/review-claims", async (
@@ -1073,7 +1073,7 @@ public static class TaskServerEndpoints
                     statusCode: StatusCodes.Status403Forbidden);
             }
             return await InvokeAsync(() => store.ReClaimReviewAsync(
-                attemptId, request, Actor(context), ct));
+                attemptId, request, Actor(context), ct, context.TaskServerPrincipal()?.PrincipalId));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
         reviews.MapPost("/attempts/{attemptId}/report", async (
             HttpContext context, string attemptId, ReviewReportRequest request, TaskServerStore store, CancellationToken ct)

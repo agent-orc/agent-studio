@@ -115,8 +115,10 @@ public sealed class CodexSessionCaptureTests
         Assert.False(state.Files.ContainsKey(file));
     }
 
-    [Fact]
-    public async Task Dead_worker_is_final_drained_and_an_unacknowledged_batch_survives_reconnect()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Dead_worker_is_final_drained_and_an_unacknowledged_batch_survives_reconnect(bool review)
     {
         using var directory = new TempWorkspace("codex-ledger");
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 1, 5, 6, 0, 0, TimeSpan.Zero));
@@ -130,10 +132,13 @@ public sealed class CodexSessionCaptureTests
         var turn = Guid.NewGuid().ToString("D");
         File.WriteAllText(Path.Combine(folder, $"rollout-{root}.jsonl"), Meta(start, root) + Context(start, turn)
             + Usage(start, root, turn, "complete") + "{unfinished");
-        var launch = new CodexCallLaunch(new string('e', 64), "project", "run", "lease", "instance", "host", 1, at, null, null);
+        var launch = new CodexCallLaunch(new string('e', 64), "project", "run", "lease", "instance", "host", 1, at, null, null,
+            ReviewStepId: review ? "aspect-code-quality" : null);
         var outbox = new CodexCallOutbox(directory.Path);
         outbox.Register("runner", launch, new(sessions, int.MaxValue, at, root, new(), new(at, null, 0, null, null, "open")));
-        var failed = new CodexCallDelivery(directory.Path, "runner", (_, _, _) => throw new HttpRequestException(), _ => { }, clock);
+        Assert.Empty(outbox.OpenCaptures("runner", !review));
+        Assert.Empty(outbox.PendingStreams("runner", !review));
+        var failed = new CodexCallDelivery(directory.Path, "runner", (_, _, _) => throw new HttpRequestException(), _ => { }, clock, review);
         await Assert.ThrowsAsync<HttpRequestException>(() => failed.FlushAsync(default));
         var pending = outbox.Batch(launch.StreamId)!;
         Assert.Single(pending.Events);
@@ -145,9 +150,9 @@ public sealed class CodexSessionCaptureTests
             Assert.Equal(pending.Events, batch.Events);
             Assert.Equal(pending.Progress, batch.Progress);
             return Task.FromResult(new CodexCallAck(launch.StreamId, 1, batch.Progress.ObservedAtMs, 1, 0, 0));
-        }, _ => { }, clock);
+        }, _ => { }, clock, review);
         await restarted.FlushAsync(default);
-        Assert.Empty(outbox.PendingStreams("runner"));
+        Assert.Empty(outbox.PendingStreams("runner", review));
     }
 
     [Fact]

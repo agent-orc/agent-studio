@@ -76,7 +76,11 @@ public sealed record ModelCallPriceRepairAck(int UsageRevision, int PriceRevisio
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CodexCallLaunch(
     string StreamId, string ProjectId, string RunId, string LeaseId, string InstanceId, string HostId,
-    long Fence, long StartedAtMs, string? CliVersion, string? CgroupRef);
+    long Fence, long StartedAtMs, string? CliVersion, string? CgroupRef,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReviewStepId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ConflictResolution = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool TechnicalRetry = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReviewDeliverySha = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record CodexCallEvent(
@@ -104,7 +108,59 @@ public sealed record CodexCallAck(
 
 public sealed record CodexCallSource(
     string RunId, long Fence, string HostId, string RunnerId, string? CliVersion, string? CgroupRef,
-    string SessionRef, string ClassificationReason);
+    string SessionRef, string ClassificationReason, ModelCallProvenance? Provenance = null);
+
+[JsonConverter(typeof(JsonStringEnumConverter<ModelCallCause>))]
+public enum ModelCallCause
+{
+    Unknown, Initial, BlockingFinding, Concern, MergeConflict, OperatorInstruction, TechnicalRetry,
+}
+
+public sealed record ModelCallTrigger(
+    ModelCallCause Cause, string? DecisionId = null, string? ReviewAttemptId = null,
+    string? ReviewSubjectId = null, IReadOnlyList<string>? FindingIds = null,
+    string? PrimaryFindingId = null, long? Round = null, string? DeliverySha = null,
+    string? ParentRunId = null)
+{
+    // A sole linked finding owns the round. Multiple findings share it unless
+    // the dispatch explicitly names a primary. An unknown ID stays unattributed.
+    public string? ChargedFindingId => FindingIds switch
+    {
+        { Count: 1 } => FindingIds[0],
+        { Count: > 1 } when FindingIds.Contains(PrimaryFindingId, StringComparer.Ordinal) => PrimaryFindingId,
+        _ => null,
+    };
+    public bool SharedFindingCost => FindingIds is { Count: > 1 } && ChargedFindingId is null;
+}
+
+public sealed record ModelCallProvenance(
+    ModelCallTrigger Trigger, string? StepId = null, string? Aspect = null,
+    string? ReviewSubjectId = null, long? Round = null, int? ReviewAttemptNumber = null,
+    string? DeliverySha = null, string? RetryOf = null,
+    IReadOnlyList<string>? VerificationFindingIds = null, ModelCallTrigger? ParentTrigger = null,
+    string? RetryReason = null, string? ReviewPackageId = null, string? MembershipDigest = null,
+    ModelCallTrigger? CoTrigger = null);
+
+public sealed record ReviewModelCallControl(
+    string StepId, string Aspect, string Phase, string WorkspaceRole, DateTime? StartedAt, DateTime FinishedAt,
+    string Kind, IReadOnlyList<ReviewModelUsageDto>? Usage, int? ExitCode,
+    string? ReusedFromAttemptId = null);
+
+public sealed record ReviewModelCallReconciliation(
+    string StepId, long Responses, long CompleteResponses,
+    long PromptTokens, long CachedInput, long Output, string Comparison);
+
+public sealed record ReviewModelCallRecheck(string FindingId, string Disposition);
+
+public sealed record ReviewModelCallDiscovery(string FindingId, string Aspect);
+
+public sealed record ReviewModelCallSettlement(
+    string AttemptId, string SubjectId, string TaskId, string ReportId, long Fence, string? DeliverySha,
+    string? HostId, string Outcome, IReadOnlyList<ReviewModelCallControl> Controls,
+    IReadOnlyList<ReviewModelCallRecheck> Rechecks, ReviewCostDto? SettlementCost,
+    IReadOnlyList<string> ResponseIds, IReadOnlyList<ReviewModelCallReconciliation> Reconciliation,
+    bool HasMoreResponses, ModelCallProvenance? Provenance = null,
+    IReadOnlyList<ReviewModelCallDiscovery>? Discoveries = null);
 
 public sealed record CodexCaptureCoverage(
     string HostId, string RunnerId, string RunId, string StreamId, long StartedAtMs, long LastReceivedAtMs,

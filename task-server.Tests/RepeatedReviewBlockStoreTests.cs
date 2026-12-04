@@ -108,6 +108,72 @@ public sealed class RepeatedReviewBlockStoreTests
 
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Blocking_decision_binds_finding_ids_to_the_next_fenced_claim(bool multiple)
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
+        await store.InitializeAsync();
+        var workspace = await store.CreateWorkspaceAsync(new CreateWorkspaceRequest("Ledger"), "test", default);
+        var project = await store.CreateProjectAsync(new CreateProjectRequest(workspace.WorkspaceId, "Ledger", "LGR"),
+            "test", default);
+        var task = await store.CreateTaskAsync(project.ProjectId,
+            new CreateTaskRequest("Review ledger", State: "4-auto-review"), "test", default);
+        await store.UpsertFlowDefinitionAsync(project.ProjectId,
+            new UpsertFlowDefinitionRequest(0, [OrchestrationStage.ReviewDecision], 5), "test", default);
+        var first = new ReviewFindingClaim("feature.txt", "Keep the title", "Title absent", "feature.txt:1")
+        {
+            Id = "rfi_" + new string('a', 64),
+        };
+        var second = new ReviewFindingClaim("feature.txt", "Keep the author", "Author absent", "feature.txt:2")
+        {
+            Id = "rfi_" + new string('b', 64),
+        };
+        var verdict = new ReviewVerdictDto("code-quality", "block", CodeQualityReviewPolicy.Confirmed,
+            "The feature lacks required fields.", "feature.txt:1", "title")
+        {
+            FindingClaims = multiple ? [first, second] : [first],
+        };
+        var sha = new string('c', 40);
+        var run = await SettleAsync(store, project.ProjectId, task.TaskId, JsonSerializer.Serialize(new
+        {
+            reviewSubjectId = "review-subject",
+            resultSha = sha,
+            reviewOutcome = "ProductFailure",
+            verdicts = new[] { verdict },
+        }, new JsonSerializerOptions(JsonSerializerDefaults.Web)), 1);
+        Assert.Equal("reissued", run.Status);
+
+        const string runner = "ledger-coding";
+        const string instance = "ledger:instance";
+        const string host = "ledger-host";
+        const string principal = "runner:ledger-coding";
+        await store.RegisterRunnerAsync(runner, new(runner, host, instance, "1.0", TaskServerProtocol.Current,
+            [ReviewCapabilities.CodingExecutor]), "test", default);
+        var claim = await store.ClaimAsync(new(runner, instance), "test", default, principal);
+        var trigger = Assert.IsType<ModelCallTrigger>(claim.FollowUp?.Trigger);
+        Assert.Equal(ModelCallCause.BlockingFinding, trigger.Cause);
+        Assert.Equal("review-1", trigger.ReviewAttemptId);
+        Assert.Equal("review-subject", trigger.ReviewSubjectId);
+        Assert.Equal("review-round:" + run.RunId, trigger.DecisionId);
+        Assert.Equal(sha, trigger.DeliverySha);
+        Assert.Equal(multiple ? new[] { first.Id, second.Id } : [first.Id], trigger.FindingIds);
+        Assert.Equal(multiple, trigger.SharedFindingCost);
+        Assert.Equal(multiple ? null : first.Id, trigger.ChargedFindingId);
+
+        var lease = claim.Lease!;
+        var manifest = new CodexCallLaunch(new string('f', 64), project.ProjectId, lease.RunId,
+            lease.LeaseId, instance, host, lease.Fence, clock.GetUtcNow().ToUnixTimeMilliseconds(), null, null);
+        var authority = await store.AuthorizeCodexCaptureAsync(new(principal, TaskServerPrincipalKinds.Runner,
+            new HashSet<string> { TaskServerScopes.RunsClaim }, runner), manifest, default);
+        Assert.Equal(trigger.FindingIds, authority.Provenance!.Trigger.FindingIds);
+        Assert.Equal(trigger.DecisionId, authority.Provenance.Trigger.DecisionId);
+        Assert.Equal(trigger.ChargedFindingId, authority.Provenance.Trigger.ChargedFindingId);
+    }
+
     private static async Task<OrchestrationRunDto> SettleAsync(
         TaskServerStore store,
         string projectId,

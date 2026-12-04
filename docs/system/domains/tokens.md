@@ -139,6 +139,36 @@ positive cache-write counters with unknown policy and semantics. It keeps
 provider points unknown where the journal provides no attributable measure.
 See [model call pricing and repair](token-pricing.md#model-call-pricing-and-repair).
 
+### Fenced review and conflict provenance
+
+Task Server review claims snapshot the review subject, delivery, round,
+retry lineage, and the allowed Codex steps. Package claims capture the
+membership digest and the worker records the exact stacked candidate SHA
+before launching each aspect. Their responses belong to one package group.
+Use the package ID as the `card` filter for that group. Per-card and package
+workers send response evidence through their persistent outbox to
+`POST /api/v1/runners/{runnerId}/model-calls/review-codex`. The route checks
+the original review credential, host, executor, instance, fence and step.
+The ledger commits responses and the sequence together before acknowledging.
+
+The read detail's `liveSource.provenance` includes the launch's cause and
+available parent links. A review continuation carries the accepted decision
+reference and all routed finding IDs into the coding claim. One finding owns
+its round, and multiple findings share the round's charge unless the
+dispatch names a primary. Rechecks link to the findings without adding their
+charges to the remediation round. Conflict launches keep the source delivery
+SHA and parent run when available. Worker and aspect retries carry their own
+typed cause alongside the inherited trigger.
+
+`GET /api/v1/projects/{project}/model-calls/review-settlements/{attemptId}`
+returns the settled delivery, coverage receipts, command spans, discoveries,
+rechecks, and up to 50 response IDs. Compare the receipt and observed counters per step for
+the same delivery. A counter match is a reconciliation check. Coverage
+receipts and spans remain separate from the response subtotal in every case.
+Legacy reports can supply a control without response evidence or a finding
+link. Non-Codex and monolith-owned review sessions still use their existing
+aggregate evidence paths. A shell command contributes only its process span.
+
 ## Source and precedence
 
 `ProjectTokenLedger.LoadSnapshot` merges project bus history, durable `task.json.tokenSummary` calls, and chat fallback receipts. `ProjectTokenReceiptReader` reads both legacy lane folders and bucketed task folders, including archived tasks. `TokenLedgerMerge` removes bus/receipt overlap; `TokenLedgerDuplicates` collapses duplicate calls within a source. Receipt calls are authoritative for a task's coding run. A task without a coding receipt keeps its historical `pipeline-execution.json` cost record. A failed source is represented in `ProjectTokenDataFreshness` as partial or unavailable instead of silently becoming a zero.

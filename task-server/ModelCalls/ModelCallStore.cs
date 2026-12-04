@@ -73,6 +73,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
     }
 
     public static bool IsCard(string? card) => Matches(card, "[A-Z][A-Z0-9]{0,11}-[1-9][0-9]{0,9}");
+    private static bool IsReviewPackageKey(string? id) => Matches(id, "rpkg_[0-9a-f]{24}");
     private static bool IsHash(string? id) => Matches(id, "[0-9a-f]{64}");
     private static bool Matches(string? value, string pattern)
         => value is { Length: > 0 and <= 64 } && Regex.IsMatch(value, $"\\A(?:{pattern})\\z", RegexOptions.CultureInvariant);
@@ -361,7 +362,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
         if (fromMs < 0 || untilMs > 253402300799999 || fromMs >= untilMs ||
             untilMs - fromMs > TimeSpan.FromDays(31).TotalMilliseconds)
             throw new ArgumentException("Choose a UTC window of at most 31 days.");
-        if (card is not null && !IsCard(card) || run is <= 0 || run.HasValue && card is null || cursor is not null && !run.HasValue)
+        if (card is not null && !IsCard(card) && !IsReviewPackageKey(card) || run is <= 0 || run.HasValue && card is null || cursor is not null && !run.HasValue)
             throw new ArgumentException("Choose a valid card and run for response paging.");
         if (cursor is not null) DecodeCursor(cursor);
     }
@@ -524,7 +525,8 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                        w.operation, w.observed_step_digest, w.evidence_revision_digest,
                        stream.run_id, live.fence, stream.host_id, stream.runner_id, stream.cli_version,
                        stream.cgroup_ref, live.session_ref, live.classification_reason,
-                       r.pricing_facts, COALESCE(p.price_revision, 1), COALESCE(p.catalog_revision, r.catalog_revision)
+                       r.pricing_facts, COALESCE(p.price_revision, 1), COALESCE(p.catalog_revision, r.catalog_revision),
+                       provenance.provenance_json
                 FROM model_call c
                 JOIN model_call_revision r ON r.call_id = c.id AND r.revision = COALESCE($usage, c.current_revision)
                 LEFT JOIN model_call_price_repair p ON p.call_id = r.call_id AND p.usage_revision = r.revision
@@ -532,6 +534,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                 LEFT JOIN model_call_wait_evidence w ON w.call_id = c.id AND w.revision = r.revision
                 LEFT JOIN codex_live_call live ON live.call_id = c.id
                 LEFT JOIN codex_call_stream stream ON stream.id = live.stream_id
+                LEFT JOIN model_call_provenance provenance ON provenance.stream_id = stream.id
                 {ProjectFilter} AND c.id = $id AND ($price IS NULL OR $price = COALESCE(p.price_revision, 1));
                 """, ("$workspace", project.WorkspaceId), ("$project", project.ProjectId), ("$id", id),
                 ("$usage", usageRevision), ("$price", priceRevision));
@@ -541,7 +544,8 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
             var kind = row.GetString(7);
             var wait = row.IsDBNull(21) ? null : new ModelCallWaitEvidence(row.GetString(21), row.GetString(22), row.GetString(23));
             var live = row.IsDBNull(24) ? null : new CodexCallSource(row.GetString(24), row.GetInt64(25),
-                row.GetString(26), row.GetString(27), String(row, 28), String(row, 29), row.GetString(30), row.GetString(31));
+                row.GetString(26), row.GetString(27), String(row, 28), String(row, 29), row.GetString(30), row.GetString(31),
+                String(row, 35) is { } provenance ? JsonSerializer.Deserialize<ModelCallProvenance>(provenance) : null);
             var facts = DecodeFacts(String(row, 32));
             var price = String(row, 18) is { } evidence ? JsonSerializer.Deserialize<ModelCallPriceEvidence>(evidence) : null;
             return new ModelCallDetail(row.GetString(0), row.GetString(1), row.GetString(2), row.GetInt32(3),

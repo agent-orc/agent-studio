@@ -1851,6 +1851,8 @@ public sealed partial class TaskServerStore
                     ("$command", continuationIntent.Receipt.CommandId));
                 continuationIntent = continuationIntent with { Status = "claimed", RunId = runId, Fence = fence };
             }
+            await SaveCodingModelCallTriggerAsync(connection, transaction, runId,
+                followUp, mechanicalDelta, ct, previousSession);
             if (providerContinuation?.Fallback is { } switched)
             {
                 var selectionId = TaskServerModelSelectionPoster.NewId();

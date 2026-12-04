@@ -56,7 +56,9 @@ internal sealed partial class CodexSessionCapture(
             var started = Now();
             var manifest = new CodexCallLaunch(CodexResponseParser.Hash(Guid.NewGuid().ToByteArray()),
                 registration.ProjectId, registration.RunId, registration.LeaseId, registration.InstanceId,
-                registration.HostId, registration.Fence, started, version, ReadCgroupRef());
+                registration.HostId, registration.Fence, started, version, ReadCgroupRef(),
+                registration.ReviewStepId, registration.ConflictResolution, registration.TechnicalRetry,
+                registration.ReviewDeliverySha);
             var reader = new CodexReaderState(sessions, worker.Id, new DateTimeOffset(worker.StartTime.ToUniversalTime())
                 .ToUnixTimeMilliseconds(), null, baseline, new(started, null, 0, null, null, "open"));
             outbox.Register(registration.RunnerId, manifest, reader);
