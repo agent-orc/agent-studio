@@ -4,6 +4,11 @@
     <p>Model responses and their cost evidence. All times are UTC.</p>
   </header>
 
+  <nav class="crumbs" aria-label="Model Calls views">
+    <a [href]="viewLink('explorer')" [attr.aria-current]="view() === 'explorer' ? 'page' : null">Explorer</a>
+    <a [href]="viewLink('pipeline')" [attr.aria-current]="view() === 'pipeline' ? 'page' : null">Host pipeline</a>
+    <a [href]="viewLink('lifecycle')" [attr.aria-current]="view() === 'lifecycle' ? 'page' : null">Card lifecycle</a>
+  </nav>
   <details [open]="filtersOpen()" (toggle)="filtersOpen.set($any($event.target).open)">
     <summary>Scope and filters
       @if (scope(); as applied) {
@@ -40,6 +45,7 @@
                 (input)="updateFilter(item.key, field.value)" placeholder="All" />
             </label>
           }
+          @if (view() === 'explorer') {
           <label>Compare
             <select #mode [value]="compare()" (change)="compare.set(mode.value === 'period' ? 'period' : mode.value === 'model' ? 'model' : '')">
               <option value="">None</option><option value="period">Another period</option><option value="model">Another model</option>
@@ -56,8 +62,10 @@
             </label>
             <p class="coverage">Set Model for A and Comparison model for B. Dates, level and card class apply to both.</p>
           }
+          }
         </div>
       </details>
+      @if (view() === 'explorer') {
       <label>Group by
         <select #groupField [value]="group()" (change)="group.set(groupField.value)">
           <option value="card">Card</option>
@@ -69,31 +77,34 @@
           <option value="tokens">Known tokens</option><option value="usd">Priced subtotal</option>
         </select>
       </label>
+      }
       <button type="submit" class="apply">Apply filters</button>
     </form>
   </details>
-
+  @if (view() === 'explorer') {
   <details>
     <summary>Saved scopes</summary>
     <div class="scope">
       <label>Scope name
-        <input #name maxlength="64" [value]="saveName()" (input)="saveName.set(name.value)" />
+        <input #name maxlength="64" [value]="savedScopes.name()" (input)="savedScopes.name.set(name.value)" />
       </label>
-      <button type="button" [disabled]="!result() || !saveName().trim()" (click)="save()">Save current scope</button>
+      <button type="button" [disabled]="!result() || !savedScopes.name().trim()" (click)="savedScopes.save(savedScope())">Save current scope</button>
     </div>
-    @if (saveMessage()) { <p role="status">{{ saveMessage() }}</p> }
+    @if (savedScopes.message()) { <p role="status">{{ savedScopes.message() }}</p> }
     <ul>
-      @for (entry of saved(); track entry.name) {
+      @for (entry of savedScopes.entries(); track entry.name) {
         <li class="actions">
           <button type="button" (click)="restoreSaved(entry.scope)">{{ entry.name }}</button>
-          <button type="button" [attr.aria-label]="'Remove saved scope ' + entry.name" (click)="removeSaved(entry.name)">Remove</button>
+          <button type="button" [attr.aria-label]="'Remove saved scope ' + entry.name" (click)="savedScopes.remove(entry.name)">Remove</button>
         </li>
       }
     </ul>
   </details>
 
+  }
   @if (error()) { <p role="alert">{{ error() }}</p> }
   @if (loading()) { <p role="status">Loading model calls…</p> }
+  @if (view() === 'explorer') {
   @if (result(); as window) {
     <p class="coverage applied-filters">
       @for (item of dimensions; track item.key) {
@@ -143,6 +154,7 @@
                   </button>
                   @if (card() === item.key) {
                     @if (runs(); as cardWindow) {
+                      <a [href]="viewLink('lifecycle', item.key)">Open card lifecycle</a>
                       <ul class="runs" aria-label="Runs">
                         @for (itemRun of cardWindow.groups; track itemRun.key) {
                           <li>
@@ -201,6 +213,9 @@
     @if (scenarioScope(); as scenario) {
       <app-model-call-scenario [project]="scope()!.project" [scope]="scenario" [linkedResponse]="linkedResponse()" />
     }
+  }
+  } @else if (standingScope(); as standing) {
+    <app-model-call-standing [mode]="$any(view())" [scope]="standing" (pin)="pinStanding($event)" />
   }
 </section>
 

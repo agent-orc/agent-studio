@@ -103,6 +103,7 @@ export interface CallProvenance {
   aspect?: string;
   trigger: CallTrigger;
   parentTrigger?: CallTrigger;
+  coTrigger?: CallTrigger;
   verificationFindingIds?: string[];
 }
 

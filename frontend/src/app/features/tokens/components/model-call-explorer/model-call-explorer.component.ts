@@ -5,10 +5,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { firstValueFrom, fromEvent } from 'rxjs';
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { routeSegmentOf } from '../../../../services/url-hash.util';
-import { AuthSessionState } from '../../../../services/auth.service';
+import { ModelCallSavedScopes } from './model-call-saved-scopes';
 import { modelCallScopeFromHash, modelCallScopeHash } from '../../model-call-navigation';
 import { ModelCallOverviewComponent } from './model-call-overview/model-call-overview.component';
 import { ModelCallReceiptComponent } from './model-call-receipt/model-call-receipt.component';
+import { ModelCallStandingComponent } from './model-call-standing/model-call-standing.component';
+import { StandingView } from './model-call-standing.models';
 import { ModelCallScenarioComponent } from './model-call-scenario/model-call-scenario.component';
 import { CallDetail, CallRow, CallWindow, CompareMode, Dimension, LedgerProject, ScopeFilters, callLabel, dimensions } from './model-call-explorer.models';
 
@@ -25,23 +27,28 @@ interface Scope {
   compareFromMs?: number;
   compareModel?: string;
 }
-const storageKey = 'studio.model-call-scopes.v1';
 const dayMs = 86_400_000;
 
 @Component({
   selector: 'app-model-call-explorer',
+  providers: [ModelCallSavedScopes],
   imports: [DatePipe, DecimalPipe, NgTemplateOutlet, DisclosureMarkerComponent, ModelCallOverviewComponent,
-    ModelCallReceiptComponent, ModelCallScenarioComponent],
+    ModelCallReceiptComponent, ModelCallScenarioComponent, ModelCallStandingComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './model-call-explorer.component.html',
   styleUrl: './model-call-explorer.component.scss',
 })
 export class ModelCallExplorerComponent {
   private readonly http = inject(HttpClient);
-  private readonly auth = inject(AuthSessionState);
-  private readonly storageKey = computed(() => storageKey + '/' + (this.auth.status()?.user?.id ?? 'local'));
   private generation = 0;
   readonly scope = signal<Scope | null>(null);
+  readonly view = signal<StandingView>('explorer');
+  private readonly requestedSnapshot = signal<string | undefined>(undefined);
+  private standingSnapshot?: string;
+  readonly standingScope = computed(() => {
+    const scope = this.scope();
+    return scope ? { ...scope, snapshot: this.requestedSnapshot() } : null;
+  });
   readonly projects = signal<LedgerProject[]>([]);
   readonly project = signal('');
   readonly from = signal(this.utcInput(Date.now() - dayMs));
@@ -55,13 +62,7 @@ export class ModelCallExplorerComponent {
   readonly compareModel = signal('');
   readonly filtersOpen = signal(true);
   readonly dimensions = dimensions;
-  private readonly savedRevision = signal(0);
-  readonly saved = computed(() => {
-    this.savedRevision();
-    return this.readSaved();
-  });
-  readonly saveName = signal('');
-  readonly saveMessage = signal('');
+  readonly savedScopes = inject(ModelCallSavedScopes);
   readonly result = signal<CallWindow | null>(null);
   readonly comparison = signal<CallWindow | null>(null);
   readonly side = signal<Side>('A');
@@ -110,6 +111,7 @@ export class ModelCallExplorerComponent {
       if (routeSegmentOf(window.location.hash) !== '/workspace/settings/tokens/model-calls') return;
       const params = modelCallScopeFromHash(window.location.hash);
       if (params.has('project')) void this.restore(params);
+      else this.view.set(this.readView(params));
     });
     this.http.get<{ projectId?: string; name?: string; id?: string; displayName?: string }[]>('/api/v1/projects')
       .pipe(takeUntilDestroyed())
@@ -123,7 +125,10 @@ export class ModelCallExplorerComponent {
           this.projects.set(available);
           const initial = modelCallScopeFromHash(window.location.hash);
           if (initial.has('project')) void this.restore(initial);
-          else if (available.length === 1) this.project.set(available[0].id);
+          else {
+            this.view.set(this.readView(initial));
+            if (available.length === 1) this.project.set(available[0].id);
+          }
         },
         error: () => this.error.set('Projects could not be loaded.'),
       });
@@ -137,7 +142,7 @@ export class ModelCallExplorerComponent {
     const fromMs = Date.parse(this.from() + 'Z');
     const untilMs = Date.parse(this.until() + 'Z');
     const compareFromMs = Date.parse(this.compareFrom() + 'Z');
-    const compare = this.compare();
+    const compare = this.view() === 'explorer' ? this.compare() : '';
     const compareModel = this.compareModel().trim();
     const filters: ScopeFilters = Object.fromEntries(dimensions.flatMap(({ key }) => {
       const value = this.filters()[key]?.trim();
@@ -166,7 +171,14 @@ export class ModelCallExplorerComponent {
       compareFromMs: compare === 'period' ? compareFromMs : undefined,
       compareModel: compare === 'model' ? compareModel : undefined,
     };
+    this.requestedSnapshot.set(restore?.get('snapshot') ?? undefined);
+    this.standingSnapshot = undefined;
     this.scope.set(scope);
+    if (this.view() !== 'explorer') {
+      this.filtersOpen.set(!scope.card && this.view() === 'lifecycle');
+      this.writeLink();
+      return;
+    }
     const root = { group: scope.group, rank: scope.rank, series: true };
     const accepted = await this.load(async () => {
       const first = await this.window({ ...root, snapshot: restore?.get('snapshot') ?? '' });
@@ -287,8 +299,10 @@ export class ModelCallExplorerComponent {
   async restore(params: URLSearchParams): Promise<void> {
     const project = params.get('project') ?? '';
     this.project.set(this.projects().find(item => item.id === project || item.label === project)?.id ?? project);
-    this.from.set(params.get('from') ?? this.utcInput(Date.now() - dayMs));
+    this.from.set(params.get('from') ?? this.utcInput(Date.now() -
+      (params.get('view') === 'lifecycle' && params.has('card') ? 30 : 1) * dayMs));
     this.until.set(params.get('until') ?? this.utcInput(Date.now() + 1000));
+    this.view.set(this.readView(params));
     this.cardFilter.set(params.get('card') ?? '');
     this.filters.set(Object.fromEntries(dimensions.map(({ key }) => [key, params.get(key) ?? ''])));
     const group = params.get('group');
@@ -301,35 +315,31 @@ export class ModelCallExplorerComponent {
     await this.apply(params);
   }
 
-  save(): void {
-    const name = this.saveName().trim();
-    if (!name || !this.scope()) return;
-    const entries = [{ name, scope: this.linkParams(false).toString() },
-      ...this.saved().filter(item => item.name !== name)].slice(0, 12);
-    this.persist(entries, 'Scope saved in this browser.');
+  private readView(params: URLSearchParams): StandingView {
+    const view = params.get('view');
+    return view === 'pipeline' || view === 'lifecycle' ? view : 'explorer';
   }
 
-  removeSaved(name: string): void {
-    this.persist(this.saved().filter(item => item.name !== name), 'Saved scope removed.');
-  }
-
-  private persist(entries: { name: string; scope: string }[], message: string): void {
-    try {
-      localStorage.setItem(this.storageKey(), JSON.stringify(entries));
-      this.savedRevision.update(value => value + 1);
-      this.saveMessage.set(message);
-    } catch {
-      this.saveMessage.set('Saved scopes could not be updated in this browser.');
+  viewLink(view: StandingView, card?: string): string {
+    const params = this.scope() ? this.linkParams(true) : modelCallScopeFromHash(window.location.hash);
+    if (view === 'explorer') params.delete('view');
+    else params.set('view', view);
+    if (card) {
+      params.set('card', card);
+      const { fromMs, untilMs } = this.windowParams();
+      params.set('from', this.utcInput(Number(fromMs)));
+      params.set('until', this.utcInput(Number(untilMs)));
+      for (const [key, value] of Object.entries(this.activeFilters())) params.set(key, value);
     }
+    if (this.view() !== view) {
+      for (const key of ['side', 'row', 'bucket', 'selectedCard', 'run', 'response']) params.delete(key);
+    }
+    return modelCallScopeHash(window.location.hash, params);
   }
 
-  private readSaved(): { name: string; scope: string }[] {
-    try {
-      const data: unknown = JSON.parse(localStorage.getItem(this.storageKey()) ?? '[]');
-      return Array.isArray(data) ? data.filter(row => typeof row?.name === 'string' && typeof row?.scope === 'string').slice(0, 12) : [];
-    } catch {
-      return [];
-    }
+  pinStanding(snapshot: string): void {
+    this.standingSnapshot = snapshot;
+    this.writeLink();
   }
 
   private clearBranch(): void {
@@ -387,17 +397,20 @@ export class ModelCallExplorerComponent {
       group: scope.group, rank: scope.rank, ...scope.filters,
     });
     if (scope.card) params.set('card', scope.card);
+    if (this.view() !== 'explorer') params.set('view', this.view());
     if (scope.compare) params.set('compare', scope.compare);
     if (scope.compareFromMs !== undefined) params.set('compareFrom', this.utcInput(scope.compareFromMs));
     if (scope.compareModel) params.set('compareModel', scope.compareModel);
     if (!selection) return params;
     const values = {
       side: this.side(), row: this.groupKey(), bucket: this.bucket()?.toString(), selectedCard: this.card(),
-      run: this.run(), response: this.responseId(), snapshot: this.result()?.explorer?.snapshot,
+      run: this.run(), response: this.responseId(), snapshot: this.result()?.explorer?.snapshot ?? this.standingSnapshot ?? this.requestedSnapshot(),
     };
     for (const [key, value] of Object.entries(values)) if (value != null) params.set(key, value);
     return params;
   }
+
+  savedScope(): string { return this.linkParams(false).toString(); }
 
   private writeLink(): void {
     const hash = modelCallScopeHash(window.location.hash, this.linkParams(true));

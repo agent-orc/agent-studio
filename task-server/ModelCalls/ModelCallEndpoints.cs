@@ -66,6 +66,14 @@ internal static class ModelCallEndpoints
                 return await ledger.QueryAsync(scope, fromMs, untilMs, card, run, cursor, ct, explorer: filters);
             }));
 
+        calls.MapGet("/pipeline", (HttpContext http, string project, long fromMs, long untilMs,
+            string? card, [AsParameters] ExplorerScope filters, TaskServerStore tasks, ModelCallStore ledger,
+            CancellationToken ct) => ReadStandingAsync(http, project, fromMs, untilMs, card, filters, tasks, ledger, false, ct));
+
+        calls.MapGet("/lifecycle", (HttpContext http, string project, long fromMs, long untilMs,
+            string card, [AsParameters] ExplorerScope filters, TaskServerStore tasks, ModelCallStore ledger,
+            CancellationToken ct) => ReadStandingAsync(http, project, fromMs, untilMs, card, filters, tasks, ledger, true, ct));
+
         calls.MapPost("/what-if", async (HttpContext http, string project, ModelCallScenarioRequest request,
             TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
             await TaskServerEndpoints.InvokeAsync(async () =>
@@ -304,6 +312,30 @@ internal static class ModelCallEndpoints
             .RequireTaskServerScope(TaskServerScopes.Management)
             .RequireStudioRole(StudioUserRoles.Operator);
     }
+
+    private static Task<IResult> ReadStandingAsync(HttpContext http, string project, long from, long until,
+        string? card, ExplorerScope filters, TaskServerStore tasks, ModelCallStore ledger, bool lifecycle,
+        CancellationToken ct) => TaskServerEndpoints.InvokeAsync(async () =>
+    {
+        var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
+        ModelCallStore.ValidateWindow(from, until, card, null, null);
+        ModelCallStore.ValidateExplorer(filters, from, until, null);
+        var task = card is null ? null : await tasks.GetTaskAsync(scope.ProjectId, card, ct);
+        if (lifecycle && task is null)
+            throw new KeyNotFoundException("The card was not found in this project.");
+
+        await ledger.ReconcileOneShotCreationsAsync(scope, tasks, ct, from, until);
+        var view = await ledger.ReadStandingAsync(scope, from, until, task?.TaskKey ?? card, filters, ct);
+        var start = from + (filters.Bucket ?? 0);
+        var end = filters.Bucket.HasValue ? Math.Min(until, start + ModelCallStore.AtomMs(from, until)) : until;
+        var controls = card is not null && task is null ? []
+            : await tasks.ReadStandingControlsAsync(scope, start, end, task, filters, view.DetailFromMs, lifecycle, ct);
+        return view with
+        {
+            Rows = view.Rows.Concat(controls.Take(ModelCallStore.StandingLimit)).ToArray(),
+            EvidenceTruncated = view.EvidenceTruncated || controls.Count > ModelCallStore.StandingLimit,
+        };
+    });
 
     private static async Task<(ProjectDto Project, string Actor)> RequireProjectAccessAsync(
         HttpContext http, TaskServerStore tasks, string project, CancellationToken ct, bool import = false)

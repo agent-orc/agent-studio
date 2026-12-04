@@ -53,6 +53,13 @@ public sealed partial class ModelCallEndpointTests
         Assert.Equal(HttpStatusCode.Forbidden, (await scoped.GetAsync($"/api/v1/projects/Foreign/model-calls/{query}")).StatusCode);
         Assert.Equal(HttpStatusCode.Forbidden, (await scoped.GetAsync($"/api/v1/projects/project-b/model-calls/{id}")).StatusCode);
 
+        foreach (var view in new[] { "pipeline", "lifecycle" })
+        {
+            var standing = $"{view}?fromMs={at}&untilMs={at + 1}&card=AGT-1";
+            Assert.Equal(HttpStatusCode.OK, (await scoped.GetAsync($"/api/v1/projects/Assigned/model-calls/{standing}")).StatusCode);
+            Assert.Equal(HttpStatusCode.Forbidden, (await scoped.GetAsync($"/api/v1/projects/Foreign/model-calls/{standing}")).StatusCode);
+        }
+
         const string foreignImport = "/api/v1/management/model-calls/Foreign/historical-import";
         foreach (var card in new[] { "OTH-1", "OTH-999" })
         {
