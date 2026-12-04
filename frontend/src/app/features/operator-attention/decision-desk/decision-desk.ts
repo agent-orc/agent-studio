@@ -9,9 +9,9 @@ import { CountBadgeComponent } from '@studio/ui/components/count-badge/count-bad
 import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
 import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
-import { enrollmentMemory, formatAccessTime, HOST_PURPOSE_LABELS } from '../../access';
 import { attentionActionLabel, attentionCard, attentionTarget } from '../models/operator-attention.model';
 import { OperatorAttentionService, attentionReadDenied } from '../services/operator-attention.service';
+import { DecisionEnrollmentComponent } from './decision-enrollment/decision-enrollment';
 import { DecisionActionComponent } from './decision-action/decision-action';
 import { PersonRequiredStepComponent } from './person-required-step/person-required-step';
 import { DecisionBatchComponent } from './decision-batch/decision-batch';
@@ -81,7 +81,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
+  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -178,9 +178,6 @@ export class DecisionDeskComponent {
   readonly href = evidenceHref;
   readonly card = attentionCard;
   readonly actionLabel = attentionActionLabel;
-  readonly enrollmentMemory = enrollmentMemory;
-  readonly enrollmentTime = formatAccessTime;
-  readonly enrollmentPurpose = HOST_PURPOSE_LABELS;
   private manuallySelected: string | null = null;
 
   constructor() {

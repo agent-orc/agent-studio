@@ -113,21 +113,8 @@
             </label>
           }
           <h2 #questionHeading id="desk-question" data-testid="decision-question" tabindex="-1">{{ data?.question || row.title }}</h2>
-
           @if (row.item.enrollmentRequest; as request) {
-            <div data-testid="decision-enrollment-request">
-              <p class="question-context">{{ row.item.reason }}</p>
-              <dl class="enrollment-facts">
-                <dt>Request code</dt><dd><code>{{ request.comparisonCode }}</code></dd>
-                <dt>Purpose</dt><dd>{{ enrollmentPurpose[request.purpose] }}</dd>
-                <dt>Reported host</dt><dd>{{ request.cores }} cores · {{ enrollmentMemory(request.memoryBytes) }} · {{ request.operatingSystem }}</dd>
-                <dt>Requested projects</dt><dd>{{ request.projects.join(', ') || 'None requested' }}</dd>
-                <dt>Expires</dt><dd><time [attr.datetime]="request.expiresAt">{{ enrollmentTime(request.expiresAt) }}</time></dd>
-              </dl>
-              <div class="sheet-actions">
-                <button type="button" class="btn btn--primary" data-testid="decision-owner-action" (click)="goToOwner(row)">{{ ownerLabel() }}</button>
-              </div>
-            </div>
+            <app-decision-enrollment [request]="request" [reason]="row.item.reason" [actionLabel]="ownerLabel()" (review)="goToOwner(row)" />
           } @else if (data) {
             <p class="question-context">{{ data.whyNow }}</p>
             @if (data.personStep; as step) {
@@ -245,7 +232,6 @@
           @else { No open decisions. }
         </p>
       }
-
       <section class="desk-notices" aria-label="Notices">
         <button type="button" class="disclosure" data-testid="decision-notices-toggle" [attr.aria-expanded]="noticesOpen()"
                 aria-controls="desk-notices" (click)="noticesOpen.set(!noticesOpen())">
@@ -266,7 +252,6 @@
     </div>
   }
 }
-
 <ng-template #evidenceLink let-link let-label="label">
   @if (href(link); as target) {
     <a [href]="target" target="_blank" rel="noopener" (click)="follow(link, $event)">{{ label || link.label }}</a>
