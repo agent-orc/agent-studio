@@ -133,6 +133,8 @@ public sealed class AccessSecurityMiddleware
             return;
         }
 
+        if (path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase))
+            context.Response.Headers.CacheControl = "no-store";
         // Binding applies before route-specific exemptions, cookies and authorization.
         // A copied terminal session is never admitted through an anonymous route.
         var operatorBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
@@ -214,7 +216,8 @@ public sealed class AccessSecurityMiddleware
         }
 
         // These endpoints enforce the bearer and proof themselves. Neither is activity.
-        if (path is OperatorSessionEndpoints.RenewPath or OperatorSessionEndpoints.StatusPath)
+        if (path.Equals(OperatorSessionEndpoints.RenewPath, StringComparison.OrdinalIgnoreCase)
+            || path.Equals(OperatorSessionEndpoints.StatusPath, StringComparison.OrdinalIgnoreCase))
         {
             await _next(context);
             return;
@@ -239,8 +242,6 @@ public sealed class AccessSecurityMiddleware
             return;
         }
         context.Items[AttributionClientIdItem] = context.Request.Headers["X-Client-Id"].FirstOrDefault();
-        if (path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase))
-            context.Response.Headers.CacheControl = "no-store";
         var sessionToken = context.Request.Cookies[AccessSecurityStore.SessionCookieName]
                            ?? (SecurityProfiles.IsNetworked(_configuration)
                                ? null
@@ -671,7 +672,9 @@ public sealed class AccessSecurityMiddleware
         // route, which declares the permission only that role adds.
         if (!safeMethod && projected.LegacyRole == StudioRoles.Viewer
             && required.Permission is not (IamPermissions.EnvironmentProductionDeployApprove
-                or IamPermissions.ProjectCardsReview))
+                or IamPermissions.ProjectCardsReview)
+            && !(required.Permission == IamPermissions.MagazineRead
+                && endpoint.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is not null))
         {
             await Reject(context, 403, "role-denied", "Viewer role is read-only.");
             return;
@@ -1169,7 +1172,7 @@ public sealed class AccessSecurityMiddleware
         string decoded;
         try { decoded = Uri.UnescapeDataString(header); }
         catch (UriFormatException) { decoded = header; }
-        decoded = decoded.Trim();
+        decoded = CredentialRedactor.Redact(decoded.Trim());
         return decoded.Length <= 500 ? decoded : decoded[..500];
     }
 
@@ -1464,6 +1467,7 @@ public sealed class AccessSecurityMiddleware
         }
         if (path.StartsWith("/api/v1/integrations/", StringComparison.OrdinalIgnoreCase))
         {
+            if (HttpMethods.IsGet(method) && path.EndsWith("/runtime-readers", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/claims", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/lease/renew", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Lease;
             if (HttpMethods.IsPost(method) && path.EndsWith("/report", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;

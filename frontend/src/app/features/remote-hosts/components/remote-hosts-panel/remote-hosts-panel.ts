@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, effect, inject, input, output, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, Injector, OnDestroy, OnInit, afterNextRender, computed, effect, inject, input, output, signal, untracked, viewChild } from '@angular/core';
 import { TaskService } from '../../../../services/task.service';
 import { RemoteHostsService } from '../../services/remote-hosts.service';
 import { hydrateApiHost } from '../../services/api-host-disk';
@@ -98,6 +98,10 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
   readonly purgeRetiredOpen = signal(false);
   readonly showRetired = signal(false);
   readonly view = signal<'list' | 'map' | 'installation' | 'history'>('list');
+  private readonly injector = inject(Injector);
+  private readonly hostList = viewChild(EnvironmentHostListComponent);
+  private readonly backButton = viewChild<ElementRef<HTMLButtonElement>>('backButton');
+  readonly detailOpen = signal(false);
   readonly selectedId = signal<string | null>(null);
   readonly environment = signal<EnvironmentSnapshot | null>(null);
   readonly environmentMap = computed(() => buildEnvironmentMap(
@@ -156,7 +160,7 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
     this.linkedSection.set(capability ? 'capabilities'
       : params.get('view') === 'telemetry' ? 'load' : params.has('link') ? 'connection' : null);
     this.view.set('list');
-    this.selectedId.set(target);
+    this.selectHost(target);
     this.setExpanded(target, true);
   });
 
@@ -277,11 +281,19 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
     const group = this.hostGroups().find(item => item.roles.some(role => role.id === id));
     const gate = this.gateWorkers().find(worker => worker.id === id);
     this.setView('list');
-    this.selectedId.set(group?.id ?? (gate ? `gate:${gate.id}` : id));
+    this.selectHost(group?.id ?? (gate ? `gate:${gate.id}` : id));
   }
   reconnect(id: string): void { this.service.reconnect(id); }
-  selectHost(id: string): void { this.selectedId.set(id); }
-  backToList(): void { this.selectedId.set(null); }
+  selectHost(id: string): void {
+    this.selectedId.set(id);
+    this.detailOpen.set(true);
+    // The container query exposes Back only when the detail replaces the list.
+    afterNextRender(() => this.backButton()?.nativeElement.focus(), { injector: this.injector });
+  }
+  backToList(): void {
+    this.detailOpen.set(false);
+    afterNextRender(() => this.hostList()?.focusRow(this.selectedId()), { injector: this.injector });
+  }
   onDetailKeydown(event: KeyboardEvent): void {
     if ((event.target as HTMLElement).closest('input, textarea, select, [contenteditable="true"]')) return;
     const owner = event.currentTarget as HTMLElement;
@@ -351,6 +363,7 @@ export class RemoteHostsPanelComponent implements OnInit, OnDestroy {
     if (this.selectedId() && !this.hostGroups().some(group =>
       group.id === this.selectedId() || group.roles.some(role => role.id === this.selectedId()))) {
       this.selectedId.set(null);
+      this.detailOpen.set(false);
     }
   }
 

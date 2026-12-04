@@ -1378,7 +1378,12 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
 
     private SecurityState StateLocked()
     {
-        if (_state is not null) return _state;
+        FlushOperatorElevationAuditsLocked(_state ?? LoadStateLocked());
+        return _state!;
+    }
+
+    private SecurityState LoadStateLocked()
+    {
         Directory.CreateDirectory(SecurityFolder);
         RestrictDirectoryPermissions(SecurityFolder);
         var persisted = File.Exists(StatePath);

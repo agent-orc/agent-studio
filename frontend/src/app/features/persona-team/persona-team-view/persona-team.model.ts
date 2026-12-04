@@ -1,5 +1,6 @@
 export interface PersonaEntry {
   id: string; title: string; aspect: string; kind: string; revision: string;
+  source?: 'catalogue' | 'fork';
   adoptableRevision: string | null;
   descriptor: { charter: string; cadence: { report: string }; budget: { tokensPerWeek: number }; attributes: PersonaAttributes;
     dispatch?: { strategy: { id: string; revision: string }; mode: string; parameters: Record<string, unknown> } };

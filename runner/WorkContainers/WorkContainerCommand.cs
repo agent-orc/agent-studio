@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Globalization;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -49,6 +50,8 @@ public static class WorkContainerCommand
         }
         if (args[0] == "launch")
             return await WorkContainerLauncherCommand.RunAsync(args[1..], Console.In, output, error, ct);
+        if (args[0] == "prepare-and-run")
+            return await PrepareAndRunAsync(args[1..], Environment.CurrentDirectory, "/work", output, error, ct);
         Dictionary<string, string> options;
         try { options = ParseOptions(args[1..]); }
         catch (ArgumentException ex)
@@ -257,6 +260,51 @@ public static class WorkContainerCommand
         var receipt = await executor.RunAsync(attempt, image, grant, ct);
         output.WriteLine(JsonSerializer.Serialize(receipt, Json));
         return receipt.Outcome == "succeeded" && receipt.CleanupVerified ? 0 : 1;
+    }
+
+    internal static async Task<int> PrepareAndRunAsync(string[] command, string workspace, string workRoot,
+        TextWriter output, TextWriter error, CancellationToken ct)
+    {
+        if (command.Length == 0) return 2;
+
+        var cacheRoot = Path.Combine(workRoot, "cache");
+        var subject = Environment.GetEnvironmentVariable("AGENT_EXPECTED_SHA");
+        output.WriteLine("AGENT_PHASE prepare");
+        var prepared = await ProjectPreparationExecutor.RunInContainerAsync(workspace, cacheRoot,
+            Path.Combine(workRoot, ProjectPreparationPaths.ManifestFileName), subject,
+            output.WriteLine, TimeSpan.FromMinutes(20), ct);
+        output.WriteLine("AGENT_PHASE prepare-finished");
+        await ReportAllocatedBytesAsync("prepared", workRoot);
+        await ReportAllocatedBytesAsync("dependency-cache", cacheRoot);
+        if (!prepared.Succeeded)
+        {
+            error.WriteLine($"Project preparation failed ({prepared.FailureSignature}): {prepared.FailureReason}");
+            return WorkContainerLaunchPlanner.PreparationFailedExitCode;
+        }
+
+        if (subject is not null)
+        {
+            var head = await ProcessRunner.RunAsync("git", ["rev-parse", "--verify", "HEAD"], workspace, ct: ct);
+            if (!head.Success || head.StdOut.Trim() != subject)
+            {
+                output.WriteLine($"AGENT_SHA_MISMATCH expected={subject} actual=unavailable");
+                return WorkContainerLaunchPlanner.ShaMismatchExitCode;
+            }
+        }
+        output.WriteLine("AGENT_PHASE first-command");
+        var process = await ProcessRunner.RunAsync(command[0], command[1..], workspace,
+            onStdOut: output.WriteLine, onStdErr: error.WriteLine,
+            environment: prepared.Environment.ToDictionary(entry => entry.Key, entry => (string?)entry.Value), ct: ct);
+        output.WriteLine(FormattableString.Invariant($"AGENT_PHASE exit {process.ExitCode}"));
+        return process.ExitCode;
+
+        async Task ReportAllocatedBytesAsync(string phase, string path)
+        {
+            var result = await ProcessRunner.RunAsync("/usr/bin/du", ["-s", "-B1", "--", path], ct: ct);
+            if (result.Success && result.StdOut.Split('\t', 2) is [var count, _]
+                && long.TryParse(count, NumberStyles.None, CultureInfo.InvariantCulture, out var bytes))
+                output.WriteLine(FormattableString.Invariant($"AGENT_ALLOCATED_BYTES {phase} {bytes}"));
+        }
     }
 
     /// <summary>

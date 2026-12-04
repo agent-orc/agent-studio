@@ -127,6 +127,9 @@ public static class TokenUsageUnpricedReasons
 /// </summary>
 public record SessionEvent
 {
+    /// <summary>Shared checkout and dirty paths captured before this local CLI started.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AutoCommitBaseline? AutoCommitBaseline { get; init; }
     public string? DispatchDecisionId { get; init; }
     public DateTime Ts { get; init; }
     /// <summary><c>start</c> | <c>continue</c> | <c>recovery</c></summary>
@@ -235,6 +238,8 @@ public record SessionEvent
     /// </summary>
     public CliExecutionContext? ExecutionContext { get; init; }
 }
+
+public sealed record AutoCommitBaseline(string RepositoryRoot, IReadOnlyList<string> DirtyPaths);
 
 /// <summary>Closed run-trigger vocabulary persisted in session events and exposed by the run timeline.</summary>
 public static class RunTriggers

@@ -191,13 +191,14 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
 
         var estimate = pricing.EstimateRequest(call.Model, prompt - cached, output, cached, 0, prompt,
             DateTimeOffset.FromUnixTimeMilliseconds(call.HappenedAtMs).UtcDateTime);
+        // A seeded short-context tariff cannot price a long-context request;
+        // the provider reports it as incomplete instead of a short-context amount.
+        if (estimate.IncompleteReason is { } incomplete)
+            return (call.ServiceTier is null ? "unknown-service-tier" : incomplete, null, null);
         if (!estimate.ModelKnown || estimate.PriceBasis is not { Currency: "USD" } basis)
             return (estimate.Status.ToString(), null, null);
         if (basis.Unconfirmed) return ("unconfirmed-tariff", null, null);
         if (call.ServiceTier is null) return ("unknown-service-tier", null, null);
-        // The local seeds document the threshold without providing a computable tier.
-        if (prompt > 272_000 && basis.Note?.StartsWith("Standard short-context API tariff", StringComparison.Ordinal) == true)
-            return ("unsupported-long-context", null, null);
         var evidence = new ModelCallPriceEvidence(TokenEconomyPriceProvider.Version, "response-time-fallback",
             basis.Currency, basis.ValidFrom, basis.Source, basis.InputPerMillion, basis.CacheReadPerMillion,
             basis.OutputPerMillion, estimate.InputUsd, estimate.CacheReadUsd, estimate.OutputUsd);

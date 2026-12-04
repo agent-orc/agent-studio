@@ -1,3 +1,4 @@
+import { EvidenceRouteFocusService } from '../../services/evidence-route-focus.service';
 import {
   ChangeDetectionStrategy,
   Component,
@@ -7,7 +8,7 @@ import {
   inject,
   input,
   output,
-  signal, effect,
+  signal, effect, untracked,
   OnDestroy,
   ViewChild, ViewEncapsulation,
 } from '@angular/core';
@@ -593,6 +594,13 @@ export class TaskDetailComponent implements OnDestroy {
         },
       });
     }
+  });
+
+  private readonly evidenceRoute = inject(EvidenceRouteFocusService);
+  private readonly routedRun = computed(() => this.evidenceRoute.task(this.detail().info, 'run'));
+  private readonly evidenceRouteEffect = effect(() => {
+    const run = this.routedRun();
+    if (run) untracked(() => this.openReviewAttempt(run));
   });
 
   private routeInspectorEffect = effect(() => {

@@ -141,6 +141,14 @@ public sealed partial class GitWorkspace
     public SalvageReconciliationResult? PickupReconciliation => _pickupReconciliation;
     public PushProtectionCause? PushProtectionRecovery => _pushProtectionRecovery;
     public ContinuationMergePreparation? ContinuationPreparation { get; private set; }
+    internal WorkContainers.WorkContainerSourceLineage ContainerSourceLineage()
+    {
+        if (ContinuationPreparation is { Outcome: ContinuationMergePreparationOutcome.Conflicted })
+            throw new InvalidOperationException("An active continuation merge requires its prepared worktree and index.");
+        return new(WorkBranch, IntegrationBranchRef, ContinuationPreparation?.DeliverySha ?? _continuationBaseSha,
+            ContinuationPreparation?.IntegrationSha);
+    }
+
     private string PushProtectionMarkerPath => WorktreeLeasePath + ".push-protection.json";
     private string RetainedWorktreeMarkerPath => WorktreeLeasePath + ".retained.json";
     private string CleanupPendingPath => WorktreeLeasePath + ".cleanup-pending.json";
@@ -800,6 +808,23 @@ public sealed partial class GitWorkspace
 
     private static bool SameRemote(string actual, string expected) =>
         string.Equals(actual.Trim().TrimEnd('/'), expected.Trim().TrimEnd('/'), StringComparison.Ordinal);
+
+    internal static async Task<bool> IsProjectCacheWarmAsync(
+        RunnerOptions options, string projectId, string origin, string integrationRef,
+        string expectedCommit, CancellationToken ct)
+    {
+        var cache = Path.Combine(CachePathForProject(options.WorkDir, projectId), "repo");
+        if (!Directory.Exists(Path.Combine(cache, ".git"))) return false;
+
+        var configured = await ProcessRunner.RunAsync("git",
+            ["config", "--local", "--get-all", "remote.origin.url"], cache, ct: ct);
+        if (!configured.Success || !SameRemote(configured.StdOut, origin)) return false;
+
+        var trackingRef = $"refs/remotes/origin/{ToBranchName(integrationRef)}";
+        var local = await ProcessRunner.RunAsync("git",
+            ["rev-parse", "--verify", trackingRef + "^{commit}"], cache, ct: ct);
+        return local.Success && local.StdOut.Trim().Equals(expectedCommit, StringComparison.OrdinalIgnoreCase);
+    }
 
     private async Task ConfigureOriginAsync(CancellationToken ct)
     {
@@ -1672,24 +1697,70 @@ public sealed partial class GitWorkspace
         var refspec = $"{expectedHead}:{remoteRef}";
         IReadOnlyList<string> args = ["push", "origin", refspec];
         var pushRemote = _gitPushRemote ?? RegisteredRepositoryUrl();
-        var splitRemote = HasDistinctPushRemote;
-        for (var attempt = 1; ; attempt++)
+        // Store progress in worktree metadata so both durable recovery and
+        // compatibility finalization can resume it without touching the checkout.
+        string? checkpoint = null;
+        PushFailureCheckpoint? failure = null;
+        if (HasFencedGeneration)
         {
-            var result = await ProjectGitAsync(args, RepoPath, ct);
-            if (result.Success)
+            var gitDir = (await Git(["rev-parse", "--absolute-git-dir"], RepoPath, ct)).StdOut.Trim();
+            var key = WireDigest.Hash($"{ResultPushReceipt.RepositoryKey(pushRemote)}\n{refspec}");
+            checkpoint = Path.Combine(gitDir, $"agent-studio-push-{key}.json");
+            try
             {
-                RequireExpectedHead(await ReadPublishedRefAsync(remoteRef, expectedHead, ct));
-                return;
+                failure = JsonSerializer.Deserialize<PushFailureCheckpoint>(
+                    await File.ReadAllTextAsync(checkpoint, ct))
+                    ?? throw new InvalidDataException("Push retry checkpoint is empty.");
+                if (failure.Attempts < 1 || failure.Attempts > RepositoryPushRecoveryPolicy.Delays.Count + 1)
+                    throw new InvalidDataException("Push retry checkpoint has an invalid attempt count.");
+            }
+            catch (FileNotFoundException)
+            {
+                // Older worktrees have no checkpoint until their first refusal.
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                throw new RepositoryPushFailedException(
+                    $"Could not read the push retry checkpoint for {remoteRef}.",
+                    retryable: true, remoteOutcomeKnown: false, ex);
+            }
+        }
+
+        for (var attempt = failure?.Attempts ?? 1; ; attempt++)
+        {
+            if (failure is null)
+            {
+                var result = await ProjectGitAsync(args, RepoPath, ct);
+                if (result.Success)
+                {
+                    RequireExpectedHead(await ReadPublishedRefAsync(remoteRef, expectedHead, ct));
+                    return;
+                }
+
+                var output = GitOutput(result);
+                failure = new PushFailureCheckpoint(attempt, result.ExitCode, RedactGitOutput(output),
+                    RepositoryPushRecoveryPolicy.Refusal(output));
+                var delaySeconds = RepositoryPushRecoveryPolicy.NextDelay(failure.Retryable, attempt - 1)?.TotalSeconds ?? 0;
+                var eventLine = $"worktree-push-refused task={_safeTaskKey} refspec={refspec} attempt={attempt} " +
+                    $"exitCode={failure.ExitCode} delaySeconds={delaySeconds} error={OneLine(failure.Message)}";
+                _log(eventLine);
+                if (checkpoint is not null && failure.Retryable)
+                {
+                    try
+                    {
+                        DurableRunOutbox.WriteAtomic(checkpoint, JsonSerializer.Serialize(failure));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        throw new RepositoryPushFailedException(
+                            $"Could not save the push retry checkpoint for {remoteRef}.",
+                            retryable: true, remoteOutcomeKnown: false, ex);
+                    }
+                }
+                PushRefusalRecorded?.Invoke("[runner] " + eventLine);
             }
 
-            var output = GitOutput(result);
-            var safeOutput = RedactGitOutput(output);
-            var delay = RepositoryPushRecoveryPolicy.NextDelay(output, attempt - 1);
-            var eventLine = $"worktree-push-refused task={_safeTaskKey} refspec={refspec} attempt={attempt} " +
-                $"exitCode={result.ExitCode} delaySeconds={delay?.TotalSeconds ?? 0} error={OneLine(safeOutput)}";
-            _log(eventLine);
-            PushRefusalRecorded?.Invoke("[runner] " + eventLine);
-
+            var delay = RepositoryPushRecoveryPolicy.NextDelay(failure.Retryable, attempt - 1);
             if (delay is { } wait)
                 await PushRecovery.DelayAsync(wait, ct);
 
@@ -1709,7 +1780,7 @@ public sealed partial class GitWorkspace
                     _log($"worktree-push-proof-unavailable ref={remoteRef} error={proofFailure}");
                     // Ref lookups have their own budget. Keep the push count
                     // tied to actual writes, even during a read outage.
-                    if (RepositoryPushRecoveryPolicy.NextDelay(output, proofRetry) is not { } proofWait)
+                    if (RepositoryPushRecoveryPolicy.NextDelay(failure.Retryable, proofRetry) is not { } proofWait)
                         break;
                     await PushRecovery.DelayAsync(proofWait, ct);
                 }
@@ -1717,7 +1788,7 @@ public sealed partial class GitWorkspace
             if (string.Equals(remoteHead, expectedHead, StringComparison.OrdinalIgnoreCase))
             {
                 await RecordResultPushAsync(pushRemote, remoteRef, expectedHead, ResultPushCustody.IntendedRefVerified);
-                if (splitRemote)
+                if (HasDistinctPushRemote)
                     RequireExpectedHead(await RemoteRefHeadAsync(remoteRef, ct));
                 _log($"worktree-push-ref-confirmed ref={remoteRef} sha={expectedHead} attempt={attempt}");
                 return;
@@ -1726,21 +1797,21 @@ public sealed partial class GitWorkspace
             var conflict = immutable && remoteHead is not null;
             if (delay is null || conflict || proofFailure is not null)
             {
-                var retryable = RepositoryPushRecoveryPolicy.IsRetryable(output);
-                if (!retryable || proofFailure is null)
+                if (!failure.Retryable || proofFailure is null)
                 {
-                    var refusal = conflict ? ResultPushRefusal.RefConflict : RepositoryPushRecoveryPolicy.Refusal(output);
+                    var refusal = conflict ? ResultPushRefusal.RefConflict : failure.Refusal;
                     await RecordResultPushAsync(pushRemote, remoteRef, expectedHead, custody, refusal,
-                        result.ExitCode, attempt - 1);
+                        failure.ExitCode, attempt - 1);
                 }
                 var detail = conflict ? $" Immutable ref resolves to {remoteHead}, expected {expectedHead}." : "";
                 if (proofFailure is not null) detail += $" Remote ref check failed: {proofFailure}";
                 throw new RepositoryPushFailedException(
                     $"git {string.Join(' ', args)} failed after {attempt} push attempt{(attempt == 1 ? "" : "s")} " +
-                    $"(exit {result.ExitCode}).{detail}{Environment.NewLine}{safeOutput}",
-                    retryable,
+                    $"(exit {failure.ExitCode}).{detail}{Environment.NewLine}{failure.Message}",
+                    failure.Retryable,
                     remoteOutcomeKnown: proofFailure is null);
             }
+            failure = null;
         }
 
         void RequireExpectedHead(string? published)
@@ -1750,6 +1821,12 @@ public sealed partial class GitWorkspace
                     $"Registered project repository ref '{remoteRef}' resolved to " +
                     $"'{published ?? "missing"}' after push, expected '{expectedHead}'.");
         }
+    }
+
+    private sealed record PushFailureCheckpoint(
+        int Attempts, int ExitCode, string Message, ResultPushRefusal Refusal)
+    {
+        public bool Retryable => Refusal == ResultPushRefusal.TransientRetriesExhausted;
     }
 
     private async Task<string?> ReadPublishedRefAsync(string targetRef, string head, CancellationToken ct)

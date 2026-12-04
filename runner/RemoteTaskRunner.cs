@@ -702,7 +702,7 @@ public sealed class RemoteTaskRunner
                     heartbeatTask = heartbeat.RunAsync(stopRun, heartbeatShutdown.Token);
                 }
             }
-            var resumedMechanical = latest?.InputSessionId is not null;
+            var resumedMechanical = latest is { InputSessionId: not null, MechanicalDelta: not null };
             var mechanicalFallbackReason = outcome.Kind == RunOutcomeKind.MechanicalFallback
                 ? outcomeDecision.Detail
                 : MechanicalRoundFallbackPolicy.Reason(
@@ -1353,7 +1353,8 @@ public sealed class RemoteTaskRunner
             : new WorkContainerGrant(await _client.GetHostAllocationVersionAsync(_options.Hostname, ct),
                 _client.AcknowledgedWorkAllocationVersion, WorkContainerShadow.ProvisionalGrantHalfCores);
         var receipt = await RunClaimedGitReadAsync(slot, workspace.RepositoryUrl, workspace.BaseSha, settings,
-            new CliWorkContainerRuntime(settings.Runtime, launcher), image, grant, ct);
+            new CliWorkContainerRuntime(settings.Runtime, launcher), image, grant, ct,
+            sourceLineage: workspace.ContainerSourceLineage(), prepareProject: true);
         ct.ThrowIfCancellationRequested();
         if (receipt.Outcome != "succeeded" || !receipt.ShaVerified || !receipt.CleanupVerified
             || receipt.SecretDeletionStatus != "container-tmpfs-removed")
@@ -1363,7 +1364,7 @@ public sealed class RemoteTaskRunner
     internal Task<WorkContainerReceipt> RunClaimedGitReadAsync(PersistedRunnerSlot slot,
         string? repositoryUrl, string? exactSha, WorkContainerSettings settings, IWorkContainerRuntime runtime,
         string image, WorkContainerGrant grant, CancellationToken ct, Func<HostMemory>? readMemory = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, WorkContainerSourceLineage? sourceLineage = null, bool prepareProject = false)
     {
         if (_options.Role != "coding" || slot.Lease.Hostname != _options.Hostname
             || GitHubRepositoryName.TryParse(repositoryUrl) is not { } repository || exactSha is null)
@@ -1373,7 +1374,11 @@ public sealed class RemoteTaskRunner
         var attempt = new WorkContainerAttempt(_options.Hostname, _options.Role, slot.AttemptId,
             slot.Lease.LeaseId, slot.Lease.FencingToken,
             slot.Lease.AuthorityEpoch > 0 ? slot.Lease.AuthorityEpoch : slot.Lease.FencingToken,
-            RepositoryIdentityContract.FromUrl(repository.CloneUrl)!, repository.CloneUrl, exactSha, ["/bin/true"]);
+            RepositoryIdentityContract.FromUrl(repository.CloneUrl)!, repository.CloneUrl, exactSha, ["/bin/true"])
+        {
+            SourceLineage = sourceLineage,
+            PrepareProject = prepareProject,
+        };
         return new WorkContainerExecutor(runtime, settings, readMemory, clock, _log,
             _client.CreateClaimGitCredentialSource(slot)).RunAsync(attempt, image, grant, ct);
     }
@@ -1593,6 +1598,28 @@ public sealed class RemoteTaskRunner
                 $"[runner] mechanical-continuation decision={slot.ResumeDecision} reason={slot.ResumeRejectionReason ?? "none"} " +
                 $"inputSession={slot.InputSessionId ?? "none"}");
         }
+        else if (runSpec?.FollowUp?.SavedReason == FollowUpDeliveryDto.DiagnosticRecoveryReason)
+        {
+            var previous = slot.PreviousSession;
+            if (previous is { ResultRef: { } reference, ResultSha: { } sha } &&
+                previous.Model == invocation.Model && previous.ThinkingLevel == runSpec.ThinkingLevel &&
+                string.Equals(workspace.BaseSha, sha, StringComparison.OrdinalIgnoreCase))
+            {
+                var continuation = await MechanicalSessionContinuation.DecideAsync(slot, workspace, invocation.CliType,
+                    CodingAgentRunner.Model.CliContextModes.Normalize(runSpec.ContextMode), _options.Hostname, shutdown,
+                    diagnostic: new(sha, reference, sha, [], string.Empty, string.Empty));
+                slot = _state.Save(slot with
+                {
+                    InputSessionId = continuation.SessionId,
+                    ResumeDecision = continuation.SessionId is null ? "fresh-run" : "resumed-diagnostic",
+                    ResumeRejectionReason = continuation.Reason,
+                });
+            }
+            else
+                slot = _state.Save(slot with { InputSessionId = null, ResumeDecision = "fresh-run",
+                    ResumeRejectionReason = "diagnostic-route-or-result-changed" });
+            shipper.Add("system", $"[runner] diagnostic-continuation decision={slot.ResumeDecision} reason={slot.ResumeRejectionReason ?? "none"}");
+        }
         if (needsConflictEdits)
         {
             // An already queued delta can still contain the former full-build instructions.
@@ -1679,15 +1706,15 @@ public sealed class RemoteTaskRunner
         try
         {
             _log($"coding-emergency-limit task={taskKey} attempt={slot.AttemptId} "
-                + $"seconds={EffectiveRunTimeoutSeconds(runSpec, slot.InputSessionId is not null) ?? _options.RunTimeoutSeconds} "
-                + $"source={(slot.InputSessionId is null ? runSpec?.RunTimeoutSource : "mechanical-resume") ?? "runner-default"}");
+                + $"seconds={EffectiveRunTimeoutSeconds(runSpec, mechanicalPrompt is not null) ?? _options.RunTimeoutSeconds} "
+                + $"source={(mechanicalPrompt is null ? runSpec?.RunTimeoutSource : "mechanical-resume") ?? "runner-default"}");
             process = DurableAgentProcess.Start(
                 _options, slot.WorkerDirectory, workspace.RepoPath, prompt, resultsDir,
                 runSpec: runSpec,
                 runId: slot.AttemptId,
                 resumeSessionId: slot.InputSessionId,
                 cleanContextKey: taskKey,
-                tokenCeiling: slot.InputSessionId is null ? null : MechanicalSessionResumePolicy.TokenCeiling,
+                tokenCeiling: mechanicalPrompt is null ? null : MechanicalSessionResumePolicy.TokenCeiling,
                 timeoutSeconds: EffectiveRunTimeoutSeconds(runSpec, mechanicalResume: false),
                 tokenBaseline: slot.InputSessionId is null ? null : slot.PreviousSession?.TotalTokens,
                 mechanicalResume: mechanicalPrompt is null ? null : new DetachedMechanicalResume(
@@ -1938,7 +1965,10 @@ public sealed class RemoteTaskRunner
                             && RunnerModelAcceptanceProbe.IsModelRejection(processResult, invocation.Model))
                         {
                             RunnerModelAcceptanceProbe.Shared.RecordRejection(invocation.CliType, invocation.Model,
-                                RunnerModelAcceptanceProbe.IsAccountRestriction(processResult, invocation.Model));
+                                RunnerModelAcceptanceProbe.IsAccountRestriction(processResult, invocation.Model),
+                                RunnerModelAcceptanceProbe.ProbeDetail(processResult, invocation.Model,
+                                    ProviderAccessClassifier.ClassifyRun(processResult.ExitCode,
+                                        processResult.StdOut, processResult.StdErr)));
                             var recorded = await _client.PostModelSelectionEventAsync(new
                             {
                                 id = TaskServerClient.NewModelSelectionId(), at = DateTimeOffset.UtcNow,
@@ -2991,7 +3021,7 @@ public sealed class RemoteTaskRunner
     {
         if (outbox is not null)
         {
-            outbox.RecordResultPush(receipt);
+            await outbox.RecordResultPushAsync(receipt);
             return;
         }
 

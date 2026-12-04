@@ -1,3 +1,5 @@
+using AgentStudio.Pipeline;
+
 namespace AgentStudio.Runner;
 
 /// <summary>
@@ -22,6 +24,7 @@ public sealed class RunLeaseService
 
     private readonly AttemptAuthorityService _authority;
     private readonly Func<DateTime> _utcNow;
+    private readonly IntegrationConflictOwnership? _conflicts;
 
     [Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
     public RunLeaseService(ILogger<RunLeaseService> logger, AttemptAuthorityService authority)
@@ -29,9 +32,11 @@ public sealed class RunLeaseService
     {
     }
 
-    internal RunLeaseService(ILogger<RunLeaseService> logger, AttemptAuthorityService authority, Func<DateTime>? utcNow)
+    internal RunLeaseService(ILogger<RunLeaseService> logger, AttemptAuthorityService authority,
+        Func<DateTime>? utcNow, IntegrationConflictOwnership? conflicts = null)
     {
         _authority = authority;
+        _conflicts = conflicts;
         _utcNow = utcNow ?? (() => DateTime.UtcNow);
     }
 
@@ -42,6 +47,17 @@ public sealed class RunLeaseService
             Microsoft.Extensions.Logging.Abstractions.NullLogger<AttemptAuthorityService>.Instance,
             _utcNow);
     }
+
+    internal string? ConflictHold(TaskInfo card, string branch)
+        => _conflicts?.ClaimHold(card, branch);
+
+    internal RunLeaseResponse GuardClaim(TaskInfo card, string branch, Func<RunLeaseResponse> acquire)
+        => _conflicts?.Acquire(card, branch, acquire,
+            prior => _authority.GetRun(prior.AttemptId) is not { State: AttemptLifecycleState.Leased, Lease: { } lease }
+                || lease.ExpiresAt <= _utcNow(),
+            lease => Release(new RunLeaseReleaseRequest(lease.TaskKey, lease.LeaseId, lease.FencingToken,
+                lease.RunnerId, lease.AttemptId, lease.AuthorityEpoch, $"conflict-claim-refused:{lease.LeaseId}")))
+            ?? acquire();
 
     public RunLeaseResponse TryAcquire(RunLeaseAcquireRequest request)
     {

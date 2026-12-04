@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AgentRunner;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
@@ -425,6 +426,8 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\nTest Run Failed.\nasserted content\n  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 11")]
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\nasserted content\n  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 11")]
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\nTest Run Failed.\n  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 11")]
+    [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\nTest Run Failed.\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n   at Product.Tests.A()")]
+    [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\nTest Run Failed.\n  Skipped Product.Tests.C [1 ms]\n  Standard Error Messages:\n   at Product.Tests.A() in /review/repository/test.cs:line 11")]
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\n  Skipped Product.Tests.C [1 ms]\n   at Product.Tests.A() in /review/repository/test.cs:line 11")]
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n sibling output\nTest Run Failed.\n   at Product.Tests.A()")]
     [InlineData("  Stack Trace:\n   at Product.Tests.A() in /review/repository/test.cs:line 10\n  Passed Product.Tests.B [1 ms]\n  Standard Output Messages:\n   at Product.Tests.B()\n\n   at Product.Tests.A()")]
@@ -449,6 +452,25 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         Assert.Equal(expected, Fingerprint("", detailed));
         Assert.Null(Fingerprint(detailed + detailed));
         Assert.Null(Fingerprint(detailed, detailed));
+    }
+
+    [Theory]
+    [InlineData("Passed", "Failed Product.Tests.A [1 ms]\n  Error Message:")]
+    [InlineData("Skipped", "Product.Tests.A [FAIL]")]
+    public void Assertion_fingerprints_ignore_selected_headings_printed_by_siblings(string result, string header)
+    {
+        var diagnostic = header + "\nAssert.True() Failure\n  Stack Trace:\n"
+            + "   at Product.Tests.A() in /review/repository/test.cs:line 10";
+        var sibling = $"  {result} Product.Tests.B [1 ms]\n  Standard Output Messages:\n"
+            + " " + diagnostic.Replace("\n", "\n ", StringComparison.Ordinal) + "\n\n";
+        static string? Fingerprint(string output) => ReviewTestFailureAttribution.AssertionFingerprint(
+            "/review", "verify", "Product.Tests.A", new(1, output, ""));
+
+        var expected = Fingerprint(diagnostic);
+        Assert.NotNull(expected);
+        Assert.Equal(expected, Fingerprint(sibling + diagnostic));
+        Assert.Equal(expected, Fingerprint(diagnostic + "\n" + sibling));
+        Assert.Null(Fingerprint(sibling));
     }
 
     [Fact]
@@ -599,7 +621,7 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
               printf '  Failed Product.Tests.A [1 ms]\n  Error Message:\nAssert.Equal() Failure: expected 204, actual %s\n' "$actual"
               printf '  Stack Trace:\n   at Product.Tests.A() in %s/test.cs:line 10\n' "$PWD"
               if [ 'CONTROL' = passing-sibling-output ]; then
-                printf '  Passed Product.Tests.Passing [1 ms]\n  Standard Output Messages:\n Test Run Failed.\n Passed Product.Tests.Other [1 ms]\n   at Product.Tests.Passing() in %s/test.cs:line 20\n\n' "$PWD"
+                printf '  Passed Product.Tests.Passing [1 ms]\n  Standard Output Messages:\n Test Run Failed.\n Passed Product.Tests.Other [1 ms]\n Failed Product.Tests.A [1 ms]\n   at Product.Tests.Passing() in %s/test.cs:line 20\n\n' "$PWD"
               fi
               if [ 'CONTROL' = ambiguous-stack-after-sibling ]; then
                 printf '  Passed Product.Tests.Passing [1 ms]\nTest Run Failed.\n  Stack Trace:\n   at Product.Tests.A() in %s/test.cs:line 11\n' "$PWD"
@@ -3240,6 +3262,80 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
             item.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal) && item.ExitCode == 1);
         Assert.Empty(Directory.EnumerateFiles(
             workspace.BaselineCacheRoot, "*.json", SearchOption.AllDirectories));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Unreadable_baseline_requires_a_completed_retry_on_the_frozen_candidate(bool mutateRetryBuild)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        await SeedOriginWithFilesAsync(new Dictionary<string, string> { [".gitignore"] = "bin/\n" });
+        var (baselineSha, subjectSha) = await SeedSubjectBranchAsync();
+        var build = new ReviewCommandDto("verify-1", "build", PosixShell.RequirePath(),
+            ["-c", ": 'dotnet build'; cp product.txt bin/compiled"
+                + (mutateRetryBuild
+                    ? " && { if [ -f ../candidate-ran ] && grep -q subject product.txt; then " +
+                      "printf 'changed subject\\n' > product.txt; fi; }"
+                    : "")]);
+        var preparation = new ReviewPreparationCommandDto(
+            "prepare-bin", PosixShell.RequirePath(), ["-c", "mkdir -p bin"]);
+        var command = BaselineCommand(
+            ": 'dotnet test --no-build'; " +
+            "if ! grep -q subject bin/compiled; then " +
+            "printf '  Passed Product.Tests.Other [1 ms]\\n'; exit 1; fi; " +
+            "if [ -f ../candidate-ran ]; then printf 'Total tests: 1\\n'; exit 0; fi; " +
+            "touch ../candidate-ran; printf 'stale build output\\n' > bin/compiled; " +
+            "printf '  Failed Product.Tests.Example [1 ms]\\n'; exit 1",
+            reportPassingTest: false);
+        var fakeCodex = Path.Combine(_root, "fake-codex.sh");
+        await File.WriteAllTextAsync(fakeCodex, """
+            #!/bin/sh
+            printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=pass; summary=Reviewed the source.]]"}}'
+            """);
+        File.SetUnixFileMode(fakeCodex, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var aspect = new ReviewCommandDto("aspect-code-quality", "code-quality", "codex", [],
+            TimeoutSeconds: 30, ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Review the delivery.",
+            CliType: CliSelection.CodexCli, Model: "gpt-5.4-mini", ThinkingLevel: "high");
+        var (workspace, subject) = Workspace(
+            "attempt-unreadable-baseline", subjectSha, [build, command, aspect], 26219,
+            resultRef: "refs/heads/task/new-failure", integrationRef: "refs/heads/main",
+            preparation: [preparation], codexCliBin: fakeCodex, deliveryRange: new(baselineSha));
+        await workspace.PrepareAsync(null!, default);
+
+        if (mutateRetryBuild)
+        {
+            var failure = await Assert.ThrowsAsync<ReviewInfrastructureException>(
+                () => workspace.ExecutePlanAsync(default));
+            Assert.Equal("CommandSubjectMismatch", failure.Classification);
+            Assert.DoesNotContain(failure.Evidence!.Commands, item => item.StepId == command.StepId
+                && item.WorkspaceRole == "candidate");
+            return;
+        }
+
+        var evidence = await workspace.ExecutePlanAsync(default);
+
+        Assert.Equal("Pass", evidence.Outcome);
+        Assert.False(evidence.Workspace.DirtyAfter);
+        var verdict = Assert.Single(evidence.Verdicts, item => item.Aspect == command.Aspect);
+        Assert.Equal("BaselineUnavailableCandidatePassed", verdict.Classification);
+        Assert.Contains("Baseline unavailable, candidate passed", verdict.Summary, StringComparison.Ordinal);
+        var candidate = Assert.Single(evidence.Commands, item => item.StepId == command.StepId
+            && item is { Phase: "verification", WorkspaceRole: "candidate" });
+        Assert.Equal(0, candidate.ExitCode);
+        Assert.True(candidate.RetryPerformed);
+        Assert.Null(candidate.BaselineExitCode);
+        Assert.Equal(subjectSha, candidate.HeadBefore);
+        Assert.Equal((await GitAsync(Path.Combine(_root, "seed"), "rev-parse", $"{subjectSha}^{{tree}}")).StdOut.Trim(),
+            candidate.TreeBefore);
+        Assert.Contains(evidence.Commands, item => item.StepId == preparation.StepId
+            && item.WorkspaceRole == ReviewRepeatFilterPolicy.CandidateReportRetryRolePrefix + command.StepId);
+        Assert.Contains(evidence.Commands, item => item is { WorkspaceRole: "candidate-report-first", ExitCode: 1 });
+        Assert.Equal(2, evidence.Commands.Count(item => item.StepId == command.StepId
+            && item.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal) && item.ExitCode == 1));
+        Assert.Contains(evidence.Verdicts, item => item.Aspect == aspect.Aspect && item.Status == "pass");
+        Assert.Equal("Pass", ReviewMeasurementPolicy.NormalizeReport(Report(evidence, workspace), subject.Plan).Outcome);
+        Assert.Empty(Directory.EnumerateFiles(workspace.BaselineCacheRoot, "*.json", SearchOption.AllDirectories));
     }
 
     [Fact]

@@ -35,6 +35,7 @@ instead of creating a new article.
 | `author`, `authors` | The principal of a revision, set by Studio from the authenticated caller, an optional persona name, persona id and role id. `authors` lists every distinct author. Old articles without ids remain readable. The orchestrator may publish with a persona name and no role id until persona records exist. |
 | `sources` | Up to 100 `{ kind, ref }` entries with kind `card`, `dossier` or `batch`. |
 | `items` | Up to eight scored editorial findings, stored with each revision. |
+| `dailyContributions` | Optional workspace-public evidence for the daily lead, stored with the revision. |
 | `leadImportance` | The highest item importance in the revision shown, or `null` if the revision has no items. The list shows the current revision's score. |
 | `createdAt`, `updatedAt`, `revision` | `updatedAt` and `revision` change with every content update. |
 | `pinned`, `archivedAt` | Flags. Changing them appends no revision and leaves `updatedAt` alone. |
@@ -97,7 +98,7 @@ The store is not proxied to a standalone Task Server.
 | `GET /api/magazine?scope=<scope>[&includeArchived=true]` | `magazine.read` | `{ scope, articles }`, with `leadImportance` and without bodies or items, pinned first, then newest `updatedAt`. Archived articles only with `includeArchived`. |
 | `GET /api/magazine/{scope}/{slug}[?revision=n]` | `magazine.read` | The article with `body`, `bodyFormat: "markdown"`, `items`, `leadImportance`, `revision` (the one shown) and `currentRevision`. `ETag` is the current revision. |
 | `GET /api/magazine/{scope}/{slug}/history` | `magazine.read` | `{ scope, slug, currentRevision, revisions }`, newest first, without bodies. |
-| `PUT /api/magazine/{scope}/{slug}` | `magazine.write` | Upsert. The body is `{ title, summary, body, kind, persona?, personaId?, roleId?, sources?, items? }`. 201 on create, 200 on update. |
+| `PUT /api/magazine/{scope}/{slug}` | `magazine.write` | Upsert. The body is `{ title, summary, body, kind, persona?, personaId?, roleId?, sources?, items?, dailyContributions? }`. 201 on create, 200 on update. |
 | `POST /api/magazine/{scope}/{slug}/pin` | `magazine.write` | `{ pinned }`, default `true`. |
 | `POST /api/magazine/{scope}/{slug}/archive` | `magazine.write` | `{ archived }`, default `true`. `false` restores the article. |
 
@@ -183,15 +184,39 @@ acceptance authority.
 The header Magazine action opens the installation scope. Workspace rows in
 the Explorer open their scope, and the project hub Magazine rail opens the
 project scope. Installation and workspace views list the visible scopes below
-them. Lists put pinned articles first, then order by update time. A browser
-remembers the latest revision opened for each article and marks a later
-revision as updated. The list and article heading show lead importance on a
+them. Lists put pinned articles first, then order by update time. Studio
+shows **New** when the reader has no saved revision and **Updated** when the
+head is newer than the highest revision the reader opened. Opening an older
+pinned version records only that version, so a newer head can remain
+**Updated**. The list and article heading show lead importance on a
 0 to 100 scale, or `Unscored` for an article with no score. Findings follow
 the displayed revision in descending importance and include the rationale,
 evidence, proposal and Owner flag. An article also shows its sources and
 read-only revision history. Studio renders its Markdown without raw HTML and
 resolves references against the viewer's available cards, Dossiers and
 projects. Unresolved references remain text.
+
+### Reader state
+
+`GET /api/magazine?scope=<scope>&includeReadState=true` returns the usual list
+and a `readState` map from visible article slugs to the highest opened
+revision. After the reader displays an article, Studio sends its displayed
+revision to `POST /api/magazine/{scope}/{slug}/read-state` as
+`{"revision": 2}`. The response returns the saved revision. Repeated and
+out-of-order acknowledgements preserve the highest value. A revision must
+exist in the article's committed history. If the acknowledgement fails,
+reopening the article tries again. List and article GETs have no effect on
+the cursor, and acknowledgements have no effect on article history or owner
+actions.
+
+Both routes enforce `magazine.read` for the canonical scope. The browser
+acknowledgement uses normal session CSRF protection. Reader responses send
+`Cache-Control: no-store`. Studio keys the state by stable session
+user ID, canonical scope and slug under
+`<TaskRepository>/.magazine/.read-state/users/`. The principal-free local
+profile uses `.read-state/local/`. Other callers without a human session
+receive an empty map and cannot acknowledge. Legacy browser storage is
+ignored.
 
 ### Studio article links
 
@@ -220,7 +245,8 @@ history traversal. [Studio route formatter](../../../frontend/src/app/features/s
 - Operator agent holds both. This is how the orchestrator agent's API token
   publishes.
 - Viewer, Product (`contributor`) and Approver hold `magazine.read`. The
-  Product route allowlist (`ContributorAccessPolicy`) admits the magazine reads.
+  Product route allowlist (`ContributorAccessPolicy`) admits the magazine reads
+  and reader acknowledgements.
 - An API token with the `viewer` role cannot publish: 403 `permission-denied`.
 
 The middleware addresses `project:<id>` routes to that project, so a
@@ -242,7 +268,7 @@ operation, which is a T2 change by the Owner. API tokens publish today.
 ## Audit
 
 API-token calls are audited by the access middleware like every bearer
-call. In addition, every successful write appends an `operator` stream
+call. In addition, every successful article write appends an `operator` stream
 entry to the control plane audit:
 
 - operation `magazine.article.upsert`, outcome `created` or `updated`, target `scope/slug@revision`;
@@ -305,9 +331,17 @@ routes are `GET /api/workspaces/{id}/personas/issues`,
 `GET /api/workspaces/{id}/personas/issues/{issueId}` and
 `GET /api/workspaces/{id}/personas/issues/{issueId}/export`. The Owner-only
 `POST /api/workspaces/{id}/personas/issues/compose?daily=true` creates a due
-brief. The Studio viewer is `#/workspace/team/magazine`, and the Team page
-links the newest three. Export is standalone article HTML with light, dark
-and print styles for browser PDF output. Sending is disabled; the summary
+brief. The Studio viewer uses `#/workspace/team/magazine?workspace=<id>&issue=<issueId>`.
+Team and the workspace Magazine link the newest three weekly editions using
+the issue's report and finding counts. Team shows the list even when the
+workspace has no active personas. The archive also includes daily editions.
+
+For a report-led weekly snapshot, the backend supplies the lead and article
+order. The cover shows up to three reports, followed by ordered contents,
+owner requests, Critical overflow, and persona sections. The article reader
+opens the cited revision and can return to the same edition. Earlier item-led
+issues keep their original layout. Export is standalone article HTML with
+light, dark and print styles for browser PDF output. Sending is disabled; the summary
 renderer contains only the masthead, coverage, front-page titles, importance
 numbers and an HTTPS sign-in link.
 
@@ -366,3 +400,48 @@ returns standalone slide HTML with arrow-key navigation and print styling, or
 a 16:9 PDF with one page per slide. The stakeholder export uses generic item
 labels and omits notes, bodies, host names and monetary costs. PPTX is outside
 this slice.
+
+## Workspace daily lead (ED-09)
+
+The existing issue sweep and `POST /api/workspaces/{id}/personas/issues/compose?daily=true`
+use the workspace usage timezone. The `daily-yyyy-MM-dd` issue becomes due at
+07:00 local time. Each cutoff is converted separately to UTC, so the daily
+interval can span 23 or 25 hours. The interval excludes the previous cutoff
+and includes the current cutoff. Persona activation is optional.
+
+Composition creates `workspace:<id>/daily-lead-yyyy-MM-dd@1` as a
+`decision-brief` and stores that exact citation on the daily issue. The dated
+slug is reserved for automatic creation. A retry after the article head has
+been committed reuses revision 1. Already-published issues retain their
+original contents and citations, including issues published before this
+feature. The issue displays the lead inline before other stories and links
+to the same revision in the Magazine reader. Both article reads enforce
+Magazine read access. The HTML export includes the brief for an authorized
+reader.
+
+Workspace publishers can add up to 20 `dailyContributions` to a
+`decision-brief` or `report` revision. Each contribution has `kind`,
+`title` and `detail`. The workspace write grant clears only the supplied
+public copy for the workspace audience. Installation and project articles
+are outside this selection.
+
+- A `decision` supplies a `receipt` (DD-07 receipt or audit ID) or a
+  journal `cursor`. Optional fields are `actor`, `reason`, `effect`
+  and `reverses`. A scoped `decided` entry must match both the reference
+  and choice. Use `recordedChoice` when the public detail expands on the
+  journal’s exact choice. Private record text stays in the Decision Desk.
+  Fields without public evidence are reported as unknown. DD-07
+  attachments also let an older free-text revision serve as a citation.
+- A `handoff` supplies the exact DD-08 coding host occurrence in
+  `handoff`, such as `host-onboarding.requested|coding-west`, with its
+  published `subject` and exact instruction in `detail`. The desk
+  confirms the host is configured for a project in the workspace and
+  currently requires an Owner enrollment step. The brief links to the
+  owning flow and shows what completion looks like.
+- A `recommendation` stays pending. A scored finding with `needsOwner`
+  is also a recommendation. An `update` belongs in the chronology.
+  OP-16 briefs supply decision and recommendation copy. A matching journal
+  reference is still required for the daily lead to list a decision as taken.
+
+Opening an issue or a Magazine revision performs read operations. Enrollment
+and other protected actions remain in their owning workflows.
