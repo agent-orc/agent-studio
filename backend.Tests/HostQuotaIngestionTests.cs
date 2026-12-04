@@ -163,7 +163,7 @@ public sealed class HostQuotaIngestionTests : IDisposable
     [Theory]
     [InlineData(0, SelectionOutcome.Refused)]
     [InlineData(1, SelectionOutcome.Primary)]
-    [InlineData(2, SelectionOutcome.Primary)]
+    [InlineData(2, SelectionOutcome.Wait)]
     public void YesterdayFailureCannotBecomeProviderUnavailability(int successes, SelectionOutcome expected)
     {
         var quota = NewService();
@@ -272,8 +272,69 @@ public sealed class HostQuotaIngestionTests : IDisposable
         Assert.Equal(2, evidence.Accounts.Count);
         Assert.All(evidence.Accounts, account => Assert.Null(account.Error));
         Assert.Null(evidence.Snapshot);
-        Assert.Equal(SelectionOutcome.Primary, Select(quota).Outcome);
+        Assert.Equal(SelectionRules.AccountQuota, Select(quota).Rule);
         Assert.NotNull(Assert.Single(quota.GetCached().Snapshots, account => account.Error is not null));
+    }
+
+    [Fact]
+    public void Coding_uses_the_bound_account_and_keeps_the_short_step_reserve()
+    {
+        var quota = NewService();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        quota.IngestHostReading(Reading('a', 90, now));
+        quota.IngestHostReading(Reading('b', 20, now));
+        var shared = new SelectionAccountBinding("codex", new string('a', 64), "shared");
+        var independent = new SelectionAccountBinding("codex", new string('b', 64), "independent");
+        var primary = new SelectionPins("codex", ModelIds.Gpt62Sol, "high", SelectionPinMode.Hard);
+        SelectionResult Plan(string host, SelectionAccountBinding account, string consumer = SelectionConsumers.Coding) =>
+            Select(quota, request: new SelectionRequest
+            {
+                Consumer = consumer, IsExplicitPin = true, Host = new(host), Pins = primary, AccountBindings = [account]
+            });
+
+        foreach (var host in new[] { "host-a", "host-b" })
+        {
+            var wait = Plan(host, shared);
+            Assert.Equal(SelectionOutcome.Wait, wait.Outcome);
+            Assert.Equal(shared, wait.AccountQuota?.Binding);
+            Assert.Equal(ModelIds.Gpt62Sol, wait.Route.Model);
+        }
+        Assert.True(Plan("host-a", shared, SelectionConsumers.ReviewAspect).ShouldLaunch);
+        var selected = Plan("host-c", independent);
+        Assert.True(selected.ShouldLaunch);
+        Assert.Equal(independent, selected.AccountQuota?.Binding);
+        Assert.Equal(now.AddMinutes(10), selected.AccountQuota?.ValidUntil);
+        _clock.Advance(TimeSpan.FromMinutes(10));
+        var stale = Plan("host-c", independent);
+        Assert.Equal(SelectionOutcome.Wait, stale.Outcome);
+        Assert.Equal(SelectionRules.AccountQuota, stale.Rule);
+        Assert.Null(stale.AccountQuota?.ObservedAt);
+    }
+
+    [Fact]
+    public void Strict_account_scope_does_not_borrow_provider_wide_or_other_account_readings()
+    {
+        var quota = NewService();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var fallback = ProviderAccountDigest.Create("codex", null);
+        quota.IngestHostReading(Reading('a', 10, now) with { SubscriptionKey = fallback });
+        var request = new SelectionRequest
+        {
+            IsExplicitPin = true, Pins = new("codex", ModelIds.Gpt62Sol, "high"),
+            Continuation = new("codex", ModelIds.Gpt61Sol, "medium"), AccountBindings = []
+        };
+        foreach (var bindings in new IReadOnlyList<SelectionAccountBinding>[]
+        {
+            [],
+            [new("codex", fallback, "invalid")],
+            [new("codex", new string('b', 64), "missing")],
+        })
+        {
+            var wait = Select(quota, request: request with { AccountBindings = bindings });
+            Assert.Equal(SelectionOutcome.Wait, wait.Outcome);
+            Assert.Equal(SelectionRules.AccountQuota, wait.Rule);
+            Assert.Equal(new SelectionRoute("codex", ModelIds.Gpt61Sol, "medium"), wait.Route);
+        }
     }
 
     [Fact]
@@ -309,7 +370,8 @@ public sealed class HostQuotaIngestionTests : IDisposable
     }
 
     private SelectionResult Select(QuotaService quota, SelectionPinMode pinMode = SelectionPinMode.Preference,
-        Func<string?, QuotaSnapshot?>? snapshotOverride = null)
+        Func<string?, QuotaSnapshot?>? snapshotOverride = null,
+        SelectionRequest? request = null)
     {
         var service = new ModelSelectionService(quota,
             new CliQuotaCapsService(NullLogger<CliQuotaCapsService>.Instance, _config),
@@ -317,7 +379,7 @@ public sealed class HostQuotaIngestionTests : IDisposable
             new CliQuotaWaitPolicyService(NullLogger<CliQuotaWaitPolicyService>.Instance, _config),
             new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, _config),
             timeProvider: _clock);
-        return service.Select(new ModelSelectionCall(new SelectionRequest
+        return service.Select(new ModelSelectionCall(request ?? new SelectionRequest
         {
             Consumer = SelectionConsumers.OneShot("title"),
             IsExplicitPin = true,

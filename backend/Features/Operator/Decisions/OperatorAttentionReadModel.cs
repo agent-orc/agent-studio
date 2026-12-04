@@ -6,11 +6,14 @@ using AgentStudio.Tasks;
 
 namespace AgentStudio.Operator;
 
-public sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publisher, ProjectRegistry projects,
-    TaskScannerService scanner, AttemptAuthorityService attempts, OperatorAttentionDismissals dismissals, AccessSecurityStore access)
+internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publisher, ProjectRegistry projects,
+    TaskScannerService scanner, AttemptAuthorityService attempts, OperatorAttentionDismissals dismissals,
+    DecisionDeskPersonSteps personSteps, AccessSecurityStore access)
 {
     public async Task<OperatorAttentionResponse> Read(HttpContext context, CancellationToken ct)
     {
+        if (personSteps.UsesStandalone)
+            return WithEnrollments(context, personSteps.StandaloneAttention(context).Items);
         var facts = await publisher.CurrentFactsAsync(ct);
         var registry = projects.List();
         var archived = registry.Where(project => project.Archived)
@@ -26,7 +29,12 @@ public sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publish
             project => !archived.Contains(project), board);
         var hidden = dismissals.Hidden();
         var visible = open.Items.Where(item => !hidden.Contains(item.Id))
-            .Select(item => item with { CanDismiss = CanDismiss(context, item.Project) });
+            .Select(item => item with { CanDismiss = !item.RequiresPersonalApproval && CanDismiss(context, item.Project) });
+        return WithEnrollments(context, visible);
+    }
+
+    private OperatorAttentionResponse WithEnrollments(HttpContext context, IEnumerable<OperatorAttentionItem> visible)
+    {
         // Device requests contain machine facts and belong only to the Owner's attention list.
         var enrollments = AccessSecurityEndpoints.FindHuman(context, access, touch: false) is
             { User.Role: StudioRoles.Owner, Session.SecondFactorEnrollmentOnly: false }

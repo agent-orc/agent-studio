@@ -52,8 +52,8 @@ public sealed class OperatorDpopVerifier(int capacity = 100_000)
             var jwk = h.GetProperty("jwk");
             if (!UniqueObject(jwk) || jwk.TryGetProperty("d", out _) || jwk.GetProperty("kty").GetString() != "EC"
                 || jwk.GetProperty("crv").GetString() != "P-256") return "dpop-invalid";
-            var x = Decode(jwk.GetProperty("x").GetString()!);
-            var y = Decode(jwk.GetProperty("y").GetString()!);
+            var x = Decode(jwk.GetProperty("x").GetString());
+            var y = Decode(jwk.GetProperty("y").GetString());
             if (x.Length != 32 || y.Length != 32) return "dpop-invalid";
             var publicKey = new OperatorDevicePublicKey("EC", "P-256", OperatorDevicePublicKey.Base64Url(x), OperatorDevicePublicKey.Base64Url(y));
             if (publicKey.Thumbprint() != thumbprint) return "dpop-key-mismatch";
@@ -96,9 +96,9 @@ public sealed class OperatorDpopVerifier(int capacity = 100_000)
         => value.ValueKind == JsonValueKind.Object && value.EnumerateObject().Select(p => p.Name).Distinct(StringComparer.Ordinal).Count()
             == value.EnumerateObject().Count();
 
-    private static byte[] Decode(string value)
+    private static byte[] Decode(string? value)
     {
-        if (value.Length == 0 || value.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_')))
+        if (string.IsNullOrEmpty(value) || value.Any(c => !(char.IsAsciiLetterOrDigit(c) || c is '-' or '_')))
             throw new FormatException("Invalid base64url.");
         var bytes = Convert.FromBase64String(value.Replace('-', '+').Replace('_', '/') + new string('=', (4 - value.Length % 4) % 4));
         if (OperatorDevicePublicKey.Base64Url(bytes) != value) throw new FormatException("Noncanonical base64url.");

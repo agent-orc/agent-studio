@@ -1,0 +1,52 @@
+<sui-dialog title="Run as research card" [subtitle]="persona().title" testid="persona-research-card"
+  [closable]="!submitting()" (closeRequest)="close()">
+  @if (taskKey(); as key) {
+    <p role="status">Research card queued. <a [href]="taskHref(key)" (click)="close()">{{ key }}</a></p>
+  } @else if (projects() === null) {
+    @if (error()) {
+      <p role="alert">{{ error() }}</p>
+      <button class="btn" type="button" (click)="loadProjects()">Retry loading projects</button>
+    } @else {
+      <p role="status">Loading projects…</p>
+    }
+  } @else if (!projects()?.length) {
+    <p>No writable projects are available in this workspace.</p>
+  } @else {
+    <form id="persona-research-card-form" (submit)="$event.preventDefault(); submit()">
+      <fieldset [disabled]="submitting()">
+        <label for="persona-research-project">Project</label>
+        <select id="persona-research-project" required [value]="projectId()"
+          (change)="projectId.set($any($event.target).value)">
+          <option value="">Choose a project</option>
+          @for (project of projects(); track project.id) {
+            <option [value]="project.id" [selected]="project.id === projectId()">{{ project.displayName }}</option>
+          }
+        </select>
+        <div class="dates">
+          <label>Start date
+            <input type="date" required [value]="start()" [attr.max]="end() || null"
+              (input)="start.set($any($event.target).value)" />
+          </label>
+          <label>End date (inclusive)
+            <input type="date" required [value]="end()" [attr.min]="start() || null"
+              (input)="end.set($any($event.target).value)" />
+          </label>
+        </div>
+      </fieldset>
+      <div class="brief">
+        <p><strong>Charter</strong> {{ persona().descriptor.charter }}</p>
+        <p><strong>Publication</strong> {{ workspaceName() }} Magazine after acceptance.</p>
+      </div>
+      @if (error()) { <p role="alert">{{ error() }}</p> }
+    </form>
+  }
+  <button footer class="btn" type="button" [disabled]="submitting()" (click)="close()">
+    {{ taskKey() ? 'Done' : 'Cancel' }}
+  </button>
+  @if (!taskKey() && projects()?.length) {
+    <button footer class="btn btn--primary" type="submit" form="persona-research-card-form"
+      [disabled]="!canSubmit()" [appPendingButton]="submitting()" pendingLabel="Queuing…">
+      Queue research card
+    </button>
+  }
+</sui-dialog>

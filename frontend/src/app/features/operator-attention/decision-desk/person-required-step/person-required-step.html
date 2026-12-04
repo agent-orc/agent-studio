@@ -1,0 +1,27 @@
+<section aria-labelledby="person-step-title" data-testid="decision-person-step">
+  <app-status-indicator [tone]="status().tone" [label]="status().label" />
+  <h3 id="person-step-title">{{ step().title }}</h3>
+  <p class="subject">{{ step().subject }}</p>
+  @if (step().actor; as actor) {
+    <p><strong>Who can act</strong> · {{ actor }}
+      @if (step().canAct) { · Your Studio session has the required role. }
+    </p>
+  }
+  @if (step().instruction; as instruction) { <p>{{ instruction }}</p> }
+  @if (step().request; as request) { <p><code>{{ request }}</code></p> }
+  @if (step().evidence.length) {
+    <dl>
+      @for (fact of step().evidence; track fact.label) {
+        <div><dt>{{ fact.label }}</dt><dd>{{ fact.value }}</dd></div>
+      }
+    </dl>
+  }
+  <p>{{ step().success }}</p>
+  <p class="recheck">{{ step().recheck }}</p>
+  <div class="step-actions">
+    @if (link(); as href) {
+      <a [href]="href" target="_blank" rel="noopener">{{ step().surface?.label }}</a>
+    }
+    <button class="btn" type="button" (click)="recheck.emit()">Recheck status</button>
+  </div>
+</section>

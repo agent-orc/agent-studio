@@ -25,6 +25,7 @@ public static class PipelineHealthConventions
     public const string IntegrationLaneDivergedKind = "integration-lane-diverged";
     public const string BatchAdmissionFailedKind = "batch-admission-failed";
     public const string GateHostUnreachableKind = "gate-host-unreachable";
+    public const string OrchestrationApplicationStalledKind = "orchestration-application-stalled";
 }
 
 public sealed record PipelineGateContext(
@@ -373,6 +374,7 @@ public sealed partial class PipelineHealthService
                 or PipelineHealthConventions.IntegrationLaneDivergedKind
                 or PipelineHealthConventions.BatchAdmissionFailedKind
                 or PipelineHealthConventions.GateHostUnreachableKind
+                or PipelineHealthConventions.OrchestrationApplicationStalledKind
                 or ResultPushJournal.DeliveryKind or ResultPushJournal.IncidentKind)
             || _currentAlerts.ContainsKey(project + "\0" + ReviewClaimStallIdentity);
         return new PipelineHealthSnapshot(
@@ -781,6 +783,32 @@ public sealed partial class PipelineHealthService
         }).ToArray();
     }
 
+    internal void ObserveOverdueOrchestrationApplications(
+        IReadOnlyList<MonolithOrchestrationOccurrence> overdue, DateTime now)
+    {
+        const string kind = PipelineHealthConventions.OrchestrationApplicationStalledKind;
+        var projects = _scanner.GetWatchPaths().ToLookup(path => path.Name, StringComparer.OrdinalIgnoreCase);
+        var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in overdue)
+        {
+            var run = item.Run;
+            var identity = $"{kind}:{run.RunId}";
+            open.Add(run.ProjectId + "\0" + identity);
+            EmitAlert(run.ProjectId, projects[run.ProjectId].FirstOrDefault()?.Path,
+                new PipelineHealthAlert(kind, "high",
+                    $"{run.TaskId} is waiting for engine decision {run.RunId} to be applied.",
+                    $"The decision entered application at {MonolithOrchestrationStore.SubmittedAt(item):O} "
+                    + "and has no recorded application result.",
+                    now, run.TaskId), identity);
+        }
+        foreach (var key in _currentAlerts.Keys.Where(key => key.Contains("\0" + kind + ":", StringComparison.Ordinal)
+                     && !open.Contains(key)))
+        {
+            _currentAlerts.TryRemove(key, out _);
+            _lastAlertAt.TryRemove(key, out _);
+        }
+    }
+
     private void EmitAlert(
         string project,
         string? watchPath,
@@ -808,12 +836,37 @@ public sealed partial class PipelineHealthService
                 JobId = alert.JobId,
             });
         }
-        _logger.LogWarning(
+        PublishAlarm(_logger, project, alert);
+    }
+
+    internal static void PublishServiceCpuIncident(ILogger logger, TaskServerCpuStatus status,
+        DateTimeOffset at, bool recovered)
+    {
+        const string kind = "task-server-cpu";
+        using var scope = logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["host_id"] = status.HostId,
+            ["service"] = status.Service,
+            ["opened_at"] = status.Incident?.OpenedAt,
+        });
+        if (recovered)
+        {
+            logger.LogInformation("pipeline_health_alarm_cleared kind={Kind} host={Host} service={Service} at={At:O}",
+                kind, status.HostId, status.Service, at);
+            return;
+        }
+
+        var detail = FormattableString.Invariant(
+            $"Host {status.HostId}. Two-minute mean {status.MeanCores:0.00} cores, latest {status.CoresUsed:0.00} cores, host capacity {status.HostCores?.ToString() ?? "unknown"} cores.");
+        PublishAlarm(logger, "installation", new(kind, "warning", "Task Server sustained CPU is high", detail, at.UtcDateTime));
+    }
+
+    private static void PublishAlarm(ILogger logger, string project, PipelineHealthAlert alert)
+        => logger.LogWarning(
             "pipeline_health_alarm kind={Kind} project={Project} job_id={JobId} summary={Summary} detail={Detail}",
             alert.Kind,
             project,
             alert.JobId ?? "n/a",
             alert.Summary,
             alert.Detail);
-    }
 }

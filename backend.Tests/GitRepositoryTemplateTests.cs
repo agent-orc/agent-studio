@@ -60,6 +60,43 @@ public sealed class GitRepositoryTemplateTests : IDisposable
         }
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Worktree_seed_preserves_the_initial_commit_and_isolates_refs_index_and_disposal()
+    {
+        using var first = new TempWorkspace("worktree-seed-first");
+        using var second = new TempWorkspace("worktree-seed-second");
+        var firstRepo = WorktreeRepositorySeed.CopySeedTo(first.Combine("repo"));
+        Assert.Equal("main", Git(firstRepo, "branch", "--show-current"));
+        var seed = Git(firstRepo, "rev-parse", "HEAD");
+
+        File.WriteAllText(Path.Combine(firstRepo, "README.md"), "committed change");
+        Git(firstRepo, "commit", "-qam", "change");
+        Assert.NotEqual(seed, Git(firstRepo, "rev-parse", "refs/heads/main"));
+        Git(firstRepo, "branch", "first-only");
+        File.WriteAllText(Path.Combine(firstRepo, "README.md"), "staged change");
+        Git(firstRepo, "add", "README.md");
+        Assert.Equal("staged change", Git(firstRepo, "show", ":README.md"));
+
+        var secondRepo = WorktreeRepositorySeed.CopySeedTo(second.Combine("repo"));
+        Assert.Equal("main", Git(secondRepo, "branch", "--show-current"));
+        Assert.Equal(seed, Git(secondRepo, "rev-parse", "refs/heads/main"));
+        Assert.Equal("main", Git(secondRepo, "for-each-ref", "--format=%(refname:short)", "refs/heads"));
+        Assert.Equal("1", Git(secondRepo, "rev-list", "--count", "HEAD"));
+        Assert.Equal("seed", Git(secondRepo, "log", "-1", "--format=%s"));
+        Assert.Equal("README.md", Git(secondRepo, "ls-tree", "--name-only", "HEAD"));
+        Assert.Equal("seed", Git(secondRepo, "show", "HEAD:README.md"));
+        Assert.Equal("seed", Git(secondRepo, "show", ":README.md"));
+        Assert.Equal("seed", File.ReadAllText(Path.Combine(secondRepo, "README.md")));
+        Assert.Equal("", Git(secondRepo, "status", "--porcelain"));
+
+        first.Dispose();
+        Assert.False(Directory.Exists(first.Path));
+        Assert.Equal(seed, Git(secondRepo, "rev-parse", "HEAD"));
+        second.Dispose();
+        Assert.False(Directory.Exists(second.Path));
+    }
+
     [SkippableFact]
     [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
     public void Template_itself_refuses_writes_from_git_and_from_files()

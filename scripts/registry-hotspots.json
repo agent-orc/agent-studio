@@ -31,6 +31,13 @@
       "bytes": 61514
     },
     {
+      "path": "backend.Tests/PerCardReviewPlanTests.cs",
+      "status": "measured-backlog",
+      "strategy": "Split per-card plan tests into partial fixtures for fixed checks, impact mapping and strategy selection. Share repository setup and plan builders.",
+      "lines": 1450,
+      "bytes": 79072
+    },
+    {
       "path": "backend.Tests/PostMergeIncidentServiceTests.cs",
       "status": "measured-backlog",
       "strategy": "Split tests into partial fixtures for repair creation and closure, guardian receipts and owner questions, and per-test quarantine, lift and relapse. Keep receipt builders and project setup shared.",
@@ -99,6 +106,13 @@
       "strategy": "Extract endpoint mapping partials per settings feature; preserve mapping order.",
       "lines": 2141,
       "bytes": 125741
+    },
+    {
+      "path": "backend/Features/Runner/AttemptAuthorityService.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract review claim and lease operations, run claim and lease operations, and journal checkpoint and migration code into responsibility-specific partial files. Preserve the shared authority lock, persistence ordering, and public API.",
+      "lines": 5032,
+      "bytes": 245271
     },
     {
       "path": "backend/Features/Runner/MonolithTransitionAdapter.cs",

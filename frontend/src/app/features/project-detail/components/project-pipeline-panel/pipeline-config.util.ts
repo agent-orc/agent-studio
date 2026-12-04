@@ -315,3 +315,14 @@ export function pipelineStepPurpose(stepId: string): string {
   if (stepId.startsWith('post-drift-')) return 'Runs an opt-in drift analysis dimension after the main task decision.';
   return 'Pipeline step in the project processing flow.';
 }
+
+export function modelSourceLabel(source: string | null | undefined): string {
+  switch ((source ?? '').trim().toLowerCase()) {
+    case 'step': return 'step override';
+    case 'project': return 'project default';
+    case 'global': return 'global default';
+    case 'catalogue': return 'catalogue default';
+    case 'runtime': return 'runtime default';
+    default: return 'default';
+  }
+}

@@ -14,6 +14,12 @@ public static class PickupHoldMechanisms
     /// <summary>A remote runner refused the offered card and recorded why.</summary>
     public const string DispatchRejection = "dispatch-rejection";
 
+    /// <summary>
+    /// AGT-4692: the last claim skipped the card because quota admission for
+    /// its provider answered Wait. The card keeps its queue position.
+    /// </summary>
+    public const string QuotaWait = "quota-wait";
+
     /// <summary>A named model lacks a required verdict from this host.</summary>
     public const string HostCapabilityMissing = "host-capability-missing";
 
@@ -283,6 +289,17 @@ public static class PickupHoldPolicy
 
         // Dated from the refusal, not from the lane entry: that is the moment the
         // card stopped being pickable, and it is the number the operator needs.
+        if (facts.Rejection is { IsQuotaWait: true } quota)
+            return Hold(
+                PickupHoldMechanisms.QuotaWait,
+                $"Waiting for {QuotaSubject(quota)}: runner {Describe(quota.RunnerName, quota.RunnerId)} skipped this card on quota admission and it keeps its queue position ({quota.Reason})",
+                quota.RejectedAtUtc, facts.NowUtc, unsatisfiable: false,
+                new PickupHoldResolution(
+                    PickupHoldResolutionKinds.RetryDispatch,
+                    "Re-offer the card",
+                    "Clears the recorded quota wait so the next claim evaluates the card again; the wait is recorded again while quota admission still answers Wait.",
+                    Action: RemedyAction.Api(RemedyApiActions.ClearDispatchRejection, task.ProjectName)));
+
         if (facts.Rejection is { } rejection)
             return Hold(
                 rejection.Code is PickupHoldMechanisms.HostCapabilityMissing or HostModelUnavailableCode
@@ -536,6 +553,14 @@ public static class PickupHoldPolicy
         if (since == default) return 0;
         var seconds = (long)(now - since.ToUniversalTime()).TotalSeconds;
         return seconds < 0 ? 0 : seconds;
+    }
+
+    /// <summary><c>Codex quota (Weekly)</c>; a record without a provider says <c>provider quota</c>.</summary>
+    private static string QuotaSubject(RemoteDispatchRejection rejection)
+    {
+        var cli = (rejection.QuotaCliType ?? "").Trim();
+        var subject = cli.Length == 0 ? "provider quota" : $"{char.ToUpperInvariant(cli[0])}{cli[1..]} quota";
+        return string.IsNullOrWhiteSpace(rejection.QuotaWindow) ? subject : $"{subject} ({rejection.QuotaWindow.Trim()})";
     }
 
     private static string Describe(string? value, string? fallback = null)

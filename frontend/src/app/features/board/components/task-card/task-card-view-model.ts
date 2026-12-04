@@ -290,7 +290,11 @@ export function buildTokenBubble(tokenSummary: TaskInfo['tokenSummary']): TaskTo
   const cacheRead = tokenSummary.cacheReadTokens ?? 0;
   const cacheWrite = tokenSummary.cacheCreationTokens ?? 0;
   const total = input + output + cacheRead + cacheWrite;
-  if (total <= 0) return null;
+  // A run that ended without usage leaves a zero-token unpriced marker
+  // (AGT-4660); the bubble stays visible so the missing receipt is seen.
+  const markers = (tokenSummary.entries ?? []).filter((entry) => !!entry.unpricedReason).length;
+  const unpricedWithoutUsage = total <= 0 && (markers > 0 || tokenSummary.allModelsPriced === false);
+  if (total <= 0 && !unpricedWithoutUsage) return null;
   const tier = total >= 5_000_000 ? 'peach'
     : total >= 500_000 ? 'mauve'
       : total >= 50_000 ? 'blue'
@@ -304,18 +308,20 @@ export function buildTokenBubble(tokenSummary: TaskInfo['tokenSummary']): TaskTo
       total: entryTotal,
       // Each run is priced with the rate valid on its own timestamp
       // (entry.estimatedApiCostUsd), never today's rate.
-      costLabel: formatTokenCostDisplay({
-        costUsd: entry.estimatedApiCostUsd,
-        totalTokens: entryTotal,
-        unpricedRuns: entry.modelPriced ? 0 : 1,
-      }),
+      costLabel: entry.unpricedReason
+        ? `no usage reported (${entry.unpricedReason})`
+        : formatTokenCostDisplay({
+          costUsd: entry.estimatedApiCostUsd,
+          totalTokens: entryTotal,
+          unpricedRuns: entry.modelPriced ? 0 : 1,
+        }),
       pinnedModel: entry.pinnedModel ?? null,
       modelMismatch: entry.modelMismatch === true,
     };
   });
   const unpricedRuns = (tokenSummary.entries ?? [])
-    .filter((entry) => !entry.modelPriced
-      && (entry.inputTokens ?? 0) + (entry.outputTokens ?? 0) + (entry.cacheReadTokens ?? 0) + (entry.cacheCreationTokens ?? 0) > 0)
+    .filter((entry) => !entry.modelPriced && (!!entry.unpricedReason
+      || (entry.inputTokens ?? 0) + (entry.outputTokens ?? 0) + (entry.cacheReadTokens ?? 0) + (entry.cacheCreationTokens ?? 0) > 0))
     .length || (tokenSummary.allModelsPriced === false && !tokenSummary.entries?.length ? 1 : 0);
   return {
     label: formatTokens(total),
@@ -324,7 +330,9 @@ export function buildTokenBubble(tokenSummary: TaskInfo['tokenSummary']): TaskTo
     output,
     cacheRead,
     cacheWrite,
-    costLine: formatTokenCostDisplay({ costUsd: tokenSummary.estimatedApiCostUsd, totalTokens: total, unpricedRuns }),
+    costLine: unpricedWithoutUsage
+      ? 'no usage reported'
+      : formatTokenCostDisplay({ costUsd: tokenSummary.estimatedApiCostUsd, totalTokens: total, unpricedRuns }),
     costTooltip: buildTokenCostTooltip({
       costUsd: tokenSummary.estimatedApiCostUsd,
       priceKnown: tokenSummary.allModelsPriced !== false,

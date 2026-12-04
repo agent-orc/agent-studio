@@ -63,12 +63,21 @@ public sealed class ResultPushJournal
         var rejectedAt = rows.Where(row => row.Receipt?.Refusal is not null)
             .GroupBy(row => ReceiptId(row.Receipt!))
             .ToDictionary(group => group.Key, group => group.Min(row => row.AtUtc), StringComparer.Ordinal);
-        foreach (var row in rows.OrderBy(ReplayTime))
+        var priorRejectionTimes = new Dictionary<PushRef, DateTime>();
+        var verifications = new HashSet<ResultPushReceipt>();
+        // Compute dependencies in append order before sorting by event time.
+        // A verification appended after a matching rejection may carry an
+        // earlier timestamp if the runner clock moved backwards.
+        var replay = rows
+            .Where(row => row.Receipt is not { Refusal: null } verified || verifications.Add(verified))
+            .Select(row => (Row: row, At: ReplayTime(row)))
+            .OrderBy(item => item.At);
+        foreach (var (row, replayTime) in replay)
         {
             if (row.DispositionId is { } disposition)
             {
                 if (deliveries.TryGetValue(disposition, out var delivery) && delivery.IsOpen)
-                    Resolve(delivery, ReplayTime(row), $"Disposition by {row.Actor}. {row.Reason}");
+                    Resolve(delivery, replayTime, $"Disposition by {row.Actor}. {row.Reason}");
                 continue;
             }
 
@@ -79,7 +88,7 @@ public sealed class ResultPushJournal
                 if (!open.TryGetValue(target, out var pending)) continue;
                 foreach (var delivery in pending.Where(item => item.Receipt.Ref == receipt.Ref
                              && item.Receipt.LocalSha == receipt.LocalSha).ToArray())
-                    Resolve(delivery, row.AtUtc, "The remote ref was verified at the retained commit.");
+                    Resolve(delivery, replayTime, "The remote ref was verified at the retained commit.");
                 continue;
             }
 
@@ -110,10 +119,22 @@ public sealed class ResultPushJournal
 
         return new([.. deliveries.Values], incidents);
 
-        DateTime ReplayTime(JournalEntry row) =>
-            row.DispositionId is { } id && rejectedAt.TryGetValue(id, out var at) && at > row.AtUtc
-                ? at
-                : row.AtUtc;
+        DateTime ReplayTime(JournalEntry row)
+        {
+            if (row.DispositionId is { } id && rejectedAt.TryGetValue(id, out var rejected))
+                return rejected > row.AtUtc ? rejected : row.AtUtc;
+            if (row.Receipt is not { } receipt) return row.AtUtc;
+
+            var target = new PushRef(TargetOf(receipt), receipt.Ref, receipt.LocalSha);
+            var prior = priorRejectionTimes.GetValueOrDefault(target);
+            if (receipt.Refusal is not null)
+            {
+                var firstRejection = rejectedAt[ReceiptId(receipt)];
+                if (firstRejection > prior) priorRejectionTimes[target] = firstRejection;
+                return row.AtUtc;
+            }
+            return prior > row.AtUtc ? prior : row.AtUtc;
+        }
 
         void Resolve(ResultPushDelivery delivery, DateTime atUtc, string reason)
         {
@@ -164,6 +185,7 @@ public sealed class ResultPushJournal
     }
 
     private readonly record struct PushTarget(string Repository, string Remote);
+    private readonly record struct PushRef(PushTarget Target, string Ref, string LocalSha);
     private sealed record JournalEntry(DateTime AtUtc, string? TaskKey, ResultPushReceipt? Receipt,
         string? DispositionId = null, string? Actor = null, string? Reason = null, long? Cursor = null);
 }

@@ -1964,6 +1964,7 @@ public sealed partial class ProjectEnvironmentService
             throw new ArgumentException("Invalid project.", nameof(project));
         return Uri.EscapeDataString(project.ToLowerInvariant());
     }
+
     private State Load(string project) => File.Exists(FilePath(project))
         ? JsonSerializer.Deserialize<State>(File.ReadAllText(FilePath(project)), _json) ?? new State() : new State();
     private void Save(string project, State state)

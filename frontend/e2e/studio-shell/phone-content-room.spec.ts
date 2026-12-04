@@ -52,11 +52,11 @@ function json(route: Route, body: unknown): Promise<void> {
   return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
 }
 
-async function bootBoard(page: Page, viewport: { width: number; height: number }): Promise<string[]> {
+async function bootBoard(page: Page, viewport: { width: number; height: number }, tabs = OPEN_TABS): Promise<string[]> {
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.stack ?? error.message));
   await page.setViewportSize(viewport);
-  await page.addInitScript((tabs) => localStorage.setItem('atp.studio.tabs.v1', JSON.stringify(tabs)), OPEN_TABS);
+  await page.addInitScript((tabs) => localStorage.setItem('atp.studio.tabs.v1', JSON.stringify(tabs)), tabs);
   // No backend runs: answer the Studio hub handshake so the shell stays online.
   await page.route('**/update/status', (route) => json(route, { phase: 'idle', isRunning: false, behindBy: 0 }));
   await page.route('**/hubs/v1/studio/negotiate**', (route) => json(route, {
@@ -66,6 +66,7 @@ async function bootBoard(page: Page, viewport: { width: number; height: number }
   await page.routeWebSocket('**/hubs/v1/studio**', (socket) => {
     socket.onMessage((message) => {
       if (message.toString().includes('"protocol":"json"')) socket.send('{}\u001e');
+      else if (message.toString().includes('"type":6')) socket.send('{"type":6}\u001e');
     });
   });
   // Specific routes after the catch-all: Playwright matches the newest first.
@@ -99,14 +100,17 @@ async function bootBoard(page: Page, viewport: { width: number; height: number }
   await page.route('**/api/cli/quota**', (route) => json(route, { at: '2026-11-15T09:30:00.000Z', ttlSeconds: 600, snapshots: [] }));
   await page.route('**/api/runner/orchestrator-feed**', (route) => json(route, { entries: [], generatedAtUtc: '2026-11-15T09:30:00.000Z' }));
   await page.route(/\/api\/v1\/studio\/runner\/status(\?|$)/, (route) => json(route, { projects: {} }));
+  await page.route('**/api/workbenches**', route => json(route, { items: [], count: 0, includesHistory: false }));
+  await page.route('**/api/usage/cockpit**', route => json(route, { workspaceId: 'ws-default', clis: [], cost: null }));
+  await page.route('**/api/v1/management/credential-inventory**', route => json(route, { items: [] }));
+  await page.route('**/api/workspaces/ws-default/quota/admission', route => json(route, {
+    projects: [], workspace: { status: 'ok', codingAllowed: true, hostingAllowed: true, limited: false },
+  }));
+  await page.route('**/api/workspaces/ws-default/personas', route => json(route, { personas: [] }));
+  await page.route('**/api/workspaces/ws-default/personas/budget', route => json(route, { poolTokens: 0, usedTokens: 0, personas: {} }));
   await page.goto('/?includeFixtures=true');
   await expect(page.getByTestId('studio-board')).toBeVisible({ timeout: 15_000 });
   await expect(page.getByTestId('task-card').first()).toBeVisible({ timeout: 15_000 });
-  await dismissDevErrorDialog(page);
-  // The thin route mocks leave an empty error dialog behind; hide it so it does not take the clicks.
-  await page.addStyleTag({
-    content: 'app-error-dialog, [data-testid="error-dialog-overlay"] { display: none !important; }',
-  });
   return errors;
 }
 
@@ -129,6 +133,14 @@ async function clippedLabels(labels: Locator): Promise<string[]> {
   return labels.evaluateAll((els) => els
     .filter((el) => el.getBoundingClientRect().width > 0 && el.scrollWidth - el.clientWidth > 1)
     .map((el) => (el.textContent ?? '').trim()));
+}
+
+async function expectFocusRing(control: Locator): Promise<void> {
+  await expect(control).toBeFocused();
+  expect(await control.evaluate(el => {
+    const style = getComputedStyle(el);
+    return el.matches(':focus-visible') && style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) > 0;
+  })).toBe(true);
 }
 
 test.describe('Phone shell gives the content the screen (AGT-3836)', () => {
@@ -191,6 +203,79 @@ test.describe('Phone shell gives the content the screen (AGT-3836)', () => {
     });
   }
 
+  for (const width of [375, 390]) {
+    for (const count of [1, 2]) {
+      test(`board controls have distinct pointer and keyboard targets at ${width}px with ${count} tab(s)`, async ({ page }) => {
+        await bootBoard(page, { width, height: PHONE.height }, { ...OPEN_TABS, tabs: OPEN_TABS.tabs.slice(-count) });
+        const theme = width === 375 ? 'dark' : 'light';
+        await setTheme(page, theme);
+        const tab = page.getByRole('tab', { selected: true });
+        const close = page.getByTestId('studio-tab-close-board:__all__');
+        const group = page.getByTestId('studio-board-dossier-toggle');
+        const add = page.getByTestId('studio-board-add-task');
+        const overflow = page.getByTestId('studio-tab-overflow');
+        await expect(overflow).toHaveCount(count - 1);
+        for (const control of [tab, close, group, add, ...(count === 2 ? [overflow] : [])]) {
+          expect(await control.evaluate(el => {
+            const r = el.getBoundingClientRect();
+            return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+          }), await control.getAttribute('data-testid') ?? 'selected tab').toBe(true);
+        }
+
+        await tab.focus();
+        await page.keyboard.press('Tab');
+        await expectFocusRing(close);
+        await page.screenshot({ path: path.join(RESULTS_DIR, `board-focus-${width}-${count}-${theme}--mocked.png`) });
+        await page.keyboard.press('Shift+Tab');
+        await expectFocusRing(tab);
+        await page.keyboard.press('Enter');
+        await expect(tab).toHaveAttribute('aria-selected', 'true');
+        await page.keyboard.press('Tab');
+        if (count === 2) {
+          await page.keyboard.press('Tab');
+          await expectFocusRing(overflow);
+        }
+        await page.keyboard.press('Tab');
+        await expectFocusRing(group);
+        await page.keyboard.press('Space');
+        await expect(group).toHaveAttribute('aria-pressed', 'true');
+        await page.keyboard.press('Tab');
+        await expectFocusRing(add);
+        await page.keyboard.press('Enter');
+        const dismiss = page.getByTestId('create-dialog-close');
+        await expect(dismiss).toBeVisible();
+        await dismiss.press('Enter');
+        await expect(dismiss).toBeHidden();
+        await close.press('Enter');
+        await expect(close).toHaveCount(0);
+      });
+    }
+  }
+
+  test('More opens Team from Magazine and returns focus on Escape', async ({ page }) => {
+    await bootBoard(page, PHONE);
+    const more = page.getByTestId('cockpit-header-more');
+    await more.click();
+    await page.getByTestId('cockpit-header-more-menu-item-magazine').click();
+    await expect(page.getByTestId('magazine-view')).toBeVisible();
+    await more.press('Enter');
+    const team = page.getByRole('menuitem', { name: 'Team', exact: true });
+    await expect(team).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expectFocusRing(more);
+    await page.keyboard.press('Enter');
+    const rows = page.getByRole('menuitem');
+    await expect(rows.first()).toBeFocused();
+    const itemCount = await rows.count();
+    for (let i = 0; i < itemCount && !await team.evaluate(el => el === document.activeElement); i++) {
+      await page.keyboard.press('ArrowDown');
+    }
+    await expect(team).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(page.getByTestId('studio-tab-team:all').getByRole('tab')).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByTestId('team-page')).toBeVisible();
+  });
+
   test('desktop keeps the rail, every tab, and no overflow control', async ({ page }) => {
     const errors = await bootBoard(page, DESKTOP);
     await expect(page.getByTestId('studio-activity-bar')).toBeVisible();
@@ -199,6 +284,15 @@ test.describe('Phone shell gives the content the screen (AGT-3836)', () => {
     await page.getByTestId('cockpit-header-more').click();
     await expect(page.getByTestId('cockpit-header-more-menu-item-activity')).toHaveCount(0);
     await expect(page.getByTestId('cockpit-header-more-menu-item-dossiers')).toHaveCount(0);
+    await expect(page.getByTestId('cockpit-header-more-menu-item-team')).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    const team = page.getByTestId('studio-titlebar-team');
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: path.join(RESULTS_DIR, `desktop-navigation-${theme}--mocked.png`) });
+    }
+    await team.click();
+    await expect(page.getByTestId('studio-tab-team:all').getByRole('tab')).toHaveAttribute('aria-selected', 'true');
     expect(errors, 'no page errors').toEqual([]);
   });
 });

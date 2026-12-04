@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using AgentStudio.Pipeline;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Projects;
@@ -10,7 +11,7 @@ namespace AgentStudio.Projects;
 /// the task repository; falls back to LocalAppData when the repository path is
 /// not configured so the file always lives on a writable disk.
 /// </summary>
-public class ProjectSettingsService
+public partial class ProjectSettingsService
 {
     private readonly ILogger<ProjectSettingsService> _logger;
     private readonly IConfiguration _config;
@@ -200,29 +201,35 @@ public class ProjectSettingsService
         {
             var key = ResolveAliasLocked(projectName);
             var current = _cache.TryGetValue(key, out var stored) ? stored : new ProjectSettings();
-            var consumer = ModelConsumerForStep(stepId);
-            var map = current.ModelSelectionOverrides is null
-                ? new Dictionary<string, ModelSelectionOverride>(StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, ModelSelectionOverride>(current.ModelSelectionOverrides, StringComparer.OrdinalIgnoreCase);
-            var parent = map.GetValueOrDefault(consumer) ?? new ModelSelectionOverride();
-            var types = parent.ByPipelineType is null
-                ? new Dictionary<string, ModelSelectionOverride>(StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, ModelSelectionOverride>(parent.ByPipelineType, StringComparer.OrdinalIgnoreCase);
-            var typeEntry = types.GetValueOrDefault(pipelineType) ?? new ModelSelectionOverride();
-            var steps = typeEntry.ByStep is null
-                ? new Dictionary<string, ModelSelectionOverride>(StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, ModelSelectionOverride>(typeEntry.ByStep, StringComparer.OrdinalIgnoreCase);
-            if (value is null) steps.Remove(stepId); else steps[stepId] = value;
-            var updatedType = typeEntry with { ByStep = steps.Count == 0 ? null : steps };
-            if (EmptySelectionOverride(updatedType)) types.Remove(pipelineType);
-            else types[pipelineType] = updatedType;
-            var updatedParent = parent with { ByPipelineType = types.Count == 0 ? null : types };
-            if (EmptySelectionOverride(updatedParent)) map.Remove(consumer);
-            else map[consumer] = updatedParent;
-            _cache[key] = current with { ModelSelectionOverrides = map.Count == 0 ? null : map };
+            _cache[key] = WithReviewRouteRevision(WithModelSelectionStepOverride(current, pipelineType, stepId, value), pipelineType, stepId);
             Persist();
             return _cache[key];
         }
+    }
+
+    private static ProjectSettings WithModelSelectionStepOverride(ProjectSettings current,
+        string pipelineType, string stepId, ModelSelectionOverride? value)
+    {
+        var consumer = ModelConsumerForStep(stepId);
+        var map = current.ModelSelectionOverrides is null
+            ? new Dictionary<string, ModelSelectionOverride>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, ModelSelectionOverride>(current.ModelSelectionOverrides, StringComparer.OrdinalIgnoreCase);
+        var parent = map.GetValueOrDefault(consumer) ?? new ModelSelectionOverride();
+        var types = parent.ByPipelineType is null
+            ? new Dictionary<string, ModelSelectionOverride>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, ModelSelectionOverride>(parent.ByPipelineType, StringComparer.OrdinalIgnoreCase);
+        var typeEntry = types.GetValueOrDefault(pipelineType) ?? new ModelSelectionOverride();
+        var steps = typeEntry.ByStep is null
+            ? new Dictionary<string, ModelSelectionOverride>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, ModelSelectionOverride>(typeEntry.ByStep, StringComparer.OrdinalIgnoreCase);
+        if (value is null) steps.Remove(stepId); else steps[stepId] = value;
+        var updatedType = typeEntry with { ByStep = steps.Count == 0 ? null : steps };
+        if (EmptySelectionOverride(updatedType)) types.Remove(pipelineType);
+        else types[pipelineType] = updatedType;
+        var updatedParent = parent with { ByPipelineType = types.Count == 0 ? null : types };
+        if (EmptySelectionOverride(updatedParent)) map.Remove(consumer);
+        else map[consumer] = updatedParent;
+        return current with { ModelSelectionOverrides = map.Count == 0 ? null : map };
     }
 
     private static bool EmptySelectionOverride(ModelSelectionOverride value) =>
@@ -1317,7 +1324,7 @@ public class ProjectSettingsService
                 .Select(id => id.Trim()).Distinct(StringComparer.Ordinal).ToList();
             var normalizedCondition = NormalizeCondition(setting?.Condition);
             var isEmpty = setting is null
-                || (setting.Enabled is null && setting.EconomyModel is null && setting.MaxIterations is null && normalizedMode is null && normalizedCliType is null && normalizedModel is null && normalizedThinkingLevel is null && normalizedPrompt is null && normalizedCondition is null && blockIds is not { Count: > 0 });
+                || (setting.Enabled is null && setting.NonBlockingReviewer is null && setting.EconomyModel is null && setting.MaxIterations is null && normalizedMode is null && normalizedCliType is null && normalizedModel is null && normalizedThinkingLevel is null && normalizedPrompt is null && normalizedCondition is null && blockIds is not { Count: > 0 });
 
             if (isEmpty)
             {
@@ -1329,6 +1336,7 @@ public class ProjectSettingsService
                 {
                     Enabled = setting!.Enabled,
                     EconomyModel = setting.EconomyModel,
+                    NonBlockingReviewer = setting.NonBlockingReviewer,
                     EnrichmentBlockIds = blockIds is { Count: > 0 } ? blockIds : null,
                     MaxIterations = setting.MaxIterations,
                     Mode = normalizedMode,
@@ -1347,6 +1355,8 @@ public class ProjectSettingsService
                 };
             }
             _cache[key] = current with { PipelineSteps = map.Count == 0 ? null : map };
+            foreach (var type in PipelineTypes.LegacyCodingTypes)
+                _cache[key] = WithReviewRouteRevision(_cache[key], type, stepId);
             Persist();
         }
         _logger.LogInformation("Pipeline step '{StepId}' config updated for project {Project}", stepId, projectName);
@@ -1361,7 +1371,9 @@ public class ProjectSettingsService
         string projectName,
         string pipelineType,
         string stepId,
-        PipelineStepSetting? setting)
+        PipelineStepSetting? setting,
+        bool synchronizeModelRoute = false,
+        bool preserveNonBlockingReviewer = false)
     {
         if (string.IsNullOrWhiteSpace(stepId)) return;
         var type = PipelineTypes.Normalize(pipelineType);
@@ -1369,32 +1381,66 @@ public class ProjectSettingsService
         lock (_lock)
         {
             var key = ResolveAliasLocked(projectName);
-            var current = _cache.TryGetValue(key, out var s) ? s : new ProjectSettings();
-            var byType = ClonePipelineStepsByType(current.PipelineStepsByType);
-            var map = byType.TryGetValue(type, out var existing)
-                ? new Dictionary<string, PipelineStepSetting>(existing, StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, PipelineStepSetting>(StringComparer.OrdinalIgnoreCase);
+            var existed = _cache.TryGetValue(key, out var stored);
+            var current = stored ?? new ProjectSettings();
+            if (preserveNonBlockingReviewer && setting is not null)
+                setting = setting with
+                {
+                    NonBlockingReviewer = PipelineTypeSettings.ForType(current, type)?.PipelineSteps?
+                        .GetValueOrDefault(stepId)?.NonBlockingReviewer,
+                };
 
             var normalized = NormalizePipelineStepSetting(setting);
-            if (normalized is null)
-                map.Remove(stepId.Trim());
-            else
-                map[stepId.Trim()] = normalized;
-
-            if (map.Count == 0)
-                byType.Remove(type);
-            else
-                byType[type] = map;
-
-            _cache[key] = current with
+            var updated = WithTypedPipelineStep(current, type, stepId, normalized);
+            if (synchronizeModelRoute)
             {
-                PipelineStepsByType = byType.Count == 0 ? null : byType,
-            };
-            Persist();
+                var route = normalized is null || normalized.Model is null && normalized.CliType is null
+                    ? null
+                    : new ModelSelectionOverride
+                    {
+                        Primary = new AgentStudio.TaskServer.Contracts.SelectionRoute(
+                            normalized.CliType ?? (normalized.Model?.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase) == true
+                                ? "codex" : "claude"), normalized.Model, normalized.ThinkingLevel),
+                        PinMode = normalized.PinMode,
+                    };
+                updated = WithModelSelectionStepOverride(updated, type, stepId, route);
+            }
+
+            updated = WithReviewRouteRevision(updated, type, stepId);
+            _cache[key] = updated;
+            try { Persist(requireDurability: synchronizeModelRoute); }
+            catch
+            {
+                if (existed) _cache[key] = current;
+                else _cache.Remove(key);
+                _version--;
+                throw;
+            }
         }
         _logger.LogInformation(
             "Pipeline step '{StepId}' config updated for project {Project}, type {PipelineType}",
             stepId, projectName, type);
+    }
+
+    private static ProjectSettings WithTypedPipelineStep(ProjectSettings current, string type, string stepId,
+        PipelineStepSetting? normalized)
+    {
+        var byType = ClonePipelineStepsByType(current.PipelineStepsByType);
+        var source = byType.GetValueOrDefault(type) ?? (type == PipelineTypes.Planning ? null : current.PipelineSteps);
+        var map = source is null ? new Dictionary<string, PipelineStepSetting>(StringComparer.OrdinalIgnoreCase)
+            : new Dictionary<string, PipelineStepSetting>(source, StringComparer.OrdinalIgnoreCase);
+
+        if (normalized is null)
+            map.Remove(stepId.Trim());
+        else
+            map[stepId.Trim()] = normalized;
+
+        if (map.Count == 0)
+            byType.Remove(type);
+        else
+            byType[type] = map;
+
+        return current with { PipelineStepsByType = byType.Count == 0 ? null : byType };
     }
 
     /// <summary>
@@ -1486,6 +1532,7 @@ public class ProjectSettingsService
         var isEmpty = setting is null
             || (setting.Enabled is null
                 && setting.EconomyModel is null
+                && setting.NonBlockingReviewer is null
                 && setting.MaxIterations is null
                 && normalizedMode is null
                 && normalizedCliType is null
@@ -1499,6 +1546,7 @@ public class ProjectSettingsService
         {
             Enabled = setting!.Enabled,
             EconomyModel = setting.EconomyModel,
+            NonBlockingReviewer = setting.NonBlockingReviewer,
             EnrichmentBlockIds = blockIds is { Count: > 0 } ? blockIds : null,
             MaxIterations = setting.MaxIterations,
             Mode = normalizedMode,
@@ -1856,7 +1904,7 @@ public class ProjectSettingsService
         return changed;
     }
 
-    private void Persist()
+    private void Persist(bool requireDurability = false)
     {
         // Every mutation funnels through here, so this is the one place that
         // has to move the version. Callers already hold _lock.
@@ -1870,6 +1918,7 @@ public class ProjectSettingsService
         catch (Exception ex)
         {
             _logger.LogError(ex, "Failed to write project-settings.json at {Path}", path);
+            if (requireDurability) throw;
         }
     }
 
@@ -1885,6 +1934,28 @@ public class ProjectSettingsService
         }
         _logger.LogInformation("Staged test policy {Action} for project {Project}",
             policy is null ? "cleared" : "updated", projectName);
+    }
+
+    public StackedIntegrationQueueSettings SetStackedIntegrationQueue(
+        string projectName, StackedIntegrationQueueSettings value)
+    {
+        if (value.Width is < 1 or > StackedIntegrationQueueSettings.MaxWidth)
+            throw new ArgumentOutOfRangeException(nameof(value), "Stacked integration queue width must be between 1 and 64.");
+        EnsureLoaded();
+        lock (_lock)
+        {
+            var key = ResolveAliasLocked(projectName);
+            var prior = _cache.GetValueOrDefault(key);
+            _cache[key] = (prior ?? new ProjectSettings()) with { StackedIntegrationQueue = value };
+            try { Persist(requireDurability: true); }
+            catch
+            {
+                if (prior is null) _cache.Remove(key);
+                else _cache[key] = prior;
+                throw;
+            }
+        }
+        return value;
     }
 
     /// <summary>

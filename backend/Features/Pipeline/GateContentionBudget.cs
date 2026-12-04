@@ -11,7 +11,10 @@ public sealed record GateResourceEvidence(
     int Samples,
     bool MeasurementAvailable,
     int HostProcessorCount = 0,
-    double? AverageExternalCpuPercent = null);
+    double? AverageExternalCpuPercent = null)
+{
+    public long PeakProcessTreeRssBytes { get; init; }
+}
 
 public sealed record GateBudgetExtensionEvidence(long OriginalLimitMs, long EffectiveLimitMs, string Reason, GateResourceEvidence Resources);
 

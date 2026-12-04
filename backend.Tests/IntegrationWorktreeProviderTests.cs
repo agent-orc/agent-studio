@@ -1,9 +1,10 @@
-using System.Diagnostics;
+using AgentStudio.TestSupport;
 
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
 using Xunit;
+using static AgentStudio.Tests.WorktreeRepositorySeed;
 
 namespace AgentStudio.Tests;
 
@@ -17,25 +18,15 @@ namespace AgentStudio.Tests;
 /// </summary>
 public sealed class IntegrationWorktreeProviderTests : IDisposable
 {
-    private readonly string _tempDir;
+    private readonly TempWorkspace _workspace = new("integration-worktree");
     private readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 10, 4, 0, 0, 0, TimeSpan.Zero));
 
-    public IntegrationWorktreeProviderTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "integration-worktree-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        try { Directory.Delete(_tempDir, recursive: true); }
-        catch { /* best-effort */ }
-    }
+    public void Dispose() => _workspace.Dispose();
 
     [Fact]
     public void Resolve_TaskStorageWithoutCheckoutNamesSetup()
     {
-        var taskStorage = Path.Combine(_tempDir, "project-tasks");
+        var taskStorage = _workspace.Combine("project-tasks");
         Directory.CreateDirectory(taskStorage);
 
         var resolution = Provider(taskStorage).Resolve(taskStorage, "main");
@@ -71,7 +62,7 @@ public sealed class IntegrationWorktreeProviderTests : IDisposable
     {
         var repo = SeedRepo("missing-published-ref");
         RunGit(repo, "checkout -q -b develop");
-        var bare = Path.Combine(_tempDir, "empty-origin.git");
+        var bare = _workspace.Combine("empty-origin.git");
         Directory.CreateDirectory(bare);
         Assert.Equal(0, RunGit(bare, "init -q --bare").Code);
         Assert.Equal(0, RunGit(repo, $"remote add origin \"{bare}\"").Code);
@@ -88,7 +79,7 @@ public sealed class IntegrationWorktreeProviderTests : IDisposable
         var repo = SeedRepo("unfetched-published-ref");
         RunGit(repo, "checkout -q -b develop");
         var local = RunGit(repo, "rev-parse HEAD").Out.Trim();
-        var bare = Path.Combine(_tempDir, "published-origin.git");
+        var bare = _workspace.Combine("published-origin.git");
         Directory.CreateDirectory(bare);
         Assert.Equal(0, RunGit(bare, "init -q --bare").Code);
         Assert.Equal(0, RunGit(repo, $"remote add origin \"{bare}\"").Code);
@@ -261,7 +252,7 @@ public sealed class IntegrationWorktreeProviderTests : IDisposable
     [Fact]
     public void Resolve_FailsClosedInsteadOfHandingBackTheDeveloperCheckout()
     {
-        var notARepo = Path.Combine(_tempDir, "not-a-repo");
+        var notARepo = _workspace.Combine("not-a-repo");
         Directory.CreateDirectory(notARepo);
         var provider = Provider(notARepo);
 
@@ -288,7 +279,7 @@ public sealed class IntegrationWorktreeProviderTests : IDisposable
         return new IntegrationWorktreeProvider(
             git,
             NullLogger<IntegrationWorktreeProvider>.Instance,
-            Path.Combine(_tempDir, "fallback"),
+            _workspace.Combine("fallback"),
             staleLocks: new GitStaleLockGuard(probe: new NoGitOwnerProbe(), time: _time));
     }
 
@@ -297,35 +288,5 @@ public sealed class IntegrationWorktreeProviderTests : IDisposable
         public GitLockOwnership Probe(GitLockScope scope, DateTime lockLastWriteTimeUtc) => GitLockOwnership.None;
     }
 
-    private string SeedRepo(string name)
-    {
-        var repo = Path.Combine(_tempDir, name);
-        Directory.CreateDirectory(repo);
-        RunGit(repo, "init -q -b main");
-        RunGit(repo, "config user.email test@example.com");
-        RunGit(repo, "config user.name test");
-        File.WriteAllText(Path.Combine(repo, "README.md"), "seed");
-        RunGit(repo, "add -A");
-        RunGit(repo, "commit -q -m seed");
-        return repo;
-    }
-
-    private static (string Out, string Err, int Code) RunGit(string cwd, string args)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "git",
-            Arguments = args,
-            WorkingDirectory = cwd,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        using var p = Process.Start(psi)!;
-        var so = p.StandardOutput.ReadToEnd();
-        var se = p.StandardError.ReadToEnd();
-        p.WaitForExit(15_000);
-        return (so, se, p.ExitCode);
-    }
+    private string SeedRepo(string name) => CopySeedTo(_workspace.Combine(name));
 }

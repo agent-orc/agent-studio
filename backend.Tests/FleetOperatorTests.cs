@@ -36,6 +36,24 @@ public sealed class FleetOperatorTests
         Assert.Equal(0, store.Budget(Workspace, Monday.AddDays(7), null, [activation]).UsedTokens);
     }
 
+    [Fact]
+    public void Investigation_uses_its_own_model_ready_hosts()
+    {
+        var store = new PersonaSchedulingService((string?)null);
+        var facts = Ready with
+        {
+            ModelReady = false,
+            IdleHostIds = [],
+            InvestigationIdleHostIds = ["investigation-runner"],
+        };
+        var rows = Run(store, Fleet(), Monday.AddDays(6), facts);
+        var ordinary = Assert.Single(rows, row => !PersonaSchedulingService.IsInvestigation(row));
+        Assert.Equal("model-route-wait", ordinary.Reason);
+        var investigation = Assert.Single(rows, PersonaSchedulingService.IsInvestigation);
+        Assert.Equal(PersonaOccurrenceStates.Admitted, investigation.State);
+        Assert.Equal("investigation-runner", investigation.HostId);
+    }
+
     [Theory]
     [InlineData("workspace-meter-unavailable")]
     [InlineData("ready-card-waiting")]

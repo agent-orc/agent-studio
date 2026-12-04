@@ -14,6 +14,7 @@ import subprocess
 import sys
 import time
 from urllib import error, parse, request
+from installation_factor import authenticator_code, step_after
 
 
 PROJECT_ID = "scenario-project"
@@ -58,19 +59,38 @@ def prepare(args, token):
     }
     api(args.server_url, token, f"/api/v1/orchestration/projects/{PROJECT_ID}/review-plan", "PUT",
         {"expectedVersion": 0, "reviewPolicyHash": "installation-fixture-v1", "plan": plan})
-    for runner_id, target in ((REVIEW_ID, args.review_token_file),
-                              (INTEGRATION_ID, args.integration_token_file)):
+    factor = json.loads(args.owner_factor_file.read_text(encoding="utf-8"))
+    step = step_after(factor["lastStep"])
+    api(args.server_url, token, "/api/v1/studio/auth/step-up", "POST",
+        {"code": authenticator_code(factor["secret"], step)}, session)
+    for runner_id, target, scopes, host_id in (
+        (REVIEW_ID, args.review_token_file, ["tasks:read", "runs:write", "reviews:claim", "reviews:write", "events:write"], None),
+        (INTEGRATION_ID, args.integration_token_file, ["tasks:read", "runs:claim", "runs:write", "events:write"], "scenario-integration-host"),
+    ):
         issued = api(args.server_url, token, "/api/v1/management/principals", "POST",
-                     {"principalId": f"runner:{runner_id}", "kind": "runner", "runnerId": runner_id}, session)
+                     {"principalId": f"runner:{runner_id}", "kind": "runner", "runnerId": runner_id,
+                      "scopes": scopes, "hostId": host_id}, session)
         credential = issued.get("credential")
         if not credential:
             raise RuntimeError(f"Task Server did not issue {runner_id} credential")
         private_write(target, credential)
-    card = api(args.server_url, token, f"/api/v1/projects/{PROJECT_ID}/tasks", "POST",
+    tasks_path = f"/api/v1/projects/{PROJECT_ID}/tasks"
+    card = api(args.server_url, token, tasks_path, "POST",
                {"title": "Installed first-use fixture", "body": "Run both fixture checks and commit their result log.",
-                "state": "2-ready"})
-    if card.get("state") != "2-ready" or not card.get("taskId") or not card.get("taskKey"):
-        raise RuntimeError("Task Server did not create the ready fixture card")
+                "state": "0-backlog", "cliType": "codex"})
+    if card.get("state") != "0-backlog" or not card.get("taskId") or not card.get("taskKey"):
+        raise RuntimeError("Task Server did not create the fixture card in Backlog")
+    card_path = f"{tasks_path}/{parse.quote(card['taskKey'], safe='')}"
+    # Creating the card with a CLI initializes the studio fields at version 1.
+    # Publish it to Ready only after the runner route is complete.
+    fields = api(args.server_url, token, f"{card_path}/model", "PUT",
+                 {"model": "gpt-6.2-sol", "expectedVersion": 1})
+    api(args.server_url, token, f"{card_path}/thinking-level", "PUT",
+        {"thinkingLevel": "medium", "expectedVersion": fields["version"]})
+    ready = api(args.server_url, token, card_path, "PUT",
+                {"state": "2-ready", "expectedVersion": card["version"]})
+    if ready.get("state") != "2-ready":
+        raise RuntimeError("Task Server did not move the fixture card to Ready")
     private_write(args.card_file, json.dumps({"taskId": card["taskId"], "taskKey": card["taskKey"]}))
     print("Installed first-use card prepared.")
 
@@ -126,6 +146,7 @@ def main():
     parser.add_argument("--server-url", required=True)
     parser.add_argument("--studio-token-file", type=Path, required=True)
     parser.add_argument("--owner-session-file", type=Path)
+    parser.add_argument("--owner-factor-file", type=Path)
     parser.add_argument("--repository-url", required=True)
     parser.add_argument("--card-file", type=Path, required=True)
     parser.add_argument("--review-token-file", type=Path)
@@ -138,8 +159,8 @@ def main():
         if not token:
             raise ValueError("Studio management token is empty")
         if args.phase == "prepare":
-            if not args.review_token_file or not args.integration_token_file or not args.owner_session_file:
-                raise ValueError("prepare needs owner, review, and integration token files")
+            if not args.review_token_file or not args.integration_token_file or not args.owner_session_file or not args.owner_factor_file:
+                raise ValueError("prepare needs the fixture owner session, authenticator, review and integration paths")
             prepare(args, token)
         else:
             verify(args, token)

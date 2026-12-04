@@ -76,29 +76,13 @@ public sealed class CompletedLaneAuditService
     }
 
     /// <summary>
-    /// AGT-2202 — lists the accepted cards (6-completed / 7-archive) whose work is
-    /// still not in the integration branch. Re-derives the live git integration
-    /// verdict for every card carrying the <c>integrationpending</c> tag, clears
-    /// the tag from any that have since become integrated (the marker self-heals),
-    /// and returns the ones still pending / conflicted. Project scope accepts the
-    /// PROJ-NNN id, the display name, or a watch path; a null/blank project scans
-    /// the whole workspace. Read-only apart from clearing resolved tags.
+    /// Lists accepted cards still pending integration for the resolved project.
+    /// Published integration verdicts can clear stale pending tags in that project.
     /// </summary>
-    public IntegrationPendingListing ListIntegrationPending(string? projectIdOrName)
+    internal IntegrationPendingListing ListIntegrationPending(TaskEndpointHelpers.ResolvedTaskProject project)
     {
-        var project = string.IsNullOrWhiteSpace(projectIdOrName)
-            ? null
-            : _projects.FindByIdOrDisplayName(projectIdOrName) ?? _projects.FindByStorageLocation(projectIdOrName);
-        var watchPath = project?.StorageLocation
-            ?? (string.IsNullOrWhiteSpace(projectIdOrName)
-                ? null
-                : _scanner.GetWatchPaths()
-                    .FirstOrDefault(w => string.Equals(w.Name, projectIdOrName, StringComparison.OrdinalIgnoreCase)
-                                         || string.Equals(w.Path, projectIdOrName, StringComparison.OrdinalIgnoreCase))?.Path);
-
-        var candidates = _scanner.ScanAllAutomationJobsWithArchive()
+        var candidates = _scanner.ScanAutomationJobsWithArchive(project.WatchPath)
             .Where(j => j.State == TaskStates.Completed || j.State == TaskStates.Archive)
-            .Where(j => watchPath == null || string.Equals(j.WatchPath, watchPath, StringComparison.OrdinalIgnoreCase))
             .Where(j => (j.Tags ?? []).Any(IntegrationStatuses.IsPendingTag))
             .ToList();
 
@@ -142,8 +126,8 @@ public sealed class CompletedLaneAuditService
 
         return new IntegrationPendingListing
         {
-            ProjectId = project?.Id ?? projectIdOrName ?? "",
-            ProjectName = project?.DisplayName ?? projectIdOrName ?? "(all projects)",
+            ProjectId = project.Id,
+            ProjectName = project.Name,
             GeneratedAt = DateTime.UtcNow,
             Items = items,
             Cleared = cleared,

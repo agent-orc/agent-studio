@@ -351,13 +351,14 @@ internal static class CarWorkerExecution
         }
     }
 
-    // CAR 0.3.1 does not know Fable 5.2's ladder. Use Claude Code's native
+    // Preserve the current Claude models' ladders across CAR versions. Use Claude Code's native
     // effort override so worker and read-only turns retain an explicit card level.
     internal static void ApplyThinkingEnvironment(
         Dictionary<string, string> environment, string cli, string? model, string? thinking)
     {
         if (cli != CliSelection.ClaudeCli || model is null
-            || !ExecutionModelIdentity.Equivalent(model, "claude-fable-5-2")) return;
+            || (ClaudeCliRelease.MinimumVersionForModel(model) is null
+                && !ExecutionModelIdentity.Equivalent(model, "claude-fable-5-2"))) return;
         var level = thinking?.Trim().ToLowerInvariant();
         if (level is "low" or "medium" or "high" or "xhigh" or "max")
             environment["CLAUDE_CODE_EFFORT_LEVEL"] = level;

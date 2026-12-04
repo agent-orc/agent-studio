@@ -2,7 +2,7 @@ import { provideZonelessChangeDetection } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { of } from 'rxjs';
-import { describe, expect, it, vi } from 'vitest';
+import { assert, describe, expect, it, vi } from 'vitest';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { TaskService } from '../../../../services/task.service';
@@ -231,7 +231,9 @@ describe('CrashRecoveryPromptComponent', () => {
     expect(notification.title).toBe('Crash recovery found read-evidence sidecars');
     expect(notification.actions?.map(action => action.label)).toEqual(['Leave uncommitted']);
 
-    notification.actions?.[0]?.callback();
+    const callback = notification.actions?.[0]?.callback;
+    assert.isDefined(callback, 'Expected a Leave uncommitted action callback');
+    callback();
     expect(dismissed).toHaveBeenCalledWith('sidecar');
     expect(fixture.componentInstance.pending()).toEqual([]);
   });

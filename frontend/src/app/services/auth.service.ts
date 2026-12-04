@@ -33,6 +33,7 @@ export interface AuthUser {
 }
 
 export interface AuthStatus {
+  standaloneTaskServer?: boolean;
   profile: 'local' | 'networked' | 'public-demo-readonly';
   bootstrapRequired: boolean;
   authenticated: boolean;
@@ -84,7 +85,7 @@ function normalizeStatus(response: AuthStatus | StandaloneAuthStatus): AuthStatu
   if ('profile' in response) return response;
   const user = response.user;
   return {
-    profile: 'networked', bootstrapRequired: response.bootstrapRequired,
+    profile: 'networked', standaloneTaskServer: true, bootstrapRequired: response.bootstrapRequired,
     authenticated: response.authenticated,
     bootstrapCodeRequired: response.bootstrapRequired && response.bootstrapCodeRequired === true,
     secondFactorEnrollmentRequired: response.secondFactorEnrollmentRequired === true,
@@ -188,7 +189,8 @@ export class AuthService {
 
   /** Refresh the networked user's current binding projection after a refused board read. */
   refreshAccessStatus(): Observable<AuthStatus> {
-    return this.http.get<AuthStatus>('/api/auth/status').pipe(
+    const url = this.status()?.standaloneTaskServer ? '/api/v1/studio/auth/status' : '/api/auth/status';
+    return this.http.get<AuthStatus | StandaloneAuthStatus>(url).pipe(
       map(normalizeStatus),
       tap(status => this.status.set(status)),
     );
@@ -239,12 +241,12 @@ export class AuthService {
     await firstValueFrom(this.stepUp(undefined, proof));
   }
 
-  private passkeyStepUpOptions(): Observable<PasskeyOptions> {
-    return this.http.post<PasskeyOptions>(`${this.authRoot}/passkeys/step-up-options`, {});
+  passkeyStepUpOptions(authRoot = this.authRoot): Observable<PasskeyOptions> {
+    return this.http.post<PasskeyOptions>(`${authRoot}/passkeys/step-up-options`, {});
   }
 
-  private stepUp(code?: string, passkey?: PasskeyAssertion): Observable<unknown> {
-    return this.http.post(`${this.authRoot}/step-up`, passkey ? { passkey } : { code });
+  stepUp(code?: string, passkey?: PasskeyAssertion, authRoot = this.authRoot): Observable<unknown> {
+    return this.http.post(`${authRoot}/step-up`, passkey ? { passkey } : { code });
   }
 
   finishFactorEnrollment(): void {
