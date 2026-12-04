@@ -1413,7 +1413,8 @@ public sealed class AccessSecurityMiddleware
             return RunnerScopes.Orchestration;
         if (HttpMethods.IsPost(method) && path.Equals("/api/v1/one-shot-jobs/claim", StringComparison.OrdinalIgnoreCase))
             return RunnerScopes.Claim;
-        if (HttpMethods.IsPost(method) && path.Equals("/api/v1/one-shot-jobs/complete", StringComparison.OrdinalIgnoreCase))
+        if (HttpMethods.IsPost(method) && (path.Equals("/api/v1/one-shot-jobs/complete", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/v1/one-shot-jobs/usage", StringComparison.OrdinalIgnoreCase)))
             return RunnerScopes.Completion;
         // Keep the versioned client surface explicit. A service credential must
         // never fall through to browser-session authorization on a new route.

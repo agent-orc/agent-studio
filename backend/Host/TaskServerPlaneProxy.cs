@@ -6,6 +6,7 @@ using AgentStudio.Magazine;
 using AgentStudio.Personas;
 using AgentStudio.Registry;
 using AgentStudio.Tasks;
+using AgentStudio.Tags;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 
@@ -127,9 +128,9 @@ public static class TaskServerPlaneProxy
         // Card authors address these writes by body project or task key.
         // The handler checks the resolved card project before using the edge credential.
         var cardWrite = new RequiredPermissionMetadata(IamPermissions.ProjectCardsWrite, ProjectBindingsSuffice: true);
-        app.MapPost("/api/v1/studio/tasks", ForwardAsync)
+        app.MapPost("/api/v1/studio/tasks", ForwardCardCreationAsync)
             .WithMetadata(TaskServerPlaneProxyEndpoint.Instance, cardWrite);
-        app.MapPost("/api/v1/projects/{projectId}/tasks", ForwardAsync)
+        app.MapPost("/api/v1/projects/{projectId}/tasks", ForwardCardCreationAsync)
             .WithMetadata(TaskServerPlaneProxyEndpoint.Instance, cardWrite);
         app.MapPut("/api/v1/projects/{projectId}/tasks/{taskId}/magazine-deliverable", ForwardAsync)
             .WithMetadata(TaskServerPlaneProxyEndpoint.Instance, cardWrite);
@@ -197,7 +198,13 @@ public static class TaskServerPlaneProxy
         }
     }
 
-    private static async Task ForwardAsync(HttpContext context, string clientName)
+    private delegate Task<StudioCreateTaskRequest> ClassifyCard(HttpContext context,
+        AutoTaggingService autoTag, string tagProject, ProjectDto destination, StudioCreateTaskRequest request);
+
+    private static Task ForwardCardCreationAsync(HttpContext context)
+        => ForwardAsync(context, ClientName, ClassifyCardCreationAsync);
+
+    private static async Task ForwardAsync(HttpContext context, string clientName, ClassifyCard? classify = null)
     {
         if (context.Request.Path.Value?.TrimEnd('/').Equals(ModelRouteAuthorityPaths.VerifyService,
                 StringComparison.OrdinalIgnoreCase) == true)
@@ -238,7 +245,7 @@ public static class TaskServerPlaneProxy
             .GetRequiredService<IHttpClientFactory>()
             .CreateClient(clientName);
         var path = context.Request.Path.Value!;
-        var author = await AuthorizeCardWriteAsync(context, client, path, useEdgeCredential);
+        var author = await AuthorizeCardWriteAsync(context, client, path, useEdgeCredential, classify);
         if (author.Refusal is { } refusal)
         {
             await refusal.ExecuteAsync(context);
@@ -328,13 +335,45 @@ public static class TaskServerPlaneProxy
         }
     }
 
+    private static async Task<StudioCreateTaskRequest> ClassifyCardCreationAsync(HttpContext context,
+        AutoTaggingService autoTag, string tagProject, ProjectDto destination, StudioCreateTaskRequest request)
+    {
+        var correlation = Guid.NewGuid().ToString("N");
+        var actor = (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id;
+        var cardClass = request.CompatibilityFields?.GetValueOrDefault("taskType") is
+            { ValueKind: JsonValueKind.String } type ? type.GetString() : request.Kind;
+        var item = new TagMaintenanceItem(tagProject, "card", correlation, request.Title, [],
+            request.PromptMarkdown ?? request.Body ?? "", true)
+        {
+            Creation = new(AutoTagClassifier.StepId, destination.ProjectId, null, correlation, "auto-tag.md", null,
+                destination.WorkspaceId, actor, cardClass, request.Mode),
+        };
+
+        // Classification is optional during creation. Provider usage survives
+        // either outcome of the subsequent card write.
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        budget.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            var tags = await autoTag.ClassifyCreationAsync(tagProject, item, budget.Token);
+            return tags is null ? request : request with { CreationCorrelationId = correlation, InitialTagIds = tags };
+        }
+        catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            context.RequestServices.GetRequiredService<ILogger<AutoTaggingService>>()
+                .LogWarning("Card creation auto-tag did not finish for project {Project}: {ErrorType}",
+                    destination.ProjectId, ex.GetType().Name);
+            return request with { CreationCorrelationId = correlation };
+        }
+    }
+
     private static readonly JsonSerializerOptions MagazineRequestJson = new(JsonSerializerDefaults.Web)
     {
         AllowDuplicateProperties = false,
     };
 
     private static async Task<(IResult? Refusal, string? Actor, string? Route, HttpContent? Content)> AuthorizeCardWriteAsync(
-        HttpContext context, HttpClient client, string path, bool useEdgeCredential)
+        HttpContext context, HttpClient client, string path, bool useEdgeCredential, ClassifyCard? classify)
     {
         // Direct Task Server bearers are checked by the Task Server. The edge
         // must perform the finer IAM check before it lends its own credential.
@@ -383,9 +422,15 @@ public static class TaskServerPlaneProxy
         if (attach && magazine is null)
             return (Results.BadRequest(new { error = "A Magazine deliverable is required." }), null, null, null);
         var access = context.Items[AccessSecurityMiddleware.RequestAccessItem] as RequestAccess;
-        // Preserve the upstream create contract for ordinary writes already
-        // covered by local or installation-wide authority.
-        if (create && magazine is null && (access is null
+        var autoTag = classify is not null && magazine is null && createBody is
+            { CreationCorrelationId: null, InitialTagIds: null } && !string.IsNullOrWhiteSpace(createBody.Title)
+            && createBody.CompatibilityFields?.Any(field => field.Key.Equals("tags", StringComparison.OrdinalIgnoreCase)
+                && field.Value.ValueKind == JsonValueKind.Array && field.Value.GetArrayLength() > 0) != true
+            && context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal
+                ? context.RequestServices.GetService<AutoTaggingService>() : null;
+        var tagProjects = autoTag?.Projects() ?? [];
+        // Preserve ordinary upstream writes when no local project can classify them.
+        if (create && magazine is null && tagProjects.Count == 0 && (access is null
             || access.Allows(IamPermissions.WorkspaceOperate, PermissionTarget.WorkspaceWide)
                 && access.Allows(IamPermissions.ProjectCardsWrite, PermissionTarget.WorkspaceWide)))
             return default;
@@ -431,6 +476,7 @@ public static class TaskServerPlaneProxy
         if (string.IsNullOrWhiteSpace(project))
             return (Results.BadRequest(new { error = "A project id is required." }), null, null, null);
         ProjectDto[]? directory = null;
+        ProjectDto? destination = null;
         var rewriteBody = false;
         if (create && access is not null)
         {
@@ -439,6 +485,7 @@ public static class TaskServerPlaneProxy
             var canonical = directory.FirstOrDefault(p => p.ProjectId.Equals(project, StringComparison.Ordinal))
                 ?? directory.FirstOrDefault(p => p.Name.Equals(project, StringComparison.OrdinalIgnoreCase));
             if (canonical is null) return (Results.NotFound(), null, null, null);
+            destination = canonical;
             project = canonical.ProjectId;
             if (parts.Length == 5)
             {
@@ -456,7 +503,16 @@ public static class TaskServerPlaneProxy
         if (ProjectAccessAuthorization.IsProductRoleIn(context, project))
             return (Results.StatusCode(StatusCodes.Status403Forbidden), null, null, null);
         if (magazine is null)
+        {
+            if (classify is not null && destination is not null && autoTag is not null &&
+                tagProjects.FirstOrDefault(name => name.Equals(destination.Name, StringComparison.OrdinalIgnoreCase)
+                    || name.Equals(destination.ProjectId, StringComparison.OrdinalIgnoreCase)) is { } tagProject)
+            {
+                createBody = await classify(context, autoTag, tagProject, destination, createBody!);
+                rewriteBody = true;
+            }
             return (null, null, route, rewriteBody ? JsonContent.Create(createBody) : null);
+        }
         var catalogue = services.GetRequiredService<PersonaCatalogue>();
         if (MagazineDeliverableContract.Validate(magazine, id => catalogue.Find(id) is not null) is { } error)
             return (Results.BadRequest(new { error }), null, null, null);

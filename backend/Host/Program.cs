@@ -1154,6 +1154,7 @@ builder.Services.AddTelemetryIntake(builder.Configuration.GetValue<bool?>("Telem
 // code-review-grade, orchestrator-decision, drift, ...) is captured raw into
 // the task's .metadata/prompts.jsonl when the call site sets JobFolderPath +
 // StepId. ICliOneShot resolves to the decorator; the registry enumerates it.
+builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<AgentStudio.Cli.StepPromptLog>();
 if (!TaskServerPlaneProxy.IsConfigured(builder.Configuration))
     builder.Services.AddSingleton<AgentStudio.Runner.TaskServerCpuMonitor>();
@@ -1171,7 +1172,8 @@ builder.Services.AddSingleton<AgentStudio.Cli.ICliOneShot>(sp =>
             sp.GetRequiredService<IHttpClientFactory>(), sp.GetRequiredService<IConfiguration>(),
             sp.GetService<AdHocUsageRecorder>(), combinedJobs:
                 TaskServerPlaneProxy.IsConfigured(sp.GetRequiredService<IConfiguration>())
-                    ? null : sp.GetRequiredService<AgentStudio.Cli.CombinedOneShotJobs>())
+                    ? null : sp.GetRequiredService<AgentStudio.Cli.CombinedOneShotJobs>(),
+            requestContext: sp.GetRequiredService<IHttpContextAccessor>())
         :
         new AgentStudio.Cli.LoadAwareCliOneShot(
             sp.GetRequiredService<AgentStudio.Cli.ClaudeOneShot>(),
@@ -1185,7 +1187,8 @@ builder.Services.AddSingleton<AgentStudio.Cli.ICliOneShot>(sp =>
             sp.GetRequiredService<IHttpClientFactory>(), sp.GetRequiredService<IConfiguration>(),
             sp.GetService<AdHocUsageRecorder>(), combinedJobs:
                 TaskServerPlaneProxy.IsConfigured(sp.GetRequiredService<IConfiguration>())
-                    ? null : sp.GetRequiredService<AgentStudio.Cli.CombinedOneShotJobs>())
+                    ? null : sp.GetRequiredService<AgentStudio.Cli.CombinedOneShotJobs>(),
+            requestContext: sp.GetRequiredService<IHttpContextAccessor>())
         :
         new AgentStudio.Cli.LoadAwareCliOneShot(
             sp.GetRequiredService<AgentStudio.Cli.CodexOneShot>(),

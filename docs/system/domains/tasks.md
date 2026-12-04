@@ -1623,6 +1623,32 @@ CLI run also returns `409`. A missing task or a file that is not editable
 returns `404`. Other I/O failures return `503 Service Unavailable` with
 retry guidance.
 
+## Task Server card-creation usage and tags
+
+The JSON bodies for `POST /api/v1/studio/tasks` and
+`POST /api/v1/projects/{projectId}/tasks` accept two optional fields.
+
+| Field | JSON value | Behavior |
+|---|---|---|
+| `creationCorrelationId` | String or null | Use the same nonzero UUID as `ledger.creationId` when submitting pre-creation work for this project to `POST /api/v1/one-shot-jobs`. Supply 32 hexadecimal digits without hyphens. Task Server normalizes the UUID to lowercase and saves the link and its audit event in the card creation transaction. |
+| `initialTagIds` | Array of strings or null | Supply up to eight existing tag IDs from `GET /api/v1/studio/tags`, each 1 to 200 characters long. Unknown IDs are skipped and duplicate IDs are applied once. Omit the field, send null, or send an empty array to apply no initial tags in Task Server. Product sessions ignore this field. |
+
+Omit `creationCorrelationId` or send null when there is no pre-creation
+usage to link. Invalid UUIDs and tag IDs outside these limits return HTTP 400.
+An array with more than eight entries also returns HTTP 400. A correlation
+already linked in the same project returns HTTP 409 with code
+`creation-correlation-conflict`. The ID is an attribution key.
+Reusing it cannot create a second card or reassign the existing link. If
+creation fails, observed usage stays under shared project work until a card
+is successfully registered for that correlation.
+
+For eligible signed-in writes through the Studio edge, leave both fields
+absent or null so the edge can generate the correlation and initial tag IDs
+during auto-tagging. A non-null value for either field, including an empty
+tag array, skips edge classification. See [one-shot calls and card
+creation](tokens.md#task-server-one-shot-calls-and-card-creation) for the
+ledger read behavior.
+
 ## Product session task access (AGT-3182)
 
 A Product session is a signed-in human whose role is contributor (shown as

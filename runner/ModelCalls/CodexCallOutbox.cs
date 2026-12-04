@@ -16,15 +16,15 @@ internal sealed record CodexReaderState(
 internal sealed class CodexCallOutbox(string stateRoot)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private const long VolumeLimit = 2_000_000_000;
-    private const long GapReserve = 8_000_000;
+    internal const long VolumeLimit = 2_000_000_000;
+    internal const long GapReserve = 8_000_000;
     private readonly string directory = Path.Combine(stateRoot, "model-call-outbox");
     private readonly string path = Path.Combine(stateRoot, "model-call-outbox", "codex.sqlite");
     private bool initialized;
 
     internal bool Exists => File.Exists(path);
 
-    private SqliteConnection Open()
+    internal SqliteConnection Open()
     {
         if (!OperatingSystem.IsWindows())
             Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
@@ -49,6 +49,10 @@ internal sealed class CodexCallOutbox(string stateRoot)
                         state TEXT NOT NULL,
                         acked_observed_ms INTEGER NOT NULL DEFAULT 0
                     );
+                    CREATE TABLE IF NOT EXISTS pending_one_shot (
+                        runner TEXT NOT NULL, claim TEXT NOT NULL, payload TEXT NOT NULL, observed_ms INTEGER NOT NULL,
+                        PRIMARY KEY(runner, claim)
+                    ) WITHOUT ROWID;
                     CREATE TABLE IF NOT EXISTS pending_event (
                         stream TEXT NOT NULL REFERENCES capture (stream) ON DELETE CASCADE,
                         sequence INTEGER NOT NULL, event_json TEXT NOT NULL, PRIMARY KEY (stream, sequence)
@@ -202,7 +206,7 @@ internal sealed class CodexCallOutbox(string stateRoot)
         tx.Commit();
     }
 
-    private static long UsedBytes(SqliteConnection db, SqliteTransaction tx)
+    internal static long UsedBytes(SqliteConnection db, SqliteTransaction tx)
     {
         using var usage = Command(db, tx, """
             SELECT (p.page_count - f.freelist_count) * s.page_size

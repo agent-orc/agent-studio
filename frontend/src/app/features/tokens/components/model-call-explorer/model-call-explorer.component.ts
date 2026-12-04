@@ -23,6 +23,7 @@ interface CallTotals {
 interface CallGroup {
   key: string;
   totals: CallTotals;
+  label?: string | null;
 }
 
 interface CallRow {
@@ -41,6 +42,7 @@ interface CallWindow {
   other: CallTotals | null;
   responses: CallRow[];
   nextCursor: string | null;
+  oneShotCoverage?: { turnReceipts: number; usageGaps: number } | null;
 }
 
 interface CallDetail {
@@ -72,6 +74,7 @@ interface CallDetail {
   } | null;
   usageRevision: number;
   sourceCardUrl: string | null;
+  oneShotSource?: { step: string; hostId: string; outcome: string; template: string | null } | null;
 }
 
 interface LedgerProject {
@@ -108,6 +111,10 @@ export class ModelCallExplorerComponent {
   readonly card = signal<string | null>(null);
   readonly runs = signal<CallWindow | null>(null);
   readonly run = signal<string | null>(null);
+  readonly runLabel = computed(() => {
+    const run = this.run();
+    return this.runs()?.groups.find(group => group.key === run)?.label ?? `Run ${run}`;
+  });
   readonly responses = signal<CallWindow | null>(null);
   readonly detail = signal<CallDetail | null>(null);
   readonly error = signal('');

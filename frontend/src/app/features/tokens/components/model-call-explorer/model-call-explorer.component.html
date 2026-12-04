@@ -1,7 +1,7 @@
 <section class="model-calls" aria-labelledby="model-calls-title" data-testid="model-call-explorer">
   <header>
     <h2 id="model-calls-title">Model Calls</h2>
-    <p>Historical Codex coding responses. All times are UTC.</p>
+    <p>Model responses and one-shot coverage. All times are UTC.</p>
   </header>
 
   <form class="scope" (submit)="$event.preventDefault(); apply()">
@@ -49,8 +49,13 @@
       · {{ window.totals.unpricedTokens | number }} known tokens unpriced
       · {{ window.totals.missingUsage | number }} responses with incomplete token totals</p>
 
+    @if (window.oneShotCoverage; as coverage) {
+      <p class="coverage">One-shot coverage · {{ coverage.turnReceipts | number }} unsplit turn receipts
+        · {{ coverage.usageGaps | number }} usage gaps</p>
+    }
+
     @if (window.totals.calls === 0) {
-      <p>No coding responses in this window.</p>
+      <p>No model responses in this window.</p>
     } @else {
       <div class="drill">
         <section class="outline" aria-label="Cards and runs">
@@ -60,7 +65,7 @@
               <li>
                 <button type="button" class="row" [attr.aria-expanded]="card() === item.key"
                   (click)="card() === item.key ? clearSelection() : openCard(item.key)">
-                  <strong><app-disclosure-marker [open]="card() === item.key" /> {{ item.key }}</strong><span>{{ item.totals.calls | number }} responses</span>
+                  <strong><app-disclosure-marker [open]="card() === item.key" /> {{ item.label ?? item.key }}</strong><span>{{ item.totals.calls | number }} responses</span>
                   <span>{{ item.totals.tokens | number }} tokens</span>
                 </button>
                 @if (card() === item.key) {
@@ -69,7 +74,7 @@
                       @for (itemRun of cardWindow.groups; track itemRun.key) {
                         <li>
                           <button type="button" class="row" [attr.aria-current]="run() === itemRun.key ? 'true' : null" (click)="openRun(itemRun.key)">
-                            <strong>Run {{ itemRun.key }}</strong><span>{{ itemRun.totals.calls | number }} responses</span>
+                            <strong>{{ itemRun.label ?? ("Run " + itemRun.key) }}</strong><span>{{ itemRun.totals.calls | number }} responses</span>
                             <span>{{ itemRun.totals.tokens | number }} tokens</span>
                           </button>
                         </li>
@@ -90,7 +95,7 @@
 
         @if (responses(); as page) {
           <section aria-label="Run responses" class="responses">
-            <h3>{{ card() }} / Run {{ run() }}</h3>
+            <h3>{{ card() }} / {{ runLabel() }}</h3>
             @if (detail(); as response) {
               <section class="detail" aria-label="Response detail">
                 <h4>Response {{ response.ordinal }}</h4>
@@ -99,6 +104,14 @@
                   <div><dt>Timestamp basis</dt><dd>{{ label(response.timestampBasis) }}</dd></div>
                   <div><dt>Usage basis</dt><dd>{{ label(response.usageBasis) }}</dd></div>
                   <div><dt>Card and run link</dt><dd>{{ label(response.linkBasis) }}</dd></div>
+                  @if (response.oneShotSource; as oneShot) {
+                    <div><dt>One-shot step</dt><dd>{{ label(oneShot.step) }}</dd></div>
+                    <div><dt>Execution host</dt><dd>{{ oneShot.hostId }}</dd></div>
+                    <div><dt>Invocation outcome</dt><dd>{{ label(oneShot.outcome) }}</dd></div>
+                    @if (oneShot.template) {
+                      <div><dt>Prompt template</dt><dd>{{ oneShot.template }}</dd></div>
+                    }
+                  }
                   <div><dt>Call kind</dt><dd>{{ label(response.kind) }}
                     @if (response.classifier) { <span> · inferred ({{ response.classifier }})</span> }
                   </dd></div>
