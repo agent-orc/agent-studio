@@ -43,7 +43,7 @@ public sealed class RepeatedReviewBlockStoreTests
     }
 
     [Fact]
-    public async Task Same_requirement_fit_block_degrades_with_linked_follow_up_when_budget_is_spent()
+    public async Task Same_quality_block_degrades_with_linked_follow_up_when_budget_is_spent()
     {
         using var temp = new TempDirectory();
         var clock = new ManualTimeProvider(
@@ -74,7 +74,8 @@ public sealed class RepeatedReviewBlockStoreTests
             "test",
             default);
 
-        var payload = BlockingPayload();
+        var payload = BlockingPayload(
+            "code-quality", CodeQualityReviewPolicy.Confirmed, "Required validation is missing.", "feature.txt:1");
         var first = await SettleAsync(store, project.ProjectId, task.TaskId, payload, 1);
         Assert.Equal("reissued", first.Status);
         var ready = (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!;
@@ -99,7 +100,7 @@ public sealed class RepeatedReviewBlockStoreTests
             item => item.TaskId != task.TaskId);
         Assert.Equal(StudioTaskLanes.Ready, followUp.State);
         Assert.Contains(followUp.State, StudioTaskLanes.All);
-        Assert.Contains("Required S1 slice left undelivered", followUp.Body);
+        Assert.Contains("Required validation is missing", followUp.Body);
         Assert.Contains(task.TaskId, followUp.Body);
         Assert.Contains(followUp.TaskKey, (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.Body);
         var settlementAudit = (await store.ListAuditAsync(0, default))
@@ -210,7 +211,11 @@ public sealed class RepeatedReviewBlockStoreTests
             default);
     }
 
-    private static string BlockingPayload()
+    private static string BlockingPayload(
+        string aspect = "requirement-fit",
+        string classification = "MissingScope",
+        string finding = "Required S1 slice left undelivered despite approval to implement all recommendations.",
+        string? evidence = null)
         => JsonSerializer.Serialize(new
         {
             reviewSubjectId = "subject",
@@ -219,17 +224,18 @@ public sealed class RepeatedReviewBlockStoreTests
             reviewPolicyHash = "policy",
             reviewReportSha256 = new string('b', 64),
             reviewOutcome = "ProductFailure",
-            failureClassification = "RequirementFit",
+            failureClassification = aspect == "requirement-fit" ? "RequirementFit" : "CodeQuality",
             summary = "The broad card is incomplete even though its build passed.",
             verdicts = new[]
             {
                 new ReviewVerdictDto(
                     "build-tests", "pass", "Verified", "Build and tests passed."),
                 new ReviewVerdictDto(
-                    "requirement-fit",
+                    aspect,
                     "block",
-                    "MissingScope",
-                    "Required S1 slice left undelivered despite approval to implement all recommendations."),
+                    classification,
+                    finding,
+                    evidence),
             },
             gates = new[]
             {
