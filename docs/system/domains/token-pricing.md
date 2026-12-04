@@ -49,12 +49,12 @@ Per million tokens, standard short-context tariff (up to 272K input):
 | `gpt-6.2-astra` | 8.00 | 0.40 | 10.00 | 40.00 |
 
 The long-context tariff above 272K input (Sol 4 / 0.20 / 5 / 15, Astra
-16 / 0.80 / 20 / 60) is recorded in the price note only. A request with known
-prompt size above 272K that is priced on a Studio short-context listing
-(`ITokenPricing.Estimate` or `EstimateRequest`) is `unsupported-long-context`;
-this always applies to GPT-6.2, which has no published entry. GPT-6.1 Sol and
-GPT-6 Sol calls priced through `ITokenPricing.EstimateCall` resolve against the
-published entry and use its long-context tier instead (see below). The Ultrafast
+16 / 0.80 / 20 / 60) is recorded in the price note only. GPT-6.2 has no
+published entry, so every GPT-6.2 request with known prompt size above 272K is
+`unsupported-long-context`, whether it is priced through
+`ITokenPricing.EstimateRequest` or `EstimateCall`. GPT-6.1 Sol and GPT-6 Sol
+follow different rules per pricing path; see
+[GPT-6.1 Sol and GPT-6 Sol reporting](#gpt-61-sol-and-gpt-6-sol-reporting-agt-4660). The Ultrafast
 multiplier of 3x the standard rate through 2027-02-28 requires service-tier
 evidence. Each note also states the Codex credit rate,
 list price x `TokenEconomyPriceProvider.CodexCreditsPerUsd` (25). Studio has no
@@ -95,8 +95,9 @@ evidence become `AmbiguousPromptSize`.
 
 ### GPT-6.1 Sol and GPT-6 Sol reporting (AGT-4660)
 
-GPT-6.1 Sol and GPT-6 Sol use Studio-dated listings that replace the
-published TokenEconomy entries. The published GPT-6.1 Sol price
+GPT-6.1 Sol and GPT-6 Sol use Studio-dated short-context listings that
+replace the published TokenEconomy entries for aggregates and for size-only
+requests. Calls with call evidence keep the published entries. The published GPT-6.1 Sol price
 carries a 272K prompt-size tier. A Codex turn receipt can sum more than 272K
 tokens across multiple requests. The published entry returned
 `AmbiguousPromptSize` for these receipts, and 330 of 360 GPT-6.1 Sol rows
@@ -112,10 +113,19 @@ release dates from the [API changelog](https://developers.openai.com/api/docs/ch
 | `gpt-6-sol` | 2026-09-22 | 2.00 | 0.20 | 2.50 | 10.00 |
 
 Long context above 272K input: GPT-6.1 Sol 4 / 0.20 / 5 / 15, GPT-6 Sol
-4 / 0.40 / 5 / 15. These listings price aggregates only. A call with request-size
-evidence (`ITokenPricing.EstimateCall`, used by the model-call ledger and
-calculate items with call evidence) resolves against the published entry, so
-its dated prompt-size tier and cache-retention rates still apply above 272K. Every other local seed is used only while the pinned
+4 / 0.40 / 5 / 15. These rates are recorded in the Studio listing's price note
+only; the Studio listing never charges them.
+
+The pricing path decides which entry applies to a GPT-6.1 Sol or GPT-6 Sol
+amount:
+
+| Path | Entry | Above 272K prompt tokens |
+|---|---|---|
+| Aggregate without request size (`ITokenPricing.Estimate`: run ledgers, summaries, receipts) | Studio listing | Standard short-context estimate; never `AmbiguousPromptSize` |
+| Request size without call evidence (`ITokenPricing.EstimateRequest`: calculate items with `promptTokens` only) | Studio listing | Unpriced, `unsupported-long-context` |
+| Call evidence (`ITokenPricing.EstimateCall`: model-call ledger, calculate items with `callEvidence`) | Published TokenEconomy entry | Priced at the published dated long-context tier and cache-retention rates |
+
+Every other local seed is used only while the pinned
 package has no entry for its id. Rows already saved at 0 USD are repriced
 by readers that recompute unpriced calls; the stored receipt keeps its
 values until its attempt is written again.
@@ -314,7 +324,9 @@ empty success body.
 Prompt-size tariffs require the size of one request's prompt. The pricing
 adapter can safely price an aggregate below the catalog's first tier because
 all its constituent prompts fit the base tariff. A larger aggregate without
-request-size evidence remains `AmbiguousPromptSize`. The pricing calculation
+request-size evidence remains `AmbiguousPromptSize`. GPT-6.1 Sol and GPT-6 Sol
+aggregates are the exception: their Studio listings carry no prompt-size tier
+(see [GPT-6.1 Sol and GPT-6 Sol reporting](#gpt-61-sol-and-gpt-6-sol-reporting-agt-4660)). The pricing calculation
 endpoint accepts optional `promptTokens` for a known request and reports the
 applied tariff in `priceBasis`; it does not use a session total as prompt length.
 
