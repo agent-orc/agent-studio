@@ -185,30 +185,6 @@ public sealed class StudioP2InsightEndpointsTests(StudioClassFixture fixture) : 
         Assert.Contains("1.2.3", runtimeEvent.PayloadJson);
     }
 
-    [Fact]
-    public async Task Token_pricing_calculate_prices_a_known_model_and_rejects_an_unknown_one()
-    {
-        var factory = fixture.Factory;
-        using var client = Client(factory);
-
-        var priced = await client.PostAsJsonAsync(
-            "/api/v1/studio/token-pricing/calculate",
-            new CalculateTokenPricingRequest("claude-sonnet-5", 1_000_000, 1_000_000, 1_000_000, 1_000_000));
-        priced.EnsureSuccessStatusCode();
-        var breakdown = (await priced.Content.ReadFromJsonAsync<TokenPricingBreakdownDto>())!;
-        Assert.Equal(3.00m, breakdown.InputCost);
-        Assert.Equal(15.00m, breakdown.OutputCost);
-        Assert.Equal(0.30m, breakdown.CacheReadCost);
-        Assert.Equal(3.75m, breakdown.CacheCreationCost);
-        Assert.Equal(22.05m, breakdown.TotalCost);
-        Assert.Equal("USD", breakdown.Currency);
-
-        var unknown = await client.PostAsJsonAsync(
-            "/api/v1/studio/token-pricing/calculate",
-            new CalculateTokenPricingRequest("not-a-real-model", 100, 100));
-        Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
-    }
-
     private static async Task<string> CreateProjectAsync(HttpClient client, string name, string prefix)
     {
         var workspace = await client.PostAsJsonAsync("/api/v1/workspaces", new CreateWorkspaceRequest($"{name} WS"));

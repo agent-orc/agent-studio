@@ -325,3 +325,38 @@ workspace projection with the affected modes marked `unknown`. When Studio
 has no standalone Task Server configured, it uses `off` for dynamic placement,
 `slot` for gate admission and `false` for the credential canary. Work
 container mode comes separately from fresh runner containment advertisements.
+
+## Execution history API
+
+`GET /api/v1/operations/structure/execution` returns the shared Structure
+worker's execution observations. The route requires `workspace.operate`.
+Workload identities also require `project.read` for the associated project.
+The optional `?project={id}` narrows current and historical workloads and
+returns 404 when the project is unknown or outside the caller's scope.
+Capacity measurements describe installation infrastructure and remain
+workspace-wide. Responses set `Cache-Control: no-store`.
+
+The worker samples at most once every 15 seconds and keeps 15 minutes of
+history in memory. Each frame accepts up to 128 runner reports, 128 container
+measurements, and 128 active leases. `capacityTruncated` and
+`workloads.incomplete` indicate partial observations. A browser read only
+uses the published history. History starts empty when Studio starts.
+
+- `hostCpu` reports whole-host CPU percent and logical cores from the
+  heartbeat, once per machine per frame. A VM's percentage uses its own
+  kernel and cores.
+- `containerCpu` reports CPU cores used from the container cgroup rate.
+  `task-server` identifies standalone Task Server and `api` identifies the
+  Studio API. Rates can be null while counters are unavailable or warming up.
+- `roleSlots` keeps each executor instance's advertised and occupied slots
+  with separate source timestamps. An absent occupied measurement stays null.
+- `workloads` records coding and review lease bindings as observed in each
+  frame. Its bindings carry the project, card, attempt, executor instance and
+  location. An empty list records an observation with no visible bindings.
+  A null list indicates an unavailable authority observation.
+  `currentWorkloads` removes expired bindings using the response's `asOf`
+  time. Historical frames retain the bindings and expiry times they observed.
+
+Compare each source's `observedAt` and `freshUntil` against the frame time or
+response `asOf`. Capacity lists contain new observations since the previous
+frame. A source can be unchanged across a frame and expire between frames.

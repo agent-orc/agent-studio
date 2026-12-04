@@ -1448,7 +1448,7 @@ export interface NotificationAction {
     label: string;
     testId?: string;
     primary?: boolean;
-    callback: () => void;
+    callback?: () => void;
 }
 export interface ConfirmDialogOptions {
     title: string;
@@ -1516,6 +1516,8 @@ export interface NotificationOptions {
     details?: string[];
     /** Action buttons rendered in the toast footer. */
     actions?: NotificationAction[];
+    /** Handles a user dismissal when the caller must confirm it before removing the toast. */
+    onDismissRequest?: () => void;
     /**
      * Where the toast docks. Omit for the default `top-right` pile; set
      * `bottom-right` to keep a toast clear of a top-right surface it would
@@ -1868,6 +1870,7 @@ export declare class NotificationService {
     info(message: string, title?: string): number;
     warning(message: string, title?: string): number;
     error(message: string, title?: string): number;
+    requestDismiss(id: number): void;
     dismiss(id: number): void;
     dismissAll(): void;
     /** Register the single stack renderer so pending-request toasts paint now. */

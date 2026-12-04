@@ -1,4 +1,4 @@
-import { describe, expect, it, beforeEach, vi, afterEach } from 'vitest';
+import { assert, describe, expect, it, beforeEach, vi, afterEach } from 'vitest';
 import { TestBed } from '@angular/core/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { provideHttpClient } from '@angular/common/http';
@@ -106,8 +106,9 @@ describe('UndoController', () => {
       prevIndex: 3,
     });
 
-    const action = notifications.notifications()[0].actions![0];
-    action.callback();
+    const callback = notifications.notifications()[0].actions?.[0]?.callback;
+    assert.isDefined(callback, 'Expected an Undo action callback');
+    callback();
     await vi.waitFor(() => expect(moveSpy).toHaveBeenCalled());
 
     expect(moveSpy).toHaveBeenCalledWith('t', '5-human-review', '/wp', 3);
@@ -135,7 +136,9 @@ describe('UndoController', () => {
       actionLabel: 'Moved', targetLaneLabel: 'Backlog',
       prevState: '2-ready', prevIndex: 0,
     });
-    notifications.notifications()[0].actions![0].callback();
+    const callback = notifications.notifications()[0].actions?.[0]?.callback;
+    assert.isDefined(callback, 'Expected an Undo action callback');
+    callback();
     await vi.waitFor(() => expect(errorDialogShow).toHaveBeenCalled());
 
     expect(errorDialogShow).toHaveBeenCalled();

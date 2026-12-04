@@ -80,6 +80,7 @@ public interface IModelSelectionService
 
     bool IsOperatorSwitchActive(string? cliType);
     bool RecordExecution(string? selectionId, string? provider = null, bool providerFailure = false) => false;
+    void RecordCodingStart(string? selectionId, DateTime startedAt) { }
 }
 
 /// <summary>Collects the selection facts, asks the pure planner and writes the ledger.</summary>
@@ -129,6 +130,11 @@ public sealed class ModelSelectionService : IModelSelectionService
         _timeProvider = timeProvider ?? TimeProvider.System;
         _pricing = pricing;
         _health = health;
+    }
+
+    public void RecordCodingStart(string? selectionId, DateTime startedAt)
+    {
+        if (selectionId is not null) _ledger?.RecordCodingStart(selectionId, startedAt);
     }
 
     public bool RecordExecution(string? selectionId, string? provider = null, bool providerFailure = false)

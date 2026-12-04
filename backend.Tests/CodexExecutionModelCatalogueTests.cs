@@ -45,12 +45,34 @@ public sealed class CodexExecutionModelCatalogueTests
         Assert.Equal(ModelIds.Gpt62Sol, Assert.Single(catalogue.Models, model => model.IsDefault).Id);
     }
 
+    [Fact]
+    public void Claude_picker_requires_acceptance_for_a_specific_host_at_or_above_the_floor()
+    {
+        var modelKey = CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeHaiku55);
+        var cliKey = CapabilityProtocol.CliExecution(CliTypes.Claude);
+        var old = Host("old", Now, Capability(cliKey, version: "2.1.292"), Capability(modelKey));
+        var gateway = Host("gateway", Now, Capability(cliKey, version: "2.1.293", models: [ModelIds.ClaudeHaiku55]),
+            Capability(modelKey, status: "unavailable"),
+            Capability(CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeHaiku45)));
+        var first = CodexExecutionModelCatalogue.BuildClaude([old], Now);
+        Assert.Contains("2.1.293", first.Models.Single(model => model.Id == ModelIds.ClaudeHaiku55).AvailabilityNote);
+        var second = CodexExecutionModelCatalogue.BuildClaude([old, gateway], Now);
+        Assert.False(second.Models.Single(model => model.Id == ModelIds.ClaudeHaiku55).Available);
+        Assert.True(second.Models.Single(model => model.Id == ModelIds.ClaudeHaiku45).Available);
+
+        var direct = Host("direct", Now, Capability(cliKey, version: "2.1.293"), Capability(modelKey),
+            Capability(CapabilityProtocol.ModelAcceptance(CliTypes.Claude, ModelIds.ClaudeFable52)));
+        var third = CodexExecutionModelCatalogue.BuildClaude([old, gateway, direct], Now);
+        Assert.True(third.Models.Single(model => model.Id == ModelIds.ClaudeHaiku55).Available);
+        Assert.True(third.Models.Single(model => model.Id == ModelIds.ClaudeFable52).Available);
+    }
+
     private static RunnerCapabilitySnapshotDto Host(string id, DateTime lastSeen, params CapabilityHealthDto[] capabilities)
         => new(id, id, id, "instance", "test", 1, "active", lastSeen, lastSeen,
             new RemoteHostAdmissionDto(id, "open", null, null, null, null), capabilities, null);
 
     private static CapabilityHealthDto Capability(string key, string status = "ready",
-        DateTime? freshUntil = null, string[]? models = null)
+        DateTime? freshUntil = null, string[]? models = null, string version = "0.166.0")
         => new(key, "test", status, "healthy", null, Now, freshUntil ?? Now.AddMinutes(1), true,
-            null, null, null, null, 0, "0.166.0", null, null, [], [], SupportedModels: models);
+            null, null, null, null, 0, version, null, null, [], [], SupportedModels: models);
 }

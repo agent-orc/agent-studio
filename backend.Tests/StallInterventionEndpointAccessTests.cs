@@ -61,6 +61,9 @@ public sealed class StallInterventionEndpointAccessTests : IDisposable
         Assert.Contains("workspace.operate", await response.Content.ReadAsStringAsync());
         Assert.DoesNotContain(own.Id, await response.Content.ReadAsStringAsync());
 
+        using var evidence = await client.GetAsync("/api/watcher/queue-evidence");
+        Assert.Equal(HttpStatusCode.Forbidden, evidence.StatusCode);
+
         foreach (var record in new[] { own, foreign })
         {
             using var undo = await client.PostAsync($"/api/watcher/interventions/{record.Id}/undo", null);

@@ -30,6 +30,39 @@
 .execution-card__placement-warning,
 .execution-card__probe-head h5,
 .execution-card__probe-head p,
+.execution-card__class {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  color: var(--studio-fg-dim);
+  font-size: var(--studio-compat-type-12);
+}
+
+.execution-card__class-limit { margin: 0; }
+
+.execution-card__metric { font-variant-numeric: tabular-nums; color: var(--studio-fg); }
+
+.execution-card__class-hosts {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.execution-card__class-hosts li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+
+.execution-card__class-hosts label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--studio-spacing-1);
+  color: var(--studio-fg);
+}
+
 .execution-card__error {
   margin: 0;
 }

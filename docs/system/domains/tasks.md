@@ -516,27 +516,66 @@ after lease loss. The canary defaults off (`TaskServer:AttemptCredentialCanaryEn
 Working decisions are AGT-3171 D1 option A (host pull with bounded warm
 preference), D2 option A (one physical host identity), and D5 option A (the
 existing versioned host capacity record). The approved target executor is D3
-option A; this slice does not launch containers. The new
-`PUT /api/v1/hosts/{hostId}/placement-advertisement` stores one versioned
+option A; this slice does not launch containers.
+`GET/PUT /api/v1/hosts/{hostId}/placement-advertisement` exposes one versioned
 advertisement per physical host, bound to a registered runner instance. It
 describes roles, OS, architecture, executor, toolchain digests, provider
-bindings, tested project repository access, and warm mirrors. The default
-`TaskServer:DynamicPlacementMode` is `shadow`; `canary` applies only to hosts
-named in `TaskServer:DynamicPlacementCanaryHostIds`. An empty host list keeps
-admissions unchanged. `TaskServer:DynamicPlacementWarmPreferenceSeconds` defaults
-to 30 and is clamped to five minutes.
+bindings, tested project repository access, and warm mirrors.
+`TaskServer:DynamicPlacementMode` defaults to `shadow`. H10 (AGT-4406)
+implements D6 A for one project and exactly two distinct coding host IDs.
+Set `TaskServer:DynamicPlacementCanaryProjectId` to the project ID and
+`TaskServer:DynamicPlacementCanaryHostIds` to the two enrolled host IDs. An
+incomplete pair leaves the canary inactive. The project needs a placement
+record and the Task Server needs installation model routing. Existing project
+pins and concurrency settings apply, including the default of one. Use the
+existing host project policies to limit which hosts can serve the project.
+The scope covers Task Server coding claims and host-permit acceptances.
 
-The coding claim transaction computes typed eligibility against the existing
-project capability requirements and the current runtime capacity version.
-It records matched and rejected requirements, actual versus shadow status,
-host, allocation version, provisional two half-core grant, lease, fence and
-per-item authority epoch in `placement_shadow_receipts`. The shadow read at
-`GET /api/v1/hosts/placement-shadow` reports differences. A current warm host
-gets a short preference; an eligible cold host can claim once the oldest
-ready task passes that window. Canary refuses stale allocation acknowledgement
-only for new claims; existing leases continue through their normal renewal
-and fenced result path. This slice does not replace the AGT-3019 allocator or
-the platform-owned Git path.
+The coding daemon publishes this record after registration on standalone
+authorities that advertise `host-placement-observation`. A supervised host
+uses its coding adapter for placement. Review and other adapters retain
+their own registration and capability reporting.
+
+The coding daemon reports repository access after its origin read/write probe.
+For warmth, the shared project clone must also point at the registered origin
+and contain the integration commit fetched by that probe. The observation
+does not create or fetch into the clone.
+
+Placement uses the role's current registration instance. Cohort admission
+requires an advertisement younger than two minutes from the Task Server's
+versioned write. A warm peer also needs a positive coding poll or accepted
+host report younger than 15 seconds. A claim consumes one advertised free slot. Permit reports deduct
+queued work. Freshness expires at the boundary. Refresh advertisements via
+the existing versioned route using measured host facts. A host that stops
+refreshing ceases to be eligible for new canary claims.
+
+Cohort requirements accept `os`, `arch`, `executor`, `role`, `platform`,
+`toolchain`, `repository`, `provider-auth`, `cli-execution`,
+`model-acceptance`, the defined Git/host/Task Server capability keys, and
+`attempt-containment`. OS, architecture, process/container executor, role,
+provider, SHA-256 toolchain and repository-ID requirements are checked against
+the advertisement. The existing runner admission checks all configured
+capabilities for fresh proof. Unrecognized or malformed cohort requirements
+are refused. Repository proofs, draining, physical capacity and launch
+limits, model acceptance, and the bound account's quota window still apply.
+
+`TaskServer:DynamicPlacementWarmPreferenceSeconds` defaults to 30 and accepts
+an effective range of 0 to 30. The Task Server starts the clock on entry into
+Ready. Edits and repeated reports preserve that time. A legacy Ready card
+without a recorded entry can be claimed without a locality hold. An enrolled
+warm peer earns the preference only while it can admit the same card.
+Zero slots, stale evidence, a full grant, a pin, or a routing/account wait
+release the preference immediately.
+
+Start with the configured pair in `shadow`. The existing
+`GET /api/v1/hosts/placement-shadow` compares `actualStatus` and
+`shadowStatus`. Cohort receipts include Ready entry, preference reason,
+enforcement mode, and the peer's verdict. Successful claims carry the lease,
+fence, allocation version and grant. After the Owner authorizes the role
+identities, repository and provider access, and provider budget, switch only
+this pair and project to `canary`. Switch back to `shadow` to stop enforcement.
+Existing attempts keep their original lease and fence through either switch.
+Git publication remains with the platform.
 
 Runtime-capacity acknowledgment now compares the host's reported version with
 `allocationVersion`, the version used by placement admission. Upgrading an
@@ -545,6 +584,47 @@ column after the version-37 retired-schema cleanup. Release suite verdicts
 use schema version 38, and the additive placement tables and column use
 version 39. The additive DP-S8 post-work tables use version 40. Version-36
 binaries still reject stores whose retired task fields have been removed.
+
+#### Placement advertisement API compatibility (AGT-4542)
+
+- `runnerObserved` is an optional boolean on the PUT request and a boolean in
+  GET and PUT responses. Omitting it on PUT or loading a stored advertisement
+  without it defaults to `false`. With `true`, `roles` must be exactly
+  `["coding"]`. The runner uses its registered host, runner and instance IDs.
+  A replaced instance receives HTTP 409 `runner-instance-stale` even if it has
+  the current version.
+- For an advertised project with a registered repository, membership in
+  `repositoryIds` still requires an admitted probe for the runner. Membership
+  in `warmRepositoryIds` now also requires the latest probe to be admitted,
+  less than five minutes old, and tied to the active instance on that host.
+  This applies whether `runnerObserved` is `true` or `false`. Legacy ads
+  (`runnerObserved: false`) may still list existing projects without a
+  repository registration as warm. A new PUT without the required proof
+  receives HTTP 409 `repository-proof-required`.
+- The daemon checks warmth receipt age again after reading the current version
+  and before sending a new PUT. If a receipt expires during the sweep, the
+  daemon omits that project's warmth and keeps its verified repository access
+  along with any other projects' fresh warmth evidence.
+- To publish warmth for a registered repository, include the current
+  `instanceId` when posting to
+  `POST /api/v1/runners/{runnerId}/project-probes/{projectId}`, then PUT the
+  advertisement. The probe endpoint still accepts requests without
+  `instanceId` for repository access. Those receipts and receipts stored
+  before the upgrade provide no warmth evidence. A new instance must submit
+  its own probe after registering.
+- GET returns the current version and `updatedAt` with a filtered
+  `warmRepositoryIds` list. Proof must have been recorded no later than the
+  advertisement. Expired, failed, replaced or later probe receipts can
+  therefore remove warmth without changing the version. A `runnerObserved`
+  advertisement also loses warmth when `updatedAt` reaches three minutes old.
+  Clients refreshing warmth publish a new advertisement after probing.
+- Start with `expectedVersion: 0` when GET returns HTTP 404. Otherwise use
+  the version from GET. A successful new PUT increments the version. After
+  a lost response, retry the same `runnerObserved: true` request with the
+  original `expectedVersion`. If it still matches the committed advertisement
+  and passes runner, host, and repository access checks, the server returns
+  the same version and `updatedAt` with the current warmth filter applied.
+  Other version mismatches receive HTTP 409 `resource-version-mismatch`.
 
 ### Post-work subjects (DP-S8, AGT-3334)
 
@@ -1080,6 +1160,18 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   lock for the lifetime of the batch, and an item failure does not stop later
   items. Completed job snapshots also expose batch-local lane-lock, scanner,
   and Git timings for operational diagnosis.
+- A previewed group (AGT-4309, Decision Desk) first calls
+  `POST /api/tasks/batch-move/preview` with up to 100 `{ jobId, project,
+  correlation }` items. Each member returns its revision, AGT-3564 readiness
+  class, refusal subtype and authority: `routine` (batch move),
+  `approval-sheet` (the AGT-4018 operator approval sheet), `human-only` or
+  `refused`. Items that send `expectedRevision` are compare-and-apply: an
+  unknown card or a revision that differs at submission refuses the whole
+  request with `409 batch-members-stale` and queues nothing; a change after
+  submission is caught inside the lane lock and reports that item as
+  `skipped` (`revision-changed`), counted in `skipped`. Item results echo
+  `reason` and `correlation`. Resubmitting the same `idempotencyKey` as the
+  same actor returns the job already queued.
 - Accepted integration commits that already exist in the project repository
   can be appended through
   `POST /api/tasks/{id}/commits/integration?watchPath=...` with
@@ -1097,8 +1189,10 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   `HistoricalIntegrationVerificationSweep` or `curated-mapping`, a stable caller-supplied record id,
   and explicit evidence. The server owns
   `recordedAtUtc`, rejects non-schema classes, and refuses historical records
-  in Preparation, Ready, Progress, Auto Review, or Post Processing. A
-  `curated-mapping` may be appended in Auto Review and requires a full 40-character
+  in Preparation, Ready, Progress, Auto Review, or Post Processing. The endpoint
+  rejects caller-supplied record IDs beginning with `superseding-repair-` with
+  HTTP 400. This prefix is reserved for internal attribution.
+  A `curated-mapping` may be appended in Auto Review and requires a full 40-character
   `sourceSha`, full 40-character `integrationSha`, `deliveryEpoch`, and written
   `evidence`. The target `integrationBranch` defaults to the project setting.
   The mapping proves integration only while
@@ -1567,6 +1661,11 @@ A backend Product create carries no run controls. The handler clears `model`,
 defaults then choose the CLI, model, thinking level, mode, web access, and
 integration.
 
+Task Server task creation at `POST /api/v1/projects/{projectId}/tasks` accepts an
+optional `cliType` to pin the coding provider. Use the policy key `codex` or
+`claude`. An unsupported value returns HTTP 400. Omit the field or send
+`null` to create the task without a provider pin.
+
 Product sessions are also denied every task route segment that exposes run
 internals: `session-events`, `agent-work-detail`, `conversation`, `output`,
 `trace`, `logs`, and `raw-logs` in the backend, and `session-events`,
@@ -1930,6 +2029,39 @@ false for a batch-gate refusal and for a missing required research report;
 neither can be admitted by a written operator override. Acceptance next steps
 and the task toolbar offer the round for those refusals.
 
+A named OP-03 opportunity can be passed to
+`POST /api/operator/attention/acceptance-disposition` with `project`, `card`
+and `opportunityId`. This read returns a rail referral, a verification
+request, an override draft, or a wait. With a current content concern, provide
+`reason`, `residualGap` and `followUp` to prepare a draft. The response
+provides the single-card route, body and card revision for the `If-Match`
+header. The reason, gap and follow-up are each limited to 750 characters.
+A draft binds to an immutable identity of the reviewed result: the result SHA
+or the SHA-256 digest of the named result file. A result with only a
+reference returns a wait, and a changed result file changes the evidence
+fingerprint so the draft no longer applies.
+The OP-06 `acceptance-exception` family requires a human confirmation.
+Operator sessions submit the draft through the existing exact T2 approval flow. The decision desk checks the opportunity, evidence, attention and
+expiry again under the runner claim gate before completion. A queued round
+that claims first closes that opportunity.
+
+Every decision desk accept-with-reason request for an integrated delivery
+requires covering publication proof, even when the OP-03 disposition payload
+is omitted; without it the completion admission refuses the override.
+
+An integrated delivery with missing publication proof routes a human
+verification request to the operator candidate endpoint. The request names
+the published SHA and card and calls for the verification host, suite commands
+and counts, start and end times, and the SHA-256 log digest. A covering
+authoritative green can resolve the wait through the existing proof reader.
+
+An authorized person can withdraw an unsigned
+exception through `POST /api/operator/attention/{project}/receipts/{receiptId}/withdraw`.
+After an applied override, an authorized person can record a linked
+`reason` and `followUp` through the same receipt route's
+`/corrective-follow-up` action. The correction appends to the card timeline
+and preserves the original acceptance receipt and claim.
+
 The Human Review lane groups its cards by class and filters by All, Ready, and
 Not ready; the lane count stays the sum of what it shows. Each card names its
 reason and links its review evidence tab. "Accept N ready" confirms, then sends
@@ -2121,6 +2253,17 @@ scheduling (PT-3) read these records.
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
+- **One-off research cards.** In Team’s Persona catalogue, select **Run as
+  research card** for an inactive built-in persona. The project picker
+  (`GET .../personas/research-card-projects`) lists writable projects in the
+  selected workspace. `POST .../personas/{personaId}/research-card` takes
+  `projectId`, inclusive `start` and `end` dates, and a UUID `requestId`. It
+  requires normal card creation and workspace Magazine publication authority.
+  The response contains the Ready research card’s `taskKey`. Reuse the request
+  ID with the same selection to recover that key after a lost response. A new
+  commission uses a new request ID. The card inherits the research pipeline
+  and declares the ED-02 Magazine bundle. Commissioning leaves persona
+  activations, grants, and schedules untouched.
 - **Audit.** Every change appends `persona.activate`, `persona.pause`,
   `persona.resume`, `persona.deactivate`, `persona.fork` or `persona.adopt` to
   the IAM audit with target `persona:<workspace>/<personaId>`.
@@ -2808,6 +2951,19 @@ every byte of it is a byte the client already holds.
   after startup and took 2.49 s with 153 MB allocated. The previous 30 s TTL
   plus 45 s Git sweep scheduled 200 raw passes per hour before task events,
   about 41 s of scan wall time and 4.28 GB allocated at that warm-pass cost.
+- **Reader work diagnostics.** Set `TaskIndexCache:ReaderDiagnostics=true` at
+  startup to add cumulative `task-index-reader-stats` records to the existing
+  one-minute cache rollup. Records use fixed caller names for grouped board
+  reads, title edits, coding claims, review claims, batch ticks, task search,
+  and refreshes. Unscoped identity lookups and project filters have their own
+  records. Cold, targeted, and reconciliation refreshes are attributed
+  separately from the request that may trigger them.
+  Row counters describe distinct work, such as snapshot materialization,
+  filters, identity comparisons, folder visits, and cached live marker refreshes.
+  One row can participate in several passes. File stats and reads cover the
+  instrumented task-index paths. Bytes are bytes delivered by those reads.
+  The counters do not count every filesystem operation in the host.
+  Compare rollup deltas over a known interval for call rates.
 - **Legacy `review` lane alias is opt-out.** The grouped response still carries
   `review` as a second copy of the auto-review lane for pre-ADR-0025 clients. A
   client that knows the ADR-0025 lane names sends

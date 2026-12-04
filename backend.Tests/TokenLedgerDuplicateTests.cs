@@ -131,7 +131,9 @@ public sealed class TokenLedgerDuplicateTests : IDisposable
 
         var result = receipts.PersistFromLog(scanner.FindJob(JobId, _watchPath)!, LaterAttempt, "host");
 
-        Assert.False(result.Persisted);
+        // The Claude run reported no usage of its own: it leaves only the
+        // zero-token unpriced marker (AGT-4660), which no ledger reader counts.
+        Assert.Equal(TokenUsageUnpricedReasons.NoUsageReported, result.UnpricedReason);
         var read = new ProjectTokenReceiptReader().Read(_watchPath);
         var only = Assert.Single(read.Entries);
         Assert.Equal(at, only.Ts);

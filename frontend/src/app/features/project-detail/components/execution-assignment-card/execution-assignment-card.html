@@ -45,8 +45,46 @@
           {{ host.role === 'local' ? 'Local' : host.name }}{{ host.role === 'remote' ? ' · ' + host.os : '' }}{{ unavailableReason(host) ? ' (' + unavailableReason(host) + ')' : '' }}
         </option>
       }
+      @for (hostClass of hostClasses; track hostClass.id) {
+        <option [value]="hostClass.id" [selected]="hostClass.id === selectedHostId()">{{ hostClass.label }}</option>
+      }
     </select>
   </label>
+
+  @if (selectedClass(); as hostClass) {
+    <div class="execution-card__class" data-testid="project-execution-class">
+      <p class="execution-card__class-limit" data-testid="project-execution-class-limit">
+        {{ hostClass.label }}: up to <span class="execution-card__metric">{{ maxParallelism() }}</span>
+        {{ maxParallelism() === 1 ? 'run' : 'parallel runs' }} for this project across all qualifying hosts
+        (project parallelism limit).
+      </p>
+      @if (qualifyingHosts().length) {
+        <ul class="execution-card__class-hosts" data-testid="project-execution-class-hosts">
+          @for (host of qualifyingHosts(); track host.id) {
+            <li [attr.data-testid]="'project-execution-class-host-' + host.id">
+              <label>
+                <input type="radio" name="project-execution-probe-host" [value]="host.id"
+                       [checked]="host.id === probeHost()?.id" [disabled]="probing()"
+                       (change)="selectProbeHost(host.id)" />
+                <strong>{{ host.name }}</strong>
+              </label>
+              <app-status-indicator [tone]="hostTone(host.status)" [label]="host.status" [compact]="true" />
+              @if (preflightFor(host); as preflight) {
+                <app-status-indicator [tone]="preflight.status === 'ready' ? 'success' : 'danger'" [compact]="true"
+                                      [label]="preflight.status === 'ready' ? 'Preflight passed' : 'Preflight blocked'" />
+              } @else {
+                <app-status-indicator tone="neutral" [compact]="true" label="No preflight yet" />
+              }
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="execution-card__placement-warning" data-testid="project-execution-class-empty">
+          No connected coding host advertises {{ hostClass.capability }} right now. Ready tasks wait until one does.
+        </p>
+      }
+    </div>
+  }
 
   @if (selectedHost(); as host) {
     <div class="execution-card__host" data-testid="project-execution-selected-host">
@@ -93,7 +131,7 @@
       <button
         type="button"
         data-testid="project-execution-probe"
-        [disabled]="saving() || probing() || selectedHost()?.role !== 'remote'"
+        [disabled]="saving() || probing() || probeHost()?.role !== 'remote'"
         (click)="runProbe()">
         {{ probing() ? 'Checking…' : probePassed() ? 'Run again' : 'Start probe' }}
       </button>
@@ -114,7 +152,7 @@
 
     @if (probePassed()) {
       <app-status-indicator tone="success" testId="project-execution-ready"
-                            [label]="'Ready for project execution on ' + (selectedHost()?.name ?? '') + '.'" />
+                            [label]="'Ready for project execution on ' + (probeHost()?.name ?? '') + '.'" />
     }
   </div>
 </article>

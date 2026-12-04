@@ -18,6 +18,36 @@ public sealed class TaskServerOperatorCaseTests
     private static readonly DateTimeOffset Start = new(2026, 11, 27, 3, 10, 0, TimeSpan.Zero);
 
     [Fact]
+    public async Task Family_issuance_requires_management_and_the_current_case_snapshot()
+    {
+        using var root = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var studioCredential = Guid.NewGuid().ToString("N");
+        var engineCredential = Guid.NewGuid().ToString("N");
+        await using var factory = new Factory(root.Path, clock, studioCredential, engineCredential, Guid.NewGuid().ToString("N"));
+        using var studio = Client(factory, studioCredential);
+        using var engine = Client(factory, engineCredential);
+        await SeedProjects(studio);
+        var first = await Post(studio, PathA, Case("family-issue", "Observed evidence."));
+        var snapshot = (await studio.GetFromJsonAsync<OperatorCaseExport>(PathA + "/export"))!;
+        var issue = new OperatorCaseFamilyIssuance(Guid.NewGuid(), OperatorCaseFamilyIssuance.SnapshotRevision(snapshot), new string('a', 64));
+        var path = PathA + "/family-issuance";
+
+        using var unauthorized = await engine.PostAsJsonAsync(path, issue);
+        Assert.Equal(HttpStatusCode.Forbidden, unauthorized.StatusCode);
+        await Post(studio, $"{PathA}/{first.CaseId}/reviews", Update(1, "annotation", new { targetRevision = 1, text = "Additional evidence." }));
+        await Refused(studio, path, issue, HttpStatusCode.Conflict, "family-review-ineligible-or-changed");
+        Assert.Empty(Directory.GetFiles(root.Path, "*.issue", SearchOption.AllDirectories));
+
+        var revised = (await studio.GetFromJsonAsync<OperatorCaseExport>(PathA + "/export"))!;
+        var current = issue with { CaseStoreRevision = OperatorCaseFamilyIssuance.SnapshotRevision(revised) };
+        using var confirmed = await studio.PostAsJsonAsync(path, current);
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        Assert.Equal(current, await confirmed.Content.ReadFromJsonAsync<OperatorCaseFamilyIssuance>());
+        Assert.Single(Directory.GetFiles(root.Path, "*.issue", SearchOption.AllDirectories));
+    }
+
+    [Fact]
     public async Task Manual_comparison_survives_restart_and_retention_preserves_holds_and_audit()
     {
         using var root = new TempDirectory();

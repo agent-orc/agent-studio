@@ -55,6 +55,8 @@ export class CliModelSelectorComponent {
   readonly model = input<string | null>(null);
   readonly thinkingLevel = input<string | null>(null);
   readonly betterCandidates = input<BetterCandidateNote | null>(null);
+  readonly defaultModelOptionLabel = input('(CLI default)');
+  readonly availableClis = input<readonly CliType[]>(CLI_TYPES);
   readonly availableModels = input<readonly CliModelInfo[]>([]);
   readonly preserveUnavailableModel = input(true);
   readonly disabled = input<boolean>(false);
@@ -70,7 +72,6 @@ export class CliModelSelectorComponent {
   /** Prefix for every testid inside the popover; legacy call-sites pass e.g. "chat-model-picker". */
   readonly pickerTestidPrefix = input<string>('cli-model-selector-picker');
 
-  /** Atomic commit: emitted from Done or from an auto-commit on a model click. */
   readonly commit = output<{ cliType: CliType; model: string; thinkingLevel: string | null }>();
   readonly cliTypeChange = output<CliType>();
   readonly modelChange = output<string>();
@@ -91,10 +92,9 @@ export class CliModelSelectorComponent {
   private readonly draftModelPinned = signal(true);
 
   readonly cliOptions = computed<readonly CliOption[]>(() =>
-    CLI_TYPES.map((t) => ({ id: t, label: fmtCliTypeLabel(t), icon: fmtCliTypeIcon(t) })),
+    this.availableClis().map((t) => ({ id: t, label: fmtCliTypeLabel(t), icon: fmtCliTypeIcon(t) })),
   );
 
-  /** Catalog answer for the library's latest `catalogRequested` CLI. */
   private readonly catalogModels = signal<readonly CliModelInfo[] | null>(null);
   readonly catalogLoading = signal<boolean>(false);
   readonly catalogError = signal<string | null>(null);

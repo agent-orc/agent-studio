@@ -1,6 +1,10 @@
+using AgentStudio.CliHosting.RuntimeAssets;
 using AgentRunner;
 using AgentStudio.CliHosting;
 using System.Runtime.InteropServices;
+
+if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAssetProbeExit))
+    return runtimeAssetProbeExit;
 
 if (WindowsProviderBridge.IsBridgeProcess(Environment.ProcessPath, out var bridgeProvider))
     return await WindowsProviderBridge.RunAsync(bridgeProvider, args);
@@ -461,6 +465,7 @@ try
                 options.RunnerId, () => client.RunnerInstanceId, options.StateDir, postOptions.LeaseSeconds,
                 TimeSpan.FromSeconds(Math.Max(1, options.PollSeconds)), Log)
             {
+                HoldPhysicalLaunch = client.HoldPhysicalLaunch,
                 AuthorCheckWorker = OperatingSystem.IsLinux()
                     ? new AuthorCheckWorker(client, postOptions, AuthorCheckWorker.Configured
                         ? Environment.GetEnvironmentVariable("RUNNER_AUTHOR_CHECK_BASE") : null)

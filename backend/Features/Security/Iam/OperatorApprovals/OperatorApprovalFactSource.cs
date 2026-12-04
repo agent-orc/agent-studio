@@ -14,5 +14,5 @@ public sealed class OperatorApprovalFactSource(AccessSecurityStore store) : IOpe
                 .Select(approval => new OperatorDecisionFact(OperatorDecisionTypes.OperatorApprovalPending,
                     $"operator-approval.pending|{approval.Id}", null, null, approval.Reason ?? approval.OperationId, approval.RequestedAt,
                     [new("Approval request", $"/workspace/settings/access?approval={Uri.EscapeDataString(approval.Id)}")],
-                    Title: $"Approve {approval.OperationId}"))).ToList();
+                    Title: $"Approve {approval.OperationId}") { RequiresPersonalApproval = true })).ToList();
 }

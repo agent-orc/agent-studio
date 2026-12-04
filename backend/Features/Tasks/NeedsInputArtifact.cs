@@ -54,8 +54,8 @@ public static class NeedsInputArtifact
         try
         {
             var path = Path.Combine(jobFolder, "results", "needs-input.md");
-            if (!File.Exists(path)) return null;
-            var markdown = File.ReadAllText(path, Encoding.UTF8);
+            if (!TaskIndexWork.Exists(path)) return null;
+            var markdown = TaskIndexWork.ReadText(path);
             var match = Regex.Match(markdown, @"(?m)^## Agent message\r?\n\r?\n");
             if (!match.Success) return null;
             var message = markdown[(match.Index + match.Length)..].TrimEnd('\r', '\n');

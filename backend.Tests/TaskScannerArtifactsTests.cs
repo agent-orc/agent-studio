@@ -52,6 +52,34 @@ public class TaskScannerArtifactsTests : IDisposable
         return dir;
     }
 
+    [Theory]
+    [InlineData(TaskStates.Archive, "archive-manifest.json", false)]
+    [InlineData(TaskStates.AutoReview, "lifecycle.json", false)]
+    [InlineData(TaskStates.Progress, "steer-pending.json", false)]
+    [InlineData(TaskStates.Ready, "pending-intent.json", false)]
+    [InlineData(TaskStates.Ready, "pending-intent.json", true)]
+    public void ScanAllJobsRaw_AccountsForSuccessfulBoundedSidecarReads(
+        string state, string sidecar, bool oversized)
+    {
+        var folder = WriteJobRoot("with-sidecar", state);
+        TaskJsonFile.UpdateFieldOrThrow(folder, "ownerClientId", DefaultClientIdentity.Id);
+        var sidecarPath = Path.Combine(folder, sidecar);
+        var contents = oversized
+            ? new string('x', BoundedFileRead.EvidenceTextBytes + 1)
+            : """{"note":"café"}""";
+        File.WriteAllText(sidecarPath, contents, System.Text.Encoding.Unicode);
+        var scanner = BuildScanner();
+        var work = new TaskIndexWork();
+
+        using (work.Begin("scan"))
+            Assert.Single(scanner.ScanAllJobsRaw());
+
+        var totals = work.Snapshot()["scan"];
+        Assert.Equal(oversized ? 1 : 2, totals.Reads);
+        var taskBytes = new FileInfo(Path.Combine(folder, "task.json")).Length;
+        Assert.Equal(taskBytes + (oversized ? 0 : new FileInfo(sidecarPath).Length), totals.Bytes);
+    }
+
     [Fact]
     public void ListArtifacts_OnlyPromptMd_ReturnsSingleEntryClassifiedAsPrompt()
     {

@@ -1,0 +1,256 @@
+<section class="monitor" aria-labelledby="execution-monitor-title" data-testid="execution-monitor">
+  <header class="monitor-head">
+    <h2 id="execution-monitor-title">Execution monitor</h2>
+    <p>Installation capacity and quota · Work from accessible projects · Times in UTC</p>
+  </header>
+  <nav class="monitor-nav" aria-label="Execution monitor sections">
+    <button type="button" (click)="jump('execution-claims')">Claims</button>
+    <button type="button" (click)="jump('execution-hosts')">Hosts</button>
+    <button type="button" (click)="jump('execution-queues')">Queues</button>
+    <button type="button" (click)="jump('execution-refusals')">Unclaimable attempts</button>
+    <button type="button" (click)="jump('execution-rounds')">Rounds</button>
+    <button type="button" (click)="jump('execution-quota')">Quota</button>
+  </nav>
+
+  @if (loading()) {
+    <app-loading-surface label="Reading execution evidence" />
+  } @else {
+    @let observed = queue()?.observedAt;
+    @let episode = gap();
+    <div class="monitor-pair">
+      <section aria-labelledby="execution-claims">
+        <h3 id="execution-claims" tabindex="-1">Review claims</h3>
+        <p class="meta">Queue evidence · {{ observed | date:'MMM d, HH:mm:ss':'UTC' }}</p>
+        @if (queueFailed()) { <p role="status">Queue refresh failed. Any displayed evidence is from the last successful read.</p> }
+        @if (queue()?.boardAvailable) {
+          <div class="claim-facts">
+            <div><strong>{{ reviewWaiting().length }}</strong><span>Pending attempts shown</span></div>
+            @if (episode) {
+              <div><strong>{{ age(episode.startedAt, episode.endedAt ?? episode.observedAt) }}</strong>
+                <span>Claim gap · {{ episode.endedAt ? 'Ended' : 'Open at observation' }}</span></div>
+            }
+            @if ((episode?.activeJobs ?? null) !== null) {
+              <div><strong>{{ episode?.activeJobs }}</strong><span>Active jobs at stall observation</span></div>
+            }
+          </div>
+          @if (episode) {
+            <p class="meta">Stall observed {{ episode.observedAt | date:'MMM d, HH:mm:ss':'UTC' }} · {{ cause(episode.cause) }}</p>
+          } @else { <p>No claim gap observed in the available evidence.</p> }
+        } @else { <p>Waiting work unavailable.</p> }
+        <button type="button" class="text-action" (click)="jump('execution-queues')">Queue detail ↓</button>
+      </section>
+      <section aria-labelledby="execution-repair">
+        <h3 id="execution-repair">Stall and repair</h3>
+        @for (stall of queue()?.stallEpisodes; track stall.id) {
+          <details class="evidence-row" [open]="$first">
+            <summary>
+              {{ stall.cardReference ?? stall.taskKey ?? stall.project }} ·
+              {{ stall.repairs.length ? repairAction(stall.repairs[0].action) : 'Stall observed' }}
+              <span class="meta">· {{ stall.observedAt | date:'MMM d, HH:mm:ss':'UTC' }}</span>
+            </summary>
+            @if (stall.cardReference ?? stall.taskKey; as key) { <a [href]="card(key, stall.attemptId)">{{ key }} · Card run</a> }
+            @for (repair of stall.repairs; track repair.id) {
+              <div class="repair-fact">
+                <strong>{{ repair.summary }}</strong>
+                <p class="meta">{{ (repair.at | date:'MMM d, HH:mm:ss':'UTC') ?? 'Repair time unknown' }}</p>
+                @if (repair.executors.length) {
+                  <p class="meta">Executors: {{ repair.executors.join(', ') }}</p>
+                }
+                @if (repair.nextDeliveredClaim; as claim) {
+                  <p>Claim observed {{ claim.deliveredAt | date:'MMM d, HH:mm:ss':'UTC' }} · {{ claim.executorId }}
+                    <a [href]="card(claim.cardReference ?? claim.taskKey, claim.attemptId)">{{ claim.cardReference ?? claim.taskKey }} · Card run</a>
+                  </p>
+                } @else { <p>Effect unconfirmed.</p> }
+              </div>
+            } @empty { <p>No repair receipt observed. {{ cause(stall.cause) }}</p> }
+          </details>
+        } @empty {
+          <p>{{ queue() ? 'No stall or repair evidence reported.' : 'Stall evidence unavailable.' }}</p>
+        }
+        @if (queue()?.stallEpisodesTruncated) { <p class="meta">More episodes exist outside this view.</p> }
+      </section>
+    </div>
+
+    <section aria-labelledby="execution-hosts" class="monitor-section">
+      <div class="section-head">
+        <h3 id="execution-hosts" tabindex="-1">Execution Hosts</h3>
+        <a [href]="href('/workspace/settings/environment')">Open Execution Hosts</a>
+      </div>
+      @if (execution(); as sample) {
+        <p class="meta">Capacity sampled {{ (sample.sampledAt | date:'MMM d, HH:mm:ss':'UTC') ?? 'at an unknown time' }}
+          · {{ sample.windowSeconds / 60 }} min of history
+          @if (sample.currentWorkloads?.sample; as stamp) {
+            · Work observed {{ stamp.observedAt | date:'HH:mm:ss':'UTC' }}
+          }
+        </p>
+        @if (sample.frames.at(-1)?.capacityTruncated) { <p class="meta">Latest capacity sample is partial.</p> }
+        @if (!sample.frames.at(-1)?.capacityAvailable) { <p>Latest capacity sample unavailable.</p> }
+        @if (sample.currentWorkloads?.incomplete) { <p class="meta">Work placement is incomplete.</p> }
+      }
+      @if (capacityFailed()) { <p role="status">Capacity refresh failed. Any displayed evidence is from the last successful read.</p> }
+      @for (machine of machines(); track machine.id) {
+        <article class="host-row evidence-row">
+          <div>
+            <h4><a [href]="host(machine.executors[0]?.slots?.executorId ?? machine.location.hostId)">{{ machine.id }}</a></h4>
+            <p class="meta">{{ machine.location.machineVirtualization ?? machine.location.kind }}</p>
+            @if (machine.cpu.at(-1); as cpu) {
+              <p>Host CPU
+                <strong>{{ (cpu.wholeHostPercent | number:'1.0-1') ?? 'Unavailable' }}@if (cpu.wholeHostPercent !== null) {%}</strong>
+                @if (cpu.logicalCores !== null) { · {{ cpu.logicalCores }} logical cores }
+              </p>
+              @if (cpu.wholeHostPercent !== null && !stale(cpu.sample.freshUntil)) {
+                <meter min="0" max="100" [value]="cpu.wholeHostPercent" aria-label="Whole-host CPU percent"></meter>
+              }
+              <p class="meta">{{ cpu.sample.observedAt | date:'HH:mm:ss':'UTC' }} ·
+                {{ stale(cpu.sample.freshUntil) ? 'Stale' : 'Host heartbeat' }}</p>
+              @if (machine.cpu.length > 1) {
+                <details>
+                  <summary>CPU history · {{ machine.cpu.length }} samples</summary>
+                  <ul>
+                    @for (point of machine.cpu; track point.sample.observedAt + point.sample.observedBy) {
+                      <li>{{ point.sample.observedAt | date:'HH:mm:ss':'UTC' }} ·
+                        {{ (point.wholeHostPercent | number:'1.0-1') ?? 'Unavailable' }}@if (point.wholeHostPercent !== null) {%}</li>
+                    }
+                  </ul>
+                </details>
+              }
+            } @else { <p>Host CPU unavailable.</p> }
+            @for (container of machine.containers; track container.containerId) {
+              <p>{{ container.role ?? container.containerId }} CPU ·
+                {{ (container.cpuCoresUsed | number:'1.0-2') ?? 'Unavailable' }}
+                @if (container.cpuCoresUsed !== null) { cores }
+              </p>
+              <p class="meta">{{ container.sample.observedAt | date:'HH:mm:ss':'UTC' }} ·
+                {{ stale(container.sample.freshUntil) ? 'Stale' : 'Container measurement' }}</p>
+            }
+          </div>
+          <div>
+            @for (executor of machine.executors; track executor.slots.executorId) {
+              @let slots = executor.slots;
+              <div class="executor">
+                <p><a [href]="host(slots.executorId)">{{ slots.name }}</a> · {{ slots.role }}
+                  @if (slots.location.containerName; as container) { · {{ container }} }
+                </p>
+                <p><strong>{{ slots.occupied?.slots ?? 'Unknown' }} / {{ slots.advertised.slots ?? 'unknown' }}</strong> slots
+                  @if (stale(slots.advertised.sample.freshUntil) || (slots.occupied && stale(slots.occupied.sample.freshUntil))) {
+                    <span class="meta">· Stale sample</span>
+                  }
+                </p>
+                @let workloads = execution()?.currentWorkloads;
+                @if (!workloads || workloads.bindings === null || stale(workloads.sample.freshUntil)) {
+                  <p class="meta">{{ workloadState(workloads) }}</p>
+                } @else {
+                  @let work = currentWork(executor.work);
+                  @if (work.length === 0) { <p class="meta">No visible work bound to this executor.</p> }
+                  @else {
+                    <ul>
+                      @for (binding of work; track binding.lease.kind + binding.lease.attemptId) {
+                        @let lease = binding.lease;
+                        @let key = lease.cardReference ?? lease.cardKey;
+                        <li><a [href]="lease.kind === 'review' ? card(key, lease.attemptId) : card(key, null, 'core-agent-run')">
+                          {{ key }} · {{ lease.kind }} run</a>
+                          <span class="meta"> · {{ lease.acquiredAt | date:'MMM d, HH:mm:ss':'UTC' }}</span></li>
+                      }
+                    </ul>
+                  }
+                }
+                <details>
+                  <summary>Slot samples</summary>
+                  <p class="meta">Occupied {{ (slots.occupied?.sample?.observedAt | date:'HH:mm:ss':'UTC') ?? 'unavailable' }} ·
+                    Advertised {{ slots.advertised.sample.observedAt | date:'MMM d, HH:mm:ss':'UTC' }}</p>
+                </details>
+              </div>
+            } @empty { <p>No role slot samples.</p> }
+          </div>
+        </article>
+      } @empty {
+        <p>No host samples available.</p>
+      }
+    </section>
+
+    <div class="monitor-pair monitor-section">
+      <section aria-labelledby="execution-queues">
+        <h3 id="execution-queues" tabindex="-1">Queues</h3>
+        <p class="meta">Oldest lane entries first · age at queue sample</p>
+        @for (row of queue()?.waitingWork; track row.taskKey + ':' + row.attemptId) {
+          <div class="evidence-row" data-testid="execution-wait">
+            <p><a [href]="card(row.cardReference ?? row.taskKey, row.attemptId)">{{ row.cardReference ?? row.taskKey }}</a> · {{ lane(row.lane) }}
+              · <strong>{{ age(row.laneEntryAt, observed) }}</strong> in lane</p>
+            <p>{{ cause(row.cause) }}
+              @if (row.unfulfilledDependencyCount) { · {{ row.unfulfilledDependencyCount }} outstanding }</p>
+            <details>
+              <summary>Waiting evidence</summary>
+              <p class="meta">{{ row.project }} · Lane entry {{ (row.laneEntryAt | date:'MMM d, HH:mm:ss':'UTC') ?? 'unknown' }}</p>
+              @if (row.attemptId) {
+                <p class="meta">{{ row.attemptId }} · Created {{ (row.attemptCreatedAt | date:'MMM d, HH:mm:ss':'UTC') ?? 'at an unknown time' }}</p>
+                <p class="meta">Last delivered claim in project
+                  @if (row.lastDeliveredClaim; as claim) {
+                    <a [href]="card(claim.cardReference ?? claim.taskKey, claim.attemptId)">{{ claim.cardReference ?? claim.taskKey }}</a>
+                    · {{ claim.deliveredAt | date:'MMM d, HH:mm:ss':'UTC' }}
+                  } @else { unknown }
+                </p>
+              }
+            </details>
+          </div>
+        } @empty { <p>{{ queue()?.boardAvailable ? 'No waiting work reported.' : 'Waiting work unavailable.' }}</p> }
+        @if (queue()?.waitingWorkTruncated) { <p class="meta">More waiting work exists outside this view.</p> }
+      </section>
+
+      <section aria-labelledby="execution-refusals">
+        <h3 id="execution-refusals" tabindex="-1">Unclaimable attempts</h3>
+        @for (row of unclaimable(); track row.attemptId) {
+          <div class="evidence-row" data-testid="execution-refusal">
+            <p><a [href]="card(row.cardReference ?? row.taskKey, row.attemptId)">{{ row.cardReference ?? row.taskKey }} · Card run</a>
+              · {{ age(row.attemptCreatedAt, observed) }} since attempt creation</p>
+            @for (item of row.coverage; track item.capabilityKey) {
+              <p><strong>{{ coverage[item.status] ?? item.status }}</strong>
+                · {{ item.refusingHosts }} observed · {{ item.capabilityKey }}</p>
+            }
+            <details>
+              <summary>Inspect required capability · {{ row.refusals.length }} executor reports</summary>
+              @for (refusal of row.refusals; track refusal.executorId) {
+                <div class="repair-fact">
+                  <p><a [href]="host(refusal.executorId, refusal.capabilityKeys[0])">{{ refusal.executorId }}</a>
+                    · {{ refusal.hostId }} · {{ refusal.observedAt | date:'MMM d, HH:mm:ss':'UTC' }}</p>
+                  <p class="meta">{{ cause(refusal.reason) }}</p>
+                  <ul>
+                    @for (step of refusal.steps; track step.stepId + ':' + step.capabilityKey) {
+                      <li><a [href]="card(row.cardReference ?? row.taskKey, null, step.stepId)">{{ step.stepId }}</a> · {{ step.capabilityKey }}</li>
+                    }
+                  </ul>
+                </div>
+              }
+            </details>
+          </div>
+        } @empty { <p>{{ queue()?.boardAvailable ? 'No current refusals in the waiting work shown.' : 'Refusal evidence unavailable.' }}</p> }
+      </section>
+    </div>
+
+    <div class="monitor-pair monitor-section">
+      <section aria-labelledby="execution-rounds">
+        <h3 id="execution-rounds" tabindex="-1">Rounds per card</h3>
+        <p class="meta">Waiting cards and cards with recent delivered claims</p>
+        @for (row of queue()?.reviewRounds; track row.taskKey) {
+          <details class="evidence-row">
+            <summary>{{ row.cardReference ?? row.taskKey }} · {{ row.deliveredCount === null ? 'Rounds unavailable' : (row.deliveredCount + ' delivered') }}</summary>
+            <p class="meta">{{ row.project }} · Read {{ row.observedAt | date:'MMM d, HH:mm:ss':'UTC' }}</p>
+            <a [href]="card(row.cardReference ?? row.taskKey)">{{ row.cardReference ?? row.taskKey }} · Open card</a>
+            @if (row.rounds.length) {
+              <ol>
+                @for (round of row.rounds; track round.attemptId) {
+                  <li><a [href]="card(row.cardReference ?? row.taskKey, round.attemptId)">{{ round.attemptId }}</a> ·
+                    {{ round.blockingAspects.join(', ') || 'No blocking aspect recorded' }}</li>
+                }
+              </ol>
+            }
+            @if (row.deliveredCount !== null && row.deliveredCount > row.rounds.length) {
+              <p class="meta">Showing the last {{ row.rounds.length }} delivered rounds.</p>
+            }
+          </details>
+        } @empty { <p>{{ queue()?.reviewRounds ? 'No cards in scope.' : 'Round evidence unavailable.' }}</p> }
+        @if (queue()?.reviewRoundsTruncated) { <p class="meta">More cards exist outside this view.</p> }
+      </section>
+      <app-execution-weekly-quota />
+    </div>
+  }
+</section>

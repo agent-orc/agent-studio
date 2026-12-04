@@ -1,5 +1,6 @@
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using AgentStudio.Tokens;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
@@ -303,6 +304,73 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.Equal(firstStep.Digest, Assert.Single(second.Subject.Plan.Commands).LibraryStep!.Digest);
         Assert.Equal("Pass", (await store.ReportReviewAsync(
             second.Attempt!.AttemptId, PassingReport(second), "review-b", default)).Outcome);
+    }
+
+    [Fact]
+    public async Task Code_quality_settlement_preserves_per_finding_receipts_and_prices_both_calls()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var pricing = new TokenEconomyPriceProvider();
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }),
+            clock, new ApplicationResultFinalizationSummaryGenerator(), null, null, reviewPricing: pricing);
+        await store.InitializeAsync();
+        const string finderModel = "gpt-6.2-sol";
+        const string verifierModel = "claude-opus-5-5";
+        var command = new ReviewCommandDto("aspect-code-quality", "code-quality", "codex", [],
+            ExecutionKind: ReviewCommandKinds.AgentAspect, Prompt: "Find defects.",
+            CliType: "codex", Model: finderModel, ThinkingLevel: "high")
+        {
+            FindingVerifier = new("claude", verifierModel, "medium", true),
+        };
+        await SeedReviewSubjectAsync(store, plan: new([command], ["code-quality"], IntegrationRef: "refs/heads/develop"));
+        await RegisterReviewerAsync(store, "review-a", "instance-a", "host-a");
+        await AdvertiseCheckoutAsync(store, "review-a", "instance-a", "ready");
+        var claim = await store.ClaimReviewAsync(new("review-a", "instance-a"), "review-a", default);
+        var report = PassingReport(claim);
+        var at = clock.GetUtcNow().UtcDateTime;
+        var proposed = new ReviewFindingClaim("feature.txt", "A feature needs a header", "The first feature is skipped", "feature.txt:1");
+        var falseAlarm = new ReviewFindingClaim("feature.txt", "A feature needs a name", "The name is not validated", "feature.txt:2");
+        report = report with
+        {
+            Outcome = "ProductFailure",
+            Workspace = report.Workspace with { ChangedPaths = ["feature.txt"] },
+            Commands = [Assert.Single(report.Commands) with
+            {
+                StartedAt = at.AddSeconds(-1),
+                FinishedAt = at,
+                ModelUsage = [new(null, 1000, 200, 300, 0, false, finderModel, ModelSource: "requested-fallback")],
+            }],
+            Verdicts = [new("code-quality", "block", CodeQualityReviewPolicy.Confirmed, "Finder summary", "feature.txt:1", "header")
+            {
+                FindingVerification = new("block", CodeQualityReviewPolicy.Confirmed, "Finder summary", "feature.txt:1", "header", null,
+                    [new(proposed, "confirmed", "feature.txt:1", "The reader skips the first feature", "block"),
+                     new(falseAlarm, "unconfirmed", "feature.txt:2", "The parser checks the name", "block")],
+                    new(at, [new(verifierModel, 2000, 100, 50, 25, false)])),
+            }],
+        };
+
+        var attemptId = claim.Attempt!.AttemptId;
+        var settled = await store.ReportReviewAsync(attemptId, report, "review-a", default);
+        Assert.Equal("ProductFailure", settled.Outcome);
+        Assert.Equal(settled, await store.ReportReviewAsync(attemptId, report, "review-a", default));
+        await using var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False");
+        await connection.OpenAsync();
+        await using var sql = connection.CreateCommand();
+        sql.CommandText = "SELECT report_json FROM review_attempts WHERE id = $id";
+        sql.Parameters.AddWithValue("$id", attemptId);
+        var json = Assert.IsType<string>(await sql.ExecuteScalarAsync());
+        var stored = JsonSerializer.Deserialize<ReviewReportRequest>(json, new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        var verification = Assert.Single(stored.Verdicts).FindingVerification!;
+        Assert.Equal("Finder summary", verification.FinderSummary);
+        Assert.Equal(["block", "concern"], verification.Findings.Select(finding => finding.Disposition));
+        Assert.Equal(proposed.Violation, Assert.Single(stored.FindingRound!.OpenFindings).Violation);
+        var expected = pricing.Estimate(finderModel, 1000, 200, 300, 0, at).Total
+            + pricing.Estimate(verifierModel, 2000, 100, 50, 25, at).Total;
+        Assert.True(expected > 0);
+        Assert.Equal(expected, stored.Cost?.EstimatedUsd);
+        Assert.Equal(expected, stored.Cost?.CodeQualityEstimatedUsd);
+        Assert.True(stored.Cost?.UsesPinnedModel);
     }
 
     [Fact]
@@ -2362,6 +2430,56 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Report_admits_passing_candidate_retry_with_unreadable_baseline(bool isolatedPreparation)
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var plan = new ReviewPlanDto(
+            [new ReviewCommandDto("verify-2", "build-tests", "dotnet", ["test"], CompareToBaseline: true)],
+            ["build-tests"], IntegrationRef: "refs/heads/develop",
+            Preparation: [new ReviewPreparationCommandDto("prepare-dependencies", "dotnet", ["restore"])]);
+        await SeedReviewSubjectAsync(store, plan: plan);
+        await RegisterReviewerAsync(store, "review-a", "instance-a", "host-a");
+        var claim = await store.ClaimReviewAsync(
+            new ReviewClaimRequest("review-a", "instance-a"), "review-a", default);
+        var request = PassingReport(claim);
+        var candidate = Assert.Single(request.Commands, command => command.Phase == "verification");
+        var preparation = Assert.Single(request.Commands, command => command.Phase == "preparation");
+        ReviewCommandEvidenceDto[] retryPreparation = isolatedPreparation
+            ? [preparation with { WorkspaceRole = ReviewRepeatFilterPolicy.CandidateReportRetryRolePrefix + candidate.StepId }]
+            : [];
+        var baselineSha = new string('c', 40);
+        var baseline = candidate with
+        {
+            WorkspaceRole = "baseline-verify",
+            HeadBefore = baselineSha,
+            BaselineSha = baselineSha,
+            ExitCode = 1,
+        };
+        request = request with
+        {
+            Commands =
+            [
+                preparation,
+                ..retryPreparation,
+                candidate with { WorkspaceRole = "candidate-report-first", ExitCode = 1 },
+                baseline,
+                baseline with { WorkspaceRole = "baseline-verify-report-retry", RetryPerformed = true },
+                candidate with { RetryPerformed = true },
+            ],
+            Verdicts = [new("build-tests", "pass", "BaselineUnavailableCandidatePassed",
+                "Baseline unavailable, candidate passed the full test selection on retry.", "command:verify-2")],
+        };
+
+        var report = await store.ReportReviewAsync(claim.Attempt!.AttemptId, request, "review-a", default);
+        Assert.Equal("Pass", report.Outcome);
+        Assert.Null(report.FailureClassification);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Report_admits_class_subset_repeat_with_planned_arguments_and_observed_test(bool observed)
@@ -2502,7 +2620,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 repeatPriorDefect ? previousSummary : "Loading an existing workbench record discards its saved configuration.",
                 EvidenceChecked: repeatPriorDefect
                     ? "docs/concept/workbench.json new workbench branch of ResolveDefaultWorkspace"
-                    : "docs/concept/workbench.json",
+                    : "docs/concept/workbench.json LoadWorkspace",
                 Missing: repeatPriorDefect ? previousGap : "The reader must preserve the saved configuration on load.")
             {
                 PreviousEvidenceChecked = previousRechecked ? previousEvidence : null,

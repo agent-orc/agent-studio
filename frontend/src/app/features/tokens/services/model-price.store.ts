@@ -7,8 +7,8 @@ interface PriceResponse {
 }
 
 /**
- * Current per-model list prices for the model picker (AGT-2903). Studio owns
- * no rates: each price is the `priceBasis` the TokenEconomy cost API returns
+ * Current per-model list prices for the model picker (AGT-2903). The frontend
+ * owns no rates: each price is the `priceBasis` the backend cost API returns
  * for a zero-token calculation at the current time. Unknown models stay null
  * and render no price.
  */

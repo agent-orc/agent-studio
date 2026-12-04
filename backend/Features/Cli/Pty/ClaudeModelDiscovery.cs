@@ -78,7 +78,9 @@ public sealed class ClaudeModelDiscovery
                 _logger.LogInformation(
                     "Claude model discovery uses the registry catalogue: host CLI discovery is disabled in the {Profile} profile",
                     SecurityProfiles.ActiveProfile(_config));
-            return Publish(FallbackCatalog(HostCliDiscovery.NetworkedRegistrySource));
+            // Qualification can propose a route before a host is chosen.
+            // The picker and launch admission use that host's evidence.
+            return FallbackCatalog(HostCliDiscovery.NetworkedRegistrySource, includeVersionGated: true);
         }
 
         if (!forceRefresh)
@@ -146,7 +148,10 @@ public sealed class ClaudeModelDiscovery
     /// </summary>
     private CliModelCatalog Publish(CliModelCatalog cat)
     {
-        cat = cat with { Models = Reconcile(cat.Models, _versionTracker?.CurrentVersion(CliTypes.Claude)) };
+        cat = cat with
+        {
+            Models = Reconcile(cat.Models, _versionTracker?.CurrentVersion(CliTypes.Claude), requireVersion: true),
+        };
         ModelMetadataRegistry.SetDetectedVendorAvailability(
             "anthropic", cat.Models.Where(m => m.Available).Select(m => m.Id));
         return cat;
@@ -266,15 +271,15 @@ public sealed class ClaudeModelDiscovery
     }
 
     public static List<CliModelInfo> Reconcile(IReadOnlyList<CliModelInfo> discovered,
-        string? cliVersion = null)
+        string? cliVersion = null, bool requireVersion = false)
     {
         cliVersion = SemanticCliVersion.FromCliOutput(cliVersion);
         var eligible = discovered.Select(model =>
         {
-            var minimum = ModelMetadataRegistry.Find(model.Id)?.MinimumCliVersion;
-            return !string.IsNullOrWhiteSpace(minimum)
-                   && SemanticCliVersion.TryCompare(cliVersion, minimum, out var comparison)
-                   && comparison < 0
+            var minimum = ClaudeCliRelease.MinimumVersionForModel(model.Id);
+            return minimum is not null
+                   && (requireVersion ? !InstalledCliVersionPolicy.IsAtLeast(cliVersion, minimum)
+                       : InstalledCliVersionPolicy.IsBelow(cliVersion, minimum))
                 ? model with
                 {
                     Available = false,
@@ -300,24 +305,27 @@ public sealed class ClaudeModelDiscovery
 
         result = result.Select(model => model.Available ? model : model with
         {
-            AvailabilityNote = ModelMetadataRegistry.UnavailableOnInstalledCliNote(
-                "claude-code", cliVersion, model.Id)
+            AvailabilityNote = requireVersion && ClaudeCliRelease.MinimumVersionForModel(model.Id) is { } minimum
+                && !InstalledCliVersionPolicy.IsAtLeast(cliVersion, minimum)
+                ? $"Needs Claude Code {minimum} or newer."
+                : ModelMetadataRegistry.UnavailableOnInstalledCliNote("claude-code", cliVersion, model.Id)
         }).ToList();
 
         MarkDefault(result, currentId);
         return result;
     }
 
-    public static CliModelCatalog FallbackCatalog(string source = "registry-fallback")
+    public static CliModelCatalog FallbackCatalog(string source = "registry-fallback",
+        bool includeVersionGated = false)
     {
         var models = ModelMetadataRegistry.ForVendor("anthropic")
+            .Where(m => includeVersionGated || m.MinimumCliVersion is null)
             .Select(m => ModelMetadataRegistry.ToCliModelInfo(m, CliTypes.Claude))
             .Where(m => m.Available)
             .ToList();
-        MarkDefault(models);
         return new CliModelCatalog
         {
-            Models = models,
+            Models = Reconcile(models),
             Source = source,
             FetchedAt = DateTime.UtcNow
         };
@@ -329,6 +337,8 @@ public sealed class ClaudeModelDiscovery
         var defaultIndex = models.FindIndex(m => m.Available && string.Equals(m.Id, preferredId, StringComparison.OrdinalIgnoreCase));
         if (defaultIndex < 0)
             defaultIndex = models.FindIndex(m => m.Available && string.Equals(m.Id, defaultId, StringComparison.OrdinalIgnoreCase));
+        if (defaultIndex < 0)
+            defaultIndex = models.FindIndex(m => m.Available && m.Id == ModelIds.ClaudeOpus5);
         if (defaultIndex < 0) defaultIndex = models.FindIndex(m => m.Available);
         for (var i = 0; i < models.Count; i++)
             models[i] = models[i] with { IsDefault = i == defaultIndex };

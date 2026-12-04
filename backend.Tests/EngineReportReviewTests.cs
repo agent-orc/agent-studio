@@ -97,7 +97,7 @@ public sealed class EngineReportReviewTests : IDisposable
         var claim = await engine.Claim();
         var transition = StageDecisionPolicy.Coding(Card, lease.Lease.AttemptId!, TaskStates.AutoReview);
         Assert.Equal(TransitionAction.CreateReview, transition.Action);
-        Assert.Equal("completed", (await engine.Complete(claim,
+        Assert.Equal("applying", (await engine.Complete(claim,
             JsonSerializer.Serialize(new { transition }))).Status);
 
         var scanner = factory.Services.GetRequiredService<TaskScannerService>();

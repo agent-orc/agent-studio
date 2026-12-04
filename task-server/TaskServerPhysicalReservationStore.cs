@@ -31,33 +31,35 @@ public sealed partial class TaskServerStore
                 VALUES ($host)
                 UNION ALL SELECT host_id FROM physical_host_siblings
                            WHERE $includeSiblings AND physical_host_id = $host
-            ), occupancy(role, half_cores, legacy_grant, active_merge) AS (
-                SELECT 'coding', COALESCE(run.reservation_half_cores, $coding), 0, 0
+            ), occupancy(role, half_cores, legacy_grant, active_merge, attempt_id) AS (
+                SELECT 'coding', COALESCE(run.reservation_half_cores, $coding), 0, 0, run.id
                   FROM leases l JOIN runs run ON run.id = l.run_id JOIN runners r ON r.id = l.runner_id
                  WHERE COALESCE(run.coding_host_id, r.host_id) IN hosts
                    AND l.status IN ('active', 'process-unknown')
                 UNION ALL
-                SELECT CASE WHEN a.status = 'leased' AND a.expires_at <= $now THEN 'review-unknown' ELSE 'review' END,
-                       COALESCE(a.reservation_half_cores, $review), 0, 0
+                SELECT CASE WHEN a.status <> 'leased' OR a.expires_at <= $now THEN 'review-unknown' ELSE 'review' END,
+                       COALESCE(a.reservation_half_cores, $review), 0, 0, a.id
                   FROM review_attempts a
-                 WHERE a.host_id IN hosts AND a.status IN ('leased', 'process-unknown')
+                 WHERE a.host_id IN hosts AND (a.status IN ('leased', 'process-unknown')
+                    OR ($physical AND a.status = 'reported' AND a.cleaned_at IS NULL
+                        AND EXISTS (SELECT 1 FROM physical_launch_grants WHERE attempt_id = a.id)))
                 UNION ALL
                 SELECT CASE WHEN a.state = 'live' THEN 'post' ELSE 'post-unknown' END,
-                       COALESCE(NULLIF(a.grant_half_cores, 0), $post), 0, 0
+                       COALESCE(NULLIF(a.grant_half_cores, 0), $post), 0, 0, a.id
                   FROM post_work_attempts a
-                 WHERE a.host_id IN hosts AND (a.state IN ('live', 'revoked')
+                 WHERE a.host_id IN hosts AND (a.state = 'live' OR (a.contained_at IS NULL AND (a.state = 'revoked'
                     -- For author checks, a lost attempt with a receipt has passed the containment release policy.
                     OR (a.state = 'lost' AND NOT EXISTS (
                         SELECT 1 FROM author_checks c
                          WHERE c.id = a.subject_id AND c.attempt_id = a.id AND c.receipt_json IS NOT NULL
                     ))
-                    OR ($physical AND a.state = 'reported' AND json_extract(a.report_json, '$.cleanupStatus') = 'dirty'))
+                    OR ($physical AND a.state = 'reported' AND json_extract(a.report_json, '$.cleanupStatus') = 'dirty'))))
                 UNION ALL
                 SELECT CASE WHEN a.state IN ('claimed','materializing','running','reporting','cleaning')
                             THEN 'gate' ELSE 'gate-unknown' END,
                        COALESCE(NULLIF(a.grant_half_cores, 0), $gate), a.grant_half_cores > 0,
                        s.subject_kind = 'merge' AND a.expires_at > $now
-                       AND a.state IN ('claimed','materializing','running','reporting','cleaning')
+                       AND a.state IN ('claimed','materializing','running','reporting','cleaning'), a.id
                   FROM gate_attempts a JOIN gate_subjects s ON s.id = a.subject_id
                  WHERE a.host_id IN hosts AND a.cleaned_at IS NULL
                    AND a.state IN ('claimed','materializing','running','reporting','cleaning',
@@ -68,9 +70,11 @@ public sealed partial class TaskServerStore
                    count(*) FILTER (WHERE role = 'post' OR ($physical AND role = 'post-unknown')),
                    count(*) FILTER (WHERE role = 'gate' OR ($physical AND role = 'gate-unknown')),
                    count(*) FILTER (WHERE role = 'gate' AND legacy_grant),
-                   COALESCE(sum(half_cores), 0),
-                   count(*) FILTER (WHERE active_merge) > 0
-              FROM occupancy;
+                   COALESCE(sum(occupancy.half_cores), 0),
+                   count(*) FILTER (WHERE active_merge) > 0,
+                   COALESCE(sum(g.memory_bytes), 0), COALESCE(sum(g.tasks_max), 0),
+                   count(*) FILTER (WHERE g.attempt_id IS NULL)
+              FROM occupancy LEFT JOIN physical_launch_grants g ON g.attempt_id = occupancy.attempt_id;
             """, transaction, ("$host", hostId), ("$now", Iso(UtcNow)), ("$includeSiblings", includeSiblings),
             ("$coding", PhysicalHostReservationPolicy.LegacyCodingHalfCores),
             ("$review", PhysicalHostReservationPolicy.LegacyReviewHalfCores),
@@ -80,7 +84,8 @@ public sealed partial class TaskServerStore
         await using var reader = await command.ExecuteReaderAsync(ct);
         await reader.ReadAsync(ct);
         return new(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3),
-            reader.GetInt32(4), reader.GetInt64(5), reader.GetBoolean(6));
+            reader.GetInt32(4), reader.GetInt64(5), reader.GetBoolean(6),
+            reader.GetInt64(7), reader.GetInt64(8), reader.GetInt32(9));
     }
 
     private static async Task ValidatePhysicalReservationUpdateAsync(SqliteConnection connection,
@@ -100,6 +105,20 @@ public sealed partial class TaskServerStore
                 || id == hostId)
             || profile.SiblingHostIds.Distinct(StringComparer.Ordinal).Count() != profile.SiblingHostIds.Count)
             throw new ArgumentException("Physical reservation has an invalid ceiling, role charge or sibling host id.");
+        if (profile.Resources is { } resources
+            && (resources.MemoryBytes is < 1 or > (1L << 50)
+                || resources.TasksMax is < 1 or > 1_000_000
+                || resources.MemoryBytesPerHalfCore < 4096
+                || resources.MemoryBytesPerHalfCore > resources.MemoryBytes
+                || resources.MemoryBytesPerHalfCore % 4096 != 0
+                || resources.TasksPerHalfCore is < 1 or > 1_000_000
+                || resources.BridgeGateMemoryBytes < 0 || resources.BridgeGateMemoryBytes > resources.MemoryBytes
+                || resources.BridgeGateTasksMax < 0 || resources.BridgeGateTasksMax > resources.TasksMax
+                || (profile.BridgeGateHalfCores > 0
+                    && (resources.BridgeGateMemoryBytes == 0 || resources.BridgeGateTasksMax == 0))))
+            throw new ArgumentException("Physical launch limits have an invalid memory, tasks or bridge reserve.");
+        if (previous?.Resources is not null && profile.Resources is null)
+            throw new TaskServerConflictException("physical-launch-limits-required", "Retain launch limits on an enforced allocation.");
         if (previous is not null && previous.SiblingHostIds.Except(profile.SiblingHostIds, StringComparer.Ordinal).Any())
             throw new TaskServerConflictException("physical-host-sibling-bound", "Existing sibling bindings must be retained.");
         foreach (var sibling in profile.SiblingHostIds.Except(previous?.SiblingHostIds ?? [], StringComparer.Ordinal))
@@ -124,20 +143,20 @@ public sealed partial class TaskServerStore
 
     private async Task<PhysicalHostReservationDecision> EvaluateReviewReservationAsync(
         SqliteConnection connection, SqliteTransaction transaction, string hostId, string runnerId,
-        long? appliedVersion, CancellationToken ct)
+        long? appliedVersion, CancellationToken ct, bool physicalLaunchReady = false)
     {
         var capacity = await ReadPhysicalCapacityAsync(connection, transaction, hostId, ct);
         var occupied = await ReadHostReservationsAsync(connection, transaction, capacity?.HostId ?? hostId,
             capacity?.PhysicalReservation is not null, ct);
         return await EvaluateHostReservationAsync(connection, transaction, hostId, runnerId,
-            ReservationRole.Review, appliedVersion, capacity, occupied, ct);
+            ReservationRole.Review, appliedVersion, capacity, occupied, ct, physicalLaunchReady: physicalLaunchReady);
     }
 
     private async Task<PhysicalHostReservationDecision> EvaluateHostReservationAsync(
         SqliteConnection connection, SqliteTransaction transaction, string hostId, string runnerId,
         ReservationRole role, long? appliedVersion, RuntimeCapacitySettingsDto? capacity,
         HostReservationOccupancy occupied, CancellationToken ct, int? requestedHalfCores = null,
-        string? gateSubjectKind = null)
+        string? gateSubjectKind = null, bool physicalLaunchReady = false)
     {
         HostEnrolmentDto? enrolment = null;
         string? owner = null;
@@ -158,17 +177,48 @@ public sealed partial class TaskServerStore
                 ? enrolment : await ReadHostEnrolmentAsync(connection, transaction, capacity.HostId, ct)
             : null;
         return PhysicalHostReservationPolicy.Decide(capacity, appliedVersion, role, occupied, enrolment, root,
-            localOccupancy, runnerId, owner, hostId, requestedHalfCores, gateSubjectKind);
+            localOccupancy, runnerId, owner, hostId, requestedHalfCores, gateSubjectKind, physicalLaunchReady);
+    }
+
+    private static Task SavePhysicalLaunchGrantAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string attemptId, PhysicalHostGrant? grant, CancellationToken ct)
+        => grant?.Limits is not { } limits ? Task.CompletedTask : ExecuteAsync(connection, """
+            INSERT INTO physical_launch_grants(attempt_id, host_id, allocation_version, half_cores, memory_bytes, tasks_max)
+            VALUES ($id, $host, $version, $cpu, $memory, $tasks);
+            """, ct, transaction, ("$id", attemptId), ("$host", grant.HostId),
+            ("$version", grant.AllocationVersion), ("$cpu", grant.HalfCores), ("$memory", limits.MemoryBytes),
+            ("$tasks", limits.TasksMax));
+
+    private static async Task<PhysicalHostGrant?> ReadPhysicalLaunchGrantAsync(SqliteConnection connection,
+        SqliteTransaction? transaction, string attemptId, CancellationToken ct)
+    {
+        await using var command = Command(connection, """
+            SELECT host_id, allocation_version, half_cores, memory_bytes, tasks_max
+            FROM physical_launch_grants WHERE attempt_id = $id;
+            """, transaction, ("$id", attemptId));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        return await reader.ReadAsync(ct)
+            ? new(reader.GetString(0), reader.GetInt64(1), reader.GetInt32(2),
+                new(reader.GetInt64(3), reader.GetInt32(4))) : null;
     }
 
     private static async Task ApplyPhysicalReservationMigrationAsync(SqliteConnection connection, CancellationToken ct)
     {
         await EnsureColumnAsync(connection, "runtime_capacity_settings", "physical_reservation_json", "TEXT", ct);
+        await EnsureColumnAsync(connection, "post_work_attempts", "contained_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runs", "reservation_half_cores", "INTEGER", ct);
         await EnsureColumnAsync(connection, "runs", "reservation_version", "INTEGER", ct);
         await EnsureColumnAsync(connection, "review_attempts", "reservation_half_cores", "INTEGER", ct);
         await EnsureColumnAsync(connection, "review_attempts", "reservation_version", "INTEGER", ct);
         await ExecuteAsync(connection, """
+            CREATE TABLE IF NOT EXISTS physical_launch_grants(
+                attempt_id TEXT PRIMARY KEY,
+                host_id TEXT NOT NULL,
+                allocation_version INTEGER NOT NULL,
+                half_cores INTEGER NOT NULL,
+                memory_bytes INTEGER NOT NULL,
+                tasks_max INTEGER NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS physical_host_siblings(
                 host_id TEXT PRIMARY KEY,
                 physical_host_id TEXT NOT NULL REFERENCES runtime_capacity_settings(host_id)

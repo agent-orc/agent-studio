@@ -43,6 +43,7 @@ internal sealed class FileVersionedReadCache<T>(int capacity = 8192) where T : c
     {
         try
         {
+            TaskIndexWork.Stat();
             var file = new FileInfo(path);
             return file.Exists ? new(file.Length, file.LastWriteTimeUtc.Ticks, file.CreationTimeUtc.Ticks)
                 : new(-1, 0, 0);

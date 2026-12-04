@@ -45,6 +45,12 @@ public sealed record RemoteReviewSettlementEntry
     public int EvidenceFailures { get; init; }
     public DateTime NextEvidenceAttemptUtc { get; init; }
     public string? RepairReason { get; init; }
+    /// <summary>
+    /// Delivery size measured when the review settled, for every outcome
+    /// (AGT-4660). Derived evidence, outside every hash. Null on entries
+    /// written before it existed; the reconciler measures those once.
+    /// </summary>
+    public RemoteReviewChangeSize? ChangeSize { get; init; }
 }
 
 public enum RemoteReviewSettlementReadStatus { Missing, Ready, Repair }

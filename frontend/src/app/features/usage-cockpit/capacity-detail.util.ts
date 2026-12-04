@@ -1,5 +1,9 @@
 import type { StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
-import type { CapacityQueuedCard, OperatorCapacityResponse } from './models/operator-capacity.model';
+import type {
+  CapacityQueuedCard,
+  OperatorCapacityResponse,
+  ReviewParallelismSnapshot,
+} from './models/operator-capacity.model';
 import { formatCountdown, instantView, UNKNOWN, type UsageInstantView } from './usage-detail.util';
 
 /**
@@ -83,4 +87,65 @@ export function buildCapacityDetailView(
     ? 'Every Ready card would run its configured model at the current quota.'
     : [...counts].map(([label, count]) => `${count} ${label.toLowerCase()}`).join(', ');
   return { cards, summary };
+}
+
+/** One review executor row of the review parallelism block (AGT-4653). */
+export interface ReviewHostParallelismView {
+  runnerId: string;
+  hostId: string;
+  recommended: number;
+  actionLabel: string;
+  tone: StatusTone;
+  reason: string;
+  /** `load/core 0.74 · plane 12 cores · gate reserve`; `Unknown` parts are left out. */
+  facts: string;
+}
+
+export interface ReviewParallelismView {
+  /** `Raise threshold 1000 (default 5) · baseline 2 · queue 34`. */
+  settings: string;
+  /** Set when the live threshold is above the default, so raises need a longer queue. */
+  thresholdWarning: string | null;
+  hosts: ReviewHostParallelismView[];
+}
+
+const ACTIONS: Record<string, { label: string; tone: StatusTone }> = {
+  raise: { label: 'Raise', tone: 'success' },
+  lower: { label: 'Lower', tone: 'warning' },
+  hold: { label: 'Hold', tone: 'neutral' },
+};
+
+export function buildReviewParallelismView(
+  snapshot: ReviewParallelismSnapshot | null | undefined,
+): ReviewParallelismView | null {
+  if (!snapshot) return null;
+  const threshold = snapshot.raiseQueueDepthThreshold;
+  const settings = [
+    `Raise threshold ${threshold} (default ${snapshot.defaultRaiseQueueDepthThreshold})`,
+    `baseline ${snapshot.baselineParallelism}`,
+    `queue ${snapshot.queueDepth}${snapshot.queueStagnant ? ', stagnant' : ''}`,
+  ].join(' · ');
+  const thresholdWarning = threshold > snapshot.defaultRaiseQueueDepthThreshold
+    ? `Review hosts raise only once ${threshold} reviews wait; the queue holds ${snapshot.queueDepth}.`
+    : null;
+  const hosts = [...snapshot.hosts]
+    .sort((a, b) => a.hostId.localeCompare(b.hostId) || a.runnerId.localeCompare(b.runnerId))
+    .map(host => {
+      const action = ACTIONS[host.action] ?? { label: host.action, tone: 'neutral' as StatusTone };
+      const facts = [
+        host.loadPerCore === null ? null : `load/core ${host.loadPerCore.toFixed(2)}`,
+        host.planeCpuCores === null ? 'no fresh host budget' : `plane ${host.planeCpuCores} cores`,
+        host.gateColocated ? `gate reserve ${snapshot.gateReserveCores} cores` : null,
+      ].filter((part): part is string => part !== null).join(' · ');
+      return {
+        runnerId: host.runnerId,
+        hostId: host.hostId,
+        recommended: host.recommendedParallelism,
+        actionLabel: action.label,
+        tone: action.tone,
+        reason: host.reason,
+        facts,
+      };
+    });
+  return { settings, thresholdWarning, hosts };
 }
