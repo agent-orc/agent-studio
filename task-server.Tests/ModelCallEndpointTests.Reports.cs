@@ -11,6 +11,33 @@ namespace TaskServer.Tests;
 public sealed partial class ModelCallEndpointTests
 {
     [Fact]
+    public async Task Project_report_policy_returns_current_erasure_cutoff_and_requires_browser_session()
+    {
+        using var data = new TempDirectory();
+        var credential = Guid.NewGuid().ToString("N");
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 28, 0, 0, 0, TimeSpan.Zero));
+        await using var factory = new Factory(data.Path, credential, Guid.NewGuid().ToString("N"), clock);
+        using var studio = Client(factory, credential);
+        var tasks = factory.Services.GetRequiredService<TaskServerStore>();
+        var (claim, _, _) = await SeedLiveClaimAsync(tasks);
+        var scope = await tasks.RequireProjectAsync(claim.Task!.ProjectId, default);
+        var route = $"/api/v1/projects/{scope.ProjectId}/model-calls/report-policy";
+
+        var initial = await studio.GetFromJsonAsync<ModelCallReportPolicy>(route);
+        Assert.Equal(new ModelCallReportPolicy(scope.WorkspaceId, 0, 180), initial);
+
+        var ledger = factory.Services.GetRequiredService<ModelCallStore>();
+        var cutoff = clock.GetUtcNow().ToUnixTimeMilliseconds() - 1;
+        await ledger.EraseProjectAsync(scope, new(cutoff), default);
+        Assert.Equal(new ModelCallReportPolicy(scope.WorkspaceId, cutoff, 180),
+            await studio.GetFromJsonAsync<ModelCallReportPolicy>(route));
+
+        studio.DefaultRequestHeaders.Add(TaskServerProtocol.BrowserRequestHeader, "true");
+        using var denied = await studio.GetAsync(route);
+        Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+    }
+
+    [Fact]
     public async Task Report_query_matches_explorer_and_keeps_source_gaps_and_unknown_prices()
     {
         using var data = new TempDirectory();

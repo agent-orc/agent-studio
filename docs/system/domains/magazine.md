@@ -489,6 +489,16 @@ end and scheduled publication time.
   snapshot semantics. A changed Explorer revision returns 409. The
   structured issue route retains the original query results and their
   per-project revisions.
+- `GET /api/v1/projects/{project}/model-calls/report-policy` reads the
+  current policy for a project name or ID. It takes no query parameters
+  and returns HTTP 200 with `workspace` (the workspace ID),
+  `erasedBeforeMs` (the project's exclusive erasure cutoff in Unix
+  milliseconds, or zero when no erasure is recorded), and
+  `detailRetentionDays` (configured detail retention, 180 by default).
+  It requires a Studio credential with `tasks:read`. Browser requests
+  also require a Studio session. A session must belong to an Owner or carry
+  a grant for the resolved project. Studio uses the current policy to
+  withhold or prune published snapshots affected by erasure or retention.
 - A source with a gap, a lagging stream or unknown capture coverage produces
   a preliminary issue. Counts are observed requests. Unsplit usage is
   coverage evidence and provider points are separate by native unit.
