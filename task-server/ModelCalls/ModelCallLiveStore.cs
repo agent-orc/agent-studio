@@ -44,7 +44,8 @@ internal sealed partial class ModelCallStore
                 || (call.Kind, call.ClassificationReason) is not (("work", "work-item") or ("wait", "wait-operation")
                     or ("status", "repeated-status") or ("unknown", "ambiguous"))
                 || new[] { call.PromptTokens, call.CachedInput, call.Output, call.Reasoning }.Any(n => n is < 0 or > 100_000_000)
-                || call.CachedInput > call.PromptTokens || call.Reasoning > call.Output)
+                || call.CachedInput > call.PromptTokens || call.Reasoning > call.Output
+                || !ValidPricingFacts(call.ServiceTier, call.PricingFacts, call.HappenedAtMs, call.PromptTokens, call.CachedInput))
                 throw new ArgumentException("The Codex batch contains an invalid response record.");
             previous = call.Sequence;
         }
@@ -169,7 +170,10 @@ internal sealed partial class ModelCallStore
     {
         var project = authority.Project;
         var id = LiveId(project, call.EventKey);
-        var usageHash = Digest(new { call.HappenedAtMs, call.PromptTokens, call.CachedInput, call.Output, call.Reasoning });
+        var counters = new { call.HappenedAtMs, call.PromptTokens, call.CachedInput, call.Output, call.Reasoning };
+        var usageHash = call.ServiceTier is null && EncodeFacts(call.PricingFacts) is null
+            ? Digest(counters)
+            : Digest(new { counters, call.ServiceTier, facts = EncodeFacts(call.PricingFacts) });
         await using (var existing = Command(connection, transaction, """
             SELECT c.task_id, live.usage_hash
               FROM codex_live_call live JOIN model_call c ON c.id = live.call_id WHERE live.call_id = $id;
@@ -198,11 +202,11 @@ internal sealed partial class ModelCallStore
 
         var usage = new HistoricalModelCall(authority.Card, LiveRunOffset + (int)launch.Fence, (int)call.Sequence,
             call.HappenedAtMs, 1, call.Kind, call.Model, call.ReasoningLevel,
-            call.PromptTokens, call.CachedInput, call.Output, call.Reasoning);
+            call.PromptTokens, call.CachedInput, call.Output, call.Reasoning,
+            ServiceTier: call.ServiceTier, PricingFacts: call.PricingFacts);
         write.Bind(id, authority.TaskId, usage);
         await write.Insert.ExecuteNonQueryAsync(ct);
-        var (status, nanos, evidence) = ResolvePrice(usage);
-        write.BindPrice(status, nanos, evidence);
+        write.BindPrice(ResolvePrice(usage));
         await write.Revise.ExecuteNonQueryAsync(ct);
         await using var source = Command(connection, transaction, """
             INSERT INTO codex_live_call (call_id, stream_id, fence, session_ref, classification_reason, usage_hash,

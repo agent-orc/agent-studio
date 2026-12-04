@@ -131,9 +131,13 @@ file can omit rows already acknowledged in the WAL. Keep it with the related
 control-state backup so the restored server can validate outstanding captures
 against their original claims.
 
-Live pricing uses the existing dated price resolver. An unknown service tier
-or cache split leaves the call's price unresolved. The capture does not
-derive provider points from quota percentages or a list price.
+Live pricing uses the dated call resolver. An unknown service tier or cache
+split leaves the call's price unresolved. Producers can supply a response's
+request-start time, cache-write counter and semantics, or attributable provider
+points when those facts are reported. The Codex journal adapter preserves
+positive cache-write counters with unknown policy and semantics. It keeps
+provider points unknown where the journal provides no attributable measure.
+See [model call pricing and repair](token-pricing.md#model-call-pricing-and-repair).
 
 ## Source and precedence
 

@@ -106,10 +106,13 @@ public sealed partial class ModelCallEndpointTests
         var window = (await owner.GetFromJsonAsync<ModelCallWindow>(
             $"/api/v1/projects/{project}/model-calls/query?fromMs={beforeRelease}&untilMs={at + 1}&card=AGT-1&run=1"))!;
         var rows = window.Responses.OrderBy(row => row.Ordinal).ToArray();
+        // GPT-6.1 Sol and GPT-6 Sol calls carry request size, so they resolve at the published long-context tier.
         Assert.Equal(new[] { "priced", "unsupported-long-context", "unknown-service-tier", "NoPriceForDate",
-                "unsupported-long-context", "unsupported-long-context" },
+                "priced", "priced" },
             rows.Select(row => row.PriceStatus));
-        Assert.Equal(1, window.Totals.PricedCalls);
+        Assert.Equal(3, window.Totals.PricedCalls);
+        Assert.Equal(272_001, (await owner.GetFromJsonAsync<ModelCallDetail>(
+            $"/api/v1/projects/{project}/model-calls/{rows[4].Id}"))!.Price!.PromptTierMinTokens);
         var shortContext = (await owner.GetFromJsonAsync<ModelCallDetail>(
             $"/api/v1/projects/{project}/model-calls/{rows[0].Id}"))!;
         // 72,000 fresh x $2 + 200,000 cached x $0.10 + 1,000 output x $10 per MTok.
@@ -198,7 +201,7 @@ public sealed partial class ModelCallEndpointTests
             Assert.Equal(new long?[] { null, 112, 250, 24, 5, 0, 11, 9, 0 }, rows.Select(row => row.KnownTokens));
             Assert.Equal(new long?[] { null, null, 250, null, null, null, null, null, null }, rows.Select(row => row.Tokens));
             Assert.Equal("incomplete-usage", rows[1].PriceStatus);
-            Assert.Equal("incomplete-usage", rows[2].PriceStatus);
+            Assert.Equal("missing-cache-split", rows[2].PriceStatus);
             partialId = rows[1].Id;
             var reasoningOnly = (await owner.GetFromJsonAsync<ModelCallDetail>($"{reads}/{rows[7].Id}"))!;
             Assert.Equal(9, reasoningOnly.Reasoning);

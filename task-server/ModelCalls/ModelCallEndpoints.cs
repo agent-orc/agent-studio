@@ -47,12 +47,14 @@ internal static class ModelCallEndpoints
             .RequireTaskServerScope(TaskServerScopes.RunsClaim)
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(256 * 1024));
 
-        calls.MapGet("/{id}", async (HttpContext http, string project, string id,
+        calls.MapGet("/{id}", async (HttpContext http, string project, string id, int? usageRevision, int? priceRevision,
             TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
             await TaskServerEndpoints.InvokeNullableAsync(async () =>
             {
                 var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
-                var detail = await ledger.DetailAsync(scope, id, ct);
+                if (usageRevision is <= 0 || priceRevision is <= 0 || priceRevision.HasValue && !usageRevision.HasValue)
+                    throw new ArgumentException("A price revision requires a positive usage revision.");
+                var detail = await ledger.DetailAsync(scope, id, ct, usageRevision, priceRevision);
                 if (detail is null) return null;
                 var task = await tasks.GetTaskAsync(scope.ProjectId, detail.TaskId, ct);
                 return task is null ? detail : detail with
@@ -60,6 +62,20 @@ internal static class ModelCallEndpoints
                     SourceCardUrl = $"/api/v1/projects/{Uri.EscapeDataString(scope.ProjectId)}/tasks/{Uri.EscapeDataString(task.TaskId)}/artifacts"
                 };
             }));
+
+        app.MapPost("/api/v1/management/model-calls/{project}/{id}/repair-price",
+            async (HttpContext http, string project, string id, ModelCallPriceRepair repair, TaskServerStore tasks,
+                ModelCallStore ledger, CancellationToken ct) =>
+                await TaskServerEndpoints.InvokeNullableAsync(async () =>
+                {
+                    var (scope, actor) = await RequireProjectAccessAsync(http, tasks, project, ct, import: true);
+                    tasks.RequireWritable();
+                    if (repair.UsageRevision < 1 || repair.ExpectedPriceRevision is < 1 or int.MaxValue)
+                        throw new ArgumentException("Positive current usage and price revisions are required.");
+                    return await ledger.RepairPriceAsync(scope, id, repair, actor, ct);
+                }))
+            .RequireTaskServerScope(TaskServerScopes.Management)
+            .RequireStudioRole(StudioUserRoles.Operator);
 
         app.MapPost("/api/v1/management/model-calls/{project}/historical-import",
             async (HttpContext http, string project, HistoricalModelCallBatch batch, TaskServerStore tasks,
