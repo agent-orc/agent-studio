@@ -408,7 +408,7 @@ public sealed record OrchestratorDecisionJobWork(
     DateTime ClaimExpiresAt,
     int MaxInputTokens = 0,
     int MaxOutputTokens = 0,
-    string? CredentialGeneration = null);
+    string? CredentialGeneration = null, string? UsageGrant = null);
 
 public sealed record OrchestratorDecisionJobClaimResponse(
     string Status,

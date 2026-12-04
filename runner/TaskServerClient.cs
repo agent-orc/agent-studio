@@ -583,9 +583,11 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 ? new RunSpecDto(route.CliType, route.Model, route.ThinkingLevel,
                     ContextMode: route.CleanContext ? CodingAgentRunner.Model.CliContextModes.Clean : null,
                     FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
-                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds)
+                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
+                    LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode)
                 : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
-                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds),
+                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
+                    LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode),
             FreshRunReason: acceptance.MechanicalDelta is null
                 ? acceptance.MechanicalFreshRoute?.Reason : null,
             ContinuationBaseRef: acceptance.ContinuationBaseRef,
@@ -910,7 +912,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             // resolve with normal host settings as one route.
             RunSpec: !route.HasRoute && claim.MechanicalFreshRoute is null && claim.FollowUp is null
                 ? new RunSpecDto(BriefVersion: claim.Run.BriefVersion, TaskTitle: claim.Task.Title,
-                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds)
+                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
+                    LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode)
                 : new RunSpecDto(
                     route.CliType,
                     route.Model,
@@ -919,7 +922,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     FollowUp: claim.FollowUp,
                     BriefVersion: claim.Run.BriefVersion,
                     TaskTitle: claim.Task.Title,
-                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds),
+                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
+                    LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode),
             ContinuationBaseRef: claim.ContinuationBaseRef,
             ContinuationBaseSha: claim.ContinuationBaseSha,
             ContinuationBaseReason: claim.ContinuationBaseReason,

@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Net;
 using System.Diagnostics;
 using System.Text;
@@ -90,7 +91,7 @@ public sealed class OneShotJobClientTests
                 printf '%s\n' '{"type":"assistant","message":{"id":"msg_fixtureB","model":"claude-sonnet-4-5","usage":{"input_tokens":3,"output_tokens":4}}}'
                 exit 1
                 """);
-            var capture = new OneShotUsageCapture("claude");
+            var capture = new ModelUsageCapture("claude");
             var admission = new OneShotJobAdmission(PollOptions(binary), null!, _ => { });
             var request = new OneShotJobRequest("claude", "claude-sonnet-4-5", "hello", "low", 10, 4096);
             var checkpoints = new List<int>();

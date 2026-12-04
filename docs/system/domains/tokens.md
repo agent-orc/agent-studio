@@ -206,10 +206,72 @@ before attempting delivery to `POST /api/v1/one-shot-jobs/usage`. A claim
 snapshot authorizes delayed replay separately from job completion. The
 acknowledgement covers a committed envelope, an identical replay, or a
 durably quarantined conflict. If the runner stops during an invocation,
-the outbox replays the last usage checkpoint or the pre-launch gap marker. The existing ad hoc
-receipts continue to provide reconciliation evidence. Local CLI fallback
-paths and direct chat, persona, and decision-provider clients use their
-existing evidence paths.
+the outbox replays the last usage checkpoint or the pre-launch gap marker.
+Existing ad hoc receipts continue to provide reconciliation evidence.
+
+### Chat, personas, decision jobs and CLI sessions
+
+Studio records the turn or occurrence at dispatch and captures the resulting
+usage on the execution host. Chat keeps its project, workspace or card scope
+and carries the prompt context receipt ID when available. Resumed or fallback
+launches keep the parent correlation and have their own invocation IDs.
+Remote chat uses an assembly hash because the runner adds its checkout
+framing. Other Studio launches can carry the HMAC of the rendered prompt and
+inline images. Template and persona descriptor revisions are carried when
+available. Raw prompts, output, tool input and credential values stay outside
+the ledger.
+
+Claude stream JSON assistant frames with a stable message ID provide individual
+response observations. The same launch may also supply a terminal control
+receipt. Claude JSON-only results and Codex CLI terminal counters in interactive
+or read-only turns supply unsplit turn receipts. Remote Claude coding and
+research and Studio-local Claude coding keep a session receipt when reported.
+The Studio-local Codex process supplies turn counters when it exposes them.
+Antigravity, stored under the Gemini CLI identity in Studio, supplies a
+coverage gap on opaque output. The current Studio and runner launch routes
+do not dispatch Copilot. The fenced Codex journal source continues to capture
+individual responses for managed remote coding.
+
+Installation assignment generations and the engine batch advisor capture an
+individual response when the provider supplies a stable response ID. Counting
+input tokens for an assignment does not submit a generation request.
+Deterministic orchestration steps and transcript-only writes produce no ledger
+entries. The project and workspace one-shot usage routes also return these
+invocations, labeled as `turn`, `session`, `response-only` or `usage-gap`.
+Project response queries price observed responses and carry unsplit turn and
+session receipt counts separately.
+
+The Studio host and worker outbox use `model-call-outbox/codex.sqlite` under
+their existing local state roots. When a producer exits during capture, its
+last checkpoint can replay as interrupted.
+
+#### Invocation ingestion routes
+
+| Producer | Endpoint | Authorization and attribution |
+|---|---|---|
+| Studio host, Studio relay, and standalone engine batch advisor | Task Server `POST /api/v1/model-calls/invocations` | Accepts Studio or engine service principals with `model-calls:publish`. Browser requests are denied. Task Server resolves the supplied project, workspace and card. Engine credentials can submit only project-scoped live decision jobs. |
+| Runner-hosted chat, personas, live or shadow decision jobs, and combined-host one-shots | Studio `POST /api/runner/model-calls/invocations` | Requires runner completion scope and a usage-only grant bound to the claiming runner. Studio verifies the grant and forwards the usage through the Task Server producer route. The runner receives the Task Server acknowledgement through Studio. Combined-host one-shots can receive a grant even without ambient chat, persona or decision attribution. |
+| Managed remote Claude coding and research | Task Server `POST /api/v1/runners/{runnerId}/model-calls/invocations` | Requires a runner principal bound to the route's runner ID with `runs:write`. Task Server checks the recorded coding claim, including the project, host, instance, fence and observation time. Eligible late usage can replay after the claim closes. |
+
+Each route accepts one usage envelope. The host outbox clears an envelope
+after Task Server acknowledges it as committed, replayed or quarantined.
+A failed delivery remains queued for retry. Usage delivery does not extend
+execution custody.
+
+One-shots claimed directly on Task Server use the claim-token delivery route
+[`POST /api/v1/one-shot-jobs/usage`](#task-server-one-shot-calls-and-card-creation).
+They continue to use that route when the job carries invocation attribution.
+
+In Studio, use the Task Server configured by `TaskServer:BaseUrl` or
+`InstallationPersonas:ModelCallLedgerUrl`. The service credential used for
+this server needs the explicit `model-calls:publish` scope to submit Studio
+captures and relay runner grants. Keep the Studio state root persistent for
+both the outbox and the grant key ring. Engine batch advisors on a standalone
+Task Server use their existing engine credential with an explicit
+`model-calls:publish` grant and a persistent writable
+`ENGINE_MODEL_CALL_STATE_DIR`. The standard Task Server Compose presets
+provide the engine state volume. The engine submits project-scoped live advice
+usage and leaves the prompt reference empty when it has no workspace key.
 
 ## Source and precedence
 

@@ -70,4 +70,7 @@
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Compile Include="../cli-hosting/HostSources/ModelInvocationOutbox.cs" Link="ModelCalls/ModelInvocationOutbox.cs" />
+  </ItemGroup>
 </Project>

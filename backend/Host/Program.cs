@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.Dispatch;
 
@@ -992,23 +993,35 @@ builder.Services.AddSingleton<ClaudeModelDiscovery>();
 // session-info endpoint) resolve the exact engine. The log category is kept
 // stable (per-CLI) via a named logger so existing log filters still match.
 builder.Services.AddKeyedSingleton<GenericCliExecutionService>(CliTypes.Claude, (sp, _) =>
-    GenericCliExecutionService.ForClaude(
+{
+    var cli = GenericCliExecutionService.ForClaude(
         sp.GetRequiredService<ILoggerFactory>().CreateLogger("AgentStudio.Cli.ClaudeCliService"),
         sp.GetRequiredService<IConfiguration>(),
         sp.GetService<CliUsageParserRegistry>(),
         sp.GetService<ICliModelRegistry>(),
-        sp.GetService<ClaudeModelDiscovery>()));
+        sp.GetService<ClaudeModelDiscovery>());
+    cli.ModelCalls = sp.GetRequiredService<ModelInvocationPublisher>();
+    return cli;
+});
 builder.Services.AddKeyedSingleton<GenericCliExecutionService>(CliTypes.Codex, (sp, _) =>
-    GenericCliExecutionService.ForCodex(
+{
+    var cli = GenericCliExecutionService.ForCodex(
         sp.GetRequiredService<ILoggerFactory>().CreateLogger("AgentStudio.Cli.CodexCliService"),
         sp.GetRequiredService<IConfiguration>(),
         sp.GetRequiredService<CodexModelDiscovery>(),
         sp.GetRequiredService<CliUsageParserRegistry>(),
-        sp.GetRequiredService<ICliModelRegistry>()));
+        sp.GetRequiredService<ICliModelRegistry>());
+    cli.ModelCalls = sp.GetRequiredService<ModelInvocationPublisher>();
+    return cli;
+});
 builder.Services.AddKeyedSingleton<GenericCliExecutionService>(CliTypes.Gemini, (sp, _) =>
-    GenericCliExecutionService.ForAntigravity(
+{
+    var cli = GenericCliExecutionService.ForAntigravity(
         sp.GetRequiredService<ILoggerFactory>().CreateLogger("AgentStudio.Cli.AntigravityCliService"),
-        sp.GetRequiredService<IConfiguration>()));
+        sp.GetRequiredService<IConfiguration>());
+    cli.ModelCalls = sp.GetRequiredService<ModelInvocationPublisher>();
+    return cli;
+});
 builder.Services.AddSingleton<ClaudeSessionInspector>();
 builder.Services.AddSingleton<CliRouter>(sp => new CliRouter(
     sp.GetRequiredKeyedService<GenericCliExecutionService>(CliTypes.Claude),
@@ -1147,6 +1160,8 @@ builder.Services.AddSingleton<ICliUsageParser, CodexUsageParser>();
 builder.Services.AddSingleton<CliUsageParserRegistry>();
 builder.Services.AddSingleton<BusAggregationCache>();
 builder.Services.AddTokenUsage();
+builder.Services.AddSingleton<ModelInvocationPublisher>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ModelInvocationPublisher>());
 // IP-15: OTLP intake and the built-in metrics and logs store per project environment.
 builder.Services.AddTelemetryIntake(builder.Configuration.GetValue<bool?>("Telemetry:Enabled") != false);
 // Central step-call dispatch: the concrete Claude runner is wrapped by the
@@ -1173,7 +1188,8 @@ builder.Services.AddSingleton<AgentStudio.Cli.ICliOneShot>(sp =>
             sp.GetService<AdHocUsageRecorder>(), combinedJobs:
                 TaskServerPlaneProxy.IsConfigured(sp.GetRequiredService<IConfiguration>())
                     ? null : sp.GetRequiredService<AgentStudio.Cli.CombinedOneShotJobs>(),
-            requestContext: sp.GetRequiredService<IHttpContextAccessor>())
+            requestContext: sp.GetRequiredService<IHttpContextAccessor>(),
+            modelCalls: sp.GetRequiredService<ModelInvocationPublisher>())
         :
         new AgentStudio.Cli.LoadAwareCliOneShot(
             sp.GetRequiredService<AgentStudio.Cli.ClaudeOneShot>(),
@@ -1188,7 +1204,8 @@ builder.Services.AddSingleton<AgentStudio.Cli.ICliOneShot>(sp =>
             sp.GetService<AdHocUsageRecorder>(), combinedJobs:
                 TaskServerPlaneProxy.IsConfigured(sp.GetRequiredService<IConfiguration>())
                     ? null : sp.GetRequiredService<AgentStudio.Cli.CombinedOneShotJobs>(),
-            requestContext: sp.GetRequiredService<IHttpContextAccessor>())
+            requestContext: sp.GetRequiredService<IHttpContextAccessor>(),
+            modelCalls: sp.GetRequiredService<ModelInvocationPublisher>())
         :
         new AgentStudio.Cli.LoadAwareCliOneShot(
             sp.GetRequiredService<AgentStudio.Cli.CodexOneShot>(),
@@ -2910,6 +2927,13 @@ taskRunner.OnRunnerStatusChanged += (projectName, status) =>
     ProjectEventClients(projectName).SendAsync("runnerStatusChanged", projectName, status.Mode, status.ActiveJobId);
 
 app.MapAllEndpoints();
+app.MapPost("/api/runner/model-calls/invocations",
+    (HttpContext http, ClaimedModelInvocation claim, ModelInvocationPublisher publisher, CancellationToken ct) =>
+        http.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal principal
+            ? publisher.DeliverClaimAsync(principal, claim, ct)
+            : Task.FromResult<IResult>(Results.Unauthorized()))
+    .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue)
+    .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(128 * 1024));
 app.MapConversationEndpoints();
 app.MapHub<TaskHub>("/hubs/jobs");
 PublicDemoExecutionRouteInventory.ValidateStartup(

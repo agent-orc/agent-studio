@@ -52,8 +52,11 @@ x-engine: &engine
     CLIENT_ID: orchestrator-engine
     CLIENT_CREDENTIAL_FILE: /run/agent-studio-secrets/engine_token
     ENGINE_ALLOW_INSECURE_HTTP: "1"
+    ENGINE_MODEL_CALL_STATE_DIR: /var/lib/orchestrator-engine
   volumes:
-    - type: volume
+    - engine-state:/var/lib/orchestrator-engine
+    - &engine-secret
+      type: volume
       source: secrets
       target: /run/agent-studio-secrets
       read_only: true
@@ -397,6 +400,10 @@ services:
       CLIENT_ID: orchestrator-engine
       CLIENT_CREDENTIAL_FILE: /run/agent-studio-secrets/engine_token
       ENGINE_ALLOW_INSECURE_HTTP: "1"
+      ENGINE_MODEL_CALL_STATE_DIR: /var/lib/orchestrator-engine
+    volumes:
+      - engine-dev-state:/var/lib/orchestrator-engine
+      - *engine-secret
     depends_on:
       task-server-dev: {condition: service_healthy}
     profiles: [dev]
@@ -490,6 +497,8 @@ volumes:
   store:
   backup:
   task-server-home:
+  engine-state:
+  engine-dev-state:
   api-home:
   workspace:
   projects:

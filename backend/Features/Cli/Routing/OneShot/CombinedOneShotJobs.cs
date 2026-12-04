@@ -50,13 +50,13 @@ public sealed class CombinedOneShotJobs
         => await (await ReadyAsync(ct)).AdvertiseCapabilitiesAsync(request, "combined-api", ct);
 
     public async Task<OneShotJobDto> CreateAsync(OneShotJobRequest request, CancellationToken ct)
-        => await (await ReadyAsync(ct)).CreateOneShotJobAsync(request, ct);
+        => await (await ReadyAsync(ct)).CreateOneShotJobAsync(request, ct, relayUsage: true);
 
     public async Task<OneShotJobDto?> GetAsync(string jobId, CancellationToken ct)
         => await (await ReadyAsync(ct)).GetOneShotJobAsync(jobId, ct);
 
     public async Task<OneShotJobWork?> ClaimAsync(OneShotJobClaimRequest request, CancellationToken ct)
-        => await (await ReadyAsync(ct)).ClaimOneShotJobAsync(request, ct);
+        => await (await ReadyAsync(ct)).ClaimOneShotJobAsync(request, ct, relayUsage: true);
 
     public async Task<bool> CompleteAsync(OneShotJobCompletion request, CancellationToken ct)
         => await (await ReadyAsync(ct)).CompleteOneShotJobAsync(request, ct);
@@ -75,11 +75,26 @@ public static class CombinedOneShotJobEndpoints
         api.MapGet("/{jobId}", async (string jobId, CombinedOneShotJobs jobs, CancellationToken ct) =>
             Results.Json(await jobs.GetAsync(jobId, ct)));
         api.MapPost("/claim", async (HttpContext context, OneShotJobClaimRequest request,
-            CombinedOneShotJobs jobs, CancellationToken ct) =>
+            CombinedOneShotJobs jobs, ModelInvocationPublisher modelCalls, CancellationToken ct) =>
         {
             if (!RunnerMatches(context, request.RunnerId)) return RunnerIdentityMismatch();
             var work = await jobs.ClaimAsync(request, ct);
-            return work is null ? Results.NoContent() : Results.Json(work);
+            if (work is null) return Results.NoContent();
+            var job = work.Request;
+            var ledger = job.Ledger;
+            var invocation = ledger?.Invocation ?? new ModelInvocationContext("local-one-shot",
+                ledger?.Workspace, ledger?.Project, ledger?.Task, work.JobId,
+                Actor: ledger?.Actor, ManifestId: ledger?.Template);
+            var grant = context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal
+                ? modelCalls.Grant(request.RunnerId, request.RunnerId, job.Cli, job.Model, job.ThinkingLevel, invocation,
+                    job.Prompt, images: job.Images?.Select(image => new CliOneShotImage(image.Base64, image.MediaType)).ToArray())
+                : null;
+            return Results.Json(work with
+            {
+                UsageGrant = grant,
+                CaptureUsage = grant is null && work.CaptureUsage,
+                Request = job with { Ledger = null },
+            });
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim);
         api.MapPost("/complete", async (HttpContext context, OneShotJobCompletion request,
             CombinedOneShotJobs jobs, CancellationToken ct) =>

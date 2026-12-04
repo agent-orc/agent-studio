@@ -24,7 +24,7 @@ public sealed partial class TaskServerStore
             """ + OneShotLedgerTables, ct);
 
     public async Task<OneShotJobDto> CreateOneShotJobAsync(OneShotJobRequest request, CancellationToken ct,
-        string actor = "service")
+        string actor = "service", bool relayUsage = false)
     {
         RequireWritable();
         var promptBytes = Encoding.UTF8.GetByteCount(request.Prompt ?? string.Empty);
@@ -45,7 +45,8 @@ public sealed partial class TaskServerStore
             if (context.Step is not { Length: > 0 and <= 100 }
                 || context.CreationId is not null && (context.Project is null || context.Task is not null)
                 || new[] { context.Project, context.Task, context.Workspace, context.Template, context.Consumer,
-                    context.Actor, context.CardClass, context.CardMode }.Any(value => value is { Length: > 200 }))
+                    context.Actor, context.CardClass, context.CardMode }.Any(value => value is { Length: > 200 })
+                || context.Invocation is { } invocation && !ModelCallStore.ValidInvocationContext(invocation))
                 throw new ArgumentException("The one-shot ledger context is invalid.");
         }
         var capability = CapabilityProtocol.ModelAcceptance(request.Cli, request.Model);
@@ -89,7 +90,8 @@ public sealed partial class TaskServerStore
                 """, ct, transaction, ("$id", id), ("$request", JsonSerializer.Serialize(request)),
                 ("$capability", capability), ("$now", Iso(UtcNow)),
                 ("$expires", Iso(UtcNow.AddSeconds(request.TimeoutSeconds + 30))));
-            await RecordOneShotContextAsync(connection, transaction, id, request, actor, ct);
+            if (!relayUsage || request.Ledger?.Invocation is null)
+                await RecordOneShotContextAsync(connection, transaction, id, request, actor, ct);
             result = new(id, "pending", capability);
         }, ct);
         return result;
@@ -116,7 +118,7 @@ public sealed partial class TaskServerStore
     }
 
     public async Task<OneShotJobWork?> ClaimOneShotJobAsync(OneShotJobClaimRequest request, CancellationToken ct,
-        string principal = "local")
+        string principal = "local", bool relayUsage = false)
     {
         RequireWritable();
         if (string.IsNullOrWhiteSpace(request.InstanceId)) return null;
@@ -177,7 +179,7 @@ public sealed partial class TaskServerStore
             {
                 var capture = await RecordOneShotClaimAsync(connection, transaction, id, token, request,
                     jobRequest, principal, claimedAt, ct);
-                result = new(id, token, jobRequest with { Ledger = null }, capture);
+                result = new(id, token, relayUsage ? jobRequest : jobRequest with { Ledger = null }, capture);
             }
         }, ct);
         return result;

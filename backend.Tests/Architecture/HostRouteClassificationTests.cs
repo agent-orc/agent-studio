@@ -29,6 +29,7 @@ public sealed class HostRouteClassificationTests : IDisposable
     private static readonly string[] Sources =
     [
         "runner/TaskServerClient.cs",
+        "runner/TaskServerClient.ModelInvocations.cs",
         "runner/TaskServerAuthorCheckClient.cs",
         "runner/PostMergeHostScheduler.cs",
         "runner/PostMergeRunCommand.cs",
@@ -73,6 +74,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/runner/lease/renew", Monolith.RunnerScope),
         new("POST", "/api/runner/lease/{}/revoked-reference", Monolith.RunnerScope),
         new("POST", "/api/runner/logs", Monolith.RunnerScope),
+        new("POST", "/api/runner/model-calls/invocations", Monolith.RunnerScope),
         new("POST", "/api/runner/orchestrator-decisions/claim", Monolith.RunnerScope),
         new("POST", "/api/runner/orchestrator-decisions/complete", Monolith.RunnerScope),
         new("POST", "/api/runner/personas/claim", Monolith.RunnerScope),
@@ -142,6 +144,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/runners/{}/git-setups/{}/key", Monolith.RunnerScope),
         new("POST", "/api/v1/runners/{}/git-setups/{}/{}", Monolith.RunnerScope),
         new("PUT", "/api/v1/runners/{}/outbox-status", Monolith.RunnerScope),
+        new("POST", "/api/v1/runners/{}/model-calls/invocations", Monolith.TaskServerOnly),
         new("POST", "/api/v1/runners/{}/project-probes/{}", Monolith.TaskServerOnly),
         new("POST", "/api/v1/runners/{}/provider-canary/{}", Monolith.TaskServerOnly),
         new("GET", "/api/v1/runners/{}/provider-comparison", Monolith.TaskServerOnly),

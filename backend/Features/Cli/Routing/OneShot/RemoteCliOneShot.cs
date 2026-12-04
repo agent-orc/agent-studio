@@ -11,7 +11,8 @@ namespace AgentStudio.Cli;
 public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
     IConfiguration configuration, AdHocUsageRecorder? usageRecorder = null,
     TimeProvider? timeProvider = null, TimeSpan? pollInterval = null,
-    CombinedOneShotJobs? combinedJobs = null, IHttpContextAccessor? requestContext = null) : ICliOneShot
+    CombinedOneShotJobs? combinedJobs = null, IHttpContextAccessor? requestContext = null,
+    ModelInvocationPublisher? modelCalls = null) : ICliOneShot
 {
     public string CliType => cliType;
 
@@ -36,10 +37,16 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
         var step = request.StepId ?? request.Source ?? "one-shot";
         var initiator = requestContext?.HttpContext?.Items[AgentStudio.Security.AccessSecurityMiddleware.HumanPrincipalItem]
             as AgentStudio.Security.HumanPrincipal;
-        var ledger = standalone ? new OneShotLedgerContext(step, request.Project, request.JobId,
+        var context = ModelInvocationPublisher.Current;
+        if (context is null && !standalone && TaskServerPlaneProxy.ModelCallLedgerClient(configuration) is not null)
+            context = new("local-one-shot", request.WorkspaceId, request.Project, request.JobId,
+                Guid.NewGuid().ToString("N"), Actor: request.ActorId ?? initiator?.User.Id, ManifestId: request.TemplateRef);
+        var invocation = context is null ? null : modelCalls?.Canonicalize(context);
+        var ledger = standalone || invocation is not null ? new OneShotLedgerContext(step,
+            invocation?.Project ?? request.Project, invocation?.Task ?? request.JobId,
             request.CreationCorrelationId, request.TemplateRef,
-            CliOneShotRegistry.SelectionCallFor(request, step).Request.Consumer, request.WorkspaceId,
-            request.ActorId ?? initiator?.User.Id, request.CardClass, request.CardMode) : null;
+            CliOneShotRegistry.SelectionCallFor(request, step).Request.Consumer, invocation?.Workspace ?? request.WorkspaceId,
+            invocation?.Actor ?? request.ActorId ?? initiator?.User.Id, request.CardClass, request.CardMode, invocation) : null;
         var jobRequest = new OneShotJobRequest(request.CliType, request.Model, request.Prompt,
             request.ThinkingLevel, timeout, 65_536,
             request.InlineImages?.Select(image => new OneShotJobImage(image.Base64, image.MediaType)).ToArray(),

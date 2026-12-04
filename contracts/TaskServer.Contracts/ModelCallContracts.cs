@@ -46,7 +46,7 @@ public sealed record ModelCallWindow(
     IReadOnlyList<ModelCallRow> Responses, string? NextCursor,
     ModelCallWaitCounts? WaitCounts = null, ModelCallOneShotCoverage? OneShotCoverage = null);
 
-public sealed record ModelCallOneShotCoverage(long TurnReceipts, long UsageGaps);
+public sealed record ModelCallOneShotCoverage(long TurnReceipts, long UsageGaps, long SessionReceipts = 0);
 
 public sealed record ModelCallWaitCounts(long ClassifiedWaits, long RepeatedWaits, IReadOnlyList<string> Evidence);
 

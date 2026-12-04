@@ -77,6 +77,7 @@ public sealed class RemoteReviewDaemon
         long lastCheckoutReadProbe = 0;
         using var auxiliaryStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         Task oneShotPoll = Task.CompletedTask;
+        var invocationPoll = ClaimedInvocationCapture.PollAsync(_options, _client, _log, auxiliaryStop.Token);
         var gitSetupPoll = new RunnerGitSetupAgent(_options, _client, _log)
             .PollAsync(auxiliaryStop.Token);
         var repositoryProbePoll = new RunnerProjectRepositoryProbe(_options, _client,
@@ -885,6 +886,7 @@ public sealed class RemoteReviewDaemon
         await gitSetupPoll;
         await repositoryProbePoll;
         await modelCallPoll;
+        await invocationPoll;
         await quotaPoll;
         if (active.Count > 0)
             await Task.WhenAll(active.Select(slot => slot.Run));

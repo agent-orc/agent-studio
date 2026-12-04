@@ -117,7 +117,14 @@ public sealed partial class TaskServerStore
                 row.IsDBNull(3) ? null : row.GetString(3), Milliseconds(claimedAt), Milliseconds(deadline),
                 new(job, claim.RunnerId, row.GetString(6), request.Cli, request.Model, request.ThinkingLevel,
                     context.Step, context.Consumer, row.GetString(4), row.GetString(5), context.Template,
-                    CreationId(context.CreationId), "unknown", context.CardClass, context.CardMode));
+                    CreationId(context.CreationId), "unknown", context.CardClass, context.CardMode,
+                    context.Invocation is { } invocation ? invocation with
+                    {
+                        Workspace = row.GetString(0),
+                        Project = row.GetString(1),
+                        Task = row.IsDBNull(2) ? null : row.GetString(2),
+                        Actor = row.GetString(4),
+                    } : null));
         }
         await ExecuteAsync(connection, """
             INSERT INTO one_shot_call_claim(job_id, token_hash, runner_id, instance_id, principal_id, authority_json, expires_at)
