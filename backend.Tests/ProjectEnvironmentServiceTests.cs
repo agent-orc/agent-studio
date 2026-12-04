@@ -52,8 +52,12 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
     [Fact]
     public void Host_claim_skips_installation_wide_deployment_ledgers()
     {
-        var (service, _, _) = Build();
-        var deployments = Directory.CreateDirectory(Path.Combine(_root, "workspace", "deployments")).FullName;
+        var config = SecretConfig();
+        var scanner = Scanner(config);
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
+        var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        var service = new ProjectEnvironmentService(config, scanner, git, settings, _clock);
+        var deployments = Directory.CreateDirectory(Path.Combine(config["TaskRepository"]!, "deployments")).FullName;
         File.WriteAllText(Path.Combine(deployments, DeployRecordStore.FileName), "[]");
         File.WriteAllText(Path.Combine(deployments, StudioReleasesService.ObservationFileName), "[]");
 
