@@ -7,14 +7,15 @@ public sealed record ManagedWorkResource(
     string AttemptId,
     string LeaseId,
     long Fence,
-    bool Running);
+    bool Running,
+    long AuthorityEpoch = 0);
 
 /// <summary>
 /// What host authority knows about one attempt: the persisted host-agent
 /// inventory, which mirrors the Task Server lease. Absent means the host holds
 /// no authority for the attempt any more.
 /// </summary>
-public sealed record WorkAttemptAuthority(string AttemptId, string LeaseId, long Fence, bool Live);
+public sealed record WorkAttemptAuthority(string AttemptId, string LeaseId, long Fence, bool Live, long AuthorityEpoch = 0);
 
 public enum WorkResourceAction { Keep, FlushAndRemove }
 
@@ -35,7 +36,9 @@ public static class WorkContainerReconciliationPolicy
             return new(WorkResourceAction.FlushAndRemove, "attempt-unknown: host holds no authority for this attempt.");
         if (!authority.Live)
             return new(WorkResourceAction.FlushAndRemove, "attempt-terminal: the attempt already finished or was fenced.");
-        if (authority.Fence != resource.Fence || !string.Equals(authority.LeaseId, resource.LeaseId, StringComparison.Ordinal))
+        if (authority.Fence != resource.Fence
+            || (authority.AuthorityEpoch > 0 && authority.AuthorityEpoch != resource.AuthorityEpoch)
+            || !string.Equals(authority.LeaseId, resource.LeaseId, StringComparison.Ordinal))
             return new(WorkResourceAction.FlushAndRemove,
                 $"fence-superseded: resource fence {resource.Fence} does not match live fence {authority.Fence}.");
         if (resource.Kind == "volume")

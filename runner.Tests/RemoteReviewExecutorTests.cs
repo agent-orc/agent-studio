@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using AgentRunner;
+using AgentRunner.WorkContainers;
 using AgentStudio.TaskServer.Contracts;
 using Xunit;
 
@@ -139,8 +140,11 @@ public sealed class RemoteReviewExecutorTests : IDisposable
         Assert.False(written);
     }
 
-    [Fact]
-    public async Task Reattach_with_durable_result_reports_it_without_starting_a_worker()
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Reattach_with_durable_result_reports_it_without_starting_a_worker(bool container, bool missing)
     {
         var handler = new InterruptedArtifactHandler();
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
@@ -154,38 +158,46 @@ public sealed class RemoteReviewExecutorTests : IDisposable
         var state = new ReviewStateStore(options.StateDir);
         var workspacePath = Path.Combine(_reviewRoot, "review-attempt-1-f17", "repository");
         var slot = state.Create(Claim(), workspacePath);
-        await File.WriteAllTextAsync(
-            Path.Combine(slot.WorkerDirectory, "review-result.json"),
-            JsonSerializer.Serialize(
-                new DetachedReviewResult(
-                    new ReviewExecutionEvidence(
-                        "Pass",
-                        new ReviewWorkspaceProofDto(
-                            "example/repository",
-                            new string('a', 40),
-                            new string('a', 40),
-                            "main",
-                            false,
-                            false,
-                            new string('b', 64),
-                            "review-attempt-1-f17"),
-                        [],
-                        [],
-                        []),
-                    null,
-                    null,
-                    DateTime.UtcNow),
-                Json));
+        var result = new DetachedReviewResult(
+            new ReviewExecutionEvidence(
+                "Pass",
+                new ReviewWorkspaceProofDto(
+                    "example/repository", new string('a', 40), new string('a', 40), "main",
+                    false, false, new string('b', 64), "review-attempt-1-f17"),
+                [], [], []), null, null, DateTime.UtcNow);
+        var spool = WorkContainerResultSpool.For(slot);
+        if (container)
+        {
+            await using var held = await spool.LockAsync(default);
+            var input = new WorkContainerResultSpool.Intent(WorkResultOwner.From(slot), slot.Claim.Subject!.ExpectedResultSha,
+                "image", null, "example", 10001, new(2, 1L << 30, 32), null);
+            if (missing)
+                spool.RecordMissing(input, 137);
+            else
+            {
+                var payload = new WorkResultPayload(input.InputSha, null, null, null, result, []);
+                spool.Store(input, 0, JsonSerializer.Serialize(payload, WorkResultPayload.Json));
+            }
+        }
+        else
+            await File.WriteAllTextAsync(Path.Combine(slot.WorkerDirectory, "review-result.json"),
+                JsonSerializer.Serialize(result, Json));
 
         var exitCode = await new RemoteReviewExecutor(options, client, state, logs.Add)
             .ReattachAsync(slot, CancellationToken.None);
 
         Assert.Equal(3, exitCode); // The fixture acknowledges every report as ReviewInfra.
-        Assert.Equal("Pass", Assert.Single(handler.Reports).Outcome);
+        var report = Assert.Single(handler.Reports);
+        Assert.Equal(missing ? "ReviewInfra" : "Pass", report.Outcome);
+        Assert.Equal(missing ? "ExecutorRestarted" : null, report.FailureClassification);
         Assert.DoesNotContain(logs, line => line.Contains(
             "detached review worker started",
             StringComparison.Ordinal));
         Assert.Empty(state.LoadAll());
+        Assert.Equal(container, spool.IsAcknowledged);
+        Assert.False(spool.IsExported);
+        Assert.False(spool.IsMissing);
+
     }
 
     /// <summary>

@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 namespace AgentRunner.WorkContainers;
@@ -6,6 +7,7 @@ namespace AgentRunner.WorkContainers;
 public sealed record WorkRuntimeResult(bool Ok, string Output)
 {
     public static readonly WorkRuntimeResult Success = new(true, "");
+    internal bool ResultMissing { get; init; }
 }
 
 /// <summary>A managed container with the grant it reserves while not exited.</summary>
@@ -45,6 +47,9 @@ public interface IWorkContainerRuntime
 
     /// <summary>Complete log with runtime timestamps, read before removal.</summary>
     Task<WorkRuntimeResult> LogsAsync(string container, CancellationToken ct);
+    Task<WorkRuntimeResult> ExportResultAsync(string container, CancellationToken ct)
+        => throw new NotSupportedException("This work-container runtime cannot export a typed result.");
+
     Task<WorkRuntimeResult> RemoveContainerAsync(string container, CancellationToken ct);
     Task<WorkRuntimeResult> RemoveVolumeAsync(string volume, CancellationToken ct);
     Task<ManagedWorkInventory> ListManagedAsync(string hostId, string? attemptId, CancellationToken ct);
@@ -129,6 +134,26 @@ public sealed class CliWorkContainerRuntime(string runtime, string? launcher = n
     public Task<WorkRuntimeResult> LogsAsync(string container, CancellationToken ct)
         => Run(["logs", "--timestamps", container], CommandTimeout, ct, mergeStdErr: true);
 
+    public async Task<WorkRuntimeResult> ExportResultAsync(string container, CancellationToken ct)
+    {
+        if (launcher is null) throw new NotSupportedException("Typed container results require the restricted launcher.");
+        var response = await Run(["export-result", container], CommandTimeout, ct);
+        if (!response.Ok) return response;
+        if (!WorkResultCapture.IsTransportText(response.Output))
+            throw new InvalidDataException("Invalid container result encoding.");
+        try
+        {
+            var bytes = Convert.FromBase64String(response.Output.Replace('-', '+').Replace('_', '/'));
+            if (bytes.Length > WorkResultPayload.WireLimit)
+                throw new InvalidDataException("Container result exceeds its export budget.");
+            return new(true, new UTF8Encoding(false, true).GetString(bytes));
+        }
+        catch (Exception ex) when (ex is FormatException or DecoderFallbackException)
+        {
+            throw new InvalidDataException("Invalid container result encoding.", ex);
+        }
+    }
+
     public Task<WorkRuntimeResult> RemoveContainerAsync(string container, CancellationToken ct)
         => Run(["rm", "--force", "--volumes", container], CommandTimeout, ct);
 
@@ -195,7 +220,7 @@ public sealed class CliWorkContainerRuntime(string runtime, string? launcher = n
             labels.GetValueOrDefault(WorkContainerLaunchPlanner.AttemptLabel) ?? "",
             labels.GetValueOrDefault(WorkContainerLaunchPlanner.LeaseLabel) ?? "",
             long.TryParse(labels.GetValueOrDefault(WorkContainerLaunchPlanner.FenceLabel), out var fence) ? fence : 0,
-            running);
+            running, long.TryParse(labels.GetValueOrDefault(WorkContainerLaunchPlanner.EpochLabel), out var epoch) ? epoch : 0);
 
     private static Dictionary<string, string> Labels(JsonElement root)
     {
@@ -238,6 +263,9 @@ public sealed class CliWorkContainerRuntime(string runtime, string? launcher = n
         }
         if (result.Success) return new(true, mergeStdErr ? result.StdOut + result.StdErr : result.StdOut);
         var detail = result.StdErr.Trim();
-        return new(false, $"{runtime} {arguments[0]} exited {result.ExitCode}: {(detail.Length <= 400 ? detail : detail[^400..])}");
+        return new(false, $"{runtime} {arguments[0]} exited {result.ExitCode}: {(detail.Length <= 400 ? detail : detail[^400..])}")
+        {
+            ResultMissing = arguments[0] == "export-result" && result.ExitCode == WorkContainerResultStaging.MissingExportExitCode,
+        };
     }
 }

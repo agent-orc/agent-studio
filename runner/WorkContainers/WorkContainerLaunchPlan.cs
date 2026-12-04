@@ -26,6 +26,7 @@ public sealed record WorkContainerAttempt(
 {
     public WorkContainerSourceLineage? SourceLineage { get; init; }
     public bool PrepareProject { get; init; }
+    public bool ExportResult { get; init; }
 }
 
 public sealed record WorkContainerSourceLineage(
@@ -218,7 +219,8 @@ public static class WorkContainerLaunchPlanner
     }
 
     internal static IReadOnlyDictionary<string, string> CheckoutEnvironment(WorkContainerAttempt attempt, string source)
-        => new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        var environment = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["AGENT_EXPECTED_SHA"] = attempt.ExactSha,
             ["AGENT_REPOSITORY_KEY"] = attempt.RepositoryKey,
@@ -229,6 +231,9 @@ public static class WorkContainerLaunchPlanner
             ["AGENT_DELIVERY_SHA"] = attempt.SourceLineage?.DeliverySha ?? "",
             ["AGENT_INTEGRATION_SHA"] = attempt.SourceLineage?.IntegrationSha ?? "",
         };
+        if (attempt.ExportResult) environment["AGENT_EXPORT_ROLE"] = attempt.Role;
+        return environment;
+    }
 
     /// <summary>Runs as root in the prepare container; its only input is the attempt UID.</summary>
     public const string PrepareScript = """
@@ -347,14 +352,26 @@ public static class WorkContainerLaunchPlanner
           printf 'AGENT_ALLOCATED_BYTES checkout %s\n' "${bytes%%[[:space:]]*}"
         fi
         cd "$repo"
-        if [ "$AGENT_PREPARE_PROJECT" = 1 ]; then
-          exec dotnet /opt/agent-work/agent-host.dll work-container prepare-and-run "$@"
+        if [ -n "${AGENT_EXPORT_ROLE:-}" ]; then
+          export AGENT_WORKER_DIR=/work/worker JOB_RESULTS_DIR=/work/results
         fi
-        echo "AGENT_PHASE first-command"
-        set +e
-        "$@"
-        status=$?
-        echo "AGENT_PHASE exit $status"
+        if [ "$AGENT_PREPARE_PROJECT" = 1 ]; then
+          if [ -z "${AGENT_EXPORT_ROLE:-}" ]; then
+            exec dotnet /opt/agent-work/agent-host.dll work-container prepare-and-run "$@"
+          fi
+          set +e
+          dotnet /opt/agent-work/agent-host.dll work-container prepare-and-run "$@"
+          status=$?
+        else
+          echo "AGENT_PHASE first-command"
+          set +e
+          "$@"
+          status=$?
+          echo "AGENT_PHASE exit $status"
+        fi
+        if [ -n "${AGENT_EXPORT_ROLE:-}" ]; then
+          dotnet /opt/agent-work/agent-host.dll work-container stage-result "${AGENT_EXPORT_ROLE:-}" "$AGENT_EXPECTED_SHA" || exit 89
+        fi
         exit "$status"
         """;
 
@@ -377,6 +394,9 @@ public static class WorkContainerLaunchPlanner
                 || (lineage.DeliverySha is not null && !Sha.IsMatch(lineage.DeliverySha))
                 || (lineage.IntegrationSha is not null && !Sha.IsMatch(lineage.IntegrationSha))))
             throw new ArgumentException("Prepared lineage requires branch names and exact commit IDs.");
+        if (attempt.ExportResult && (attempt.AuthorityEpoch <= 0 || attempt.Role is not ("coding" or "review")
+            || (attempt.Role == "coding" && attempt.SourceLineage is null)))
+            throw new ArgumentException("Result export requires fenced coding or review authority and coding source lineage.");
         if (attempt.Command.Count == 0) throw new ArgumentException("A work command is required.");
         if (Path.IsPathRooted(attempt.RepositorySource)
             && !attempt.RepositorySource.TrimEnd('/').EndsWith(".git", StringComparison.Ordinal))

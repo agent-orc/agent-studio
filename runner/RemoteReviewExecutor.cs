@@ -1,3 +1,4 @@
+using AgentRunner.WorkContainers;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 
@@ -111,10 +112,11 @@ public sealed class RemoteReviewExecutor
         // reports it. Name both on the adoption line.
         slot = DurableReviewProcess.WithWorkerProvenance(slot);
         var provenance = DurableReviewProcess.Provenance(slot);
-        if (slot.Claim.PhysicalGrant?.Limits is not null && slot.Phase == "report-accepted")
+        if (slot.Phase == "report-accepted" && (slot.Claim.PhysicalGrant?.Limits is not null
+            || WorkContainerResultSpool.For(slot) is { IsExported: true } or { IsMissing: true } or { IsAcknowledged: true }))
         {
             BindAuthority(slot);
-            return await RetryPhysicalReviewCleanupAsync(slot, cancellationToken: shutdown);
+            return await RetryAcceptedReviewCleanupAsync(slot, cancellationToken: shutdown);
         }
         _log(
             $"adopting persisted review attempt={slot.AttemptId} fence={slot.Claim.Lease!.Fence} " +
@@ -230,8 +232,9 @@ public sealed class RemoteReviewExecutor
     {
         ValidateClaim(slot.Claim);
         BindAuthority(slot);
-        if (slot.Claim.PhysicalGrant?.Limits is not null && slot.Phase == "report-accepted")
-            return await RetryPhysicalReviewCleanupAsync(slot, cancellationToken: shutdown);
+        if (slot.Phase == "report-accepted" && (slot.Claim.PhysicalGrant?.Limits is not null
+            || WorkContainerResultSpool.For(slot) is { IsExported: true } or { IsMissing: true } or { IsAcknowledged: true }))
+            return await RetryAcceptedReviewCleanupAsync(slot, cancellationToken: shutdown);
         slot = SaveSlot(slot with
         {
             Phase = "adoption-failed",
@@ -275,7 +278,8 @@ public sealed class RemoteReviewExecutor
         var attempt = slot.Claim.Attempt!;
         var subject = slot.Claim.Subject!;
         var lease = slot.Claim.Lease!;
-        var workerStarted = slot.ProcessId is not null || DurableReviewProcess.HasCompleted(slot);
+        var workerStarted = slot.ProcessId is not null || DurableReviewProcess.HasCompleted(slot)
+            || WorkContainerResultSpool.For(slot) is { IsPending: true } or { IsMissing: true };
 
         // Adoption verifies before the first heartbeat. A handed-off lease that
         // the Task Server no longer honours must be repaired now, while the
@@ -302,6 +306,33 @@ public sealed class RemoteReviewExecutor
             // A completed persisted slot is terminal work from the previous
             // daemon generation. Reporting it must never materialize or launch
             // another worker under the adopted fence.
+            var containerSpool = WorkContainerResultSpool.For(slot);
+            if (containerSpool.IsPending || containerSpool.IsMissing)
+            {
+                await _authorityOperationGate.WaitAsync(shutdown);
+                try
+                {
+                    if (WorkResultOwner.From(slot with { Claim = slot.Claim with { Lease = _authority.Lease } }) != WorkResultOwner.From(slot))
+                        throw new InvalidDataException("Review authority changed before container result recovery.");
+                }
+                finally { _authorityOperationGate.Release(); }
+                await WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir,
+                    WorkResultOwner.From(slot), subject.ExpectedResultSha, shutdown);
+                if (!containerSpool.IsExported && !containerSpool.IsAcknowledged)
+                    return await FinalizeInfrastructureAsync(slot, workspace, "ExecutorRestarted",
+                        WorkContainerResultSpool.MissingResultReason, shutdown, WorkResultOwner.From(slot));
+            }
+            if (containerSpool.ReadExport() is { } exported)
+            {
+                if (exported.Input.Owner != WorkResultOwner.From(slot) || exported.Input.InputSha != subject.ExpectedResultSha)
+                    throw new InvalidDataException("Container report does not match the durable review claim.");
+                var result = exported.Payload.Review!;
+                if (result.Evidence?.Workspace is { } proof &&
+                    (proof.RepositoryId != subject.RepositoryId || proof.ExpectedResultSha != subject.ExpectedResultSha))
+                    throw new InvalidDataException("Container report proof does not match the review subject.");
+                slot = SaveSlot(slot with { Phase = "finalizing" });
+                return await FinalizeResultAsync(slot, workspace, result, shutdown, exported.Input.Owner);
+            }
             if (reattach && DurableReviewProcess.HasCompleted(slot))
             {
                 var completedResult = DurableReviewProcess.Attach(slot).ReadResult();
@@ -518,7 +549,8 @@ public sealed class RemoteReviewExecutor
         PersistedReviewSlot slot,
         RemoteReviewWorkspace workspace,
         DetachedReviewResult result,
-        CancellationToken ct)
+        CancellationToken ct,
+        WorkResultOwner? containerOwner = null)
     {
         if (result.Evidence is null)
         {
@@ -527,7 +559,7 @@ public sealed class RemoteReviewExecutor
                 workspace,
                 result.FailureClassification ?? "ReviewWorkerFailed",
                 result.Summary ?? "Detached review worker returned no execution evidence.",
-                ct);
+                ct, containerOwner);
         }
 
         var evidence = result.Evidence;
@@ -541,7 +573,7 @@ public sealed class RemoteReviewExecutor
             evidence,
             result.FailureClassification,
             result.Summary ?? ExecutionSummary(evidence, slot.Claim.Subject?.Plan),
-            ct);
+            ct, containerOwner);
     }
 
     private Task<int> FinalizeInfrastructureAsync(
@@ -549,7 +581,8 @@ public sealed class RemoteReviewExecutor
         RemoteReviewWorkspace workspace,
         string classification,
         string summary,
-        CancellationToken ct)
+        CancellationToken ct,
+        WorkResultOwner? containerOwner = null)
     {
         var subject = slot.Claim.Subject!;
         var evidence = InfrastructureEvidence(
@@ -567,7 +600,7 @@ public sealed class RemoteReviewExecutor
             evidence,
             classification,
             summary,
-            ct);
+            ct, containerOwner);
     }
 
     /// <summary>
@@ -606,7 +639,8 @@ public sealed class RemoteReviewExecutor
         ReviewExecutionEvidence evidence,
         string? failureClassification,
         string summary,
-        CancellationToken ct)
+        CancellationToken ct,
+        WorkResultOwner? containerOwner = null)
     {
         var attempt = slot.Claim.Attempt!;
         if (failureClassification == "DiskFull")
@@ -661,6 +695,8 @@ public sealed class RemoteReviewExecutor
                 // Built inside the gate and inside the retry loop: a takeover
                 // between attempts must make the next report use its new fence.
                 var lease = _authority.Lease;
+                if (containerOwner is not null && WorkResultOwner.From(slot with { Claim = slot.Claim with { Lease = lease } }) != containerOwner)
+                    throw new InvalidDataException("Review authority changed before container report delivery.");
                 var diagnosedClassification = evidence.Outcome == "ReviewInfra"
                     ? evidence.Verdicts.FirstOrDefault(verdict => ReviewMeasurementPolicy.Disposition(verdict)
                         == ReviewMeasurementDisposition.InfrastructureFailure)?.Classification
@@ -844,9 +880,11 @@ public sealed class RemoteReviewExecutor
             $"classification={acceptedReport.FailureClassification ?? "none"} taskState={acceptedReport.TaskState} " +
             $"submissionAttempts={slot.ReportSubmissionAttempts}");
         slot = SaveSlot(slot with { Phase = "report-accepted" });
+        if (containerOwner is not null)
+            WorkContainerResultSpool.For(slot).Acknowledge();
         if (slot.Claim.PhysicalGrant?.Limits is not null)
         {
-            var status = await RetryPhysicalReviewCleanupAsync(slot, ct, workspace);
+            var status = await RetryAcceptedReviewCleanupAsync(slot, ct, workspace);
             return status != 0 ? status : acceptedReport.Outcome == "Pass" ? 0
                 : acceptedReport.Outcome == "ProductFailure" ? 2 : 3;
         }
@@ -901,10 +939,11 @@ public sealed class RemoteReviewExecutor
                 : 3;
     }
 
-    private async Task<int> RetryPhysicalReviewCleanupAsync(PersistedReviewSlot slot,
+    private async Task<int> RetryAcceptedReviewCleanupAsync(PersistedReviewSlot slot,
         CancellationToken cancellationToken, RemoteReviewWorkspace? workspace = null)
     {
         var lease = slot.Claim.Lease!;
+        WorkContainerResultSpool.For(slot).Acknowledge();
         ReleaseWorkerCgroup(slot);
         workspace ??= new RemoteReviewWorkspace(_options, slot.Claim.Subject!, lease, _log);
         var removed = await CleanupWorkspaceAsync(slot, workspace);

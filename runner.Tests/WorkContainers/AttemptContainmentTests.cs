@@ -173,6 +173,81 @@ public class AttemptContainmentTests
         Assert.Empty(result.StdOut);
     }
 
+    [Theory]
+    [InlineData("exited", false, true, 0)]
+    [InlineData("running", false, false, 0)]
+    [InlineData("exited", true, false, 0)]
+    [InlineData("exited", false, true, WorkContainerResultStaging.MissingExportExitCode)]
+    public async Task Result_export_requires_the_exited_attempt_and_its_exact_read_only_volume(
+        string status, bool staleVolume, bool allowed, int helperExit)
+    {
+        var scope = Capability(WorkContainerPolicyTests.Attempt() with { Role = "review", ExportResult = true });
+        var context = LauncherContext() with
+        {
+            AttemptCapability = scope,
+            ApprovedImages = RoleImageManifest.Empty().Promote("review", WorkContainerPolicyTests.Digest, "fixture"),
+        };
+        var labels = scope.ResourceLabels(scope.Container);
+        var calls = new List<IReadOnlyList<string>>();
+        Task<ProcessResult> Runtime(IReadOnlyList<string> args, string? stdin, CancellationToken ct)
+        {
+            Assert.Null(stdin);
+            calls.Add(args);
+            var volumeLabels = new Dictionary<string, string>(labels);
+            if (staleVolume) volumeLabels[WorkContainerLaunchPlanner.EpochLabel] = "99";
+            return Task.FromResult(new ProcessResult(args[0] == "run" ? helperExit : 0, args switch
+            {
+                ["inspect", "--format", "{{.State.Status}}", _] => status,
+                ["inspect", ..] => JsonSerializer.Serialize(labels),
+                ["volume", ..] => JsonSerializer.Serialize(new
+                {
+                    Name = scope.Container, Driver = "local", Scope = "local", Options = new { },
+                    Mountpoint = "/fixture/" + scope.Container + "/_data", Labels = volumeLabels,
+                }),
+                _ => "checked export",
+            }, ""));
+        }
+
+        Assert.NotNull(WorkContainerLauncherPolicy.Refusal(["export-result", scope.Container + "-other"], context));
+        Assert.NotNull(WorkContainerLauncherPolicy.Refusal(["export-result", scope.Container, "/etc"], context));
+        Assert.NotNull(WorkContainerLauncherPolicy.Refusal(["export-result", scope.Container],
+            context with { AttemptCapability = null, DaemonCapability = true }));
+        var result = await WorkContainerLauncherCommand.ExecuteAuthorizedAsync(
+            ["export-result", scope.Container], null, context, Runtime, default);
+        if (!allowed)
+        {
+            Assert.Equal(WorkContainerLauncherCommand.RefusedExitCode, result.ExitCode);
+            Assert.DoesNotContain(calls, call => call[0] == "run");
+            return;
+        }
+        Assert.Equal(helperExit, result.ExitCode);
+        Assert.Equal(helperExit == 0 ? "checked export" : "", result.StdOut);
+        var helper = Assert.Single(calls.Where(call => call[0] == "run"));
+        Assert.Equal(new[] { $"type=volume,source={scope.Container},target=/work,readonly" },
+            WorkContainerLauncherPolicy.Values(helper, "--mount"));
+        Assert.Equal(new[] { "none" }, WorkContainerLauncherPolicy.Values(helper, "--network"));
+        Assert.Equal(WorkContainerResultStaging.ExportScript, helper[^1]);
+    }
+
+    [Theory]
+    [InlineData("-_8=", true)]
+    [InlineData("invalid\"response", false)]
+    public async Task Result_socket_response_preserves_the_bounded_transport_encoding(string wire, bool valid)
+    {
+        var request = JsonSerializer.Serialize(new WorkContainerLauncherRequest(["export-result", "fixture"], null),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        using var output = new StringWriter();
+        var exit = await WorkContainerLauncherCommand.RunStdioAsync(new StringReader(request), output, TextWriter.Null,
+            (_, _) => Task.FromResult(new WorkContainerLauncherResponse(0, wire, "")),
+            TimeSpan.FromSeconds(5), default);
+        Assert.Equal(0, exit);
+        var response = JsonSerializer.Deserialize<WorkContainerLauncherResponse>(output.ToString(),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        Assert.NotNull(response);
+        Assert.Equal(valid ? 0 : WorkContainerLauncherCommand.RefusedExitCode, response.ExitCode);
+        Assert.Equal(valid ? wire : "", response.StdOut);
+    }
+
     [Fact]
     public async Task Trusted_reconciliation_can_reap_an_orphan_after_attempt_revocation()
     {

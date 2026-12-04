@@ -524,6 +524,26 @@ private fetch. Operator quarantine withdraws the generation from new borrowers
 while retaining its object path for active attempts. Restart reconciliation
 removes attempt resources without a live lease and fence and never starts a
 container.
+Coding and review attempts that opt in with `exportResult` stage a typed
+worker result inside `/work`. Coding also stages result files and a Git delta
+against the verified input commit. The launcher can read the single bounded
+export from an exited container's exact attempt volume using a networkless,
+read-only helper under the attempt UID. The host syncs the export to its
+private spool before deleting the volume. The spool binds host, role, attempt,
+lease, fence, authority epoch and input lineage. An interrupted export resumes
+under the same live authority. Acknowledgement leaves a tombstone so replay
+does not launch the command again.
+
+The coding finalizer checks the patch against a private Git index, verifies the
+resulting tree, and imports it into the prepared platform checkout. Imported
+changes can remove inherited symlinks, and new or modified symlinks are refused
+at the host boundary. The platform's existing Git publication and fenced
+artifact ingest own the write authority and acknowledgement. Review uses its
+existing typed report submission and cleanup. An exported result stays in
+host custody during acknowledgement outages. See the
+[result export canary](../../operations/setup/linux-runner-host.md#verify-fenced-container-result-export)
+for the scope and operator commands.
+
 Role images are digest-pinned in a manifest that keeps the previous digest
 for rollback; the release builds `agent-work` from
 `deploy/work-container/Dockerfile`. `RUNNER_WORK_CONTAINER_MODE` defaults to

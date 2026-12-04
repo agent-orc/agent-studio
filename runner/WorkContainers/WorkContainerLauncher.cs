@@ -89,6 +89,7 @@ public static class WorkContainerLauncherPolicy
             ["pull", "--quiet", var image] => Approved(image, context),
             ["start", var name] => Attempt(name) ?? ExecutionOnly(name),
             ["wait", var name] => Attempt(name),
+            ["export-result", var name] => Attempt(name) ?? ExecutionOnly(name),
             ["logs", "--timestamps", var name] => Attempt(name),
             ["inspect", "--format", "{{json .Mounts}}", var name] => Attempt(name),
             ["rm", "--force", "--volumes", var name] => Attempt(name),
@@ -369,7 +370,7 @@ public sealed record WorkContainerAttemptCapability(
 
     public static WorkContainerAttemptCapability For(WorkContainerAttempt attempt, WorkContainerLaunchPlan plan, int cacheVersion)
         => new(attempt, cacheVersion, plan.Labels,
-            ["version", "image", "pull", "create", "run", "volume", "start", "wait", "logs", "inspect", "rm", "exec"])
+            ["version", "image", "pull", "create", "run", "volume", "start", "wait", "logs", "inspect", "rm", "exec", "export-result"])
             { Limits = plan.Limits };
 
     internal IReadOnlyDictionary<string, string> ResourceLabels(string name)
@@ -391,7 +392,7 @@ public sealed record WorkContainerAttemptCapability(
         if (!Operations.Contains(args[0])) return "operation-outside-capability.";
         var name = args switch
         {
-            ["start" or "wait", var resource] => resource,
+            ["start" or "wait" or "export-result", var resource] => resource,
             ["logs", _, var resource] => resource,
             ["inspect", _, _, var resource] => resource,
             ["rm", _, _, var resource] => resource,
@@ -401,6 +402,8 @@ public sealed record WorkContainerAttemptCapability(
             _ => WorkContainerLauncherPolicy.Values(args, "--name").SingleOrDefault(),
         };
         if (name is not null && name != Container && name != PrepareContainer) return "resource-outside-capability.";
+        if (args[0] == "export-result" && (!Attempt.ExportResult || name != Container))
+            return "result-export-outside-capability.";
         if ((args[0] == "create" || args is ["volume", ..]) && name is not null && name != Container)
             return "resource-kind-outside-capability.";
         if (args[0] == "run" && name != PrepareContainer) return "resource-kind-outside-capability.";
@@ -466,6 +469,7 @@ public sealed class WorkContainerLauncherAuthority
         if (Entries.Any(current => SameAttempt(current.Scope, scope) && (current.Scope.Attempt.Fence > scope.Attempt.Fence
             || (current.Scope.Attempt.Fence == scope.Attempt.Fence && (current.Revoked
                 || current.Scope.Attempt.LeaseId != scope.Attempt.LeaseId
+                || current.Scope.Attempt.AuthorityEpoch != scope.Attempt.AuthorityEpoch
                 || current.Scope.Attempt.RepositoryKey != scope.Attempt.RepositoryKey)))))
             throw new InvalidDataException("Stale attempt fence or conflicting lease.");
         var identityLabels = new Dictionary<string, string>
@@ -552,7 +556,8 @@ public sealed class WorkContainerLauncherAuthority
             var attempt = entry.Scope.Attempt;
             if (attempt.HostId != reconciliation.HostId) continue;
             var live = byAttempt.GetValueOrDefault(attempt.AttemptId);
-            if (live is null || !live.Live || live.Fence != attempt.Fence || live.LeaseId != attempt.LeaseId)
+            if (live is null || !live.Live || live.Fence != attempt.Fence || live.LeaseId != attempt.LeaseId
+                || (live.AuthorityEpoch > 0 && live.AuthorityEpoch != attempt.AuthorityEpoch))
                 Entries[index] = entry with { Revoked = true };
         }
     }
@@ -588,6 +593,8 @@ internal sealed class WorkContainerLauncherSession : IDisposable
         if (!result.Success) throw new InvalidDataException(result.StdErr);
         Token = result.StdOut;
     }
+
+    internal void Resume(string? capability) => Token = capability;
 
     internal async Task RevokeAsync()
     {
@@ -723,7 +730,19 @@ public static class WorkContainerLauncherCommand
         {
             await Task.Run(() =>
             {
-                output.WriteLine(JsonSerializer.Serialize(response, Json));
+                if (request?.Arguments is ["export-result", _] && response.ExitCode == 0
+                    && WorkResultCapture.IsTransportText(response.StdOut))
+                {
+                    // The pinned exporter emits only base64url. Write it directly
+                    // so the launcher never allocates a second large JSON string.
+                    output.Write("{\"exitCode\":0,\"stdOut\":\"");
+                    output.Write(response.StdOut);
+                    output.WriteLine("\",\"stdErr\":\"\"}");
+                }
+                else if (request?.Arguments is ["export-result", _] && response.ExitCode == 0)
+                    output.WriteLine(JsonSerializer.Serialize(Refused("invalid-result-encoding."), Json));
+                else
+                    output.WriteLine(JsonSerializer.Serialize(response, Json));
                 output.Flush();
             }, ct).WaitAsync(ioTimeout, ct);
         }
@@ -760,7 +779,7 @@ public static class WorkContainerLauncherCommand
             : new HashSet<string>(StringComparer.Ordinal);
         RoleImageManifest release;
         try { release = await RoleImageManifest.LoadLauncherReleaseAsync(RoleImageManifest.LauncherReleasePath, ct); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or DecoderFallbackException)
         {
             // Cleanup, wait and inventory stay available when release admission
             // fails. Image operations still fail closed against an empty release.
@@ -779,9 +798,17 @@ public static class WorkContainerLauncherCommand
             using var executable = ResolveRuntime(runtime, RuntimeSearchDirectories, ct);
             return await ExecuteRequestAsync(request, context, AuthorityDirectory, daemon, runtime,
                 GetHostBudget, TimeProvider.System,
-                (call, data, token) => ProcessRunner.RunAsync(executable.ExecutionPath, call, stdin: data, ct: token), ct);
+                async (call, data, token) =>
+                {
+                    if (call[0] != "run" || call[^1] != WorkContainerResultStaging.ExportScript)
+                        return await ProcessRunner.RunAsync(executable.ExecutionPath, call, stdin: data, ct: token);
+                    using var capture = new WorkResultCapture(WorkResultCapture.TransportLimit);
+                    var result = await ProcessRunner.RunAsync(executable.ExecutionPath, call, ct: token,
+                        stdoutDestination: capture);
+                    return result.Success ? result with { StdOut = capture.Decode() } : result;
+                }, ct);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or DecoderFallbackException)
         {
             return Refused("capability-unavailable: " + ex.Message);
         }
@@ -848,7 +875,7 @@ public static class WorkContainerLauncherCommand
         // Keep prepare, create, start and removal ordered with terminal release.
         // Pull and wait have separate deadlines and never hold this lock.
         var changesResources = materializes || start || revoke || sweep
-            || arguments is ["capability", "reconcile"] or ["rm", ..] or ["volume", "rm", ..];
+            || arguments is ["capability", "reconcile"] or ["export-result", ..] or ["rm", ..] or ["volume", "rm", ..];
         var path = Path.Combine(stateDirectory, "capabilities.json");
         var authorityLock = Path.Combine(stateDirectory, "authority.lock");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -918,12 +945,12 @@ public static class WorkContainerLauncherCommand
             }
 
             string? cgroupParent = null;
-            if (arguments is ["pull", ..] || materializes)
+            if (arguments is ["pull" or "export-result", ..] || materializes)
             {
                 var pulling = arguments[0] == "pull";
                 await using var pullSlot = pulling ? TryAcquireOperation(Path.Combine(stateDirectory, "pull.lock")) : null;
                 if (pulling && pullSlot is null) return new(WaitPendingExitCode, "", "");
-                var envelope = await RuntimeEnvelopeAsync(runtime, stateDirectory, materializes && arguments[0] != "volume",
+                var envelope = await RuntimeEnvelopeAsync(runtime, stateDirectory, (materializes && arguments[0] != "volume") || arguments[0] == "export-result",
                     diskAvailable ?? HasDiskHeadroom, RunBounded, token);
                 cgroupParent = envelope.Parent;
                 if (pulling)
@@ -1158,7 +1185,7 @@ public static class WorkContainerLauncherCommand
         var volume = arguments is ["volume", "rm" or "create", ..];
         var name = arguments switch
         {
-            ["start" or "wait", var resource] => resource,
+            ["start" or "wait" or "export-result", var resource] => resource,
             ["logs", _, var resource] => resource,
             ["inspect", _, _, var resource] => resource,
             ["rm", _, _, var resource] => resource,
@@ -1178,6 +1205,33 @@ public static class WorkContainerLauncherCommand
             }
             else if (arguments is not ["volume", "create", ..])
                 return Refused("resource-inspection-unavailable.");
+        }
+        if (arguments is ["export-result", var container])
+        {
+            var exportScope = context.AttemptCapability!;
+            var state = await run(["inspect", "--format", "{{.State.Status}}", container], null, ct);
+            if (!state.Success || state.StdOut.Trim() != "exited") return Refused("result-container-not-exited.");
+            var inspected = await run(["volume", "inspect", "--format", "{{json .}}", container], null, ct);
+            if (!inspected.Success || VolumeCapabilityRefusal(inspected.StdOut, container, out _) is not null
+                || ResourceLabelsRefusal(inspected.StdOut, container, true, exportScope) is not null)
+                return Refused("result-volume-outside-capability.");
+
+            var image = exportScope.Labels[WorkContainerLaunchPlanner.ImageLabel];
+            if (context.ApprovedImages.Resolve(exportScope.Attempt.Role) != image)
+                return Refused("image-outside-release.");
+            var uid = exportScope.Labels[WorkContainerIdentity.UidLabel];
+            List<string> command =
+            [
+                "run", "--rm", "--pull=never", "--user", uid + ":" + WorkContainerIdentity.GroupId,
+                "--network", "none", "--read-only", "--cap-drop", "ALL",
+                "--security-opt", "no-new-privileges",
+                .. WorkContainerLauncherPolicy.LimitFlags(new(1, 128L << 20, 32)),
+                "--mount", $"type=volume,source={container},target=/work,readonly",
+                "--entrypoint", "/bin/bash", image, "-c", WorkContainerResultStaging.ExportScript,
+            ];
+            if (cgroupParent is not null) command.InsertRange(1, ["--cgroup-parent", cgroupParent]);
+            var exported = await run(command, null, ct);
+            return new(exported.ExitCode, exported.Success ? exported.StdOut : "", "");
         }
         var rewritten = arguments.ToList();
         if (context.AttemptCapability is { } scope && (arguments[0] is "create" or "run" || arguments is ["volume", "create", ..]))
