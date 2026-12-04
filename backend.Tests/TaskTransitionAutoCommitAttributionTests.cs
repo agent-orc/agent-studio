@@ -1,3 +1,4 @@
+using Microsoft.Extensions.DependencyInjection;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -17,14 +18,8 @@ namespace AgentStudio.Tests;
 /// the job, producing a commit whose subject described work that was
 /// nothing to do with that task.
 ///
-/// <para>
-/// The fix - the per-file mtime guard in
-/// <see cref="TaskTransitionService.IsWorkingTreeAttributableToTask"/> -
-/// refuses to bundle dirty paths whose last-write times all predate the
-/// task's first session event. This file pins both branches: the unrelated
-/// dirty change is skipped, the agent-authored dirty change is committed
-/// and stamped on the job.
-/// </para>
+/// Covers path attribution on a shared checkout and stale recovery of a
+/// separately published runner delivery.
 /// </summary>
 public sealed class TaskTransitionAutoCommitAttributionTests : IDisposable
 {
@@ -92,6 +87,115 @@ public sealed class TaskTransitionAutoCommitAttributionTests : IDisposable
         Assert.Empty(movedA?.Commits ?? new List<TaskCommitInfo>());
         Assert.Null(movedB?.Commit);
         Assert.Empty(movedB?.Commits ?? new List<TaskCommitInfo>());
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task MoveProgressToAutoReview_ProtectsPathsDirtyBeforeFirstLocalRun_AfterANewerRun()
+    {
+        const string slug = "local-task";
+        WriteJob(TaskStates.Progress, slug);
+        var inventory = Path.Combine(_repoRoot, ".agent-studio", "review-base.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(inventory)!);
+        File.WriteAllText(inventory, "published inventory");
+        RunGit(_repoRoot, "add", ".");
+        RunGit(_repoRoot, "commit", "-qm", "add review inventory");
+        File.WriteAllText(inventory, "operator inventory");
+        File.Delete(Path.Combine(_repoRoot, "AGENTS.md"));
+
+        var firstRun = DateTime.UnixEpoch.AddDays(1);
+        File.SetLastWriteTimeUtc(inventory, firstRun.AddMinutes(-1));
+        AppendSessionEvent(slug, firstRun);
+
+        // A later restore or edit can refresh the mtime of an already dirty file.
+        File.SetLastWriteTimeUtc(inventory, firstRun.AddHours(2));
+        AppendSessionEvent(slug, firstRun.AddHours(1));
+        File.WriteAllText(Path.Combine(_repoRoot, "delivery.txt"), "task delivery");
+
+        var deps = BuildDeps();
+        var outcome = await deps.Transitions.MoveAsync(slug, TaskStates.AutoReview, _watchPath);
+
+        Assert.Equal(MoveJobStatus.Success, outcome.Status);
+        Assert.Equal(RunGitCapture(_repoRoot, "rev-parse", "HEAD").Trim(),
+            ReadJob(TaskStates.AutoReview, slug)!.Commit!.Sha);
+        Assert.Equal("delivery.txt", RunGitCapture(_repoRoot, "show", "--name-only", "--pretty=format:", "HEAD").Trim());
+        Assert.Equal("operator inventory", File.ReadAllText(inventory));
+        Assert.False(File.Exists(Path.Combine(_repoRoot, "AGENTS.md")));
+        Assert.Equal("published inventory", RunGitCapture(_repoRoot, "show", "HEAD:.agent-studio/review-base.json"));
+        Assert.Equal("seed line", RunGitCapture(_repoRoot, "show", "HEAD:AGENTS.md").Trim());
+    }
+
+    [Fact, Trait("Category", "MachineBound")]
+    public async Task StaleDoneSentinel_WithPublishedRemoteDelivery_LeavesDeveloperCheckoutAlone()
+    {
+        const string slug = "hold-incompatible-review-plans-once";
+        WriteJob(TaskStates.Progress, slug);
+        RunGit(_repoRoot, "branch", "-m", "develop");
+        var origin = Path.Combine(_tempDir, "origin.git");
+        RunGit(_tempDir, "init", "--bare", origin);
+        RunGit(_repoRoot, "remote", "add", "origin", origin);
+        var inventory = Path.Combine(_repoRoot, ".agent-studio", "review-base.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(inventory)!);
+        File.WriteAllText(inventory, "{\"requiredClasses\":[\"Example.Tests.Required\"]}");
+        RunGit(_repoRoot, "add", ".");
+        RunGit(_repoRoot, "commit", "-qm", "add published review inventory");
+        RunGit(_repoRoot, "push", "-u", "origin", "develop");
+        var published = RunGitCapture(_repoRoot, "rev-parse", "HEAD").Trim();
+
+        var deps = BuildDeps();
+        Assert.True(deps.Settings.Get(ProjectName).AutoCommit);
+        var task = deps.Scanner.FindJob(slug, _watchPath)!;
+        Assert.Null(task.Runner);
+        var key = task.Key ?? task.TaskKey;
+        var run = deps.Authority.AcquireRun(key, "demo-repository", null, "remote-runner", "runner-host",
+            120, "remote-claim").RunAttempt!;
+        RunGit(_repoRoot, "switch", "-qc", "runner-delivery-fixture");
+        File.WriteAllText(Path.Combine(_repoRoot, "delivery.txt"), "remote delivery");
+        RunGit(_repoRoot, "add", ".");
+        RunGit(_repoRoot, "commit", "-qm", "runner delivery");
+        var result = RunGitCapture(_repoRoot, "rev-parse", "HEAD").Trim();
+        var resultRef = AgentStudio.TaskServer.Contracts.FencedGitRefs.ImmutableResult(run.AttemptId, run.LastFence, result);
+        RunGit(_repoRoot, "push", "origin", $"HEAD:{resultRef}");
+        RunGit(_repoRoot, "switch", "develop");
+
+        // A card can retain a prior local session. The latest authority owns the delivery.
+        var old = DateTime.UnixEpoch.AddDays(1);
+        foreach (var file in new[] { "foreign-a.txt", "foreign-b.txt", "foreign-c.txt" })
+        {
+            var path = Path.Combine(_repoRoot, file);
+            File.WriteAllText(path, "pre-existing foreign edit");
+            File.SetLastWriteTimeUtc(path, old.AddMinutes(-1));
+        }
+        AppendSessionEvent(slug, old);
+        File.WriteAllText(inventory, "{}");
+        File.SetLastWriteTimeUtc(inventory, old.AddMinutes(1));
+
+        var envelope = new AgentStudio.TaskServer.Contracts.ImmutableResultEnvelope(
+            run.RepositoryId, run.AttemptId, published, result, resultRef, null, new string('c', 64));
+        var settled = deps.Authority.SettleRun(new SettleRunAttemptRequest
+        {
+            Write = new AttemptWriteReference(run.AttemptId, run.LastFence, run.AuthorityEpoch, "remote-complete"),
+            Outcome = "done",
+            ResultSha = result,
+            ResultEnvelope = envelope,
+            ResultEnvelopeDigest = AgentStudio.TaskServer.Contracts.ResultEnvelopeDigest.Compute(envelope),
+        });
+        Assert.True(settled.Accepted, settled.Message);
+
+        var cliLog = TaskPaths.CliOutputLog(task.FolderPath);
+        File.WriteAllText(cliLog, "[stdout] [[TASK_DONE]]");
+        foreach (var path in Directory.EnumerateFiles(TaskPaths.LogsDir(task.FolderPath)))
+            File.SetLastWriteTimeUtc(path, old);
+
+        var decision = Assert.Single(await deps.Archiver.SweepAsync());
+        Assert.Equal(StaleProgressDecisionKinds.RecoveredToReview, decision.Kind);
+        Assert.Equal("DONE", decision.SentinelKeyword);
+        var moved = ReadJob(TaskStates.AutoReview, slug)!;
+        Assert.Null(moved.Commit);
+        Assert.Empty(moved.Commits);
+        Assert.Equal(published, RunGitCapture(_repoRoot, "rev-parse", "HEAD").Trim());
+        Assert.Equal(result, RunGitCapture(origin, "rev-parse", resultRef).Trim());
+        Assert.Equal("{}", File.ReadAllText(inventory));
+        Assert.Contains(".agent-studio/review-base.json", RunGitCapture(_repoRoot, "status", "--porcelain"));
     }
 
     [Fact]
@@ -681,7 +785,13 @@ public sealed class TaskTransitionAutoCommitAttributionTests : IDisposable
             timeline: timeline,
             operatorReviewRequeue: operatorRequeue,
             attemptAuthority: authority);
-        return new Deps(scanner, transitions, git, settings, authority);
+        var cache = new TaskIndexCache(scanner, NullLogger<TaskIndexCache>.Instance, config);
+        var access = new AgentStudio.TaskAccess.TaskAccessService(
+            scanner, mutations, states, transitions, cache, NullLogger<AgentStudio.TaskAccess.TaskAccessService>.Instance);
+        var archiver = new StaleProgressArchiver(scanner, states, transitions,
+            new OrchestratorChatLog(NullLogger<OrchestratorChatLog>.Instance),
+            new ServiceCollection().BuildServiceProvider(), config, access, NullLogger<StaleProgressArchiver>.Instance);
+        return new Deps(scanner, transitions, git, settings, authority, archiver);
     }
 
     private static ReviewDecisionRecord Decision(ReviewDecisionKind kind)
@@ -716,8 +826,9 @@ public sealed class TaskTransitionAutoCommitAttributionTests : IDisposable
             Ts = ts,
             Kind = "start",
             Cli = "copilot",
-            HeadShaBefore = null,
-            HeadShaAfter = null
+            Cwd = _repoRoot,
+            AutoCommitBaseline = new(_repoRoot, Assert.IsAssignableFrom<IReadOnlyList<(string Path, string Status)>>(
+                CommitCandidateGate.ReadDirtyPaths(_repoRoot)).Select(entry => entry.Path).ToArray())
         }) + Environment.NewLine;
         File.AppendAllText(Path.Combine(logsDir, "session-events.jsonl"), line, Encoding.UTF8);
     }
@@ -770,7 +881,8 @@ public sealed class TaskTransitionAutoCommitAttributionTests : IDisposable
         TaskTransitionService Transitions,
         GitService Git,
         ProjectSettingsService Settings,
-        AttemptAuthorityService Authority);
+        AttemptAuthorityService Authority,
+        StaleProgressArchiver Archiver);
 
     private sealed class RecordingAutoReviewQueue : IAutoReviewPostProcessingQueue
     {

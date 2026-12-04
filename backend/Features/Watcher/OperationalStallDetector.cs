@@ -14,7 +14,8 @@ public sealed record OperationalStallSnapshot(
     IReadOnlyList<HostHeartbeatFact>? Heartbeats = null,
     IReadOnlyList<LegacyModelHostFact>? LegacyModelHosts = null,
     FleetClaimStallFact? FleetClaims = null,
-    IReadOnlyList<ProjectPreflightStallFact>? ProjectPreflights = null);
+    IReadOnlyList<ProjectPreflightStallFact>? ProjectPreflights = null,
+    IReadOnlyList<Runner.ReviewPlanReaderHoldSummary>? ReviewPlanReaderHolds = null);
 
 public sealed record ProjectPreflightStallFact(string Host, string Project, string ProjectId,
     string Error, DateTime SinceUtc);
@@ -61,6 +62,12 @@ public static class OperationalStallDetector
         OperationalStallSnapshot facts, OperationalStallThresholds thresholds, DateTime nowUtc)
     {
         var result = new List<WatcherSignalObservation>();
+        foreach (var hold in facts.ReviewPlanReaderHolds ?? [])
+            AddScoped("review-plan-reader-incompatible", hold.RequiredCapability, "critical", hold.Since,
+                $"Review planning waits for {hold.RepairOwner} capability '{hold.RequiredCapability}'.",
+                hold.TaskKeys.Count, hold.OperatorAction, null,
+                [("repairOwner", hold.RepairOwner), ("requiredReaderCapability", hold.RequiredCapability)],
+                cards: hold.TaskKeys, repairOwned: true);
         foreach (var preflight in facts.ProjectPreflights ?? [])
         {
             if (nowUtc - preflight.SinceUtc <= TimeSpan.FromMinutes(10)) continue;
@@ -197,7 +204,8 @@ public static class OperationalStallDetector
 
         void AddScoped(string kind, string subject, string severity, DateTime sinceUtc, string summary,
             int blocked, string action, string? excerpt, (string Key, object? Value)[]? numbers = null,
-            string project = QuotaProbeSignalProbe.WorkspaceProject, IReadOnlyList<string>? cards = null)
+            string project = QuotaProbeSignalProbe.WorkspaceProject, IReadOnlyList<string>? cards = null,
+            bool repairOwned = false)
         {
             var details = (numbers ?? []).Where(x => x.Value is not null)
                 .ToDictionary(x => x.Key, x => Convert.ToString(x.Value, System.Globalization.CultureInfo.InvariantCulture)!, StringComparer.Ordinal);
@@ -220,6 +228,7 @@ public static class OperationalStallDetector
                 SinceUtc = sinceUtc,
                 BlockedCount = blocked,
                 SuggestedAction = action,
+                RepairOwned = repairOwned,
             });
         }
     }

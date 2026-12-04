@@ -9,6 +9,9 @@ public sealed partial class AccessSecurityStore
 
     internal string? ModelWatchPrincipal() => InstallationPersonaPrincipal(InstallationModelWatch.RoleId);
 
+    internal IDisposable? TryGuardAssignmentPublication(Func<bool> authorised)
+        => AssignmentPublicationGuard.TryEnter(_gate, authorised: authorised);
+
     internal string? InstallationPersonaPrincipal(string role)
     {
         if (OperatorKillRequested) return null;
@@ -25,6 +28,28 @@ public sealed partial class AccessSecurityStore
                     && (role == InstallationMeasurements.OperationsRole
                         || grant.Operations.Contains(OperatorOperationIds.PersonaProposalDraft)))
                 ? account.Id : null;
+        }
+    }
+
+    /// <summary>
+    /// Live standing-grant operations of the workspace's fleet-operator persona account when
+    /// <paramref name="accountId"/> is that account; empty for any other caller (no impersonation).
+    /// </summary>
+    internal IReadOnlySet<string> FleetOperatorOperations(string accountId, string workspaceId)
+    {
+        if (OperatorKillRequested) return new HashSet<string>();
+        lock (_gate)
+        {
+            var state = StateLocked();
+            var account = state.ServiceAccounts.FirstOrDefault(candidate => candidate.Id == accountId
+                && candidate.Origin == ServiceAccountOrigins.Persona && candidate.DisabledAt is null
+                && candidate.PersonaWorkspaceId == workspaceId && candidate.PersonaId == FleetOperatorPolicy.RoleId);
+            if (account?.CreatedBy is not { } owner
+                || !ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(owner))
+                return new HashSet<string>();
+            var now = Now;
+            return state.StandingGrants.Where(grant => grant.PrincipalId == account.Id && OperatorPolicy.IsLive(grant, now))
+                .SelectMany(grant => grant.Operations).ToHashSet(StringComparer.Ordinal);
         }
     }
 

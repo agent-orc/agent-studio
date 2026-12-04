@@ -29,6 +29,19 @@ const best = (candidates: Candidate[], missing: string): Candidate =>
   candidates.find(ready) ?? candidates.find(candidate => !candidate.providerReason)
   ?? candidates[0] ?? { gitReason: missing, providerReason: missing };
 
+export function scheduleCapabilityExpiry(hosts: readonly RemoteHost[], now: number, onExpiry: () => void) {
+  let next = Infinity;
+  for (const host of hosts) {
+    for (const capability of host.capabilityHealth ?? []) {
+      const expires = Date.parse(capability.freshUntil);
+      if (capability.isFresh && expires > now) next = Math.min(next, expires);
+    }
+  }
+  if (!Number.isFinite(next)) return;
+  const timer = setTimeout(onExpiry, Math.max(0, next - Date.now()));
+  return () => clearTimeout(timer);
+}
+
 /** Keep provider and origin evidence on the same runner identity for each required role. */
 export function firstRunReadiness(status: RepositoryStatus | null, hosts: readonly RemoteHost[],
   badges: readonly ProviderAuthBadge[], local: boolean, now: number) {
@@ -50,21 +63,26 @@ export function firstRunReadiness(status: RepositoryStatus | null, hosts: readon
     const probe = probes.find(item => item.runnerId === host.clientId || item.runnerId === host.id);
     return repositoryReason(probe, coding, now);
   };
-  // isFresh is the server's verdict at the last host refresh; freshUntil keeps it honest between refreshes.
+  // isFresh reflects the last host refresh. The deadline also applies between refreshes.
   const capabilityReady = (host: RemoteHost, key: string) => host.capabilityHealth?.some(cap =>
     cap.key === key && cap.isFresh && Date.parse(cap.freshUntil) > now
     && cap.advertisedStatus === 'ready' && cap.healthState === 'healthy') ?? false;
   const codingCandidates = codingHosts.map((host): Candidate => {
-    const authenticated = badges.filter(badge => badgeOn(badge, host) && ['codex', 'claude'].includes(badge.provider)
-      && (!requiredProviders.length || requiredProviders.includes(badge.provider)) && providerBadgeReady(badge, now));
-    const provider = authenticated.find(badge => local
-      || (capabilityReady(host, `cli-execution:${badge.provider}`) && capabilityReady(host, `provider-auth:${badge.provider}`)));
+    const codingBadges = badges.filter(badge => badgeOn(badge, host) && ['codex', 'claude'].includes(badge.provider)
+      && (!requiredProviders.length || requiredProviders.includes(badge.provider)));
+    const authenticated = codingBadges.filter(badge => providerBadgeReady(badge, now));
+    const admission = (badge: ProviderAuthBadge) => host.pinnedCodingProviders?.find(fact => fact.provider === badge.provider);
+    const provider = local ? authenticated[0] : authenticated.find(badge => {
+      const fact = admission(badge);
+      return fact?.readyUntil && !fact.refusal && Date.parse(fact.readyUntil) > now;
+    });
     const missing = requirements.find(key => !capabilityReady(host, key));
-    const authenticatedProvider = authenticated[0];
+    const firstBadge = authenticated[0] ?? codingBadges[0];
+    const refusal = firstBadge && !local ? admission(firstBadge)?.refusal : undefined;
     return { host, provider, providerReason: missing ? `Project placement requires ${missing}.`
       : provider ? undefined
-      : authenticatedProvider ? `Fresh, ready cli-execution:${authenticatedProvider.provider} and provider-auth:${authenticatedProvider.provider} capabilities are required.`
-      : 'A fresh coding provider probe is required.',
+      : refusal ?? (authenticated.length ? 'Fresh Task Server provider readiness is required.'
+        : 'A fresh coding provider probe is required.'),
       gitReason: local ? undefined : gitReason(host, true) };
   });
   const reviewRequired = !local && (status?.reviewProviders != null

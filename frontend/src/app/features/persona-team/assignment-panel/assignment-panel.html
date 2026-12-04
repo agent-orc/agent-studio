@@ -103,6 +103,8 @@
                 }
                 @if (row.state === 'active' && item.state === 'held') {
                   <button type="button" (click)="control(row, 'retry', item.key)" [disabled]="busy()">Retry admission</button>
+                } @else if (row.state === 'cancelled' && item.state === 'held' && item.reservation && !item.reservation.card) {
+                  <button type="button" (click)="control(row, 'retry', item.key)" [disabled]="busy()">Recheck written card</button>
                 }
                 @if (item.state === 'awaiting-evidence') {
                   @if (evidenceKey() === item.key) {

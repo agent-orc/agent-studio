@@ -53,6 +53,7 @@ public sealed record HostReservationTotals(string PhysicalHostId, long HalfCores
 /// the optional post and gate adapters. Each
 /// adapter runs in a child process to preserve its own CLI home and existing
 /// Task Server registration, renewal, report, and crash recovery semantics.
+/// The coding adapter publishes placement for the shared registration host ID.
 /// The host inventory is a projection of those durable role records, never a
 /// second lease store.
 /// </summary>

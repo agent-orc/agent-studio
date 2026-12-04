@@ -952,6 +952,9 @@ public class TaskScannerService : ITaskScanner
 
             ownerClientId ??= DefaultClientIdentity.Id;
             var (commitChain, legacyCommit) = ReadCommitChain(raw);
+            DateTime? laneEntry = raw.TryGetProperty("enteredLaneAt", out var entered)
+                && entered.ValueKind == JsonValueKind.String && entered.TryGetDateTime(out var enteredAt)
+                    ? enteredAt : null;
 
             var info = new TaskInfo
             {
@@ -990,7 +993,8 @@ public class TaskScannerService : ITaskScanner
                 // Lane-entry sort anchor. Legacy folders written before this
                 // field existed fall back to lastActivity, so the lane-entry
                 // sort degrades gracefully instead of treating them as epoch.
-                EnteredLaneAt = raw.TryGetProperty("enteredLaneAt", out var entered) && entered.TryGetDateTime(out var entDt) ? entDt : lastActivity,
+                EnteredLaneAt = laneEntry ?? lastActivity,
+                RecordedLaneEntryAt = laneEntry,
                 SessionName = raw.TryGetProperty("sessionName", out var sn) ? sn.GetString() : null,
                 LastUsage = raw.TryGetProperty("lastUsage", out var lu) && lu.ValueKind == JsonValueKind.Object
                     ? JsonSerializer.Deserialize<SessionUsage>(lu.GetRawText(), TaskJsonFile.ReadOpts)

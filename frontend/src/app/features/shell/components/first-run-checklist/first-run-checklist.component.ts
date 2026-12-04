@@ -1,5 +1,5 @@
 import { HttpClient } from '@angular/common/http';
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, effect, inject, output, signal } from '@angular/core';
 import { catchError, forkJoin, map, of, switchMap } from 'rxjs';
 import { copyTextToClipboard } from '../../../../services/clipboard.util';
 import { AuthService, type AuthStatus } from '../../../../services/auth.service';
@@ -14,7 +14,7 @@ import { normalizeProjectRegistryEntries } from '../../../remote-hosts/models/de
 import type { InstallationIdentity, ProjectRegistryEntry, ProjectRegistryRead, RepositoryStatus } from '../../../remote-hosts/models/deployment-checkpoints';
 import { credentialFreeRepositoryUrl, deviceLoginTone, downloadTextFile, gitSetupTone, pickProject, providerBadgeWaitReason, savedProof, type DeviceLogin, type GitSetup, type HostJoinToken, type NetworkProof, type Probe, type ProofCard } from './first-run-checklist.models';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
-import { firstRunReadiness } from './first-run-readiness';
+import { firstRunReadiness, scheduleCapabilityExpiry } from './first-run-readiness';
 import { readInstallationIdentity } from './first-run-installation';
 import { ServerCheckoutNoticeComponent, ServerCheckoutStore } from '../../../server-checkout';
 import { LocalOwnerSignInComponent } from '../../../../components/local-owner-sign-in/local-owner-sign-in';
@@ -133,6 +133,13 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
     || (this.proofDetail()?.info.integration?.verification?.state === 'integrated-verified'
       && !!this.proofDetail()?.info.integration?.verification?.sha));
 
+  constructor() {
+    effect(onCleanup => {
+      const cancel = scheduleCapabilityExpiry(this.readiness().codingHosts, this.nowMs(), () => this.nowMs.set(Date.now()));
+      if (cancel) onCleanup(cancel);
+    });
+  }
+
   ngOnInit(): void {
     this.reload();
     if (localStorage.getItem('studio-first-run-git-setup-id')) this.refreshGitSetup();
@@ -203,6 +210,7 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
     else this.workspaces.openProjectOnboard('');
   }
   openHosts(): void { this.overlays.select('remote-hosts'); }
+  openRunnerEnrollment(): void { this.overlays.select('access'); }
   startGitSetup(): void {
     if (!this.gitSetupValid() || this.gitStarting()) return;
     this.gitStarting.set(true);
@@ -275,13 +283,12 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
 
   async generateJoinToken(usePasskey = false): Promise<void> {
     const request = { serverUrl: this.joinServerUrl().trim(), runnerName: this.joinRunnerName().trim(), role: this.joinRole() };
-    const code = this.joinFactorCode();
     if (!this.joinValid() || this.joining() || (request.role === 'coding' && !usePasskey && !this.joinFactorValid())) return;
     this.joining.set(true);
     this.joinToken.set(null);
     this.joinError.set(null);
+    const result = await requestHostJoin(this.http, this.auth, request, usePasskey ? null : this.joinFactorCode());
     this.joinFactorCode.set('');
-    const result = await requestHostJoin(this.http, this.auth, request, usePasskey ? null : code);
     this.joinToken.set(result.token);
     this.joinError.set(result.error);
     this.joining.set(false);
@@ -370,6 +377,7 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
   }
 
   startProof(): void {
+    this.nowMs.set(Date.now());
     if (!this.canStartProof()) return;
     const project = this.selectedProject()!;
     const provider = this.selectedProvider()!;

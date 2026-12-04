@@ -3596,6 +3596,9 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         // to reactivate the process-unknown lease.
         var restarted = Store(temp.Path);
         await restarted.InitializeAsync();
+        var refused = await Assert.ThrowsAsync<TaskServerConflictException>(() => restarted.ResolveUnknownAttemptAsync(
+            run.RunId, new ResolveUnknownAttemptRequest("Worker exited before completion reply."), "operator", default));
+        Assert.Equal("completion-pending", refused.Code);
         var completion = new CompleteRunRequest(
             lease.RunnerId,
             lease.InstanceId,
@@ -3771,9 +3774,10 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             acknowledgement.RetainUntil);
 
         clock.Advance(TimeSpan.FromDays(10));
-        await store.ReleaseLeaseAsync(claim.Run.RunId,
-            new LeaseReleaseRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
-                claim.Lease.Fence, "completed"), "runner-a", default);
+        await store.CompleteRunAsync(claim.Run.RunId,
+            new CompleteRunRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
+                claim.Lease.Fence, "success", ResultEnvelopeDigest: acknowledgement.EnvelopeDigest,
+                IdempotencyKey: "retention-completion", Sequence: 2), "runner-a", default);
         var current = await store.GetTaskAsync(
             project.ProjectId,
             task.TaskKey,

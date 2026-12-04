@@ -241,6 +241,44 @@ test.describe('Result scaffold presentation', () => {
   test.use({ serviceWorkers: 'block' });
 
   for (const theme of ['light', 'dark'] as const) {
+    test(`Result marks both reviewers and leaves the advisory block as a concern in ${theme}`, async ({ page }) => {
+      await page.addInitScript(selected => localStorage.setItem('atp.studio.theme', selected), theme);
+      await installRoutes(page);
+      await page.setViewportSize({ width: 1480, height: 900 });
+      const fixture = FIXTURES[1];
+      const id = encodeURIComponent(fixture.id);
+      const response = detail(fixture);
+      await page.route(`**/api/v1/projects/*/tasks/${id}?**`, route => route.fulfill({ json: {
+        ...response,
+        info: {
+          ...response.info,
+          reviewProjection: {
+            rounds: 1, latestPlane: 'remote', latestOutcome: 'Pass', blockingAspects: [],
+            latestReceivedAt: null, delivery: { status: 'not-attempted', reason: null },
+            decisionRequired: { required: false, source: null, reason: null },
+            attempts: [{
+              attemptId: 'two-reviewers', plane: 'remote', outcome: 'Pass', reportRef: 'remote-review-grade-two-reviewers.md',
+              receivedAt: null, grade: null, buildTestsResult: 'not-proven', subjectSha: null,
+              aspects: [
+                { aspect: 'code-quality', status: 'pass', reviewer: 'Blocking reviewer · claude-opus-5-5', summary: 'The delivery passed.' },
+                { aspect: 'code-quality', status: 'concerns', reviewer: 'Non-blocking reviewer · gpt-6.2-sol', summary: 'Potential regression in boundary handling.' },
+              ],
+            }],
+          },
+        },
+      } }));
+      await page.goto(`/?job=${id}&watchPath=${encodeURIComponent(WATCH_PATH)}`, { waitUntil: 'domcontentloaded' });
+      const tab = page.getByTestId('inspector-tab-protocol');
+      if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
+      const reviews = page.getByTestId('result-aspect-verdicts');
+      await expect(reviews.getByRole('button', { name: /Blocking reviewer · claude-opus-5-5/ })).toContainText('pass');
+      await expect(reviews.getByRole('button', { name: /Non-blocking reviewer · gpt-6.2-sol/ })).toContainText('concerns');
+      await expect(reviews).toContainText('Potential regression in boundary handling.');
+      await reviews.screenshot({ path: join(SHOTS_DIR, `non-blocking-review-result-${theme}.png`) });
+    });
+  }
+
+  for (const theme of ['light', 'dark'] as const) {
     test(`accepted card keeps its real Result and renders quietly in ${theme}`, async ({ page }) => {
       const pageErrors: string[] = [];
       page.on('pageerror', error => pageErrors.push(error.message));

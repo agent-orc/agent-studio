@@ -1,3 +1,4 @@
+using AgentStudio.Docs;
 using AgentStudio.Pipeline;
 using AgentStudio.Review;
 using AgentStudio.Tasks;
@@ -24,7 +25,12 @@ internal sealed record DeskOption(string Id, string Label, string? Consequences 
     string? Effort = null, string? Risk = null);
 internal sealed record DeskDecisionPoint(string Id, string OccurrenceId, string? Question);
 internal sealed record DeskRecommendation(string OptionId, DeskEvidence<string> Reason, OperatorEvidenceLink Provenance);
-internal sealed record DeskChoice(IReadOnlyList<string> OptionIds, DeskEvidence<string> Reason, string? Actor, DateTimeOffset? At);
+internal sealed record DeskChoice(IReadOnlyList<string> OptionIds, DeskEvidence<string> Reason, string? Actor, DateTimeOffset? At)
+{
+    public string? Effect { get; init; }
+    public string? EffectReason { get; init; }
+    public IReadOnlyList<DeskWait>? AffectedCards { get; init; }
+}
 internal sealed record DeskAction(string Id, OperatorEvidenceLink Owner, bool RequiresReason = false);
 internal sealed record DeskWait(string Key, OperatorEvidenceLink? Link);
 internal sealed record DeskFollowUp(string FindingId, string Title, string Key, OperatorEvidenceLink? Link);
@@ -44,7 +50,10 @@ internal sealed record DeskDelivery(
     DeskEvidence<ReviewAttempt> CurrentReview, ReviewProjectionView Review,
     CompletionContentFacts? Content, AcceptanceReadinessItem? Readiness, DeskStop? Stop,
     ParkedBlockerStatus? Park, DeskEvidence<IReadOnlyList<TimelineEvent>> Timeline,
-    DeskEvidence<IReadOnlyList<DeskFollowUp>> FollowUps);
+    DeskEvidence<IReadOnlyList<DeskFollowUp>> FollowUps)
+{
+    public DeskGapTransfer? GapTransfer { get; init; }
+}
 
 internal sealed record DecisionDeskDetail(
     string OccurrenceId, string SubjectKind, string SubjectKey, string? Project, string Revision,
@@ -56,8 +65,14 @@ internal sealed record DecisionDeskDetail(
 {
     public string? DecisionId { get; init; }
     public string? DecisionKind { get; init; }
+    public string? RequiredDecider { get; init; }
+    public string? CardRevision { get; init; }
+    public string? DossierRevision { get; init; }
+    public string? DossierFingerprint { get; init; }
+    public IReadOnlyList<WorkbenchDecisionResponse>? DossierResponses { get; init; }
     public string? DueState { get; init; }
     public DateTimeOffset? DueAt { get; init; }
     public IReadOnlyList<DeskDecisionPoint>? DecisionPoints { get; init; }
     public DeskDelivery? Delivery { get; init; }
+    public DeskPersonStep? PersonStep { get; init; }
 }

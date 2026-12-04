@@ -72,6 +72,54 @@ public sealed class VerifyCommandPlannerTests : IDisposable
         Assert.Equal(declared.Commands, docs.Commands);
     }
 
+    [Theory]
+    [InlineData("tools/studio-op/test/login.test.mjs", true)]
+    [InlineData("frontend/package.json", true)]
+    [InlineData("contracts/TaskServer.Contracts/TaskStates.cs", true)]
+    [InlineData(null, true)]
+    [InlineData("frontend/src/app.ts", false)]
+    public void ToolsContractIsAnEarlyBlockingStepEvenWhenTheReviewSliceOmitsIt(string? changed, bool expected)
+    {
+        const string toolsContract = "node tools/studio-op/tools-contract.mjs";
+        Write(".agent-studio/prepare", "#!/bin/sh\n");
+        Write(".agent-studio/project.yml", """
+            schemaVersion: 1
+            stack: [node]
+            toolVersions:
+            commands:
+              prepare: .agent-studio/prepare
+              build: [echo build]
+              test: [node tools/studio-op/tools-contract.mjs]
+              lint: [echo lint]
+            testSuites:
+            cachePaths:
+            capabilities: [git]
+            environment:
+            """);
+        var read = ProjectDefinitionReader.ReadWorkspace(_root);
+        Assert.True(read.IsValid, string.Join("; ", read.Issues.Select(issue => issue.Message)));
+        var declared = VerifyCommandPlanner.Plan(_root, null);
+        Assert.Contains(declared.Commands, command => command.Command == toolsContract
+            && command.Kind == VerifyCommandKind.Test);
+        var buildOnly = declared with
+        {
+            Commands = declared.Commands.Where(command => command.Kind == VerifyCommandKind.Build).ToArray(),
+        };
+        var plan = AgentStudio.Runner.V1ReviewPlaneEndpoints.FallbackPlan(_root, null, null,
+            changedFiles: changed is null ? null : [changed], verifyOverride: buildOnly);
+
+        Assert.Equal(expected ? toolsContract : "echo build", plan.Commands[0].Arguments[1]);
+        Assert.Equal("verify-1", Assert.Single(plan.Commands, command => command.Arguments.Contains("echo build")).StepId);
+        if (expected)
+        {
+            var check = Assert.Single(plan.Commands, command => command.StepId == "tools-contract");
+            Assert.False(check.CompareToBaseline);
+            Assert.Equal("build-tests", check.Aspect);
+        }
+        else
+            Assert.DoesNotContain(plan.Commands, command => command.Arguments.Contains(toolsContract));
+    }
+
     // ---- Fixture: .NET only ------------------------------------------------
 
     [Fact]

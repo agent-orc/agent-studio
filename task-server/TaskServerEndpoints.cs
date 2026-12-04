@@ -1122,6 +1122,9 @@ public static class TaskServerEndpoints
         // holds the project's publication lease; the report applies the lane.
         var integrations = api.MapGroup("/integrations")
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
+        integrations.MapGet("/runtime-readers", async (TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.ReadRuntimeReadersAsync(ct)))
+            .RequireAnyTaskServerScope(TaskServerScopes.RunsClaim, TaskServerScopes.Management);
         integrations.MapGet("", async (string? taskId, TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.ListIntegrationsAsync(taskId, ct)));
         integrations.MapPost("/claims", async (
@@ -1483,6 +1486,24 @@ public static class TaskServerEndpoints
             TaskServerStore store,
             CancellationToken ct)
             => await InvokeAsync(() => store.RemoveHostAsync(hostId, request, Actor(context), ct)));
+        management.MapGet("/remote-hosts/{hostId}/coding-role/removal", async (
+            string hostId, TaskServerStore store, CancellationToken ct)
+            => await InvokeNullableAsync(() => store.GetCodingRoleRemovalAsync(hostId, ct)));
+        management.MapPost("/remote-hosts/{hostId}/coding-role/drain", async (
+            HttpContext context, string hostId, StartCodingRoleDrainRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.StartCodingRoleDrainAsync(hostId, request, Actor(context), ct,
+                StudioEndpoints.StudioSessionToken(context))));
+        management.MapPost("/remote-hosts/{hostId}/coding-role/revoke", async (
+            HttpContext context, string hostId, RevokeCodingRoleRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.RevokeCodingRoleAsync(hostId, request, Actor(context), ct,
+                StudioEndpoints.StudioSessionToken(context))));
+        management.MapPost("/remote-hosts/{hostId}/coding-role/receipts", async (
+            HttpContext context, string hostId, RecordCodingRoleRemovalReceiptRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.RecordCodingRoleRemovalReceiptAsync(hostId, request, Actor(context), ct,
+                StudioEndpoints.StudioSessionToken(context))));
         management.MapPost("/remote-hosts/{hostId}/cli-update", async (
             HttpContext context,
             string hostId,
