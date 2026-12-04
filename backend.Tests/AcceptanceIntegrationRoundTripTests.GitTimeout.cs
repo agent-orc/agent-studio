@@ -15,6 +15,7 @@ namespace AgentStudio.Tests;
 public sealed partial class AcceptanceIntegrationRoundTripTests
 {
     [Theory]
+    [Trait("Category", "MachineBound")]
     [InlineData(false, false, false)]
     [InlineData(true, false, false)]
     [InlineData(false, true, false)]
@@ -84,6 +85,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests
     }
 
     [Theory]
+    [Trait("Category", "MachineBound")]
     [InlineData(false)]
     [InlineData(true)]
     public async Task Exhausted_integration_git_timeouts_park_once_and_the_retry_endpoint_replays_the_passed_delivery(

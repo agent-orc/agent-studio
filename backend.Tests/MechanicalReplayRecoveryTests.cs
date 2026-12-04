@@ -90,6 +90,7 @@ public sealed class MechanicalReplayRecoveryTests : IDisposable
     }
 
     [Theory]
+    [Trait("Category", "MachineBound")]
     [InlineData(1, MergeIntoIntegrationOutcome.AgentRoundRequired)]
     [InlineData(3, MergeIntoIntegrationOutcome.Error)]
     public void Delivery_conflict_fallback_retries_the_merge_base_and_reports_exhausted_timeouts(
