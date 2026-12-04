@@ -169,6 +169,48 @@ Legacy reports can supply a control without response evidence or a finding
 link. Non-Codex and monolith-owned review sessions still use their existing
 aggregate evidence paths. A shell command contributes only its process span.
 
+### Task Server one-shot calls and card creation
+
+Studio's networked one-shot dispatcher sends the step, selection consumer,
+known workspace and project, task or creation correlation, initiator, and
+rendered prompt reference through the existing job queue. This includes
+auto-tag, summary assessment, summary generation, tag maintenance and other
+callers of the common remote one-shot transport. A refusal before a claim
+generates no response. The runner claim supplies the actual execution host.
+The ledger stores a workspace-keyed launch HMAC covering the rendered prompt
+and inline images, along with the template reference when supplied.
+
+For a signed-in Studio card write in a monitored project with auto-tag and
+areas configured, classification can begin before Task Server registers the
+card. Creation commits the correlation and audit event with the task. The next
+ledger read links earlier or late-arriving responses to the new card. A failed
+creation keeps those facts under shared project work. Project maintenance stays
+shared. A subsequent provider attempt can contribute additional responses;
+replaying a delivery or observing the same provider message again leaves the
+response count unchanged.
+
+Claude assistant frames with a provider message ID are response evidence.
+Terminal Claude and Codex counters are recorded separately at turn
+granularity, with missing dimensions left unknown. The Explorer shows priced
+responses in the **One-shots** group and reports unsplit receipts and gaps
+alongside the response subtotal. Project reads at
+`GET /api/v1/projects/{project}/model-calls/one-shot-usage` expose up to 500
+recent invocation records, including failed attempts and quarantine counts.
+Installation owners can read shared workspace usage at
+`GET /api/v1/workspaces/{workspace}/model-calls/one-shot-usage`. Supply the
+same half-open `fromMs` and `untilMs` window as for response queries. The
+`installation` scope returns work whose workspace could not be established.
+
+Runners persist a usage-only envelope in the shared model-call SQLite outbox
+before attempting delivery to `POST /api/v1/one-shot-jobs/usage`. A claim
+snapshot authorizes delayed replay separately from job completion. The
+acknowledgement covers a committed envelope, an identical replay, or a
+durably quarantined conflict. If the runner stops during an invocation,
+the outbox replays the last usage checkpoint or the pre-launch gap marker. The existing ad hoc
+receipts continue to provide reconciliation evidence. Local CLI fallback
+paths and direct chat, persona, and decision-provider clients use their
+existing evidence paths.
+
 ## Source and precedence
 
 `ProjectTokenLedger.LoadSnapshot` merges project bus history, durable `task.json.tokenSummary` calls, and chat fallback receipts. `ProjectTokenReceiptReader` reads both legacy lane folders and bucketed task folders, including archived tasks. `TokenLedgerMerge` removes bus/receipt overlap; `TokenLedgerDuplicates` collapses duplicate calls within a source. Receipt calls are authoritative for a task's coding run. A task without a coding receipt keeps its historical `pipeline-execution.json` cost record. A failed source is represented in `ProjectTokenDataFreshness` as partial or unavailable instead of silently becoming a zero.

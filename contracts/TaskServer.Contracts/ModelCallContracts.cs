@@ -38,13 +38,15 @@ public sealed record ModelCallTotals(
     long FreshInput, long CachedInput, long Output,
     long PricedCalls, long UnpricedTokens, long MissingUsage, decimal? ListUsd, long UnclassifiedInput = 0, long? WorkCalls = null);
 
-public sealed record ModelCallGroup(string Key, ModelCallTotals Totals);
+public sealed record ModelCallGroup(string Key, ModelCallTotals Totals, string? Label = null);
 public sealed record ModelCallRow(
     string Id, int Ordinal, long HappenedAtMs, string Kind, long? Tokens, string PriceStatus, long? KnownTokens = null);
 public sealed record ModelCallWindow(
     ModelCallTotals Totals, IReadOnlyList<ModelCallGroup> Groups, ModelCallTotals? Other,
     IReadOnlyList<ModelCallRow> Responses, string? NextCursor,
-    ModelCallWaitCounts? WaitCounts = null);
+    ModelCallWaitCounts? WaitCounts = null, ModelCallOneShotCoverage? OneShotCoverage = null);
+
+public sealed record ModelCallOneShotCoverage(long TurnReceipts, long UsageGaps);
 
 public sealed record ModelCallWaitCounts(long ClassifiedWaits, long RepeatedWaits, IReadOnlyList<string> Evidence);
 
@@ -57,7 +59,7 @@ public sealed record ModelCallDetail(
     bool HasResponseAlias, int UsageRevision, string Fingerprint, string? SourceCardUrl,
     ModelCallWaitEvidence? WaitEvidence = null, CodexCallSource? LiveSource = null,
     ModelCallPricingFacts? PricingFacts = null, int PriceRevision = 1,
-    string ProviderPointsStatus = "unknown", string? PricingCatalogRevision = null);
+    string ProviderPointsStatus = "unknown", string? PricingCatalogRevision = null, OneShotCallSource? OneShotSource = null);
 
 public sealed record ModelCallPriceEvidence(
     string CatalogRevision, string DateBasis, string Currency, DateTime ValidFrom, string? Source,

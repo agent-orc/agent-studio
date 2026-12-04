@@ -100,3 +100,73 @@ test('Model Calls drills from the measured night to a response in an isolated Ta
   }
   expect(unexpectedErrors).toEqual([]);
 });
+
+test('Model Calls shows a priced creation response alongside unsplit coverage', async ({ page }) => {
+  const projectId = 'creation-project';
+  const card = 'AGT-42';
+  const run = '2147483647';
+  const responseId = 'mc_' + 'a'.repeat(64);
+  const totals = {
+    calls: 1, tokens: 1100, waits: 0, statusChecks: 0, freshInput: 1000, cachedInput: 0,
+    unclassifiedInput: 0, output: 100, pricedCalls: 1, unpricedTokens: 0, missingUsage: 0, listUsd: 0.0045,
+  };
+  await page.route('**/api/v1/projects', route => route.fulfill({
+    json: [{ id: projectId, displayName: 'Creation ledger', shortCode: 'AGT', archived: false, sourceType: 'server' }],
+  }));
+  await page.route('**/api/v1/projects/*/model-calls/*', async route => {
+    const url = new URL(route.request().url());
+    const happenedAtMs = Date.parse(from + 'Z');
+    if (url.pathname.endsWith('/' + responseId)) {
+      await route.fulfill({ json: {
+        ordinal: 1, happenedAtMs, timestampBasis: 'process-end-observed', usageBasis: 'claude-message-response',
+        linkBasis: 'creation-correlation', kind: 'unknown', model: 'claude-sonnet-4-5', reasoningLevel: 'low',
+        serviceTier: 'standard', promptTokens: 1000, freshInput: 1000, cachedInput: 0, output: 100, reasoning: null,
+        priceStatus: 'priced', listUsd: totals.listUsd, usageRevision: 1, sourceCardUrl: '/api/v1/cards/AGT-42/artifacts',
+        oneShotSource: { step: 'auto-tag', hostId: 'runner-host', outcome: 'completed', template: 'auto-tag.md' },
+      } });
+      return;
+    }
+    const selectedCard = url.searchParams.get('card');
+    const selectedRun = url.searchParams.get('run');
+    await route.fulfill({ json: {
+      totals, other: null, nextCursor: null, oneShotCoverage: { turnReceipts: 1, usageGaps: 0 },
+      groups: selectedRun ? [] : [selectedCard ? { key: run, label: 'One-shots', totals } : { key: card, totals }],
+      responses: selectedRun ? [
+        { id: responseId, ordinal: 1, happenedAtMs, kind: 'unknown', tokens: totals.tokens, priceStatus: 'priced' },
+      ] : [],
+    } });
+  });
+
+  await page.goto('/#/workspace/settings/tokens');
+  await page.getByTestId('token-usage-nav-model-calls').click();
+  const explorer = page.getByTestId('model-call-explorer');
+  await explorer.getByLabel('Project').selectOption(projectId);
+  await explorer.getByLabel('From (UTC)').fill(from);
+  await explorer.getByLabel('Until (UTC)').fill(until);
+  await explorer.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(explorer.getByLabel('Window totals')).toContainText('$0.0045');
+  await expect(explorer.getByText('1 unsplit turn receipts')).toBeVisible();
+  await explorer.getByRole('button', { name: /^AGT-42 / }).click();
+  await explorer.getByRole('button', { name: /^One-shots / }).click();
+  await explorer.getByRole('button', { name: /^Response 1 / }).click();
+  const detail = explorer.getByRole('region', { name: 'Response detail' });
+  await expect(detail).toContainText('creation correlation');
+  await expect(detail).toContainText('runner-host');
+  await expect(detail).toContainText('auto-tag.md');
+  await expect(detail).toContainText('$0.0045');
+
+  const results = process.env.JOB_RESULTS_DIR ?? 'test-results';
+  mkdirSync(results, { recursive: true });
+  for (const [device, viewport] of [
+    ['desktop', { width: 1440, height: 900 }],
+    ['phone', { width: 390, height: 844 }],
+  ] as const) {
+    await page.setViewportSize(viewport);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await detail.scrollIntoViewIfNeeded();
+      expect(await explorer.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+      await page.screenshot({ path: join(results, `one-shot-creation-${device}-${theme}.png`) });
+    }
+  }
+});

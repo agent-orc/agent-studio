@@ -2,7 +2,7 @@ namespace AgentStudio.TaskServer;
 
 internal static class ModelCallSchema
 {
-    internal const int Version = 4;
+    internal const int Version = 5;
 
     public const string AddPricingFacts = """
         ALTER TABLE model_call_revision ADD COLUMN pricing_facts TEXT;
@@ -163,5 +163,25 @@ internal static class ModelCallSchema
             PRIMARY KEY (workspace_id, project_id, source, receipt_key),
             CHECK (until_ms > from_ms)
         );
+        CREATE TABLE IF NOT EXISTS one_shot_execution (
+            id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL,
+            task_id TEXT, card TEXT, creation_id TEXT, finished_ms INTEGER NOT NULL,
+            source_json TEXT NOT NULL, delivery_hash TEXT NOT NULL,
+            granularity TEXT NOT NULL, turn_usage_json TEXT, observed_responses INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_one_shot_execution_scope
+            ON one_shot_execution(workspace_id, project_id, finished_ms, id);
+        CREATE INDEX IF NOT EXISTS ix_one_shot_pending_creation
+            ON one_shot_execution(project_id, creation_id) WHERE task_id IS NULL;
+        CREATE TABLE IF NOT EXISTS one_shot_call_source (
+            call_id TEXT PRIMARY KEY REFERENCES model_call(id),
+            execution_id TEXT NOT NULL REFERENCES one_shot_execution(id),
+            response_hash TEXT NOT NULL
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS one_shot_call_conflict (
+            execution_id TEXT NOT NULL REFERENCES one_shot_execution(id),
+            delivery_hash TEXT NOT NULL,
+            PRIMARY KEY(execution_id, delivery_hash)
+        ) WITHOUT ROWID;
         """;
 }

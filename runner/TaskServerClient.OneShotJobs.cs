@@ -12,4 +12,8 @@ public sealed partial class TaskServerClient
     public async Task<bool> CompleteOneShotJobAsync(OneShotJobCompletion completion, CancellationToken ct)
         => await PostJsonAsync<OneShotJobCompletion, bool>(
             "/api/v1/one-shot-jobs/complete", completion, ct);
+
+    internal async Task<OneShotLedgerAck> DeliverOneShotUsageAsync(OneShotLedgerDelivery delivery, CancellationToken ct)
+        => await PostJsonAsync<OneShotLedgerDelivery, OneShotLedgerAck>("/api/v1/one-shot-jobs/usage", delivery, ct)
+            ?? throw new InvalidDataException("Task Server returned no one-shot usage acknowledgement.");
 }

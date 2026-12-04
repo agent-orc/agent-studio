@@ -340,7 +340,8 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
         """;
 
     // Cache and reasoning are subsets. Use them as lower bounds when the corresponding totals are absent.
-    private const string KnownInput = "COALESCE(r.prompt_tokens, r.cached_input)";
+    private const string KnownInput =
+        "COALESCE(r.prompt_tokens, r.fresh_input + COALESCE(r.cached_input, 0), r.cached_input)";
     private const string KnownOutput = "COALESCE(r.output, r.reasoning)";
     private static readonly string KnownTokens = $"""
         CASE WHEN COALESCE({KnownInput}, {KnownOutput}) IS NOT NULL
@@ -362,7 +363,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
         if (fromMs < 0 || untilMs > 253402300799999 || fromMs >= untilMs ||
             untilMs - fromMs > TimeSpan.FromDays(31).TotalMilliseconds)
             throw new ArgumentException("Choose a UTC window of at most 31 days.");
-        if (card is not null && !IsCard(card) && !IsReviewPackageKey(card) || run is <= 0 || run.HasValue && card is null || cursor is not null && !run.HasValue)
+        if (card is not null && !IsCard(card) && !IsReviewPackageKey(card) && card != SharedOneShotCard || run is <= 0 || run.HasValue && card is null || cursor is not null && !run.HasValue)
             throw new ArgumentException("Choose a valid card and run for response paging.");
         if (cursor is not null) DecodeCursor(cursor);
     }
@@ -438,11 +439,30 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                 while (await rows.ReadAsync(ct))
                 {
                     var group = ReadTotals(rows, 1);
-                    groups.Add(new ModelCallGroup(rows.GetString(0), group));
+                    var key = rows.GetString(0);
+                    var label = card is null && key == SharedOneShotCard ? "Shared project work"
+                        : card is not null && key == OneShotRun.ToString(CultureInfo.InvariantCulture) ? "One-shots" : null;
+                    groups.Add(new ModelCallGroup(key, group, label));
                     remaining = Subtract(remaining, group);
                 }
             }
-            return new ModelCallWindow(totals, groups, remaining.Calls == 0 ? null : remaining, [], null);
+            ModelCallOneShotCoverage? coverage = null;
+            await using (var command = WindowCommand($"""
+                SELECT COUNT(CASE WHEN granularity = 'turn' THEN 1 END),
+                       COUNT(CASE WHEN granularity = 'usage-gap' THEN 1 END)
+                  FROM one_shot_execution
+                 WHERE workspace_id = $workspace AND project_id = $project
+                   AND finished_ms >= $from AND finished_ms < $until
+                   AND ($card IS NULL OR COALESCE(card, '{SharedOneShotCard}') = $card);
+                """))
+            await using (var row = await command.ExecuteReaderAsync(ct))
+            {
+                await row.ReadAsync(ct);
+                if (row.GetInt64(0) > 0 || row.GetInt64(1) > 0)
+                    coverage = new(row.GetInt64(0), row.GetInt64(1));
+            }
+            return new ModelCallWindow(totals, groups, remaining.Calls == 0 ? null : remaining, [], null,
+                OneShotCoverage: coverage);
         }
         finally { readers.Release(); }
     }
@@ -526,7 +546,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                        stream.run_id, live.fence, stream.host_id, stream.runner_id, stream.cli_version,
                        stream.cgroup_ref, live.session_ref, live.classification_reason,
                        r.pricing_facts, COALESCE(p.price_revision, 1), COALESCE(p.catalog_revision, r.catalog_revision),
-                       provenance.provenance_json
+                       provenance.provenance_json, one_shot.source_json
                 FROM model_call c
                 JOIN model_call_revision r ON r.call_id = c.id AND r.revision = COALESCE($usage, c.current_revision)
                 LEFT JOIN model_call_price_repair p ON p.call_id = r.call_id AND p.usage_revision = r.revision
@@ -535,12 +555,15 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                 LEFT JOIN codex_live_call live ON live.call_id = c.id
                 LEFT JOIN codex_call_stream stream ON stream.id = live.stream_id
                 LEFT JOIN model_call_provenance provenance ON provenance.stream_id = stream.id
+                LEFT JOIN one_shot_call_source shot ON shot.call_id = c.id
+                LEFT JOIN one_shot_execution one_shot ON one_shot.id = shot.execution_id
                 {ProjectFilter} AND c.id = $id AND ($price IS NULL OR $price = COALESCE(p.price_revision, 1));
                 """, ("$workspace", project.WorkspaceId), ("$project", project.ProjectId), ("$id", id),
                 ("$usage", usageRevision), ("$price", priceRevision));
             await using var row = await command.ExecuteReaderAsync(ct);
             if (!await row.ReadAsync(ct)) return null;
-            var aliased = row.GetBoolean(6);
+            var oneShot = String(row, 36) is { } source ? JsonSerializer.Deserialize<OneShotCallSource>(source) : null;
+            var aliased = row.GetBoolean(6) || oneShot is not null;
             var kind = row.GetString(7);
             var wait = row.IsDBNull(21) ? null : new ModelCallWaitEvidence(row.GetString(21), row.GetString(22), row.GetString(23));
             var live = row.IsDBNull(24) ? null : new CodexCallSource(row.GetString(24), row.GetInt64(25),
@@ -549,18 +572,20 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
             var facts = DecodeFacts(String(row, 32));
             var price = String(row, 18) is { } evidence ? JsonSerializer.Deserialize<ModelCallPriceEvidence>(evidence) : null;
             return new ModelCallDetail(row.GetString(0), row.GetString(1), row.GetString(2), row.GetInt32(3),
-                row.GetInt32(4), row.GetInt64(5), "response-time-observed",
-                live is not null ? "codex-response-record" :
+                row.GetInt32(4), row.GetInt64(5), oneShot is null ? "response-time-observed" : "process-end-observed",
+                oneShot is not null ? "claude-message-response" : live is not null ? "codex-response-record" :
                     row.GetInt32(19) > 1 ? "historical-usage-revision" : aliased ? "codex-response-record" : "codex-export-response",
-                live is not null ? "fenced-launch" : "inferred-export-turn-join", kind,
-                live is not null ? "codex-tools-v1" : wait is not null ? "exact-process-evidence-v1" : kind == "unknown" ? null : "agt-4375-v1",
+                oneShot is not null
+                    ? (row.GetString(2).Length == 0 ? "shared-scope" : oneShot.CreationId is null ? "dispatch-task" : "creation-correlation")
+                    : live is not null ? "fenced-launch" : "inferred-export-turn-join", kind,
+                oneShot is not null ? null : live is not null ? "codex-tools-v1" : wait is not null ? "exact-process-evidence-v1" : kind == "unknown" ? null : "agt-4375-v1",
                 String(row, 8), String(row, 9), String(row, 10), Long(row, 11), Long(row, 12), Long(row, 13),
                 Long(row, 14), Long(row, 15), row.GetString(16), Usd(row, 17),
                 price,
                 aliased, row.GetInt32(19), row.GetString(20), null, WaitEvidence: wait, LiveSource: live,
                 PricingFacts: facts, PriceRevision: row.GetInt32(33),
                 ProviderPointsStatus: facts?.ProviderPoints is null ? "unknown" : "observed",
-                PricingCatalogRevision: String(row, 34) ?? price?.CatalogRevision);
+                PricingCatalogRevision: String(row, 34) ?? price?.CatalogRevision, OneShotSource: oneShot);
         }
         finally { readers.Release(); }
     }

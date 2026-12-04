@@ -25,8 +25,9 @@ public static class TaskServerEndpoints
             return await InvokeAsync(() => store.ListProjectResultPushEventsAsync(project, after ?? 0, ct));
         });
         api.MapGet("/protocol", (TaskServerStore store) => Results.Ok(store.Status().Protocol));
-        api.MapPost("/one-shot-jobs", async (OneShotJobRequest request, TaskServerStore store,
-            CancellationToken ct) => await InvokeAsync(() => store.CreateOneShotJobAsync(request, ct)))
+        api.MapPost("/one-shot-jobs", async (HttpContext context, OneShotJobRequest request, TaskServerStore store,
+            CancellationToken ct) => await InvokeAsync(() => store.CreateOneShotJobAsync(request, ct,
+                context.Items["StudioActorId"] as string ?? context.TaskServerPrincipal()?.PrincipalId ?? "local")))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start)
             .RequireTaskServerScope(TaskServerScopes.TasksWrite);
         api.MapGet("/one-shot-jobs/{jobId}", async (string jobId, TaskServerStore store,
@@ -36,7 +37,8 @@ public static class TaskServerEndpoints
             TaskServerStore store, CancellationToken ct) =>
         {
             if (RunnerIdentityMismatch(context, request.RunnerId) is { } mismatch) return mismatch;
-            return await InvokeOneShotClaimAsync(() => store.ClaimOneShotJobAsync(request, ct));
+            return await InvokeOneShotClaimAsync(() => store.ClaimOneShotJobAsync(request, ct,
+                context.TaskServerPrincipal()?.PrincipalId ?? "local"));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim)
             .RequireAnyTaskServerScope(TaskServerScopes.RunsClaim, TaskServerScopes.ReviewsClaim);
         api.MapPost("/one-shot-jobs/complete", async (HttpContext context, OneShotJobCompletion request,
@@ -395,10 +397,11 @@ public static class TaskServerEndpoints
                     ? await StudioTaskLifecycleExtrasEndpoints.CreateStudioCard(context,
                         new StudioCreateTaskRequest(projectId, request.Title, request.Body, request.State, request.TaskId, request.TaskKey)
                         { Mode = request.Mode, Kind = request.Kind, MagazineDeliverable = request.MagazineDeliverable,
-                            CompatibilityFields = request.CompatibilityFields }, store, options, ct)
+                            CompatibilityFields = request.CompatibilityFields, CreationCorrelationId = request.CreationCorrelationId,
+                            InitialTagIds = request.InitialTagIds }, store, options, ct)
                     : await CreateTaskAsync(context, request.CompatibilityFields,
                         () => store.CreateTaskAsync(projectId,
-                            StudioProductSession.IsProduct(context) ? request with { Mode = null } : request, Actor(context), ct)))
+                            StudioProductSession.IsProduct(context) ? request with { Mode = null, InitialTagIds = null } : request, Actor(context), ct)))
             .RequireTaskServerScope(TaskServerScopes.TasksWrite);
         api.MapPut("/projects/{projectId}/tasks/{taskIdentity}", async (
             HttpContext context, string projectId, string taskIdentity, UpdateTaskRequest request, TaskServerStore store, CancellationToken ct)

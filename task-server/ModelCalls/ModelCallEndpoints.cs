@@ -17,8 +17,56 @@ internal static class ModelCallEndpoints
                 ModelCallStore.ValidateWindow(fromMs, untilMs, card, run, cursor);
                 if (waitCounts == true && cursor is not null)
                     throw new ArgumentException("Wait counts do not support response paging.");
+                await ledger.ReconcileOneShotCreationsAsync(scope, tasks, ct, fromMs, untilMs);
                 return await ledger.QueryAsync(scope, fromMs, untilMs, card, run, cursor, ct, waitCounts == true);
             }));
+
+        calls.MapGet("/one-shot-usage", async (HttpContext http, string project, long fromMs, long untilMs,
+            string? card, TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
+            await TaskServerEndpoints.InvokeAsync(async () =>
+            {
+                var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
+                ModelCallStore.ValidateWindow(fromMs, untilMs, card, null, null);
+                await ledger.ReconcileOneShotCreationsAsync(scope, tasks, ct, fromMs, untilMs);
+                return await ledger.ReadOneShotCoverageAsync(scope, fromMs, untilMs, card, ct);
+            }));
+
+        app.MapGet("/api/v1/workspaces/{workspace}/model-calls/one-shot-usage",
+            async (HttpContext http, string workspace, long fromMs, long untilMs, TaskServerStore tasks,
+                ModelCallStore ledger, CancellationToken ct) =>
+                await TaskServerEndpoints.InvokeAsync(async () =>
+                {
+                    if (http.TaskServerPrincipal() is not { Kind: TaskServerPrincipalKinds.Studio })
+                        throw new StudioAuthorizationException("studio-required", "A Studio principal is required.");
+                    ModelCallStore.ValidateWindow(fromMs, untilMs, null, null, null);
+                    if (workspace == "installation") workspace = "";
+                    else if (!(await tasks.ListWorkspacesAsync(ct)).Any(item => item.WorkspaceId == workspace))
+                        throw new KeyNotFoundException("Workspace was not found.");
+                    return await ledger.ReadOneShotCoverageAsync(ModelCallStore.OneShotScope(workspace, ""),
+                        fromMs, untilMs, null, ct);
+                }))
+            .RequireTaskServerScope(TaskServerScopes.Management)
+            .RequireStudioRole(StudioUserRoles.Owner);
+
+        app.MapPost("/api/v1/one-shot-jobs/usage",
+            async (HttpContext http, OneShotLedgerDelivery delivery, TaskServerStore tasks, ModelCallStore ledger,
+                CancellationToken ct) =>
+            {
+                var principal = http.TaskServerPrincipal();
+                if (principal is not null && (principal.Kind != TaskServerPrincipalKinds.Runner
+                    || principal.RunnerId != delivery.RunnerId))
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                return await TaskServerEndpoints.InvokeAsync(async () =>
+                {
+                    tasks.RequireWritable();
+                    ModelCallStore.ValidateOneShot(delivery);
+                    var authority = await tasks.AuthorizeOneShotLedgerAsync(delivery, principal?.PrincipalId ?? "local", ct)
+                        ?? throw new StudioAuthorizationException("one-shot-claim-denied", "The one-shot usage claim was not found.");
+                    return await ledger.IngestOneShotAsync(authority, delivery, ct);
+                });
+            })
+            .RequireAnyTaskServerScope(TaskServerScopes.RunsWrite, TaskServerScopes.ReviewsWrite)
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(128 * 1024));
 
         calls.MapGet("/coverage", async (HttpContext http, string project, long fromMs, long untilMs,
             TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
@@ -83,8 +131,10 @@ internal static class ModelCallEndpoints
                 var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
                 if (usageRevision is <= 0 || priceRevision is <= 0 || priceRevision.HasValue && !usageRevision.HasValue)
                     throw new ArgumentException("A price revision requires a positive usage revision.");
+                if (!ModelCallStore.IsCallId(id)) return null;
+                await ledger.ReconcileOneShotCreationsAsync(scope, tasks, ct, call: id);
                 var detail = await ledger.DetailAsync(scope, id, ct, usageRevision, priceRevision);
-                if (detail is null) return null;
+                if (detail is null || detail.TaskId.Length == 0) return detail;
                 var task = await tasks.GetTaskAsync(scope.ProjectId, detail.TaskId, ct);
                 return task is null ? detail : detail with
                 {

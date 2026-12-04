@@ -21,9 +21,10 @@ public sealed partial class TaskServerStore
                 cli TEXT NOT NULL, model TEXT NOT NULL, observed_at TEXT NOT NULL,
                 PRIMARY KEY(cli, model)
             );
-            """, ct);
+            """ + OneShotLedgerTables, ct);
 
-    public async Task<OneShotJobDto> CreateOneShotJobAsync(OneShotJobRequest request, CancellationToken ct)
+    public async Task<OneShotJobDto> CreateOneShotJobAsync(OneShotJobRequest request, CancellationToken ct,
+        string actor = "service")
     {
         RequireWritable();
         var promptBytes = Encoding.UTF8.GetByteCount(request.Prompt ?? string.Empty);
@@ -38,6 +39,15 @@ public sealed partial class TaskServerStore
             || images.Any(image => image.MediaType is not ("image/png" or "image/jpeg" or "image/webp" or "image/gif")
                 || image.Base64 is null || image.Base64.Length > 5_600_000))
             throw new ArgumentException("One-shot job exceeds its bounded request envelope.");
+        if (request.Ledger is { } context)
+        {
+            _ = CreationId(context.CreationId);
+            if (context.Step is not { Length: > 0 and <= 100 }
+                || context.CreationId is not null && (context.Project is null || context.Task is not null)
+                || new[] { context.Project, context.Task, context.Workspace, context.Template, context.Consumer,
+                    context.Actor, context.CardClass, context.CardMode }.Any(value => value is { Length: > 200 }))
+                throw new ArgumentException("The one-shot ledger context is invalid.");
+        }
         var capability = CapabilityProtocol.ModelAcceptance(request.Cli, request.Model);
         OneShotJobDto result = new(string.Empty, "waiting", capability,
             Error: $"waiting for a host with {capability}");
@@ -47,6 +57,9 @@ public sealed partial class TaskServerStore
                 "DELETE FROM one_shot_jobs WHERE expires_at < $cutoff;", ct, transaction,
                 ("$cutoff", Iso(UtcNow.AddDays(-7))));
             await ExecuteAsync(connection, """
+                DELETE FROM one_shot_call_context WHERE NOT EXISTS (
+                    SELECT 1 FROM one_shot_jobs WHERE id = one_shot_call_context.job_id);
+                DELETE FROM one_shot_call_claim WHERE expires_at < $now;
                 DELETE FROM one_shot_model_demands WHERE observed_at < $cutoff;
                 INSERT INTO one_shot_model_demands(cli, model, observed_at)
                 VALUES ($cli, $model, $now)
@@ -76,6 +89,7 @@ public sealed partial class TaskServerStore
                 """, ct, transaction, ("$id", id), ("$request", JsonSerializer.Serialize(request)),
                 ("$capability", capability), ("$now", Iso(UtcNow)),
                 ("$expires", Iso(UtcNow.AddSeconds(request.TimeoutSeconds + 30))));
+            await RecordOneShotContextAsync(connection, transaction, id, request, actor, ct);
             result = new(id, "pending", capability);
         }, ct);
         return result;
@@ -101,7 +115,8 @@ public sealed partial class TaskServerStore
             error, reader.IsDBNull(4) ? null : JsonSerializer.Deserialize<OneShotJobUsage>(reader.GetString(4)));
     }
 
-    public async Task<OneShotJobWork?> ClaimOneShotJobAsync(OneShotJobClaimRequest request, CancellationToken ct)
+    public async Task<OneShotJobWork?> ClaimOneShotJobAsync(OneShotJobClaimRequest request, CancellationToken ct,
+        string principal = "local")
     {
         RequireWritable();
         if (string.IsNullOrWhiteSpace(request.InstanceId)) return null;
@@ -135,6 +150,7 @@ public sealed partial class TaskServerStore
             if (id is null || payload is null) return;
             var token = Guid.NewGuid().ToString("N");
             var jobRequest = JsonSerializer.Deserialize<OneShotJobRequest>(payload)!;
+            var claimedAt = UtcNow;
             var claimed = await ExecuteAsync(connection, """
                 UPDATE one_shot_jobs AS j SET status = 'claimed', runner_id = $runner,
                     claim_instance_id = $instance,
@@ -154,10 +170,15 @@ public sealed partial class TaskServerStore
                   );
                 """, ct, transaction, ("$runner", request.RunnerId),
                 ("$instance", request.InstanceId), ("$token", token),
-                ("$claimExpires", Iso(UtcNow.AddSeconds(jobRequest.TimeoutSeconds + 20))),
-                ("$jobExpires", Iso(UtcNow.AddSeconds(jobRequest.TimeoutSeconds + 30))),
-                ("$now", Iso(UtcNow)), ("$id", id));
-            if (claimed == 1) result = new(id, token, jobRequest);
+                ("$claimExpires", Iso(claimedAt.AddSeconds(jobRequest.TimeoutSeconds + 20))),
+                ("$jobExpires", Iso(claimedAt.AddSeconds(jobRequest.TimeoutSeconds + 30))),
+                ("$now", Iso(claimedAt)), ("$id", id));
+            if (claimed == 1)
+            {
+                var capture = await RecordOneShotClaimAsync(connection, transaction, id, token, request,
+                    jobRequest, principal, claimedAt, ct);
+                result = new(id, token, jobRequest with { Ledger = null }, capture);
+            }
         }, ct);
         return result;
     }

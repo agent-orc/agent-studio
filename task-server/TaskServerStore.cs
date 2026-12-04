@@ -555,6 +555,10 @@ public sealed partial class TaskServerStore
         if (string.IsNullOrWhiteSpace(request.Title)) throw new ArgumentException("Task title is required.");
         if (request.CliType is not null && !ModelRoutingPolicyDocument.Value.ExplicitPinModels.ContainsKey(request.CliType))
             throw new ArgumentException("Unknown task CLI type.");
+        var creationId = CreationId(request.CreationCorrelationId);
+        if (request.InitialTagIds is { } initial && (initial.Count > 8
+            || initial.Any(tag => tag is not { Length: > 0 and <= 200 })))
+            throw new ArgumentException("Choose up to eight valid initial tags.");
         var taskId = StableOrGeneratedId(request.TaskId, "tsk");
         TaskDto? created = null;
         await InWriteTransactionAsync(async (connection, transaction) =>
@@ -576,6 +580,29 @@ public sealed partial class TaskServerStore
                 ("$id", taskId), ("$project", projectId), ("$key", taskKey), ("$title", request.Title.Trim()),
                 ("$body", body), ("$state", request.State), ("$now", now), ("$mode", mode),
                 ("$magazine", declaration is null ? null : JsonSerializer.Serialize(declaration, ExtrasJson)));
+            if (creationId is not null)
+            {
+                var linked = await ExecuteAsync(connection, """
+                    INSERT INTO one_shot_creation_link(project_id, creation_id, task_id, card)
+                    VALUES ($project, $creation, $task, $card) ON CONFLICT(project_id, creation_id) DO NOTHING;
+                    """, ct, transaction, ("$project", projectId), ("$creation", creationId), ("$task", taskId), ("$card", taskKey));
+                if (linked != 1)
+                    throw new TaskServerConflictException("creation-correlation-conflict",
+                        "The creation correlation is already registered.");
+                await AuditAsync(connection, transaction, actorId, "model-call.creation-linked", "task", taskId,
+                    JsonSerializer.Serialize(new { projectId, taskKey, creationId }), ct);
+            }
+            if (request.InitialTagIds is { Count: > 0 } tags)
+            {
+                var known = new List<string>();
+                await using (var find = Command(connection, """
+                    SELECT id FROM tags WHERE id IN (SELECT value FROM json_each($ids));
+                    """, transaction, ("$ids", JsonSerializer.Serialize(tags))))
+                await using (var rows = await find.ExecuteReaderAsync(ct))
+                    while (await rows.ReadAsync(ct)) known.Add(rows.GetString(0));
+                if (known.Count > 0)
+                    await SetTaskTagsAsync(connection, transaction, taskId, known, ct);
+            }
             if (request.CliType is not null)
                 await ExecuteAsync(connection, """
                     INSERT INTO task_studio_fields(task_id, cli_type, version, updated_at)
