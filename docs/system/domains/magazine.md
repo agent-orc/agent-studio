@@ -514,3 +514,22 @@ end and scheduled publication time.
   Detailed issue payloads age out with the configured ledger retention and
   are pruned when a project erasure invalidates them. Apply the same erasure
   policy to backups of `.magazine/`.
+
+### Task Server workspace report sources
+
+Studio reads these service routes to add usage without project attribution to
+the workspace issue. `{workspace}` is the registered workspace ID. Each route
+reads the ledger scope with an empty project ID. The workspace issue combines
+that scope with separate reads for each member project.
+
+| Route | Request and response |
+|---|---|
+| `GET /api/v1/workspaces/{workspace}/model-calls/report-query` | Supply `fromMs` and `untilMs` as UTC Unix milliseconds. The start is inclusive and the end is exclusive. The window must be positive and at most 31 days. HTTP 200 returns `ModelCallReportQuery` with `project` set to `""`, `policy`, `window` and `evidence`. `window` carries totals and coverage, including the current Explorer revision. `evidence` carries breakdowns, top cards, source lag and gaps, and repeat and one-shot counts. The route reads the current ledger state. Use the Studio report route with `revision` to retrieve a published snapshot. |
+| `GET /api/v1/workspaces/{workspace}/model-calls/report-policy` | Takes no query parameters. HTTP 200 returns `ModelCallReportPolicy` with `workspace`, `erasedBeforeMs` and `detailRetentionDays`, using the same fields as the project policy route. The cutoff applies to the empty-project ledger scope. Studio checks the policies for member projects separately. |
+
+Both routes require a Studio service credential with `tasks:read`. A Studio
+session header or cookie, `X-Studio-Browser-Request`, or
+`X-Studio-Acting-Role` is rejected. Requests that reach the route with an
+ineligible principal or one of these markers receive HTTP 403
+(`studio-required`). An unknown workspace returns HTTP 404. Missing or
+invalid window parameters return HTTP 400.
