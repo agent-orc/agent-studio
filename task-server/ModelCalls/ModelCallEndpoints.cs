@@ -54,6 +54,32 @@ internal static class ModelCallEndpoints
                 return await ledger.QueryAsync(scope, fromMs, untilMs, card, run, cursor, ct, waitCounts == true);
             }));
 
+        calls.MapGet("/explore", async (HttpContext http, string project, long fromMs, long untilMs,
+            string? card, int? run, string? cursor, [AsParameters] ExplorerScope filters,
+            TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
+            await TaskServerEndpoints.InvokeAsync(async () =>
+            {
+                var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
+                ModelCallStore.ValidateWindow(fromMs, untilMs, card, run, cursor);
+                ModelCallStore.ValidateExplorer(filters, fromMs, untilMs, run);
+                await ledger.ReconcileOneShotCreationsAsync(scope, tasks, ct, fromMs, untilMs);
+                return await ledger.QueryAsync(scope, fromMs, untilMs, card, run, cursor, ct, explorer: filters);
+            }));
+
+        calls.MapPost("/what-if", async (HttpContext http, string project, ModelCallScenarioRequest request,
+            TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
+            await TaskServerEndpoints.InvokeAsync(async () =>
+            {
+                var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
+                ModelCallStore.ValidateWindow(request.FromMs, request.UntilMs, request.Card, request.Run, null);
+                var filters = new ExplorerScope(Host: request.Host, Model: request.Model, Level: request.Level,
+                    Step: request.Step, Cause: request.Cause, Kind: request.Kind, CardClass: request.CardClass,
+                    Snapshot: request.Snapshot, Bucket: request.Bucket);
+                ModelCallStore.ValidateExplorer(filters, request.FromMs, request.UntilMs, request.Run);
+                return await ledger.RunScenarioAsync(scope, request, filters, ct);
+            }))
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(8 * 1024));
+
         calls.MapGet("/one-shot-usage", async (HttpContext http, string project, long fromMs, long untilMs,
             string? card, TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
             await TaskServerEndpoints.InvokeAsync(async () =>
@@ -157,7 +183,7 @@ internal static class ModelCallEndpoints
                 return settlement is null ? null : await ledger.ReconcileReviewModelCallsAsync(scope, settlement, ct);
             }));
 
-        calls.MapGet("/{id}", async (HttpContext http, string project, string id, int? usageRevision, int? priceRevision,
+        calls.MapGet("/{id}", async (HttpContext http, string project, string id, int? usageRevision, int? priceRevision, string? snapshot,
             TaskServerStore tasks, ModelCallStore ledger, CancellationToken ct) =>
             await TaskServerEndpoints.InvokeNullableAsync(async () =>
             {
@@ -165,8 +191,8 @@ internal static class ModelCallEndpoints
                 if (usageRevision is <= 0 || priceRevision is <= 0 || priceRevision.HasValue && !usageRevision.HasValue)
                     throw new ArgumentException("A price revision requires a positive usage revision.");
                 if (!ModelCallStore.IsCallId(id)) return null;
-                await ledger.ReconcileOneShotCreationsAsync(scope, tasks, ct, call: id);
-                var detail = await ledger.DetailAsync(scope, id, ct, usageRevision, priceRevision);
+                if (snapshot is null) await ledger.ReconcileOneShotCreationsAsync(scope, tasks, ct, call: id);
+                var detail = await ledger.DetailAsync(scope, id, ct, usageRevision, priceRevision, snapshot);
                 if (detail is null || detail.TaskId.Length == 0) return detail;
                 var task = await tasks.GetTaskAsync(scope.ProjectId, detail.TaskId, ct);
                 return task is null ? detail : detail with

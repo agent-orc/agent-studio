@@ -40,11 +40,13 @@ public sealed record ModelCallTotals(
 
 public sealed record ModelCallGroup(string Key, ModelCallTotals Totals, string? Label = null);
 public sealed record ModelCallRow(
-    string Id, int Ordinal, long HappenedAtMs, string Kind, long? Tokens, string PriceStatus, long? KnownTokens = null);
+    string Id, int Ordinal, long HappenedAtMs, string Kind, long? Tokens, string PriceStatus, long? KnownTokens = null,
+    int? UsageRevision = null, int? PriceRevision = null, decimal? ListUsd = null);
 public sealed record ModelCallWindow(
     ModelCallTotals Totals, IReadOnlyList<ModelCallGroup> Groups, ModelCallTotals? Other,
     IReadOnlyList<ModelCallRow> Responses, string? NextCursor,
-    ModelCallWaitCounts? WaitCounts = null, ModelCallOneShotCoverage? OneShotCoverage = null);
+    ModelCallWaitCounts? WaitCounts = null, ModelCallOneShotCoverage? OneShotCoverage = null,
+    ModelCallExplorerCoverage? Explorer = null);
 
 public sealed record ModelCallOneShotCoverage(long TurnReceipts, long UsageGaps, long SessionReceipts = 0);
 

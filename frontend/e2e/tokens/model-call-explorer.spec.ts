@@ -1,7 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTheme } from '../helpers/theme';
+import { contrastRatio } from '../helpers/contrast';
 
 const source = process.env.MODEL_CALL_TEST_URL;
 const credential = process.env.MODEL_CALL_TEST_READ_TOKEN;
@@ -14,7 +15,7 @@ const windowQuery = `fromMs=${Date.parse(from + 'Z')}&untilMs=${Date.parse(until
 
 test('Model Calls drills from the measured night to a response in an isolated Task Server', async ({ page, request }) => {
   test.skip(!source || !credential || !restrictedSession, 'Requires a standalone Task Server seeded with the validated coding night.');
-  test.setTimeout(210_000);
+  test.setTimeout(360_000);
   page.setDefaultTimeout(40_000);
   const headers = {
     Authorization: `Bearer ${credential}`,
@@ -25,7 +26,9 @@ test('Model Calls drills from the measured night to a response in an isolated Ta
   const get = (path: string) => request.get(source + path, { headers });
   await page.route('**/api/v1/projects/*/model-calls/*', async route => {
     const url = new URL(route.request().url());
-    const upstream = await get(url.pathname + url.search);
+    const upstream = await request.fetch(source + url.pathname + url.search, {
+      method: route.request().method(), headers: { ...headers, 'Content-Type': 'application/json' }, data: route.request().postData() ?? undefined,
+    });
     await route.fulfill({ response: upstream });
   });
   await page.route('**/api/v1/projects', async route => {
@@ -41,6 +44,9 @@ test('Model Calls drills from the measured night to a response in an isolated Ta
 
   const unexpectedErrors: string[] = [];
   page.on('pageerror', error => unexpectedErrors.push(error.message));
+  page.on('console', message => {
+    if (message.type() === 'error' && !message.text().includes('Failed to load resource')) unexpectedErrors.push(message.text());
+  });
   await page.goto('/#/workspace/settings/tokens');
   const entry = page.getByTestId('token-usage-nav-model-calls');
   await expect(entry).toBeVisible({ timeout: 45_000 });
@@ -58,19 +64,109 @@ test('Model Calls drills from the measured night to a response in an isolated Ta
   await expect(explorer.getByText('2,639,640,822 known tokens unpriced')).toBeVisible();
   await expect(explorer.getByText('0 responses with incomplete token totals')).toBeVisible();
 
-  await explorer.getByLabel('Card key').fill('AGT-4249');
+  const results = process.env.JOB_RESULTS_DIR ?? 'test-results';
+  mkdirSync(results, { recursive: true });
+
+  const base = (await (await get(`${callsPath(project)}/explore?${windowQuery}&series=true`)).json());
+  expect(base.explorer.series.reduce((sum: number, row: { totals: { calls: number } }) => sum + row.totals.calls, 0)).toBe(19774);
+  const scopeToggle = explorer.locator('summary').filter({ hasText: 'Scope and filters' });
+  const dimensions = explorer.locator('summary').filter({ hasText: 'Dimensions and comparison' });
+  const compare = explorer.getByRole('combobox', { name: 'Compare', exact: true });
+  const openCompare = async () => {
+    if (!await explorer.getByRole('combobox', { name: 'Group by' }).isVisible()) await scopeToggle.click();
+    if (!await compare.isVisible()) await dimensions.click();
+  };
+  await openCompare();
+  await compare.selectOption('period');
+  await explorer.getByLabel('Compare from (UTC)').fill('2026-11-27T15:52');
   await explorer.getByRole('button', { name: 'Apply filters' }).click();
-  await expect(explorer.getByRole('button', { name: /^AGT-/ })).toHaveCount(1);
-  await explorer.getByRole('button', { name: /^AGT-4249/ }).click();
-  const run = explorer.getByRole('button', { name: /^Run 1 / });
-  await run.click();
-  await explorer.getByRole('button', { name: /^Response 1 / }).click();
-  const detail = explorer.getByRole('region', { name: 'Response detail' });
-  await expect(detail).toContainText('response time observed');
-  await expect(detail).toContainText('codex response record');
-  await expect(detail).toContainText('inferred export turn join');
-  await expect(detail).toContainText('Unknown');
-  await expect(detail.getByRole('link', { name: 'Source card evidence' })).toBeVisible();
+  await expect(explorer.getByRole('region', { name: 'Comparison', exact: true })).toContainText('Priced responses');
+  await explorer.getByRole('button', { name: 'Explore B' }).click();
+  await expect(explorer.getByLabel('Window totals')).not.toContainText('19,774');
+  await explorer.getByRole('button', { name: 'Explore A' }).click();
+
+  const models = (await (await get(`${callsPath(project)}/explore?${windowQuery}&group=model`)).json()).groups;
+  const [a, b] = models.filter((model: { key: string }) => model.key !== 'unknown');
+  await openCompare();
+  await compare.selectOption('model');
+  await explorer.getByRole('searchbox', { name: 'Model', exact: true }).fill(a.key);
+  await explorer.getByLabel('Comparison model').fill(b.key);
+  await explorer.getByRole('button', { name: 'Apply filters' }).click();
+  await expect(explorer.getByLabel('Window totals')).toContainText(a.totals.calls.toLocaleString('en-US'));
+  await explorer.getByRole('button', { name: 'Explore B' }).click();
+  await expect(explorer.getByLabel('Window totals')).toContainText(b.totals.calls.toLocaleString('en-US'));
+  await openCompare();
+  await compare.selectOption('');
+  if (!await explorer.getByRole('searchbox', { name: 'Model', exact: true }).isVisible()) await dimensions.click();
+  await explorer.getByRole('searchbox', { name: 'Model', exact: true }).clear();
+
+  for (const [device, viewport] of [
+    ['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }],
+  ] as const) {
+    await page.setViewportSize(viewport);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      if (!await explorer.getByRole('combobox', { name: 'Group by' }).isVisible()) await scopeToggle.click();
+      await explorer.getByRole('combobox', { name: 'Group by' }).selectOption('kind');
+      await explorer.getByRole('button', { name: 'Apply filters' }).click();
+      await expect(explorer.getByLabel('Window totals')).toContainText('19,774');
+      const colours = await explorer.locator('.bar > span').filter({ visible: true }).first().evaluate(mark =>
+        [getComputedStyle(mark).backgroundColor, getComputedStyle(mark.parentElement!).backgroundColor] as const);
+      expect(contrastRatio(...colours)).toBeGreaterThanOrEqual(3);
+      await capture(page, explorer.getByRole('heading', { name: 'Model Calls' }), results, `explorer-${device}-${theme}`, explorer);
+      if (device === 'phone')
+        await capture(page, explorer.getByRole('heading', { name: 'Activity over time' }), results, `explorer-timeline-${device}-${theme}`, explorer);
+      await explorer.getByRole('button', { name: /^Wait 4,592 responses/ }).click();
+      await expect(explorer.getByRole('heading', { name: 'Cards in selection' })).toBeVisible();
+      await expect(explorer.getByRole('navigation', { name: 'Model Calls selection' })).toContainText('Wait');
+      await explorer.getByRole('button', { name: 'Scope', exact: true }).click();
+
+      await explorer.locator('summary').filter({ hasText: 'Time buckets and drill-down' }).click();
+      const bucket = explorer.getByLabel('Call timeline').getByRole('button').first();
+      await bucket.focus();
+      await page.keyboard.press('Enter');
+      await expect(explorer.getByRole('navigation', { name: 'Model Calls selection' })).toContainText('Bucket +0 h');
+      await explorer.getByRole('button', { name: 'Scope', exact: true }).click();
+      await explorer.locator('summary').filter({ hasText: 'Time buckets and drill-down' }).click();
+
+      await explorer.getByLabel('Remove waits and status checks').check();
+      await explorer.getByRole('button', { name: 'Calculate', exact: true }).click();
+      const scenario = explorer.getByRole('region', { name: 'Scenario result' });
+      await expect(scenario).toContainText('5,516 responses removed');
+      await expect(scenario).toContainText('-729,393,762 tokens');
+      await expect(scenario).toContainText('0 of 19,774 responses comparable');
+      if (device === 'desktop' && theme === 'light')
+        await capture(page, scenario, results, 'explorer-scenario', explorer);
+
+      if (!await explorer.getByLabel('Card key').isVisible()) await scopeToggle.click();
+      await explorer.getByRole('combobox', { name: 'Group by' }).selectOption('card');
+      await explorer.getByLabel('Card key').fill('AGT-4249');
+      await explorer.getByRole('button', { name: 'Apply filters' }).click();
+      await explorer.getByRole('button', { name: /^AGT-4249/ }).click();
+      await explorer.getByRole('button', { name: /^Run 1 / }).click();
+      await explorer.getByRole('button', { name: /^Response 1 / }).click();
+      const detail = explorer.getByRole('region', { name: 'Response detail' });
+      await expect(detail).toContainText('response time observed');
+      await expect(detail).toContainText('codex response record');
+      await expect(detail).toContainText('inferred export turn join');
+      await expect(detail.getByRole('link', { name: 'Source card evidence' })).toBeVisible();
+      if (device === 'phone' && theme === 'dark') {
+        await capture(page, detail.getByRole('heading', { name: 'Response 1' }), results, 'explorer-receipt-phone-dark', explorer);
+        await page.reload();
+        await expect(detail).toContainText('response time observed');
+        expect(page.url()).toContain('snapshot');
+      }
+      if (!await explorer.getByLabel('Card key').isVisible()) await scopeToggle.click();
+      await explorer.getByLabel('Card key').clear();
+    }
+  }
+
+  await explorer.locator('summary').filter({ hasText: 'Saved scopes' }).click();
+  await explorer.getByLabel('Scope name').fill('Measured night receipt');
+  await explorer.getByRole('button', { name: 'Save current scope' }).click();
+  await expect(explorer.getByRole('status')).toContainText('Scope saved in this browser.');
+  await explorer.getByRole('button', { name: 'Measured night receipt', exact: true }).click();
+  await expect(explorer.getByRole('button', { name: /^AGT-4249/ })).toBeVisible();
 
   const group = await (await get(`${callsPath(project)}/query?${windowQuery}&card=AGT-4249&run=1`)).json();
   const id = group.responses.find((response: { ordinal: number }) => response.ordinal === 1).id;
@@ -84,20 +180,19 @@ test('Model Calls drills from the measured night to a response in an isolated Ta
     expect(response.status()).toBe(403);
   }
 
-  const results = process.env.JOB_RESULTS_DIR ?? 'test-results';
-  mkdirSync(results, { recursive: true });
-  for (const [device, viewport] of [
-    ['desktop', { width: 1440, height: 900 }],
-    ['phone', { width: 390, height: 844 }],
-  ] as const) {
-    await page.setViewportSize(viewport);
-    for (const theme of ['light', 'dark'] as const) {
-      await setTheme(page, theme);
-      await detail.getByRole('heading', { name: 'Response 1' }).scrollIntoViewIfNeeded();
-      expect(await explorer.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
-      await page.screenshot({ path: join(results, `model-calls-${device}-${theme}--real.png`) });
-    }
+  for (const route of ['explore', 'what-if']) {
+    const response = await request.fetch(`${source}${callsPath(project)}/${route}?${windowQuery}`, {
+      headers: { ...headers, 'X-Studio-Session-Token': restrictedSession! },
+      ...(route === 'what-if' ? { method: 'POST', data: { fromMs: Date.parse(from + 'Z'), untilMs: Date.parse(until + 'Z'), removeWaiting: true } } : {}),
+    });
+    expect(response.status()).toBe(403);
   }
+  const ownScope = await request.post(`${source}${callsPath(otherProject)}/what-if`, {
+    headers: { ...headers, 'X-Studio-Session-Token': restrictedSession! },
+    data: { fromMs: Date.parse(from + 'Z'), untilMs: Date.parse(until + 'Z'), removeWaiting: true },
+  });
+  expect(ownScope.status()).toBe(200);
+  expect((await ownScope.json()).baseline.calls).toBe(0);
   expect(unexpectedErrors).toEqual([]);
 });
 
@@ -170,3 +265,10 @@ test('Model Calls shows a priced creation response alongside unsplit coverage', 
     }
   }
 });
+
+
+async function capture(page: Page, anchor: Locator, results: string, name: string, explorer: Locator): Promise<void> {
+  await anchor.evaluate(element => element.scrollIntoView({ block: 'start' }));
+  expect(await explorer.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.screenshot({ path: join(results, name + (process.env.MODEL_CALL_CAPTURE_SUFFIX ?? '') + '.png') });
+}

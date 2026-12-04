@@ -45,6 +45,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                 command.CommandText = ModelCallSchema.Create
                     + (version < 3 ? ModelCallSchema.AddPricingFacts : "")
                     + (version < 6 ? ModelCallSchema.AddReconciliation : "")
+                    + (version < 7 ? ModelCallSchema.AddExplorer : "")
                     + $"PRAGMA user_version = {ModelCallSchema.Version};";
                 await command.ExecuteNonQueryAsync(ct);
                 transaction.Commit();
@@ -339,19 +340,25 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
 
     private const string ScopedCalls = CallRevisions + " " + CurrentPrices + " " + ProjectFilter;
 
-    private const string WindowFilter = """
-        AND c.happened_at_ms >= $from AND c.happened_at_ms < $until
-        AND ($card IS NULL OR c.card = $card)
-        AND ($run IS NULL OR c.run = $run)
-        AND NOT EXISTS (
-            SELECT 1 FROM codex_live_call live
-            JOIN model_call canonical ON canonical.id = live.call_id
-            WHERE live.historical_id = c.id
-              AND canonical.workspace_id = c.workspace_id AND canonical.project_id = c.project_id
-              AND canonical.happened_at_ms >= $from AND canonical.happened_at_ms < $until
+    private const string WindowFilter = WindowBounds + " " + AliasBounds + " " + """
               AND ($card IS NULL OR canonical.card = $card)
               AND ($run IS NULL OR canonical.run = $run)
         )
+        """;
+
+    private const string WindowBounds = """
+        AND c.happened_at_ms >= $from AND c.happened_at_ms < $until
+        AND ($card IS NULL OR c.card = $card)
+        AND ($run IS NULL OR c.run = $run)
+        """;
+
+    private const string AliasBounds = """
+        AND NOT EXISTS (
+            SELECT 1 FROM codex_live_call owner
+            JOIN model_call canonical ON canonical.id = owner.call_id
+            WHERE owner.historical_id = c.id
+              AND canonical.workspace_id = c.workspace_id AND canonical.project_id = c.project_id
+              AND canonical.happened_at_ms >= $from AND canonical.happened_at_ms < $until
         """;
 
     // Cache and reasoning are subsets. Use them as lower bounds when the corresponding totals are absent.
@@ -384,7 +391,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
     }
 
     public async Task<ModelCallWindow> QueryAsync(ProjectDto project, long fromMs, long untilMs,
-        string? card, int? run, string? cursor, CancellationToken ct, bool includeWaitCounts = false)
+        string? card, int? run, string? cursor, CancellationToken ct, bool includeWaitCounts = false, ExplorerScope? explorer = null)
     {
         var (afterMs, afterId) = cursor is null ? (0L, "") : DecodeCursor(cursor);
         await readers.WaitAsync(ct);
@@ -392,14 +399,21 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
         {
             await using var connection = await OpenReadAsync(ct);
             if (connection is null) return new ModelCallWindow(new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, null), [], null, [], null,
-                includeWaitCounts ? new(0, 0, []) : null);
+                includeWaitCounts ? new(0, 0, []) : null,
+                Explorer: explorer is null ? null : EmptyExplorer(explorer, fromMs, untilMs));
             using var transaction = connection.BeginTransaction(deferred: true);
-            SqliteCommand WindowCommand(string sql) => Command(connection, transaction, sql,
+            var filteredCalls = explorer is null ? ScopedCalls + " " + WindowFilter : ExplorerCalls(explorer);
+            SqliteCommand WindowCommand(string sql) => BindExplorer(explorer, Command(connection, transaction, sql,
                 ("$workspace", project.WorkspaceId), ("$project", project.ProjectId), ("$from", fromMs),
-                ("$until", untilMs), ("$card", card), ("$run", run));
+                ("$until", untilMs), ("$card", card), ("$run", run), ("$atom", AtomMs(fromMs, untilMs))));
+
+            var coverageSnapshot = explorer is null ? null
+                : await ReadExplorerCoverageAsync(connection, transaction, project, explorer, fromMs, untilMs,
+                    filteredCalls, WindowCommand, run is null && explorer.Bucket is null && explorer.Series,
+                    ct);
 
             ModelCallTotals totals;
-            await using (var summary = WindowCommand($"SELECT {Totals} {ScopedCalls} {WindowFilter};"))
+            await using (var summary = WindowCommand($"SELECT {Totals} {filteredCalls};"))
             await using (var row = await summary.ExecuteReaderAsync(ct))
             {
                 await row.ReadAsync(ct);
@@ -420,17 +434,22 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
             {
                 var responses = new List<ModelCallRow>();
                 await using var command = WindowCommand($"""
-                    SELECT c.id, c.ordinal, c.happened_at_ms, r.kind, r.total_tokens, {PriceStatus}, {KnownTokens}
-                    {ScopedCalls} {WindowFilter}
+                    SELECT c.id, c.ordinal, c.happened_at_ms, r.kind, r.total_tokens, {PriceStatus}, {KnownTokens},
+                           r.revision, COALESCE(p.price_revision, 1), {PriceNanos}
+                    {filteredCalls}
                     AND (c.happened_at_ms, c.id) > ($after, $afterId)
+                    {(explorer?.SelectedResponse is null ? "" : "AND c.id = $selected")}
                     ORDER BY c.happened_at_ms, c.id LIMIT {ResponseLimit + 1};
                     """);
+                if (explorer?.SelectedResponse is { } selected) command.Parameters.AddWithValue("$selected", selected);
                 command.Parameters.AddWithValue("$after", afterMs);
                 command.Parameters.AddWithValue("$afterId", afterId);
                 await using var rows = await command.ExecuteReaderAsync(ct);
                 while (await rows.ReadAsync(ct))
                     responses.Add(new ModelCallRow(rows.GetString(0), rows.GetInt32(1), rows.GetInt64(2),
-                        rows.GetString(3), Long(rows, 4), rows.GetString(5), Long(rows, 6)));
+                        rows.GetString(3), Long(rows, 4), rows.GetString(5), Long(rows, 6),
+                        explorer is null ? null : rows.GetInt32(7), explorer is null ? null : rows.GetInt32(8),
+                        explorer is null ? null : Usd(rows, 9)));
                 string? next = null;
                 if (responses.Count > ResponseLimit)
                 {
@@ -438,16 +457,18 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                     next = Convert.ToBase64String(Encoding.ASCII.GetBytes(
                         FormattableString.Invariant($"{responses[^1].HappenedAtMs}:{responses[^1].Id}")));
                 }
-                return new ModelCallWindow(totals, [], null, responses, next);
+                return new ModelCallWindow(totals, [], null, responses, next, Explorer: coverageSnapshot);
             }
 
-            var groupKey = card is null ? "c.card" : "c.run";
+            var groupKey = explorer?.Group is { } dimension ? ExplorerDimensions[dimension]
+                : card is null ? "c.card" : "c.run";
+            var ranking = explorer?.Rank == "usd" ? $"SUM({PriceNanos})" : $"COALESCE(SUM({KnownTokens}), 0)";
             var groups = new List<ModelCallGroup>();
             var remaining = totals;
             await using (var command = WindowCommand($"""
                 SELECT CAST({groupKey} AS TEXT), {Totals}
-                {ScopedCalls} {WindowFilter}
-                GROUP BY {groupKey} ORDER BY COALESCE(SUM({KnownTokens}), 0) DESC, {groupKey} LIMIT {GroupLimit};
+                {filteredCalls}
+                GROUP BY {groupKey} ORDER BY {ranking} DESC, {groupKey} LIMIT {GroupLimit};
                 """))
             await using (var rows = await command.ExecuteReaderAsync(ct))
             {
@@ -455,13 +476,14 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                 {
                     var group = ReadTotals(rows, 1);
                     var key = rows.GetString(0);
-                    var label = card is null && key == SharedOneShotCard ? "Shared project work"
-                        : card is not null ? InvocationRunLabel(int.Parse(key, CultureInfo.InvariantCulture)) : null;
+                    var label = groupKey == "c.card" && key == SharedOneShotCard ? "Shared project work"
+                        : groupKey == "c.run" ? InvocationRunLabel(int.Parse(key, CultureInfo.InvariantCulture)) : null;
                     groups.Add(new ModelCallGroup(key, group, label));
                     remaining = Subtract(remaining, group);
                 }
             }
             ModelCallOneShotCoverage? coverage = null;
+            if (explorer is null || !explorer.HasDimensions)
             await using (var command = WindowCommand($"""
                 SELECT COUNT(CASE WHEN granularity = 'turn' THEN 1 END),
                        COUNT(CASE WHEN granularity = 'usage-gap' OR json_extract(source_json, '$.Truncated') = 1 THEN 1 END),
@@ -478,7 +500,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                     coverage = new(row.GetInt64(0), row.GetInt64(1), row.GetInt64(2));
             }
             return new ModelCallWindow(totals, groups, remaining.Calls == 0 ? null : remaining, [], null,
-                OneShotCoverage: coverage);
+                OneShotCoverage: coverage, Explorer: coverageSnapshot);
         }
         finally { readers.Release(); }
     }
@@ -543,15 +565,25 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
             a.PricedCalls == b.PricedCalls ? null : (a.ListUsd ?? 0) - (b.ListUsd ?? 0),
             a.UnclassifiedInput - b.UnclassifiedInput, a.WorkCalls - b.WorkCalls);
 
-    public async Task<ModelCallDetail?> DetailAsync(ProjectDto project, string id, CancellationToken ct, int? usageRevision = null, int? priceRevision = null)
+    public async Task<ModelCallDetail?> DetailAsync(ProjectDto project, string id, CancellationToken ct,
+        int? usageRevision = null, int? priceRevision = null, string? snapshot = null)
     {
         if (!IsCallId(id)) return null;
+        if (snapshot is not null && !Matches(snapshot, "[0-9]+[.][0-9]+"))
+            throw new ArgumentException("Choose a valid Model Calls snapshot.");
         await readers.WaitAsync(ct);
         try
         {
             await using var connection = await OpenReadAsync(ct);
-            if (connection is null) return null;
-            await using var command = Command(connection, null, $"""
+            if (connection is null)
+            {
+                CheckedSnapshot(new(Snapshot: snapshot), 0, 0);
+                return null;
+            }
+            using var transaction = snapshot is null ? null : connection.BeginTransaction(deferred: true);
+            if (transaction is not null)
+                await ReadExplorerSnapshotAsync(connection, transaction, project, new(Snapshot: snapshot), ct);
+            await using var command = Command(connection, transaction, $"""
                 SELECT c.id, c.card, c.task_id, c.run, c.ordinal, c.happened_at_ms,
                        (EXISTS(SELECT 1 FROM model_call_alias a WHERE a.call_id = c.id)
                          OR EXISTS(SELECT 1 FROM codex_live_call l WHERE l.call_id = c.id AND l.response_alias IS NOT NULL)),

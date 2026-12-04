@@ -13,7 +13,7 @@ p, dt, .row span {
   color: var(--studio-text-secondary);
 }
 
-.scope, .metrics, .token-classes {
+.scope, .metrics {
   display: flex;
   flex-wrap: wrap;
   gap: var(--studio-spacing-3);
@@ -63,11 +63,6 @@ button:focus-visible, input:focus-visible, select:focus-visible, a:focus-visible
   border-radius: var(--studio-radius-sm);
   background: var(--studio-bg-elevated);
   column-gap: var(--studio-spacing-5);
-}
-
-.token-classes div {
-  display: flex;
-  gap: var(--studio-spacing-1);
 }
 
 .metrics dd {
@@ -137,5 +132,106 @@ ul {
   .outline:has([aria-current='true']) {
     max-height: 18rem;
     overflow-y: auto;
+  }
+}
+
+summary {
+  padding-block: var(--studio-spacing-2);
+  cursor: pointer;
+}
+
+details > .scope {
+  padding-block: var(--studio-spacing-2);
+}
+
+button[disabled] {
+  cursor: default;
+  opacity: 0.6;
+}
+
+button[aria-pressed='true'] {
+  border-color: var(--studio-accent);
+  background: var(--studio-bg-selected);
+}
+
+.actions, .crumbs, .section-heading, .other, .axis, .applied-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--studio-spacing-2);
+}
+
+.crumbs {
+  margin-block: var(--studio-spacing-2);
+  overflow-wrap: anywhere;
+}
+
+.applied-filters:empty {
+  display: none;
+}
+
+.section-block, .comparison {
+  min-width: 0;
+  padding-block: var(--studio-spacing-3);
+  border-block-start: 1px solid var(--studio-border);
+}
+
+.section-heading, .axis {
+  justify-content: space-between;
+}
+
+.insight {
+  padding: var(--studio-spacing-2);
+  background: var(--studio-bg-elevated);
+  border-radius: var(--studio-radius-sm);
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin-block: var(--studio-spacing-2);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+th, td {
+  padding: var(--studio-spacing-2);
+  text-align: end;
+  border-block-end: 1px solid var(--studio-border);
+}
+
+th:first-child {
+  text-align: start;
+  width: 35%;
+}
+
+.assumptions {
+  padding-inline-start: var(--studio-spacing-4);
+  list-style: disc;
+}
+
+.check {
+  display: flex;
+  align-items: center;
+}
+
+.other {
+  padding: var(--studio-spacing-2);
+  justify-content: space-between;
+  color: var(--studio-fg-muted);
+}
+
+.row {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .drill {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  th, td {
+    padding: var(--studio-spacing-1);
   }
 }

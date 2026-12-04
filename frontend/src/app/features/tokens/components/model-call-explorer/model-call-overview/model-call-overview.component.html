@@ -1,0 +1,140 @@
+@let a = baseline();
+@let activeWindow = active();
+@let totals = activeWindow.totals;
+@if (comparison(); as b) {
+  <section class="comparison" aria-label="Comparison">
+    <h3>Comparison</h3>
+    <p class="coverage">A · {{ from() | date:'MMM d, HH:mm':'UTC' }} to {{ until() | date:'MMM d, HH:mm':'UTC' }} UTC
+      · B · {{ comparisonFrom() ?? from() | date:'MMM d, HH:mm':'UTC' }} to
+      {{ (comparisonFrom() ?? from()) + until() - from() | date:'MMM d, HH:mm':'UTC' }} UTC</p>
+    <table>
+      <thead><tr><th scope="col">Measure</th><th scope="col">{{ modelA() ? "A · " + modelA() : "A" }}</th>
+        <th scope="col">{{ modelB() ? "B · " + modelB() : "B" }}</th><th scope="col">Change</th></tr></thead>
+      <tbody>
+        @for (item of measures; track item.key) {
+          @let before = a.totals[item.key];
+          @let after = b.totals[item.key];
+          <tr>
+            <th scope="row">{{ item.label }}</th>
+            <td>{{ (before | number:'1.0-6') ?? 'Unavailable' }}</td>
+            <td>{{ (after | number:'1.0-6') ?? 'Unavailable' }}</td>
+            <td>
+              @if (before !== null && after !== null) {
+                {{ after - before | number:'1.0-6' }}
+                @if (before !== 0) { <small>({{ 100 * (after - before) / before | number:'1.1-1' }}%)</small> }
+              } @else { Unavailable }
+            </td>
+          </tr>
+        }
+        <tr><th scope="row">Priced responses</th><td>{{ a.totals.pricedCalls | number }} / {{ a.totals.calls | number }}</td>
+          <td>{{ b.totals.pricedCalls | number }} / {{ b.totals.calls | number }}</td><td> </td></tr>
+      </tbody>
+    </table>
+    <sui-segmented-control [options]="compareOptions" [value]="side()" ariaLabel="Comparison scope"
+      (valueChange)="selectSide.emit($event)" />
+  </section>
+}
+
+<dl class="metrics" aria-label="Window totals">
+  <div><dt>Responses</dt><dd>{{ totals.calls | number }}</dd></div>
+  <div><dt>Known tokens</dt><dd>{{ totals.tokens | number }}</dd></div>
+  <div><dt>Waits</dt><dd>{{ totals.waits | number }}</dd></div>
+  <div><dt>Status checks</dt><dd>{{ totals.statusChecks | number }}</dd></div>
+  <div><dt>Priced subtotal</dt>
+    <dd>{{ totals.listUsd === null ? 'Unavailable' : '$' + (totals.listUsd | number:'1.2-6') }}</dd>
+  </div>
+</dl>
+<p class="coverage">{{ totals.pricedCalls | number }} of {{ totals.calls | number }} responses priced
+  · {{ totals.unpricedTokens | number }} known tokens unpriced
+  · {{ totals.missingUsage | number }} responses with incomplete token totals</p>
+
+@if (activeWindow.explorer; as evidence) {
+  <p class="coverage">Provider points
+    @if (evidence.callsWithPoints === 0) { unavailable }
+    @for (group of evidence.providerPoints; track group.unit) {
+      · {{ group.amount | number:'1.0-9' }} {{ group.unit }} across {{ group.calls | number }} responses
+    }
+    · {{ evidence.callsWithPoints | number }} of {{ totals.calls | number }} responses with attributable points</p>
+  @if (evidence.detailFromMs > activeFrom()) {
+    <p>Response details are unavailable before {{ evidence.detailFromMs | date:'yyyy-MM-dd HH:mm':'UTC' }} UTC.
+      This view uses retained calls. Daily rollups have separate coverage.</p>
+  }
+}
+@if (activeWindow.oneShotCoverage; as coverage) {
+  <p class="coverage">One-shot coverage · {{ coverage.turnReceipts | number }} unsplit turn receipts
+    · {{ coverage.sessionReceipts ?? 0 | number }} unsplit session receipts · {{ coverage.usageGaps | number }} usage gaps</p>
+}
+
+@if (chart().length) {
+  <div class="analysis-grid">
+    <section class="section-block" aria-label="Call timeline">
+      <div class="section-heading">
+        <h3>Activity over time</h3>
+        <label>Measure
+          <select #selectedMeasure [value]="actualMeasure()"
+            (change)="measure.set(selectedMeasure.value === 'calls' ? 'calls' : 'listUsd')">
+            <option value="calls">Responses</option>
+            <option value="listUsd" [disabled]="!a.totals.pricedCalls && !comparison()?.totals?.pricedCalls">List USD</option>
+          </select>
+        </label>
+      </div>
+      <p class="coverage">{{ a.explorer!.atomMs / 3600000 | number }} hour buckets · UTC
+        @if (comparison()) { · Left bar A · right bar B · aligned by elapsed time }
+        @if (actualMeasure() === 'calls') { · Outlined segment shows waits and status checks }
+      </p>
+      <p class="coverage">Scale {{ max() | number:'1.0-6' }} {{ actualMeasure() === 'calls' ? 'responses' : 'USD' }}</p>
+      <div class="plot" aria-hidden="true">
+        @for (point of chart(); track point.offset) {
+          <div class="plot-column">
+            @for (measure of (comparison() ? [point.a, point.b] : [point.a]); track $index) {
+              @let amount = value(measure) ?? 0;
+              <div class="bar" [class.secondary-bar]="$index === 1" [style.height.%]="max() ? 100 * amount / max() : 0">
+                @if (actualMeasure() === 'calls' && amount > 0) {
+                  <span [style.height.%]="100 * waiting(measure) / amount"></span>
+                }
+              </div>
+            }
+          </div>
+        }
+      </div>
+      <div class="axis coverage"><span>{{ activeFrom() | date:'MMM d, HH:mm':'UTC' }}</span>
+        <span>{{ activeUntil() | date:'MMM d, HH:mm':'UTC' }}</span></div>
+      <details>
+        <summary>Time buckets and drill-down</summary>
+        <ul>
+          @for (point of chart(); track point.offset) {
+            @let current = side() === 'B' ? point.b : point.a;
+            <li><button type="button" class="row" [attr.aria-current]="bucket() === point.offset ? 'true' : null"
+              [disabled]="!current?.calls" (click)="selectBucket.emit(point.offset)">
+              <strong>{{ activeFrom() + point.offset | date:'MMM d, HH:mm':'UTC' }} UTC</strong>
+              <span>A · {{ (value(point.a) | number:'1.0-6') ?? '—' }} {{ actualMeasure() === 'calls' ? 'responses' : 'USD' }}</span>
+              @if (comparison()) {
+                <span>B · {{ (value(point.b) | number:'1.0-6') ?? '—' }} {{ actualMeasure() === 'calls' ? 'responses' : 'USD' }}</span>
+              }
+            </button></li>
+          }
+        </ul>
+      </details>
+    </section>
+    <section class="section-block" aria-label="Token composition">
+      <h3>Token composition</h3>
+      <dl class="composition">
+        <div><dt>Fresh input</dt><dd>{{ totals.freshInput | number }}</dd></div>
+        <div><dt>Cached input</dt><dd>{{ totals.cachedInput | number }}</dd></div>
+        @if (totals.unclassifiedInput > 0) {
+          <div><dt>Input with unknown cache split</dt><dd>{{ totals.unclassifiedInput | number }}</dd></div>
+        }
+        <div><dt>Output</dt><dd>{{ totals.output | number }}</dd></div>
+      </dl>
+      @if (waitingInsight()) {
+        <p class="insight"><strong>{{ (totals.waits + totals.statusChecks) | number }} wait or status responses</strong>
+          out of {{ totals.calls | number }}. The rule flags at least 10% in scopes with 20 or more responses.
+          {{ totals.pricedCalls | number }} of {{ totals.calls | number }} have list prices.</p>
+      }
+      @if (totals.calls >= 20 && (totals.calls - totals.pricedCalls) / totals.calls >= 0.1) {
+        <p class="insight"><strong>{{ totals.calls - totals.pricedCalls | number }} responses without list prices</strong>
+          out of {{ totals.calls | number }}. The coverage rule flags at least 10% unpriced in scopes with 20 or more responses.</p>
+      }
+    </section>
+  </div>
+}

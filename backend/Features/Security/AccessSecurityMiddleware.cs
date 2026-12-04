@@ -1631,6 +1631,12 @@ public sealed class AccessSecurityMiddleware
         if (path.Equals("/api/token-pricing/calculate", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/token-pricing/what-if", StringComparison.OrdinalIgnoreCase)) return true;
         var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 6
+            && parts[0].Equals("api", StringComparison.OrdinalIgnoreCase)
+            && parts[1].Equals("v1", StringComparison.OrdinalIgnoreCase)
+            && parts[2].Equals("projects", StringComparison.OrdinalIgnoreCase)
+            && parts[4].Equals("model-calls", StringComparison.OrdinalIgnoreCase)
+            && parts[5].Equals("what-if", StringComparison.OrdinalIgnoreCase)) return true;
         return parts.Length >= 4
                && parts[0].Equals("api", StringComparison.OrdinalIgnoreCase)
                && parts[1].Equals("projects", StringComparison.OrdinalIgnoreCase)

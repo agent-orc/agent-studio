@@ -469,7 +469,7 @@
     </section>
   }
   <app-pipeline-token-usage [summary]="pipelinePoll.pipeline()?.tokensByModel ?? null"
-    [showTaskTotal]="showAllRunsTaskTotal()" [analysisProject]="job().projectName" [analysisJobId]="job().id" />
+    [showTaskTotal]="showAllRunsTaskTotal()" [analysisProject]="job().projectName" [analysisJobId]="job().id" [ledgerCard]="job().key ?? null" />
 
   @if (selectedTokenRow(); as tokenRow) {
     <app-overview-step-token-modal
