@@ -137,6 +137,31 @@ settings for a credential with project read access. The ledger must use
 the same project IDs as Studio. This setting enables the model-call reads
 without changing task or authentication ownership.
 
+### Host pipeline and card lifecycle
+
+Under Workspace Settings → Token usage → Model Calls, choose Host pipeline
+for the selected project's execution hosts and steps. Choose Card lifecycle
+with a card key, or follow the lifecycle link from an Explorer card. The
+window remains half-open UTC and keeps its cutoffs and response snapshot on
+drill-down. The Task Server reads these views through the project's
+`model-calls/pipeline` and `model-calls/lifecycle` endpoints.
+
+Provider responses use the Explorer's deduplication and dated price subtotal.
+Invocations and review aspect executions come from the invocation ledger and
+settled reports. Review and gate command intervals are clipped to the window
+and summed as process time, including overlaps. Unsplit usage is coverage.
+Project, window, host and step apply where supported. Response-only filters
+can exclude evidence that has no matching dimension. Retained detail,
+recorded gaps and unknown observations remain visible. Review, gate and
+integration settlements are read from the control store at request time.
+
+Lifecycle entries show the task registration time, observed usage groups and
+settlements. Discovery links use their recorded review attempt and aspect.
+Remediation uses the explicit finding owner or shared bucket. Co-triggers and
+verification links remain visible without charging a response again. The
+waiting hotspot ranks classified evidence by known tokens with a minimum
+sample of ten responses and links to a response in the pinned Explorer.
+
 ### Live Codex calls and coverage
 
 Task Server coding claims capture Codex response usage from the launch's

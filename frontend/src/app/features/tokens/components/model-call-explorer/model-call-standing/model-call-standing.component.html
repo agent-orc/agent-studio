@@ -1,0 +1,167 @@
+<section class="standing" [attr.aria-label]="mode() === 'pipeline' ? 'Host pipeline' : 'Card lifecycle'">
+  <header>
+    @if (mode() === 'pipeline') {
+      <h3>Host pipeline</h3>
+      <p>Provider responses, invocations and settled process time by execution host and step.</p>
+    } @else {
+      <h3>Card lifecycle @if (scope().card) { · {{ scope().card }} }</h3>
+      @if (!scope().card) { <p>Enter a card key in Scope and filters to view its lifecycle.</p> }
+    }
+  </header>
+
+  @if (pending()) { <p role="status">Loading ledger evidence…</p> }
+  @if (error()) { <p role="alert">{{ error() }}</p> }
+  @if (evidence(); as report) {
+    <div class="summary">
+      <div>
+        <span>{{ mode() === 'pipeline' ? 'Window' : 'Lifecycle' }} priced subtotal</span>
+        <strong>{{ report.totals.listUsd === null ? 'No price data' : '$' + (report.totals.listUsd | number:'1.2-9') }}</strong>
+        <span>{{ report.totals.pricedCalls | number }} of {{ report.totals.calls | number }} provider responses priced</span>
+      </div>
+      <div>
+        <span>Known tokens</span><strong>{{ report.totals.tokens | number }}</strong>
+        <span>{{ report.totals.unpricedTokens | number }} unpriced · {{ report.totals.missingUsage | number }} responses with incomplete totals</span>
+      </div>
+      <div>
+        <span>Provider points</span>
+        @for (points of report.providerPoints; track points.unit) {
+          <strong>{{ points.amount | number }} {{ points.unit }}</strong><span>Across {{ points.calls | number }} responses</span>
+        } @empty { <strong>Unknown</strong> }
+      </div>
+    </div>
+    @if (report.detailFromMs > scope().fromMs) {
+      <p>Earlier detail is expired or unavailable before {{ report.detailFromMs | date:'MMM d, yyyy HH:mm':'UTC' }} UTC.</p>
+    }
+    @if (report.captureGaps?.length) {
+      <details>
+        <summary>Recorded capture gaps ({{ report.captureGaps?.length }})</summary>
+        @for (gap of report.captureGaps; track $index) {
+          <p>{{ hostLabel(gap.host) }} · {{ gap.fromMs | date:'MMM d, HH:mm:ss':'UTC' }} to
+            {{ gap.untilMs | date:'MMM d, HH:mm:ss':'UTC' }} UTC</p>
+        }
+      </details>
+    }
+    @if (hotspot(); as hot) {
+      <aside class="hotspot" aria-label="Measured waiting hotspot">
+        <h4>Measured waiting hotspot</h4>
+        <p>{{ title(hot.row) }} on {{ hot.row.host }} · {{ hot.wait.responses | number }} of
+          {{ hot.row.totals!.calls | number }} observed responses · {{ hot.wait.knownTokens | number }} known tokens</p>
+        <p>{{ hot.wait.classifier }} · v1, minimum 10 classified responses, ranked by known tokens</p>
+        <div class="links">
+          <a [href]="link(hot.row, hot.wait.example)">Open example response</a>
+          @if (mode() === 'pipeline') {
+            <a [href]="link(undefined, undefined, true, hot.wait.example.card)">Open {{ hot.wait.example.card }} lifecycle</a>
+          }
+        </div>
+      </aside>
+    }
+
+    @if (mode() === 'pipeline' && hosts().length) {
+      <div class="matrix" tabindex="0" role="region" aria-label="Host by step matrix">
+        <table>
+          <thead>
+            <tr><th scope="col">Execution host</th>
+              @for (step of steps(); track step) { <th scope="col">{{ label(step) }}</th> }
+            </tr>
+          </thead>
+          <tbody>
+            @for (host of hosts(); track host.host) {
+              <tr>
+                <th scope="row">{{ hostLabel(host.host) }}</th>
+                @for (step of steps(); track step) {
+                  @let items = cell(host, step);
+                  <td [class.empty]="!items.length">
+                    <span class="phone-step">{{ label(step) }}</span>
+                    @for (row of items; track $index) {
+                      <ng-container *ngTemplateOutlet="measures; context: { $implicit: row }" />
+                    } @empty { <span class="muted" aria-label="Unknown evidence">·</span> }
+                    @if (items[0]; as sample) {
+                      <div class="cell-links">
+                        <a [href]="link(sample)">Explore {{ label(step) }}</a>
+                        @if (step === 'auto-tag' && sample.example; as creation) {
+                          <a [href]="link(undefined, undefined, true, creation.card)">Open {{ creation.card }} lifecycle</a>
+                        }
+                      </div>
+                    }
+                  </td>
+                }
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else if (mode() === 'lifecycle' && timeline().length) {
+      <ol class="timeline" aria-label="Card timeline and run outline">
+        @for (event of timeline(); track $index) {
+          @let row = event.row;
+          <li>
+            <time [attr.datetime]="(row.lastMs | date:'yyyy-MM-ddTHH:mm:ss.SSS':'UTC') + 'Z'">{{ row.lastMs | date:'MMM d, HH:mm:ss':'UTC' }} UTC</time>
+            <div class="event">
+              <h4>{{ title(row) }}</h4>
+              @if (row.firstMs !== row.lastMs) {
+                <p>{{ row.firstMs | date:'HH:mm:ss':'UTC' }} to {{ row.lastMs | date:'HH:mm:ss':'UTC' }} UTC</p>
+              }
+              <p>{{ hostLabel(row.host) }} @if (row.example) { · Run {{ row.example.run }} }
+                @if (row.provenance?.aspect) { · {{ row.provenance?.aspect }} }
+                @if (row.outcome) { · {{ label(row.outcome) }} }</p>
+              <ng-container *ngTemplateOutlet="measures; context: { $implicit: row }" />
+              @if (row.provenance; as cause) {
+                @let trigger = cause.trigger.cause === 'TechnicalRetry' ? cause.parentTrigger ?? cause.trigger : cause.trigger;
+                @if (trigger.round !== null && trigger.round !== undefined) { <p>Round {{ trigger.round }} · {{ label(cause.trigger.cause) }}</p> }
+                @if (trigger.sharedFindingCost) { <p>Remediation charge · Shared findings</p> }
+                @if (trigger.chargedFindingId) { <p>Remediation charge · {{ trigger.chargedFindingId }}</p> }
+                @if (trigger.findingIds?.length) { <p>Linked findings · {{ trigger.findingIds?.join(', ') }}</p> }
+                @if (cause.coTrigger; as secondary) {
+                  <p>Co-trigger · {{ label(secondary.cause) }}
+                    @if (secondary.findingIds?.length) { · {{ secondary.findingIds?.join(', ') }} }</p>
+                }
+                @if (cause.verificationFindingIds?.length) { <p>Verifies · {{ cause.verificationFindingIds?.join(', ') }}</p> }
+              }
+              @if (row.discoveries?.length) {
+                <p>Shared discovery · {{ row.discoveries?.join(', ') }}</p>
+                @if (discoveryResponse(row); as linked) { <a [href]="link(linked, linked.example)">Open discovery response</a> }
+              }
+              @if (row.example; as example) {
+                <div class="links">
+                  <a [href]="link(row, example)">Open response</a>
+                  <a [href]="link(row)">Explore step</a>
+                </div>
+              }
+            </div>
+            @if (event.cumulative !== null) {
+              <span class="cumulative">Running subtotal <strong>${{ event.cumulative | number:'1.2-9' }}</strong></span>
+            }
+          </li>
+        }
+      </ol>
+    } @else { <p>No evidence recorded in this window. Usage and duration are unknown.</p> }
+    @if (report.other; as other) {
+      <p>Other response groups · {{ other.calls | number }} responses · {{ other.tokens | number }} known tokens ·
+        {{ other.listUsd === null ? 'Unpriced' : '$' + (other.listUsd | number:'1.2-9') }}</p>
+    }
+    @if (report.evidenceTruncated) { <p>Some execution evidence is outside this listing. Narrow the window to see more.</p> }
+    <p class="muted">List prices use dated tariffs. Unsplit usage is shown as coverage. A dot marks unknown evidence. Process time sums observed intervals, including overlaps.</p>
+  }
+</section>
+<ng-template #measures let-row>
+  @if (row.totals; as usage) {
+    <div class="measure">
+      <strong>{{ usage.calls | number }} provider responses</strong>
+      <span>{{ usage.tokens | number }} known tokens · {{ usage.listUsd === null ? 'Unpriced' : '$' + (usage.listUsd | number:'1.2-9') }}</span>
+      @if (usage.waits + usage.statusChecks > 0) { <span>{{ usage.waits + usage.statusChecks | number }} waits / status checks</span> }
+      <small>Response ledger</small>
+    </div>
+  }
+  @if (hasMeasure(row.executions) || hasMeasure(row.processMs) || row.source) {
+    <div class="measure">
+      @if (hasMeasure(row.executions)) { <strong>{{ row.executions | number }} executions</strong> }
+      @if (hasMeasure(row.processMs)) {
+        <strong>{{ row.processMs / 1000 | number:'1.0-3' }} s process time</strong>
+        <span>{{ row.processIntervals | number }} process intervals</span>
+      }
+      @if (row.unsplitReceipts > 0) { <span>{{ row.unsplitReceipts | number }} unsplit receipts</span> }
+      @if (row.usageGaps > 0) { <span>{{ row.usageGaps | number }} usage gaps</span> }
+      <small>{{ row.source }}</small>
+    </div>
+  }
+</ng-template>

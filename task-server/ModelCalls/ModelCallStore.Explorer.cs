@@ -5,6 +5,8 @@ namespace AgentStudio.TaskServer;
 
 internal sealed partial class ModelCallStore
 {
+    // Validated AGT-4375 import fingerprint and its documented runner placement.
+    internal const string MeasuredNight = "236ded960a101c9583169583df5059996e28b222c8a25f6cd52a461406400b9a";
     private const long HourMs = 3_600_000;
     private const string Provenance = "COALESCE(provenance.provenance_json, json_extract(one_shot.source_json, '$.CodingProvenance'))";
 
@@ -12,12 +14,15 @@ internal sealed partial class ModelCallStore
         new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["card"] = "c.card",
-            ["host"] = "COALESCE(stream.host_id, json_extract(one_shot.source_json, '$.HostId'), 'unknown')",
+            ["host"] = $"""
+                COALESCE(stream.host_id, json_extract(one_shot.source_json, '$.HostId'),
+                    CASE WHEN c.fingerprint = '{MeasuredNight}' THEN 'agent-runner-01' END, 'unknown')
+                """,
             ["model"] = "COALESCE(r.model, 'unknown')",
             ["level"] = "COALESCE(r.reasoning_level, 'unknown')",
             ["step"] = $"""
                 COALESCE(json_extract({Provenance}, '$.StepId'), json_extract(one_shot.source_json, '$.Step'),
-                    CASE WHEN stream.id IS NOT NULL THEN 'coding' END, 'unknown')
+                    CASE WHEN stream.id IS NOT NULL OR c.fingerprint = '{MeasuredNight}' THEN 'coding' END, 'unknown')
                 """,
             ["cause"] = $"COALESCE(json_extract({Provenance}, '$.Trigger.Cause'), 'Unknown')",
             ["kind"] = "r.kind",
@@ -46,7 +51,7 @@ internal sealed partial class ModelCallStore
     private static bool ValidExplorerValue(string value) =>
         value.Length is > 0 and <= 128 && !value.Any(char.IsControl);
 
-    private static long AtomMs(long from, long until) => Math.Max(1, (until - from + 48 * HourMs - 1) / (48 * HourMs)) * HourMs;
+    internal static long AtomMs(long from, long until) => Math.Max(1, (until - from + 48 * HourMs - 1) / (48 * HourMs)) * HourMs;
 
     private static string ExplorerCalls(ExplorerScope scope)
     {

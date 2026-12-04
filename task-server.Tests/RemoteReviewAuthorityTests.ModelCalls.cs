@@ -47,9 +47,12 @@ public sealed partial class RemoteReviewAuthorityTests
         var report = PassingReport(claim);
         report = report with
         {
-            Commands = report.Commands.Select(command => command.StepId == step
-                ? command with { ModelUsage = [new(model, 40, 10, 60, 0, false)] }
-                : command).ToArray(),
+            Commands = report.Commands.Select(command => command with
+            {
+                StartedAt = clock.GetUtcNow().UtcDateTime.AddSeconds(-1),
+                FinishedAt = clock.GetUtcNow().UtcDateTime,
+                ModelUsage = command.StepId == step ? [new(model, 40, 10, 60, 0, false)] : null,
+            }).ToArray(),
         };
         var firstReport = await store.ReportReviewAsync(lease.AttemptId, report, reviewer, default);
         var replay = await store.ReportReviewAsync(lease.AttemptId, report, reviewer, default);
@@ -67,6 +70,14 @@ public sealed partial class RemoteReviewAuthorityTests
         var settlement = await store.ReadReviewModelCallSettlementAsync(project, lease.AttemptId, default);
         Assert.NotNull(settlement);
         Assert.Equal("process-span", Assert.Single(settlement.Controls, control => control.StepId == gate.StepId).Kind);
+        var controls = await store.ReadStandingControlsAsync(authority.Project, at - 500, at + 1, null, new(), 0, false, default);
+        var shell = Assert.Single(controls, control => control.Step == gate.StepId);
+        Assert.Equal(500, shell.ProcessMs);
+        Assert.Equal(1, shell.ProcessIntervals);
+        Assert.Null(shell.Executions);
+        var execution = Assert.Single(controls, control => control.Step == step);
+        Assert.Equal(1, execution.Executions);
+        Assert.Null(execution.ProcessMs);
         var reconciled = await ledger.ReconcileReviewModelCallsAsync(authority.Project, settlement, default);
         var comparison = Assert.Single(reconciled.Reconciliation);
         Assert.Equal("counter-match", comparison.Comparison);

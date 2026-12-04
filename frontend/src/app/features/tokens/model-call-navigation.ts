@@ -16,5 +16,5 @@ export function modelCallScopeHash(hash: string, scope: URLSearchParams): string
 }
 
 export function modelCallLink(project: string, card?: string): string {
-  return modelCallScopeHash('', new URLSearchParams(card ? { project, card } : { project }));
+  return modelCallScopeHash('', new URLSearchParams(card ? { project, card, view: 'lifecycle' } : { project }));
 }
