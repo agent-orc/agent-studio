@@ -35,7 +35,16 @@ fixture_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 args=("$@")
 network_operation=0
 for arg in "${args[@]}"; do
-  case "${arg}" in clone|ls-remote|push|fetch) network_operation=1;; esac
+  case "${arg}" in
+    push)
+      if [[ "${PW_E2E_PROFILE:-}" == one-box-publication && "${RUNNER_ROLE:-}" == review ]]; then
+        printf 'Review attempted a push.\n' >> "${fixture_root}/review-push-attempts"
+        exit 1
+      fi
+      network_operation=1
+      ;;
+    clone|ls-remote|fetch) network_operation=1 ;;
+  esac
 done
 if (( network_operation )); then
   workdir="$PWD"
@@ -152,13 +161,35 @@ CLAUDE
 }
 
 first_run_start_runners() {
-  local role runner_id coding_slots review_slots preload cli_dir codex_bin
+  local role runner_id host_id token server coding_slots review_slots preload cli_dir codex_bin
+  local roles=(coding review)
   FIRST_RUN_RUNNER_PIDS=()
-  for role in coding review; do
+  if [[ "${PW_E2E_PROFILE:-}" == one-box-publication ]]; then
+    export GIT_ALLOW_PROTOCOL=file
+    roles+=(integration)
+    SERVER_URL="http://127.0.0.1:${PW_E2E_TASK_PORT}" CLIENT_ID=orchestrator-engine \
+      CLIENT_CREDENTIAL="${PW_E2E_ENGINE_TOKEN}" \
+      dotnet "${REPO_ROOT}/orchestrator-engine/bin/Debug/net10.0/orchestrator-engine.dll" \
+      > "${PW_E2E_WORKSPACE}/engine.log" 2>&1 &
+    FIRST_RUN_RUNNER_PIDS+=("$!")
+  fi
+  for role in "${roles[@]}"; do
+    server="http://127.0.0.1:${PW_E2E_BACKEND_PORT}"
     runner_id="first-run-${role}"
+    host_id=first-run-host
+    token=''
+    if [[ "${PW_E2E_PROFILE:-}" == one-box-publication ]]; then
+      server="http://127.0.0.1:${PW_E2E_TASK_PORT}"
+      case "${role}" in
+        coding) runner_id=distributed-runner token="${PW_E2E_RUNNER_TOKEN}" ;;
+        review) runner_id=distributed-review-runner token="${PW_E2E_REVIEW_TOKEN}" ;;
+        integration) runner_id=distributed-integration-runner token="${PW_E2E_INTEGRATION_TOKEN}" ;;
+      esac
+      host_id="${runner_id}"
+    fi
     coding_slots=0
     review_slots=0
-    if [[ "${role}" == coding ]]; then coding_slots=1; else review_slots=1; fi
+    if [[ "${role}" == coding ]]; then coding_slots=1; elif [[ "${role}" == review ]]; then review_slots=1; fi
     preload=''
     if [[ "${role}" == review ]]; then preload="${PW_E2E_WORKSPACE}/review-cpu-max.so"; fi
     cli_dir="${PW_E2E_WORKSPACE}/bin"
@@ -174,8 +205,8 @@ first_run_start_runners() {
       return 1
     fi
     mkdir -p "${PW_E2E_WORKSPACE}/${role}-work" "${PW_E2E_WORKSPACE}/${role}-state"
-    RUNNER_SERVER_URL="http://127.0.0.1:${PW_E2E_BACKEND_PORT}" \
-    RUNNER_ID="${runner_id}" RUNNER_NAME="${runner_id}" RUNNER_HOSTNAME=first-run-host \
+    RUNNER_SERVER_URL="${server}" RUNNER_AUTH_TOKEN="${token}" \
+    RUNNER_ID="${runner_id}" RUNNER_NAME="${runner_id}" RUNNER_HOSTNAME="${host_id}" \
     RUNNER_ROLE="${role}" RUNNER_CLI_TYPE=codex \
     RUNNER_CODEX_CLI_BIN="${codex_bin}" \
     RUNNER_CLAUDE_CLI_BIN="${cli_dir}/claude" \

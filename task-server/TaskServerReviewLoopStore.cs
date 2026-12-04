@@ -79,6 +79,29 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "runs", "continuation_base_reason", "TEXT", ct);
     }
 
+    private static async Task InitializeReviewedPublicationAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string projectId, string integrationRef,
+        string actorId, DateTime now, CancellationToken ct)
+    {
+        const string aspect = "code-quality";
+        var plan = new ReviewPlanDto(
+            [new ReviewCommandDto("aspect-code-quality", aspect, "codex", [],
+                ExecutionKind: ReviewCommandKinds.AgentAspect, CliType: "codex", Model: "gpt-5.4-mini",
+                Prompt: "Review the proposed delivery for correctness, regressions, and missing verification. "
+                    + "Use the supplied task and diff as evidence. Report blocking findings with file and line citations.")],
+            [aspect], IntegrationRef: integrationRef);
+        await ExecuteAsync(connection, """
+            INSERT INTO project_review_plans(project_id, version, review_policy_hash, plan_json, updated_at, updated_by)
+            VALUES ($project, 1, 'one-box-code-quality-v1', $plan, $now, $actor)
+            ON CONFLICT(project_id) DO NOTHING;
+            INSERT INTO flow_definitions(project_id, version, stages_json, max_reissue_attempts, updated_at)
+            VALUES ($project, 1, $stages, $max_reissues, $now)
+            ON CONFLICT(project_id) DO NOTHING;
+            """, ct, transaction, ("$project", projectId), ("$plan", JsonSerializer.Serialize(plan, ReviewJson)),
+            ("$stages", JsonSerializer.Serialize(new[] { OrchestrationStage.ReviewDecision })),
+            ("$max_reissues", OrchestrationDefaults.MaxReissueAttempts), ("$now", Iso(now)), ("$actor", actorId));
+    }
+
     public async Task<ProjectReviewPlanDto?> GetProjectReviewPlanAsync(string projectId, CancellationToken ct)
     {
         await using var connection = await OpenReadyAsync(ct);

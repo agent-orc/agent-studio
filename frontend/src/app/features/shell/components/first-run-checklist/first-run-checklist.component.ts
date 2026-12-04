@@ -121,7 +121,8 @@ export class FirstRunChecklistComponent implements OnInit, OnDestroy {
     && this.demoRepositoryConfirmed()
     && !this.proof() && !this.creatingProof());
   readonly proofRan = computed(() => this.networkProof()?.attempts.some(attempt =>
-    !!attempt.run.finishedAt && !!attempt.run.resultSha) === true
+    !!attempt.run.finishedAt && (attempt.run.status?.toLowerCase() === 'done' || !!attempt.run.resultSha)) === true
+    || this.proofReviewed()
     || (!!this.proofDetail()?.info
       && this.proofDetail()!.info.state !== '2-ready' && this.proofDetail()!.info.state !== '1-preparation'));
   readonly proofReviewed = computed(() => this.networkProof()?.integrations.some(command => !!command.reviewAttemptId) === true

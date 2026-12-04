@@ -174,6 +174,7 @@ profile (see [monolith hosted services](../../system/architecture/monolith-hoste
 | Gate and post-work claims | `POST /api/v1/gates/claims`, `POST /api/v1/post-work/claims` |
 | Runs | `POST /api/v1/runs/{runId}/reconcile`, `POST .../post-steps/{stepExecutionId}/claim`, `.../complete`, `POST .../lease/renew`, `.../lease/release`, `POST .../result-finalization`, `POST .../completion`, `GET|PUT .../result-handoff`, `GET|POST .../events`, `GET|POST .../artifacts`, `GET .../artifacts/{artifactId}/content` |
 | Reviews | `POST /api/v1/reviews/subjects`, `GET /api/v1/reviews/subjects/{subjectId}`, `GET /api/v1/reviews/attempts/{attemptId}`, `POST .../lease/renew`, `.../report`, `.../cleanup` |
+| Publication | `GET /api/v1/integrations?taskId={taskId}`, `POST /api/v1/integrations/claims`, `POST /api/v1/integrations/{integrationId}/lease/renew`, `POST /api/v1/integrations/{integrationId}/report` |
 | Orchestration | `GET|PUT /api/v1/orchestration/projects/{projectId}/flow-definition`, `GET|POST /api/v1/orchestration/runs`, `GET /api/v1/orchestration/runs/{runId}`, `POST /api/v1/orchestration/claims`, `POST .../lease/renew`, `.../lease/release`, `.../stages/complete` |
 | Management | `GET /api/v1/management/status`, `/outboxes`, `/hosts`, `/audit`, `/invariants`, `/remote-hosts`, `/provider-refusals`, `/migrations/legacy/reports`, `/migrations/legacy/reports/{migrationId}`, `PUT /mode`, `POST /prepare-shutdown`, `/backups`, `/restore`, `/attempts/{runId}/resolve-unknown`, `/remote-hosts/{hostId}/operator-drain`, `/remote-hosts/{hostId}/automatic-drain/clear`, `/migrations/legacy/inventory`, `/migrations/legacy/import` |
 | Retention management | `GET|PUT /api/v1/management/retention/policy`, `GET|PUT|DELETE .../policy/projects/{projectId}`, `POST .../plan`, `POST .../apply`, `GET .../runs[/{id}]`, `GET|POST .../archive/{taskId}`, `POST .../archive/{taskId}/restore` |
@@ -181,6 +182,24 @@ profile (see [monolith hosted services](../../system/architecture/monolith-hoste
 
 Modes are `Normal`, `Draining`, `ReadOnly`, `Maintenance`
 (`contracts/TaskServer.Contracts/ManagementContracts.cs`).
+
+#### Publication executor credentials
+
+Configure the publication executor with its own Runner credential bound to the
+`integration` role. Compose provisions this binding through
+[`BOOTSTRAP_INTEGRATION_RUNNER_ID` and its matching token](../../operations/setup/task-server.md#configuration-and-health).
+Use `runs:claim` to claim an integration command and `runs:write` to renew its
+lease or report its result. All three POST routes require the request body's
+`runnerId` to match the Runner credential's bound identity. A credential with a
+different resolved role receives HTTP 403 with `runner-role-mismatch`. The
+role check still admits legacy bound credentials whose role cannot be resolved,
+subject to the same scope and executor checks.
+
+A claim requires an active executor instance advertising
+`integration-executor`. On installations that require host project policy,
+including the one-box stack, grant that host access to the project in
+**Execution hosts** before it can claim a command. Renewals and new reports
+must carry the current publication lease ID, executor instance, and fence.
 
 #### Allocation acknowledgement for claims
 

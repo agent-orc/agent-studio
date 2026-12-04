@@ -1086,9 +1086,13 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                "/api/v1/integrations/claims", request, ct)
            ?? throw new TaskServerException(500, "Empty integration claim response.");
 
-    public async Task<Contract.PostMergeProjectState> GetPostMergeStateAsync(string projectId,
+    public async Task<Contract.PostMergeProjectState?> GetPostMergeStateAsync(string projectId,
         CancellationToken ct, bool includeRuntimeReaders = false)
     {
+        // Standalone Task Server has no monolith develop containment ledger.
+        // An explicitly configured ledger still has to answer before publishing.
+        if (UsesStandaloneTaskServer && _options?.PostMergeStateUrl is null)
+            return null;
         var path = $"/api/runner/post-merge/projects/{Uri.EscapeDataString(projectId)}";
         if (includeRuntimeReaders) path += "?runtimeReaders=true";
         var url = _options?.PostMergeStateUrl is { } baseUrl ? baseUrl + path : path;
@@ -1105,7 +1109,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         var server = await response.Content.ReadFromJsonAsync<Contract.RuntimeReaderCohort>(TaskServerContractJson, ct);
         if (server is null || !server.Readers.Any(reader => reader.Role == Contract.RuntimeReaderRoles.TaskServer))
             throw new InvalidDataException("Active Task Server identity is unavailable.");
-        var studio = (await GetPostMergeStateAsync(projectId, ct, includeRuntimeReaders: true)).RuntimeReaders
+        var studio = (await GetPostMergeStateAsync(projectId, ct, includeRuntimeReaders: true))?.RuntimeReaders
             ?? throw new InvalidDataException("Active Studio reader cohort is unavailable.");
         return new([.. studio.Readers, .. server.Readers]);
     }

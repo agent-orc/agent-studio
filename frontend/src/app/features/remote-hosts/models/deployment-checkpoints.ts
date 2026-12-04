@@ -31,6 +31,7 @@ export interface RepositoryStatus {
   reviewProviders?: readonly string[] | null;
   requireDifferentHostFailureDomain?: boolean;
   requireHostProjectPolicy?: boolean;
+  requiresIntegrationExecutor?: boolean;
   registration: {
     projectId: string;
     repositoryUrl: string;

@@ -4,7 +4,7 @@ set -eu
 umask 077
 secret_dir=/run/agent-studio-secrets
 mkdir -p "$secret_dir"
-for data_dir in /var/lib/agent-orchestrator/store /var/lib/agent-orchestrator/backup /var/lib/agent-orchestrator/home /data/workspace /data/projects /data/home /var/lib/agent-host; do
+for data_dir in /var/lib/agent-orchestrator/store /var/lib/agent-orchestrator/backup /var/lib/agent-orchestrator/home /data/workspace /data/projects /data/home /var/lib/agent-host /var/lib/agent-studio-review /var/lib/agent-studio-integration; do
     mkdir -p "$data_dir"
     chown 10001:10001 "$data_dir"
 done
@@ -13,7 +13,7 @@ for native_dir in /run/native-auth/coding/claude /run/native-auth/coding/codex /
     chown 10001:10001 "$native_dir"
     chmod 0700 "$native_dir"
 done
-for principal in studio engine runner review_runner; do
+for principal in studio engine runner review_runner integration_runner; do
     role_dir="$secret_dir/$principal"
     mkdir -p "$role_dir"
     chmod 0700 "$role_dir"

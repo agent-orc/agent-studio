@@ -13,6 +13,7 @@ public sealed class TaskServerOptions
     public string? QuotaAdmissionBearerToken { get; set; }
     /// <summary>Require the installation routing authority for coding and agent review claims.</summary>
     public bool ModelRouteAdmissionEnabled { get; set; }
+    public bool UseDefaultReviewedPublication { get; set; }
     public int ReviewCapabilityBlockerMinutes { get; set; } = AgentStudio.OrchestrationDecisions.ReviewCapabilityBlockerPolicy.DefaultMinutes;
     public int MinimumLeaseSeconds { get; set; } = 30;
     public int MaximumLeaseSeconds { get; set; } = 900;

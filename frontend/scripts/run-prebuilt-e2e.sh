@@ -6,7 +6,7 @@ FRONTEND_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 REPO_ROOT="$(cd "${FRONTEND_ROOT}/.." && pwd)"
 if [[ "${PW_E2E_SINGLE_RUN:-0}" != "1" && "$#" -eq 0 ]]; then
   result=0
-  for profile in standard project-registration recovery ref-drift demo owner-day public-demo first-run concept-remote networked-monolith networked-https networked-checkout networked-https-demo operator-cli deploy-lifecycle run-host; do
+  for profile in standard project-registration one-box-publication recovery ref-drift demo owner-day public-demo first-run concept-remote networked-monolith networked-https networked-checkout networked-https-demo operator-cli deploy-lifecycle run-host; do
     PW_E2E_SINGLE_RUN=1 PW_E2E_PROFILE="${profile}" bash "$0" || result=1
   done
   exit "${result}"
@@ -15,6 +15,7 @@ if [[ -z "${PW_E2E_PROFILE:-}" ]]; then
   PW_E2E_PROFILE=standard
   for arg in "$@"; do
     case "${arg}" in
+      *one-box-publication.spec.ts*) PW_E2E_PROFILE=one-box-publication ;;
       *one-box-project-registration.spec.ts*) PW_E2E_PROFILE=project-registration ;;
       *crash-recovery-prompt.spec.ts*|*first-run-checklist.spec.ts*) PW_E2E_PROFILE=recovery ;;
       *first-run-journey.spec.ts*|*first-run-review-host-restart.spec.ts*|*second-project-server-checkout.spec.ts*|*first-run-off-stable-grade.spec.ts*|*first-run-integration-release.spec.ts*) PW_E2E_PROFILE=first-run ;;
@@ -63,13 +64,16 @@ if [[ ! -f "${PUBLISH_DIR}/OrchestratorApi.dll" \
   printf '%s\n' "${CHECKOUT_SHA}" > "${PUBLISH_DIR}/E2E-FINGERPRINT"
   printf '%s\n' "${PUBLISH_CONFIGURATION}" > "${PUBLISH_DIR}/E2E-CONFIGURATION"
 fi
-if [[ "${PW_E2E_PROFILE}" == first-run || "${PW_E2E_PROFILE}" == concept-remote || "${PW_E2E_PROFILE}" == networked-checkout ]]; then
+if [[ "${PW_E2E_PROFILE}" == first-run || "${PW_E2E_PROFILE}" == concept-remote || "${PW_E2E_PROFILE}" == networked-checkout || "${PW_E2E_PROFILE}" == one-box-publication ]]; then
   dotnet publish "${REPO_ROOT}/runner/AgentRunner.csproj" --configuration Release \
     --output "${REPO_ROOT}/runner/bin/e2e-publish" -p:UseSharedCompilation=false
 fi
-if [[ "${PW_E2E_PROFILE}" == project-registration ]]; then
+if [[ "${PW_E2E_PROFILE}" == project-registration || "${PW_E2E_PROFILE}" == one-box-publication ]]; then
   dotnet build "${REPO_ROOT}/task-server/TaskServer.csproj" --configuration Debug
   dotnet build "${REPO_ROOT}/studio-bff/StudioBff.csproj" --configuration Debug
+fi
+if [[ "${PW_E2E_PROFILE}" == one-box-publication ]]; then
+  dotnet build "${REPO_ROOT}/orchestrator-engine/OrchestratorEngine.csproj" --configuration Debug
 fi
 if [[ ! -f "${FRONTEND_ROOT}/dist/frontend/browser/index.html" || "$(cat "${FRONTEND_ROOT}/dist/frontend/browser/.source-sha" 2>/dev/null || true)" != "${CHECKOUT_SHA}" ]]; then
   npm --prefix "${FRONTEND_ROOT}" run build
@@ -81,7 +85,7 @@ if [[ "$(bash "${REPO_ROOT}/scripts/e2e-source-fingerprint.sh")" != "${CHECKOUT_
 fi
 
 port_count=2
-if [[ "${PW_E2E_PROFILE}" == project-registration ]]; then port_count=5; fi
+if [[ "${PW_E2E_PROFILE}" == project-registration || "${PW_E2E_PROFILE}" == one-box-publication ]]; then port_count=5; fi
 PORTS="$(node "${REPO_ROOT}/scripts/find-free-port.mjs" --count "${port_count}")"
 read -r PW_E2E_BACKEND_PORT PW_E2E_FRONTEND_PORT PW_E2E_TASK_PORT PW_E2E_BFF_PORT PW_E2E_GIT_PORT <<< "${PORTS}"
 PW_E2E_WORKSPACE="$(mktemp -d "${TMPDIR:-/tmp}/studio-e2e-XXXXXX")"
@@ -106,9 +110,12 @@ fi
 export PW_BACKEND_URL="http://127.0.0.1:${PW_E2E_BACKEND_PORT}"
 export DEV_PORT="${PW_E2E_BACKEND_PORT}"
 export PW_PREBUILT=1
-if [[ "${PW_E2E_PROFILE}" == project-registration ]]; then
+if [[ "${PW_E2E_PROFILE}" == project-registration || "${PW_E2E_PROFILE}" == one-box-publication ]]; then
   export PW_E2E_TASK_PORT PW_E2E_BFF_PORT PW_E2E_GIT_PORT
   export PW_E2E_EDGE_TOKEN="$(openssl rand -hex 32)" PW_E2E_RUNNER_TOKEN="$(openssl rand -hex 32)" PW_E2E_OWNER_CODE="$(openssl rand -hex 32)"
+fi
+if [[ "${PW_E2E_PROFILE}" == one-box-publication ]]; then
+  export PW_E2E_REVIEW_TOKEN="$(openssl rand -hex 32)" PW_E2E_INTEGRATION_TOKEN="$(openssl rand -hex 32)" PW_E2E_ENGINE_TOKEN="$(openssl rand -hex 32)"
 fi
 export PW_E2E_TEST_START_MS="$(node -p 'Date.now()')"
 
