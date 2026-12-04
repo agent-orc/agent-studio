@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TaskServer.Contracts.GitHubApp;
 
 namespace AgentRunner.WorkContainers;
@@ -21,7 +22,14 @@ public sealed record WorkContainerAttempt(
     string RepositorySource,
     string ExactSha,
     IReadOnlyList<string> Command,
-    IReadOnlyDictionary<string, string>? Environment = null);
+    IReadOnlyDictionary<string, string>? Environment = null)
+{
+    public WorkContainerSourceLineage? SourceLineage { get; init; }
+    public bool PrepareProject { get; init; }
+}
+
+public sealed record WorkContainerSourceLineage(
+    string WorkBranch, string IntegrationRef, string? DeliverySha, string? IntegrationSha);
 
 public sealed record WorkContainerMount(string Type, string Source, string Target, bool ReadOnly);
 
@@ -66,6 +74,7 @@ public static class WorkContainerLaunchPlanner
 
     /// <summary>Exit code the entry script returns when HEAD is not the expected SHA.</summary>
     public const int ShaMismatchExitCode = 86;
+    public const int PreparationFailedExitCode = 88;
 
     private static readonly Regex Sha = new("^(?:[0-9a-f]{40}|[0-9a-f]{64})$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
     private static readonly Regex Key = new("^[a-z0-9][a-z0-9._-]{0,127}$", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -78,8 +87,10 @@ public static class WorkContainerLaunchPlanner
     /// SM-11: caches are per repository. One shared mirror volume would show
     /// every attempt the mirrors, and so the source, of every other project.
     /// </summary>
+    internal static readonly string[] SeedNames = ["npm", "nuget", "playwright", "repo"];
+
     public static string CacheVolume(string cache, string repositoryKey, int version)
-        => $"agent-cache-{cache}-{repositoryKey}-v{version}";
+        => $"agent-seed-{cache}-{repositoryKey}-v{version}";
 
     public static WorkContainerLaunchPlan Plan(
         WorkContainerAttempt attempt, string image, WorkContainerLimits limits, WorkContainerSettings settings,
@@ -106,13 +117,9 @@ public static class WorkContainerLaunchPlanner
             [WorkContainerIdentity.UidLabel] = uidText,
         };
 
-        var mounts = new List<WorkContainerMount>
-        {
-            new("volume", stem, WorkDirectory, false),
-            new("volume", CacheVolume("npm", attempt.RepositoryKey, settings.CacheVersion), "/cache/npm", false),
-            new("volume", CacheVolume("nuget", attempt.RepositoryKey, settings.CacheVersion), "/cache/nuget", false),
-            new("volume", CacheVolume("repo", attempt.RepositoryKey, settings.CacheVersion), "/cache/repo", false),
-        };
+        var mounts = new List<WorkContainerMount> { new("volume", stem, WorkDirectory, false) };
+        mounts.AddRange(SeedNames.Select(name =>
+            new WorkContainerMount("volume", CacheVolume(name, attempt.RepositoryKey, settings.CacheVersion), $"/cache/{name}", true)));
         var source = attempt.RepositorySource;
         if (Path.IsPathRooted(source))
         {
@@ -124,34 +131,29 @@ public static class WorkContainerLaunchPlanner
         var environment = new SortedDictionary<string, string>(StringComparer.Ordinal)
         {
             ["HOME"] = $"{WorkDirectory}/home",
-            ["npm_config_cache"] = "/cache/npm",
-            ["NUGET_PACKAGES"] = "/cache/nuget",
             ["DOTNET_CLI_HOME"] = $"{WorkDirectory}/home",
             ["DOTNET_PROCESSOR_COUNT"] = limits.ProcessorHint.ToString(CultureInfo.InvariantCulture),
             ["AGENT_SECRET_DIR"] = SecretDirectory,
-            ["AGENT_EXPECTED_SHA"] = attempt.ExactSha,
-            ["AGENT_REPOSITORY_KEY"] = attempt.RepositoryKey,
-            ["AGENT_REPOSITORY_SOURCE"] = source,
+            ["NUGET_FALLBACK_PACKAGES"] = "",
             ["GIT_CONFIG_NOSYSTEM"] = "1",
             ["GIT_CONFIG_GLOBAL"] = "/dev/null",
         };
+        foreach (var (name, value) in CheckoutEnvironment(attempt, source)) environment[name] = value;
+        foreach (var (name, value) in PreparationCacheEnvironment.ContainerPaths("/work/cache")) environment[name] = value;
         foreach (var (name, value) in WorkerBuildServerHygiene.Variables) environment[name] = value;
         foreach (var (name, value) in attempt.Environment ?? new Dictionary<string, string>())
         {
             ValidateEnvironment(name);
-            if (credentialRequired && (environment.ContainsKey(name)
-                || name.StartsWith("AGENT_", StringComparison.Ordinal) || name.StartsWith("GIT_", StringComparison.Ordinal)))
-                throw new ArgumentException($"Environment '{name}' is reserved for the brokered checkout.");
+            if (environment.ContainsKey(name)
+                || name.StartsWith("AGENT_", StringComparison.Ordinal) || name.StartsWith("GIT_", StringComparison.Ordinal))
+                throw new ArgumentException($"Environment '{name}' is reserved for the work container.");
             environment[name] = value;
         }
-        // SM-11: the repository mirror belongs to an earlier attempt UID and the
-        // bound source to the host, so Git's ownership check needs them named.
-        // Command-line configuration is protected; GIT_CONFIG_NOSYSTEM drops the
-        // image's own entry.
+        // Git checks ownership of a bound bare source. Alternates only use the
+        // object directory and never load repository configuration.
         var gitConfig = new List<(string Key, string Value)>
         {
             ("safe.directory", SourceMountTarget),
-            ("safe.directory", $"/cache/repo/{attempt.RepositoryKey}.git"),
         };
         if (credentialRequired)
         {
@@ -198,8 +200,7 @@ public static class WorkContainerLaunchPlanner
         arguments.AddRange(attempt.Command);
 
         // Root without network and with CHOWN and FOWNER only: hand the fresh
-        // attempt volume to the attempt UID and keep the repository caches
-        // group-writable for the next attempt of the same repository.
+        // attempt volume to the attempt UID.
         var prepare = new List<string>
         {
             "run", "--rm", "--user", "0:0", "--network", "none", "--read-only", "--cap-drop", "ALL",
@@ -209,38 +210,41 @@ public static class WorkContainerLaunchPlanner
         // No grant label: the ownership step reserves no share of the host grant.
         foreach (var (name, value) in labels.Where(label => label.Key != GrantLabel))
             prepare.AddRange(["--label", $"{name}={value}"]);
-        foreach (var mount in mounts.Where(mount => mount.Type == "volume"))
+        foreach (var mount in mounts.Where(mount => mount.Target == WorkDirectory))
             prepare.AddRange(["--mount", $"type=volume,source={mount.Source},target={mount.Target}"]);
         prepare.AddRange([image, "/bin/sh", "-c", PrepareScript, "agent-prepare", uidText]);
 
         return new WorkContainerLaunchPlan(stem, stem, image, labels, mounts, arguments, limits, attemptUid, prepare);
     }
 
+    internal static IReadOnlyDictionary<string, string> CheckoutEnvironment(WorkContainerAttempt attempt, string source)
+        => new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["AGENT_EXPECTED_SHA"] = attempt.ExactSha,
+            ["AGENT_REPOSITORY_KEY"] = attempt.RepositoryKey,
+            ["AGENT_REPOSITORY_SOURCE"] = source,
+            ["AGENT_PREPARE_PROJECT"] = attempt.PrepareProject ? "1" : "0",
+            ["AGENT_WORK_BRANCH"] = attempt.SourceLineage?.WorkBranch ?? "",
+            ["AGENT_INTEGRATION_REF"] = attempt.SourceLineage?.IntegrationRef ?? "",
+            ["AGENT_DELIVERY_SHA"] = attempt.SourceLineage?.DeliverySha ?? "",
+            ["AGENT_INTEGRATION_SHA"] = attempt.SourceLineage?.IntegrationSha ?? "",
+        };
+
     /// <summary>Runs as root in the prepare container; its only input is the attempt UID.</summary>
     public const string PrepareScript = """
         set -eu
         chown "$1:10001" /work
         chmod 0700 /work
-        for cache in /cache/npm /cache/nuget /cache/repo; do
-          chgrp 10001 "$cache"
-          chmod 2770 "$cache"
-        done
         """;
 
     /// <summary>Writes stdin into the private tmpfs as the container's own user (SM-11 attempt UID).</summary>
     public const string InjectTokenScript =
         "umask 077; cat > /run/agent-secrets/.github-token-next && mv /run/agent-secrets/.github-token-next /run/agent-secrets/github-token";
 
-    /// <summary>
-    /// Runs inside the container before the work command: materialize the
-    /// repository from the versioned mirror cache, verify the exact SHA, and
-    /// report cache state. A mirror that cannot supply the SHA is quarantined
-    /// and rebuilt from source. Markers are parsed from the flushed log.
-    /// </summary>
+    /// <summary>Materializes the pinned source, stages private caches, and starts the attempt.</summary>
     public const string EntryScript = """
         set -eu
-        # Group-writable files keep the repository caches usable by the next attempt UID.
-        umask 0007
+        umask 0077
         if [ "${AGENT_SECRET_REQUIRED:-0}" = 1 ]; then
           attempts=0
           until [ -r "$AGENT_SECRET_DIR/github-token" ]; do
@@ -250,56 +254,106 @@ public static class WorkContainerLaunchPlanner
           done
         fi
         echo "AGENT_PHASE materialize"
-        if [ "${AGENT_SECRET_REQUIRED:-0}" = 1 ]; then
-          # Fetch the pinned commit directly into the private attempt checkout.
-          git init --quiet /work/repo
-          git -C /work/repo fetch --quiet --no-tags "$AGENT_REPOSITORY_SOURCE" "$AGENT_EXPECTED_SHA"
+        repo=/work/repo
+        init_repo() {
+          format=sha1
+          if [ "${#AGENT_EXPECTED_SHA}" -eq 64 ]; then format=sha256; fi
+          git init --quiet --object-format="$format" "$repo"
+        }
+        checkout_exact() {
+          # A quiet checkout can exit zero after reporting a missing tree.
+          git -C "$repo" ls-tree -r "$AGENT_EXPECTED_SHA" >/dev/null &&
+            git -C "$repo" -c core.hooksPath=/dev/null checkout --quiet --detach "$AGENT_EXPECTED_SHA" &&
+            [ "$(git -C "$repo" rev-parse HEAD)" = "$AGENT_EXPECTED_SHA" ]
+        }
+        verify_lineage() {
+          for parent in "$AGENT_DELIVERY_SHA" "$AGENT_INTEGRATION_SHA"; do
+            if [ -n "$parent" ] && ! git -C "$repo" merge-base --is-ancestor "$parent" HEAD; then
+              return 1
+            fi
+          done
+        }
+        init_repo
+        # Resolve the active pointer once. A quarantined generation keeps its
+        # original path until all borrowers have gone, including across restarts.
+        generation="$(readlink -e /cache/repo/current || true)"
+        borrowed=0
+        mirror_lineage_failed=0
+        case "$generation" in
+          /cache/repo/generations/*.git)
+            if [ -d "$generation/objects" ]; then
+              printf '%s\n' "$generation/objects" > "$repo/.git/objects/info/alternates"
+              if git -C "$repo" cat-file -e "$AGENT_EXPECTED_SHA^{commit}" 2>/dev/null; then
+                if checkout_exact 2>/dev/null; then
+                  if verify_lineage 2>/dev/null; then
+                    borrowed=1
+                    echo "AGENT_CACHE repo hit"
+                  else
+                    mirror_lineage_failed=1
+                  fi
+                else
+                  echo "AGENT_MIRROR_REJECTED ${generation##*/}"
+                fi
+              fi
+              if [ "$borrowed" -eq 0 ]; then
+                rm -rf -- "$repo"
+                init_repo
+              fi
+            fi
+            ;;
+        esac
+        if [ "$borrowed" -eq 0 ]; then
           echo "AGENT_CACHE repo miss"
-        else
-        mirror="/cache/repo/$AGENT_REPOSITORY_KEY.git"
-        # The entry shell is PID 1 in every container, so its process ID is not unique across attempts.
-        unique="$(cat /proc/sys/kernel/random/uuid)"
-        has_sha() { [ -d "$mirror" ] && git -C "$mirror" cat-file -e "$AGENT_EXPECTED_SHA^{commit}" 2>/dev/null; }
-        if has_sha; then echo "AGENT_CACHE repo hit"
-        else
-          [ ! -d "$mirror" ] || git -C "$mirror" fetch --quiet "$AGENT_REPOSITORY_SOURCE" '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*' 2>/dev/null || true
-          if has_sha; then echo "AGENT_CACHE repo refresh"
-          else
-            if [ -d "$mirror" ]; then mv "$mirror" "$mirror.quarantine.$unique"; echo "AGENT_CACHE repo quarantined"; fi
-            tmp="$mirror.tmp.$unique"
-            git clone --quiet --mirror "$AGENT_REPOSITORY_SOURCE" "$tmp"
-            if [ -d "$mirror" ]; then rm -rf "$tmp"; else mv "$tmp" "$mirror"; fi
-            echo "AGENT_CACHE repo miss"
+          if ! git -C "$repo" fetch --quiet --no-tags -- "$AGENT_REPOSITORY_SOURCE" "$AGENT_EXPECTED_SHA" ||
+             ! checkout_exact; then
+            echo "AGENT_SHA_MISMATCH expected=$AGENT_EXPECTED_SHA actual=unavailable"
+            exit 86
+          fi
+          if ! verify_lineage; then
+            echo "AGENT_LINEAGE_MISMATCH"
+            exit 86
+          fi
+          # The source proves the claim's lineage, so the failure was specific to the mirror.
+          if [ "$mirror_lineage_failed" -eq 1 ]; then
+            echo "AGENT_MIRROR_REJECTED ${generation##*/}"
           fi
         fi
-        # --shared borrows mirror objects; the attempt volume holds only the checkout.
-        git clone --quiet --shared --no-checkout "$mirror" /work/repo
+        if [ -n "$AGENT_WORK_BRANCH" ]; then
+          git check-ref-format "refs/heads/$AGENT_WORK_BRANCH"
+          git -C "$repo" update-ref "refs/heads/$AGENT_WORK_BRANCH" "$AGENT_EXPECTED_SHA"
+          git -C "$repo" symbolic-ref HEAD "refs/heads/$AGENT_WORK_BRANCH"
         fi
-        if ! git -C /work/repo -c advice.detachedHead=false checkout --quiet --detach "$AGENT_EXPECTED_SHA" 2>/dev/null; then
-          echo "AGENT_SHA_MISMATCH expected=$AGENT_EXPECTED_SHA actual=unavailable"
-          exit 86
-        fi
-        actual="$(git -C /work/repo rev-parse HEAD)"
-        if [ "$actual" != "$AGENT_EXPECTED_SHA" ]; then
-          echo "AGENT_SHA_MISMATCH expected=$AGENT_EXPECTED_SHA actual=$actual"
-          exit 86
-        fi
-        echo "AGENT_SHA_VERIFIED $actual"
-        mkdir -p "$HOME"
-        for cache in npm nuget; do
-          if [ -f "/cache/$cache/.agent-cache" ]; then echo "AGENT_CACHE $cache hit"; else echo "AGENT_CACHE $cache miss"; fi
+        echo "AGENT_SHA_VERIFIED $AGENT_EXPECTED_SHA"
+        mkdir -p "$HOME" /work/cache
+        for cache in npm nuget playwright; do
+          seed="/cache/$cache/seed/content"
+          private="/work/cache/$cache"
+          mkdir "$private"
+          if [ ! -d "$seed" ] || [ "$(cat "/cache/$cache/seed/subject-sha" 2>/dev/null || true)" != "$AGENT_EXPECTED_SHA" ] ||
+             [ -z "$(ls -A -- "$seed")" ]; then
+            echo "AGENT_CACHE $cache miss"
+          elif [ "$cache" = nuget ]; then
+            export NUGET_FALLBACK_PACKAGES="$seed"
+            echo "AGENT_CACHE $cache hit"
+          elif cp -R --reflink=always -- "$seed/." "$private" 2>/dev/null; then
+            echo "AGENT_CACHE $cache hit"
+          else
+            rm -rf -- "$private"
+            mkdir "$private"
+            echo "AGENT_CACHE $cache cow-unavailable"
+          fi
         done
+        if bytes="$(du -s -B1 /work)"; then
+          printf 'AGENT_ALLOCATED_BYTES checkout %s\n' "${bytes%%[[:space:]]*}"
+        fi
+        cd "$repo"
+        if [ "$AGENT_PREPARE_PROJECT" = 1 ]; then
+          exec dotnet /opt/agent-work/agent-host.dll work-container prepare-and-run "$@"
+        fi
         echo "AGENT_PHASE first-command"
-        cd /work/repo
         set +e
         "$@"
         status=$?
-        set -e
-        if [ "$status" -eq 0 ]; then
-          for cache in npm nuget; do
-            [ -z "$(ls -A "/cache/$cache" 2>/dev/null)" ] || touch "/cache/$cache/.agent-cache"
-          done
-        fi
         echo "AGENT_PHASE exit $status"
         exit "$status"
         """;
@@ -318,6 +372,11 @@ public static class WorkContainerLaunchPlanner
             throw new ArgumentException("An exact lowercase commit SHA is required.");
         if (!Key.IsMatch(attempt.RepositoryKey))
             throw new ArgumentException("Repository key must be a lowercase cache key.");
+        if (attempt.SourceLineage is { } lineage
+            && (string.IsNullOrWhiteSpace(lineage.WorkBranch) || string.IsNullOrWhiteSpace(lineage.IntegrationRef)
+                || (lineage.DeliverySha is not null && !Sha.IsMatch(lineage.DeliverySha))
+                || (lineage.IntegrationSha is not null && !Sha.IsMatch(lineage.IntegrationSha))))
+            throw new ArgumentException("Prepared lineage requires branch names and exact commit IDs.");
         if (attempt.Command.Count == 0) throw new ArgumentException("A work command is required.");
         if (Path.IsPathRooted(attempt.RepositorySource)
             && !attempt.RepositorySource.TrimEnd('/').EndsWith(".git", StringComparison.Ordinal))
@@ -333,8 +392,9 @@ public static class WorkContainerLaunchPlanner
         }
         else if (mount.Type != "volume")
             throw new ArgumentException($"Unsupported mount type '{mount.Type}'.");
-        else if (mount.ReadOnly || mount.Target is not (WorkDirectory or "/cache/npm" or "/cache/nuget" or "/cache/repo"))
-            throw new ArgumentException("Volumes may target only /work and the three fixed cache directories.");
+        else if (mount.Target == WorkDirectory ? mount.ReadOnly
+                 : !mount.ReadOnly || !SeedNames.Any(name => mount.Target == $"/cache/{name}"))
+            throw new ArgumentException("Only the attempt volume is writable. Seeds use fixed read-only targets.");
     }
 
     public static void ValidateEnvironment(string name)

@@ -357,20 +357,12 @@ The same guard requires external `templateUrl` files and rejects inline `templat
 
 CSS linting runs with `npm run lint:css` (Stylelint, configured in `.stylelintrc.json`). CSS, component-size, and structure checks all run as part of `npm run lint`.
 
-### One lint contract, not two (AGT-2819)
+### Lint and the tools contract (AGT-2819, AGT-4563)
 
-`lint:ci` is an alias for `lint`. It used to omit `lint:components` while the
-review's `verify-5` ran the full `lint`, so CI and Remote Review disagreed about
-whether the component budget was a gate. That divergence is what let the budget
-rot unnoticed on `develop` for four weeks (baseline last written 2026-08-19,
-found 2026-09-14): CI stayed green, and the only surface that reported the
-failure was a `ProductFailure` on unrelated cards.
-
-The component budget is a gate. It is cheap (one Node script over tracked files,
-no build), it is deterministic, and its whole value is being enforced where the
-growth happens. So both chains run it, and `lint:ci` exists only as the name CI
-configs already use. If a chain ever needs to skip a check again, add the skip to
-the chain that runs *more*, never to the one CI reads, and say so here.
+`npm run lint` is the frontend lint contract, including the component budget.
+The release workflow runs frontend lint and the studio-op `tools-contract`
+as separate required steps. The existing `npm run lint:ci` command still runs
+both checks for callers that use it as an aggregate.
 
 ## Chat surfaces (`coding-agent-chat` — `<cac-chat>` is canonical)
 

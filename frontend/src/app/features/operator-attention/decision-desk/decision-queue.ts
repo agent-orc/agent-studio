@@ -51,3 +51,27 @@ export function reconcileDecision(queue: readonly DecisionQueueRow[], previous: 
   }
   return queue[0]?.item.id ?? null;
 }
+
+/** Human Review occurrences that a group answer may cover, with the occurrence as correlation. */
+export function decisionBatchCandidates(queue: readonly DecisionQueueRow[]) {
+  return queue
+    .filter(row => row.item.type === 'human-review.ready' && row.item.cardKey)
+    .map(row => ({ jobId: row.item.cardKey!, project: row.item.project, correlation: row.item.id }));
+}
+
+/** The submitted group and its job, kept so a reload or lost response reconnects instead of resubmitting. */
+export const DECISION_BATCH_STORAGE_KEY = 'studio.decision-desk.batch.v1';
+
+export function readStoredDecisionBatch(): { idempotencyKey: string; jobId: string | null; entries: unknown[] } | null {
+  try {
+    const raw = localStorage.getItem(DECISION_BATCH_STORAGE_KEY);
+    const value = raw ? JSON.parse(raw) : null;
+    return value && typeof value.idempotencyKey === 'string' && Array.isArray(value.entries) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function hasStoredDecisionBatch(): boolean {
+  return readStoredDecisionBatch() !== null;
+}

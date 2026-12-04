@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using AgentStudio.Operator;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 
@@ -16,7 +17,7 @@ namespace AgentStudio.Cli;
 /// Probing is expensive (each call spawns a CLI in a PTY for several seconds), so callers
 /// should rely on the cache and only force-refresh on user intent or after a job exits.
 /// </summary>
-public sealed class QuotaService
+public sealed class QuotaService : IQuotaChangeEvidence
 {
     private readonly ILogger<QuotaService> _logger;
     private readonly IReadOnlyDictionary<string, IQuotaProbe> _probes;
@@ -35,7 +36,7 @@ public sealed class QuotaService
     private readonly TimeProvider _clock;
     private readonly ConcurrentDictionary<string, QuotaSnapshot> _pendingHostDrops = new();
     private readonly Dictionary<string, DateTime> _seenHostObservations = new(StringComparer.Ordinal);
-    private readonly object _hostIngestGate = new();
+    private readonly object _evidenceGate = new();
 
     public QuotaService(
         ILogger<QuotaService> logger,
@@ -93,6 +94,11 @@ public sealed class QuotaService
 
     /// <summary>Cache TTL exposed so callers can render a "stale" badge.</summary>
     public TimeSpan Ttl => _ttl;
+
+    T IQuotaChangeEvidence.WithReport<T>(Func<QuotaReport, T> action)
+    {
+        lock (_evidenceGate) return action(GetCached());
+    }
 
     public QuotaReport GetCached()
     {
@@ -156,7 +162,7 @@ public sealed class QuotaService
             && !string.Equals(cliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase))
             return new(QuotaRoutingEvidenceKind.Unscoped, null, []);
         var now = _clock.GetUtcNow().UtcDateTime;
-        lock (_hostIngestGate)
+        lock (_evidenceGate)
         {
             var accounts = _cache.Values.Where(snapshot =>
                     string.Equals(snapshot.CliType, cliType, StringComparison.OrdinalIgnoreCase)
@@ -193,7 +199,7 @@ public sealed class QuotaService
         if (_pinnedDemo || !_networked || !AgentStudio.TaskServer.Contracts.HostQuotaCoordinator.Valid(
                 reading.Provider, reading.SubscriptionKey)) return;
         var key = reading.Provider + ":" + reading.SubscriptionKey;
-        lock (_hostIngestGate)
+        lock (_evidenceGate)
         {
         var reportAt = reading.ProbeFailedAt ?? reading.ObservedAt;
         if (_seenHostObservations.TryGetValue(key, out var seen) && seen >= reportAt)
@@ -319,7 +325,7 @@ public sealed class QuotaService
                 // reset, which is only safe once the gate above has confirmed the drop.
                 snap = QuotaWindowProjection.AnchorWindowStarts(previous, snap, DateTime.UtcNow);
             }
-            _cache[cliType] = snap;
+            lock (_evidenceGate) _cache[cliType] = snap;
             PersistCache();
             RecordHistory(snap);
             return snap;
@@ -339,7 +345,7 @@ public sealed class QuotaService
                 SuspiciousReason = prior?.Suspicious == true ? prior.SuspiciousReason : null
             };
             var snap = RetainLastGoodOnFailure(prior, failed);
-            _cache[cliType] = snap;
+            lock (_evidenceGate) _cache[cliType] = snap;
             PersistCache();
             return snap;
         }
@@ -441,14 +447,17 @@ public sealed class QuotaService
     {
         if (string.IsNullOrWhiteSpace(cliType) || _pinnedDemo) return Task.CompletedTask;
 
-        var existing = _cache.TryGetValue(cliType, out var s) ? s : new QuotaSnapshot { CliType = cliType };
-        _cache[cliType] = existing with
+        lock (_evidenceGate)
         {
-            CliType = cliType,
-            Suspicious = true,
-            SuspiciousReason = reason,
-            FetchedAt = DateTime.UtcNow
-        };
+            var existing = _cache.TryGetValue(cliType, out var s) ? s : new QuotaSnapshot { CliType = cliType };
+            _cache[cliType] = existing with
+            {
+                CliType = cliType,
+                Suspicious = true,
+                SuspiciousReason = reason,
+                FetchedAt = DateTime.UtcNow
+            };
+        }
         PersistCache();
         _logger.LogWarning(
             "quota_snapshot_invalidated cli={Cli} reason={Reason}: launch hit a usage limit, re-probing now (bypassing TTL)",

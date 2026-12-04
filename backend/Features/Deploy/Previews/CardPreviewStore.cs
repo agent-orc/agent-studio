@@ -18,8 +18,8 @@ public static class CardPreviewStore
     public static CardPreviewState? Read(string taskFolder)
     {
         var path = PathFor(taskFolder);
-        if (!File.Exists(path)) return null;
-        try { return JsonSerializer.Deserialize<CardPreviewState>(File.ReadAllText(path), Json); }
+        if (!TaskIndexWork.Exists(path)) return null;
+        try { return JsonSerializer.Deserialize<CardPreviewState>(TaskIndexWork.ReadText(path), Json); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
         {
             SilentCatch.Note(ex, "CardPreviewStore: unreadable preview sidecar");

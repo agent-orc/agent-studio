@@ -211,10 +211,13 @@ public sealed class TaskTransitionService
         AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
         string? operationId = null,
         bool requireCoveringPublicationProof = false,
+        bool requireVerifiedPublication = false,
         Func<TaskInfo, IDisposable?>? acquireMoveGuard = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
+        if (!AgentStudio.Runner.MonolithTransitionAdapter.AssignmentAllowsLane(info.CreationSource, targetState))
+            return new MoveJobOutcome(MoveJobStatus.Failure, AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal);
         if (ActiveBatchMemberRefusal(info, targetState, cause, batchWithdrawalId) is { } batchRefusal)
             return batchRefusal;
         if (reissueInstructions is not null
@@ -300,22 +303,20 @@ public sealed class TaskTransitionService
         var isReadOnly = TaskModes.IsReadOnly(info.Mode);
         var integrationRequired = IsCompletionIntegrationRequired(info, targetState);
 
-        // Auto-commit is a per-project operator setting. Read it from the live
-        // ProjectSettingsService cache for every transition so a UI toggle
-        // affects the next move without a backend restart. TryAutoCommitAsync
-        // still self-gates on a clean tree and scopes dirty paths to this task.
+        var deliveringFromProgress = info.State == TaskStates.Progress && targetState == TaskStates.AutoReview;
+        var hasRemoteDelivery = deliveringFromProgress && !isReadOnly && IsRemoteDelivery(info);
         var shouldAutoCommit =
             !suppressProductExecution &&
             settledRunRecovery.Run is null &&
             !isReadOnly &&
-            info.State == TaskStates.Progress &&
-            targetState == TaskStates.AutoReview &&
+            deliveringFromProgress &&
+            !hasRemoteDelivery &&
             settings.AutoCommit;
 
         TaskCommitInfo? commitToStamp = null;
         if (shouldAutoCommit)
         {
-            commitToStamp = await TryAutoCommitAsync(jobId, watchPath, ct);
+            commitToStamp = await TryAutoCommitAsync(info, ct);
             if (commitToStamp != null
                 && autoPushStrategy == AutoPushStrategies.AlwaysImmediate
                 && _pushQueue == null)
@@ -327,14 +328,17 @@ public sealed class TaskTransitionService
         }
 
         var fromState = info.State;
-        var acceptsIntegratedDelivery = (_guardedDelivery || !suppressIntegrationTrigger
+        var queuedAcceptance = requireCoveringPublicationProof && fromState == TaskStates.Ready
+            && info.PendingIntent is not null && targetState == TaskStates.Completed;
+        var acceptsIntegratedDelivery = (requireCoveringPublicationProof || _guardedDelivery || !suppressIntegrationTrigger
                 && !suppressProductExecution && !operatorOverride)
             && integrationRequired
-            && fromState == TaskStates.HumanReview
+            && (fromState == TaskStates.HumanReview || queuedAcceptance)
             && targetState == TaskStates.Completed;
         var admission = AdmitTransition(info, jobId, watchPath, targetState, settings, integrationRequired,
             acceptsIntegratedDelivery, operatorOverride, reason, cause, preview: false, ct,
-            requireCoveringPublicationProof: requireCoveringPublicationProof);
+            requireCoveringPublicationProof: requireCoveringPublicationProof,
+            requireVerifiedPublication: requireVerifiedPublication, queuedRound: queuedAcceptance);
         if (admission.Refusal is not null) return admission.Refusal;
         info = admission.Info;
         var projectName = info.ProjectName;
@@ -345,7 +349,7 @@ public sealed class TaskTransitionService
         var boundCompletionClaim = admission.BoundClaim;
 
         var checksOperatorAcceptance = operatorOverride
-            && fromState == TaskStates.HumanReview
+            && (fromState == TaskStates.HumanReview || queuedAcceptance)
             && targetState == TaskStates.Completed
             && integrationRequired;
         var operatorAcceptance = checksOperatorAcceptance
@@ -690,7 +694,7 @@ public sealed class TaskTransitionService
         }
 
         // Deterministic commit-attribution post-step (ADR "Commit-Attribution-Regel").
-        // Runs on every 3-progress -> 4-auto-review transition, after the
+        // Runs on local 3-progress -> 4-auto-review transitions, after the
         // auto-commit stamp, so the task's commit set is pinned to its own
         // work and noise that landed in its run windows (crash-recovery for
         // another task, update-stable bumps, merges) is excluded before the
@@ -706,7 +710,7 @@ public sealed class TaskTransitionService
             // Commit-attribution is a git step; skip it for read-only runs (they
             // produce no commits to attribute). Drift below is not a git step and
             // self-gates, so it still runs.
-            if (attributed != null && !isReadOnly && info.State == TaskStates.Progress)
+            if (attributed != null && !isReadOnly && !hasRemoteDelivery && info.State == TaskStates.Progress)
                 RunCommitAttribution(attributed, watchPath);
 
             // DRIFT Nachtrag: fire the enabled drift dimensions as automatic
@@ -1715,6 +1719,9 @@ public sealed class TaskTransitionService
     internal CompletionAdmissionPreview PreviewCandidateCompletion(TaskInfo info, CancellationToken ct)
         => PreviewCompletion(info, overrideReason: null, ct, includeQueuedRound: true);
 
+    internal CompletionAdmissionPreview PreviewCandidateCompletion(TaskInfo info, string overrideReason, CancellationToken ct)
+        => PreviewCompletion(info, overrideReason, ct, includeQueuedRound: true);
+
     internal CompletionAdmissionPreview PreviewCompletion(TaskInfo info, string? overrideReason, CancellationToken ct)
         => PreviewCompletion(info, overrideReason, ct, includeQueuedRound: false);
 
@@ -1733,7 +1740,7 @@ public sealed class TaskTransitionService
         var integrationRequired = IsCompletionIntegrationRequired(info, TaskStates.Completed);
         var admission = AdmitTransition(info, info.Id, info.WatchPath, TaskStates.Completed,
             _settings.Get(info.ProjectName), integrationRequired, acceptsIntegratedDelivery: integrationRequired,
-            operatorOverride, reason: overrideReason, cause: null, preview: true, ct, previewQueuedRound: queuedRound);
+            operatorOverride, reason: overrideReason, cause: null, preview: true, ct, queuedRound: queuedRound);
         // The verification names the merged tree an admitted card or an
         // integration refusal is about; an integrated delivery that the check
         // still refuses lacks a gate on that tree.
@@ -1809,7 +1816,8 @@ public sealed class TaskTransitionService
         bool preview,
         CancellationToken ct,
         bool requireCoveringPublicationProof = false,
-        bool previewQueuedRound = false)
+        bool requireVerifiedPublication = false,
+        bool queuedRound = false)
     {
         var fromState = info.State;
         var acceptanceLineage = acceptsIntegratedDelivery
@@ -1857,7 +1865,7 @@ public sealed class TaskTransitionService
         }
         var recordedContainment = false;
         if ((targetState == TaskStates.HumanReview && fromState == TaskStates.AutoReview
-             || targetState == TaskStates.Completed && (fromState == TaskStates.HumanReview || previewQueuedRound))
+             || targetState == TaskStates.Completed && (fromState == TaskStates.HumanReview || queuedRound))
             && BatchGateReleaseFailure(info, ct, out recordedContainment,
                 repairContainedFallback: !preview && fromState == TaskStates.HumanReview, preview) is { } batchFailure)
             return Refuse(CompletionAdmissionStages.BatchGate,
@@ -1873,7 +1881,8 @@ public sealed class TaskTransitionService
         // branch. This check retains current-attempt lineage validation and
         // refuses a stale, failed, or pending delivery without invoking Git.
         if (acceptsIntegratedDelivery
-            && ValidateIntegratedAcceptance(info, settings, operatorOverride, acceptanceLineage, preview, requireCoveringPublicationProof) is { } integrationRefusal)
+            && ValidateIntegratedAcceptance(info, settings, operatorOverride, acceptanceLineage, preview, requireCoveringPublicationProof,
+                requireVerifiedPublication) is { } integrationRefusal)
             return Refuse(acceptanceLineage?.Admission == AcceptanceLineageAdmission.Refuse
                     ? CompletionAdmissionStages.Lineage : CompletionAdmissionStages.IntegrationMissing,
                 integrationRefusal);
@@ -2031,7 +2040,7 @@ public sealed class TaskTransitionService
         bool operatorOverride,
         AcceptanceLineageDecision? lineage,
         bool preview,
-        bool requireCoveringPublicationProof)
+        bool requireCoveringPublicationProof, bool requireVerifiedPublication)
     {
         // A lineage refusal is a decision about this card, never a server
         // fault: it answers 409 with the reason.
@@ -2053,7 +2062,8 @@ public sealed class TaskTransitionService
             if ((!operatorOverride || requireCoveringPublicationProof) && verification?.UncoveredPublication is { } uncovered)
                 return new MoveJobOutcome(MoveJobStatus.IntegrationFailed, verification.Reason, reviewed.FolderPath)
                 { UncoveredPublication = uncovered };
-            if (operatorOverride || IntegrationVerificationStates.PermitsCompletion(verification))
+            if (operatorOverride && !requireCoveringPublicationProof && !requireVerifiedPublication
+                || IntegrationVerificationStates.PermitsCompletion(verification))
                 return null;
             return new MoveJobOutcome(
                 MoveJobStatus.IntegrationFailed,
@@ -2811,6 +2821,18 @@ public sealed class TaskTransitionService
         }
 
         MoveJobOutcome outcome;
+        // AGT-4309: compare-and-apply. The revision is compared on the lane-locked
+        // recheck, right before the move writes, so a change after the caller's
+        // preview skips this item instead of applying a stale answer.
+        var revisionChanged = false;
+        Func<TaskInfo, IDisposable?>? revisionGuard = string.IsNullOrWhiteSpace(item.ExpectedRevision) ? null : card =>
+        {
+            if (string.Equals(AgentStudio.Operator.OperatorCoordinationStore.Revision(card.FolderPath),
+                    item.ExpectedRevision, StringComparison.Ordinal))
+                return RevisionMatched.Instance;
+            revisionChanged = true;
+            return null;
+        };
         try
         {
             outcome = await MoveAsync(
@@ -2820,7 +2842,8 @@ public sealed class TaskTransitionService
                 ct,
                 item.TargetIndex,
                 cause: string.IsNullOrWhiteSpace(cause) ? TimelineActors.Human("") : cause,
-                reason: item.Reason).ConfigureAwait(false);
+                reason: item.Reason,
+                acquireMoveGuard: revisionGuard).ConfigureAwait(false);
         }
         catch (Exception ex)
         {
@@ -2832,6 +2855,14 @@ public sealed class TaskTransitionService
                 Message = ex.Message
             };
         }
+
+        if (revisionChanged && outcome.Status == MoveJobStatus.SourceStateMismatch)
+            return new BatchMoveItemResult
+            {
+                JobId = item.JobId,
+                Status = BatchMoveItemStatuses.Skipped,
+                Message = $"{BatchMoveItemStatuses.RevisionChanged}: The card changed after the preview; nothing was applied.",
+            };
 
         return outcome.Status switch
         {
@@ -2855,6 +2886,12 @@ public sealed class TaskTransitionService
             _ =>
                 new BatchMoveItemResult { JobId = item.JobId, Status = "failed", Message = outcome.Message }
         };
+    }
+
+    private sealed class RevisionMatched : IDisposable
+    {
+        public static readonly RevisionMatched Instance = new();
+        public void Dispose() { }
     }
 
     private void ReleaseCliOutputResourcesBeforeMove(TaskInfo info)
@@ -3058,33 +3095,25 @@ public sealed class TaskTransitionService
         return accepted;
     }
 
-    private async Task<TaskCommitInfo?> TryAutoCommitAsync(string jobId, string? watchPath, CancellationToken ct)
+    private bool IsRemoteDelivery(TaskInfo task)
     {
+        var subject = ReviewSubjectStore.Read(task.FolderPath);
+        if (!string.IsNullOrWhiteSpace(subject?.ImmutableResultRef ?? subject?.ResultRef)) return true;
+
+        var key = !string.IsNullOrWhiteSpace(task.Key) ? task.Key
+            : !string.IsNullOrWhiteSpace(task.TaskKey) ? task.TaskKey : task.Id;
+        var run = _attemptAuthority?.GetTaskProjection(key).CurrentRunAttempt;
+        return !string.IsNullOrWhiteSpace(run?.ResultEnvelope?.ImmutableRemoteRef);
+    }
+
+    private async Task<TaskCommitInfo?> TryAutoCommitAsync(TaskInfo task, CancellationToken ct)
+    {
+        var jobId = task.Id;
+        var watchPath = task.WatchPath;
         try
         {
-            // Pre-flight attribution scoping. In a sequential run (maxParallelism
-            // ==1) the agent works in the SHARED main checkout, so the dirty tree
-            // can mix this task's edits with leftover changes from an operator or
-            // an earlier task that never committed. A blanket `git add -A` would
-            // sweep all of them into this task's commit (the mega-blob / mis-
-            // attribution bug). We classify each dirty path by mtime against the
-            // task's first CLI run and commit only the ones authored during it.
-            // Gated on TaskSessionLog so unit-test fixtures without it keep the
-            // legacy whole-tree behavior.
-            var plan = PlanAutoCommitScope(jobId, watchPath);
-            if (plan.Scope == AutoCommitScope.None)
-            {
-                _logger.LogInformation(
-                    "Auto-commit skipped for {JobId}: working-tree dirty paths predate the task's first run",
-                    jobId);
-                return null;
-            }
-
-            var pathspecs = plan.Scope == AutoCommitScope.Scoped ? plan.Paths : null;
-            if (pathspecs != null)
-                _logger.LogInformation(
-                    "Auto-commit for {JobId}: scoping commit to {Count} task-attributable path(s); foreign dirty changes left untouched",
-                    jobId, pathspecs.Count);
+            var pathspecs = AttributableAutoCommitPaths(task);
+            if (pathspecs.Count == 0) return null;
 
             var (result, message) = await _git.AutoCommitAsync(jobId, watchPath, ct, pathspecs);
             if (!result.Success || string.IsNullOrWhiteSpace(result.Sha))
@@ -3114,6 +3143,17 @@ public sealed class TaskTransitionService
     public async Task<CompletedPushCommitsResult> PushCompletedJobCommitsDetailedAsync(
         TaskInfo job, string strategy, CancellationToken ct = default, CompletedPushCycle? cycle = null)
         => await PushJobCommitsDetailedAsync(job, strategy, requireCompletedState: true, ct, cycle);
+
+    internal CompletedPushCycle PrepareCompletedPushCycle(IReadOnlyCollection<TaskInfo> jobs)
+        => new()
+        {
+            IntegrationStatuses = _integrationStatus?.BuildLookup(jobs
+                .Where(job => PushCommits(job).Any(commit => !string.IsNullOrWhiteSpace(commit.Sha)))
+                .ToArray()),
+        };
+
+    private static IReadOnlyList<TaskCommitInfo> PushCommits(TaskInfo job)
+        => job.Commits.Count > 0 ? job.Commits : job.Commit is null ? [] : [job.Commit];
 
     public async Task<int> PushCompletedJobCommitsAsync(TaskInfo job, string strategy, CancellationToken ct = default)
         => (await PushCompletedJobCommitsDetailedAsync(job, strategy, ct)).Pushed;
@@ -3156,13 +3196,14 @@ public sealed class TaskTransitionService
         if (requireCompletedState && job.State != TaskStates.Completed)
             return CompletedPushCommitsResult.Empty;
 
-        var pending = (job.Commits.Count > 0 ? job.Commits : job.Commit is null ? [] : [job.Commit])
+        var pending = PushCommits(job)
             .Where(c => !string.IsNullOrWhiteSpace(c.Sha))
             .OrderBy(c => c.At)
             .ToList();
         if (pending.Count == 0) return CompletedPushCommitsResult.Empty;
 
-        var integrationStatus = _integrationStatus?.BuildLookup([job]).GetValueOrDefault(job.TaskKey)?.Status;
+        var integrationStatuses = cycle?.IntegrationStatuses ?? _integrationStatus?.BuildLookup([job]);
+        var integrationStatus = integrationStatuses?.GetValueOrDefault(job.TaskKey)?.Status;
         if (CompletedPushSelectionPolicy.IsIntegratedByLocalEvidence(integrationStatus))
             return new CompletedPushCommitsResult(0, 0, 0, CardSkippedIntegrated: true);
 
@@ -3311,89 +3352,45 @@ public sealed class TaskTransitionService
             : null;
     }
 
-    private enum AutoCommitScope
+    private IReadOnlyList<string> AttributableAutoCommitPaths(TaskInfo task)
     {
-        /// <summary>Commit the whole tree (legacy / unknown - no session window to scope against).</summary>
-        All,
-        /// <summary>Nothing is attributable to this task; skip the commit entirely.</summary>
-        None,
-        /// <summary>Commit only <see cref="AutoCommitPlan.Paths"/>.</summary>
-        Scoped,
-    }
+        var root = _git.ResolveRepoRootForWatchPath(task.WatchPath);
+        if (root is null) return [];
 
-    private sealed record AutoCommitPlan(AutoCommitScope Scope, IReadOnlyList<string> Paths);
-
-    /// <summary>
-    /// Classifies the project's dirty working tree against this task's first
-    /// recorded CLI run so the auto-commit can stage only the task's own work.
-    /// A dirty path is attributable when its last-write time is at or after the
-    /// task's first session event (the agent touched it during the run) or when
-    /// its timestamp cannot be read (deletion / rename / permission error - we
-    /// defer to commit so a real agent-driven change is never lost). Paths whose
-    /// mtime predates the run are leftover from another context (operator edit,
-    /// an earlier task that never committed) and are excluded.
-    ///
-    /// <para>
-    /// Returns <see cref="AutoCommitScope.All"/> (commit the whole tree, legacy
-    /// <c>git add -A</c> path) when there is no window to scope against:
-    /// <list type="bullet">
-    /// <item>No <see cref="TaskSessionLog"/> is wired (legacy fixtures).</item>
-    /// <item>The task has no recorded session events (first-ever pickup).</item>
-    /// <item>The working tree is clean or the repo root can't be resolved -
-    ///   <see cref="GitService.AutoCommitAsync"/> short-circuits on its own.</item>
-    /// </list>
-    /// Returns <see cref="AutoCommitScope.None"/> when every dirty path predates
-    /// the run, and <see cref="AutoCommitScope.Scoped"/> with the attributable
-    /// subset otherwise.
-    /// </para>
-    /// </summary>
-    private AutoCommitPlan PlanAutoCommitScope(string jobId, string? watchPath)
-    {
-        var all = new AutoCommitPlan(AutoCommitScope.All, []);
-        if (_sessions == null) return all;
-
-        List<SessionEvent> events;
-        try { events = _sessions.ReadSessionEvents(jobId, watchPath); }
-        catch { return all; }
-        if (events.Count == 0) return all;
-
-        var firstActivityUtc = events.Min(e => e.Ts);
-        if (firstActivityUtc == default) return all;
-
-        var status = _git.GetStatus(jobId, watchPath);
-        if (!status.IsRepo || status.Files.Count == 0) return all;
-
-        var repoRoot = _git.ResolveRepoRootForWatchPath(watchPath);
-        if (string.IsNullOrWhiteSpace(repoRoot)) return all;
-
-        var scoped = new List<string>();
-        foreach (var file in status.Files)
+        var events = TaskSessionLog.ReadSessionEventsInFolder(task.FolderPath, requireComplete: true);
+        if (events.LastOrDefault() is not { RunAttemptId: null, AutoCommitBaseline: { } latest }
+            || !WatchPathComparison.PathsEqual(latest.RepositoryRoot, root))
         {
-            if (string.IsNullOrWhiteSpace(file.Path)) continue;
-            var fullPath = Path.Combine(repoRoot, file.Path.Replace('/', Path.DirectorySeparatorChar));
-            try
-            {
-                if (!File.Exists(fullPath))
-                {
-                    // Deletion or rename - we cannot timestamp it. Treat as
-                    // attributable so a real agent-driven delete is still
-                    // committed, but keep it scoped to this path; never widen
-                    // back to a whole-tree `git add -A`.
-                    scoped.Add(file.Path);
-                    continue;
-                }
-                if (File.GetLastWriteTimeUtc(fullPath) >= firstActivityUtc)
-                    scoped.Add(file.Path);
-            }
-            catch
-            {
-                // Unreadable mtime: defer to commit, but still scoped to the path.
-                scoped.Add(file.Path);
-            }
+            _logger.LogInformation(
+                "Auto-commit skipped for {JobId}: the last run has no baseline for this checkout", task.Id);
+            return [];
         }
 
-        if (scoped.Count == 0) return new AutoCommitPlan(AutoCommitScope.None, []);
-        return new AutoCommitPlan(AutoCommitScope.Scoped, scoped);
+        // A legacy local session with an unknown checkout could have run here.
+        // Its missing baseline cannot establish which paths were clean.
+        var first = events.First(e => e.RunAttemptId is null &&
+            (e.AutoCommitBaseline is { } baseline
+                ? WatchPathComparison.PathsEqual(baseline.RepositoryRoot, root)
+                : string.IsNullOrWhiteSpace(e.Cwd) || WatchPathComparison.PathsEqual(GitService.ResolveToplevelOrNull(e.Cwd), root)));
+        if (first.AutoCommitBaseline is not { DirtyPaths: { } preExisting })
+        {
+            _logger.LogInformation(
+                "Auto-commit skipped for {JobId}: the first run on this checkout has no dirty-path baseline", task.Id);
+            return [];
+        }
+
+        if (CommitCandidateGate.ReadDirtyPaths(root) is not { Count: > 0 } dirty) return [];
+        var foreign = preExisting.ToHashSet(OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        var scoped = dirty.Select(entry => entry.Path).Where(path => !foreign.Contains(path)).ToArray();
+        if (scoped.Length == 0)
+            _logger.LogInformation(
+                "Auto-commit skipped for {JobId}: working-tree dirty paths predate the task's first run", task.Id);
+        else if (scoped.Length < dirty.Count)
+            _logger.LogInformation(
+                "Auto-commit for {JobId}: scoping commit to {Count} task-attributable path(s); foreign dirty changes left untouched",
+                task.Id, scoped.Length);
+        return scoped;
     }
 
     private async Task<bool> TryPushCommitAsync(string sha, string watchPath, string project, string jobId, string reason, CancellationToken ct)

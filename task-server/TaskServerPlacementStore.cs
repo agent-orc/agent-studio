@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 
@@ -39,6 +40,18 @@ public sealed partial class TaskServerStore
         CancellationToken ct)
     {
         RequireWritable();
+        ProjectPlacementDto? updated = null;
+        await InWriteTransactionAsync(async (connection, transaction) =>
+        {
+            updated = await SetProjectPlacementAsync(connection, transaction, projectId, request, actorId, ct);
+        }, ct);
+        return updated!;
+    }
+
+    private async Task<ProjectPlacementDto> SetProjectPlacementAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string projectId,
+        UpdateProjectPlacementRequest request, string actorId, CancellationToken ct)
+    {
         if (request.ExpectedVersion < 0 || request.MaxParallelism is < 1 or > 256)
             throw new ArgumentException("Placement expectedVersion must be nonnegative and maxParallelism must be between 1 and 256.");
         if (request.RequiredCapabilities?.Count > 16)
@@ -51,54 +64,53 @@ public sealed partial class TaskServerStore
         if (required.Any(key => key.Length is < 3 or > 80 || !key.Contains(':')
                                 || key.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not ':' and not '-' and not '.')))
             throw new ArgumentException("Placement capability keys must use a bounded category:name form.");
+        if (projectId == _options.DynamicPlacementCanaryProjectId
+            && required.FirstOrDefault(key => !HostPlacementPolicy.IsSupportedRequirement(key)) is { } unsupported)
+            throw new ArgumentException($"Unsupported placement requirement '{unsupported}'.");
         var pin = string.IsNullOrWhiteSpace(request.PinnedRunnerId)
             ? null : request.PinnedRunnerId.Trim();
-        ProjectPlacementDto? updated = null;
-        await InWriteTransactionAsync(async (connection, transaction) =>
+        var projectExists = await ScalarAsync(connection,
+            "SELECT 1 FROM projects WHERE id = $project;", ct, transaction, ("$project", projectId));
+        if (projectExists is null)
+            throw new KeyNotFoundException("Project was not found.");
+        if (pin is not null)
         {
-            var projectExists = await ScalarAsync(connection,
-                "SELECT 1 FROM projects WHERE id = $project;", ct, transaction, ("$project", projectId));
-            if (projectExists is null)
-                throw new KeyNotFoundException("Project was not found.");
-            if (pin is not null)
-            {
-                var registeredCapabilities = Convert.ToString(await ScalarAsync(connection, """
-                    SELECT capabilities_json FROM runners
-                     WHERE id = $runner AND status = 'active';
-                    """, ct, transaction, ("$runner", pin)), CultureInfo.InvariantCulture);
-                if (registeredCapabilities is null
-                    || !(JsonSerializer.Deserialize<string[]>(registeredCapabilities) ?? [])
-                        .Contains(ReviewCapabilities.CodingExecutor, StringComparer.Ordinal))
-                    throw new ArgumentException("Pinned runner must be an active coding registration.");
-            }
-            var existing = await ReadProjectPlacementAsync(connection, transaction, projectId, ct);
-            var currentVersion = existing?.Version ?? 0;
-            if (currentVersion != request.ExpectedVersion)
-                throw new TaskServerConflictException(
-                    "resource-version-mismatch",
-                    $"Expected project placement version {request.ExpectedVersion}, current version is {currentVersion}.");
-            var version = currentVersion + 1;
-            var now = UtcNow;
-            await ExecuteAsync(connection, """
-                INSERT INTO project_placements(project_id, required_capabilities_json, pinned_runner_id,
-                                               max_parallelism, version, updated_at)
-                VALUES ($project, $required, $pin, $parallelism, $version, $now)
-                ON CONFLICT(project_id) DO UPDATE SET
-                    required_capabilities_json = excluded.required_capabilities_json,
-                    pinned_runner_id = excluded.pinned_runner_id,
-                    max_parallelism = excluded.max_parallelism,
-                    version = excluded.version,
-                    updated_at = excluded.updated_at;
-                DELETE FROM project_placement_admissions WHERE project_id = $project;
-                """, ct, transaction,
-                ("$project", projectId), ("$required", JsonSerializer.Serialize(required)),
-                ("$pin", pin), ("$parallelism", request.MaxParallelism),
-                ("$version", version), ("$now", Iso(now)));
-            updated = new ProjectPlacementDto(projectId, required, pin, request.MaxParallelism, version, now);
-            await AuditAsync(connection, transaction, actorId, "project-placement.updated", "project",
-                projectId, JsonSerializer.Serialize(updated), ct);
-        }, ct);
-        return updated!;
+            var registeredCapabilities = await ScalarAsync(connection, """
+                SELECT capabilities_json FROM runners
+                 WHERE id = $runner AND status = 'active';
+                """, ct, transaction, ("$runner", pin)) as string;
+            if (registeredCapabilities is null
+                || !(JsonSerializer.Deserialize<string[]>(registeredCapabilities) ?? [])
+                    .Contains(ReviewCapabilities.CodingExecutor, StringComparer.Ordinal))
+                throw new ArgumentException("Pinned runner must be an active coding registration.");
+        }
+        var existing = await ReadProjectPlacementAsync(connection, transaction, projectId, ct);
+        var currentVersion = existing?.Version ?? 0;
+        if (currentVersion != request.ExpectedVersion)
+            throw new TaskServerConflictException(
+                "resource-version-mismatch",
+                $"Expected project placement version {request.ExpectedVersion}, current version is {currentVersion}.");
+        var version = currentVersion + 1;
+        var now = UtcNow;
+        await ExecuteAsync(connection, """
+            INSERT INTO project_placements(project_id, required_capabilities_json, pinned_runner_id,
+                                           max_parallelism, version, updated_at)
+            VALUES ($project, $required, $pin, $parallelism, $version, $now)
+            ON CONFLICT(project_id) DO UPDATE SET
+                required_capabilities_json = excluded.required_capabilities_json,
+                pinned_runner_id = excluded.pinned_runner_id,
+                max_parallelism = excluded.max_parallelism,
+                version = excluded.version,
+                updated_at = excluded.updated_at;
+            DELETE FROM project_placement_admissions WHERE project_id = $project;
+            """, ct, transaction,
+            ("$project", projectId), ("$required", JsonSerializer.Serialize(required)),
+            ("$pin", pin), ("$parallelism", request.MaxParallelism),
+            ("$version", version), ("$now", Iso(now)));
+        var updated = new ProjectPlacementDto(projectId, required, pin, request.MaxParallelism, version, now);
+        await AuditAsync(connection, transaction, actorId, "project-placement.updated", "project",
+            projectId, JsonSerializer.Serialize(updated), ct);
+        return updated;
     }
 
     private static async Task<ProjectPlacementDto?> ReadProjectPlacementAsync(
@@ -120,6 +132,83 @@ public sealed partial class TaskServerStore
             reader.GetInt32(2),
             reader.GetInt64(3),
             Parse(reader.GetString(4)));
+    }
+
+    private async Task<double?> ReadCodingCpuPercentAsync(SqliteConnection connection,
+        SqliteTransaction transaction, string runnerId, CancellationToken ct)
+    {
+        var telemetryJson = Convert.ToString(await ScalarAsync(connection, """
+            SELECT payload_json FROM runner_telemetry_latest
+             WHERE runner_id = $runner AND observed_at > $fresh;
+            """, ct, transaction,
+            ("$runner", runnerId),
+            ("$fresh", Iso(UtcNow.AddMinutes(-2)))), CultureInfo.InvariantCulture);
+        return string.IsNullOrWhiteSpace(telemetryJson)
+            ? null
+            : JsonSerializer.Deserialize<HostTelemetrySnapshotDto>(telemetryJson)?.CpuPercent;
+    }
+
+    private async Task<ClaimPlacementVerdict> EvaluateCodingProjectAsync(SqliteConnection connection,
+        SqliteTransaction transaction, string projectId, string hostId, string runnerId,
+        IReadOnlyList<string>? hostRequirements, CapabilityAdmission hostAdmission,
+        RuntimeCapacitySettingsDto runtimeCapacity, bool capacityAcknowledged, double? cpuPercent,
+        Dictionary<string, string>? quotaProjectNames, CancellationToken ct, bool healthyOnly = false)
+    {
+        if (QuotaAdmissionOn)
+        {
+            var projectName = await ScalarAsync(connection,
+                "SELECT name FROM projects WHERE id = $project;", ct, transaction,
+                ("$project", projectId)) as string;
+            var quota = CachedWorkspaceQuota(projectName, "Project " + projectId);
+            if (!quota.Allowed)
+                return new ClaimPlacementVerdict(projectId,
+                    quota.Message ?? "Workspace quota reached.", null, null);
+            if (projectName is not null && quotaProjectNames is not null)
+                quotaProjectNames[projectId] = projectName;
+        }
+        var registered = Convert.ToInt64(await ScalarAsync(connection, """
+            SELECT count(*) FROM project_repositories WHERE project_id = $project;
+            """, ct, transaction, ("$project", projectId))) > 0;
+        var probeVerdict = registered
+            ? Convert.ToString(await ScalarAsync(connection, """
+                SELECT verdict FROM project_repository_probes
+                 WHERE project_id = $project AND runner_id = $runner AND observed_at > $fresh;
+                """, ct, transaction, ("$project", projectId), ("$runner", runnerId),
+                ("$fresh", Iso(UtcNow - ProjectRepositoryPolicy.ProbeLifetime))))
+            : null;
+        var probeRefusal = ProjectRepositoryPolicy.ClaimRefusal(registered, probeVerdict);
+        if (probeRefusal is not null)
+            return new ClaimPlacementVerdict(projectId, probeRefusal, null, null);
+        var placement = await ReadProjectPlacementAsync(connection, transaction, projectId, ct);
+        if (placement is null)
+            return new ClaimPlacementVerdict(
+                projectId, ProjectPlacementReasons.LegacyRouting, null, hostAdmission);
+        var occupied = await CountProjectLeasesAsync(connection, transaction, projectId, ct);
+        var refusal = ProjectPlacementAdmissionPolicy.Refusal(
+            placement,
+            runnerId,
+            occupied,
+            await ReadEffectiveProjectParallelismAsync(connection, transaction, placement, ct),
+            capacityAcknowledged,
+            cpuPercent,
+            runtimeCapacity.TargetLoadPercent);
+        if (refusal is not null)
+            return new ClaimPlacementVerdict(projectId, refusal, placement, null);
+        var required = (hostRequirements ?? [])
+            .Concat(placement.RequiredCapabilities)
+            .Distinct(StringComparer.Ordinal)
+            .ToArray();
+        var candidateAdmission = await EvaluateCapabilityAdmissionAsync(
+            connection, transaction, runnerId,
+            hostId, required, ct, healthyOnly);
+        return candidateAdmission.Eligible
+            ? new ClaimPlacementVerdict(
+                projectId, ProjectPlacementReasons.Matched, placement, candidateAdmission)
+            : new ClaimPlacementVerdict(
+                projectId,
+                "placement-capability-unavailable: " + candidateAdmission.Message,
+                placement,
+                null);
     }
 
     private async Task RecordProjectPlacementAdmissionAsync(
@@ -316,7 +405,8 @@ internal static class ProjectPlacementSelection
     public static async Task<(TaskDto? Task, TVerdict? Verdict)> SelectAsync<TVerdict>(
         IAsyncEnumerable<TaskDto> readyInClaimOrder,
         Func<string, Task<TVerdict>> evaluateProject,
-        Func<TVerdict, bool> admits)
+        Func<TVerdict, bool> admits,
+        Func<TaskDto, TVerdict, Task<bool>>? admitsTask = null)
         where TVerdict : class
     {
         var evaluated = new Dictionary<string, TVerdict>(StringComparer.Ordinal);
@@ -324,7 +414,7 @@ internal static class ProjectPlacementSelection
         {
             if (!evaluated.TryGetValue(candidate.ProjectId, out var verdict))
                 evaluated[candidate.ProjectId] = verdict = await evaluateProject(candidate.ProjectId);
-            if (admits(verdict))
+            if (admits(verdict) && (admitsTask is null || await admitsTask(candidate, verdict)))
                 return (candidate, verdict);
         }
         return (null, null);

@@ -6,10 +6,52 @@ public sealed record IntegrationRecoveryReservation(
 
 public enum IntegrationConflictAction { None, StartAgentRound, LeaveForHumanReview }
 
+public enum ConflictClaimAction { Acquire, Replay, Wait }
+
+public sealed record ConflictOwner(string CardId, string AttemptId, long Fence, long AuthorityEpoch);
+
+/// <summary>AGT-4657: what a publication does with one queued delivery before it reaches the lane head.</summary>
+public enum QueuedConflictPrecheckAction
+{
+    Check,
+    SkipOtherTarget,
+    SkipReleaseLine,
+    SkipSuperseded,
+    SkipAlreadyChecked,
+    SkipConflictRound,
+    SkipQuarantined,
+    SkipHeldByOwner,
+}
+
+/// <summary>
+/// Facts of one queued delivery when its integration target was published.
+/// <paramref name="ReleaseTarget"/> names a target whose lane merge first runs
+/// through another line, so a check against this tip would not match the merge.
+/// <paramref name="CheckedAtTip"/> is the durable precheck row for this tip and delivery SHA.
+/// <paramref name="ConflictReceiptForDelivery"/> is a conflict receipt already held for this delivery SHA.
+/// <paramref name="HeldByOlderOwner"/> is an older recovery reservation on its paths.
+/// </summary>
+public sealed record QueuedConflictPrecheckFacts(
+    bool SameTarget, bool ReleaseTarget, bool CurrentDelivery, bool CheckedAtTip,
+    bool ConflictReceiptForDelivery, bool Quarantined, bool HeldByOlderOwner);
+
 /// <summary>Conflict recovery limits, retry admission and overlapping delivery order.</summary>
 public static class IntegrationConflictPolicy
 {
     public const int MaximumRounds = 2;
+
+    public static ConflictClaimAction Claim(ConflictOwner? owner, ConflictOwner claimant,
+        bool previousAttemptRetired, bool hasPublication, bool usesRecordedResolution)
+    {
+        if (owner is null) return ConflictClaimAction.Acquire;
+        if (owner == claimant) return ConflictClaimAction.Replay;
+        return owner.CardId == claimant.CardId && previousAttemptRetired && !hasPublication
+            && usesRecordedResolution
+            ? ConflictClaimAction.Acquire : ConflictClaimAction.Wait;
+    }
+
+    public static bool Owns(ConflictOwner? owner, string cardId, string attemptId, long fence)
+        => owner is not null && owner.CardId == cardId && owner.AttemptId == attemptId && owner.Fence == fence;
 
     public static IntegrationConflictAction Round(string outcome, int used, int maximum = MaximumRounds)
     {
@@ -20,6 +62,24 @@ public static class IntegrationConflictPolicy
 
     public static bool MayQueueRound(int used, int maximum = MaximumRounds)
         => Math.Max(0, used) < Math.Clamp(maximum, 1, MaximumRounds);
+
+    /// <summary>
+    /// AGT-4657: a queued delivery is checked against a newly published tip
+    /// once per tip and delivery. A delivery that already holds its conflict,
+    /// is quarantined, or waits behind the older owner of the same paths keeps
+    /// the round it has; the lane head decides it as before.
+    /// </summary>
+    public static QueuedConflictPrecheckAction Precheck(QueuedConflictPrecheckFacts facts)
+    {
+        ArgumentNullException.ThrowIfNull(facts);
+        if (!facts.SameTarget) return QueuedConflictPrecheckAction.SkipOtherTarget;
+        if (facts.ReleaseTarget) return QueuedConflictPrecheckAction.SkipReleaseLine;
+        if (!facts.CurrentDelivery) return QueuedConflictPrecheckAction.SkipSuperseded;
+        if (facts.Quarantined) return QueuedConflictPrecheckAction.SkipQuarantined;
+        if (facts.ConflictReceiptForDelivery) return QueuedConflictPrecheckAction.SkipConflictRound;
+        if (facts.HeldByOlderOwner) return QueuedConflictPrecheckAction.SkipHeldByOwner;
+        return facts.CheckedAtTip ? QueuedConflictPrecheckAction.SkipAlreadyChecked : QueuedConflictPrecheckAction.Check;
+    }
 
     public static bool MayRetry(bool deliveryChanged, bool targetChanged, bool targetTouchedConflictPaths)
         => deliveryChanged || (targetChanged && targetTouchedConflictPaths);

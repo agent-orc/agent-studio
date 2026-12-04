@@ -9,14 +9,12 @@ namespace AgentStudio.Cli;
 /// Claude session free, never run weekly to 100%) so manual ad-hoc work outside
 /// the orchestrator still has headroom.
 ///
-/// Caps are keyed by <c>(cliType, windowLabel)</c> where <c>windowLabel</c>
-/// matches the <see cref="QuotaWindow.Label"/> emitted by the per-CLI probe.
-/// The default cap is 95% when an entry is missing, which matches the most
-/// common "leave a small buffer" intent without forcing the user to configure
-/// every CLI before it can run.
+/// A confirmed subscription cap overrides the provider default for the window
+/// label emitted by that account's probe. The default is 95% when neither cap
+/// is configured.
 ///
-/// Storage: a single JSON map next to <c>project-settings.json</c>, with the
-/// same LocalAppData fallback. Caps are global (not per-project) because the
+/// Storage: the model selection policy, with legacy JSON support when used
+/// without the policy store. Caps are shared across projects because the
 /// underlying quota is per-CLI-subscription, not per-project.
 /// </summary>
 public sealed class CliQuotaCapsService : IQuotaCapTable
@@ -42,22 +40,30 @@ public sealed class CliQuotaCapsService : IQuotaCapTable
 
     public Dictionary<string, Dictionary<string, int>> GetAll()
     {
+        if (_policy is not null) return CopyCaps(_policy.Get().Caps);
         EnsureLoaded();
-        lock (_lock)
-        {
-            return _cache.ToDictionary(
-                e => e.Key,
-                e => new Dictionary<string, int>(e.Value, StringComparer.OrdinalIgnoreCase),
-                StringComparer.OrdinalIgnoreCase);
-        }
+        lock (_lock) return CopyCaps(_cache);
     }
+
+    private static Dictionary<string, Dictionary<string, int>> CopyCaps(Dictionary<string, Dictionary<string, int>> caps) =>
+        caps.ToDictionary(entry => entry.Key,
+            entry => new Dictionary<string, int>(entry.Value, StringComparer.OrdinalIgnoreCase),
+            StringComparer.OrdinalIgnoreCase);
 
     public QuotaPace GetPace(string cli, string window) => _policy?.Get().PaceFor(cli, window) ?? QuotaPace.Steady;
 
-    public int GetCap(string cliType, string windowLabel)
+    public int GetCap(string cliType, string windowLabel) => GetCap(cliType, windowLabel, null);
+
+    public int GetCap(string cliType, string windowLabel, string? subscriptionKey) =>
+        GetCap(cliType, windowLabel, subscriptionKey, null);
+
+    public int GetCap(string cliType, string windowLabel, string? subscriptionKey, DateTime? resetAt)
     {
         if (string.IsNullOrWhiteSpace(cliType) || string.IsNullOrWhiteSpace(windowLabel))
             return DefaultCapPct;
+        if (_policy is not null)
+            return _policy.Get().CapFor(cliType, windowLabel, subscriptionKey,
+                resetAt is { } reset ? new DateTimeOffset(DateTime.SpecifyKind(reset, DateTimeKind.Utc)) : null);
         EnsureLoaded();
         lock (_lock)
         {
@@ -73,6 +79,14 @@ public sealed class CliQuotaCapsService : IQuotaCapTable
         if (string.IsNullOrWhiteSpace(cliType) || string.IsNullOrWhiteSpace(windowLabel))
             throw new ArgumentException("cliType and windowLabel are required");
         var clamped = Math.Clamp(capPct, 1, 100);
+        if (_policy is not null) _policy.SetCap(cliType, windowLabel, clamped);
+        else SetLegacyCap(cliType, windowLabel, clamped);
+        _logger.LogInformation(
+            "Quota cap set: {Cli} / {Window} = {Pct}%", cliType, windowLabel, clamped);
+    }
+
+    private void SetLegacyCap(string cliType, string windowLabel, int clamped)
+    {
         EnsureLoaded();
         lock (_lock)
         {
@@ -82,10 +96,8 @@ public sealed class CliQuotaCapsService : IQuotaCapTable
                 _cache[cliType] = byWindow;
             }
             byWindow[windowLabel] = clamped;
-            Persist();
+            PersistLegacy();
         }
-        _logger.LogInformation(
-            "Quota cap set: {Cli} / {Window} = {Pct}%", cliType, windowLabel, clamped);
     }
 
     /// <summary>
@@ -101,13 +113,6 @@ public sealed class CliQuotaCapsService : IQuotaCapTable
         {
             if (_loaded) return;
             _loaded = true;
-            if (_policy is not null)
-            {
-                _cache = _policy.Get().Caps.ToDictionary(pair => pair.Key,
-                    pair => new Dictionary<string, int>(pair.Value, StringComparer.OrdinalIgnoreCase),
-                    StringComparer.OrdinalIgnoreCase);
-                return;
-            }
             var path = ResolveStorePath();
             if (path == null || !File.Exists(path)) return;
             try
@@ -133,14 +138,8 @@ public sealed class CliQuotaCapsService : IQuotaCapTable
         }
     }
 
-    private void Persist()
+    private void PersistLegacy()
     {
-        if (_policy is not null)
-        {
-            foreach (var (cli, windows) in _cache)
-            foreach (var (window, cap) in windows) _policy.SetCap(cli, window, cap);
-            return;
-        }
         var path = ResolveStorePath();
         if (path == null) return;
         try

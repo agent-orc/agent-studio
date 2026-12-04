@@ -16,6 +16,30 @@ public sealed class PullGateStoreTests : IDisposable
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 10, 16, 8, 0, 0, TimeSpan.Zero));
 
     [Fact]
+    public void Draining_claim_keeps_its_own_release_after_replacement_registers()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["RemoteGate:GateSlots"] = "2",
+        }).Build();
+        var store = new PullGateStore(Path.Combine(_root, "pull"), _clock, config);
+        AgentStudio.TaskServer.Contracts.RuntimeReaderIdentity Reader(string instance, string release) =>
+            new("gate", instance, release, "rev-" + release, "sha256:" + release, []);
+        store.Register("gate-1", "KORI", Reader("old", "r1"));
+        store.Register("gate-1", "KORI", Reader("new", "r2"));
+        Enqueue(store);
+        // The draining process claims after its replacement registered.
+        Assert.NotNull(store.Claim("gate-1", Reader("old", "r1")));
+        var readers = store.RuntimeReaders();
+        Assert.Contains(readers, reader => reader.Release == "r1" && reader.Instance == "pull:gate-1/old");
+        Assert.Contains(readers, reader => reader.Release == "r2" && reader.Instance == "pull:gate-1/new");
+        Enqueue(store);
+        // A claim without a sent identity is not attributed to the latest registration.
+        Assert.NotNull(store.Claim("gate-1"));
+        Assert.Contains(store.RuntimeReaders(), reader => reader.Release is null);
+    }
+
+    [Fact]
     public void Capacity_change_applies_to_next_claim_without_interrupting_running_claim()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -211,7 +235,34 @@ public sealed class PullGateStoreTests : IDisposable
         Assert.Equal(2, restarted.Hosts().Single().Busy);
     }
 
-    private string Enqueue(PullGateStore store, bool integration = false)
+    [Fact]
+    public void Stacked_candidates_use_regular_slots_across_store_restart()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["RemoteGate:GateSlots"] = "2",
+        }).Build();
+        var store = new PullGateStore(_root, _clock, config);
+        store.Register("gate", "Gate");
+        var first = Enqueue(store, integration: true, stacked: true);
+        var firstClaim = Assert.IsType<PullGateClaim>(store.Claim("gate"));
+        Assert.Equal(first, firstClaim.RunId);
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        var second = Enqueue(store, integration: true, stacked: true);
+        _clock.Advance(TimeSpan.FromMilliseconds(1));
+        var third = Enqueue(store, integration: true, stacked: true);
+        var serial = Enqueue(store, integration: true);
+
+        var restarted = new PullGateStore(_root, _clock, config);
+        restarted.Register("gate", "Gate");
+        Assert.Equal(second, restarted.Claim("gate")!.RunId);
+        Assert.Equal(serial, restarted.Claim("gate")!.RunId);
+        Assert.Null(restarted.Claim("gate"));
+        restarted.Complete("gate", first, firstClaim.Lease, Result(first));
+        Assert.Equal(third, restarted.Claim("gate")!.RunId);
+    }
+
+    private string Enqueue(PullGateStore store, bool integration = false, bool stacked = false)
     {
         var runId = Guid.NewGuid().ToString("N");
         Directory.CreateDirectory(_root);
@@ -220,7 +271,7 @@ public sealed class PullGateStoreTests : IDisposable
         var invocation = new RemoteGateInvocation(1, runId, Digest,
             new BuildTestGateRequest("source.git", Sha, "test")
             {
-                InfrastructureTimeout = TimeSpan.FromMinutes(1), IntegrationPriority = integration,
+                InfrastructureTimeout = TimeSpan.FromMinutes(1), IntegrationPriority = integration, StackedIntegration = stacked,
             }, null, null, PostStepMode.Fail, 60, 120);
         return store.Enqueue(invocation, path);
     }

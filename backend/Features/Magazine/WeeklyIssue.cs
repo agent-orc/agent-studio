@@ -47,8 +47,11 @@ public sealed record WeeklyIssue(
 {
     /// <summary>Accepted report articles in lead order; legacy issues hold every workspace head here.</summary>
     public IReadOnlyList<IssueArticle> Articles { get; init; } = [];
-    /// <summary>Reference of the lead report article, or null.</summary>
+    /// <summary>Pinned reference of the lead article, or null.</summary>
     public string? ArticleLead { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IssueArticle? DailyLead => Kind == "daily" && ArticleLead is not null
+        ? Articles.FirstOrDefault(article => article.Reference == ArticleLead) : null;
     /// <summary>Other workspace articles cited at publication without counting as reports.</summary>
     public IReadOnlyList<IssueArticle> CitedArticles { get; init; } = [];
     public long EditorTokens { get; init; }
@@ -94,7 +97,8 @@ public static class WeeklyIssueComposer
         var byId = personas.ToDictionary(p => p.Id, StringComparer.Ordinal);
         var publishingIds = personas.Where(p => p.Active).Select(p => p.Id)
             .ToHashSet(StringComparer.Ordinal);
-        var selected = items.Where(i => publishingIds.Contains(i.PersonaId) &&
+        var issueItems = items.Where(i => !PersonaFingerprint.IsRefusal(i)).ToArray();
+        var selected = issueItems.Where(i => publishingIds.Contains(i.PersonaId) &&
                 i.CreatedAtUtc <= published &&
                 (i.CreatedAtUtc >= TimeZoneInfo.ConvertTimeToUtc(start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), zone)
                  || i.UpdatedAtUtc >= TimeZoneInfo.ConvertTimeToUtc(start.ToDateTime(TimeOnly.MinValue, DateTimeKind.Unspecified), zone)
@@ -130,7 +134,7 @@ public static class WeeklyIssueComposer
                 .OrderByDescending(s => s.Importance).ThenBy(s => s.CreatedAtUtc)
                 .ThenBy(s => s.Id, StringComparer.Ordinal).ToArray()))
             .OrderByDescending(s => s.Stories[0].Importance).ThenBy(s => s.RoleId, StringComparer.Ordinal).ToArray();
-        var reportIds = reports.Where(r => r.State != PersonaStates.Shadow &&
+        var reportIds = reports.Where(r => r.State == "published" &&
             publishingIds.Contains(r.PersonaId) &&
             r.PublishedAtUtc >= published.AddDays(daily ? -1 : -7)
             && r.PublishedAtUtc <= published).Select(r => r.PersonaId)
@@ -145,15 +149,18 @@ public static class WeeklyIssueComposer
                 r.PublishedAtUtc >= published.AddDays(-7) && r.PublishedAtUtc <= published)
             .Select(r => "Stub report: " + r.PersonaId + " (" + r.Reason + ")"))
             .Order(StringComparer.Ordinal).ToArray();
-        return new WeeklyIssue((daily ? "daily-" : "weekly-") + date.ToString("yyyy-MM-dd"), workspaceId,
+        return new WeeklyIssue(Id(date, daily), workspaceId,
             daily ? "daily" : "weekly", published, start, end, daily ? "Studio Daily" : "Studio Weekly",
             $"{reportIds} personas reported · {count} items", count, lead, sides, decisions,
             daily ? [] : BuildWatch(watch, selected, published), sections,
-            daily ? [] : Trends(monday, items, reports, receipts ?? [], poolTokens),
+            daily ? [] : Trends(monday, issueItems, reports, receipts ?? [], poolTokens),
             corrections, colophon) { Articles = issueArticles, ArticleLead = issueArticles.FirstOrDefault()?.Reference };
     }
 
-    /// <summary>The monday 07:00 workspace cutoff of an edition date, in UTC.</summary>
+    internal static string Id(DateOnly date, bool daily) => (daily ? "daily-" : "weekly-")
+        + date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>The 07:00 workspace cutoff of an edition date, in UTC.</summary>
     public static DateTime Cutoff(DateOnly date, TimeZoneInfo zone)
         => TimeZoneInfo.ConvertTimeToUtc(date.ToDateTime(new TimeOnly(7, 0), DateTimeKind.Unspecified), zone);
 
@@ -311,7 +318,8 @@ public static class WeeklyIssueComposer
             var raised = items.Count(i => i.CreatedAtUtc >= from && i.CreatedAtUtc < to);
             var accepted = items.Count(i => i.Kind == PersonaItemKinds.Proposal && i.State == "accepted"
                 && i.UpdatedAtUtc >= from && i.UpdatedAtUtc < to);
-            var tokens = reports.Where(r => r.PublishedAtUtc >= from && r.PublishedAtUtc < to).Sum(r => r.TokensUsed);
+            var tokens = reports.Where(r => r.IsCompleted && r.PublishedAtUtc >= from && r.PublishedAtUtc < to)
+                .Sum(r => r.TokensUsed);
             var delivered = items.Count(i => i.PromotedTaskKey is not null && i.UpdatedAtUtc >= from && i.UpdatedAtUtc < to);
             var cost = receipts.Where(r => r.FinishedAtUtc >= from && r.FinishedAtUtc < to)
                 .Sum(r => r.CostUsd ?? 0);

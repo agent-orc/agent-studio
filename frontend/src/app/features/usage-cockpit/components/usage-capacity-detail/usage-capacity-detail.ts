@@ -4,7 +4,7 @@ import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator
 import { clearVisibleInterval, setVisibleInterval } from '../../../../utils/visible-interval';
 import { CliCatalogStore } from '../../../cli/catalog';
 import type { CliType } from '../../../../models/task.model';
-import { buildCapacityDetailView } from '../../capacity-detail.util';
+import { buildCapacityDetailView, buildReviewParallelismView } from '../../capacity-detail.util';
 import { OperatorCapacityService } from '../../services/operator-capacity.service';
 import { USAGE_COCKPIT_REFRESH_MS } from '../../services/usage-cockpit.service';
 
@@ -12,6 +12,8 @@ import { USAGE_COCKPIT_REFRESH_MS } from '../../services/usage-cockpit.service';
  * Capacity section of the usage detail (AGT-3584): Ready cards whose next
  * pickup would fall back, wait or be held at the current quota, from
  * `GET /api/operator/capacity`. It reads only while the detail is open.
+ * AGT-4653: it also shows the live review raise threshold and the adaptive
+ * parallelism recommendation of each review executor.
  */
 @Component({
   selector: 'app-usage-capacity-detail',
@@ -43,6 +45,8 @@ export class UsageCapacityDetailComponent implements OnDestroy {
       return entry.availabilityNote?.trim() || 'Not offered by the installed CLI.';
     });
   });
+
+  readonly reviewParallelism = computed(() => buildReviewParallelismView(this.capacity.response()?.reviewParallelism));
 
   constructor() {
     this.capacity.refresh();

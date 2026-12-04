@@ -18,10 +18,6 @@ public sealed class ModelFamilyResolverCollection
 /// newest available model per family from live-discovered vendor availability,
 /// falling back to the static registry's Available/Deprecated flags and
 /// declared (newest-first) generation order when discovery has not run.
-/// Fixture catalogs mirror the 2026-09-06 fact check against the installed
-/// Claude Code 2.1.263 /model picker and codex-cli: Opus 5 (default),
-/// Fable 5.1, Sonnet 5, Haiku 4.5 for Claude; gpt-5.5 baseline / gpt-5.6-sol
-/// once detected for Codex.
 /// </summary>
 [Collection(ModelFamilyResolverCollection.Name)]
 public sealed class ModelFamilyResolverTests : IDisposable
@@ -34,25 +30,24 @@ public sealed class ModelFamilyResolverTests : IDisposable
         ModelMetadataRegistry.SetDetectedCodexDefault(null);
     }
 
-    [Fact]
-    public void ClaudeHaiku_ResolvesToOnlyMember_NoNewerGenerationExists()
-    {
-        // 2026-09-06 fact check: there is no Haiku 5. "Latest in family" keeps
-        // claude-haiku-4-5 today; this is the whole reason the migration
-        // catalog carries no haiku entry.
-        Assert.Equal(ModelIds.ClaudeHaiku45, ModelFamilyResolver.Resolve(ModelFamilies.ClaudeHaiku));
-    }
+    [Theory]
+    [InlineData(ModelFamilies.ClaudeHaiku, ModelIds.ClaudeHaiku55)]
+    [InlineData(ModelFamilies.ClaudeSonnet, ModelIds.ClaudeSonnet55)]
+    [InlineData(ModelFamilies.ClaudeOpus, ModelIds.ClaudeOpus55)]
+    public void Claude_defaults_to_the_current_family_member_before_discovery(string family, string model)
+        => Assert.Equal(model, ModelFamilyResolver.Resolve(family));
 
-    [Fact]
-    public void ClaudeSonnet_ResolvesToNewestGeneration_FromStaticRegistry_WhenNothingDetected()
+    [Theory]
+    [InlineData(ModelFamilies.ClaudeHaiku, ModelIds.ClaudeHaiku55, ModelIds.ClaudeHaiku45)]
+    [InlineData(ModelFamilies.ClaudeSonnet, ModelIds.ClaudeSonnet55, ModelIds.ClaudeSonnet5)]
+    [InlineData(ModelFamilies.ClaudeOpus, ModelIds.ClaudeOpus55, ModelIds.ClaudeOpus5)]
+    public void Claude_discovery_can_promote_or_retain_each_family(string family, string current, string legacy)
     {
-        Assert.Equal(ModelIds.ClaudeSonnet5, ModelFamilyResolver.Resolve(ModelFamilies.ClaudeSonnet));
-    }
+        ModelMetadataRegistry.SetDetectedVendorAvailability("anthropic", [legacy, ModelIds.ClaudeFable52]);
+        Assert.Equal(legacy, ModelFamilyResolver.Resolve(family));
 
-    [Fact]
-    public void ClaudeOpus_ResolvesToNewestGeneration_FromStaticRegistry_WhenNothingDetected()
-    {
-        Assert.Equal(ModelIds.ClaudeOpus5, ModelFamilyResolver.Resolve(ModelFamilies.ClaudeOpus));
+        ModelMetadataRegistry.SetDetectedVendorAvailability("anthropic", [legacy, current, ModelIds.ClaudeFable52]);
+        Assert.Equal(current, ModelFamilyResolver.Resolve(family));
     }
 
     [Fact]
@@ -67,15 +62,6 @@ public sealed class ModelFamilyResolverTests : IDisposable
     }
 
     [Fact]
-    public void ClaudeOpus_FollowsLiveCatalog_OnceItReportsTheNewestGeneration()
-    {
-        ModelMetadataRegistry.SetDetectedVendorAvailability(
-            "anthropic", [ModelIds.ClaudeOpus5, ModelIds.ClaudeSonnet5, ModelIds.ClaudeHaiku45]);
-
-        Assert.Equal(ModelIds.ClaudeOpus5, ModelFamilyResolver.Resolve(ModelFamilies.ClaudeOpus));
-    }
-
-    [Fact]
     public void ClaudeOpus_FallsBackToNewestDeclaredMember_WhenLiveCatalogReportsNoFamilyMemberAtAll()
     {
         // Discovery ran (vendor key present) but somehow reported nothing for
@@ -83,7 +69,7 @@ public sealed class ModelFamilyResolverTests : IDisposable
         // still return a usable id rather than throwing or returning null.
         ModelMetadataRegistry.SetDetectedVendorAvailability("anthropic", [ModelIds.ClaudeSonnet5]);
 
-        Assert.Equal(ModelIds.ClaudeOpus5, ModelFamilyResolver.Resolve(ModelFamilies.ClaudeOpus));
+        Assert.Equal(ModelIds.ClaudeOpus55, ModelFamilyResolver.Resolve(ModelFamilies.ClaudeOpus));
     }
 
     [Fact]
@@ -118,12 +104,9 @@ public sealed class ModelFamilyResolverTests : IDisposable
     [Fact]
     public void RuntimeDefaultsThatUsedToHardcodeHaiku_NowResolveViaTheFamily()
     {
-        // Regression guard for the AGT-2716 literal sweep: every former
-        // Claude defaults follow their current family while retired GPT-5.4
-        // Mini defaults resolve through the compatibility family to Luna.
-        Assert.Equal(ModelIds.ClaudeHaiku45, OrchestratorRunner.DefaultModel);
-        Assert.Equal(ModelIds.ClaudeSonnet5, AgentStudio.Docs.WikiMaintenanceModelService.DefaultModel);
-        Assert.Equal(ModelIds.ClaudeOpus5, AgentStudio.Cli.GenericCliExecutionService.DefaultOpusModel);
+        Assert.Equal(ModelIds.ClaudeHaiku55, OrchestratorRunner.DefaultModel);
+        Assert.Equal(ModelIds.ClaudeSonnet55, AgentStudio.Docs.WikiMaintenanceModelService.DefaultModel);
+        Assert.Equal(ModelIds.ClaudeOpus55, AgentStudio.Cli.GenericCliExecutionService.DefaultOpusModel);
         Assert.Equal(ModelIds.Gpt62Sol, AgentStudio.Pipeline.PipelineStepModelDefaults.SupportModel);
         Assert.Equal(ModelIds.Gpt62Sol, AgentStudio.Drift.DriftPostStepRunner.DefaultModel);
     }

@@ -22,7 +22,8 @@ import type { Page } from '@playwright/test';
 
 interface WatchPath { name: string; path: string }
 interface PipelineStepCondition { when: string; value?: string | null }
-interface PipelineStepSetting { enabled?: boolean | null; economyModel?: boolean | null; mode?: string | null; cliType?: string | null; model?: string | null; thinkingLevel?: string | null; prompt?: string | null; condition?: PipelineStepCondition | null }
+interface NonBlockingReviewer { cliType: string; model: string; thinkingLevel?: string | null }
+interface PipelineStepSetting { nonBlockingReviewer?: NonBlockingReviewer | null; enabled?: boolean | null; economyModel?: boolean | null; mode?: string | null; cliType?: string | null; model?: string | null; thinkingLevel?: string | null; prompt?: string | null; condition?: PipelineStepCondition | null }
 interface ProjectSettingsProjection {
   pipelineSteps?: Record<string, PipelineStepSetting>;
   pipelineStepsByType?: Record<string, Record<string, PipelineStepSetting>>;
@@ -142,7 +143,7 @@ async function getTypedOverride(pipelineType: string, stepId: string): Promise<P
   return all[projectName]?.pipelineStepsByType?.[pipelineType]?.[stepId];
 }
 
-async function setStep(body: { pipelineType?: string; stepId: string; enabled?: boolean | null; economyModel?: boolean | null; mode?: string | null; cliType?: string | null; model?: string | null; thinkingLevel?: string | null; prompt?: string | null; condition?: PipelineStepCondition | null }): Promise<void> {
+async function setStep(body: { pipelineType?: string; stepId: string; nonBlockingReviewer?: NonBlockingReviewer; clearNonBlockingReviewer?: boolean; enabled?: boolean | null; economyModel?: boolean | null; mode?: string | null; cliType?: string | null; model?: string | null; thinkingLevel?: string | null; prompt?: string | null; condition?: PipelineStepCondition | null }): Promise<void> {
   await backendApi(`/api/projects/${enc(projectName)}/pipeline-step`, {
     method: 'PUT',
     body: JSON.stringify(body),
@@ -174,6 +175,8 @@ test.afterEach(async ({ page }) => {
     stepId: STEP,
     enabled: originalOverride?.enabled ?? null,
     economyModel: originalOverride?.economyModel ?? null,
+    nonBlockingReviewer: originalOverride?.nonBlockingReviewer ?? undefined,
+    clearNonBlockingReviewer: !originalOverride?.nonBlockingReviewer,
     cliType: originalOverride?.cliType ?? null,
     model: originalOverride?.model ?? null,
     thinkingLevel: originalOverride?.thinkingLevel ?? null,
@@ -239,6 +242,30 @@ test('pipeline: pipeline-step section renders and a per-step model change persis
 
   await section.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(SCREENSHOT_DIR, '02-step-model-haiku.png'), fullPage: true });
+});
+
+test('pipeline: an additional reviewer can be enabled and cleared for one aspect', async ({ page }) => {
+  await setStep({ stepId: STEP, clearNonBlockingReviewer: true });
+  await openPipelineSteps(page);
+  const row = page.getByTestId(`pipeline-step-row-${STEP}`);
+  await row.evaluate(el => { (el as HTMLDetailsElement).open = true; });
+  const reviewer = row.getByTestId(`non-blocking-reviewer-${STEP}`);
+  const picker = `non-blocking-reviewer-picker-${STEP}`;
+  await expect(reviewer).toContainText('Off');
+  await reviewer.click();
+  await page.getByTestId(`${picker}-cli-claude`).click();
+  await page.getByTestId(`${picker}-model-${HAIKU}`).click();
+  await page.getByTestId(`${picker}-done`).click();
+  await expect.poll(async () => (await getStepOverride())?.nonBlockingReviewer?.model).toBe(HAIKU);
+  await expect(reviewer).toHaveAttribute('data-model', HAIKU);
+  await setStep({ stepId: STEP });
+  expect((await getStepOverride())?.nonBlockingReviewer?.model).toBe(HAIKU);
+  await row.screenshot({ path: path.join(SCREENSHOT_DIR, 'non-blocking-reviewer.png') });
+
+  await reviewer.click();
+  await page.getByTestId(`${picker}-model-default`).click();
+  await expect.poll(async () => !!(await getStepOverride())?.nonBlockingReviewer).toBe(false);
+  await expect(reviewer).toContainText('Off');
 });
 
 test('pipeline: a closed-row toggle disables a step without expanding it', async ({ page }) => {

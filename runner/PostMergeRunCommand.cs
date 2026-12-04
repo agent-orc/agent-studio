@@ -71,6 +71,8 @@ public sealed class PostMergeRunCommand
     private readonly HttpClient _http;
     private readonly Func<CoverageHostLoad> _probeHost;
     private readonly RunnerOptions? _hostOptions;
+    internal WorkerCgroup? PhysicalCgroup { get; init; }
+    internal PhysicalHostGrant? PhysicalGrant { get; init; }
     internal Func<CancellationToken, Task>? BeforeTests { get; init; }
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private const string NoTestDefinition = "no valid test definition at the fetched tip";
@@ -103,7 +105,10 @@ public sealed class PostMergeRunCommand
         return await new PostMergeRunCommand(options, output, TimeProvider.System, http).ExecuteAsync(ct);
     }
 
-    public async Task<int> ExecuteAsync(CancellationToken ct, bool observeOnly = false, bool placementOnly = false)
+    internal Action? OnWindowNeedsCodingCapacity { get; init; }
+
+    public async Task<int> ExecuteAsync(CancellationToken ct, bool observeOnly = false, bool placementOnly = false,
+        bool deferNightlyRecovery = false, bool recoveryOnly = false)
     {
         if (_options.DryRun)
         {
@@ -138,7 +143,7 @@ public sealed class PostMergeRunCommand
             }
             else
             {
-                if (placementOnly) return 0;
+                if (placementOnly || deferNightlyRecovery && _journal.Started.Kind == "nightly") return 0;
                 if (_journal.Terminal is not null)
                 {
                     await DeliverTerminalAsync(ct);
@@ -154,6 +159,7 @@ public sealed class PostMergeRunCommand
                 return await ExecuteOwnedAsync(ct);
             }
         }
+        if (recoveryOnly) return 0;
         using (var escalation = await _http.PostAsync(StateUrl() + "/escalation-check", null, ct))
             escalation.EnsureSuccessStatusCode();
         var host = _probeHost();
@@ -278,6 +284,8 @@ public sealed class PostMergeRunCommand
                 return 0;
             }
             if (destination?.Executor == "closed") return 0;
+            if (placementOnly && _options.Mode == "window" && destination?.Executor == "run")
+                OnWindowNeedsCodingCapacity?.Invoke();
         }
         var promoted = _options.Mode == "window"
             && PostMergeSchedulingPolicy.DeadlineReached(windowOpened, windowMinutes, now);
@@ -348,6 +356,16 @@ public sealed class PostMergeRunCommand
         {
             await InterruptAsync(exception.Message, lifetime.Token);
             return 1;
+        }
+        catch (PhysicalLaunchException exception)
+        {
+            try { await InterruptAsync(exception.Message, lifetime.Token); }
+            catch (Exception deliveryError) when (deliveryError is IOException or UnauthorizedAccessException
+                or HttpRequestException or OperationCanceledException)
+            {
+                _output.WriteLine($"post-merge interruption could not be settled: {deliveryError.Message}");
+            }
+            throw;
         }
         finally
         {
@@ -491,7 +509,8 @@ public sealed class PostMergeRunCommand
         if (status == "red" && !verdicts.Any(verdict => TestEnvelope.CanaryFailed(verdict.FailedTests ?? [])))
         {
             try { failure = await AttributeFailureAsync(state, definition, tip, verdicts, ledger, ct); }
-            catch (Exception exception) when (exception is not (OperationCanceledException or PostMergeCheckpointException))
+            catch (Exception exception) when (exception is not (OperationCanceledException
+                or PostMergeCheckpointException or PhysicalLaunchException))
             {
                 _output.WriteLine($"post-merge attribution unavailable: {exception.GetType().Name}: {exception.Message}");
                 var failed = verdicts.First(verdict => verdict.ExitCode != 0);
@@ -549,7 +568,7 @@ public sealed class PostMergeRunCommand
     private string CommandWorkspace => Path.Combine(_options.Checkout, ".post-merge-work", _journal!.Owner);
     private string ShortTempRoot => ReviewAttemptTemp.Root(ReviewAttemptTemp.DefaultBase(), CommandWorkspace, "pm-");
 
-    internal string? RecoveryOwner() => File.Exists(JournalPath) ? ReadJournal().Owner : null;
+    internal PostMergeHostJournal? RecoveryJournal() => File.Exists(JournalPath) ? ReadJournal() : null;
 
     internal PostMergeHostJournal ReadJournal()
         => JsonSerializer.Deserialize<PostMergeHostJournal>(File.ReadAllText(JournalPath), Json)
@@ -1255,7 +1274,8 @@ public sealed class PostMergeRunCommand
         _output.WriteLine($"post-merge {command}");
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromHours(2));
-        using var envelope = WorkerCgroup.PrepareTestCommand(environment, line => _output.WriteLine(line), _testHome, _testTemp, shape);
+        using var envelope = WorkerCgroup.PrepareTestCommand(environment, line => _output.WriteLine(line),
+            _testHome, _testTemp, shape, PhysicalCgroup?.CgroupDirectory);
         if (CommandExecutor is null) await envelope.ProbeSdkAsync(_options.Checkout, ct);
         _lastEnvelope = envelope.Fingerprint(environment, "command=1");
         _sdkVersion ??= _lastEnvelope.SdkVersion;
@@ -1321,17 +1341,21 @@ public sealed class PostMergeRunCommand
         var childEnvironment = envelope.Environment;
         try
         {
-            var result = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments, _options.Checkout,
-                environment: childEnvironment, clearEnvironment: true,
-                onStdOut: line => _output.WriteLine(line),
-                onStdErr: line => _output.WriteLine(line),
-                isolateProcessGroup: OperatingSystem.IsLinux(), ct: timeout.Token);
+            var result = PhysicalCgroup is not null && PhysicalGrant is { } grant
+                ? await PhysicalCgroup.RunPhysicalAsync(grant, "sh", ["-c", command], _options.Checkout,
+                    childEnvironment, timeout.Token, line => _output.WriteLine(line))
+                : await ProcessRunner.RunAsync(launch.FileName, launch.Arguments, _options.Checkout,
+                    environment: childEnvironment, clearEnvironment: true,
+                    onStdOut: line => _output.WriteLine(line),
+                    onStdErr: line => _output.WriteLine(line),
+                    isolateProcessGroup: OperatingSystem.IsLinux(), ct: timeout.Token);
             _lastEnvelope = envelope.Fingerprint(environment, "command=1");
             var output = result.StdOut + "\n" + result.StdErr;
             var canaryFailure = TestEnvelope.CanaryFailed(PostMergeAttributor.FailedTests(output));
             if (result.ExitCode == 0 && command.Contains(TestEnvelope.CanaryName, StringComparison.Ordinal) || canaryFailure)
                 _canaryObserved = true;
-            if (result.ExitCode != 0 && (canaryFailure || output.Contains("test envelope attach failed", StringComparison.Ordinal)))
+            if (result.ExitCode != 0 && (canaryFailure || (PhysicalCgroup is null
+                && output.Contains("test envelope attach failed", StringComparison.Ordinal))))
                 _canaryFailed = true;
             Checkpoint(result.ExitCode, false, output);
             return (result.ExitCode, false, output);

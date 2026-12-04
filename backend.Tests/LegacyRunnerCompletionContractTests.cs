@@ -78,8 +78,10 @@ public sealed class LegacyRunnerCompletionContractTests : IDisposable
         try { Directory.Delete(_workspace, recursive: true); } catch { /* best-effort */ }
     }
 
-    [Fact]
-    public async Task Legacy_plane_completion_with_production_continuation_evidence_is_accepted()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Legacy_completion_replays_after_interruption_before_send_or_after_commit(bool committed)
     {
         SeedReadyTask();
         using var factory = BuildFactory();
@@ -165,19 +167,71 @@ public sealed class LegacyRunnerCompletionContractTests : IDisposable
             await mismatched.Content.ReadAsStringAsync(ct),
             StringComparison.Ordinal);
 
-        // On the 0.9.3 runner code this call throws the production symptom:
-        // 400 "Session continuation evidence does not match the fenced attempt."
-        RCompletionResponse? completion = await client.CompleteRunAsync(request, ct);
+        var state = new RStateStore(options.StateDir);
+        slot = state.Save(slot with { PendingCompletion = request, Phase = "finalizing" });
+        var interruption = new InterruptCompletion(committed);
+        using (var faultingHttp = factory.CreateDefaultClient(interruption))
+        using (var firstClient = new RClient(faultingHttp, RunnerId, options: options))
+        {
+            await firstClient.RegisterAsync(ProjectName, "service", ct);
+            var first = new RTaskRunner(options, firstClient, _ => { }, state);
+            Assert.Equal(5, await first.ReattachAsync(slot, ct));
+        }
+        Assert.Equal(committed, Directory.Exists(Path.Combine(_watchPath, TaskStates.AutoReview, TaskKey)));
+        var pending = Assert.Single(state.LoadAll());
+        Assert.False(pending.CompletionAcknowledged);
+        Assert.Equal(request.IdempotencyKey, pending.PendingCompletion?.IdempotencyKey);
 
+        using var replacementHttp = factory.CreateClient();
+        using var replacementClient = new RClient(replacementHttp, RunnerId, options: options);
+        await replacementClient.RegisterAsync(ProjectName, "service", ct);
+        var replacement = new RTaskRunner(options, replacementClient, _ => { }, state);
+        Assert.Equal(0, await replacement.ReattachAsync(pending, ct));
+        Assert.Empty(state.LoadAll());
+
+        RCompletionResponse? completion = await replacementClient.CompleteRunAsync(request, ct);
         Assert.NotNull(completion);
         Assert.Equal(TaskStates.AutoReview, completion!.TargetState);
         Assert.Equal(lease.AttemptId, completion.RunAttemptId);
         Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.AutoReview, TaskKey)));
+
+        var wrongFence = request with
+        {
+            FencingToken = lease.FencingToken + 1,
+            ImmutableResultRef = Contract.FencedGitRefs.ImmutableResult(
+                lease.AttemptId!, lease.FencingToken + 1, ResultSha),
+        };
+        using var refused = await http.PostAsJsonAsync("/api/runner/completion", wrongFence, ct);
+        Assert.Equal(HttpStatusCode.Conflict, refused.StatusCode);
+        Assert.Equal("StaleFence", (await refused.Content.ReadFromJsonAsync<RCompletionResponse>(ct))?.FailureClassification);
+        if (committed)
+            Assert.Equal(interruption.CommittedResponse, completion);
         // Runner and server ids are one concept: the slot, the evidence, and the
         // completion all name the attempt the server fenced.
         Assert.Equal(lease.AttemptId, slot.AttemptId);
         Assert.Equal(lease.AttemptId, evidence.AttemptId);
         Assert.Equal(lease.AttemptId, request.AttemptId);
+    }
+
+    private sealed class InterruptCompletion(bool commit) : DelegatingHandler
+    {
+        public RCompletionResponse? CommittedResponse { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.RequestUri?.AbsolutePath != "/api/runner/completion")
+                return await base.SendAsync(request, ct);
+            if (commit)
+            {
+                using var response = await base.SendAsync(request, ct);
+                response.EnsureSuccessStatusCode();
+                CommittedResponse = await response.Content.ReadFromJsonAsync<RCompletionResponse>(ct);
+            }
+            return new HttpResponseMessage(HttpStatusCode.BadGateway)
+            {
+                Content = new StringContent("Completion reply interrupted."),
+            };
+        }
     }
 
     private static async Task<RClaimResponse> ClaimAsync(RClient client, TimeProvider clock, CancellationToken ct)

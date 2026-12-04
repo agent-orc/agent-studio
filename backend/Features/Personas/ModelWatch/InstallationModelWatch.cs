@@ -44,6 +44,7 @@ public sealed class InstallationModelWatch(
         var role = catalogue.Find(RoleId)!.Descriptor;
         var quality = catalogue.Find(InstallationMeasurements.QualityRole)!.Descriptor;
         var warden = catalogue.Find(InstallationMeasurements.OperationsRole)!.Descriptor;
+        var chief = catalogue.Find(InstallationAssignments.Chief)!.Descriptor;
         return new PersonaCatalogue([role with
         {
             Revision = "2026.11.2",
@@ -68,6 +69,13 @@ public sealed class InstallationModelWatch(
             Scope = new PersonaScopeV1(["*"], ["operations.hosts", "operations.security", "operations.backups"]),
             Operations = [OperatorOperationIds.Observe, OperatorOperationIds.PersonaReportPublish],
             Budget = warden.Budget with { TokensPerWeek = 100_000 },
+        }, chief with
+        {
+            Revision = "2026.11.2",
+            Charter = "Observe installation decisions and publication evidence.",
+            Scope = new PersonaScopeV1(["*"], ["decisions.journal", "magazine.issues"]),
+            Operations = [OperatorOperationIds.Observe, OperatorOperationIds.PersonaReportPublish],
+            Budget = chief.Budget with { TokensPerWeek = 80_000 },
         }]);
     }
 
@@ -81,6 +89,12 @@ public sealed class InstallationModelWatch(
 
     internal PersonaActivationV1 Stop(HumanPrincipal owner, string role = RoleId)
         => _activation.Deactivate(ScopeId, role, new PersonaChangeRequest(), owner);
+
+    internal PersonaActivationV1 Pause(HumanPrincipal owner, string role)
+        => _activation.Pause(ScopeId, role, new PersonaChangeRequest(), owner);
+
+    internal PersonaActivationV1 Resume(HumanPrincipal owner, string role)
+        => _activation.Resume(ScopeId, role, new PersonaChangeRequest(), owner);
 
     internal object TeamReceipt()
     {
@@ -301,8 +315,17 @@ public sealed class InstallationModelWatch(
         }
     }
 
+    internal IReadOnlyList<PersonaEntryV1> Roster() => _activation.List(ScopeId).Personas;
+
+    internal AssignmentPersona[] AssignmentRoster() => Roster()
+        .Select(entry => new AssignmentPersona(entry.Id, entry.Title, entry.Descriptor.Scope.Areas,
+            entry.Activation?.State ?? "inactive")).ToArray();
+
     internal PersonaActivationV1? CurrentActivation(string role = RoleId)
         => _activation.List(ScopeId).Personas.Single(entry => entry.Id == role).Activation;
+
+    internal IDisposable? TryGuardAssignmentPublication(Func<IDisposable?> acquire)
+        => _activation.TryGuardAssignmentPublication(acquire);
 
     internal T WithActiveDuty<T>(string role, int activationRevision, string principal, Func<PersonaActivationV1, T> use)
         => _activation.WithSnapshot(ScopeId, snapshot =>
@@ -328,7 +351,7 @@ public sealed class InstallationModelWatch(
         return TimeZoneInfo.ConvertTimeToUtc(date.AddDays(-(((int)date.DayOfWeek + 6) % 7)), zone);
     }
 
-    private static (int Count, double? Percent) Triage(IReadOnlyList<PersonaOccurrenceReceipt> rows)
+    internal static (int Count, double? Percent) Triage(IReadOnlyList<PersonaOccurrenceReceipt> rows)
     {
         var changes = rows.SelectMany(row => row.ModelWatch!.Findings.Select(finding => (row, finding)))
             .Where(pair => pair.finding.Kind == "cli-release")

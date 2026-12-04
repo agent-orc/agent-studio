@@ -1,5 +1,7 @@
 using System.Net;
 using System.Text;
+using AgentStudio.Cli;
+using AgentStudio.Shared;
 
 namespace AgentStudio.Magazine;
 
@@ -7,7 +9,7 @@ namespace AgentStudio.Magazine;
 public static class WeeklyIssueHtml
 {
     private static string H(string? value) => WebUtility.HtmlEncode(value ?? "");
-    public static string Render(WeeklyIssue issue)
+    public static string Render(WeeklyIssue issue, MagazineArticle? dailyArticle = null)
     {
         var html = new StringBuilder();
         html.Append("<!doctype html><html lang=\"en\" data-document-pattern=\"article\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>")
@@ -19,15 +21,29 @@ public static class WeeklyIssueHtml
             .Append(H(issue.Id)).Append(" · ").Append(H(issue.PeriodStart.ToString("d MMM yyyy")))
             .Append(" to ").Append(H(issue.PeriodEnd.ToString("d MMM yyyy"))).Append(" · ")
             .Append(H(issue.PublishedAtUtc.ToString("u"))).Append("</p></header>");
-        html.Append("<section aria-labelledby=\"front\"><h2 id=\"front\">Front page</h2>");
-        if (issue.Lead is { } lead)
+        if (issue.DailyLead is { } dailyLead)
         {
-            html.Append("<article class=\"lead\">"); Story(html, lead, true);
-            if (!string.IsNullOrWhiteSpace(issue.LeadParagraph)) html.Append("<p>").Append(H(issue.LeadParagraph)).Append("</p>");
-            html.Append("</article>");
+            html.Append("<section aria-labelledby=\"daily-lead\"><h2 id=\"daily-lead\"><a href=\"")
+                .Append(H(DailyLeadArticle.RevisionLink(dailyLead.Scope, dailyLead.Slug, dailyLead.Revision)))
+                .Append("\">").Append(H(dailyLead.Title)).Append("</a></h2>");
+            if (dailyArticle is not null)
+                html.Append(new MarkdigRenderer().ToHtml(dailyArticle.Body, new ImageContext()));
+            html.Append("</section>");
         }
-        foreach (var side in issue.SideStories) { html.Append("<article class=\"side\">"); Story(html, side, false); html.Append("</article>"); }
-        html.Append("</section>");
+
+        if (issue.DailyLead is null || issue.Lead is not null || issue.SideStories.Count > 0)
+        {
+            html.Append("<section aria-labelledby=\"front\"><h2 id=\"front\">")
+                .Append(issue.DailyLead is null ? "Front page" : "Other stories").Append("</h2>");
+            if (issue.Lead is { } lead)
+            {
+                html.Append("<article class=\"lead\">"); Story(html, lead, true);
+                if (!string.IsNullOrWhiteSpace(issue.LeadParagraph)) html.Append("<p>").Append(H(issue.LeadParagraph)).Append("</p>");
+                html.Append("</article>");
+            }
+            foreach (var side in issue.SideStories) { html.Append("<article class=\"side\">"); Story(html, side, false); html.Append("</article>"); }
+            html.Append("</section>");
+        }
         if (issue.Kind == "weekly")
         {
             html.Append("<section><h2>Decisions needed</h2>");
@@ -111,6 +127,8 @@ public static class WeeklyIssueHtml
         if (!Uri.TryCreate(signInLink, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps)
             throw new ArgumentException("Sign-in link must use HTTPS.");
         var lines = new List<string> { issue.Masthead, issue.CoverageLine };
+        if (issue.DailyLead is { } dailyLead)
+            lines.Add(dailyLead.Title);
         foreach (var story in new[] { issue.Lead }.Concat(issue.SideStories).OfType<IssueStory>())
             lines.Add($"{story.Importance} · {story.Title}");
         lines.Add(signInLink);

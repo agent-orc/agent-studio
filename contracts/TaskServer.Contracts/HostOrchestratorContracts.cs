@@ -1,3 +1,5 @@
+using System.Text.Json.Serialization;
+
 namespace AgentStudio.TaskServer.Contracts;
 
 public static class HostOrchestratorContract
@@ -67,7 +69,14 @@ public sealed record HostReportRequest(
     IReadOnlyList<HostWorkStatusDto> Work,
     IReadOnlyList<HostPostProcessingStatusDto> PostProcessing,
     IReadOnlyList<HostFaultDto> Faults,
-    IReadOnlyList<string>? AcknowledgedCommands = null);
+    IReadOnlyList<string>? AcknowledgedCommands = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    CodingPlacementReport? CodingPlacement = null);
+
+public sealed record CodingPlacementReport(
+    IReadOnlyList<string> RequiredCapabilities,
+    long? AllocationVersion,
+    bool PhysicalLaunchReady);
 
 public sealed record HostContractRangeDto(string Minimum, string Maximum);
 
@@ -95,7 +104,8 @@ public sealed record WorkPermitAcceptRequest(
     long PolicyVersion,
     string IdempotencyKey,
     int RequestedTtlSeconds = 120,
-    long? RuntimeCapacityAppliedVersion = null);
+    long? RuntimeCapacityAppliedVersion = null,
+    bool PhysicalLaunchReady = false);
 
 public sealed record PostStepPlanDto(
     string StepExecutionId,
