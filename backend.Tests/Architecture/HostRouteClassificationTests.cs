@@ -94,6 +94,7 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("GET", "/api/tasks/{}/files/{}", Monolith.RunnerScope),
         new("GET", "/api/v1/artifact-limits", Monolith.TaskServerOnly),
         new("POST", "/api/v1/author-checks/profile", Monolith.TaskServerOnly),
+        new("POST", "/api/v1/author-checks/route", Monolith.TaskServerOnly),
         new("POST", "/api/v1/author-checks/submit", Monolith.TaskServerOnly),
         new("POST", "/api/v1/author-checks/{}/receipt", Monolith.TaskServerOnly),
         new("POST", "/api/v1/author-checks/attempts/{}/source", Monolith.TaskServerOnly),

@@ -54,7 +54,7 @@ MAX_SUMMARY_LINES = 20
 VERIFY_TEMP_ROOT = Path("/tmp")
 
 
-def parse_check(argv=None):
+def parse_check(argv=None, named=False):
     parser = argparse.ArgumentParser(description=__doc__)
     checks = parser.add_subparsers(dest="check", required=True)
     for name in (*CHECKS, "guards", "docs"):
@@ -65,7 +65,7 @@ def parse_check(argv=None):
                         help="required test class in a named or solution test project (repeatable)")
     verify.add_argument("--full", action="store_true", help="build the full solution")
     test = checks.add_parser("test", help="run a .NET test class or VSTest filter")
-    test.add_argument("filter")
+    test.add_argument("filter", nargs="?" if named else None)
     test.add_argument("--project", choices=PROJECTS)
     specs = checks.add_parser("frontend-specs", help="run selected Angular unit specs")
     specs.add_argument("paths", nargs="+")
@@ -98,15 +98,14 @@ def check_commands(args):
         if args.project:
             projects = [PROJECTS[args.project]]
         test_filter = args.filter
-        if re.fullmatch(r"[\w.]+", test_filter):
+        if test_filter and re.fullmatch(r"[\w.]+", test_filter):
             test_filter = f"FullyQualifiedName~{test_filter}"
-    return 300 * len(projects), [
-        dotnet_test(project, test_filter) for project in projects
-    ]
+    return 300 * len(projects), [dotnet_test(project, test_filter) for project in projects]
 
 
 def dotnet_test(project, test_filter):
-    return ["dotnet", "test", str(project), "--no-build", "--filter", f"({TEST_FILTER})&({test_filter})"]
+    selection = f"({TEST_FILTER})&({test_filter})" if test_filter else TEST_FILTER
+    return ["dotnet", "test", str(project), "--no-build", "--filter", selection]
 
 
 def author_request(args):
@@ -370,7 +369,7 @@ def failure_details(lines):
     return list(diagnostics) or list(tail)
 
 
-def run_check(commands, base_seconds, results, label, check, flight, output_lock=None):
+def run_check(commands, base_seconds, results, label, check, flight, output_lock=None, metrics=None):
     started = time.monotonic()
     budget = host_timeout(base_seconds)
     deadline = started + budget
@@ -378,13 +377,15 @@ def run_check(commands, base_seconds, results, label, check, flight, output_lock
     code = 0
     timed_out = False
     test_matched = False
+    cpu_seconds = 0.0
     with tempfile.NamedTemporaryFile(
         mode="wb", buffering=0, dir=results, prefix=f"{check}-", suffix=".log", delete=False,
     ) as log:
         log_path = Path(log.name)
         for command in commands:
             start = log.tell()
-            code_for_command, timed_out, *_ = run_command(command, log, deadline, flight, output_lock)
+            code_for_command, timed_out, command_cpu_seconds = run_command(command, log, deadline, flight, output_lock)
+            cpu_seconds += command_cpu_seconds
             end = log.tell()
             if check == "test" and not code_for_command:
                 test_matched |= any(line.startswith(("Passed!", "Skipped!")) for line in log_lines(start, end, log_path))
@@ -398,6 +399,8 @@ def run_check(commands, base_seconds, results, label, check, flight, output_lock
     if check == "test" and not code and not test_matched:
         code = 1
         details.append("No test results matched the filter in the selected projects.")
+    if metrics is not None:
+        metrics.update(elapsedMs=round((time.monotonic() - started) * 1000), cpuSeconds=cpu_seconds)
     return check_summary(label, code, timed_out, budget, started, log_path, details)
 
 
@@ -421,7 +424,7 @@ def check_summary(label, code, timed_out, budget, started, log_path, details):
 def lock_outputs(check):
     # Keep tests on the outputs from the same build, even when another wrapper
     # command is started with different arguments or a different results path.
-    if check not in {"verify", "build", "test", "guards", "release-build", "frontend-e2e"}:
+    if check not in {"verify", "build", "test", "guards", "release-build", "frontend-e2e", "build-named", "test-named"}:
         yield None
         return
     info = ROOT.stat()
@@ -628,12 +631,12 @@ def author_environment():
     return env
 
 
-def run_worker(flight, commands, seconds, results, label, check, author=None):
+def run_worker(flight, commands, seconds, results, label, check, author=None, measured=False):
     # Share the locked descriptor with the worker. If this invocation is
     # killed, the worker still enforces the deadline and publishes the result.
     with flight:
         fd = flight.fileno()
-        request = json.dumps([commands, seconds, str(results), label, check, author])
+        request = json.dumps([commands, seconds, str(results), label, check, author, measured])
         worker = subprocess.Popen(
             [sys.executable, "-B", __file__, "--worker", str(fd), request],
             pass_fds=(fd,), start_new_session=True, env=author_environment() if author is not None else None,
@@ -645,11 +648,14 @@ def run_worker(flight, commands, seconds, results, label, check, author=None):
 
 
 def worker_main(fd, request):
-    commands, seconds, results, label, check, author = json.loads(request)
+    commands, seconds, results, label, check, author, measured = json.loads(request)
     signal.signal(signal.SIGTERM, interrupted)
     with os.fdopen(int(fd), "wb", buffering=0) as flight, lock_outputs(check) as output_lock:
         if author is None:
-            result = run_check(commands, seconds, Path(results), label, check, flight, output_lock)
+            metrics = {} if measured else None
+            result = run_check(commands, seconds, Path(results), label, check, flight, output_lock, metrics)
+            if metrics is not None:
+                result = (*result, metrics)
         else:
             result = run_author(author, Path(results), flight, output_lock)
         write_flight_record(flight.fileno(), result)
@@ -686,20 +692,27 @@ def exec_command(request):
         return 1
 
 
-def shared_result(key, commands, seconds, results, label, check, author=None):
+def shared_result(key, commands, seconds, results, label, check, author=None, measure=None):
     with check_flight(key, VERIFY_TEMP_ROOT if author is not None else None) as (writer, flight):
         if writer is not None:
-            run_worker(writer, commands, seconds, results, label, check, author)
+            run_worker(writer, commands, seconds, results, label, check, author, measure is not None)
         fcntl.flock(flight, fcntl.LOCK_SH)
         record = flight_record(flight.fileno())
-        if isinstance(record, list) or (author is not None and isinstance(record, dict) and "receipt" in record):
+        if isinstance(record, list):
+            code, summary, *metrics = record
+            if measure is not None and metrics:
+                measure({**metrics[0], "executionOwner": writer is not None})
+            return code, summary
+        if author is not None and isinstance(record, dict) and "receipt" in record:
             return record
         wait_for_interrupted_command(flight.fileno())
         return 1, f"{label} | FAIL | interrupted"
 
 
-def main():
-    args = parse_check()
+def main(argv=None, plan=None, measure=None, named=False):
+    argv = sys.argv[1:] if argv is None else argv
+    args = parse_check(argv, named=named)
+    check = args.check
     result_root = Path(os.environ.get("JOB_RESULTS_DIR") or ROOT / "results").resolve()
     results = result_root / "agent-check"
     os.chdir(ROOT)
@@ -711,17 +724,26 @@ def main():
             print(f"agent-check verify | FAIL | Cannot snapshot inputs: {error}", file=sys.stderr)
             return 1
         seconds, commands = 0, []
+    elif plan is not None:
+        seconds = plan["timeoutSeconds"]
+        commands = [
+            ["env", "DOTNET_CLI_USE_MSBUILD_SERVER=0", "MSBUILDDISABLENODEREUSE=1",
+             "/bin/sh", "-ec", step["command"]]
+            for step in plan["steps"]
+        ]
+        # Approved suite commands carry their own test and exit validation.
+        check += "-named"
     else:
         seconds, commands = check_commands(args)
     # The managed attempt supplies its own results directory. The fallback is
     # useful for local contributors and stays scoped to the current checkout.
     results.mkdir(parents=True, exist_ok=True)
-    identity = [str(ROOT), str(result_root), args.check, commands, author, os.environ.get("SKIP_BILLABLE")]
+    identity = [str(ROOT), str(result_root), check, commands, seconds, author, os.environ.get("SKIP_BILLABLE")]
     key = hashlib.sha256(json.dumps(identity).encode()).hexdigest()
-    label = shlex.join(["agent-check", *sys.argv[1:]]).replace("\n", "\\n").replace("\r", "\\r")
+    label = shlex.join(["agent-check", *argv]).replace("\n", "\\n").replace("\r", "\\r")
     for signum in (signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, interrupted)
-    result = shared_result(key, commands, seconds, results, label, args.check, author)
+    result = shared_result(key, commands, seconds, results, label, check, author, measure)
     if author is not None and isinstance(result, dict):
         try:
             result = finish_author(author, result, results, label)
