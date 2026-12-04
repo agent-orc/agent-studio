@@ -32,7 +32,9 @@ public static class MagazineEndpoints
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineRead, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
             var canonical = resolved.Scope!;
-            var articles = store.List(canonical, includeArchived == true);
+            var articles = store.List(canonical, includeArchived == true)
+                .Where(article => article.UsageProjects is not { } members
+                    || ModelCallUsageReportEndpoints.Allows(context, members, projects)).ToArray();
             if (includeReadState != true) return Results.Ok(new { scope = canonical.ToString(), articles });
             return WithReaderStorage(context, () =>
             {
@@ -56,7 +58,12 @@ public static class MagazineEndpoints
             return Guarded(() =>
             {
                 var canonical = resolved.Scope!;
-                if (store.Get(canonical, slug, request.Revision) is not { } article) return NotFound(request.Revision);
+                var usage = ModelCallUsagePeriod.ReservedSlug(slug) ? store.GetUsageIssue(canonical, slug, request.Revision) : null;
+                if (usage is { } report &&
+                    !ModelCallUsageReportEndpoints.Allows(context, report.Snapshot.Projects.Select(project => project.Id), projects))
+                    return ModelCallUsageReportEndpoints.Denied();
+                var article = usage?.Article ?? store.Get(canonical, slug, request.Revision);
+                if (article is null) return NotFound(request.Revision);
                 return WithReaderStorage(context, () => Results.Ok(new
                 {
                     revision = readState.Acknowledge(reader, canonical, article.Slug, article.Revision),
@@ -88,11 +95,22 @@ public static class MagazineEndpoints
             }
         }).WithMetadata(new MagazineReadRoute()).RequirePermission(IamPermissions.MagazineRead);
 
-        app.MapGet("/api/magazine/{scope}/{slug}", (HttpContext context, string scope, string slug, int? revision,
-            MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
+        app.MapGet("/api/magazine/{scope}/{slug}", async (HttpContext context, string scope, string slug, int? revision,
+            MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces, CancellationToken ct) =>
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineRead, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            if (ModelCallUsagePeriod.ReservedSlug(slug) &&
+                store.GetUsageIssue(resolved.Scope!, slug, revision) is { } usage)
+            {
+                if (!ModelCallUsageReportEndpoints.Allows(context, usage.Snapshot.Projects.Select(project => project.Id), projects))
+                    return ModelCallUsageReportEndpoints.Denied();
+                var reports = context.RequestServices.GetRequiredService<ModelCallUsageReports>();
+                if (await reports.ReadRefusalAsync(usage.Snapshot, ct) is { } sourceRefusal) return sourceRefusal;
+                context.Response.Headers.CacheControl = "no-store";
+                SetEtag(context, usage.Article.CurrentRevision);
+                return Results.Ok(usage.Article);
+            }
             return Guarded(() =>
             {
                 var article = store.Get(resolved.Scope!, slug, revision);
@@ -107,10 +125,19 @@ public static class MagazineEndpoints
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineRead, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            var currentUsage = ModelCallUsagePeriod.ReservedSlug(slug) ? store.GetUsageIssue(resolved.Scope!, slug) : null;
+            if (currentUsage is { } usage &&
+                !ModelCallUsageReportEndpoints.Allows(context, usage.Snapshot.Projects.Select(project => project.Id), projects))
+                return ModelCallUsageReportEndpoints.Denied();
             return Guarded(() =>
             {
-                var revisions = store.History(resolved.Scope!, slug);
-                if (revisions is null) return NotFound(null);
+                var revisions = store.History(resolved.Scope!, slug, includeUsageReports: currentUsage is not null);
+                if (revisions is null || revisions.Count == 0) return NotFound(null);
+                if (currentUsage is not null)
+                    revisions = revisions.Where(item => store.GetUsageIssue(resolved.Scope!, slug, item.Revision) is { } snapshot
+                        && ModelCallUsageReportEndpoints.Allows(context, snapshot.Snapshot.Projects.Select(project => project.Id), projects))
+                        .Select(item => item with { BodyBytes = 0 }).ToArray();
+                if (revisions.Count == 0) return NotFound(null);
                 SetEtag(context, revisions[0].Revision);
                 return Results.Ok(new
                 {
@@ -154,6 +181,10 @@ public static class MagazineEndpoints
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineWrite, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            if (ModelCallUsagePeriod.ReservedSlug(slug) &&
+                store.GetUsageIssue(resolved.Scope!, slug) is { } usage &&
+                !ModelCallUsageReportEndpoints.Allows(context, usage.Snapshot.Projects.Select(project => project.Id), projects))
+                return ModelCallUsageReportEndpoints.Denied();
             var pinned = request?.Pinned ?? true;
             return Guarded(() => Flag(context, audit, store.SetPinned(resolved.Scope!, slug, pinned),
                 pinned ? "magazine.article.pin" : "magazine.article.unpin"));
@@ -165,6 +196,10 @@ public static class MagazineEndpoints
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineWrite, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            if (ModelCallUsagePeriod.ReservedSlug(slug) &&
+                store.GetUsageIssue(resolved.Scope!, slug) is { } usage &&
+                !ModelCallUsageReportEndpoints.Allows(context, usage.Snapshot.Projects.Select(project => project.Id), projects))
+                return ModelCallUsageReportEndpoints.Denied();
             var archived = request?.Archived ?? true;
             return Guarded(() => Flag(context, audit, store.SetArchived(resolved.Scope!, slug, archived),
                 archived ? "magazine.article.archive" : "magazine.article.restore"));

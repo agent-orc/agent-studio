@@ -119,6 +119,7 @@ async function setup(page: Page, edition = { revision: 1 }, path = '/',
     const { revision } = edition;
     const url = new URL(route.request().url());
     const parts = url.pathname.split('/');
+    if (parts[3] === 'owner-notifications') return route.fulfill({ json: { notices: [] } });
     const scope = parts[3] ? decodeURIComponent(parts[3]) : url.searchParams.get('scope') || 'installation';
     const slug = parts[4] ? decodeURIComponent(parts[4]) : 'decisions';
     if (scope === 'project:private') return route.fulfill({ status: 403, json: { message: 'Private title and body' } });
@@ -524,3 +525,57 @@ async function expectNoOverflow(magazine: Locator): Promise<void> {
   const sizes = await magazine.evaluate(({ scrollWidth, clientWidth }) => ({ scrollWidth, clientWidth }));
   expect(sizes.scrollWidth).toBeLessThanOrEqual(sizes.clientWidth);
 }
+
+test('model usage issue keeps its cutoffs and evidence links visible across revisions', async ({ page }) => {
+  await setup(page);
+  const scope = `workspace:${workspace.id}`;
+  const slug = 'model-usage-day-2026-10-25';
+  const base = {
+    ...baseArticle(scope, slug, 2), kind: 'report', title: 'Model usage · Daily · 2026-10-25',
+    summary: 'Observed model requests, cost, coverage and waiting evidence.', sources: [],
+  };
+  const filter = '/#/workspace/settings/tokens/model-calls&mc=project%3DPROJ-002%26kind%3Dwait%26snapshot%3D5.0';
+  await page.route('**/api/magazine**', route => {
+    const url = new URL(route.request().url());
+    const parts = url.pathname.split('/');
+    if (parts.length === 3 && url.searchParams.get('scope') === scope) {
+      return route.fulfill({ json: { scope, articles: [base] } });
+    }
+    if (parts[4] !== slug) return route.fallback();
+    if (parts[5] === 'history') return route.fulfill({ json: { revisions: [2, 1]
+      .map(revision => ({ revision, at: updatedAt, author, title: base.title })) } });
+    const revision = Number(url.searchParams.get('revision')) || 2;
+    return route.fulfill({ json: {
+      ...base, revision, currentRevision: 2, author, archivedAt: null, revisionAt: updatedAt,
+      body: [
+        `**Revision ${revision} · Preliminary**`, '',
+        'Calendar: Europe/Berlin. UTC window: 2026-10-24 22:00:00Z inclusive to 2026-10-25 23:00:00Z exclusive.',
+        `[Structured snapshot](/api/workspace/model-calls/reports?workspaceId=ws-demo&period=day&date=2026-10-25&revision=${revision})`,
+        '', '## Usage and cost',
+        revision === 1 ? '12 observed requests · 2,150 known tokens · USD unknown priced subtotal.'
+          : '14 observed requests · 2,490 known tokens · USD 0.02 priced subtotal.',
+        'Price coverage is partial. One source was behind cutoff.', '',
+        '## Waiting and repeat evidence',
+        `[Waiting responses](${filter}) · 10 observed waiting responses.`,
+      ].join('\n'),
+    } });
+  });
+
+  await page.goto(`/${workspaceMagazine}/${slug}/1`);
+  const article = page.getByTestId('magazine-article');
+  await expect(article).toContainText('12 observed requests');
+  await expect(article).toContainText('2026-10-25 23:00:00Z');
+  await expect(article.getByRole('link', { name: 'Structured snapshot' })).toHaveAttribute('href', /revision=1$/);
+  await page.getByRole('link', { name: 'Read latest' }).click();
+  await expect(article).toContainText('14 observed requests');
+  await expect(article.getByRole('link', { name: 'Waiting responses' })).toHaveAttribute('href', filter);
+
+  mkdirSync(resultDir, { recursive: true });
+  for (const [width, height] of [[1280, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: join(resultDir, `model-usage-issue-${width}-${theme}.png`) });
+    }
+  }
+});

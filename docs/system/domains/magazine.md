@@ -462,3 +462,45 @@ are outside this selection.
 
 Opening an issue or a Magazine revision performs read operations. Enrollment
 and other protected actions remain in their owning workflows.
+
+## Model usage issues
+
+Studio publishes model usage reports after 08:00 in the configured workspace
+usage time zone. The daily issue covers the previous local calendar day.
+The Monday issue covers the previous ISO week even when the usage cockpit
+uses a different week start. Both cutoffs are local midnight converted to
+UTC. The structured response records the zone, inclusive start, exclusive
+end and scheduled publication time.
+
+- `GET /api/workspace/model-calls/reports?period=day|week&date=YYYY-MM-DD`
+  returns the latest published snapshot in the default workspace. Use
+  `workspaceId` to select a workspace, `project` for one project's issue and
+  `revision` for an earlier issue revision. Any date in an ISO week addresses
+  that week's Monday slug.
+- `GET /api/magazine/{scope}/model-usage-{day|week}-{date}?revision=N`
+  serves the same revision as a Magazine article. The stable slug names the
+  reporting period. Both routes require Magazine and project read grants
+  covering the issue's recorded source projects. Workspace-level unattributed
+  usage is restricted to Owners. A scoped reader uses the project filter.
+- Studio uses the existing Task Server model-call connection for scheduled
+  reads. The Task Server project route
+  `GET /api/v1/projects/{project}/model-calls/report-query?fromMs=&untilMs=&snapshot=`
+  uses the Explorer's canonical response totals, pricing coverage and
+  snapshot semantics. A changed Explorer revision returns 409. The
+  structured issue route retains the original query results and their
+  per-project revisions.
+- A source with a gap, a lagging stream or unknown capture coverage produces
+  a preliminary issue. Counts are observed requests. Unsplit usage is
+  coverage evidence and provider points are separate by native unit.
+  Project breakdowns have an additive Other subtotal. The waiting hotspot
+  uses ten observed waiting or status responses and links to the filters
+  used for its evidence.
+- The scheduler checkpoints publication below `.magazine/.model-usage-schedule/`.
+  It catches up periods missed since scheduling began within retained
+  history, then rechecks older issues in a bounded rotation. New evidence,
+  including late usage or corrected prices, appends a revision. The same
+  evidence leaves the issue unchanged. If a reader's source policy cannot
+  be checked, the body and structured snapshot are temporarily unavailable.
+  Detailed issue payloads age out with the configured ledger retention and
+  are pruned when a project erasure invalidates them. Apply the same erasure
+  policy to backups of `.magazine/`.

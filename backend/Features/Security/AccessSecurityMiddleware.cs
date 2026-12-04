@@ -1823,6 +1823,9 @@ public sealed class AccessSecurityMiddleware
                     return ProjectRouteAddress.Addressed(Uri.UnescapeDataString(contextKey[prefix.Length..].Split('/', 2)[0]));
             return ProjectRouteAddress.WorkspaceWide;
         }
+        if (path.Equals("/api/workspace/model-calls/reports", StringComparison.OrdinalIgnoreCase))
+            return ProjectRouteAddress.DeferredToHandler;
+
         // Magazine routes (MAG-1) name their scope in the segment after
         // /api/magazine. project:{id} addresses that project; the installation
         // and workspace magazines and the list (scope in the query) are checked
