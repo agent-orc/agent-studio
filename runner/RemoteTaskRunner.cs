@@ -223,9 +223,7 @@ public sealed class RemoteTaskRunner
     internal static bool HasTerminalDelivery(PersistedRunnerSlot slot)
         => slot.PendingCompletion is not null
            || DurableAgentProcess.InspectForReattach(slot).Result is not null
-           || WorkContainerResultSpool.For(slot).IsExported
-           || WorkContainerResultSpool.For(slot).IsMissing
-           || WorkContainerResultSpool.For(slot).IsPending;
+           || WorkContainerResultSpool.For(slot).OwnsAttempt;
 
     private async Task<int> ReplayLegacyCompletionAsync(
         PersistedRunnerSlot slot, CancellationToken shutdown)
@@ -513,6 +511,9 @@ public sealed class RemoteTaskRunner
     /// </summary>
     public async Task<bool> ReleaseSettledAsync(PersistedRunnerSlot slot, string reason)
     {
+        await WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir, WorkResultOwner.From(slot),
+            slot.BaseSha, CancellationToken.None, credentialSource: () => _client.CreatePersistedGitCredentialSource(slot),
+            abandon: true);
         RunnerPreparationCopies.Release(_options.WorkDir, slot, _log);
         _log($"releasing settled persisted attempt task={slot.TaskKey} attempt={slot.AttemptId}: {reason}");
         if (_client.UsesDurableTaskServer)
@@ -551,6 +552,12 @@ public sealed class RemoteTaskRunner
     {
         var taskKey = slot.TaskKey;
         var lease = slot.Lease;
+        var containerSpool = WorkContainerResultSpool.For(slot);
+        var containerAttempt = containerSpool.OwnsAttempt;
+        var containerOwner = WorkResultOwner.From(slot);
+        Task DiscardContainerAsync(CancellationToken ct) =>
+            WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir, containerOwner, slot.BaseSha, ct,
+                credentialSource: () => _client.CreatePersistedGitCredentialSource(slot), abandon: true);
         var inventoryRunId = slot.RunId ?? slot.AttemptId;
         using var inventoryRegistration = _inventory.Track(
             inventoryRunId,
@@ -571,7 +578,7 @@ public sealed class RemoteTaskRunner
                 slot.WorkerDirectory,
                 lease.ExpiresAt,
                 TimeSpan.FromSeconds(Math.Max(5, _options.HeartbeatSeconds)),
-                initiallyConfirmed: !reattach)
+                initiallyConfirmed: !reattach, honorHandoffRenewal: containerAttempt)
             : null;
         var heartbeat = new LeaseHeartbeat(
             _client,
@@ -602,7 +609,7 @@ public sealed class RemoteTaskRunner
         var recoveringLegacyResult = reattach && outbox is null && HasTerminalDelivery(slot);
         var heartbeatTask = recoveringLegacyResult
             ? Task.CompletedTask
-            : heartbeat.RunAsync(stopRun, heartbeatShutdown.Token);
+            : heartbeat.RunAsync(stopRun, heartbeatShutdown.Token, exactContainerAuthority: containerAttempt);
 
         outbox?.Enqueue("status", JsonSerializer.Serialize(
             new { phase = "claimed", taskKey },
@@ -657,23 +664,25 @@ public sealed class RemoteTaskRunner
         }
         try
         {
+            if (containerAttempt)
+            {
+                if (authority is null)
+                    throw new InvalidDataException("Container recovery requires fenced Task Server authority.");
+                using var observation = CancellationTokenSource.CreateLinkedTokenSource(stopRun.Token, daemonShutdown);
+                await authority.WaitForConfirmedAsync(observation.Token);
+                await WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir, containerOwner, slot.BaseSha,
+                    observation.Token, authority.WaitForConfirmedAsync, () => _client.CreatePersistedGitCredentialSource(slot));
+                if (!containerSpool.IsExported)
+                {
+                    missingContainerResult = true;
+                    throw new DetachedWorkerLostException(WorkContainerResultSpool.MissingResultReason);
+                }
+            }
             artifactLimits = await _client.GetArtifactTransferLimitsAsync(taskKey, stopRun.Token);
             _log(
                 $"result-artifact-budget task={taskKey} "
                 + $"fileBytes={artifactLimits.TransferFileLimitBytes} totalBytes={artifactLimits.MaxTotalBytes} "
                 + $"requestBytes={artifactLimits.MaxRequestBodyBytes}");
-            var containerSpool = WorkContainerResultSpool.For(slot);
-            if ((containerSpool.IsPending || containerSpool.IsMissing) && authority is not null)
-            {
-                await authority.WaitForConfirmedAsync(stopRun.Token);
-                await WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir,
-                    WorkResultOwner.From(slot), slot.BaseSha, stopRun.Token);
-                if (!containerSpool.IsExported && !containerSpool.IsAcknowledged)
-                {
-                    missingContainerResult = containerSpool.IsMissing;
-                    throw new DetachedWorkerLostException(WorkContainerResultSpool.MissingResultReason);
-                }
-            }
             var exported = containerSpool.ReadExport();
             var execution = exported is not null
                 ? await ImportContainerResultAsync(slot, workspace, exported, outbox, authority, shipper, stopRun.Token)
@@ -1108,7 +1117,7 @@ public sealed class RemoteTaskRunner
             return 3;
         }
         catch (Exception ex) when (
-            heartbeat.StopRequest is null
+            heartbeat.StopRequest is null && !heartbeat.LeaseLost && !daemonShutdown.IsCancellationRequested
             && (RemoteRunnerDaemon.IsTransientServerFault(ex) || securedTeardown is not null || reattach)
             && _state.LoadAll().Any(item => item.AttemptId == slot.AttemptId
                 && (item.PendingCompletion is not null || FinalizationRetryPolicy.CanDefer(
@@ -1122,6 +1131,7 @@ public sealed class RemoteTaskRunner
         catch (OperationCanceledException) when (
             heartbeat.StopRequest is not null && !heartbeat.LeaseLost)
         {
+            await DiscardContainerAsync(CancellationToken.None);
             // An operator stop is the one cancellation this runner still owns
             // the lease for, so it ends the attempt itself: kill the worker's
             // process tree, salvage what the agent already wrote, and hand back
@@ -1174,7 +1184,7 @@ public sealed class RemoteTaskRunner
             }
             return 0;
         }
-        catch (OperationCanceledException) when (heartbeat.LeaseLost)
+        catch (Exception ex) when (heartbeat.LeaseLost && (ex is OperationCanceledException || containerAttempt))
         {
             var phase = authority?.Snapshot.Detail?.Contains(
                 "deadline exhausted",
@@ -1188,6 +1198,7 @@ public sealed class RemoteTaskRunner
                                      StringComparison.Ordinal))
                              ?? slot;
             _state.Save(latestSlot with { Phase = phase });
+            await DiscardContainerAsync(CancellationToken.None);
             if (outbox is not null
                 && !outbox.Items.Any(item => item.Kind == "terminal"))
             {
@@ -2220,7 +2231,8 @@ public sealed class RemoteTaskRunner
                            StringComparison.Ordinal))
                    ?? originalSlot;
         var observation = DurableAgentProcess.InspectForReattach(slot);
-        if (!observation.IsLive && observation.Result is null) return false;
+        var container = WorkContainerResultSpool.For(slot).OwnsAttempt;
+        if (!observation.IsLive && observation.Result is null && !container) return false;
 
         try
         {
@@ -2234,7 +2246,7 @@ public sealed class RemoteTaskRunner
                     slot.Lease.AttemptId,
                     slot.Lease.AuthorityEpoch,
                     $"coding-handoff:{slot.AttemptId}:{Guid.NewGuid():N}"),
-                CancellationToken.None);
+                CancellationToken.None, exactContainerAuthority: container);
             if (!renewed.Granted || renewed.Lease is null)
             {
                 throw new InvalidOperationException(

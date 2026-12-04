@@ -1,3 +1,4 @@
+using AgentRunner.WorkContainers;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -409,16 +410,32 @@ public sealed class RemoteReviewDaemon
         }
 
         Task quotaPoll = Task.CompletedTask;
+        using var containerAuthorityWatch = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        var containerWatchers = persistedAtStartup
+            .Where(slot => WorkContainerResultSpool.For(slot).IsPending)
+            .Select(slot => WorkContainerExecutor.WatchUnadoptedAsync(_options.StateDir, WorkResultOwner.From(slot),
+                slot.Claim.Subject!.ExpectedResultSha, slot.WorkerDirectory, slot.Claim.Lease!.ExpiresAt,
+                TimeSpan.FromSeconds(Math.Max(5, _options.HeartbeatSeconds)),
+                _log, containerAuthorityWatch.Token))
+            .ToArray();
         try
         {
-            await HonorControlBeforeClaimsAsync(shutdown);
-            await WithServerRetryAsync(
-                "review registration",
-                () => RegisterAsync(shutdown),
-                connectivity,
-                () => Math.Max(active.Count, persistedAtStartup.Count),
-                shutdown,
-                HonorControlBeforeClaimsAsync);
+            try
+            {
+                await HonorControlBeforeClaimsAsync(shutdown);
+                await WithServerRetryAsync(
+                    "review registration",
+                    () => RegisterAsync(shutdown),
+                    connectivity,
+                    () => Math.Max(active.Count, persistedAtStartup.Count),
+                    shutdown,
+                    HonorControlBeforeClaimsAsync);
+            }
+            finally
+            {
+                await containerAuthorityWatch.CancelAsync();
+                await Task.WhenAll(containerWatchers);
+            }
             oneShotPoll = new OneShotJobAdmission(_options, _client, _log, route: _oneShotClaimRoute).PollAsync(auxiliaryStop.Token);
 
             var startupReconciliation = await reconciler.ReconcileAsync(
@@ -490,6 +507,27 @@ public sealed class RemoteReviewDaemon
                 }
                 idleWatchdog.RecordActiveSlots(active.Count);
 
+                // Re-drive pending cleanup and results even behind a claim barrier.
+                try
+                {
+                    if (DateTime.UtcNow >= nextSlotReconciliation)
+                    {
+                        var reconciliation = await reconciler.ReconcileAsync(
+                            active.Select(slot => slot.AttemptId)
+                                .ToHashSet(StringComparer.Ordinal),
+                            DateTime.UtcNow,
+                            shutdown);
+                        StartContinuations(reconciliation, "periodic");
+                        nextSlotReconciliation = DateTime.UtcNow.AddMinutes(1);
+                        idleWatchdog.RecordActiveSlots(active.Count);
+                    }
+                }
+                catch (Exception ex) when (RemoteRunnerDaemon.IsTransientServerFault(ex))
+                {
+                    _log($"review slot reconciliation deferred: {ex.Message}");
+                    nextSlotReconciliation = DateTime.UtcNow.AddMinutes(1);
+                }
+
                 // A drain stops claiming immediately and lets the running reviews
                 // finish. Exiting on an empty slot set deliberately stops the role;
                 // only a later guarded replacement clears the marker and claims.
@@ -499,7 +537,7 @@ public sealed class RemoteReviewDaemon
                 if (hostDrain is not null)
                 {
                     var persisted = ReviewDrainGuard.Inspect(_options.StateDir);
-                    var occupied = Math.Max(active.Count, persisted.Busy + persisted.Unreadable);
+                    var occupied = Math.Max(active.Count, persisted.Total + persisted.Unreadable);
                     HostRoleDrainControl.Acknowledge(_options.StateDir, "review", hostDrain, occupied);
                     idleWatchdog.RecordPollStarted();
                     if (occupied == 0)
@@ -565,17 +603,6 @@ public sealed class RemoteReviewDaemon
 
                 try
                 {
-                    if (DateTime.UtcNow >= nextSlotReconciliation)
-                    {
-                        var reconciliation = await reconciler.ReconcileAsync(
-                            active.Select(slot => slot.AttemptId)
-                                .ToHashSet(StringComparer.Ordinal),
-                            DateTime.UtcNow,
-                            shutdown);
-                        StartContinuations(reconciliation, "periodic");
-                        nextSlotReconciliation = DateTime.UtcNow.AddMinutes(1);
-                        idleWatchdog.RecordActiveSlots(active.Count);
-                    }
                     if (DateTime.UtcNow >= nextRetentionSweep)
                     {
                         try

@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using AgentRunner;
 using AgentRunner.WorkContainers;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -141,12 +142,13 @@ public sealed class RemoteReviewExecutorTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task Reattach_with_durable_result_reports_it_without_starting_a_worker(bool container, bool missing)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, false)]
+    public async Task Reattach_with_durable_result_reports_it_without_starting_a_worker(bool container, bool missing, bool superseded)
     {
-        var handler = new InterruptedArtifactHandler();
+        var handler = new InterruptedArtifactHandler { ConfirmRenewal = container, NewAuthorityEpoch = superseded };
         using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
         var options = Options();
         using var client = new TaskServerClient(
@@ -157,7 +159,9 @@ public sealed class RemoteReviewExecutorTests : IDisposable
         var logs = new List<string>();
         var state = new ReviewStateStore(options.StateDir);
         var workspacePath = Path.Combine(_reviewRoot, "review-attempt-1-f17", "repository");
-        var slot = state.Create(Claim(), workspacePath);
+        var claim = Claim();
+        var clock = new FakeTimeProvider(claim.Lease!.AcquiredAt);
+        var slot = state.Create(claim, workspacePath);
         var result = new DetachedReviewResult(
             new ReviewExecutionEvidence(
                 "Pass",
@@ -183,9 +187,19 @@ public sealed class RemoteReviewExecutorTests : IDisposable
             await File.WriteAllTextAsync(Path.Combine(slot.WorkerDirectory, "review-result.json"),
                 JsonSerializer.Serialize(result, Json));
 
-        var exitCode = await new RemoteReviewExecutor(options, client, state, logs.Add)
+        var exitCode = await new RemoteReviewExecutor(options, client, state, logs.Add, clock)
             .ReattachAsync(slot, CancellationToken.None);
 
+        if (superseded)
+        {
+            Assert.Equal(3, exitCode);
+            Assert.Empty(handler.Reports);
+            Assert.Empty(handler.Cleanups);
+            Assert.True(spool.IsExported);
+            Assert.Single(handler.Renewals);
+            return;
+        }
+        if (container) Assert.Single(handler.Renewals);
         Assert.Equal(3, exitCode); // The fixture acknowledges every report as ReviewInfra.
         var report = Assert.Single(handler.Reports);
         Assert.Equal(missing ? "ReviewInfra" : "Pass", report.Outcome);
@@ -680,6 +694,9 @@ public sealed class RemoteReviewExecutorTests : IDisposable
     private sealed class InterruptedArtifactHandler : HttpMessageHandler
     {
         public bool DiskFull { get; init; }
+        public bool ConfirmRenewal { get; init; }
+        public bool NewAuthorityEpoch { get; init; }
+        public List<ReviewLeaseRenewRequest> Renewals { get; } = [];
         public TaskCompletionSource ArtifactRequested { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
         public List<ReviewReportRequest> Reports { get; } = [];
@@ -690,6 +707,18 @@ public sealed class RemoteReviewExecutorTests : IDisposable
             CancellationToken cancellationToken)
         {
             var path = request.RequestUri?.AbsolutePath ?? string.Empty;
+            if (ConfirmRenewal && path.EndsWith("/lease/renew", StringComparison.Ordinal))
+            {
+                var renew = await ReadAsync<ReviewLeaseRenewRequest>(request);
+                Renewals.Add(renew);
+                var lease = Claim().Lease!;
+                return JsonResponse(lease with
+                {
+                    ExpiresAt = lease.ExpiresAt.AddMinutes(2),
+                    AuthorityEpoch = NewAuthorityEpoch ? lease.AuthorityEpoch + 1 : lease.AuthorityEpoch,
+                });
+            }
+
             if (request.Method == HttpMethod.Get && path.EndsWith("/artifacts/bundle/content", StringComparison.Ordinal))
             {
                 if (DiskFull) throw new IOException("No space left on device");

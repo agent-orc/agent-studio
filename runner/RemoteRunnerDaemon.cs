@@ -1,4 +1,5 @@
 using AgentStudio.CliHosting;
+using AgentRunner.WorkContainers;
 using System.Net.Http;
 using System.Collections.Concurrent;
 
@@ -121,12 +122,30 @@ public sealed class RemoteRunnerDaemon
                 startupAuthorityWatch.Token))
             .ToArray();
 
-        var clientId = await WithServerRetryAsync(
-            "runner registration",
-            () => RegisterAsync(shutdown),
-            connectivity,
-            () => 0,
-            shutdown);
+        using var containerAuthorityWatch = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        var containerWatchers = persistedAtStartup
+            .Where(slot => WorkContainerResultSpool.For(slot).IsPending)
+            .Select(slot => WorkContainerExecutor.WatchUnadoptedAsync(_options.StateDir, WorkResultOwner.From(slot),
+                slot.BaseSha, slot.WorkerDirectory, slot.Lease.ExpiresAt,
+                TimeSpan.FromSeconds(Math.Max(5, _options.HeartbeatSeconds)),
+                _log, containerAuthorityWatch.Token, () => _client.CreatePersistedGitCredentialSource(slot)))
+            .ToArray();
+
+        string clientId;
+        try
+        {
+            clientId = await WithServerRetryAsync(
+                "runner registration",
+                () => RegisterAsync(shutdown),
+                connectivity,
+                () => 0,
+                shutdown);
+        }
+        finally
+        {
+            await containerAuthorityWatch.CancelAsync();
+            await Task.WhenAll(containerWatchers);
+        }
         _log(
             $"authenticated daemon '{_options.RunnerName}' with attribution '{clientId}'; " +
             $"slots={_client.HostMaxParallelism} " +
@@ -148,7 +167,8 @@ public sealed class RemoteRunnerDaemon
         var startupOutboxes = CodingFinalizationReconciler.OpenOutboxes(_options, _client);
         foreach (var persisted in state.LoadAll())
         {
-            var slot = await RecoverLaunchingIdentityAsync(persisted, state);
+            var container = WorkContainerResultSpool.For(persisted);
+            var slot = container.OwnsAttempt ? persisted : await RecoverLaunchingIdentityAsync(persisted, state);
             _client.RestoreRunAuthority(slot.TaskKey, slot.RunId, slot.LeaseInstanceId, slot.Lease);
             var taskRunner = new RemoteTaskRunner(
                 _options,
@@ -157,11 +177,12 @@ public sealed class RemoteRunnerDaemon
                 state,
                 inventory);
             var observation = DurableAgentProcess.InspectForReattach(slot);
+            var recoveryDetail = container.OwnsAttempt ? "persisted container custody" : observation.Detail;
             var accepted = recoveredHostWork.FirstOrDefault(item =>
                 string.Equals(
-                    item.Task.TaskKey,
-                    slot.TaskKey,
-                    StringComparison.OrdinalIgnoreCase));
+                    item.Run.RunId,
+                    slot.RunId,
+                    StringComparison.Ordinal));
             if (CodingFinalizationReconciler.OutboxFor(slot, startupOutboxes) is { } outbox
                 && DurableHandoffRecovery.OwnsFinalization(outbox))
             {
@@ -190,9 +211,9 @@ public sealed class RemoteRunnerDaemon
                     _client.RestoreHostWorkAuthority(accepted);
                 _log(
                     $"coding-slot-reconciliation scope=startup task={slot.TaskKey} " +
-                    $"attempt={slot.AttemptId} outcome=reattached reason={observation.Detail}");
+                    $"attempt={slot.AttemptId} outcome=reattached reason={recoveryDetail}");
                 _log($"persisted attempt accepted task={slot.TaskKey} attempt={slot.AttemptId} " +
-                     $"pid={slot.ProcessId} verification={observation.Detail}");
+                     $"pid={slot.ProcessId} verification={recoveryDetail}");
                 var execution = taskRunner.ReattachAsync(
                     slot,
                     CancellationToken.None,
@@ -1106,6 +1127,7 @@ public sealed class RemoteRunnerDaemon
         AgentStudio.TaskServer.Contracts.WorkPermitAcceptanceDto accepted,
         RunnerStateStore state)
         => state.LoadAll().Any(slot => slot.RunId == accepted.Run.RunId
+            && WorkContainerResultSpool.For(slot) is not { IsPending: true, IsExported: false, IsMissing: false }
             && RemoteTaskRunner.HasTerminalDelivery(slot));
 
     private static async Task<int> RunAcceptedPermitAsync(

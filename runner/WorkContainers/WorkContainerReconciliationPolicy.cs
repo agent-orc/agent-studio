@@ -15,7 +15,12 @@ public sealed record ManagedWorkResource(
 /// inventory, which mirrors the Task Server lease. Absent means the host holds
 /// no authority for the attempt any more.
 /// </summary>
-public sealed record WorkAttemptAuthority(string AttemptId, string LeaseId, long Fence, bool Live, long AuthorityEpoch = 0);
+public sealed record WorkAttemptAuthority(string AttemptId, string LeaseId, long Fence, bool Live, long AuthorityEpoch = 0)
+{
+    internal bool Matches(ManagedWorkResource resource) =>
+        resource.AttemptId == AttemptId && resource.LeaseId == LeaseId
+        && resource.Fence == Fence && resource.AuthorityEpoch == AuthorityEpoch;
+}
 
 public enum WorkResourceAction { Keep, FlushAndRemove }
 

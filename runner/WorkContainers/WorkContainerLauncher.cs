@@ -554,7 +554,7 @@ public sealed class WorkContainerLauncherAuthority
         {
             var entry = Entries[index];
             var attempt = entry.Scope.Attempt;
-            if (attempt.HostId != reconciliation.HostId) continue;
+            if (!reconciliation.Includes(attempt)) continue;
             var live = byAttempt.GetValueOrDefault(attempt.AttemptId);
             if (live is null || !live.Live || live.Fence != attempt.Fence || live.LeaseId != attempt.LeaseId
                 || (live.AuthorityEpoch > 0 && live.AuthorityEpoch != attempt.AuthorityEpoch))
@@ -605,12 +605,20 @@ internal sealed class WorkContainerLauncherSession : IDisposable
     }
 
     internal static async Task ReconcileAuthorityAsync(string? socket, string hostId,
-        IReadOnlyList<WorkAttemptAuthority> authority, CancellationToken ct, bool sweep = false)
+        IReadOnlyList<WorkAttemptAuthority> authority, CancellationToken ct, bool sweep = false,
+        WorkAttemptAuthority? target = null)
     {
         if (socket is null) return;
         var daemon = await WorkContainerLauncherCommand.ReadDaemonCapabilityAsync(ct);
-        var result = await WorkContainerLauncherClient.RunAsync(socket, ["capability", sweep ? "sweep" : "reconcile"],
-            null, ct, daemon, reconciliation: new(hostId, authority));
+        // An older launcher must refuse the scoped operation rather than
+        // interpret its partial authority list as a host-wide sweep.
+        var operation = target is null
+            ? (sweep ? "sweep" : "reconcile")
+            : (sweep ? "sweep-attempt" : "reconcile-attempt");
+        var result = await WorkContainerLauncherClient.RunAsync(socket, ["capability", operation],
+            null, ct, daemon, reconciliation: new(hostId, authority, target));
+        if (result.ExitCode == WorkContainerLauncherClient.UnavailableExitCode)
+            throw new IOException("Launcher authority reconciliation is unavailable.");
         if (!result.Success) throw new InvalidDataException("Launcher authority reconciliation failed.");
     }
 
@@ -622,7 +630,13 @@ internal sealed class WorkContainerLauncherSession : IDisposable
 }
 
 /// <summary>One launcher call: the runtime arguments and, for the secret injection only, stdin.</summary>
-public sealed record WorkContainerLauncherReconciliation(string HostId, IReadOnlyList<WorkAttemptAuthority> Authority);
+public sealed record WorkContainerLauncherReconciliation(
+    string HostId, IReadOnlyList<WorkAttemptAuthority> Authority, WorkAttemptAuthority? Target = null)
+{
+    internal bool Includes(WorkContainerAttempt attempt) => attempt.HostId == HostId
+        && (Target is null || (Target.AttemptId == attempt.AttemptId && Target.LeaseId == attempt.LeaseId
+            && Target.Fence == attempt.Fence && Target.AuthorityEpoch == attempt.AuthorityEpoch));
+}
 
 public sealed record WorkContainerLauncherRequest(IReadOnlyList<string> Arguments, string? Stdin,
     string? Capability = null, WorkContainerAttemptCapability? Scope = null,
@@ -637,6 +651,7 @@ public sealed record WorkContainerLauncherResponse(int ExitCode, string StdOut, 
 /// </summary>
 public static class WorkContainerLauncherClient
 {
+    internal const int UnavailableExitCode = 125;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
     public static async Task<ProcessResult> RunAsync(
@@ -656,12 +671,12 @@ public static class WorkContainerLauncherClient
             using var reader = new StreamReader(stream, Encoding.UTF8);
             var response = JsonSerializer.Deserialize<WorkContainerLauncherResponse>(await reader.ReadToEndAsync(ct), Json);
             return response is null
-                ? new ProcessResult(125, "", "work-container launcher returned no response.")
+                ? new ProcessResult(UnavailableExitCode, "", "work-container launcher returned no response.")
                 : new ProcessResult(response.ExitCode, response.StdOut, response.StdErr);
         }
         catch (Exception ex) when (ex is SocketException or IOException or JsonException)
         {
-            return new ProcessResult(125, "", $"work-container launcher unavailable at {socketPath}: {ex.Message}");
+            return new ProcessResult(UnavailableExitCode, "", $"work-container launcher unavailable at {socketPath}: {ex.Message}");
         }
     }
 }
@@ -869,13 +884,13 @@ public static class WorkContainerLauncherCommand
         var arguments = request.Arguments;
         var issue = arguments is ["capability", "issue"];
         var revoke = arguments is ["capability", "revoke"];
-        var sweep = arguments is ["capability", "sweep"];
+        var sweep = arguments is ["capability", "sweep" or "sweep-attempt"];
         var materializes = WorkContainerLauncherPolicy.Materializes(arguments);
         var start = arguments is ["start", ..];
         // Keep prepare, create, start and removal ordered with terminal release.
         // Pull and wait have separate deadlines and never hold this lock.
         var changesResources = materializes || start || revoke || sweep
-            || arguments is ["capability", "reconcile"] or ["export-result", ..] or ["rm", ..] or ["volume", "rm", ..];
+            || arguments is ["capability", "reconcile" or "reconcile-attempt"] or ["export-result", ..] or ["rm", ..] or ["volume", "rm", ..];
         var path = Path.Combine(stateDirectory, "capabilities.json");
         var authorityLock = Path.Combine(stateDirectory, "authority.lock");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -926,7 +941,7 @@ public static class WorkContainerLauncherCommand
                     if (sweep || (revoke && entry?.NeedsCleanup == true))
                     {
                         var pending = authority.Entries.Where(item => item.NeedsCleanup && (item.Revoked || item.ExpiresAt <= now && !item.StartRequested)
-                            && (sweep ? item.Scope.Attempt.HostId == request.Reconciliation!.HostId : item.Hash == entry!.Hash)).ToArray();
+                            && (sweep ? request.Reconciliation!.Includes(item.Scope.Attempt) : item.Hash == entry!.Hash)).ToArray();
                         if (pending.Length > 0)
                         {
                             var inventory = await ReadInventoryAsync(RunBounded, token);
@@ -1147,10 +1162,13 @@ public static class WorkContainerLauncherCommand
                 return (context, Refused("invalid-or-stale-capability-scope."));
             }
         }
-        if (request.Arguments is ["capability", "reconcile" or "sweep"])
+        if (request.Arguments is ["capability", "reconcile" or "sweep" or "reconcile-attempt" or "sweep-attempt"])
         {
             if (!daemon || request.Reconciliation is null) return (context, Refused("reconciliation-requires-daemon-capability."));
-            if (request.Arguments[1] == "reconcile") authority.Reconcile(request.Reconciliation);
+            var scoped = request.Arguments[1] is "reconcile-attempt" or "sweep-attempt";
+            if (scoped != (request.Reconciliation.Target is not null))
+                return (context, Refused("reconciliation-scope-mismatch."));
+            if (request.Arguments[1] is "reconcile" or "reconcile-attempt") authority.Reconcile(request.Reconciliation);
             return (context, new(0, "", ""));
         }
         if (request.Arguments is ["capability", "revoke"])

@@ -418,13 +418,21 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
 
     internal IWorkContainerCredentialSource CreateClaimGitCredentialSource(PersistedRunnerSlot slot)
     {
-        if (!UsesDurableTaskServer || !_usesServiceCredential || slot.ClaimSubjectId is not { Length: > 0 } subject
+        if (!UsesDurableTaskServer || !_usesServiceCredential
             || !_v1Leases.TryGetValue(slot.TaskKey, out var authority)
             || authority.RunId != slot.AttemptId || authority.InstanceId != slot.LeaseInstanceId
             || authority.Lease.RunnerId != slot.Lease.RunnerId || authority.Lease.LeaseId != slot.Lease.LeaseId
             || authority.Lease.FencingToken != slot.Lease.FencingToken)
             throw new InvalidOperationException("The Git checkout requires a live, service-authenticated coding claim.");
-        return new TaskServerWorkCredentialSource(_http, authority.Lease.RunnerId, authority.InstanceId, subject);
+        return CreatePersistedGitCredentialSource(slot);
+    }
+
+    internal IWorkContainerCredentialSource CreatePersistedGitCredentialSource(PersistedRunnerSlot slot)
+    {
+        if (!UsesDurableTaskServer || !_usesServiceCredential || slot.Lease.RunnerId != _deviceLoginRunnerId
+            || slot.ClaimSubjectId is not { Length: > 0 } subject || slot.LeaseInstanceId is not { Length: > 0 } instance)
+            throw new InvalidOperationException("The persisted credential issuance requires its original service identity.");
+        return new TaskServerWorkCredentialSource(_http, slot.Lease.RunnerId, instance, subject);
     }
 
     public bool UsesHostOrchestrator => _useV1 && _supportsHostOrchestrator;
@@ -1905,7 +1913,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         return options;
     }
 
-    public async Task<RunLeaseResponse> RenewLeaseAsync(RunLeaseHeartbeatRequest req, CancellationToken ct)
+    public async Task<RunLeaseResponse> RenewLeaseAsync(RunLeaseHeartbeatRequest req, CancellationToken ct,
+        bool exactContainerAuthority = false)
     {
         if (!_useV1)
             return await PostJsonAsync<RunLeaseHeartbeatRequest, RunLeaseResponse>("/api/runner/lease/renew", req, ct)
@@ -1924,6 +1933,12 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             ct);
         if (response?.Lease is not null)
         {
+            // The v1 coding lease uses its fence as the container authority epoch.
+            if (exactContainerAuthority && (response.Lease.RunId != req.AttemptId
+                || response.Lease.LeaseId != req.LeaseId || response.Lease.Fence != req.FencingToken
+                || response.Lease.Fence != (req.AuthorityEpoch > 0 ? req.AuthorityEpoch : req.FencingToken)
+                || response.Lease.RunnerId != req.RunnerId || response.Lease.InstanceId != authority.InstanceId))
+                return new RunLeaseResponse("Superseded", false, null, "Container lease identity changed.");
             var updated = authority.Lease with { ExpiresAt = response.Lease.ExpiresAt };
             _v1Leases[req.TaskKey] = (authority.RunId, updated, authority.InstanceId);
             return new RunLeaseResponse(

@@ -3555,19 +3555,57 @@ agent-host work-container image-promote --manifest /etc/agent-host/work-containe
 agent-host work-container image-rollback --manifest /etc/agent-host/work-container-images.json --role all
 ```
 
-Every release attaches `work-container-images.json`. Tags are rejected; the
-previous digest is kept as the rollback target. After a host or host-agent
-restart, and before new admissions, reconcile against the host-agent inventory:
+Every release attaches `work-container-images.json`. Tags are rejected and the
+previous digest stays available for rollback.
+
+### Verify a container handoff on an admitted pilot
+
+After the hardened launcher and the role's claimed container path are admitted,
+use one disposable pilot attempt. Run these commands on the pilot host while
+the attempt is running:
+
+```sh
+agent-host host-agent inventory /etc/agent-runner/host-agent.json
+sudo systemctl restart agent-host.service
+agent-host host-agent inventory /etc/agent-runner/host-agent.json
+sudo journalctl -u agent-host.service -n 150 --no-pager
+```
+
+Compare the attempt ID, lease ID, fence and authority epoch before and after the
+restart. The role renews the exact lease before following the existing
+container. Check for one worker invocation and one accepted result. An exited
+container can still export under the renewed lease. An interrupted launch or
+missing result follows the role's lost-attempt path. The launcher removes the
+fenced attempt's resources and releases its reservation after cleanup is
+verified. Coding broker receipts track credential revocation and deletion.
+
+To verify a full drain after the restart proof, run this while another pilot
+attempt is active:
+
+```sh
+agent-host host-agent drain-role /etc/agent-runner/host-agent.json coding
+agent-host host-agent inventory /etc/agent-runner/host-agent.json
+```
+
+The role stops taking claims when the barrier is set. Its in-flight attempts
+keep renewing and can report and clean up before the drain acknowledges zero
+and disables the role. Use `review` in the drain command for a review pilot.
+When the pilot is ready to accept new claims again, use
+`agent-host host-agent enable-role /etc/agent-runner/host-agent.json coding`
+or the same command with `review`.
+
+The manual host-wide sweep is available for operator recovery. Verify that every
+live reservation is represented by current Task Server authority before supplying
+the inventory. A role daemon uses its own confirmed attempt when it reconciles
+on restart.
 
 ```sh
 agent-host work-container reconcile --host <host-id> \
   --inventory /var/lib/agent-host/host-agent/attempt-inventory.json
 ```
 
-Reconciliation flushes each orphan's log, then removes every container and
-attempt volume whose attempt is unknown, terminal, or on a different lease or
-fence. It removes an exited container too, and never starts one. Containers are
-created with `--restart no`, so a runtime restart cannot revive one either.
+The sweep flushes orphan logs before removal and never starts a container.
+The runtime uses `--restart no` for attempt containers.
 To roll back to the process executor, set the mode to `off` or `shadow` and
 run `reconcile` once with an empty inventory after the last canary attempt.
 
