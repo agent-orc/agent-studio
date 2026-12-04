@@ -40,6 +40,19 @@ public sealed partial class TaskServerStore
                 PRIMARY KEY(package_id, position),
                 UNIQUE(task_key, run_attempt_id)
             );
+            CREATE TABLE IF NOT EXISTS model_call_package_claims(
+                lease_id TEXT PRIMARY KEY,
+                attempt_id TEXT NOT NULL,
+                package_id TEXT NOT NULL REFERENCES review_package_subjects(id) ON DELETE CASCADE,
+                project_id TEXT NOT NULL,
+                executor_id TEXT NOT NULL,
+                principal_id TEXT NOT NULL,
+                instance_id TEXT NOT NULL,
+                host_id TEXT NOT NULL,
+                fence INTEGER NOT NULL,
+                acquired_at TEXT NOT NULL,
+                expires_at TEXT NOT NULL
+            );
             CREATE INDEX IF NOT EXISTS ix_review_package_subjects_status
                 ON review_package_subjects(status, created_at);
             CREATE INDEX IF NOT EXISTS ix_review_package_subjects_project
@@ -133,7 +146,7 @@ public sealed partial class TaskServerStore
 
     public async Task<ReviewPackageClaimResponse> ClaimReviewPackageAsync(
         ReviewPackageClaimRequest request, string actorId, CancellationToken ct,
-        RunnerProjectScope? projects = null)
+        RunnerProjectScope? projects = null, string? claimantPrincipalId = null)
     {
         RequireWritable();
         ReviewPackageClaimResponse? result = null;
@@ -160,7 +173,9 @@ public sealed partial class TaskServerStore
                         request.InstanceId,
                         lease.Fence,
                     }), ct);
-                result = new ReviewPackageClaimResponse("claimed", record.Subject, lease);
+                var captureSubject = await BindPackageModelCallsAsync(connection, transaction, record.Subject, lease,
+                    request, claimantPrincipalId, now, ct);
+                result = new ReviewPackageClaimResponse("claimed", captureSubject, lease);
                 return;
             }
             result = new ReviewPackageClaimResponse("empty", null, null, "No review package is queued.");
@@ -187,6 +202,8 @@ public sealed partial class TaskServerStore
             var state = await ReadPackageStateAsync(connection, transaction, packageId, ct);
             var (renewed, lease) = ReviewPackageLeasePolicy.Renew(packageId, attemptId, state, request, UtcNow);
             await WritePackageStateAsync(connection, transaction, packageId, renewed, null, ct);
+            await ExecuteAsync(connection, "UPDATE model_call_package_claims SET expires_at = $expires WHERE lease_id = $lease;",
+                ct, transaction, ("$expires", Iso(lease.ExpiresAt)), ("$lease", lease.LeaseId));
             result = lease;
         }, ct);
         return result!;

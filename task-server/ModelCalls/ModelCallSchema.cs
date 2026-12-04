@@ -2,7 +2,7 @@ namespace AgentStudio.TaskServer;
 
 internal static class ModelCallSchema
 {
-    internal const int Version = 3;
+    internal const int Version = 4;
 
     public const string AddPricingFacts = """
         ALTER TABLE model_call_revision ADD COLUMN pricing_facts TEXT;
@@ -101,6 +101,8 @@ internal static class ModelCallSchema
         );
         CREATE INDEX IF NOT EXISTS ix_codex_stream_scope_time
             ON codex_call_stream (workspace_id, project_id, started_ms);
+        CREATE INDEX IF NOT EXISTS ix_codex_stream_scope_run
+            ON codex_call_stream (workspace_id, project_id, run_id);
         CREATE TABLE IF NOT EXISTS codex_call_delivery (
             stream_id TEXT NOT NULL REFERENCES codex_call_stream (id),
             sequence INTEGER NOT NULL,
@@ -114,6 +116,14 @@ internal static class ModelCallSchema
             event_hash TEXT NOT NULL,
             PRIMARY KEY (stream_id, sequence, event_hash)
         ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS model_call_provenance (
+            stream_id TEXT PRIMARY KEY REFERENCES codex_call_stream(id),
+            provenance_json TEXT NOT NULL
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS model_call_review_run (
+            number INTEGER PRIMARY KEY,
+            attempt_id TEXT NOT NULL UNIQUE
+        );
         CREATE TABLE IF NOT EXISTS codex_live_call (
             call_id TEXT PRIMARY KEY REFERENCES model_call (id),
             stream_id TEXT NOT NULL REFERENCES codex_call_stream (id),

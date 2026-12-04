@@ -91,7 +91,8 @@ public sealed class RemoteReviewWorkspace
             RepositoryPath,
             ArtifactPath,
             HomePath,
-            log);
+            log,
+            subject.ModelCallProjectId);
     }
 
     /// <summary>Test seam: agent aspects run through <paramref name="agentCommands"/>.</summary>
@@ -990,7 +991,8 @@ public sealed class RemoteReviewWorkspace
                 _log($"review aspect '{command.StepId}' returned an unparseable verdict; retrying that aspect once");
                 if (command.FindingVerifier is not null)
                     initialFinderUsage = CodeQualityFindingVerifier.CallUsage(execution);
-                execution = await _agentCommands.RunAsync(command, ct);
+                execution = await _agentCommands.RunAsync(command,
+                    ReviewAspectLaunch.Plain with { TechnicalRetry = true }, ct);
                 retryPerformed = true;
                 if (!execution.Process.Success || execution.Signal is not null)
                 {

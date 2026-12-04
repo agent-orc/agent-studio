@@ -192,6 +192,20 @@
       "bytes": 108816
     },
     {
+      "path": "task-server/TaskServerStore.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract schema bootstrap and migrations, coding claims and lease lifecycle, and run settlement into separate partials. Keep each claim and its model-call cause in the same transaction.",
+      "lines": 6168,
+      "bytes": 324989
+    },
+    {
+      "path": "task-server/TaskServerReviewStore.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract review migrations, claim and lease authority, and report settlement into separate partials. Keep the existing transaction boundaries for fenced claims, delivery receipts and orchestration handoffs.",
+      "lines": 2602,
+      "bytes": 143333
+    },
+    {
       "path": "contracts/TaskServer.Contracts/PostMergeRun.cs",
       "status": "measured-backlog",
       "strategy": "Split contract declarations into run and test verdict evidence, attribution and bisection evidence, project incident and owner state, and window and target records. Preserve the public namespace.",

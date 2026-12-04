@@ -17,7 +17,9 @@ public sealed record FollowUpDeliveryDto(
     DateTime SavedAt,
     string SavedReason,
     string? Author = null,
-    string? ClaimId = null)
+    string? ClaimId = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ModelCallTrigger? Trigger = null)
 {
     public const string DiagnosticRecoveryReason = "operator-diagnostic";
 }

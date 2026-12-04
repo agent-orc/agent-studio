@@ -126,7 +126,14 @@ public sealed record ReviewPackageSubjectDto(
     string Mode,
     IReadOnlyList<ReviewPackageMemberDto> Members,
     ReviewPackagePlanDto Plan,
-    DateTime CreatedAt);
+    DateTime CreatedAt)
+{
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModelCallProjectId { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModelCallHostId { get; init; }
+}
 
 public sealed record ReviewPackageClaimRequest(
     string ExecutorId,
@@ -227,7 +234,9 @@ public sealed record ReviewPackageCommandEvidenceDto(
     long OutputTokens,
     long CacheReadTokens,
     long CacheCreationTokens,
-    string StdoutSha256);
+    string StdoutSha256,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    bool? InputIncludesCached = null);
 
 public sealed record ReviewPackageReportRequest(
     string ExecutorId,

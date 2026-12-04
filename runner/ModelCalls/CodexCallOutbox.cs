@@ -5,7 +5,8 @@ using Microsoft.Data.Sqlite;
 namespace AgentRunner;
 
 internal sealed record CodexCaptureRegistration(string StateRoot, string RunnerId, string HostId, string ProjectId,
-    string RunId, string LeaseId, string InstanceId, long Fence);
+    string RunId, string LeaseId, string InstanceId, long Fence, string? ReviewStepId = null,
+    bool ConflictResolution = false, bool TechnicalRetry = false, string? ReviewDeliverySha = null);
 
 internal sealed record CodexReaderState(
     string SessionsRoot, int WorkerPid, long WorkerStartMs, string? RootThread,
@@ -124,29 +125,31 @@ internal sealed class CodexCallOutbox(string stateRoot)
         return update.ExecuteNonQuery() == 1;
     }
 
-    internal IReadOnlyList<(CodexCallLaunch Launch, CodexReaderState Reader)> OpenCaptures(string runner)
+    internal IReadOnlyList<(CodexCallLaunch Launch, CodexReaderState Reader)> OpenCaptures(string runner, bool review = false)
     {
         if (!Exists) return [];
         using var db = Open();
         using var read = Command(db, null, """
-            SELECT launch_json, reader_json FROM capture WHERE runner = $runner AND state = 'open';
-            """, ("$runner", runner));
+            SELECT launch_json, reader_json FROM capture WHERE runner = $runner AND state = 'open'
+              AND (json_extract(launch_json, '$.reviewStepId') IS NOT NULL) = $review;
+            """, ("$runner", runner), ("$review", review));
         using var rows = read.ExecuteReader();
         var captures = new List<(CodexCallLaunch, CodexReaderState)>();
         while (rows.Read()) captures.Add((Read<CodexCallLaunch>(rows.GetString(0)), Read<CodexReaderState>(rows.GetString(1))));
         return captures;
     }
 
-    internal IReadOnlyList<string> PendingStreams(string runner)
+    internal IReadOnlyList<string> PendingStreams(string runner, bool review = false)
     {
         if (!Exists) return [];
         using var db = Open();
         using var read = Command(db, null, """
             SELECT stream FROM capture
-             WHERE runner = $runner AND (observed_ms > acked_observed_ms OR EXISTS
+             WHERE runner = $runner AND (json_extract(launch_json, '$.reviewStepId') IS NOT NULL) = $review
+               AND (observed_ms > acked_observed_ms OR EXISTS
                 (SELECT 1 FROM pending_event p WHERE p.stream = capture.stream))
              ORDER BY acked_observed_ms, observed_ms, stream;
-            """, ("$runner", runner));
+            """, ("$runner", runner), ("$review", review));
         using var rows = read.ExecuteReader();
         var streams = new List<string>();
         while (rows.Read()) streams.Add(rows.GetString(0));

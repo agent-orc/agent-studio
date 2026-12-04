@@ -19,11 +19,13 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RemoteTaskRunner
 {
-    private CodexCaptureRegistration? ModelCallCapture(PersistedRunnerSlot slot)
+    private CodexCaptureRegistration? ModelCallCapture(PersistedRunnerSlot slot,
+        bool conflictResolution = false, bool technicalRetry = false)
         => _client.CanDeliverCodexCalls && slot.ProjectId is { } project
             && slot.LeaseInstanceId is { } instance && slot.RunId is { } run
             ? new(_options.StateDir, slot.Lease.RunnerId, _options.Hostname, project, run, slot.Lease.LeaseId,
-                instance, slot.Lease.FencingToken) : null;
+                instance, slot.Lease.FencingToken, ConflictResolution: conflictResolution,
+                TechnicalRetry: technicalRetry) : null;
 
     internal static int? EffectiveRunTimeoutSeconds(RunSpecDto? runSpec, bool mechanicalResume)
         => mechanicalResume
@@ -1763,7 +1765,7 @@ public sealed class RemoteTaskRunner
                 // `--no-restore` build resolves against a package folder the
                 // prepare restore never wrote to (TE-52).
                 environment: launchEnvironment,
-                log: _log, modelCallCapture: ModelCallCapture(slot), physicalGrant: slot.PhysicalGrant, preparedCgroup: cgroup);
+                log: _log, modelCallCapture: ModelCallCapture(slot, needsConflictEdits || hasSavedResolution), physicalGrant: slot.PhysicalGrant, preparedCgroup: cgroup);
         }
         catch (Exception ex)
         {
@@ -2122,7 +2124,9 @@ public sealed class RemoteTaskRunner
                             // own worker specification.
                             environment: previousSpec?.Environment,
                             statusGuardDirectory: previousSpec?.StatusGuardDirectory,
-                            log: _log, modelCallCapture: ModelCallCapture(resumeSlot), physicalGrant: resumeSlot.PhysicalGrant);
+                            log: _log, modelCallCapture: ModelCallCapture(resumeSlot,
+                                previousSpec?.ModelCallCapture?.ConflictResolution == true, technicalRetry: true),
+                            physicalGrant: resumeSlot.PhysicalGrant);
                         resumeSlot = _state.Save(resumeSlot with
                         {
                             ProcessId = resumed.ProcessId,

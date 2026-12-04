@@ -249,6 +249,9 @@ public sealed record ReviewSubjectDto(
 
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public ReviewDeliveryRange? DeliveryRange { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ModelCallProjectId { get; init; }
 }
 
 /// <summary>The delivery base attested by a fenced handoff or an accepted review of this subject.</summary>

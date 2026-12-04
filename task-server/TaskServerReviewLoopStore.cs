@@ -385,6 +385,7 @@ public sealed partial class TaskServerStore
         SqliteTransaction transaction,
         OrchestrationRunDto run,
         TransitionDecision decision,
+        StagePayload? payload,
         long taskVersion,
         string actorId,
         DateTime now,
@@ -401,6 +402,14 @@ public sealed partial class TaskServerStore
             ct, transaction, ("$task", run.TaskId)) ?? 0L, CultureInfo.InvariantCulture) + 1;
         var submitted = new ContinuationIntentRequest(1, commandId, taskVersion, prompt, null, null, null,
             "continue", FixRoundContinuationReason);
+        var trigger = new ModelCallTrigger(
+            decision.Action == TransitionAction.ConcernRound ? ModelCallCause.Concern : ModelCallCause.BlockingFinding,
+            commandId, payload?.ReviewAttemptId ?? decision.Receipt.AttemptId, payload?.ReviewSubjectId,
+            decision.Findings.Select(finding => finding.FindingId).OfType<string>()
+                .Where(ReviewFindingIdentity.IsId).Distinct(StringComparer.Ordinal).ToArray(),
+            Round: round, DeliverySha: decision.ContinuationBase?.ResultSha ?? payload?.ResultSha);
+        var storedPayload = JsonSerializer.SerializeToNode(submitted)!.AsObject();
+        storedPayload["ModelCallTrigger"] = JsonSerializer.SerializeToNode(trigger);
         await ExecuteAsync(connection, """
             INSERT INTO continuation_intents(command_id, project_id, task_id, round,
                 expected_task_version, result_task_version, payload_json, prompt, model, cli_type,
@@ -410,7 +419,7 @@ public sealed partial class TaskServerStore
             """, ct, transaction,
             ("$command", commandId), ("$project", run.ProjectId), ("$task", run.TaskId), ("$round", round),
             ("$expected", taskVersion), ("$result", taskVersion + 1),
-            ("$payload", JsonSerializer.Serialize(submitted)), ("$prompt", prompt),
+            ("$payload", storedPayload.ToJsonString()), ("$prompt", prompt),
             ("$reason", FixRoundContinuationReason), ("$actor", actorId), ("$at", Iso(now)),
             ("$policy", ModelRoutingPolicyDocument.Value.Version));
         await AuditAsync(connection, transaction, actorId, "continuation.accepted", "task", run.TaskId,

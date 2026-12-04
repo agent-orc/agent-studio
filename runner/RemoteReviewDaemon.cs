@@ -82,6 +82,10 @@ public sealed class RemoteReviewDaemon
         var repositoryProbePoll = new RunnerProjectRepositoryProbe(_options, _client,
             new PlatformRepositoryGitProof(_ => null, _options.StateDir), _log)
             .PollAsync(auxiliaryStop.Token);
+        var modelCallPoll = _client.CanDeliverCodexCalls
+            ? new CodexCallDelivery(_options.StateDir, _options.RunnerId, _client.SendCodexCallBatchAsync, _log,
+                review: true).RunAsync(auxiliaryStop.Token)
+            : Task.CompletedTask;
         var state = new ReviewStateStore(_options.StateDir);
         // A drain request remains authoritative across daemon generations. It
         // is cleared only by an explicit start/replacement after the service is
@@ -880,6 +884,7 @@ public sealed class RemoteReviewDaemon
         await oneShotPoll;
         await gitSetupPoll;
         await repositoryProbePoll;
+        await modelCallPoll;
         await quotaPoll;
         if (active.Count > 0)
             await Task.WhenAll(active.Select(slot => slot.Run));
