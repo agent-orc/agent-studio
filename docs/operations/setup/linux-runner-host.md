@@ -3609,17 +3609,106 @@ The runtime uses `--restart no` for attempt containers.
 To roll back to the process executor, set the mode to `off` or `shadow` and
 run `reconcile` once with an empty inventory after the last canary attempt.
 
-Before widening the canary, run `scripts/work-container-proof.sh <report-dir>`
-on the canary host and keep `proof.md`. The go/no-go thresholds are fixed in
-`WorkContainerRolloutThreshold`: every attempt cleaned up with zero residue;
-every over-budget launch denied before any runtime mutation; zero resurrected
-attempts; warm grant-to-first-command no more than 3 s (p50) and 5 s (p90)
-above the process executor; gate wall time within 1.10x (p50) and 1.20x (p90)
-of the process executor; cold repository materialization within 1.5x (p50);
-a cold image pull within 180 s; and a warm cache hit rate of at least 95%. The wrapper uses a
-fresh seed version for its cold run. For warm evidence, publish trusted seeds
-and pass their version to `agent-host work-container proof --cache-version`
-with the same repository key and exact SHA.
+#### Measure the current launcher in a disposable pilot
+
+Run this proof after AGT-4106, AGT-4107, AGT-4113 and AGT-4147 are integrated
+and proven. Use an operator-authorized disposable Linux guest on the pilot
+machine. Provision it with the current approved `agent-host` release, its
+launcher socket and daemon capability, the applied `agent-work` zone, and
+rootful Docker with a fresh data root and content store. Keep the guest
+unenrolled and its storage separate from production. An empty image listing
+alone does not establish that the layer store is fresh. Start with a new
+store and leave image pulls and builds to the proof.
+
+Give the guest at least four online vCPUs so the launcher can reserve two for
+the system. Allow at least 8 GiB for the two-CPU attempt and another 4 GiB
+available for the launcher's memory floor. Cap the entire guest at two
+CPU-equivalents so the Docker daemon, launcher, seed publication and process
+baseline share the same upper bound. On a libvirt host an operator can apply
+and record that cap for a running disposable guest named `work-container-pilot`:
+
+```bash
+sudo virsh schedinfo work-container-pilot --live --set global_period=100000 --set global_quota=200000
+sudo virsh schedinfo work-container-pilot --live
+```
+
+In the guest, set and verify the launcher's work slice limit before running
+the proof. The wrapper checks the slice's `cpu.max` and measures the limit
+again in the two empty containers.
+
+```bash
+sudo systemctl set-property --runtime agent-work.slice CPUQuota=200%
+sudo cat /sys/fs/cgroup/agent.slice/agent-work.slice/cpu.max
+```
+
+In the guest's root-controlled launcher release manifest
+(`/etc/agent-host/work-container-release.json`), use the current registry
+digest for the gate role and list the exact immutable bare source under
+`sources`. Use a bare repository containing the project SHA to measure.
+Provide trusted, nonempty `npm/`, `nuget/` and `playwright/` seed directories
+built for that SHA in a private environment, with regular files and
+directories. Use a Docker volume filesystem with reflink support for npm and
+Playwright. Configure registry read access for the operator and launcher,
+and install `skopeo` and `jq` in the guest. The approved work zone must allow
+the project's cold dependency restore.
+
+From the matching release checkout in the disposable guest, run the proof
+with a new report directory. Set `PILOT_SHA` to the exact commit to measure,
+`PILOT_SOURCE` to the approved bare repository, and `PILOT_WARM_CACHE` to the
+private prepared cache directory.
+
+```bash
+sudo bash scripts/work-container-proof.sh --isolated-two-cpu-vm \
+  /var/tmp/work-container-pilot "${PILOT_SOURCE:?}" "${PILOT_SHA:?}" "${PILOT_WARM_CACHE:?}"
+```
+
+The wrapper takes the pin from the launcher release and never builds an image
+or prunes a store. It publishes only pilot-keyed seed volumes. Keep the whole
+report directory with the hypervisor quota receipt. Use `pilot-result.json`
+for the final status, including cleanup, and `proof.md` for the measurement and
+threshold summary. `image-size.json` pairs the compressed layer descriptor
+bytes for the selected platform with Docker's reported local image size.
+Registry manifests, runtime inventory, launcher checksums and operator
+command arguments are under `raw/`. `runtime-timings.json` records pull,
+create and start round trips through the launcher. `state/logs/` retains
+timestamped entry, Git and .NET output. The empty samples use a one-second
+idle hold before reading cgroup v2 `memory.current`, then time
+`git --version` and `dotnet --info`. Checkout samples time
+`git status --short` and `dotnet --info`. Cold and warm preparation refer
+to the pilot repository and package seeds. The guest page cache is left alone.
+`proof.json` records warm-minus-cold timing and allocated-byte deltas.
+The process baseline's in-guest cgroup label describes its local cgroup.
+Use the hypervisor receipt to verify the guest-wide bound.
+
+The default proof compares 100 serial attempts per executor with a two-CPU
+grant. Both executors hash the tracked checkout and run the same fixed shell
+loop. The preparation samples cover the real dependency restore. The first
+container gate attempt uses the cold cache key and later attempts use the
+warm seeds. `WorkContainerRolloutThreshold` requires all of the following.
+
+- Verified cleanup for every attempt with zero residue.
+- Denial of every over-budget launch before runtime mutation.
+- Zero resurrected attempts.
+- Warm grant-to-first-command within 3 s (p50) and 5 s (p90) above the process executor.
+- Gate wall time within 1.10x (p50) and 1.20x (p90) of the process executor.
+- Cold repository materialization within 1.5x (p50) of the process executor.
+- A cold image pull within 180 s and a warm cache hit rate of at least 95%.
+
+The proof also checks the exact-SHA refusal and exercises restart
+reconciliation with fenced, exited and current attempts, then revokes the
+remaining lease. The fixture leaves the launcher in its real persisted
+state and calls the restart reconciliation path without restarting a service.
+
+The wrapper exits nonzero on NO-GO, keeps partial evidence, and reconciles
+with empty authority for the pilot identity before removing its seed volumes.
+Keep the guest isolated if cleanup fails and retire it after collecting the
+report. For the libvirt guest above, stop it with
+`sudo virsh shutdown work-container-pilot`. The guest proof leaves host
+admission and host rollout verdicts alone.
+Review a GO before authorizing a separate one-claim canary. If that claim
+fails, drain its role with `host-agent drain-role`, confirm zero in-flight
+claims, restore the previous admission and process executor mode, and
+reconcile the pilot lease before retrying.
 
 The first proof ran on agent-runner-01 on 28 October 2026: 100 attempts per
 executor, parallelism 4, grant 3 half-cores, Docker 29 with the containerd
@@ -3659,11 +3748,11 @@ runs agents.
    every work container while that state is missing, failed, stale or from an
    earlier boot.
 3. **Install the role image manifest** (`image-promote`, above).
-4. **Record the canary verdict.** As the operator (root; the service user has
-   no runtime access any more), run `scripts/work-container-proof.sh
-   <report-dir>` on the host. The proof writes `rollout-verdict.json` into the
-   host's work-container state directory (`--verdict-dir` overrides it); only a
-   go verdict that also passed acceptance turns contained mode on.
+4. **Qualify the launcher and scope the canary.** Run the disposable pilot
+   proof above and retain the result for the admission decision. Its report
+   is evidence for one separately authorized claim. Contained mode still
+   requires a host-local `rollout-verdict.json` with a passing acceptance
+   verdict before it becomes the default.
 5. **Check and probe.**
 
    ```sh

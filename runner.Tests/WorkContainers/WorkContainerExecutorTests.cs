@@ -537,12 +537,15 @@ public class WorkContainerExecutorTests : IDisposable
         public List<string> Calls { get; } = [];
         public List<ManagedWorkContainer> Containers { get; } = [];
         public List<ManagedWorkResource> Volumes { get; } = [];
-        public bool ImagePresent { get; init; } = true;
+        public bool ImagePresent { get; set; } = true;
         public int? ExitCode { get; init; } = 0;
         public string Log { get; init; } = "2026-10-28T10:00:00Z AGENT_PHASE exit 0";
         public bool BlockWait { get; init; }
         public Task? WaitUntil { get; init; }
         public bool RemovalFails { get; init; }
+        public Action? OnPull { get; init; }
+        public Func<string, CancellationToken, Task<int?>>? OnWait { get; init; }
+        public Func<string, string>? OnLogs { get; init; }
         public Action? BeforeStart { get; init; }
         public Action? AfterStart { get; init; }
         public Func<WorkRuntimeResult>? OnExport { get; init; }
@@ -558,7 +561,12 @@ public class WorkContainerExecutorTests : IDisposable
 
         public Task<bool> IsAvailableAsync(CancellationToken ct) => Task.FromResult(true);
         public Task<bool> ImagePresentAsync(string image, CancellationToken ct) { Call($"image-inspect {image}"); return Task.FromResult(ImagePresent); }
-        public Task<WorkRuntimeResult> PullAsync(string image, CancellationToken ct) { Call($"pull {image}"); return Task.FromResult(WorkRuntimeResult.Success); }
+        public Task<WorkRuntimeResult> PullAsync(string image, CancellationToken ct)
+        {
+            Call($"pull {image}");
+            OnPull?.Invoke();
+            return Task.FromResult(WorkRuntimeResult.Success);
+        }
 
         public Task<WorkRuntimeResult> CreateVolumeAsync(string name, IReadOnlyDictionary<string, string> labels, CancellationToken ct)
         {
@@ -612,9 +620,10 @@ public class WorkContainerExecutorTests : IDisposable
             WaitEntered.TrySetResult();
             if (WaitUntil is not null) await WaitUntil.WaitAsync(ct);
             if (BlockWait) await Task.Delay(Timeout.Infinite, ct);
+            var exitCode = OnWait is null ? ExitCode : await OnWait(container, ct);
             var index = Containers.FindIndex(item => item.Resource.Name == container);
             Containers[index] = Containers[index] with { State = "exited", Resource = Containers[index].Resource with { Running = false } };
-            return ExitCode;
+            return exitCode;
         }
 
         public Task<WorkRuntimeResult> ExportResultAsync(string container, CancellationToken ct)
@@ -624,7 +633,11 @@ public class WorkContainerExecutorTests : IDisposable
             return Task.FromResult(OnExport!());
         }
 
-        public Task<WorkRuntimeResult> LogsAsync(string container, CancellationToken ct) { Call($"logs {container}"); return Task.FromResult(new WorkRuntimeResult(true, Log)); }
+        public Task<WorkRuntimeResult> LogsAsync(string container, CancellationToken ct)
+        {
+            Call($"logs {container}");
+            return Task.FromResult(new WorkRuntimeResult(true, OnLogs?.Invoke(container) ?? Log));
+        }
 
         public Task<WorkRuntimeResult> RemoveContainerAsync(string container, CancellationToken ct)
         {
