@@ -15,8 +15,8 @@ public partial class MergeIntoDevelopRunner
             var observed = _git.CheckPublishedDelivery(repo, conflict.Target, receipt.Sha, ct, exactCommit: true);
             if (observed == PublishedDeliveryContainment.Contained)
             {
-                var confirmed = conflict.Publication is not null;
-                void Confirm() => confirmed = conflict.Publication is not null || ownership.Confirm(card, conflict, receipt);
+                var confirmed = false;
+                void Confirm() => confirmed = ownership.Confirm(card, conflict, receipt);
                 var admitted = publicationFence?.Invoke(Confirm) ?? true;
                 if (publicationFence is null) Confirm();
                 if (!admitted || !confirmed)
@@ -72,11 +72,12 @@ public partial class MergeIntoDevelopRunner
         // verified. A shared receipt always needs an actual gate pass, also
         // when the resolution is already on the target.
         var verified = IntegrationVerificationStore.Read(folder);
-        return verified is { State: IntegrationVerificationStates.Verified }
+        return verified is { State: IntegrationVerificationStates.Verified, GateFailed: false }
             && verified.GateVerdict == nameof(BuildTestGateVerdict.Ok)
+            && conflict.Resolution is { } resolution
             && IntegrationVerificationProjection.SameBranch(verified.IntegrationBranch, branch)
             && SameTree(verified.Sha) && verified.DeliveryShas.Contains(
-                conflict.Resolution!.CommitSha, StringComparer.OrdinalIgnoreCase)
+                resolution.CommitSha, StringComparer.OrdinalIgnoreCase)
             ? new(sha, verified.Evidence, verified.Reason)
             : null;
     }

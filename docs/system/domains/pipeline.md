@@ -5460,13 +5460,18 @@ conflict tip. The first admitted run owns the conflict, including a run
 admitted before the repair was linked. Its attempt and fence authorize recording the
 verified resolution. A later claim on the owner card resumes on the recorded
 resolution when one exists. The linked card waits and retains its lane. A
-different reviewed delivery or a new target conflict that changes a conflicting
-file goes through recovery on its own evidence.
+different reviewed delivery goes through recovery on its own evidence. When a
+new target conflict for the same delivery changes a conflicting file, both cards
+follow the successor. The predecessor records the link under the same lock used
+for claims and publication approval. An unpublished owner carries forward to the
+successor, and its previous resolution and gate approval expire with the
+predecessor.
 
 The individual integration lane requires matching gate evidence and a durable
 candidate before it can publish the resolution. After a restart it can confirm
-that candidate from the remote target. Batch release uses
-the batch's durable passing publication. Both cards project the same confirmed
+that candidate from the remote target. An already contained resolution requires
+an explicit passing gate verdict on the matching tree to become a shared receipt.
+Batch release uses the batch's durable passing publication. Both cards project the same confirmed
 receipt while it still applies to their pinned delivery. Human Review and
 operator holds remain in force. A passing candidate alone grants no acceptance.
 
