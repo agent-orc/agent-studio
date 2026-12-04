@@ -477,3 +477,105 @@ withdraws that stored price while preserving the original run attribution.
 This marks ambiguous history; it does not invent a cache split or perform a
 startup rewrite of stored receipts. Known cache splits continue through the existing legacy
 normalization policy.
+
+### Reconciliation and the 30-day import
+
+Model Calls has a separate, opt-in backfill store for legacy evidence. Use
+`python3 scripts/reconcile-model-calls.py prepare --help` to prepare a
+sanitized JSONL snapshot from copies of authorized sources. Pass `--source
+SOURCE=PATH` repeatedly for bus day files, card receipts from active and
+archived folders, persona receipts, one-shot logs, chat fallback, review
+settlement exports, selection shards, registered retained sessions, pipeline
+controls, or legacy reports. Pass `--project-name` for each exact historical
+project alias. Keep the frozen input snapshot private. Source line positions
+identify legacy one-shots without event IDs, so keep the original shard names
+and order. Supply the AGT-4375 CSV and measurements separately to keep the
+measured night traceable. The existing night importer promotes the validated
+coding responses. Aggregate controls and routing events never become calls.
+
+Use `python3 scripts/reconcile-model-calls.py replay --help` to submit the
+snapshot twice to an authorized project using `MODEL_CALL_IMPORT_TOKEN`.
+The importer uses the existing management and `model-calls:import` scopes.
+It posts bounded batches to
+`POST /api/v1/management/model-calls/{project}/backfill` and compares
+`GET` on the same route with `fromMs` and `untilMs`. Source keys are stable
+across batch boundaries. A changed payload under a committed key rejects the
+whole batch. Restart from the same file after an interruption. Use an isolated
+ledger or a quiet scope to prove identical results while live capture
+continues on its existing path.
+
+The audit shows source counts, first and last observed timestamps, observed
+UTC days, missing counters, unresolved ownership and per-model response
+pricing gaps. Missing source windows require the host inventory alongside
+the returned timestamps. Compare reported totals and known components by
+source with the existing run, card, project and review reports. A full parity
+conclusion needs matching scope, units, counter semantics and coverage.
+
+Exact join data supplied through `--verified` must use one stable partition
+digest for the owning project, task, run or turn, step or aspect where
+applicable, and the precise coverage interval. Emit one preferred covering
+receipt per partition and one row per stable provider response. Reserve
+`complete` for a proven end-to-end response set and `partial` for a proven
+subset. An exact tie uses matching source identifiers and component counters.
+The audit exposes a nonnegative component-valid residual only for a proven
+partial partition in one model with all components present. Ambiguity,
+multiple covering owners, or a clipped partition stays outside spend totals.
+Independent routing events and existing reports stay visible as comparison
+evidence. Admission and legacy report readers retain their original source.
+
+### Expiry, backup and erasure
+
+Task Server retains 180 UTC days of detail by default. Configure
+`TaskServer:ModelCallDetailRetentionDays` between 30 and 365. A background
+worker seals older days and folds eligible responses in bounded transactions.
+The same commit adds privacy-minimized daily and card lifecycle totals and
+removes the folded details and associated revisions. The single rollup owner
+for linked historical/live aliases is the live response. Sealed UTC
+watermarks and 30-day alias tombstones protect replay. Increasing retention
+applies to future expiry; sealed days stay sealed.
+
+Read a completed UTC day using
+`GET /api/v1/projects/{project}/model-calls/archive?dayMs=`. The response
+includes the folded watermark, additive response buckets, unsplit invocation
+and stream coverage counts, and price corrections. A day at or after the
+folded watermark may still be in process. Indefinite rows contain no card,
+call, host, person, prompt, or container identifiers. The separate lifecycle
+subtotal retains the task key in Task Server's internal identity space.
+Read it through `GET /api/v1/projects/{project}/model-calls/archive/cards/{card}`
+while the caller has access to that card. It reflects the price as folded.
+Use the archive buckets for older project totals. Price repairs against a
+completed day use
+`POST /api/v1/management/model-calls/{project}/archive/repair-price`.
+Provide the exact bucket, a stable repair fingerprint, the catalog revision,
+expected prior price totals and corrected totals. The previous and revised
+values commit together. The original bucket represents its coverage at fold
+time. A late submission for a sealed day cannot recreate response detail.
+
+Schedule a daily SQLite online snapshot in an encrypted operator-controlled
+backup directory. Retain the matching Task Server control-state backup and
+an independent copy. Run
+`python3 scripts/model-call-ledger-backup.py "$LEDGER_DB" --copy "$ENCRYPTED_SNAPSHOT"`
+and keep the emitted verification manifest with the snapshot. The command
+verifies the SQLite schema, foreign keys, row counts, rollup subtotals,
+erasure fences and delivery checkpoints. Plan for a restore copy and WAL
+space. Target a 24-hour recovery point and a four-hour recovery time.
+
+For a restore, fence the former writer and pause publishers. Restore the
+matching Task Server control state and copy the verified ledger snapshot
+into a new data directory using the same snapshot command. Compare
+manifests, then start the isolated Task Server with the restored project
+identities. Reapply the external erasure register before opening reporting
+or resuming producer delivery. Replay surviving host outboxes and verify
+stable totals and checkpoints before restoring service. Expire backup copies
+that contain data beyond the applicable retention or erasure policy.
+
+For project-wide erasure, an authenticated installation owner posts
+`{"beforeMs": cutoff}` to
+`POST /api/v1/management/model-calls/{project}/erase`. The instant is
+exclusive. The procedure removes earlier ledger detail, staged facts and
+affected archive days, and clears project lifecycle subtotals. Record the
+project and cutoff in a protected erasure register held independently of
+the ledger backup. Quiesce publishers during project erasure, apply the
+matching card or account policy to the source systems, and retire backup
+copies containing erased material. For offline physical cleanup, checkpoint
+and compact on the encrypted volume under the deployment's storage policy.

@@ -90,6 +90,8 @@ internal sealed partial class ModelCallStore
                 previous = new(row.GetString(13), Long(row, 14), String(row, 15), String(row, 16) ?? "");
             }
 
+            if (call.HappenedAtMs < await ReadSealedBeforeAsync(connection, transaction, ct, project))
+                throw Conflict("Correct sealed days through an audited rollup repair.");
             var price = ResolvePrice(call);
             if (price == previous) return new(request.UsageRevision, request.ExpectedPriceRevision, Revised: false);
             await using var append = Command(connection, transaction, """

@@ -1,8 +1,8 @@
 namespace AgentStudio.TaskServer;
 
-internal static class ModelCallSchema
+internal static partial class ModelCallSchema
 {
-    internal const int Version = 5;
+    internal const int Version = 6;
 
     public const string AddPricingFacts = """
         ALTER TABLE model_call_revision ADD COLUMN pricing_facts TEXT;

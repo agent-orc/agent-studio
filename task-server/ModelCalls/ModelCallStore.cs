@@ -44,6 +44,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                     throw new InvalidDataException("The model call ledger schema requires a newer Task Server.");
                 command.CommandText = ModelCallSchema.Create
                     + (version < 3 ? ModelCallSchema.AddPricingFacts : "")
+                    + (version < 6 ? ModelCallSchema.AddReconciliation : "")
                     + $"PRAGMA user_version = {ModelCallSchema.Version};";
                 await command.ExecuteNonQueryAsync(ct);
                 transaction.Commit();
@@ -117,19 +118,33 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
         {
             await using var connection = await OpenAsync(ct);
             using var transaction = connection.BeginTransaction();
+            var cutoff = await ReadSealedBeforeAsync(connection, transaction, ct, project);
             await using var import = Command(connection, transaction, """
                 INSERT INTO model_call_import (workspace_id, project_id, fingerprint, first_received_ms, actor_id)
                 VALUES ($workspace, $project, $fingerprint, $received, $actor)
                 ON CONFLICT (workspace_id, project_id, fingerprint) DO NOTHING;
                 """, ("$workspace", project.WorkspaceId), ("$project", project.ProjectId),
                 ("$fingerprint", batch.Fingerprint), ("$received", received), ("$actor", actor));
-            await import.ExecuteNonQueryAsync(ct);
+            if (batch.Calls.Any(call => call.HappenedAtMs >= cutoff))
+                await import.ExecuteNonQueryAsync(ct);
             using var write = new ImportCommands(connection, transaction, project, batch.Fingerprint, received);
-            int inserted = 0, revised = 0, replayed = 0, aliased = 0;
+            int inserted = 0, revised = 0, replayed = 0, aliased = 0, expired = 0;
             foreach (var call in batch.Calls)
             {
                 ct.ThrowIfCancellationRequested();
+                if (call.HappenedAtMs < cutoff)
+                {
+                    if (call.Revision > 1)
+                        throw Conflict("Correct sealed days through an audited rollup repair.");
+                    expired++;
+                    continue;
+                }
                 var id = StableId(project, batch.Fingerprint, call);
+                if (await IsSealedAliasAsync(connection, transaction, project, call.ResponseAlias, ct))
+                {
+                    expired++;
+                    continue;
+                }
                 var taskId = tasks[call.Card];
                 write.Bind(id, taskId, call);
                 var existing = await write.FindAsync(ct);
@@ -170,7 +185,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
                 }
             }
             transaction.Commit();
-            return new HistoricalModelCallAck(inserted, revised, replayed, aliased);
+            return new HistoricalModelCallAck(inserted, revised, replayed, aliased, expired);
         }
         finally { writer.Release(); }
     }
@@ -343,7 +358,7 @@ internal sealed partial class ModelCallStore(IOptions<TaskServerOptions> options
     private const string KnownInput =
         "COALESCE(r.prompt_tokens, r.fresh_input + COALESCE(r.cached_input, 0), r.cached_input)";
     private const string KnownOutput = "COALESCE(r.output, r.reasoning)";
-    private static readonly string KnownTokens = $"""
+    private const string KnownTokens = $"""
         CASE WHEN COALESCE({KnownInput}, {KnownOutput}) IS NOT NULL
              THEN COALESCE({KnownInput}, 0) + COALESCE({KnownOutput}, 0) END
         """;

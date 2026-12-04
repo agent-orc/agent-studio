@@ -44,6 +44,7 @@ public sealed class TaskServerOptions
     public bool AttemptCredentialCanaryEnabled { get; set; }
     /// <summary>Absolute path to an operator-custodied, 32-byte base64 wrapping key file.</summary>
     public string? AttemptCredentialWrappingKeyFile { get; set; }
+    public int ModelCallDetailRetentionDays { get; set; } = 180;
     public int ResultRetentionDays { get; set; } = 30;
     public int ResultFinalizationMaxAttempts { get; set; } = 3;
     public int ResultFinalizationGenerationTimeoutSeconds { get; set; } = 60;
