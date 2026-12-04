@@ -71,7 +71,8 @@ A standalone publisher builds the cohort from two reads and holds publication if
 either fails.
 
 - `GET /api/v1/integrations/runtime-readers` on the Task Server requires the
-  `runs:claim` or `management` scope. Behind the Studio proxy, runner tokens need
+  `tasks:read` scope of the `/api/v1/integrations` group and, in addition, either
+  the `runs:claim` or the `management` scope. Behind the Studio proxy, runner tokens need
   the runner claim scope. The `200` response is a `RuntimeReaderCohort`:
   `{"readers":[{"role","instance","release","revision","integrity","capabilities"}]}`.
   `role` is `studio`, `task-server`, `runner` or `gate`. `release`, `revision` and
