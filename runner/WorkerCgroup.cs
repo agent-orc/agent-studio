@@ -15,6 +15,8 @@ internal sealed record WorkerResourceUsage(double CpuSeconds, int PeakTasks)
 }
 
 /// <summary>The command line that starts a worker inside its resource envelope.</summary>
+internal sealed record WorkerCpuPriority(int Weight, int CpuPercent);
+
 internal sealed record WorkerLaunch(string FileName, IReadOnlyList<string> Arguments);
 
 /// <summary>
@@ -576,6 +578,74 @@ internal sealed class WorkerCgroup
         if (!EffectiveCeilingsMatch(CgroupDirectory, Envelope, grant.Limits))
             throw new PhysicalLaunchException(grant,
                 "The effective cgroup ceilings no longer match the launch grant.");
+    }
+
+    /// <summary>
+    /// The CPU priority a worker cgroup currently carries (AGT-4302), read back
+    /// from the kernel files. <c>null</c> when the directory is not a delegated
+    /// cgroup v2 worker with the cpu controller, which callers must report as an
+    /// unsupported system rather than guess.
+    /// </summary>
+    internal static WorkerCpuPriority? ReadCpuPriority(string cgroupDirectory)
+    {
+        try
+        {
+            var weightPath = Path.Combine(cgroupDirectory, "cpu.weight");
+            var maxPath = Path.Combine(cgroupDirectory, "cpu.max");
+            if (!File.Exists(weightPath) || !File.Exists(maxPath)) return null;
+            var weight = ReadCounter(weightPath);
+            var cpu = WorkerResourceEnvelope.ParseCpuMaxPercent(File.ReadAllText(maxPath));
+            if (weight <= 0 || cpu is null) return null;
+            return new WorkerCpuPriority((int)weight, cpu.Value);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Writes weight and ceiling into one worker cgroup and returns what the
+    /// kernel reports afterwards, so the caller records effective, not requested,
+    /// values. Only <c>cpu.weight</c> and <c>cpu.max</c> are touched.
+    /// </summary>
+    internal static WorkerCpuPriority? WriteCpuPriority(string cgroupDirectory, WorkerCpuPriority priority)
+    {
+        try
+        {
+            File.WriteAllText(Path.Combine(cgroupDirectory, "cpu.max"),
+                WorkerResourceEnvelope.FormatCpuMax(priority.CpuPercent));
+            File.WriteAllText(Path.Combine(cgroupDirectory, "cpu.weight"), FormatId(priority.Weight));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        return ReadCpuPriority(cgroupDirectory);
+    }
+
+    /// <summary><c>some avg10</c> of a cgroup's <c>cpu.pressure</c>, or <c>null</c> when unpublished.</summary>
+    internal static double? ReadCpuPressureAvg10(string cgroupDirectory)
+    {
+        try
+        {
+            var path = Path.Combine(cgroupDirectory, "cpu.pressure");
+            if (!File.Exists(path)) return null;
+            foreach (var line in File.ReadAllLines(path))
+            {
+                if (!line.StartsWith("some ", StringComparison.Ordinal)) continue;
+                foreach (var field in line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    if (field.StartsWith("avg10=", StringComparison.Ordinal)
+                        && double.TryParse(field["avg10=".Length..], NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out var value))
+                        return value;
+            }
+            return null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     internal static PhysicalCgroupObservation? ObservePhysical(string directory)
