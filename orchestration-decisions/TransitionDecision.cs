@@ -58,6 +58,8 @@ public static class TransitionDecisionPolicy
             facts.Counters.Reissues, facts.Settings.MaximumReissues, facts.AcceptedReplay));
         TransitionAction action;
         string reason;
+        var roundsUsed = facts.Counters.AutomaticRounds;
+        var roundsAllowed = facts.Settings.MaximumRounds;
         if (facts.AcceptedReplay || facts.Card.State != TaskStates.AutoReview)
         {
             action = TransitionAction.Halt;
@@ -103,7 +105,12 @@ public static class TransitionDecisionPolicy
         else if (review.ShouldDegrade)
         {
             action = TransitionAction.DegradeWithFollowUp;
-            reason = "Move the budget-spent findings to a linked follow-up before acceptance.";
+            reason = "Move the findings to a linked follow-up before acceptance.";
+            if (review.RoundBudget.Exhaustion is { } exhaustion)
+            {
+                (roundsUsed, roundsAllowed) = (exhaustion.Used, exhaustion.Allowed);
+                reason = $"The review used {roundsUsed} of {roundsAllowed} {exhaustion.Unit}. {reason}";
+            }
         }
         else if (OpensFindingRound(facts.Review.Outcome, review.FollowUp.Action))
         {
@@ -124,7 +131,7 @@ public static class TransitionDecisionPolicy
             reason = integration.Reason;
         }
         return Create(action, reason, facts.Card.Key, facts.Attempt.Id,
-            facts.Counters.AutomaticRounds, facts.Settings.MaximumRounds,
+            roundsUsed, roundsAllowed,
             action == TransitionAction.DegradeWithFollowUp
                 ? findings.Where(item => review.RoundBudget.DegradedAspects.Contains(
                     item.Aspect, StringComparer.OrdinalIgnoreCase)).ToArray()

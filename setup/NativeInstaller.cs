@@ -26,7 +26,8 @@ internal sealed record HostConfiguration(
     string? GitPushRemote,
     int MaxParallelism,
     string? GitSshKeyFile = null,
-    string? HostId = null);
+    string? HostId = null,
+    bool IsAttachment = false);
 
 internal sealed class NativeInstaller(
     InstallPaths paths,
@@ -130,7 +131,10 @@ internal sealed class NativeInstaller(
         var governanceSource = Path.Combine(hostRelease, "agent-host-resource-governance.sh");
         var setupSource = Path.Combine(hostRelease, "agent-studio-setup");
 
-        var versionRoot = Path.Combine(paths.HostOpt, configuration.ReleaseVersion);
+        var versionRoot = configuration.IsAttachment
+            ? Path.Combine(paths.HostOpt, "coding", configuration.ReleaseVersion)
+            : Path.Combine(paths.HostOpt, configuration.ReleaseVersion);
+        var binaryRoot = configuration.IsAttachment ? versionRoot : Path.Combine(paths.HostOpt, "current");
         var unitName = configuration.Role == "coding"
             ? "agent-host.service"
             : "agent-host-review.service";
@@ -168,10 +172,8 @@ internal sealed class NativeInstaller(
             "install",
             ["-m", "0755", setupSource, Path.Combine(versionRoot, "agent-studio-setup")],
             cancellationToken: cancellationToken);
-        await processes.RequireAsync(
-            "ln",
-            ["-sfnT", versionRoot, Path.Combine(paths.HostOpt, "current")],
-            cancellationToken: cancellationToken);
+        if (!configuration.IsAttachment)
+            await processes.RequireAsync("ln", ["-sfnT", versionRoot, binaryRoot], cancellationToken: cancellationToken);
 
         var environment = BuildRunnerEnvironment(configuration, credentialPath, workRoot, stateRoot);
         WriteProtectedFile(environmentPath, environment, UnixFileMode.UserRead | UnixFileMode.UserWrite
@@ -184,7 +186,8 @@ internal sealed class NativeInstaller(
             unitName,
             environmentPath,
             workRoot,
-            stateRoot);
+            stateRoot,
+            binaryRoot);
         WriteProtectedFile(unitPath, unit,
             UnixFileMode.UserRead | UnixFileMode.UserWrite
             | UnixFileMode.GroupRead | UnixFileMode.OtherRead);
@@ -198,15 +201,10 @@ internal sealed class NativeInstaller(
         }
         if (Environment.GetEnvironmentVariable("AGENT_SETUP_SKIP_ROOT_CHECK") != "1")
         {
-            await processes.RequireAsync(
-                "chown",
-                [
-                    "-R",
-                    $"{configuration.ExecutionUser}:{configuration.ExecutionGroup}",
-                    workRoot,
-                    stateRoot,
-                ],
-                cancellationToken: cancellationToken);
+            var owner = $"{configuration.ExecutionUser}:{configuration.ExecutionGroup}";
+            await processes.RequireAsync("chown", configuration.IsAttachment
+                ? [owner, workRoot, stateRoot]
+                : ["-R", owner, workRoot, stateRoot], cancellationToken: cancellationToken);
             await processes.RequireAsync(
                 "chown",
                 [
@@ -605,6 +603,8 @@ internal sealed class NativeInstaller(
         };
         if (configuration.HostId is not null)
             lines.Add($"RUNNER_HOSTNAME={EnvironmentValue(configuration.HostId)}");
+        if (configuration.IsAttachment)
+            lines.Add($"RUNNER_PARENT_MACHINE={EnvironmentValue(configuration.HostId!)}");
         if (configuration.ClaudePath is not null)
             lines.Add($"RUNNER_CLAUDE_CLI_BIN={EnvironmentValue(configuration.ClaudePath)}");
         if (configuration.CodexPath is not null)
@@ -860,7 +860,8 @@ internal sealed class NativeInstaller(
         string unitName,
         string environmentPath,
         string workRoot,
-        string stateRoot)
+        string stateRoot,
+        string binaryRoot)
     {
         var quota = configuration.Role == "coding"
             ? Math.Max(1, Environment.ProcessorCount) * 100
@@ -884,9 +885,9 @@ internal sealed class NativeInstaller(
             WorkingDirectory={workRoot}
             Environment=HOME={configuration.HomeDirectory}
             EnvironmentFile={environmentPath}
-            ExecStart={paths.HostOpt}/current/agent-host --poll
+            ExecStart={binaryRoot}/agent-host --poll
             # Acceptance probes are daemon-owned and must end even after a forced stop.
-            ExecStopPost={paths.HostOpt}/current/agent-host model-probe-cleanup --help
+            ExecStopPost={binaryRoot}/agent-host model-probe-cleanup --help
             Restart=always
             RestartSec=10s
             TimeoutStopSec=90s

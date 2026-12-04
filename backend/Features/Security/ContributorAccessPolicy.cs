@@ -107,6 +107,10 @@ public static class ContributorAccessPolicy
                 || path.StartsWith("/api/magazine/", StringComparison.OrdinalIgnoreCase);
         }
 
+        if (HttpMethods.IsPost(method) && segments.Length == 5
+            && path.StartsWith("/api/magazine/", StringComparison.OrdinalIgnoreCase)
+            && segments[4].Equals(AgentStudio.Magazine.MagazineEndpoints.ReadStateSuffix, StringComparison.OrdinalIgnoreCase))
+            return true;
         if (HttpMethods.IsPost(method) && path == "/api/tasks/reference-status") return true;
         if (HttpMethods.IsPost(method) && path == "/api/tasks") return true;
         if (HttpMethods.IsPost(method) && path.StartsWith("/api/runner/", StringComparison.OrdinalIgnoreCase))

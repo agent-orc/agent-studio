@@ -1083,7 +1083,8 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
 
         ReviewRepositoryCompatibilityFixture.Write(_watchPath, "futureCompletionField");
         var summaryOneShot = new StubSummaryOneShot(false, true);
-        using var factory = BuildFactory(summaryOneShot: summaryOneShot);
+        var writer = new ControllableAtomicJsonFileWriter();
+        using var factory = BuildFactory(writer: writer, summaryOneShot: summaryOneShot);
         using var http = factory.CreateClient();
         using var client = new RClient(http, RunnerId);
         var ct = CancellationToken.None;
@@ -1093,11 +1094,15 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             new RAcquire(TaskKey, RunnerId, ProjectName, "hetzner-test", 4242, "codex"), ct);
         Assert.True(lease.Granted);
         Assert.NotNull(lease.Lease);
+        var commandCounts = new Contract.StatusCommandSummary(20, 4, 5);
 
+        var loggedAt = DateTime.UtcNow;
         await client.IngestLogsAsync(new RLogIngest(TaskKey,
         [
-            new RCliLine(DateTime.UtcNow, "stdout", "Implemented and verified."),
-            new RCliLine(DateTime.UtcNow, "stdout", "[[TASK_DONE]]"),
+            new RCliLine(loggedAt, "stdout", "Implemented and verified."),
+            new RCliLine(loggedAt, "stdout", "[[TASK_DONE]]"),
+            new RCliLine(loggedAt, "system",
+                new Contract.StatusCommandRunSummary(lease.Lease!.AttemptId!, commandCounts).ToLogLine()),
         ],
             RunnerId: lease.Lease!.RunnerId,
             LeaseId: lease.Lease.LeaseId,
@@ -1193,6 +1198,16 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         var missingResult = await salvageIsNotResultAuthority.Content.ReadFromJsonAsync<RRemoteCompletionResponse>(ApiJson, ct);
         Assert.Equal(AttemptWriteStatus.Invalid.ToString(), missingResult!.FailureClassification);
 
+        var cardPath = Path.Combine(activeFolder, "task.json");
+        var beforeReceipt = File.ReadAllText(cardPath);
+        writer.ShouldFail = (path, _) => path == cardPath;
+        var failedReceipt = await http.PostAsJsonAsync("/api/runner/completion", completionRequest, ct);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, failedReceipt.StatusCode);
+        Assert.Equal(beforeReceipt, File.ReadAllText(cardPath));
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        Assert.Equal(AttemptLifecycleState.Leased, authority.GetRun(lease.Lease.AttemptId!)!.State);
+        writer.ShouldFail = null;
+
         var completion = await client.CompleteRunAsync(completionRequest, ct);
 
         Assert.NotNull(completion);
@@ -1210,6 +1225,11 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         var duplicate = await client.CompleteRunAsync(completionRequest, ct);
         Assert.Equal(completion.ReviewAttemptId, duplicate!.ReviewAttemptId);
         Assert.Equal("duplicate delivery", duplicate.Message);
+        var cardReceipt = JsonNode.Parse(File.ReadAllText(
+            Path.Combine(_watchPath, TaskStates.AutoReview, TaskKey, "task.json")))!;
+        var commandReceipts = cardReceipt["tokenSummary"]!["StatusCommandsByRun"]!.AsObject();
+        Assert.Single(commandReceipts);
+        Assert.Equal(commandCounts, commandReceipts[lease.Lease.AttemptId!]!.Deserialize<Contract.StatusCommandSummary>());
 
         var claimReviewResponse = await http.PostAsJsonAsync(
             $"/api/attempts/reviews/{completion.ReviewAttemptId}/claim",
@@ -4463,6 +4483,7 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Contract.ReviewCapabilities.GitMaterialization,
         Contract.ReviewCapabilities.SemanticReview,
         Contract.ReviewCapabilities.LibraryStepV1,
+        Contract.ReviewCapabilities.ToolStepDependencies,
         Contract.CapabilityProtocol.CliExecution(CliTypes.Codex),
         Contract.CapabilityProtocol.ProviderAuthentication(CliTypes.Codex),
     ];
@@ -6275,6 +6296,87 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         return new LocalGitResult(process.ExitCode, stdout, stderr);
     }
 
+    [Fact]
+    public async Task Review_claim_waits_for_publication_and_replans_the_same_pending_attempt()
+    {
+        const string reviewer = "published-plan-reviewer";
+        const string instance = "published-plan-reviewer:4243";
+        var origin = await SeedOriginAsync();
+        var checkout = Path.Combine(_workspace, "developer-checkout");
+        await GitAsync(_workspace, "clone", origin, checkout);
+        await GitAsync(checkout, "switch", "-c", "develop");
+        var published = (await GitAsync(checkout, "rev-parse", "HEAD")).StdOut.Trim();
+        SeedTask(TaskStates.AutoReview, TaskKey, "Review waits for its plan", "Build and verify.");
+
+        var clock = new FakeTimeProvider();
+        using var factory = BuildFactory(repositoryPath: checkout, authorityNow: () => clock.GetUtcNow().UtcDateTime);
+        using var http = factory.CreateClient();
+        var services = factory.Services;
+        var task = services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
+        var plan = services.GetRequiredService<RemoteReviewPlanBuilder>()
+            .Build(task, checkout, null, "refs/heads/develop");
+        Assert.Null(plan.PlanCommitSha);
+        Assert.Contains("origin/develop", plan.PublishedPlanWaitReason);
+        var pending = SeedReviewAttempt(services, includeResultEnvelope: true, plan: plan);
+        var authority = services.GetRequiredService<AttemptAuthorityService>();
+        await RegisterReviewExecutorAsync(http, reviewer, instance);
+        using var client = new RClient(http, reviewer, usesDurableTaskServer: true);
+        var request = new Contract.ReviewClaimRequest(reviewer, instance, 120);
+
+        var empty = await client.ClaimReviewAsync(request, CancellationToken.None);
+        Assert.Equal("empty", empty.Status);
+        Assert.Equal(Contract.ReviewClaimEmptyReasons.PublishedPlanUnavailable, empty.Reason);
+        var waiting = authority.GetReview(pending.AttemptId)!;
+        Assert.Equal(AttemptLifecycleState.Pending, waiting.State);
+        Assert.Equal(pending.LastFence, waiting.LastFence);
+        Assert.Null(waiting.Outcome);
+
+        await GitAsync(checkout, "push", "origin", "develop");
+        var claimed = await client.ClaimReviewAsync(request, CancellationToken.None);
+        Assert.Equal("claimed", claimed.Status);
+        Assert.Equal(pending.AttemptId, claimed.Attempt!.AttemptId);
+        Assert.Equal(published, claimed.Subject!.Plan.PlanCommitSha);
+        Assert.Null(claimed.Subject.Plan.PublishedPlanWaitReason);
+    }
+
+    [Fact]
+    public async Task Review_claim_replans_a_stored_plan_commit_that_origin_cannot_reach()
+    {
+        const string reviewer = "unpublished-plan-reviewer";
+        const string instance = "unpublished-plan-reviewer:4243";
+        var origin = await SeedOriginAsync();
+        var checkout = Path.Combine(_workspace, "developer-checkout");
+        await GitAsync(_workspace, "clone", origin, checkout);
+        await GitAsync(checkout, "switch", "-c", "develop");
+        await GitAsync(checkout, "push", "origin", "develop");
+        var published = (await GitAsync(checkout, "rev-parse", "HEAD")).StdOut.Trim();
+        File.WriteAllText(Path.Combine(checkout, "local-only.txt"), "operator change");
+        await GitAsync(checkout, "add", "local-only.txt");
+        await GitAsync(checkout, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+            "commit", "-m", "local only");
+        var unpublished = (await GitAsync(checkout, "rev-parse", "HEAD")).StdOut.Trim();
+        SeedTask(TaskStates.AutoReview, TaskKey, "Review replans an unpublished plan", "Build and verify.");
+
+        var clock = new FakeTimeProvider();
+        using var factory = BuildFactory(repositoryPath: checkout, authorityNow: () => clock.GetUtcNow().UtcDateTime);
+        using var http = factory.CreateClient();
+        var services = factory.Services;
+        var task = services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
+        var plan = services.GetRequiredService<RemoteReviewPlanBuilder>()
+            .Build(task, checkout, null, "refs/heads/develop")
+            with { PlanCommitSha = unpublished, PublishedPlanWaitReason = null };
+        var pending = SeedReviewAttempt(services, includeResultEnvelope: true, plan: plan);
+        await RegisterReviewExecutorAsync(http, reviewer, instance);
+        using var client = new RClient(http, reviewer, usesDurableTaskServer: true);
+
+        var claimed = await client.ClaimReviewAsync(
+            new Contract.ReviewClaimRequest(reviewer, instance, 120), CancellationToken.None);
+
+        Assert.Equal("claimed", claimed.Status);
+        Assert.Equal(pending.AttemptId, claimed.Attempt!.AttemptId);
+        Assert.Equal(published, claimed.Subject!.Plan.PlanCommitSha);
+    }
+
     [Theory]
     [InlineData("RemoteAspectVerdict", "Infra crash recovery loses pending state", false)]
     [InlineData("RemoteAspectVerdict", "The product returns no parseable verdict when input is valid", false)]
@@ -6385,9 +6487,10 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Remote_report_does_not_route_a_sole_unchecked_recurrence(bool explicitRecheck)
+    [InlineData("repeated-claim")]
+    [InlineData("explicit-recheck")]
+    [InlineData("omitted")]
+    public async Task Remote_report_does_not_route_a_sole_unchecked_recurrence(string recurrence)
     {
         const string reviewer = "review-finding-recurrence";
         const string instance = "review-finding-recurrence-host";
@@ -6438,13 +6541,17 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         {
             Outcome = "ProductFailure",
             Workspace = report.Workspace with { ChangedPaths = [citedPath] },
-            Verdicts = [explicitRecheck
-                ? verdict with { FindingRechecks = [new(original.Id!, "still-present", citedPath)] }
-                : verdict with { FindingClaims = [finding with { Evidence = citedPath }] }],
+            Verdicts = [recurrence switch
+            {
+                "repeated-claim" => verdict with { FindingClaims = [finding with { Evidence = citedPath }] },
+                "explicit-recheck" => verdict with { FindingRechecks = [new(original.Id!, "still-present", citedPath)] },
+                "omitted" => verdict,
+                _ => throw new ArgumentOutOfRangeException(nameof(recurrence)),
+            }],
         };
         var response = await client.ReportReviewAsync(next.Attempt!.AttemptId, report, CancellationToken.None);
 
-        Assert.Equal(TaskStates.HumanReview, response.TaskState);
+        Assert.Equal(TaskStates.AutoReview, response.TaskState);
         task = scanner.FindJob(TaskKey, _watchPath)!;
         var settled = RemoteReviewSettlementJournal.Read(task.FolderPath, next.Attempt.AttemptId).Entry!;
         Assert.Equal(original, Assert.Single(settled.Report.FindingRound!.OpenFindings));
@@ -6452,6 +6559,9 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             Assert.Single(settled.Report.FindingRound.Rechecks));
         Assert.Empty(Assert.Single(settled.Report.Verdicts).FindingClaims!);
         Assert.Null(settled.Continuation);
+        var delivery = Assert.IsType<RemoteDeliverySettlementRecord>(RemoteDeliverySettlementStore.Read(task.FolderPath));
+        Assert.Equal(RemoteDeliverySettlementStage.IntegrationSettled, delivery.Stage);
+        Assert.Equal(AcceptedIntegrationFailureCodes.DeliveryGateFailed, delivery.IntegrationOutcome);
         var payload = new StagePayload(ReviewOutcome: settled.Report.Outcome,
             ReviewAttemptId: next.Attempt.AttemptId, Verdicts: settled.Report.Verdicts);
         Assert.Equal(TransitionAction.HumanReview, StageDecisionPolicy.Review(TaskKey, 1, payload).Transition!.Action);
@@ -6464,12 +6574,10 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
             && item.Details?.GetValueOrDefault("reviewAttemptId") == next.Attempt.AttemptId);
         var replay = await client.ReportReviewAsync(next.Attempt.AttemptId, report, CancellationToken.None);
         Assert.Equal(response.ReportId, replay.ReportId);
-        Assert.Equal(TaskStates.HumanReview, replay.TaskState);
-        var sweep = factory.Services.GetRequiredService<OperatorSweepService>();
-        var tick = await sweep.RunOnceAsync();
-        Assert.Equal(0, tick.Failed);
-        var card = Assert.Single(sweep.Project(ProjectName).Cards, card => card.JobId == task.Id);
-        Assert.DoesNotContain(card.Decisions, decision => decision.Sweep == OperatorSweepKinds.FixRounds);
+        Assert.Equal(TaskStates.AutoReview, replay.TaskState);
+        Assert.Null(OperatorSweepTriggers.FixRound(TaskStates.HumanReview,
+            new(next.Attempt.AttemptId, ReviewTerminalOutcome.ProductFailure, report.Workspace.ExpectedResultSha),
+            report.Workspace.ExpectedResultSha, [], settled.Report));
     }
 
     [Theory]

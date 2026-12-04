@@ -47,8 +47,9 @@
     <li data-testid="first-run-providers" [attr.data-state]="providersReady() ? 'ready' : 'pending'">
       <span class="first-run__number">2</span>
       <div><h3>Provider login on an execution host</h3>
-        <p>The sample uses {{ selectedProvider()?.providerLabel ?? 'a working provider' }} for coding. Review needs the providers named in the project plan.</p>
         @for (reason of readiness().providerReasons; track reason) { <p>{{ reason }}</p> }
+        @if (selectedProvider(); as provider) { <p>The sample uses {{ provider.providerLabel }} for coding.</p> }
+        <p>Review needs the providers named in the project plan.</p>
         @for (badge of providerBadges(); track badge.id) {
           <div class="first-run__subrow" [attr.data-testid]="'first-run-provider-' + badge.id">
             <span>{{ badge.hostName }} · {{ badge.providerLabel }}:</span>
@@ -172,7 +173,12 @@
       <div><h3>Execution host</h3>
         <p>{{ readiness().hostsReady ? 'The required execution roles have connected hosts.' : 'Connect a host for each required project role and grant it project access.' }}</p>
         <button type="button" (click)="openHosts()">Manage execution hosts</button>
-        @if (!localProfile() && ownerReady() && !taskServerUnavailable()) {
+        @if (monolithWithoutTaskServer()) {
+          <div class="first-run__form" data-testid="first-run-join-monolith">
+            <p>This installation has no standalone Task Server, so join tokens are not issued here. Enroll a runner from Settings, Access, Runners, New enrollment code.</p>
+            <button type="button" data-testid="first-run-open-runner-enrollment" (click)="openRunnerEnrollment()">Open Access, Runners</button>
+          </div>
+        } @else if (!localProfile() && ownerReady() && !taskServerUnavailable()) {
           <div class="first-run__form" data-testid="first-run-join-host">
             <label>Reachable Task Server HTTPS URL
               <input data-testid="first-run-join-url" type="url" autocomplete="off" [value]="joinServerUrl()" [disabled]="joining()"

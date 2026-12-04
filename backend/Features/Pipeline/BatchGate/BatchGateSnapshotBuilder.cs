@@ -15,6 +15,7 @@ public sealed class BatchGateSnapshotBuilder
     private readonly BatchGateStore _store;
     private readonly AttemptAuthorityService _authority;
     private readonly TaskScannerService _scanner;
+    private readonly Func<string, string?, TaskInfo?> _findPlanningTask;
     private readonly GitService _git;
     private readonly ILogger? _logger;
     private readonly ConcurrentDictionary<string, CachedDiff> _diffs = new(StringComparer.Ordinal);
@@ -26,10 +27,18 @@ public sealed class BatchGateSnapshotBuilder
 
     public BatchGateSnapshotBuilder(BatchGateStore store, AttemptAuthorityService authority,
         TaskScannerService scanner, GitService git, ILogger? logger = null)
+        : this(store, authority, scanner, git, scanner.FindJobInPublication, logger)
+    {
+    }
+
+    internal BatchGateSnapshotBuilder(BatchGateStore store, AttemptAuthorityService authority,
+        TaskScannerService scanner, GitService git, Func<string, string?, TaskInfo?> findPlanningTask,
+        ILogger? logger = null)
     {
         _store = store;
         _authority = authority;
         _scanner = scanner;
+        _findPlanningTask = findPlanningTask;
         _git = git;
         _logger = logger;
     }
@@ -39,17 +48,19 @@ public sealed class BatchGateSnapshotBuilder
         DateTimeOffset now, bool closeNow = false, bool idleGateHost = false, bool gateBacklog = false,
         int queuedPartners = 0)
     {
-        var history = History(project);
+        using var work = _scanner.BeginIndexWork("batch-plan-input");
+        var history = History(project, _findPlanningTask);
         var tips = new Dictionary<string, string?>(FileSystemPathComparer.Instance);
-        var ready = waiting.Where(item => PendingExclusion(item) is null).Select(item =>
+        var ready = waiting.Select(item =>
         {
-            var task = _scanner.FindJob(item.Subject.TaskKey, item.WatchPath);
+            var task = _findPlanningTask(item.Subject.TaskKey, item.WatchPath);
+            if (PendingExclusion(item, task) is not null) return null;
             var diff = Diff(item.RepositoryPath, branch, item.Subject.TaskKey,
                 item.Subject.ResultSha, now, TipFor(item.RepositoryPath, branch, tips));
             return new BatchPlanCard(item.Subject.TaskKey,
                 item.Subject.ReviewCompletedAtUtc, history.Risk(diff, item.Subject.TaskKey, task),
                 diff?.Paths ?? [], task?.Tags ?? []);
-        }).ToArray();
+        }).OfType<BatchPlanCard>().ToArray();
         var medianReview = MedianReviewDuration(waiting);
         var waitingKeys = ready.Select(item => item.TaskKey).ToHashSet(StringComparer.Ordinal);
         var reviews = _authority.ListActiveReviewAttempts()
@@ -59,7 +70,7 @@ public sealed class BatchGateSnapshotBuilder
             .Where(review => !waitingKeys.Contains(review.TaskKey))
             .Select(review =>
             {
-                var task = _scanner.FindJob(review.TaskKey);
+                var task = _findPlanningTask(review.TaskKey, null);
                 if (task is null || task.ProjectName != project) return null;
                 // A full-plan review or a review of a superseded run can never
                 // become a member; it is filtered before any git call.
@@ -101,7 +112,7 @@ public sealed class BatchGateSnapshotBuilder
     public IReadOnlyDictionary<string, BatchGateCachedRisk> Cached(string project,
         IReadOnlyList<BatchGatePendingRecord> waiting)
     {
-        var history = History(project);
+        var history = History(project, _scanner.FindJob);
         var cached = new Dictionary<string, BatchGateCachedRisk>(StringComparer.Ordinal);
         foreach (var item in waiting.Where(item => PendingExclusion(item) is null))
         {
@@ -136,8 +147,10 @@ public sealed class BatchGateSnapshotBuilder
             _git.GetBranchTip(item.RepositoryPath, BatchGateDeliveryDiff.IntegrationRef(item.Subject.IntegrationBranch)))?.Paths;
 
     internal string? PendingExclusion(BatchGatePendingRecord pending)
+        => PendingExclusion(pending, _scanner.FindJob(pending.Subject.TaskKey, pending.WatchPath));
+
+    private string? PendingExclusion(BatchGatePendingRecord pending, TaskInfo? task)
     {
-        var task = _scanner.FindJob(pending.Subject.TaskKey, pending.WatchPath);
         var projection = _authority.GetTaskProjection(pending.Subject.TaskKey);
         var deliverySha = projection.CurrentRunAttempt?.ResultEnvelope?.ResultSha;
         return BatchPlanUpcomingEligibility.DeliveryExclusion(
@@ -185,7 +198,7 @@ public sealed class BatchGateSnapshotBuilder
         => string.Join('\n', repo ?? string.Empty, branch, sha);
 
     /// <summary>Gate history of the project's cards; store and scanner reads only.</summary>
-    private RiskHistory History(string project)
+    private RiskHistory History(string project, Func<string, string?, TaskInfo?> findTask)
     {
         var redKeys = _store.ListManifests()
             .Where(manifest => manifest.Scope.Project == project
@@ -200,7 +213,7 @@ public sealed class BatchGateSnapshotBuilder
                         is "flaky-red" or "flaky-quarantined-pass"))
             .SelectMany(manifest => manifest.Members.Select(member => member.TaskKey))
             .ToHashSet(StringComparer.Ordinal);
-        var redAreaTags = redKeys.Select(key => _scanner.FindJob(key))
+        var redAreaTags = redKeys.Select(key => findTask(key, null))
             .Where(task => task is not null)
             .SelectMany(task => task!.Tags)
             .Where(tag => tag.StartsWith("area:", StringComparison.OrdinalIgnoreCase))

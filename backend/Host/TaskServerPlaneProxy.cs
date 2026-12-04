@@ -145,6 +145,10 @@ public static class TaskServerPlaneProxy
         return true;
     }
 
+    private static bool IsInternalAuthorityPath(PathString path)
+        => path.StartsWithSegments(ExecutionLeaseObservation.TaskServerPath)
+            || path.StartsWithSegments(AgentStudio.TaskServer.OperatorDecisionJournal.AuthorityPath);
+
     internal static bool TryGetBaseUri(
         IConfiguration configuration,
         out Uri? baseUri) => TryGetHttpUri(configuration, "TaskServer:BaseUrl", out baseUri);
@@ -241,10 +245,10 @@ public static class TaskServerPlaneProxy
             return;
         }
         var target = (author.Route ?? path) + context.Request.QueryString;
-        // Check the outgoing path after URI resolution. Only the Studio execution
-        // projection may return workload identities to browsers.
+        // Internal authority routes use the edge credential from their Studio
+        // handlers after policy checks. They cannot accept forwarded requests.
         if (client.BaseAddress is { } upstream && Uri.TryCreate(upstream, target, out var destination)
-            && PathString.FromUriComponent(destination.AbsolutePath).StartsWithSegments(ExecutionLeaseObservation.TaskServerPath))
+            && IsInternalAuthorityPath(PathString.FromUriComponent(destination.AbsolutePath)))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;

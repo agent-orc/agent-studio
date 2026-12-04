@@ -44,6 +44,7 @@ public sealed partial class TaskServerStore
             if (addsCoding)
             {
                 actorId = await AuthorizeCodingRoleAsync(connection, transaction, studioSessionToken, ct);
+                await RequireCodingIdentityNotRemovedAsync(connection, transaction, coding!.PrincipalId, ct);
                 installationId = await ReadMetaAsync(connection, transaction, InstallationIdKey, ct);
                 if (await ScalarAsync(connection, "SELECT role FROM principals WHERE runner_id = $runner;",
                         ct, transaction, ("$runner", coding!.PrincipalId)) is RunnerCredentialRoles.Review or RunnerCredentialRoles.Gate)

@@ -12,7 +12,9 @@ using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
 using AgentStudio.Cli;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
+using AgentStudio.Watcher;
 using Contract = AgentStudio.TaskServer.Contracts;
 using RunnerOptions = Runner::AgentRunner.RunnerOptions;
 using RunnerProbe = Runner::AgentRunner.RunnerCapabilityProbe;
@@ -213,6 +215,271 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
     }
 
     [Fact]
+    public async Task Queue_projection_scopes_refusals_to_current_instances_and_tracks_fleet_coverage()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
+        var laneEntry = time.GetUtcNow().UtcDateTime.AddHours(-2);
+        SeedTask("AGT-7", enteredLaneAt: laneEntry);
+        using var factory = BuildFactory(new CapturingLoggerProvider(), time);
+        using var http = factory.CreateClient();
+        var services = factory.Services;
+        services.GetRequiredService<TaskScannerService>().ScanAllJobs();
+        CreatePendingReviewAttempt(services.GetRequiredService<AttemptAuthorityService>(),
+            "AGT-7", new string('7', 40), DotNetPlan());
+
+        await RegisterAsync(http, RunnerId, "host-first", Instance, hasTools: false);
+        await RegisterAsync(http, "second", "host-second", Instance, hasTools: true);
+        var first = await ClaimAsync(http);
+        var waiting = await WaitingAsync();
+        Assert.Equal(laneEntry, waiting.LaneEntryAt);
+        Assert.Equal(time.GetUtcNow().UtcDateTime, waiting.AttemptCreatedAt);
+        Assert.Null(waiting.LastDeliveredClaim);
+        var refusal = Assert.Single(waiting.Refusals);
+        Assert.Equal(first.UnclaimableAttempts![0].AttemptId, refusal.AttemptId);
+        Assert.Equal(RunnerId, refusal.ExecutorId);
+        Assert.Equal(time.GetUtcNow().UtcDateTime, refusal.ObservedAt);
+        Assert.Contains(new ReviewStepRequirement("verify-1", Contract.CapabilityProtocol.DotNet), refusal.Steps);
+        Assert.Equal("one-host-refused", Assert.Single(waiting.Coverage).Status);
+
+        await RegisterAsync(http, "second", "host-second", "restarted-without-tools", hasTools: false);
+        Assert.Equal("incomplete-observations", Assert.Single((await WaitingAsync()).Coverage).Status);
+        await ClaimAsync(http, "second", "restarted-without-tools");
+        Assert.Equal("all-eligible-hosts-refused", Assert.Single((await WaitingAsync()).Coverage).Status);
+
+        await RegisterAsync(http, "second", "host-second", "new-instance", hasTools: false);
+        Assert.Equal("incomplete-observations", Assert.Single((await WaitingAsync()).Coverage).Status);
+        Assert.Equal(RunnerId, Assert.Single((await WaitingAsync()).Refusals).ExecutorId);
+
+        var restricted = services.GetRequiredService<QueueEvidenceProjection>().Read(project => project == "Other", 1);
+        Assert.Empty(restricted.WaitingWork);
+        Assert.Empty(restricted.StallEpisodes);
+
+        async Task<WaitingWork> WaitingAsync()
+        {
+            var projection = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence");
+            return Assert.Single(projection!.WaitingWork);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Queue_projection_links_the_claim_to_the_latest_matching_checkout_repair(bool laterReceipt)
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
+        SeedTask("AGT-7");
+        SeedTask("AGT-8");
+        using var factory = BuildFactory(new CapturingLoggerProvider(), time);
+        using var http = factory.CreateClient();
+        var services = factory.Services;
+        services.GetRequiredService<TaskScannerService>().ScanAllJobs();
+        var authority = services.GetRequiredService<AttemptAuthorityService>();
+        CreatePendingReviewAttempt(authority, "AGT-7", new string('7', 40), DotNetPlan());
+        time.Advance(TimeSpan.FromSeconds(1));
+        CreatePendingReviewAttempt(authority, "AGT-8", new string('8', 40), DotNetPlan());
+        time.Advance(TimeSpan.FromMinutes(97) - TimeSpan.FromSeconds(1));
+        var attempt = Assert.Single(authority.ListPendingReviewAttempts(), row => row.TaskKey == "AGT-7");
+        var receiptDirectory = Path.Combine(_workspace, ".metadata", "review-claim-recovery");
+        Directory.CreateDirectory(receiptDirectory);
+        File.WriteAllText(Path.Combine(receiptDirectory, "checkout-repair.json"), JsonSerializer.Serialize(new
+        {
+            id = "checkout-repair",
+            taskKey = attempt.TaskKey,
+            attemptId = attempt.AttemptId,
+            at = time.GetUtcNow().UtcDateTime,
+            summary = "Lifted the review claim pause.",
+            executorIds = new[] { RunnerId },
+        }, JsonSerializerOptions.Web));
+
+        var watchdog = services.GetRequiredService<AutoReviewQueueStagnationWatchdog>();
+        watchdog.RefreshAndRepair(time.GetUtcNow().UtcDateTime);
+        var folder = Path.Combine(_watchPath, TaskStates.AutoReview, "AGT-7");
+        ReviewRoundBudgetStore.Record(folder, ReviewRoundBudgetLedger.Empty,
+            new DeliveredReviewRound("review-delivered", ["code-quality"], []));
+        var timeline = services.GetRequiredService<TimelineLog>();
+        var receipt = Assert.Single(timeline.ReadAll(folder), row => row.Kind == TimelineEventKinds.ReviewClaimPauseScoped);
+        Assert.True(timeline.Append(folder, receipt));
+        Assert.True(timeline.Append(folder, receipt with
+        {
+            Details = new() { ["receiptId"] = "historical-receipt" },
+            Ts = default,
+        }));
+        const string supersedingId = "later-checkout-repair";
+        if (laterReceipt)
+        {
+            time.Advance(TimeSpan.FromSeconds(1));
+            var boundary = time.GetUtcNow().UtcDateTime;
+            services.GetRequiredService<ReviewQueueEvidence>().ObserveStall(
+                new AutoReviewQueueSnapshot { ObservedAt = boundary }, null);
+            Assert.True(timeline.Append(folder, receipt with
+            {
+                Details = new(receipt.Details!) { ["receiptId"] = supersedingId },
+                Ts = boundary,
+            }));
+        }
+
+        var before = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence?includeRounds=true");
+        Assert.All(before!.WaitingWork, row => Assert.Null(row.LaneEntryAt));
+        var gap = Assert.Single(before.StallEpisodes, row => row.State is "open" or "resolved");
+        Assert.Equal(TimeSpan.FromMinutes(97), gap.ObservedAt - gap.StartedAt);
+        Assert.Equal(0, gap.ActiveJobs);
+        var rounds = Assert.Single(before.ReviewRounds!, row => row.CardReference == "AGT-7");
+        Assert.Equal(1, rounds.DeliveredCount);
+        Assert.Equal("review-delivered", Assert.Single(rounds.Rounds).AttemptId);
+        Assert.Empty(services.GetRequiredService<QueueEvidenceProjection>()
+            .Read(project => project == "Other", 50, includeRounds: true).ReviewRounds!);
+        var original = Assert.Single(before.StallEpisodes.SelectMany(row => row.Repairs), repair => repair.Id == receipt.Details!["receiptId"]);
+        Assert.Equal("unconfirmed", original.Outcome);
+        Assert.Null(before.StallEpisodes.Single(row => row.Id == "repair:historical-receipt").StartedAt);
+        time.Advance(TimeSpan.FromSeconds(1));
+        const string restarted = "review-host:restart";
+        await RegisterAsync(http, RunnerId, "review-host", restarted, hasTools: true);
+        Assert.Equal("claimed", (await ClaimAsync(http, instance: restarted)).Status);
+        watchdog.Refresh(time.GetUtcNow().UtcDateTime);
+
+        var after = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence");
+        var repairedEpisode = Assert.Single(after!.StallEpisodes, episode =>
+            episode.Repairs.Any(repair => repair.Id == (laterReceipt ? supersedingId : original.Id)));
+        var repaired = Assert.Single(repairedEpisode.Repairs);
+        if (laterReceipt)
+        {
+            Assert.Equal($"repair:{supersedingId}", repairedEpisode.Id);
+            var older = Assert.Single(after.StallEpisodes.SelectMany(row => row.Repairs), repair => repair.Id == original.Id);
+            Assert.Equal("unconfirmed", older.Outcome);
+            Assert.Null(older.NextDeliveredClaim);
+        }
+        Assert.Equal("claim-observed", repaired.Outcome);
+        Assert.Equal(restarted, repaired.NextDeliveredClaim!.InstanceId);
+        Assert.Equal(receipt.RunId, repaired.NextDeliveredClaim.AttemptId);
+        Assert.Equal(repaired.NextDeliveredClaim, Assert.Single(after.WaitingWork).LastDeliveredClaim);
+        Assert.All(after.StallEpisodes.Where(row => row.StartedAt is null && row.Id != repairedEpisode.Id).SelectMany(row => row.Repairs),
+            repair => Assert.Equal("unconfirmed", repair.Outcome));
+    }
+
+    [Fact]
+    public async Task Queue_projection_attributes_a_claim_to_the_latest_scoped_restart_even_across_cases()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
+        SeedTask("AGT-7");
+        using var factory = BuildFactory(new CapturingLoggerProvider(), time);
+        using var http = factory.CreateClient();
+        var services = factory.Services;
+        services.GetRequiredService<TaskScannerService>().ScanAllJobs();
+        CreatePendingReviewAttempt(services.GetRequiredService<AttemptAuthorityService>(),
+            "AGT-7", new string('7', 40), DotNetPlan());
+        SaveRestart("older", affectedCard: "AGT-7");
+        SaveRestart("latest-match", affectedCard: "AGT-7");
+        SaveRestart("unrelated", affectedCard: "AGT-8");
+        await RegisterAsync(http, RunnerId, "review-host", Instance, hasTools: true);
+        var claim = await ClaimAsync(http);
+        Assert.Equal("claimed", claim.Status);
+
+        var response = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence");
+        var effects = response!.StallEpisodes.ToDictionary(episode => episode.Id, episode => Assert.Single(episode.Repairs));
+        Assert.Equal("unconfirmed", effects["older"].Outcome);
+        Assert.Null(effects["older"].NextDeliveredClaim);
+        Assert.Equal("claim-observed", effects["latest-match"].Outcome);
+        Assert.Equal(claim.Attempt!.AttemptId, effects["latest-match"].NextDeliveredClaim!.AttemptId);
+        Assert.Equal("unconfirmed", effects["unrelated"].Outcome);
+
+        void SaveRestart(string id, string affectedCard)
+        {
+            var now = time.GetUtcNow().UtcDateTime;
+            var subject = $"stall:review-host:review:{id}";
+            services.GetRequiredService<WatcherCaseStore>().Save(_workspace, new WatcherCase
+            {
+                Id = id, Fingerprint = id, DetectorClass = "stall", Project = ProjectName,
+                Subject = subject, SinceUtc = now, LastSeenUtc = now,
+            });
+            services.GetRequiredService<StallInterventionStore>().Save(new StallInterventionRecord
+            {
+                Id = $"si-{id}", WriteKey = id, CaseId = id, Subject = subject, Kind = "stall",
+                Project = ProjectName, Host = "review-host", AffectedCards = [affectedCard],
+                Action = StallInterventionActions.RestartService, Autonomy = "A1", Disposition = "Act",
+                ReasonCode = "stalled", Status = StallInterventionStatuses.Verified, DecidedAtUtc = now,
+                RestartObservedAtUtc = now, EffectObserved = true,
+            });
+            time.Advance(TimeSpan.FromSeconds(1));
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Watchdog_evidence_rolls_over_when_the_oldest_pending_attempt_changes(bool knownStart)
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
+        var evidence = new ReviewQueueEvidence(time);
+        var now = time.GetUtcNow().UtcDateTime;
+        DateTime? startedAt = knownStart ? now.AddMinutes(-30) : null;
+        var first = new AutoReviewQueueSnapshot
+        {
+            ReviewClaimStagnant = true, OldestPendingAttemptId = "review-1",
+            OldestPendingTaskKey = "AGT-7", ObservedAt = now,
+        };
+        evidence.ObserveStall(first, startedAt);
+        time.Advance(TimeSpan.FromSeconds(1));
+        var next = first with { OldestPendingAttemptId = "review-2", ObservedAt = time.GetUtcNow().UtcDateTime };
+        evidence.ObserveStall(next, startedAt);
+
+        Assert.Collection(evidence.Read(next.ObservedAt).Stalls,
+            closed =>
+            {
+                Assert.Equal(first.OldestPendingAttemptId, closed.AttemptId);
+                Assert.Equal(startedAt, closed.StartedAt);
+                Assert.Equal(next.ObservedAt, closed.EndedAt);
+            },
+            open =>
+            {
+                Assert.Equal(next.OldestPendingAttemptId, open.AttemptId);
+                Assert.Equal(startedAt, open.StartedAt);
+                Assert.Null(open.EndedAt);
+            });
+    }
+
+    [Fact]
+    public async Task Queue_projection_rechecks_dependency_state_after_the_target_completes()
+    {
+        SeedTask("AGT-7", lane: TaskStates.Ready, dependsOn: "AGT-8");
+        SeedTask("AGT-8", lane: TaskStates.Backlog);
+        using var factory = BuildFactory(new CapturingLoggerProvider());
+        using var http = factory.CreateClient();
+        var services = factory.Services;
+        var scanner = services.GetRequiredService<TaskScannerService>();
+        scanner.ScanAllJobs();
+
+        var before = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence");
+        var blocked = Assert.Single(before!.WaitingWork);
+        Assert.Equal("dependency", blocked.Cause);
+        Assert.Equal(1, blocked.UnfulfilledDependencyCount);
+
+        var source = Path.Combine(_watchPath, TaskStates.Backlog, "AGT-8");
+        var target = Path.Combine(_watchPath, TaskStates.Completed, "AGT-8");
+        Directory.Move(source, target);
+        var taskJson = Path.Combine(target, "task.json");
+        var metadata = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(taskJson))!;
+        metadata["state"] = TaskStates.Completed;
+        File.WriteAllText(taskJson, metadata.ToJsonString());
+        scanner.MoveCoreFromFolder(source, target, _watchPath, ProjectName, TaskStates.Completed);
+        var cache = services.GetRequiredService<TaskIndexCache>();
+        cache.Invalidate(TaskIndexCache.InvalidationSource.Mutation);
+        await cache.WaitForCurrentMutationPublicationAsync(CancellationToken.None);
+
+        var after = await http.GetFromJsonAsync<QueueEvidenceResponse>("/api/watcher/queue-evidence");
+        var ready = Assert.Single(after!.WaitingWork);
+        Assert.Null(ready.Cause);
+        Assert.Equal(0, ready.UnfulfilledDependencyCount);
+    }
+
+    private static async Task RegisterAsync(HttpClient http, string runnerId, string host, string instance, bool hasTools)
+    {
+        using var response = await http.PutAsJsonAsync($"/api/v1/runners/{runnerId}",
+            new Contract.RegisterRunnerRequest(runnerId, host, instance, "1.0.0", Contract.TaskServerProtocol.Current,
+                [.. RunnerProbe.ReviewRegistrationCapabilities(ReviewOptions(), onPath: _ => hasTools)]));
+        response.EnsureSuccessStatusCode();
+    }
+
+    [Fact]
     public async Task An_empty_queue_answers_the_typed_queue_empty_reason()
     {
         using var factory = BuildFactory(new CapturingLoggerProvider());
@@ -231,17 +498,21 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         Assert.Null(claim.MissingCapabilities);
     }
 
+    /// <summary>
+    /// AGT-4653: a checkout-read failure used to pause the whole executor until
+    /// the stagnation watchdog scoped it 20 minutes later (runner_5fcea8 idled
+    /// 449 min on 2026-11-30). It now holds only the reviews that need checkout
+    /// reads, at once and across a same-instance registration.
+    /// </summary>
     [Fact]
-    public async Task Stalled_checkout_failures_release_safe_reviews_after_same_instance_registration()
+    public async Task Checkout_failure_holds_only_reviews_that_need_checkout_reads()
     {
         SeedTask("AGT-7");
         SeedTask("AGT-8");
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
-        var logs = new CapturingLoggerProvider();
-        using var factory = BuildFactory(logs, time);
+        using var factory = BuildFactory(new CapturingLoggerProvider(), time);
         using var http = factory.CreateClient();
-        var services = factory.Services;
-        var authority = services.GetRequiredService<AttemptAuthorityService>();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         CreatePendingReviewAttempt(authority, "AGT-7", new string('7', 40), DotNetPlan());
         time.Advance(TimeSpan.FromSeconds(5));
         var checkoutPlan = new Contract.ReviewPlanDto(
@@ -252,136 +523,122 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         CreatePendingReviewAttempt(authority, "AGT-8", new string('8', 40), checkoutPlan);
         Assert.True(authority.SetReviewPriority("AGT-8", "urgent"));
 
-        var runners = new[] { RunnerId, RunnerId + "-2", RunnerId + "-3" };
+        var runners = new[] { RunnerId, RunnerId + "-2" };
         foreach (var runner in runners)
         {
-            await RegisterAsync(runner);
+            await RegisterAsync(http, runner);
             var failed = await http.PostAsJsonAsync($"/api/v1/runners/{runner}/capability-failures",
                 new Contract.CapabilityFailureRequest(runner, Instance, Contract.ReviewCapabilities.CodexCheckoutRead,
                     Contract.ReviewCheckoutReadPolicy.FailureClassification, "The Codex sandbox could not start.",
                     time.GetUtcNow().UtcDateTime, "checkout-failure"));
             failed.EnsureSuccessStatusCode();
+            var response = (await failed.Content.ReadFromJsonAsync<Contract.CapabilityFailureResponse>())!;
+            Assert.Equal(Contract.CapabilityHealthStates.Draining, response.HealthState);
+            Assert.StartsWith("Only attempts that need this capability", response.Message);
         }
         // Containers can restart as the same PID. Full registration then
         // keeps the checkout failure of the existing instance.
-        await RegisterAsync(runners[2]);
+        await RegisterAsync(http, runners[1]);
 
-        var watchdog = services.GetRequiredService<AutoReviewQueueStagnationWatchdog>();
-        Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorPaused, (await ClaimAsync(http)).Reason);
-        watchdog.RefreshAndRepair(time.GetUtcNow().UtcDateTime);
-        Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorPaused, (await ClaimAsync(http)).Reason);
-
-        time.Advance(TimeSpan.FromMinutes(21));
-        var now = time.GetUtcNow().UtcDateTime;
-        // An old answer without a fresh poll may not cause repair.
-        watchdog.RefreshAndRepair(now);
-        foreach (var runner in runners)
-        {
-            var empty = await ClaimAsync(http, runner);
-            Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorPaused, empty.Reason);
-            Assert.Equal(Contract.ReviewCapabilities.CodexCheckoutRead, empty.AdmissionReason);
-        }
-
-        var snapshot = watchdog.Refresh(now);
-        Assert.True(snapshot.ReviewClaimStagnant);
-        Assert.Equal("AGT-8", snapshot.OldestPendingTaskKey);
-        Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorPaused, snapshot.StagnationCause);
-        Assert.Equal(runners, snapshot.LastEmptyReviewClaims.Select(answer => answer.ExecutorId));
-        Assert.Contains(logs.Messages.Select(message => message.Replace("\"", "")),
-            message => message.Contains("auto-review-queue-stagnant", StringComparison.Ordinal)
-                && message.Contains("cause=executor-paused", StringComparison.Ordinal)
-                && runners.All(runner => message.Contains(runner + "=executor-paused", StringComparison.Ordinal)));
-        var health = services.GetRequiredService<PipelineHealthService>();
-        await health.EvaluateAsync(now);
-        var alert = Assert.Single(health.Snapshot(ProjectName, now)!.Alerts,
-            item => item.Kind == "lane-drain-stalled" && item.JobId == "AGT-8");
-        Assert.Contains("Last empty claim answers:", alert.Detail, StringComparison.Ordinal);
-        Assert.Contains("executor-paused", alert.Detail, StringComparison.Ordinal);
-
-        watchdog.RefreshAndRepair(now);
-        watchdog.RefreshAndRepair(now);
         var claim = await ClaimAsync(http);
         Assert.Equal("claimed", claim.Status);
         Assert.Equal("AGT-7", claim.Subject!.TaskId);
-        var blocked = await ClaimAsync(http, runners[2]);
+        var blocked = await ClaimAsync(http, runners[1]);
         Assert.Equal(Contract.ReviewClaimEmptyReasons.UnclaimablePlanRequirements, blocked.Reason);
         Assert.Contains(Contract.ReviewCapabilities.CodexCheckoutRead, blocked.MissingCapabilities!);
         Assert.Equal("AGT-8", Assert.Single(authority.ListPendingReviewAttempts()).TaskKey);
-        Assert.False(watchdog.Refresh(now).ReviewClaimStagnant);
-
-        var timeline = services.GetRequiredService<TimelineLog>();
-        var receipt = Assert.Single(timeline.ReadAll(Path.Combine(_watchPath, TaskStates.AutoReview, "AGT-7")),
-            item => item.Kind == TimelineEventKinds.ReviewClaimPauseScoped);
-        Assert.Equal(claim.Attempt!.AttemptId, receipt.RunId);
-        var operation = Assert.Single(services.GetRequiredService<OrchestratorLog>().Read(_watchPath),
-            item => item.Topic == OrchestratorLogTopics.Recovery && item.Summary == receipt.Summary);
-        Assert.Equal("AGT-7", operation.JobId);
-
-        async Task RegisterAsync(string runner)
-        {
-            var registration = await http.PutAsJsonAsync($"/api/v1/runners/{runner}",
-                new Contract.RegisterRunnerRequest(runner, "review-host", Instance, "1.0.0",
-                    Contract.TaskServerProtocol.Current,
-                    [Contract.ReviewCapabilities.ReviewExecutor, Contract.ReviewCapabilities.BaselineComparison,
-                        Contract.ReviewCapabilities.DependencyPreparation, Contract.ReviewCapabilities.LibraryStepV1,
-                        Contract.ReviewCapabilities.GitMaterialization, Contract.CapabilityProtocol.DotNet]));
-            registration.EnsureSuccessStatusCode();
-        }
     }
 
+    /// <summary>
+    /// AGT-4653 acceptance: a drained Codex capability blocks only the reviews
+    /// that would launch Codex. The executor keeps claiming Claude-planned
+    /// reviews instead of answering executor-paused for every claim.
+    /// </summary>
     [Fact]
-    public async Task Checkout_pause_repair_replays_the_missing_operations_entry_after_server_restart()
+    public async Task Drained_codex_capability_still_lets_the_executor_claim_claude_planned_reviews()
     {
         SeedTask("AGT-7");
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 30, 0, TimeSpan.Zero));
-        var folder = Path.Combine(_watchPath, TaskStates.AutoReview, "AGT-7");
-        var operationsPath = Path.Combine(_watchPath, ".orchestrator", "orchestrator.jsonl");
-        TimelineEvent receipt;
-        using (var factory = BuildFactory(new CapturingLoggerProvider(), time))
-        using (var http = factory.CreateClient())
+        using var factory = BuildFactory(new CapturingLoggerProvider(), time);
+        using var http = factory.CreateClient();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        CreatePendingReviewAttempt(authority, "AGT-7", new string('7', 40), new Contract.ReviewPlanDto(
+            [new Contract.ReviewCommandDto("concept-fit", "concept-fit", "claude", [],
+                ExecutionKind: Contract.ReviewCommandKinds.AgentAspect, CliType: "claude")],
+            ["concept-fit"]));
+        var codex = Contract.CapabilityProtocol.CliExecution("codex");
+        await RegisterAsync(http, RunnerId, Contract.ReviewCapabilities.SemanticReview,
+            Contract.CapabilityProtocol.CliExecution("claude"), codex);
+        Contract.CapabilityFailureResponse? response = null;
+        for (var attempt = 1; attempt <= 2; attempt++)
         {
-            var services = factory.Services;
-            CreatePendingReviewAttempt(services.GetRequiredService<AttemptAuthorityService>(),
-                "AGT-7", new string('7', 40), DotNetPlan());
-            using var registration = await http.PutAsJsonAsync($"/api/v1/runners/{RunnerId}",
-                new Contract.RegisterRunnerRequest(RunnerId, "review-host", Instance, "1.0.0",
-                    Contract.TaskServerProtocol.Current,
-                    [.. RunnerProbe.ReviewRegistrationCapabilities(ReviewOptions(), onPath: _ => true)]));
-            registration.EnsureSuccessStatusCode();
-            using var failure = await http.PostAsJsonAsync($"/api/v1/runners/{RunnerId}/capability-failures",
-                new Contract.CapabilityFailureRequest(RunnerId, Instance, Contract.ReviewCapabilities.CodexCheckoutRead,
-                    Contract.ReviewCheckoutReadPolicy.FailureClassification, "The Codex sandbox could not start.",
-                    time.GetUtcNow().UtcDateTime, "checkout-failure"));
-            failure.EnsureSuccessStatusCode();
-
-            time.Advance(TimeSpan.FromMinutes(21));
-            Assert.Equal(Contract.ReviewClaimEmptyReasons.ExecutorPaused, (await ClaimAsync(http)).Reason);
-            Directory.CreateDirectory(operationsPath);
-            services.GetRequiredService<AutoReviewQueueStagnationWatchdog>()
-                .RefreshAndRepair(time.GetUtcNow().UtcDateTime);
-            receipt = Assert.Single(services.GetRequiredService<TimelineLog>().ReadAll(folder),
-                item => item.Kind == TimelineEventKinds.ReviewClaimPauseScoped);
-            Assert.False(File.Exists(operationsPath));
-            Assert.Equal("claimed", (await ClaimAsync(http)).Status);
+            var failed = await http.PostAsJsonAsync($"/api/v1/runners/{RunnerId}/capability-failures",
+                new Contract.CapabilityFailureRequest(RunnerId, Instance, codex, "ProcessStartFailed",
+                    "codex exited before its first event.", time.GetUtcNow().UtcDateTime, $"codex-failure-{attempt}"));
+            failed.EnsureSuccessStatusCode();
+            response = await failed.Content.ReadFromJsonAsync<Contract.CapabilityFailureResponse>();
+            time.Advance(TimeSpan.FromSeconds(1));
         }
+        Assert.Equal(Contract.CapabilityHealthStates.Draining, response!.HealthState);
 
-        Directory.Delete(operationsPath);
-        File.WriteAllText(operationsPath, "{\"interrupted\":");
-        using var replacement = BuildFactory(new CapturingLoggerProvider(), time);
-        using var replacementClient = replacement.CreateClient();
-        var watchdog = replacement.Services.GetRequiredService<AutoReviewQueueStagnationWatchdog>();
+        var claim = await ClaimAsync(http);
+
+        Assert.NotEqual(Contract.ReviewClaimEmptyReasons.ExecutorPaused, claim.Reason);
+        Assert.Equal("claimed", claim.Status);
+        Assert.Equal("AGT-7", claim.Subject!.TaskId);
+    }
+
+    /// <summary>
+    /// Releases before AGT-4653 journaled a receipt when they lifted a
+    /// checkout pause. A receipt left on disk is still published once to the
+    /// card timeline and the operations feed after the upgrade.
+    /// </summary>
+    [Fact]
+    public async Task A_journaled_checkout_pause_receipt_is_replayed_once_after_upgrade()
+    {
+        SeedTask("AGT-7");
+        var folder = Path.Combine(_watchPath, TaskStates.AutoReview, "AGT-7");
+        var receiptDirectory = Path.Combine(_workspace, ".metadata", "review-claim-recovery");
+        Directory.CreateDirectory(receiptDirectory);
+        var at = new DateTime(2026, 11, 30, 17, 49, 0, DateTimeKind.Utc);
+        const string summary = "Lifted the review claim pause on runner_5fcea8 after the queue passed "
+            + "20 minutes without a claim. Codex checkout reads remain blocked on those executors.";
+        File.WriteAllText(Path.Combine(receiptDirectory, "receipt-1.json"), JsonSerializer.Serialize(new
+        {
+            id = "receipt-1", taskKey = "AGT-7", attemptId = "review_legacy", watchPath = _watchPath,
+            jobId = "AGT-7", at, summary,
+        }, JsonSerializerOptions.Web));
+
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 6, 0, 0, TimeSpan.Zero));
+        using var factory = BuildFactory(new CapturingLoggerProvider(), time);
+        using var http = factory.CreateClient();
+        var watchdog = factory.Services.GetRequiredService<AutoReviewQueueStagnationWatchdog>();
         watchdog.RefreshAndRepair(time.GetUtcNow().UtcDateTime);
         watchdog.RefreshAndRepair(time.GetUtcNow().UtcDateTime);
 
-        var feed = await replacementClient.GetFromJsonAsync<JsonElement>($"/api/runner/{ProjectName}/orchestrator-log");
+        var receipt = Assert.Single(factory.Services.GetRequiredService<TimelineLog>().ReadAll(folder),
+            item => item.Kind == TimelineEventKinds.ReviewClaimPauseScoped);
+        Assert.Equal("review_legacy", receipt.RunId);
+        var feed = await http.GetFromJsonAsync<JsonElement>($"/api/runner/{ProjectName}/orchestrator-log");
         var entries = feed.GetProperty("entries").Deserialize<OrchestratorLogEntry[]>(JsonSerializerOptions.Web)!;
         var replayed = Assert.Single(entries,
-            item => item.Topic == OrchestratorLogTopics.Recovery && item.Summary == receipt.Summary);
+            item => item.Topic == OrchestratorLogTopics.Recovery && item.Summary == summary);
         Assert.Equal("AGT-7", replayed.JobId);
-        Assert.Equal(receipt.Ts, replayed.Ts);
-        Assert.Equal(receipt.Details!["receiptId"], replayed.ReceiptId);
-        Assert.Single(replacement.Services.GetRequiredService<TimelineLog>().ReadAll(folder),
-            item => item.Kind == TimelineEventKinds.ReviewClaimPauseScoped);
+        Assert.Equal("receipt-1", replayed.ReceiptId);
+        Assert.Empty(Directory.EnumerateFiles(receiptDirectory));
+    }
+
+    private static async Task RegisterAsync(HttpClient http, string runner, params string[] extra)
+    {
+        var registration = await http.PutAsJsonAsync($"/api/v1/runners/{runner}",
+            new Contract.RegisterRunnerRequest(runner, "review-host", Instance, "1.0.0",
+                Contract.TaskServerProtocol.Current,
+                [Contract.ReviewCapabilities.ReviewExecutor, Contract.ReviewCapabilities.BaselineComparison,
+                    Contract.ReviewCapabilities.DependencyPreparation, Contract.ReviewCapabilities.LibraryStepV1,
+                    Contract.ReviewCapabilities.ToolStepDependencies,
+                    Contract.ReviewCapabilities.GitMaterialization, Contract.CapabilityProtocol.DotNet,
+                    .. extra]));
+        registration.EnsureSuccessStatusCode();
     }
 
     [Fact]
@@ -604,9 +861,9 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
         File.WriteAllText(full, content);
     }
 
-    private void SeedTask(string taskKey)
+    private void SeedTask(string taskKey, string lane = TaskStates.AutoReview, DateTime? enteredLaneAt = null, string? dependsOn = null)
     {
-        var taskFolder = Path.Combine(_watchPath, TaskStates.AutoReview, taskKey);
+        var taskFolder = Path.Combine(_watchPath, lane, taskKey);
         Directory.CreateDirectory(taskFolder);
         File.WriteAllText(
             Path.Combine(taskFolder, "task.json"),
@@ -615,20 +872,22 @@ public sealed class ReviewClaimCapabilityRegistrationTests : IDisposable
                 id = taskKey,
                 key = taskKey,
                 title = "Unclaimable review",
-                state = TaskStates.AutoReview,
+                state = lane,
+                enteredLaneAt,
+                references = new { dependsOn = dependsOn is null ? [] : new[] { new { key = dependsOn } } },
                 order = 1,
                 agent = "codex",
                 kind = TaskKinds.Task,
-            }));
+            }, new JsonSerializerOptions { DefaultIgnoreCondition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull }));
         File.WriteAllText(Path.Combine(taskFolder, "prompt.md"), "Review the delivery.");
         File.WriteAllText(Path.Combine(taskFolder, "status.md"), "Result: pending.");
     }
 
-    private static async Task<Contract.ReviewClaimResponse> ClaimAsync(HttpClient http, string runnerId = RunnerId)
+    private static async Task<Contract.ReviewClaimResponse> ClaimAsync(HttpClient http, string runnerId = RunnerId, string instance = Instance)
     {
         var response = await http.PostAsJsonAsync(
             $"/api/v1/runners/{runnerId}/review-claims",
-            new Contract.ReviewClaimRequest(runnerId, Instance, 120, 1));
+            new Contract.ReviewClaimRequest(runnerId, instance, 120, 1));
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
     }

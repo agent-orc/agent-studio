@@ -45,15 +45,20 @@ describe('EnvironmentHostListComponent', () => {
     }
   });
 
-  it('moves selection between contained rows with the arrow keys', () => {
+  it('browses rows with the arrow keys and activates the chosen row on click', () => {
     const fixture = mount();
     const rows = fixture.nativeElement.querySelectorAll('[data-host-row]') as NodeListOf<HTMLButtonElement>;
     const selected: string[] = [];
-    fixture.componentInstance.selectedChange.subscribe(id => selected.push(id));
+    const activated: string[] = [];
+    fixture.componentInstance.activated.subscribe(id => activated.push(id));
+    fixture.componentInstance.browsed.subscribe(id => selected.push(id));
     rows[0].focus();
     rows[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
     expect(document.activeElement).toBe(rows[1]);
     expect(selected).toEqual(['coding-1']);
+    expect(activated).toEqual([]);
+    rows[1].click();
+    expect(activated).toEqual(['coding-1']);
   });
 
   // AGT-3840: the review role read Online while provider-auth:codex was held.

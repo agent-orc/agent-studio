@@ -75,7 +75,10 @@ def image_for(stack, name, service, tag):
     if tag:
         repository = service["image"].split("@")[0]
         repository = re.sub(r":[^/:]+$", "", repository)
-        image = f"{repository}:{image_tag(tag)}"
+        if re.fullmatch(r"sha256:[a-f0-9]{64}", tag):
+            image = f"{repository}@{tag}"
+        else:
+            image = f"{repository}:{image_tag(tag)}"
     else:
         live = command("docker", "compose", "ps", "-q", name, cwd=stack)
         if len(live.split()) != 1:
@@ -302,9 +305,9 @@ def diagnostics(container, service, log):
 
 
 def preflight(copies, tag, deadline):
-    tag = image_tag(tag)
+    log_key = tag[7:] if re.fullmatch(r"sha256:[a-f0-9]{64}", tag) else image_tag(tag)
     deadline = 0 if deadline == "0" else positive(deadline, "Deadline")
-    with copies.lock(blocking=False), (copies.root / f"preflight-{tag}.log").open("w") as logfile:
+    with copies.lock(blocking=False), (copies.root / f"preflight-{log_key}.log").open("w") as logfile:
         def log(line):
             print(line, flush=True)
             print(line, file=logfile, flush=True)

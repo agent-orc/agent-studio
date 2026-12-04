@@ -173,12 +173,13 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
                 var infrastructureUsed = CountInfrastructureRequeues(job);
                 var facts = Facts(job, status, deliveryChainOwns, recoveryBudget, infrastructureUsed, options,
                     AutonomyLevel(job));
+                var generation = AcceptanceReadinessService.GenerationFence(job, _attemptAuthority);
                 var submission = _decisions.Submit(new AiOperatorDecisionRequest(job.ProjectName, job.Id, job.State,
-                    new AiOperatorDecisionPayload(Decider, SubjectKey(job, facts), AcceptanceRail: facts),
+                    new AiOperatorDecisionPayload(Decider, SubjectKey(job, facts, generation), AcceptanceRail: facts),
                     Period: null));
                 if (submission.WaitsForEngine) { tally.WaitingForEngine++; continue; }
                 await ApplyDecisionAsync(job, status, RailDecision(submission.MonolithDecision!), recoveryBudget,
-                    infrastructureUsed, options, tally, ct);
+                    infrastructureUsed, options, tally, generation, ct);
             }
             catch (Exception ex)
             {
@@ -244,9 +245,10 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
             var infrastructureUsed = CountInfrastructureRequeues(job);
             var facts = Facts(job, status, DeliveryChainOwns(job, status), recoveryBudget, infrastructureUsed, options,
                 AutonomyLevel(job));
-            if (SubjectKey(job, facts) != application.Payload.SubjectKey) return;
+            var generation = AcceptanceReadinessService.GenerationFence(job, _attemptAuthority);
+            if (SubjectKey(job, facts, generation) != application.Payload.SubjectKey) return;
             await ApplyDecisionAsync(job, status, RailDecision(application.Decision), recoveryBudget,
-                infrastructureUsed, options, new RailTally(), ct);
+                infrastructureUsed, options, new RailTally(), generation, ct);
         }
         finally { _runGate.Release(); }
     }
@@ -281,8 +283,8 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
             deliveryChainOwns: deliveryChainOwns,
             autonomyLevel: autonomyLevel);
 
-    private static string SubjectKey(TaskInfo job, AcceptanceRailOperatorFacts facts)
-        => AiOperatorDecisionGateway.FactsSubjectKey("acceptance-rail", job.Id, facts);
+    private static string SubjectKey(TaskInfo job, AcceptanceRailOperatorFacts facts, string generation)
+        => AiOperatorDecisionGateway.FactsSubjectKey("acceptance-rail", job.Id, new { facts, generation });
 
     /// <summary>The rail's action vocabulary for one AI Operator decision.</summary>
     internal static AcceptanceRailDecision RailDecision(AiOperatorDecision decision)
@@ -298,7 +300,7 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
     private async Task ApplyDecisionAsync(TaskInfo job, TaskIntegrationStatus? status,
         AcceptanceRailDecision decision, IntegrationRecoveryBudgetUsage recoveryBudget,
         (int Count, DateTimeOffset? LastAt) infrastructureUsed, AcceptanceRailOptions options,
-        RailTally tally, CancellationToken ct)
+        RailTally tally, string generation, CancellationToken ct)
     {
         var used = recoveryBudget.Used;
         if (decision.Reason == AcceptanceRailReasons.DeliveryChainOwned)
@@ -346,7 +348,7 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
                 // that judgement on the operator's behalf.
                 if (_configuration.GetValue("DeliveryChain:Guarded", true))
                     tally.Held++;
-                else if (await AcceptAsync(job, AutonomyLevel(job), ct)) tally.Accepted++;
+                else if (await AcceptAsync(job, generation, AutonomyLevel(job), ct)) tally.Accepted++;
                 else { tally.Failed++; RememberRefusal(job, fingerprint); }
                 break;
             case AcceptanceRailAction.Requeue:
@@ -440,47 +442,56 @@ public sealed class AcceptanceRailHostedService : BackgroundService, IAiOperator
             if (!present.Contains(key)) _refusedAttempts.TryRemove(key, out _);
     }
 
-    private async Task<bool> AcceptAsync(TaskInfo job, int autonomyLevel, CancellationToken ct)
+    private async Task<bool> AcceptAsync(TaskInfo job, string generation, int autonomyLevel, CancellationToken ct)
     {
-        // The decision already required this autonomy level; it only names it here.
-        var acceptedBy = AutomaticAcceptanceText.AcceptedBy(autonomyLevel);
-        var current = _scanner.FindJob(job.Id, job.WatchPath);
-        if (current is null)
+        await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+        try
         {
-            _logger.LogWarning(
-                "acceptance-rail-accept-stale project={Project} job={JobId} watchPath={WatchPath}",
-                job.ProjectName,
-                job.Id,
-                job.WatchPath);
-            return false;
-        }
+            // The decision already required this autonomy level; it only names it here.
+            var acceptedBy = AutomaticAcceptanceText.AcceptedBy(autonomyLevel);
+            var current = _scanner.FindJob(job.Id, job.WatchPath);
+            if (current is not null)
+                current = _scanner.ScanJobFolder(current.FolderPath,
+                    new WatchPathEntry { Name = current.ProjectName, Path = current.WatchPath }, current.State, bypassMemo: true);
+            if (current is null || AcceptanceReadinessService.GenerationFence(current, _attemptAuthority) != generation)
+            {
+                _logger.LogWarning(
+                    "acceptance-rail-accept-stale project={Project} job={JobId} watchPath={WatchPath}",
+                    job.ProjectName,
+                    job.Id,
+                    job.WatchPath);
+                return false;
+            }
 
-        var outcome = await _transitions.MoveAsync(
-            current.Id,
-            TaskStates.Completed,
-            current.WatchPath,
-            ct,
-            cause: TimelineActors.System,
-            reason: $"Accepted automatically by {acceptedBy}: the delivery is integrated and its gate evidence permits completion.",
-            expectedSourceState: TaskStates.HumanReview,
-            transitionCause: LaneChangeCauses.Accepted,
-            transitionDetail: TaskIntegrationRecoveryService.AcceptanceRailSource,
-            automaticAcceptanceBy: acceptedBy);
-        if (outcome.Status != MoveJobStatus.Success)
-        {
-            _logger.LogWarning(
-                "acceptance-rail-accept-refused project={Project} job={JobId} status={Status} message={Message}",
-                job.ProjectName,
-                job.Id,
-                outcome.Status,
-                outcome.Message);
-            return false;
-        }
+            var outcome = await _transitions.MoveAsync(
+                current.Id,
+                TaskStates.Completed,
+                current.WatchPath,
+                ct,
+                cause: TimelineActors.System,
+                reason: $"Accepted automatically by {acceptedBy}: the delivery is integrated and its gate evidence permits completion.",
+                expectedSourceState: TaskStates.HumanReview,
+                expectedSourceEnteredLaneAt: current.EnteredLaneAt,
+                transitionCause: LaneChangeCauses.Accepted,
+                transitionDetail: TaskIntegrationRecoveryService.AcceptanceRailSource,
+                automaticAcceptanceBy: acceptedBy);
+            if (outcome.Status != MoveJobStatus.Success)
+            {
+                _logger.LogWarning(
+                    "acceptance-rail-accept-refused project={Project} job={JobId} status={Status} message={Message}",
+                    job.ProjectName,
+                    job.Id,
+                    outcome.Status,
+                    outcome.Message);
+                return false;
+            }
 
-        var moved = _scanner.FindJob(job.Id, job.WatchPath);
-        if (moved is not null)
-            AppendAction(moved, "accepted", $"Accepted automatically by {acceptedBy}.");
-        return true;
+            var moved = _scanner.FindJob(job.Id, job.WatchPath);
+            if (moved is not null)
+                AppendAction(moved, "accepted", $"Accepted automatically by {acceptedBy}.");
+            return true;
+        }
+        finally { LeaseEndpoints.ClaimGate.Release(); }
     }
 
     private string ProcessBounce(

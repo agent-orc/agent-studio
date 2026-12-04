@@ -127,9 +127,15 @@ public sealed partial class MergeIntoDevelopRunner
         AgentStudio.GitHubApp.GitHubAppHostCredentialReadiness? hostCredentials = null,
         ProjectRegistry? projectRegistry = null,
         InterruptedIntegrationGateRecoveryService? interruptedGateRecovery = null,
-        StartupRepairAdmission? startupRepairs = null)
+        StartupRepairAdmission? startupRepairs = null,
+        GateSlotUsageTracker? gateSlots = null,
+        PullGateStore? pullGates = null,
+        GateCapacitySettings? gateCapacity = null)
     {
         _startupRepairs = startupRepairs;
+        _stackedGateSlots = gateSlots;
+        _stackedPullGates = pullGates;
+        _stackedGateCapacity = gateCapacity;
         _hostCredentials = hostCredentials;
         _projectRegistry = projectRegistry;
         _gateTime = timeProvider ?? TimeProvider.System;
@@ -233,7 +239,7 @@ public sealed partial class MergeIntoDevelopRunner
     /// <c>main</c> target is a release mutation, so it is fail-closed behind the
     /// mandatory full-suite gate and advances only to the exact tested SHA.
     /// </summary>
-    public async Task<MergeIntoIntegrationResult> RunAsync(
+    public Task<MergeIntoIntegrationResult> RunAsync(
         string project,
         string jobId,
         string jobFolderPath,
@@ -244,6 +250,13 @@ public sealed partial class MergeIntoDevelopRunner
         string pipelineType = PipelineTypes.Task,
         Func<Action, bool>? publicationFence = null,
         string? reviewedResultSha = null)
+        => RunWithCandidateAsync(project, jobId, jobFolderPath, watchPath, integrationBranch,
+            ct, integrationStrategy, pipelineType, publicationFence, reviewedResultSha, null);
+
+    internal async Task<MergeIntoIntegrationResult> RunWithCandidateAsync(
+        string project, string jobId, string jobFolderPath, string? watchPath, string integrationBranch,
+        CancellationToken ct, string integrationStrategy, string pipelineType, Func<Action, bool>? publicationFence,
+        string? reviewedResultSha, StackedIntegrationCandidate? candidate)
     {
         var conflictSubject = ReviewSubjectStore.Read(jobFolderPath);
         using var conflictCapture = IntegrationConflictCapture.Begin(project,
@@ -302,7 +315,7 @@ public sealed partial class MergeIntoDevelopRunner
                     var outcome = await RunSerializedAsync(
                         project, jobId, jobFolderPath, watchPath,
                         integrationBranch, integrationStrategy, pipelineType, publicationFence,
-                        reviewedResultSha, ct, replay).ConfigureAwait(false);
+                        reviewedResultSha, ct, replay, candidate).ConfigureAwait(false);
                     if (replay > 0 || outcome.FailureCode != AcceptedIntegrationFailureCodes.IntegrationPushBlocked
                         || outcome.Error?.Contains("replay on origin", StringComparison.Ordinal) != true)
                         return outcome;
@@ -374,7 +387,8 @@ public sealed partial class MergeIntoDevelopRunner
         Func<Action, bool>? publicationFence,
         string? reviewedResultSha,
         CancellationToken ct,
-        int replay)
+        int replay,
+        StackedIntegrationCandidate? candidate)
     {
         var cancellationSubject = CaptureCancellationSubject(jobId, watchPath, jobFolderPath, reviewedResultSha);
         var cancellationAttempt = _pipelineLog.Read(jobFolderPath)?.Attempt;
@@ -453,6 +467,18 @@ public sealed partial class MergeIntoDevelopRunner
             // and must not retarget acceptance after project settings or
             // origin/HEAD change.
             var branch = _git.ResolveIntegrationBranch(developerRoot, integrationBranch);
+            var conflictCard = _taskScanner?.FindJob(jobId, watchPath);
+            var conflictOwnership = _taskScanner is null ? null : new IntegrationConflictOwnership(_taskScanner);
+            var sharedConflict = conflictCard is null ? null : conflictOwnership!.ForDelivery(conflictCard, branch);
+            if (sharedConflict?.Owner is not null
+                && ReconcileConflictPublication(conflictOwnership!, conflictCard!, sharedConflict, developerRoot, publicationFence, ct)
+                    is { } conflictReplay)
+            {
+                return await ConcludeAsync(
+                    project, jobId, jobFolderPath, watchPath, delivery.Ref, branch, strategy,
+                    conflictReplay, null, null, startedAt, ct).ConfigureAwait(false);
+            }
+
             if (strategy != IntegrationStrategies.PullRequest
                 && PrepareReviewedAttribution(project, jobId, jobFolderPath, watchPath, developerRoot, branch,
                     delivery, reviewSubject, reviewedResultSha, publicationFence, ct) is { } attribution)
@@ -611,6 +637,13 @@ public sealed partial class MergeIntoDevelopRunner
                     branch,
                     ct).ConfigureAwait(false);
             }
+            else if (candidate is not null)
+            {
+                (result, preDevelopResult) = ApplyStackedCandidate(
+                    project, jobId, jobFolderPath, developerRoot, repoRoot, branch, candidate,
+                    delivery, publishedAtStart, pipelineType, ct);
+                if (result.FailureCode == StackedCandidateInvalidated) return result;
+            }
             else if (delivery.IsRemote)
             {
                 (result, preDevelopResult) = await MergeIntoIntegrationGatedAsync(
@@ -701,7 +734,8 @@ public sealed partial class MergeIntoDevelopRunner
                     approvedPushSha = null;
                 }
             }
-            else if (result.Outcome.IsFreshMerge() && !PublishWithinGate(project, pipelineType, repoRoot, branch))
+            else if (candidate is null && result.Outcome.IsFreshMerge()
+                && !PublishWithinGate(project, pipelineType, repoRoot, branch))
             {
                 RecordFreshMergeVerification(
                     jobFolderPath,
@@ -717,7 +751,8 @@ public sealed partial class MergeIntoDevelopRunner
                 && _taskMutations is not null
                 && !_taskMutations.RecordMechanicalRebaseOnFolder(
                     jobFolderPath,
-                    result.RebasedCommits))
+                    result.RebasedCommits,
+                    seedEmptyChainFor: reviewSubject))
             {
                 var rollback = string.IsNullOrWhiteSpace(result.PreviousIntegrationSha)
                     ? null
@@ -742,6 +777,8 @@ public sealed partial class MergeIntoDevelopRunner
                     : _git.GetBranchTip(repoRoot, _git.IntegrationLineRef(repoRoot, branch));
                 pushBranch = branch;
             }
+            var candidateParent = candidate is not null && result.Outcome.IsFreshMerge()
+                ? candidate.Parent : null;
             var pushDecidedByFence = false;
             GitPushResult? inlinePush = null;
             var supersededCleanly = false;
@@ -825,6 +862,34 @@ public sealed partial class MergeIntoDevelopRunner
                 return false;
             }
 
+            var conflictApprovalRefused = false;
+            string? conflictApprovalError = null;
+            bool SaveConflictApproval(string publicationBranch, string? publicationSha)
+            {
+                if (sharedConflict?.Owner is null || sharedConflict.Target != publicationBranch)
+                    return true;
+                try
+                {
+                    if (!conflictOwnership!.IsResolution(conflictCard!, sharedConflict))
+                        return false;
+                    var gate = IsReleaseBranch(publicationBranch) ? preMainResult : preDevelopResult;
+                    if (!ReviewSubjectStore.IsValidResultSha(publicationSha)
+                        || ConflictGateApproval(jobFolderPath, repoRoot, publicationBranch,
+                            publicationSha!, gate, sharedConflict) is not { } approval)
+                    {
+                        conflictApprovalError = "The conflict resolution has no matching gate approval for publication.";
+                        return false;
+                    }
+                    return conflictOwnership.Approve(conflictCard!, sharedConflict, approval);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)
+                {
+                    _logger.LogWarning(ex, "Conflict publication approval could not be saved for {JobId}", jobId);
+                    conflictApprovalError = "The verified conflict candidate could not be saved before publication.";
+                    return false;
+                }
+            }
+
             // Recheck inside the publication fence as well: acceptance can win
             // after the gate returns but before the fence enqueues its push.
             var staleGateResult = HasSupersededGateResult();
@@ -842,10 +907,16 @@ public sealed partial class MergeIntoDevelopRunner
                         }
                         if (admittedPushBranch is not null)
                         {
-                            if (PublishWithinGate(project, pipelineType, repoRoot, admittedPushBranch))
+                            if (!SaveConflictApproval(admittedPushBranch, admittedPushSha))
+                            {
+                                conflictApprovalRefused = true;
+                                return;
+                            }
+                            if (candidateParent is not null || PublishWithinGate(project, pipelineType, repoRoot, admittedPushBranch))
                                 inlinePush = PushIntegrationBranchSerializedAsync(
                                     project, jobId, jobFolderPath, watchPath,
-                                    admittedPushBranch, admittedPushSha, ct).GetAwaiter().GetResult();
+                                    admittedPushBranch, admittedPushSha, ct,
+                                    candidateParent: candidateParent).GetAwaiter().GetResult();
                             else
                                 MaybeEnqueueIntegrationPush(
                                     project, jobId, jobFolderPath, watchPath,
@@ -894,13 +965,27 @@ public sealed partial class MergeIntoDevelopRunner
                     rollback! with { FailureCode = AcceptedIntegrationFailureCodes.IntegrationError },
                     null, null, startedAt, ct, recordStep: false).ConfigureAwait(false);
             }
-            if (!pushDecidedByFence && pushBranch is not null
-                && PublishWithinGate(project, pipelineType, repoRoot, pushBranch))
+            if (!pushDecidedByFence && pushBranch is not null)
             {
-                inlinePush = await PushIntegrationBranchSerializedAsync(
-                    project, jobId, jobFolderPath, watchPath, pushBranch,
-                    approvedPushSha, ct).ConfigureAwait(false);
-                pushDecidedByFence = true;
+                if (!SaveConflictApproval(pushBranch, approvedPushSha))
+                    conflictApprovalRefused = true;
+                else if (candidateParent is not null || PublishWithinGate(project, pipelineType, repoRoot, pushBranch))
+                {
+                    inlinePush = await PushIntegrationBranchSerializedAsync(
+                        project, jobId, jobFolderPath, watchPath, pushBranch,
+                        approvedPushSha, ct, candidateParent: candidateParent).ConfigureAwait(false);
+                    pushDecidedByFence = true;
+                }
+            }
+            if (conflictApprovalRefused)
+            {
+                var rollback = RollBackSupersededPublication(repoRoot, fenceAnchors, out var clean);
+                return await ConcludeAsync(
+                    project, jobId, jobFolderPath, watchPath, taskBranch, branch, strategy,
+                    clean ? MergeIntoIntegrationResult.Failed(conflictApprovalError is null
+                            ? AcceptedIntegrationFailureCodes.StaleAttempt : AcceptedIntegrationFailureCodes.IntegrationError,
+                        conflictApprovalError ?? "The conflict publication was refused by the current ownership fence.") : rollback!,
+                    null, null, startedAt, ct).ConfigureAwait(false);
             }
             if (inlinePush is not null)
             {
@@ -921,9 +1006,14 @@ public sealed partial class MergeIntoDevelopRunner
                     IntegrationLaneEvents.Append(jobFolderPath, project, jobId, "published",
                         outcome: inlinePush.Status, receipt: inlinePush.Sha);
                 }
+                else if (candidateParent is not null
+                    && inlinePush.Status == "candidate-base-moved")
+                {
+                    return InvalidateStackedCandidate();
+                }
                 else
                 {
-                    var repair = inlinePush.Status == "remote-rejected"
+                    var repair = candidateParent is null && inlinePush.Status == "remote-rejected"
                         ? _git.RestartRejectedIntegrationLane(repoRoot, pushBranch!, approvedPushSha!, ct)
                         : null;
                     var replayCovered = false;
@@ -963,6 +1053,13 @@ public sealed partial class MergeIntoDevelopRunner
                     approvedPushSha = null;
                 }
             }
+            if (noOpIntegration && sharedConflict?.Resolution is not null && conflictCard is not null
+                && conflictOwnership!.IsResolution(conflictCard, sharedConflict)
+                && result.ContainmentSha is { } contained && !result.VerificationPending
+                && ConflictGateApproval(jobFolderPath, repoRoot, branch, contained,
+                    verification?.Gate, sharedConflict) is { } containedApproval)
+                conflictOwnership.Confirm(conflictCard, sharedConflict, containedApproval);
+
             // A cleanly rolled-back supersession is routine, not a failure; only
             // a failed rollback needs the operator.
             var unverifiedBranch = verification?.Decision.Action == IntegrationVerificationAction.FailUnverified;
@@ -1292,7 +1389,8 @@ public sealed partial class MergeIntoDevelopRunner
             attributionHandled = true;
             if (!_taskMutations.RecordMechanicalRebaseOnFolder(
                     jobFolderPath,
-                    developMerge.RebasedCommits))
+                    developMerge.RebasedCommits,
+                    seedEmptyChainFor: ReviewSubjectStore.Read(jobFolderPath)))
             {
                 var rollback = string.IsNullOrWhiteSpace(developMerge.PreviousIntegrationSha)
                     ? null
@@ -1622,27 +1720,8 @@ public sealed partial class MergeIntoDevelopRunner
             return (result with { GateVerdictReused = true }, reused);
         }
 
-        var review = postMergeMode ? ReviewVerificationStore.Read(jobFolderPath) : null;
-        IReadOnlyList<string>? deliveryPaths = null;
-        IReadOnlyList<string>? developPaths = null;
-        if (postMergeMode && PostMergeIntegrationPolicy.NeedsPathEvidence(testingStrategy)
-            && review is not null
-            && ReviewSubjectStore.IsValidResultSha(review.ResultSha)
-            && !string.IsNullOrWhiteSpace(review.IntegrationTipSha)
-            && !string.IsNullOrWhiteSpace(preMergeTip)
-            && _git.IsAncestor(repoRoot, review.IntegrationTipSha, preMergeTip)
-            && !string.Equals(review.IntegrationTipSha, preMergeTip,
-                StringComparison.OrdinalIgnoreCase))
-        {
-            deliveryPaths = _git.ChangedPathsAgainstMergeBase(repoRoot,
-                review.IntegrationTipSha, review.ResultSha);
-            developPaths = _git.ChangedPathsAgainstMergeBase(repoRoot,
-                review.IntegrationTipSha, preMergeTip);
-        }
         var postMergeLevel = postMergeMode
-            ? PostMergeIntegrationPolicy.ForStrategy(testingStrategy, review, preMergeTip, deliveryPaths,
-                developPaths, result.Outcome == MergeIntoIntegrationOutcome.MergedAfterRebase
-                    || result.RebasedCommits.Count > 0 || result.ConflictsResolved)
+            ? ResolvePostMergeLevel(repoRoot, jobFolderPath, preMergeTip, testingStrategy, result)
             : null;
 
         // AGT-4020: a fast card that a post-merge train already compiled with
@@ -2621,7 +2700,8 @@ public sealed partial class MergeIntoDevelopRunner
         string integrationBranch,
         string? approvedSha,
         CancellationToken ct,
-        bool recordSuccessfulStep = true)
+        bool recordSuccessfulStep = true,
+        string? candidateParent = null)
     {
         var startedAt = DateTime.UtcNow;
         var pushTimer = System.Diagnostics.Stopwatch.StartNew();
@@ -2644,7 +2724,7 @@ public sealed partial class MergeIntoDevelopRunner
                 releaseBranch = branch;
                 while (true)
                 {
-                    result = await _git.PushIntegrationBranchAsync(repoRoot, branch, ct, approvedSha);
+                    result = await _git.PushIntegrationBranchAsync(repoRoot, branch, ct, approvedSha, candidateParent);
                     if (result.Success) break;
 
                     var issue = ClassifyPushFailure(result.Status);
@@ -2681,8 +2761,8 @@ public sealed partial class MergeIntoDevelopRunner
             outcome: result.Status, receipt: result.Sha,
             stageDurationsMs: new Dictionary<string, long> { ["push"] = pushTimer.ElapsedMilliseconds });
         _logger.LogInformation(
-            "merge-into-develop-push project={Project} job={JobId} branch={Branch} status={Status} retries={Retries}",
-            project, jobId, integrationBranch, result.Status, environmentalRetries);
+            "merge-into-develop-push project={Project} job={JobId} branch={Branch} status={Status} retries={Retries} runtimeReceipt={RuntimeReceipt}",
+            project, jobId, integrationBranch, result.Status, environmentalRetries, result.RuntimeCompatibilityReceipt);
         string? releaseWarning = null;
         if (result.Success
             && result.Status is ("pushed" or "already-remote")
@@ -2708,6 +2788,7 @@ public sealed partial class MergeIntoDevelopRunner
                     + $"POST /api/projects/{project}/checkout/sync after resolving its obstacles.";
                 _logger.LogInformation("merge-into-develop push: {ReleaseWarning}", releaseWarning);
             }
+            ConfirmConflictPush(jobId, watchPath, releaseRoot, releaseBranch!, approvedSha, result.Sha);
             RecordPublishedGate(project, jobId, jobFolderPath, watchPath, releaseRoot, integrationBranch, result.Sha);
             NotifyPublished(new IntegrationPublication(project, integrationBranch, result.Sha, watchPath));
         }

@@ -4,7 +4,8 @@ import { vi } from 'vitest';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
+import { NowTickService } from '../../../../services/now-tick.service';
 import { TaskCardComponent } from './task-card.component';
 import { MODEL_IDS } from '../../../cli';
 import { ProviderAuthStatusService } from '../../../remote-hosts';
@@ -1140,6 +1141,30 @@ describe('TaskCardComponent (smoke)', () => {
 
   // ── Canonical execution-location badge ─────────────────────────────────
 
+  it('AGT-4223: shows one dispatch-plan line with its position and retires it at the deadline without a new payload', async () => {
+    const now = signal(Date.parse('2026-11-27T10:00:00Z'));
+    TestBed.overrideProvider(NowTickService, { useValue: { now } });
+    const job = makeJob({
+      state: '2-ready',
+      waitingReason: 'dispatch rule: plan slot: waits for AGT-9 until 2026-11-27 10:05:00Z.',
+      dispatchPlanPosition: 4,
+      pickupHold: { classification: 'satisfiable-soon', mechanism: 'dispatch-plan', reason: 'plan slot',
+        sinceUtc: '2026-11-27T09:00:00Z', expiresAtUtc: '2026-11-27T10:05:00Z', unsatisfiable: false, resolutions: [] },
+    });
+    const fixture = await renderCard(job);
+    const card = fixture.nativeElement as HTMLElement;
+    expect(card.querySelectorAll('[data-testid="dispatch-plan-position"]').length).toBe(1);
+    expect(card.querySelectorAll('[data-testid="card-waiting-reason"]').length).toBe(1);
+    expect(card.textContent?.match(/dispatch rule: plan slot/g)?.length).toBe(1);
+
+    now.set(Date.parse('2026-11-27T10:06:00Z'));
+    fixture.detectChanges();
+    expect(card.querySelector('[data-testid="card-waiting-reason"]')?.textContent).toContain('awaiting refresh');
+    expect(card.textContent).not.toContain('dispatch rule: plan slot');
+    expect(card.querySelector('[data-testid="dispatch-plan-position"]')).toBeNull();
+    fixture.destroy();
+  });
+
   it('keeps the remote Manual pickup action when the server supplies a waiting reason', async () => {
     const waitingReason = 'Auto-pickup is off; switch the project to auto to let its runner claim the card.';
     const manual = makeJob({
@@ -1597,6 +1622,49 @@ describe('buildTokenBubble', () => {
       'GPT-5 Codex',
       'Claude Haiku 4.5',
     ]);
+  });
+
+  it('keeps a run that ended without usage visible as an unpriced marker (AGT-4660)', () => {
+    const marker = {
+      ts: '2026-11-29T14:34:23Z',
+      model: 'gpt-6.2-sol',
+      participantId: 'agent:remote-runner:run_1',
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      estimatedApiCostUsd: 0,
+      modelPriced: false,
+      unpricedReason: 'no-usage-reported',
+    };
+    const onlyMarker = buildTokenBubble({
+      calls: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0,
+      totalTokens: 0, estimatedApiCostUsd: 0, allModelsPriced: false,
+      lastModel: null, lastUpdate: '2026-11-29T14:34:23Z', entries: [marker],
+    });
+    expect(onlyMarker).not.toBeNull();
+    expect(onlyMarker?.costLine).toBe('no usage reported');
+    expect(onlyMarker?.costTooltip).toContain('Incomplete: 1 run without price.');
+    expect(onlyMarker?.entries[0].costLabel).toBe('no usage reported (no-usage-reported)');
+
+    const mixed = buildTokenBubble({
+      calls: 2, inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheCreationTokens: 0,
+      totalTokens: 1100, estimatedApiCostUsd: 0.5, allModelsPriced: false,
+      lastModel: 'GPT-6.2 Sol', lastUpdate: '2026-11-29T15:00:00Z',
+      entries: [marker, {
+        ts: '2026-11-29T15:00:00Z', model: 'gpt-6.2-sol', participantId: 'agent:remote-runner:run_2:usage:turn:1',
+        inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheCreationTokens: 0,
+        estimatedApiCostUsd: 0.5, modelPriced: true,
+      }],
+    });
+    expect(mixed?.costTooltip).toContain('Incomplete: 1 run without price.');
+  });
+
+  it('still hides the bubble for an empty, fully priced summary', () => {
+    expect(buildTokenBubble({
+      calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0,
+      totalTokens: 0, allModelsPriced: true, lastModel: null, lastUpdate: null, entries: [],
+    })).toBeNull();
   });
 });
 

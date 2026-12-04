@@ -19,6 +19,12 @@ internal sealed class OperatorAdmissionCases(OperatorCoordinationStore coordinat
 
     internal OperatorCaseStore? LocalStore => coordination.LocalOperatorCases;
 
+    internal OperatorKeyedResult Commit(OperatorAdmissionPermit permit, Func<OperatorCaseView?, OperatorKeyedResult> write)
+        => LocalStore is { } local
+            ? local.WithCase(permit.Scope.Project, permit.CaseId,
+                view => write(view is not null && InScope(permit.Scope, view) ? view : null))
+            : new(OperatorKeyedStatus.NotApplied, Refusal: "operation-handler-unavailable");
+
     internal Task<OperatorCaseExport> ExportAsync(OperatorFamilyScope scope, CancellationToken ct)
         => coordination.ExecuteCaseAsync<OperatorCaseExport>(
             new(scope.Project, "export"), scope.Workspace, "operator-admission", ct);

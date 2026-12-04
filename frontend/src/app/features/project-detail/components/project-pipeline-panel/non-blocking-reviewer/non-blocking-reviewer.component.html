@@ -1,0 +1,14 @@
+<span>Non-blocking reviewer</span>
+<app-cli-model-selector
+  [availableClis]="reviewClis"
+  [cliType]="reviewer()?.cliType ?? 'codex'"
+  [model]="reviewer()?.model ?? null"
+  [thinkingLevel]="reviewer()?.thinkingLevel ?? null"
+  [disabled]="disabled()"
+  emptyModelLabel="Off"
+  defaultModelOptionLabel="Off"
+  eyebrow="Non-blocking reviewer"
+  tooltipOverride="Add a reviewer whose findings appear as concerns."
+  [triggerTestid]="'non-blocking-reviewer-' + stepId()"
+  [pickerTestidPrefix]="'non-blocking-reviewer-picker-' + stepId()"
+  (commit)="reviewerChange.emit($event.model ? $event : null)" />
