@@ -55,7 +55,7 @@ public sealed class ProjectEnvironmentServiceTests : IDisposable
         var (service, _, _) = Build();
         var deployments = Directory.CreateDirectory(Path.Combine(_root, "workspace", "deployments")).FullName;
         File.WriteAllText(Path.Combine(deployments, DeployRecordStore.FileName), "[]");
-        File.WriteAllText(Path.Combine(deployments, StudioReleasesService.ObservationsFileName), "[]");
+        File.WriteAllText(Path.Combine(deployments, StudioReleasesService.ObservationFileName), "[]");
 
         Assert.Null(service.Claim("stage-host"));
     }
