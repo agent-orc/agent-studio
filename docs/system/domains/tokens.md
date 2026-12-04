@@ -49,8 +49,35 @@ can corroborate response aliases against authorized Codex sources. It uploads
 bounded usage and metadata and returns the commit acknowledgement. Run the
 script with `--help` for preparation and upload options. Set
 `MODEL_CALL_IMPORT_TOKEN` through the existing credential handling path for
-upload. The project must be writable. An older batch can be replayed after
-a correction without rolling the correction back.
+upload. The project must be writable and each referenced card must resolve
+in that project, including on replay.
+
+The endpoint returns HTTP 200 after the batch transaction commits. The JSON
+acknowledgement contains these counts.
+
+| Field | Meaning |
+|---|---|
+| `inserted` | New historical call details recorded. |
+| `revised` | New consecutive usage revisions recorded for existing calls. |
+| `replayed` | Submitted usage revisions that match a saved revision, including older revisions replayed after a correction. The current revision stays in place. |
+| `aliased` | Response aliases newly recorded. This count can overlap with the call counts because a replay can add an alias. |
+| `expired` | Calls skipped because they are revision 1 with a timestamp before the effective seal, or because their response alias is sealed in this project. |
+
+The effective seal is the later of the ledger's retention watermark and
+the project's erasure cutoff. A timestamp exactly at the seal is eligible
+unless its alias is sealed. Skipped calls add neither detail nor rollup
+usage. A successful replay can therefore return `expired` in place of
+`replayed`. The `expired` count can also include first-time submissions.
+Clients can treat an absent `expired` field as zero when talking to an
+older Task Server.
+
+A usage revision greater than 1 with a timestamp before the effective seal
+returns HTTP 409 with code `model-call-import-conflict`, even if the same
+revision was previously accepted. The timestamp check precedes the alias
+check. The entire batch rolls back and the response contains an error
+instead of acknowledgement counts. Use the
+[audited archive price repair](#expiry-backup-and-erasure) for a price
+correction to a retained rollup bucket.
 
 Producers with exact process evidence can include a `waitEvidence` object
 on a completed `wait` or `status` response with a stable `responseAlias`.
