@@ -258,6 +258,13 @@ public static class WorkContainerLaunchPlanner
             sleep 0.1
           done
         fi
+        if [ -z "$AGENT_REPOSITORY_SOURCE" ]; then
+          echo "AGENT_PHASE first-command"
+          status=0
+          "$@" || status=$?
+          echo "AGENT_PHASE exit $status"
+          exit "$status"
+        fi
         echo "AGENT_PHASE materialize"
         repo=/work/repo
         init_repo() {
@@ -398,6 +405,9 @@ public static class WorkContainerLaunchPlanner
             || (attempt.Role == "coding" && attempt.SourceLineage is null)))
             throw new ArgumentException("Result export requires fenced coding or review authority and coding source lineage.");
         if (attempt.Command.Count == 0) throw new ArgumentException("A work command is required.");
+        if (attempt.RepositorySource.Length == 0
+            && (attempt.Role != "gate" || attempt.PrepareProject || attempt.ExportResult || attempt.SourceLineage is not null))
+            throw new ArgumentException("An empty source is admitted only for a gate startup probe.");
         if (Path.IsPathRooted(attempt.RepositorySource)
             && !attempt.RepositorySource.TrimEnd('/').EndsWith(".git", StringComparison.Ordinal))
             throw new ArgumentException("A local repository source must be a bare repository path ending in .git.");

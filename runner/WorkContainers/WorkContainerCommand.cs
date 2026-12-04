@@ -34,6 +34,7 @@ public static class WorkContainerCommand
           proof --host <host-id> --image <ref> --source <bare.git> --sha <sha> --report <dir>
                 [--attempts 100] [--parallel 4] [--grant-half-cores 3] [--repository-key <key>] [--gate-script <sh>] [--image-layers-local true]
                 [--verdict-dir <dir>]   (default: the host work-container state directory)
+                [--warm-repository-key <key>]   (isolated pilot, no host verdict; use scripts/work-container-proof.sh)
           check [--role <coding|review|gate|all>]
           probe --host <host-id> --repository-key <key> --source <bare.git|https url> --sha <sha> --report <dir>
                 --forbidden-paths <path,...> --blocked-addresses <host:port,...> [--image <ref>] [--role coding]
@@ -213,12 +214,17 @@ public static class WorkContainerCommand
                         options.ContainsKey("parallel") ? (int)Number(options, "parallel") : 4,
                         options.ContainsKey("grant-half-cores") ? (int)Number(options, "grant-half-cores") : 3,
                         Path.GetFullPath(Required(options, "report")),
-                        options.GetValueOrDefault("gate-script") ?? DefaultGateScript,
+                        options.GetValueOrDefault("gate-script") ?? (options.ContainsKey("warm-repository-key")
+                            ? PilotGateScript : DefaultGateScript),
                         options.GetValueOrDefault("image-layers-local") == "true",
                         // SM-11: the verdict belongs to the host, not to the proof's scratch state.
                         options.TryGetValue("verdict-dir", out var verdictDirectory)
                             ? Path.GetFullPath(verdictDirectory)
-                            : Settings(new Dictionary<string, string>()).StateDirectory);
+                            : Settings(new Dictionary<string, string>()).StateDirectory,
+                        options.GetValueOrDefault("warm-repository-key"));
+                    if (proof.WarmRepositoryKey is not null && (string.IsNullOrWhiteSpace(settings.Launcher)
+                        || settings.StateDirectory != Path.Combine(proof.ReportDirectory, "state")))
+                        throw new ArgumentException("The isolated pilot requires the launcher and a report-local state directory.");
                     return await WorkContainerProof.RunAsync(proof, settings, output, ct);
                 }
                 default:
@@ -324,16 +330,20 @@ public static class WorkContainerCommand
     /// hash every tracked file, restore two package caches, and burn a fixed
     /// amount of shell CPU. It measures executor overhead, not a real suite.
     /// </summary>
-    public const string DefaultGateScript = """
+    private const string GateCheckoutRead = """
         set -eu
         git ls-files | wc -l >/dev/null
         git ls-files -z | xargs -0 cat | sha256sum >/dev/null
+        """;
+    private const string GateCpuWork = "i=0; while [ \"$i\" -lt 300000 ]; do i=$((i + 1)); done";
+    private const string PilotGateScript = GateCheckoutRead + "\n" + GateCpuWork;
+
+    public const string DefaultGateScript = GateCheckoutRead + "\n" + """
         for cache in "$npm_config_cache" "$NUGET_PACKAGES"; do
           [ -f "$cache/package.bin" ] || head -c 33554432 /dev/zero > "$cache/package.bin"
           sha256sum "$cache/package.bin" >/dev/null
         done
-        i=0; while [ "$i" -lt 300000 ]; do i=$((i + 1)); done
-        """;
+        """ + "\n" + GateCpuWork;
 
     private static int UpdateManifest(string operation, Dictionary<string, string> options, TextWriter output)
     {
