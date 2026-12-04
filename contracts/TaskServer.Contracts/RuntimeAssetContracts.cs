@@ -59,6 +59,7 @@ public static class RuntimeAssetContracts
         [new("project.commands", "commands")],
         [
             new("Project preparation and planning", RuntimeAssetSource.Checkout, "Definition and references in the selected worktree", "Project execution definition"),
+            new("Runner author-check routing", RuntimeAssetSource.Checkout, "Definition in the coding worktree compared with the approved plan SHA-256", "Advisory route and local plan selection"),
             new("Review, release and deployment", RuntimeAssetSource.GitBlob, "Definition at the supplied commit or tree", "Operation on that revision"),
             new("Task Server author check", RuntimeAssetSource.HostCopy, "File at ProjectDefinitionPath matching the approved plan SHA-256", "Author check plan"),
         ]);

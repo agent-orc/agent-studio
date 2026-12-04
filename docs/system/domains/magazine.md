@@ -99,6 +99,7 @@ The store is not proxied to a standalone Task Server.
 | `GET /api/magazine/{scope}/{slug}[?revision=n]` | `magazine.read` | The article with `body`, `bodyFormat: "markdown"`, `items`, `leadImportance`, `revision` (the one shown) and `currentRevision`. `ETag` is the current revision. |
 | `GET /api/magazine/{scope}/{slug}/history` | `magazine.read` | `{ scope, slug, currentRevision, revisions }`, newest first, without bodies. |
 | `PUT /api/magazine/{scope}/{slug}` | `magazine.write` | Upsert. The body is `{ title, summary, body, kind, persona?, personaId?, roleId?, sources?, items?, dailyContributions? }`. 201 on create, 200 on update. |
+| `POST /api/magazine/owner-notifications` | `magazine.read` and an authenticated Owner | Synchronize a browser with a batch of up to five in-app notices. The body is `{ clientId, displayed?, dismissed? }`. The response is `{ notices: [{ eventId, scope, slug, revision, title }] }`. |
 | `POST /api/magazine/{scope}/{slug}/pin` | `magazine.write` | `{ pinned }`, default `true`. |
 | `POST /api/magazine/{scope}/{slug}/archive` | `magazine.write` | `{ archived }`, default `true`. `false` restores the article. |
 
@@ -235,6 +236,22 @@ Issue stories, Feed notices and decision receipts can pass their
 for a link that always opens the latest version. The reader checks access
 through the existing Magazine API on every open, including reloads and browser
 history traversal. [Studio route formatter](../../../frontend/src/app/features/studio-shell/services/studio-route.ts)
+
+## Owner notifications
+
+The Studio shell polls for notices after an Owner signs in and after the
+browser reconnects. A notice uses the same event ID and revision as the
+owner-attention Feed row. **Open article** opens that revision. Opening or
+dismissing the toast leaves the published request open in the Feed and the
+decision in its protected workflow.
+
+Receipts are private to the account and stored under
+`.magazine/.owner-notifications/`. A browser leases up to five events at a
+time, then acknowledges the events it displayed. An unacknowledged lease can
+be recovered after one minute. Delivery and dismissal survive browser changes,
+and archived, cleared or superseded requests leave the active batch. A
+notification storage failure affects only synchronization. The next poll can
+retry from the existing event.
 
 ## Access
 

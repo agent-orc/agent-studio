@@ -31,21 +31,22 @@ public sealed partial class TaskServerStore
                 VALUES ($host)
                 UNION ALL SELECT host_id FROM physical_host_siblings
                            WHERE $includeSiblings AND physical_host_id = $host
-            ), occupancy(role, half_cores, legacy_grant, active_merge, attempt_id) AS (
-                SELECT 'coding', COALESCE(run.reservation_half_cores, $coding), 0, 0, run.id
+            ), occupancy(role, half_cores, legacy_grant, active_merge, attempt_id, active_author_check) AS (
+                SELECT 'coding', COALESCE(run.reservation_half_cores, $coding), 0, 0, run.id, 0
                   FROM leases l JOIN runs run ON run.id = l.run_id JOIN runners r ON r.id = l.runner_id
                  WHERE COALESCE(run.coding_host_id, r.host_id) IN hosts
                    AND l.status IN ('active', 'process-unknown')
                 UNION ALL
                 SELECT CASE WHEN a.status <> 'leased' OR a.expires_at <= $now THEN 'review-unknown' ELSE 'review' END,
-                       COALESCE(a.reservation_half_cores, $review), 0, 0, a.id
+                       COALESCE(a.reservation_half_cores, $review), 0, 0, a.id, 0
                   FROM review_attempts a
                  WHERE a.host_id IN hosts AND (a.status IN ('leased', 'process-unknown')
                     OR ($physical AND a.status = 'reported' AND a.cleaned_at IS NULL
                         AND EXISTS (SELECT 1 FROM physical_launch_grants WHERE attempt_id = a.id)))
                 UNION ALL
                 SELECT CASE WHEN a.state = 'live' THEN 'post' ELSE 'post-unknown' END,
-                       COALESCE(NULLIF(a.grant_half_cores, 0), $post), 0, 0, a.id
+                       COALESCE(NULLIF(a.grant_half_cores, 0), $post), 0, 0, a.id,
+                       a.state = 'live' AND EXISTS (SELECT 1 FROM author_checks c WHERE c.attempt_id = a.id)
                   FROM post_work_attempts a
                  WHERE a.host_id IN hosts AND (a.state = 'live' OR (a.contained_at IS NULL AND (a.state = 'revoked'
                     -- For author checks, a lost attempt with a receipt has passed the containment release policy.
@@ -59,7 +60,7 @@ public sealed partial class TaskServerStore
                             THEN 'gate' ELSE 'gate-unknown' END,
                        COALESCE(NULLIF(a.grant_half_cores, 0), $gate), a.grant_half_cores > 0,
                        s.subject_kind = 'merge' AND a.expires_at > $now
-                       AND a.state IN ('claimed','materializing','running','reporting','cleaning'), a.id
+                       AND a.state IN ('claimed','materializing','running','reporting','cleaning'), a.id, 0
                   FROM gate_attempts a JOIN gate_subjects s ON s.id = a.subject_id
                  WHERE a.host_id IN hosts AND a.cleaned_at IS NULL
                    AND a.state IN ('claimed','materializing','running','reporting','cleaning',
@@ -73,7 +74,8 @@ public sealed partial class TaskServerStore
                    COALESCE(sum(occupancy.half_cores), 0),
                    count(*) FILTER (WHERE active_merge) > 0,
                    COALESCE(sum(g.memory_bytes), 0), COALESCE(sum(g.tasks_max), 0),
-                   count(*) FILTER (WHERE g.attempt_id IS NULL)
+                   count(*) FILTER (WHERE g.attempt_id IS NULL),
+                   count(*) FILTER (WHERE active_author_check) > 0
               FROM occupancy LEFT JOIN physical_launch_grants g ON g.attempt_id = occupancy.attempt_id;
             """, transaction, ("$host", hostId), ("$now", Iso(UtcNow)), ("$includeSiblings", includeSiblings),
             ("$coding", PhysicalHostReservationPolicy.LegacyCodingHalfCores),
@@ -85,7 +87,7 @@ public sealed partial class TaskServerStore
         await reader.ReadAsync(ct);
         return new(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3),
             reader.GetInt32(4), reader.GetInt64(5), reader.GetBoolean(6),
-            reader.GetInt64(7), reader.GetInt64(8), reader.GetInt32(9));
+            reader.GetInt64(7), reader.GetInt64(8), reader.GetInt32(9), reader.GetBoolean(10));
     }
 
     private static async Task ValidatePhysicalReservationUpdateAsync(SqliteConnection connection,

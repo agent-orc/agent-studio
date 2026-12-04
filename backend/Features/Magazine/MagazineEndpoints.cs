@@ -64,6 +64,30 @@ public static class MagazineEndpoints
             });
         }).WithMetadata(new MagazineReadRoute());
 
+        app.MapPost("/api/magazine/owner-notifications", (HttpContext context, MagazineOwnerNotifications.SyncRequest request,
+            MagazineOwnerNotifications notifications, ILogger<MagazineOwnerNotifications> logger) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
+                || context.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access
+                || access.TaskServerRole() != StudioRoles.Owner)
+                return Error(StatusCodes.Status403Forbidden, "magazine-owner-required", "Sign in as an owner to receive notices.");
+            if (!MagazineOwnerNotifications.IsValid(request))
+                return Error(StatusCodes.Status400BadRequest, "magazine-notification-request-invalid",
+                    "Provide a client ID and a bounded list of notification acknowledgements.");
+
+            try
+            {
+                return Results.Ok(new { notices = notifications.Sync(context, human.Session.UserId, request) });
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+            {
+                logger.LogWarning(exception, "Magazine owner notifications are unavailable.");
+                return Error(StatusCodes.Status503ServiceUnavailable, "magazine-notifications-unavailable",
+                    "Magazine notifications are temporarily unavailable.");
+            }
+        }).WithMetadata(new MagazineReadRoute()).RequirePermission(IamPermissions.MagazineRead);
+
         app.MapGet("/api/magazine/{scope}/{slug}", (HttpContext context, string scope, string slug, int? revision,
             MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
         {

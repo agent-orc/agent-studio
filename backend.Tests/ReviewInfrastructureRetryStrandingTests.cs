@@ -855,22 +855,27 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         var attempt = SeedReviewAttempt(factory.Services);
         if (settingsWrite)
         {
-            await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
-            factory.Services.GetRequiredService<ProjectSettingsService>().SetPipelineStep(ProjectName,
-                "aspect-code-quality", new() { CliType = "codex", Model = ModelIds.Gpt6Sol });
+            await RegisterReviewerAsync(http, RunnerId, Instance, "review-host",
+                new Contract.AdvertisedCapabilityDto(
+                    Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt6Sol), "model-acceptance", "ready"));
+            using var savedFinder = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
+                new SetPipelineStepRequest { StepId = "aspect-code-quality", CliType = CliTypes.Codex, Model = ModelIds.Gpt6Sol });
+            Assert.True(savedFinder.IsSuccessStatusCode, await savedFinder.Content.ReadAsStringAsync());
+            var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+            ReviewRepositoryCompatibilityFixture.AssertRead(authority.GetReview(attempt)!.Subject.Plan!, "nextField");
+
             using var saved = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
                 new SetPipelineStepRequest
                 {
                     StepId = Contract.ReviewFindingVerificationPolicy.StepId, Enabled = true,
-                    CliType = "codex", Model = ModelIds.Gpt6Sol,
+                    CliType = CliTypes.Codex, Model = ModelIds.Gpt6Sol,
                 });
             Assert.True(saved.IsSuccessStatusCode, await saved.Content.ReadAsStringAsync());
-            var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
             var plan = authority.GetReview(attempt)!.Subject.Plan!;
             ReviewRepositoryCompatibilityFixture.AssertRead(plan, "nextField");
             var finder = Assert.Single(plan.Commands, command => command.Aspect == "code-quality");
             Assert.Equal(ModelIds.Gpt6Sol, finder.Model);
-            Assert.Equal(new Contract.ReviewFindingVerifierRoute("codex", ModelIds.Gpt6Sol, "medium", true),
+            Assert.Equal(new Contract.ReviewFindingVerifierRoute(CliTypes.Codex, ModelIds.Gpt6Sol, "medium", true),
                 finder.FindingVerifier);
 
             using var cleared = await http.PutAsJsonAsync($"/api/projects/{ProjectName}/pipeline-step",
@@ -1100,7 +1105,8 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         return claim.Attempt.AttemptId;
     }
 
-    private async Task RegisterReviewerAsync(HttpClient http, string runner, string instance, string host)
+    private async Task RegisterReviewerAsync(HttpClient http, string runner, string instance, string host,
+        params Contract.AdvertisedCapabilityDto[] additionalCapabilities)
     {
         (await http.PutAsJsonAsync($"/api/v1/runners/{runner}",
             new Contract.RegisterRunnerRequest(runner, host, instance, "1.0.0",
@@ -1108,7 +1114,7 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         (await http.PutAsJsonAsync($"/api/v1/runners/{runner}/capabilities", new Contract.CapabilityAdvertisementRequest(
             runner, instance, Contract.CapabilityProtocol.CurrentSchemaVersion,
             _time.GetUtcNow().UtcDateTime, 300, 1,
-            [new Contract.AdvertisedCapabilityDto(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")])))
+            [new(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready"), .. additionalCapabilities])))
             .EnsureSuccessStatusCode();
     }
 
