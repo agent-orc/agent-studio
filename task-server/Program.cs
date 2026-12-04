@@ -60,7 +60,9 @@ builder.Services
     {
         if (!string.IsNullOrWhiteSpace(configuration["ARCHIVE_PATH"]))
             options.RetentionArchivePath = configuration["ARCHIVE_PATH"];
-    });
+    })
+    .Validate(options => options.ModelCallDetailRetentionDays is >= 30 and <= 365,
+        "TaskServer model call detail retention must be between 30 and 365 days.");
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton(new HostQuotaCoordinator(
     builder.Configuration.GetValue<int?>("Quota:TtlSeconds") ?? HostQuotaCoordinator.DefaultTtlSeconds));
@@ -91,6 +93,7 @@ builder.Services.AddSingleton<IResultFinalizationSummaryGenerator, ApplicationRe
 builder.Services.AddSingleton<TaskServerStore>();
 builder.Services.AddSingleton<ITokenPricing, TokenEconomyPriceProvider>();
 builder.Services.AddSingleton<ModelCallStore>();
+builder.Services.AddHostedService<ModelCallRetentionService>();
 builder.Services.AddSingleton<ArtifactChunkStore>();
 builder.Services.AddSingleton<AgentStudio.TaskServer.AttemptCredentials.IAttemptRootSecretStore>(services =>
 {

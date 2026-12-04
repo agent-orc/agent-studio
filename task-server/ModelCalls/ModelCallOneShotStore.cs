@@ -89,6 +89,9 @@ internal sealed partial class ModelCallStore
         {
             await using var connection = await OpenAsync(ct);
             using var transaction = connection.BeginTransaction();
+            var scope = OneShotScope(authority.Workspace, authority.Project);
+            if (delivery.FinishedAtMs < await ReadSealedBeforeAsync(connection, transaction, ct, scope))
+                return new("replayed");
             await using (var lookup = Command(connection, transaction,
                 "SELECT delivery_hash FROM one_shot_execution WHERE id = $id;", ("$id", id)))
             {
@@ -119,7 +122,6 @@ internal sealed partial class ModelCallStore
                 ("$usage", delivery.TurnUsage is null ? null : JsonSerializer.Serialize(delivery.TurnUsage))))
                 await execution.ExecuteNonQueryAsync(ct);
 
-            var scope = OneShotScope(authority.Workspace, authority.Project);
             await using (var import = Command(connection, transaction, """
                 INSERT INTO model_call_import (workspace_id, project_id, fingerprint, first_received_ms, actor_id)
                 VALUES ($workspace, $project, $id, $received, $actor);

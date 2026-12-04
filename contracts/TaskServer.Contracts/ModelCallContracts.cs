@@ -31,7 +31,7 @@ public sealed record ModelCallProviderPoints(decimal Amount, string Unit);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record ModelCallWaitEvidence(string Operation, string ObservedStepDigest, string EvidenceRevisionDigest);
 
-public sealed record HistoricalModelCallAck(int Inserted, int Revised, int Replayed, int Aliased);
+public sealed record HistoricalModelCallAck(int Inserted, int Revised, int Replayed, int Aliased, int Expired = 0);
 
 public sealed record ModelCallTotals(
     long Calls, long Tokens, long Waits, long StatusChecks,

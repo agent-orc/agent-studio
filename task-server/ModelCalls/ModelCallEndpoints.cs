@@ -189,6 +189,74 @@ internal static class ModelCallEndpoints
             .RequireTaskServerScope(TaskServerScopes.Management)
             .RequireStudioRole(StudioUserRoles.Operator);
 
+        app.MapPost("/api/v1/management/model-calls/{project}/backfill",
+            async (HttpContext http, string project, ModelCallBackfillBatch batch, TaskServerStore tasks,
+                ModelCallStore ledger, CancellationToken ct) =>
+                await TaskServerEndpoints.InvokeAsync(async () =>
+                {
+                    var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct, import: true);
+                    tasks.RequireWritable();
+                    return await ledger.StageBackfillAsync(scope, batch, ct);
+                }))
+            .RequireTaskServerScope(TaskServerScopes.Management)
+            .RequireStudioRole(StudioUserRoles.Operator);
+
+        app.MapGet("/api/v1/management/model-calls/{project}/backfill",
+            async (HttpContext http, string project, long fromMs, long untilMs, TaskServerStore tasks,
+                ModelCallStore ledger, CancellationToken ct) =>
+                await TaskServerEndpoints.InvokeAsync(async () =>
+                {
+                    var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct, import: true);
+                    return await ledger.AuditBackfillAsync(scope, fromMs, untilMs, ct);
+                }))
+            .RequireTaskServerScope(TaskServerScopes.Management)
+            .RequireStudioRole(StudioUserRoles.Operator);
+
+        calls.MapGet("/archive",
+            async (HttpContext http, string project, long dayMs, TaskServerStore tasks,
+                ModelCallStore ledger, CancellationToken ct) =>
+                await TaskServerEndpoints.InvokeAsync(async () =>
+                {
+                    var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
+                    return await ledger.ReadArchiveAsync(scope, dayMs, ct);
+                }));
+
+        calls.MapGet("/archive/cards/{card}",
+            async (HttpContext http, string project, string card, TaskServerStore tasks,
+                ModelCallStore ledger, CancellationToken ct) =>
+                await TaskServerEndpoints.InvokeNullableAsync(async () =>
+                {
+                    var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct);
+                    var task = await tasks.GetTaskAsync(scope.ProjectId, card, ct);
+                    return task is null ? null : await ledger.ReadArchivedCardAsync(scope, task.TaskId, ct);
+                }));
+
+        app.MapPost("/api/v1/management/model-calls/{project}/archive/repair-price",
+            async (HttpContext http, string project, ModelCallRollupPriceRepair repair, TaskServerStore tasks,
+                ModelCallStore ledger, CancellationToken ct) =>
+                await TaskServerEndpoints.InvokeAsync(async () =>
+                {
+                    var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct, import: true);
+                    tasks.RequireWritable();
+                    return await ledger.RepairArchivePriceAsync(scope, repair, ct);
+                }))
+            .RequireTaskServerScope(TaskServerScopes.Management)
+            .RequireStudioRole(StudioUserRoles.Operator);
+
+        app.MapPost("/api/v1/management/model-calls/{project}/erase",
+            async (HttpContext http, string project, ModelCallProjectErasure request, TaskServerStore tasks,
+                ModelCallStore ledger, CancellationToken ct) =>
+                await TaskServerEndpoints.InvokeAsync(async () =>
+                {
+                    var (scope, _) = await RequireProjectAccessAsync(http, tasks, project, ct, import: true);
+                    tasks.RequireWritable();
+                    if (StudioEndpoints.StudioSessionToken(http) is null)
+                        throw new StudioAuthenticationException("authentication-required", "An owner session is required for erasure.");
+                    return await ledger.EraseProjectAsync(scope, request, ct);
+                }))
+            .RequireTaskServerScope(TaskServerScopes.Management)
+            .RequireStudioRole(StudioUserRoles.Owner);
+
         app.MapPost("/api/v1/management/model-calls/{project}/historical-import",
             async (HttpContext http, string project, HistoricalModelCallBatch batch, TaskServerStore tasks,
                 ModelCallStore ledger, CancellationToken ct) =>
