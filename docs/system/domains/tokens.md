@@ -31,6 +31,38 @@ known token subtotals. Otherwise output already includes reasoning. A
 response's exact token total remains null until both prompt and output are
 known, and the query counts such responses as incomplete usage.
 
+The multidimensional Explorer reads
+`GET /api/v1/projects/{project}/model-calls/explore`. It accepts `group`
+(`card`, `host`, `model`, `level`, `step`, `cause`, `kind`, or
+`cardClass`), exact filters for those dimensions, and `rank=tokens|usd`.
+The top 100 groups and an additive Other subtotal reconcile to the scope.
+`series=true` returns occupied time buckets aligned to the start of the
+window. Supply the returned bucket offset as `bucket` to drill into that
+part of the source window. Adding a group filter, then `card` and `run`,
+leads to the same call facts and cursor pagination. Unknown values stay
+explicit. Detail retention appears as `detailFromMs`.
+
+Explorer reads return a project snapshot token. Pass it as `snapshot` on
+comparison, drill-down, receipt and scenario reads for a consistent view.
+A changed ledger or detail cutoff returns HTTP 409. Refresh the scope to
+use the current revision. A URL captures the window, filters, snapshot and
+selection. Saved scopes are browser-local and load current ledger data.
+Period comparisons use equally long UTC windows. Model comparisons reuse
+the same window and filters, including level and card class. Provider points
+are counted by observed native unit, independently of priced coverage.
+
+`POST /api/v1/projects/{project}/model-calls/what-if` applies the same
+scope and accepts `removeWaiting`, a `linkedResponse`, and an optional
+`targetModel` or `targetLevel`. It evaluates up to 50,000 responses
+with a ten-second computation budget. Waiting and status removal overlaps
+with linked round removal by call ID. The linked response must belong to
+a recorded finding or concern round in scope. Responses with the same
+task, triggering decision and round are removed once, including related
+verification responses where explicitly linked. Model and level comparisons
+hold counters and request evidence fixed. The USD delta compares prices
+known on both sides, plus priced removals. Unsplit usage, expired details
+and points are excluded from scenario estimates.
+
 Compose browser reads and imports require a signed-in Studio user. The Task
 Server resolves the project name or ID and checks the canonical project ID
 against the user's grants. Installation owners can access every project.

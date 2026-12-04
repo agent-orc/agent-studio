@@ -11,6 +11,7 @@ import {
 import { NgTemplateOutlet } from '@angular/common';
 import { Observable, Subscription } from 'rxjs';
 import { LoadingSurfaceComponent } from '@studio/ui';
+import { modelCallLink } from '../../../tokens/model-call-navigation';
 import { formatCompactTokens } from '../../../tokens/token-number-format.util';
 import { TaskService } from '../../../../services/task.service';
 import type { ProjectExpensiveJob, ProjectJobTokenDetail, ProjectPipelineCostTimeline, ProjectTokenCategory, ProjectTokenDataFreshness, ProjectTokenHeatmap, ProjectTokenHeatmapJob, ProjectTokenUsageSummary } from '../../../../features/project-token-usage';
@@ -78,6 +79,7 @@ export class ProjectTokenUsagePanelComponent {
   private readonly jobs = inject(TaskService);
 
   readonly projectName = input.required<string>();
+  readonly modelCallsHref = computed(() => modelCallLink(this.projectName()));
 
   readonly readState = signal<Record<ReadSection, ReadState>>({
     summary: 'loading', heatmap: 'loading', expensive: 'loading', 'pipeline-cost': 'loading',

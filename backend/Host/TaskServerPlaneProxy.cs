@@ -93,6 +93,10 @@ public static class TaskServerPlaneProxy
                 (HttpContext context) => ForwardAsync(context, clientName))
             .WithMetadata(TaskServerPlaneProxyEndpoint.Instance)
             .RequirePermission(IamPermissions.ProjectRead);
+        app.MapPost("/api/v1/projects/{project}/model-calls/what-if",
+                (HttpContext context) => ForwardAsync(context, clientName))
+            .WithMetadata(TaskServerPlaneProxyEndpoint.Instance)
+            .RequirePermission(IamPermissions.ProjectRead);
     }
 
     public static bool MapTaskServerPlaneProxy(this WebApplication app)
