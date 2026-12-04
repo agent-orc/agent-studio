@@ -49,7 +49,9 @@ Per million tokens, standard short-context tariff (up to 272K input):
 | `gpt-6.2-astra` | 8.00 | 0.40 | 10.00 | 40.00 |
 
 The long-context tariff above 272K input (Sol 4 / 0.20 / 5 / 15, Astra
-16 / 0.80 / 20 / 60) is recorded in the price note only. The Ultrafast
+16 / 0.80 / 20 / 60) is recorded in the price note only. An explicit request above
+272K on a Studio short-context listing (GPT-6.2, GPT-6.1 Sol, GPT-6 Sol) remains
+`unsupported-long-context`. The Ultrafast
 multiplier of 3x the standard rate through 2027-02-28 requires service-tier
 evidence. Each note also states the Codex credit rate,
 list price x `TokenEconomyPriceProvider.CodexCreditsPerUsd` (25). Studio has no
@@ -78,7 +80,8 @@ standard-tier, short-context list-price estimate.
   short-context estimate described by the note. They do not claim that no
   request crossed 272K.
 - The model-call ledger prices only calls with a recorded `standard` service
-  tier. Historical import rejects any other tier, and live capture records no
+  tier. Historical import accepts any well-formed tier; a call with another
+  tier stays unpriced as `unsupported-service-tier`. Live capture records no
   tier, so those calls stay `unknown-service-tier`. No Fast or Ultrafast
   multiplier is applied anywhere.
 
@@ -106,7 +109,10 @@ release dates from the [API changelog](https://developers.openai.com/api/docs/ch
 | `gpt-6-sol` | 2026-09-22 | 2.00 | 0.20 | 2.50 | 10.00 |
 
 Long context above 272K input: GPT-6.1 Sol 4 / 0.20 / 5 / 15, GPT-6 Sol
-4 / 0.40 / 5 / 15. Every other local seed is used only while the pinned
+4 / 0.40 / 5 / 15. These listings price aggregates only. A call with request-size
+evidence (`ITokenPricing.EstimateCall`, used by the model-call ledger and
+calculate items with call evidence) resolves against the published entry, so
+its dated prompt-size tier and cache-retention rates still apply above 272K. Every other local seed is used only while the pinned
 package has no entry for its id. Rows already saved at 0 USD are repriced
 by readers that recompute unpriced calls; the stored receipt keeps its
 values until its attempt is written again.
@@ -251,6 +257,36 @@ no-price behavior, selection by run timestamp, and the configured provider
 identity. The adapter also preserves the four effective rates, source, and
 effective date returned to the shared calculation modal. Aggregator tests cover
 the shared consumers.
+
+## Model call pricing and repair
+
+The Model Calls ledger and the shared pricing calculation use
+`ITokenPricing.EstimateCall` for observed responses. To calculate the
+breakdown of one request, supply `recordedAt`, the inclusive `promptTokens`,
+the disjoint input/output/cache counters and `callEvidence` with the
+observed `serviceTier`. An optional `requestStartedAt` in that evidence
+takes precedence over the response timestamp. `cacheWritePolicy` uses the
+native duration, such as `30m` or `12h`. A null cache read counter is distinct
+from an explicit zero. The existing scalar calculation is still available for
+aggregate receipts.
+
+Resolved call evidence includes the dated tariff interval, date basis,
+inclusive prompt size and applied tier, catalog revision, service tier, and
+the effective component rates and exact decimal amounts. The ledger sums
+fixed-scale USD. Reasoning is already included in output. List-price totals
+are separate from observed response-attributable provider points and their
+native units. A response without point evidence has status `unknown`.
+
+The Task Server accepts price repair at
+`POST /api/v1/management/model-calls/{project}/{id}/repair-price`. The operator
+or an unattended model-call importer submits `usageRevision` and
+`expectedPriceRevision`. The server recalculates the saved counters through
+its installed catalog. It appends a changed price and advances the pointer in
+one transaction. An identical recalculation leaves the revision unchanged,
+and retrying a committed repair returns its recorded revision. The scoped
+detail route accepts both `usageRevision` and `priceRevision` to retrieve the
+price used by a published view. The initial price for a usage revision is
+number 1.
 
 ## Updating the exact package pin
 

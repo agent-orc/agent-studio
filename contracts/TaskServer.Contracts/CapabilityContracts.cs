@@ -133,6 +133,8 @@ public sealed record CapabilityAdvertisementRequest(
     RunnerReleaseIdentityDto? Release = null,
     int? CredentialHealthVersion = null)
 {
+    public string? CheckoutReadProbeToken { get; init; }
+
     [JsonConstructor]
     public CapabilityAdvertisementRequest(
         string runnerId, string instanceId, int schemaVersion, DateTime advertisedAt,

@@ -26,7 +26,7 @@ if [[ -z "${PW_E2E_PROFILE:-}" ]]; then
       *reviewer-role.networked-https.spec.ts*) PW_E2E_PROFILE=networked-https ;;
       *terminal-sign-in.networked-https.spec.ts*|*operator-batch.networked-https.spec.ts*) PW_E2E_PROFILE=networked-https ;;
       *owner-second-factor-human-pace.spec.ts*) PW_E2E_PROFILE=networked-https ;;
-      *owner-bootstrap-networked-https.spec.ts*) PW_E2E_PROFILE=networked-https ;;
+      *owner-bootstrap-networked-https.spec.ts*|*magazine/owner-notification.spec.ts*) PW_E2E_PROFILE=networked-https ;;
       *networked-project-checkout.spec.ts*) PW_E2E_PROFILE=networked-checkout ;;
       *product-card-detail.spec.ts*) PW_E2E_PROFILE=networked-https-demo ;;
       *studio-op-operator-cli.spec.ts*) PW_E2E_PROFILE=operator-cli ;;

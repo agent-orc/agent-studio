@@ -2,7 +2,13 @@ namespace AgentStudio.TaskServer;
 
 internal static class ModelCallSchema
 {
-    internal const int Version = 2;
+    internal const int Version = 3;
+
+    public const string AddPricingFacts = """
+        ALTER TABLE model_call_revision ADD COLUMN pricing_facts TEXT;
+        ALTER TABLE model_call_revision ADD COLUMN catalog_revision TEXT;
+        ALTER TABLE model_call_revision ADD COLUMN current_price_revision INTEGER;
+        """;
 
     public const string Create = """
         CREATE TABLE IF NOT EXISTS model_call_import (
@@ -51,6 +57,19 @@ internal static class ModelCallSchema
             price_evidence TEXT,
             PRIMARY KEY (call_id, revision)
         );
+        CREATE TABLE IF NOT EXISTS model_call_price_repair (
+            call_id TEXT NOT NULL,
+            usage_revision INTEGER NOT NULL,
+            price_revision INTEGER NOT NULL CHECK (price_revision > 1),
+            received_ms INTEGER NOT NULL,
+            actor_id TEXT NOT NULL,
+            catalog_revision TEXT NOT NULL,
+            price_status TEXT NOT NULL,
+            usd_nanos INTEGER,
+            price_evidence TEXT,
+            PRIMARY KEY (call_id, usage_revision, price_revision),
+            FOREIGN KEY (call_id, usage_revision) REFERENCES model_call_revision (call_id, revision)
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS model_call_alias (
             workspace_id TEXT NOT NULL,
             project_id TEXT NOT NULL,

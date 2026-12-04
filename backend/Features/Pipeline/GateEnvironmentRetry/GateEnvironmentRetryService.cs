@@ -693,10 +693,10 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 LastAttemptAt = host.LastAttemptAt ?? withoutReview.LastAttemptAt,
             };
         }
-        var blocker = ParkedBlockerMarker.TryRead(job.FolderPath);
         withoutReview = withoutReview with
         {
-            HumanHold = IsReplayHeld(blocker, withoutReview.GateEvidenceFailure),
+            HumanHold = IsReplayHeld(ParkedBlockerMarker.TryRead(job.FolderPath),
+                withoutReview.GateEvidenceFailure, status?.Failure?.Code),
         };
         return new GateEnvironmentRetryEvaluation(
             withoutReview with
@@ -1014,7 +1014,10 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             deliverySha,
             source,
             rung,
-            evidenceReplay
+            isOperator && evaluation.MergeStep?.FailureCode == AcceptedIntegrationFailureCodes.GitCommandTimeout
+                ? $"Operator retried integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} "
+                  + "after a Git command timeout, reusing review clearance."
+                : evidenceReplay
                 ? $"Replaying the integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} "
                   + "after inconclusive gate evidence, reusing the passed review."
                 : isOperator
@@ -1357,11 +1360,14 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         return text.Length <= 240 ? text.TrimEnd('.') : text[..237] + "...";
     }
 
-    private static bool IsReplayHeld(ParkedBlockerRecord? blocker, bool gateEvidenceFailure)
+    private static bool IsReplayHeld(ParkedBlockerRecord? blocker, bool gateEvidenceFailure, string? failureCode)
         => blocker is not null
            && blocker.BlockerType != GateFailureParkCategories.EnvironmentExhausted
            && !(gateEvidenceFailure && blocker.BlockerType == GateFailureParkCategories.Undecidable
-                && blocker.Cause == LaneChangeCauses.AcceptanceIntegrationFailed);
+                && blocker.Cause == LaneChangeCauses.AcceptanceIntegrationFailed)
+           && !(failureCode == AcceptedIntegrationFailureCodes.GitCommandTimeout
+                && blocker.BlockerType == AcceptedIntegrationFailureCodes.GitCommandTimeout
+                && blocker.Cause is LaneChangeCauses.AcceptanceIntegrationFailed or LaneChangeCauses.ReviewVerdict);
 
     private static string EvaluationSubjectKey(GateEnvironmentRetryEvaluation evaluation)
         => $"gate-environment:{evaluation.Subject?.RunAttemptId}:{evaluation.DeliverySha}:"

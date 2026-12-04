@@ -97,8 +97,10 @@ subject and any due infrastructure retry, and releases the reservation when
 the claim has yet to deliver the plan. An inventory that declares required
 classes but fails validation, for example with an invalid selector or a routine
 suite that the project definition does not resolve, holds the same way instead of
-dropping its required checks with a warning. The hold digest covers the inventory
-and the project definition, so repairing either one counts as a new revision.
+dropping its required checks with a warning. A missing, unreadable or invalid project
+definition also starts a hold for declared required classes, with capability
+`review-base:project-definition`. The hold digest covers the inventory and the
+project definition, so repairing either one counts as a new revision.
 Unchanged inventory, project definition and reader version
 skip plan construction on claim polls and retry ticks. An unavailable inventory
 keeps an existing hold in place.
@@ -111,8 +113,8 @@ repeats the required capability for that attempt.
 
 Operations groups affected cards by the required capability, with the Task
 Server as the repair owner. On a reader upgrade or an inventory revision,
-the existing builder must enforce the checks from the same inventory snapshot
-it used to evaluate compatibility for the still-current delivery. A fallback
+the existing builder must resolve suites and enforce their checks using the
+inventory and definition text captured for the same revision. A fallback
 verify plan leaves the hold in place until a valid project definition is available.
 An eligible pending attempt keeps its identity and freezes the resulting
 plan. A scheduled infrastructure retry creates one linked successor. A new

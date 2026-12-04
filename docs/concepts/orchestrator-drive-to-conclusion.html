@@ -398,6 +398,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4652-review-checkout-host-exclusion">
+          <td>2026-11-30</td>
+          <td><code>AGT-4652</code><br><span class="small">review-checkout-host-exclusion</span></td>
+          <td>No CLI crashed. 17 KORI reviews settled as <code>ReviewInfra / ReviewerCheckoutReadUnavailable</code> in the Codex visual review, the last at 15:10 UTC. Their retry attempts stayed pending in Auto Review for up to 19 h while KORI slots were idle.</td>
+          <td>All three KORI review containers register the host ID <code>kori-docker</code>, so the chain's host exclusion refused every KORI executor and never lifted. Visual review opens screenshot files but did not require the checkout-read proof, so it ran on Codex on hosts whose sandbox cannot start.</td>
+          <td>The failed host stays excluded until a daemon advertises a successful sandbox probe using a token the authority issued after the failure. The daemon can then take the pending retry on its next claim. Visual review on Codex requires the proof. The KORI container profile from AGT-4429 was not yet effective: the operator still has to apply and probe it.</td>
+        </tr>
         <tr id="case-agt-4480-command-receipt">
           <td>2026-11-30</td>
           <td><code>AGT-4480</code><br><span class="small">command-receipt-before-settlement</span></td>
@@ -617,6 +624,13 @@
           <td>No CLI crashed. Delivery <code>5f9803b43</code> passed every review aspect, but its review ran its own six build-tests steps instead of deferring them to the batch gate. The card stayed in Auto Review without an owner. The stranding watchdog re-entered the batch, admission refused it with "Batch admission failed: BuildTestNotDeferred.", and after about 70 minutes the card escalated with "Auto Review had no active owner". Moving it back to Auto Review repeated the cycle three times that day. Terminal at discovery: Escalated.</td>
           <td>The watchdog's recovery for any passed review was "resume integration, else re-enter the batch". A non-deferred pass without a delivery settlement record (for example settled while the card was outside Auto Review) could not resume, and the batch never admits a review that ran its own build and tests. The plan also named no rule for most non-deferral cases, so the card could not show why.</td>
           <td>A passed review that ran its own build and tests now takes the per-task route: integration with the review's journaled verdicts, rebuilding a missing settlement record with the settlement gate policy, or a re-planned review when no recorded verdict admits it. The receipt and the batch gate state name the rule and the route. Every non-deferring plan records its rule. The route is tried once per lane visit; if it does not hold, the card escalates with the reason.</td>
+        </tr>
+        <tr id="case-integration-git-command-timeout">
+          <td>2026-11-29 to 2026-11-30</td>
+          <td><code>AGT-4416</code>, <code>AGT-4599</code>, <code>AGT-4537</code><br><span class="small">integration-git-command-timeout (fix <code>AGT-4624</code>)</span></td>
+          <td>Git timed out during a net-change fast-forward and two direct merges. Host load was 100 to 250 on 12 cores. The reviewed deliveries reached Escalated, and each needed another operator round, coding run and review.</td>
+          <td>A single 30-second timeout reached the terminal merge path as a generic integration error.</td>
+          <td>The integration retries the timed-out command with longer bounds and backoff, including merge parent verification after a completed merge and the merge-base lookup in conflict fallback. An exhausted retry budget parks with the command, duration and host load. Retry integration replays the same passed delivery.</td>
         </tr>
         <tr id="case-agt-4593-result-push-rejections">
           <td>2026-11-29</td>
@@ -3840,6 +3854,13 @@
           <td>The deployed Task Server reader rejected the required test selector in the repository inventory.</td>
           <td>The three attempts remained terminal without successors in the export. Review planning now retains the retry and releases undelivered claims when a required class selector is unsupported or invalid, or when its routine suite does not resolve. A held attempt waits for Fast selection before probing compatibility again.</td>
         </tr>
+        <tr id="case-agt-4631-review-definition-snapshot">
+          <td>2026-12-03</td>
+          <td><code>AGT-4631</code><br><span class="small">review-definition-snapshot</span></td>
+          <td>Review hand-out could lease a fallback plan without the required tests. A temporary project definition could also substitute a test invocation while a hold was being cleared.</td>
+          <td>The fallback skipped the inventory reader, and suite resolution reopened the project definition after its revision was captured.</td>
+          <td>In regression tests, an unresolved suite or unavailable definition leaves the claim pending without a lease and preserves the scheduled retry. Repair allows one successor and hands out the required checks from the captured definition.</td>
+        </tr>
         <tr id="case-decision-desk-magazine-integration">
           <td>2026-11-29</td>
           <td><code>AGT-4305</code><br><span class="small">decision-desk-magazine-integration</span></td>
@@ -3853,6 +3874,13 @@
           <td>No CLI crash was reported. The merge record said failed, and the newest gate log reported <code>Ok</code>. Both cards reached <code>5e-escalated</code>.</td>
           <td>The router sent inconclusive evidence to a human hold, which refused Retry integration.</td>
           <td>AGT-4615 gives the same reviewed delivery one automatic integration replay. The receipt spends the budget when a subsequent merge completion is recorded, so a stop before the merge leaves the replay due. If the evidence remains inconclusive, the card parks with the record and log named and offers Retry integration when the delivery has a passed review.</td>
+        </tr>
+        <tr id="case-parked-integration-review-authority">
+          <td>2026-12-03</td>
+          <td><code>AGT-4637</code><br><span class="small">parked-integration-review-authority</span></td>
+          <td>The inconclusive gate reached <code>5e-escalated</code>. A review lookup could fail while routing the park, or a later review could overturn an earlier pass. No CLI crash was reported.</td>
+          <td>A park could keep offering Retry integration after a newer failing review, even though the endpoint refused it.</td>
+          <td>The card checks the latest review for the current delivery. The Git index refreshes the projection when the answer changes. A recovered lookup can offer Retry integration again, and an overturned pass withdraws it.</td>
         </tr>
         <tr id="case-review-verdicts-on-missing-report">
           <td>2026-11-29</td>
@@ -4277,6 +4305,13 @@
           <td>At 20:25Z, 69 ReviewReport decisions remained in application and dependency holds kept all 36 Ready cards from being claimed. The coding daemon exited twice with status 4. After the Task Server restart the recovery log showed a superseded occurrence. The final state of the affected deliveries is unknown.</td>
           <td>An integration wait could retain the application and card gates indefinitely. A failed queue admission read could also end the project drain with pending deliveries still assigned to it. The 15-minute completed auto-push sweep read the integration projection once per eligible card.</td>
           <td>Application waits release their gates after 30 seconds and replay the recorded decision. Recovery logs its backlog each pass, and pipeline health raises an alarm after 30 minutes without a recorded application result. The lane retries failed admission reads and recovers previously enqueued deliveries into the next eligible train. Auto-push reads the integration projection once per sweep.</td>
+        </tr>
+        <tr id="case-agt-4701-integration-reservation-cycle">
+          <td>2026-12-03</td>
+          <td><code>AGT-4701</code><br><span class="small">integration reservation cycle</span></td>
+          <td>Six deliveries waited behind AGT-4449. Its engine occurrence remained <code>applying</code> and the delivery was absent from the integration queue. No coding CLI crashed.</td>
+          <td>The receipt still reserved the shared file. Serial recovery waited on AGT-4298 before reaching the reserving card. The lane repeated Git eligibility checks once per second.</td>
+          <td>The operator disabled the stale reservation and the lane head started one second later. The lane now requeues admitted owners from their durable settlement before selecting a delivery. Live holds are logged on change and alarm after 30 minutes. Engine completion acknowledges the durable decision before background application.</td>
         </tr>
       </tbody>
     </table>

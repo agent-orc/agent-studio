@@ -1570,15 +1570,18 @@ public sealed class TaskIntegrationStatusService
             // could answer is a host fault, not a verdict on the delivery.
             // 2 November 2026: a fetch refused for a missing credential is the
             // same kind of host fault and waits on the same bounded replay.
+            // Integration command timeouts already spent their automatic retries.
             if (failure.Code is AcceptedIntegrationFailureCodes.GateEnvironmentFailure
                 or AcceptedIntegrationFailureCodes.GateInterrupted
                 or AcceptedIntegrationFailureCodes.GitCredentialUnavailable
+                or AcceptedIntegrationFailureCodes.GitCommandTimeout
                 or AcceptedIntegrationFailureCodes.ReviewedAttributionPending)
             {
                 var prefix = failure.Code switch
                 {
                     AcceptedIntegrationFailureCodes.GateInterrupted => "gate interrupted",
                     AcceptedIntegrationFailureCodes.GitCredentialUnavailable => "git credential unavailable",
+                    AcceptedIntegrationFailureCodes.GitCommandTimeout => "integration environment",
                     AcceptedIntegrationFailureCodes.ReviewedAttributionPending => "reviewed attribution pending",
                     _ => "gate environment",
                 };
@@ -1597,6 +1600,9 @@ public sealed class TaskIntegrationStatusService
                         Stage = failedStep?.StepId,
                         EvidenceExcerpt = evidenceExcerpt,
                         RebaseRecoveryAvailable = failure.RebaseRecoveryAvailable,
+                        ReplayAvailable = failure.ReplayAvailable,
+                        FailureClass = failure.FailureClass,
+                        FailureSignature = failure.FailureSignature,
                     },
                 };
             }
@@ -1757,27 +1763,17 @@ public sealed class TaskIntegrationStatusService
                 if ((triage.CanReplayEvidence || (triage.Class == Pipeline.GateFailureClasses.Undecidable && repeatsRetryablePark))
                     && AcceptedIntegrationFailurePolicy.Classify(step.Status, step.Verdict, triage.ReasonLine,
                         step.VerdictSummary, AcceptedIntegrationFailureCodes.GateEvidenceUndecidable) is { } evidenceFailure)
-                {
-                    var passedReview = _attemptAuthority is not null
-                        && GateEnvironmentRetryService.HasPassedReview(_attemptAuthority, _logger, job.Key ?? job.TaskKey,
-                            GateFailureRouter.DeliverySha(job)).Passed;
-                    mergeFailure = evidenceFailure with { ReplayAvailable = passedReview };
-                }
+                    mergeFailure = evidenceFailure;
             }
             if (mergeFailure is not null)
             {
                 if (mergeFailure.Code == AcceptedIntegrationFailureCodes.GateEvidenceUndecidable
-                    && job.State == TaskStates.Escalated
-                    && GateFailureRouter.ReadReceipt(job.FolderPath) is { } receipt
-                    && receipt.Route?.Reason == GateFailureRoutingPolicy.EvidenceRetryWithoutPassedReview
-                    && string.Equals(receipt.DeliverySha, GateFailureRouter.DeliverySha(job),
-                        StringComparison.OrdinalIgnoreCase)
-                    // The receipt may record a transient lookup failure. Current
-                    // review authority decides, as the retry endpoint does.
-                    && !(_attemptAuthority is not null
-                        && GateEnvironmentRetryService.HasPassedReview(_attemptAuthority, _logger,
-                            job.Key ?? job.TaskKey, receipt.DeliverySha).Passed))
-                    mergeFailure = mergeFailure with { ReplayAvailable = false };
+                    && job.State == TaskStates.Escalated)
+                {
+                    // The park receipt records the review lookup at the time of routing.
+                    // A recovered lookup or a newer review can change the answer.
+                    mergeFailure = mergeFailure with { ReplayAvailable = HasCurrentPassedReview(job) };
+                }
                 return mergeFailure with { ConflictReport = step.ConflictReport };
             }
         }
@@ -1796,6 +1792,11 @@ public sealed class TaskIntegrationStatusService
             pushStep.VerdictSummary,
             pushStep.FailureCode);
     }
+
+    internal bool HasCurrentPassedReview(TaskInfo job)
+        => _attemptAuthority is not null
+            && GateEnvironmentRetryService.HasPassedReview(_attemptAuthority, _logger,
+                job.Key ?? job.TaskKey, GateFailureRouter.DeliverySha(job)).Passed;
 
     private static string? ReadFailureEvidence(string folder, PipelineStepExecution? step)
     {
