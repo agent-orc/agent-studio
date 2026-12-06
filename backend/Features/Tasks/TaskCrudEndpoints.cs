@@ -806,7 +806,7 @@ public static class TaskCrudEndpoints
             var run = authority.GetTaskProjection(taskKey).CurrentRunAttempt;
             if (run is not { State: AttemptLifecycleState.Completed, ResultEnvelope: not null, ResultSha: not null })
                 return Results.Conflict(new { code = "content-review-delivery", error = "The current delivery has no completed run to review." });
-            var required = TaskModes.IsConcept(card.Mode) ? "concept-fit" : "requirement-fit";
+            var required = AgentStudio.TaskServer.Contracts.ContentVerdictPolicy.RequiredAspect(TaskModes.IsConcept(card.Mode));
             var currentBrief = BriefVersionStore.ReadCurrent(card.FolderPath);
             var repository = git.ResolveRepoRootForWatchPath(card.WatchPath);
             var settings = projectSettings.Get(card.ProjectName);
