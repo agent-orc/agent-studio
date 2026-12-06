@@ -288,7 +288,18 @@ def main():
                 if len(fields) != 2:
                     raise AdapterError("gate verify needs release digest and commit")
                 fields = [f"/tmp/networked-{fields[0]}.tar.gz", fields[0], fields[1]]
-            result = remote(config, host, action, fields)
+            if action == "worker_roll":
+                payload, archive = fields
+                rollout = json.loads(payload)
+                result = remote(config, host, action, [payload])
+                if result.get("phase") == "needs-artifact":
+                    owner, archive_digest = rollout["owner"], rollout["agentHostSha256"]
+                    if not hex_value(owner, 32) or not hex_value(archive_digest, 64):
+                        raise AdapterError("invalid worker rollout archive staging identity")
+                    copy_release(host, archive, archive_digest, f"/tmp/networked-{owner}-{archive_digest}.tar.gz")
+                    result = remote(config, host, action, [payload])
+            else:
+                result = remote(config, host, action, fields)
         print(json.dumps(result, separators=(",", ":")))
     except (AdapterError, DeployError, OSError, ValueError, KeyError, IndexError, TypeError, subprocess.CalledProcessError) as error:
         print(f"host-adapter: {error}", file=sys.stderr)

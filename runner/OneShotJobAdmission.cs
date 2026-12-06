@@ -26,6 +26,12 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
             try
             {
                 await FlushUsageAsync(shutdown);
+                if (options.HostAdapter && HostRoleDrainControl.ReadRequest(options.StateDir, options.Role) is { } drain)
+                {
+                    if (!drain.Standby) return;
+                    await WaitAsync(PollInterval, shutdown);
+                    continue;
+                }
                 var work = await client.ClaimOneShotJobAsync(options.RunnerId, shutdown);
                 if (_route.Clear()) log("one-shot-job-poll-restored");
                 if (work is null)

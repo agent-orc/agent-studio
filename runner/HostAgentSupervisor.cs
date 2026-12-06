@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -74,8 +75,8 @@ public static class HostAgentSupervisor
 
     public static async Task<int> ExecuteAsync(string[] args, Action<string> log, CancellationToken ct)
     {
-        if (args.Length < 2 || args[0] is not ("run" or "migrate-role" or "drain-role" or "enable-role" or "rollback-role" or "inventory"))
-            throw new ArgumentException("Usage: agent-host host-agent <run|migrate-role|drain-role|enable-role|rollback-role|inventory> <config.json> [coding|review|post|gate]");
+        if (args.Length < 2 || args[0] is not ("run" or "migrate-role" or "drain-role" or "enable-role" or "prepare-role" or "rollback-role" or "inventory"))
+            throw new ArgumentException("Usage: agent-host host-agent <run|migrate-role|drain-role|enable-role|prepare-role|rollback-role|inventory> <config.json> [coding|review|post|gate]");
         var operation = args[0];
         var config = JsonSerializer.Deserialize<HostAgentConfiguration>(File.ReadAllText(args[1]), Json)
                      ?? throw new InvalidDataException("Host agent configuration is empty.");
@@ -111,6 +112,8 @@ public static class HostAgentSupervisor
             Path.Combine(config.StateDirectory, $"{role}.control.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var chosen = options[role!];
+        if (operation == "prepare-role")
+            return PrepareRole(config, role!, chosen, log);
         if (operation == "migrate-role" && role == "gate")
             throw new ArgumentException("Use enable-role to start a newly enrolled gate adapter.");
         if (operation == "migrate-role" && role == "post")
@@ -326,7 +329,7 @@ public static class HostAgentSupervisor
                     var enabled = state.Roles.GetValueOrDefault(role);
                     if (enabled is null || !enabled.Enabled) continue;
                     ValidateRoleState(role, enabled, options[role]);
-                    if (HostRoleDrainControl.ReadRequest(options[role].StateDir, role) is { } drain
+                    if (HostRoleDrainControl.ReadRequest(options[role].StateDir, role) is { Standby: false } drain
                         && HostRoleDrainControl.ReadAcknowledgement(options[role].StateDir, role)
                             is { ActiveSlots: 0 } ack && ack.Id == drain.Id
                         && CaptureRoleInventory(role, options[role]).Count == 0)
@@ -468,6 +471,29 @@ public static class HostAgentSupervisor
         }
         log($"role={role} drain held: adapter or persisted attempts remain; claim barrier remains");
         return 3;
+    }
+
+    private static int PrepareRole(HostAgentConfiguration config, string role, RunnerOptions options, Action<string> log)
+    {
+        if (HostRoleDrainControl.ReadRequest(options.StateDir, role) is not { Standby: true })
+            throw new InvalidOperationException($"{role} requires a standby barrier before preparation.");
+        if (CaptureRoleInventory(role, options).Count != 0)
+            throw new InvalidOperationException($"{role} still has persisted attempts; reconcile before preparation.");
+
+        var state = ReadState(config);
+        if (!state.Roles.TryGetValue(role, out var existing))
+        {
+            if (LegacyAcknowledgement(role, options.StateDir).Id is not null
+                || role == "coding" && CodingDrainGuard.ReadRequest(options.StateDir) is not null
+                || role == "review" && ReviewDrainGuard.ReadDrainRequest(options.StateDir) is not null)
+                throw new InvalidOperationException($"{role} legacy state requires migration before preparation.");
+            existing = new HostAgentRoleState(false, options.RunnerId, options.StateDir, null, null, DateTime.UtcNow);
+        }
+        ValidateRoleState(role, existing, options);
+        if (!existing.Enabled)
+            UpdateState(config, current => current.Roles[role] = existing with { Enabled = true, ChangedAtUtc = DateTime.UtcNow });
+        log($"role={role} prepared behind standby admission");
+        return 0;
     }
 
     private static int EnableRole(HostAgentConfiguration config, string role, RunnerOptions options, Action<string> log)
