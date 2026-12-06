@@ -57,6 +57,8 @@ public sealed record IntegrationGateJournalEntry
     public string? Owner { get; init; }
 
     /// <summary>Gate-evidence prefix the verdict for <see cref="GatedSha"/> is written under.</summary>
+    public IntegrationGateHandoff? Handoff { get; init; }
+
     public string Step { get; init; } = IntegrationGateJournal.PreDevelopBuildGateStep;
 }
 
@@ -111,6 +113,16 @@ public static class IntegrationGateJournal
                 PreMergeTip = string.IsNullOrWhiteSpace(preMergeTip) ? entry.PreMergeTip : preMergeTip,
                 BackendGuardTree = backendGuardTree ?? entry.BackendGuardTree,
             });
+        }
+    }
+
+    internal static void RecordHandoff(string jobFolderPath, string owner, IntegrationGateHandoff handoff)
+    {
+        lock (Gate)
+        {
+            if (Read(jobFolderPath) is not { } entry || entry.Owner != owner)
+                throw new IOException("Integration gate journal ownership changed before handoff.");
+            Write(jobFolderPath, entry with { Handoff = handoff });
         }
     }
 

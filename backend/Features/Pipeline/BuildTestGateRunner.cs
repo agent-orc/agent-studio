@@ -110,6 +110,9 @@ public sealed record BuildTestGateRequest(
     public bool ReplayAfterOomKill { get; init; }
     /// <summary>Stacked candidates use ordinary host slots and isolated workspaces.</summary>
     public bool StackedIntegration { get; init; }
+
+    internal IntegrationGateHandoffBinding? IntegrationHandoff { get; init; }
+
     /// <summary>Worker-owned persistent repository, serialized by its integration workspace lease.</summary>
     public bool WarmIntegrationWorkspace { get; init; }
     public string? BackendGuardTree { get; init; }
