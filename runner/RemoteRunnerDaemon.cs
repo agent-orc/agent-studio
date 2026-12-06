@@ -35,6 +35,7 @@ public sealed class RemoteRunnerDaemon
     internal Func<int, TaskServerConnectivitySnapshot, HostTelemetrySample?>? AdmissionTelemetryProbe { get; init; }
     internal Func<double>? AdmissionRoleQuotaProbe { get; init; }
     internal Func<HostDiskPressureDecision>? AdmissionDiskProbe { get; init; }
+    internal Func<WorkerResourceEnvelope>? AdmissionEnvelopeProbe { get; init; }
 
     public RemoteRunnerDaemon(RunnerOptions options, TaskServerClient client, Action<string> log)
     {
@@ -515,9 +516,10 @@ public sealed class RemoteRunnerDaemon
             var quota = AdmissionRoleQuotaProbe?.Invoke() ?? roleBudgetProbe.ReadRoleQuotaCores();
             var disk = AdmissionDiskProbe?.Invoke() ?? diskAdmission.Observe();
             var sample = TakeTelemetry(force: true);
+            var envelope = AdmissionEnvelopeProbe?.Invoke() ?? WorkerResourceEnvelope.FromOptions(_options);
             var decision = HostAdmissionPolicy.DecideResources(
                 sample, occupied + interactiveChat.HeavyCount, _client.HostMaxParallelism,
-                _options.ClaimMaxLoadPerCore, WorkerResourceEnvelope.FromOptions(_options),
+                _options.ClaimMaxLoadPerCore, envelope,
                 quota, disk, isReview: false, AdmissionClock.GetUtcNow().UtcDateTime);
             if (logTransition && admissionOpen != decision.Admitted)
             {
