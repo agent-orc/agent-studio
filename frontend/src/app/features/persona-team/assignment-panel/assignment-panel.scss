@@ -1,0 +1,64 @@
+:host {
+  display: block;
+  min-width: 0;
+}
+
+.assignments {
+  padding: var(--studio-spacing-3);
+  color: var(--studio-text-primary);
+}
+
+header, .controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-spacing-2);
+}
+
+header h2 {
+  margin: 0 auto 0 0;
+}
+
+fieldset {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  min-width: 0;
+  padding: 0;
+  border: 0;
+}
+
+label {
+  display: grid;
+  gap: var(--studio-spacing-1);
+}
+
+button, select, textarea, input {
+  min-width: 0;
+  padding: var(--studio-spacing-2);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-surface);
+  color: inherit;
+}
+
+.primary {
+  background: var(--studio-accent);
+  color: var(--studio-on-accent);
+}
+
+details, article {
+  padding-block: var(--studio-spacing-2);
+  border-top: 1px solid var(--studio-border);
+  overflow-wrap: anywhere;
+}
+
+dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--studio-spacing-2);
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}

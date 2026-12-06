@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
 
@@ -97,7 +98,8 @@ public sealed record MagazineUpsertRequest(
     IReadOnlyList<MagazineSource>? Sources,
     string? PersonaId = null,
     string? RoleId = null,
-    IReadOnlyList<MagazineEditorialItem>? Items = null);
+    IReadOnlyList<MagazineEditorialItem>? Items = null,
+    IReadOnlyList<DailyLeadContribution>? DailyContributions = null);
 
 /// <summary>Body of the pin and archive routes; an absent value sets the flag.</summary>
 public sealed record MagazineFlagRequest(bool? Pinned, bool? Archived);
@@ -118,6 +120,10 @@ public sealed record MagazineRevision
     public required string Body { get; init; }
     public IReadOnlyList<MagazineSource> Sources { get; init; } = [];
     public IReadOnlyList<MagazineEditorialItem> Items { get; init; } = [];
+    public MagazinePublication? Publication { get; init; }
+    [JsonInclude]
+    internal ModelCallUsageSnapshot? UsageSnapshot { get; init; }
+    public IReadOnlyList<DailyLeadContribution> DailyContributions { get; init; } = [];
 }
 
 /// <summary>
@@ -139,8 +145,25 @@ public sealed record MagazineArticleHead
     public IReadOnlyList<MagazineSource> Sources { get; init; } = [];
     public int BodyBytes { get; init; }
     public int? LeadImportance { get; init; }
+    [JsonInclude]
+    internal IReadOnlyList<string>? UsageProjects { get; init; }
+    [JsonInclude]
+    internal long UsageFromMs { get; init; }
+    [JsonInclude]
+    internal long UsageUntilMs { get; init; }
+    [JsonInclude]
+    internal IReadOnlyList<string>? UsageHistoryProjects { get; init; }
+    public string? ResearchOwner { get; init; }
+    public IReadOnlyDictionary<string, MagazinePublication> ResearchDeliveries { get; init; }
+        = new Dictionary<string, MagazinePublication>();
     public bool Pinned { get; init; }
     public DateTime? ArchivedAt { get; init; }
+    /// <summary>
+    /// Owner-attention events derived at each revision boundary (ED-11). Null
+    /// on a head written before ED-11; the store rebuilds it from the
+    /// immutable revisions on first use.
+    /// </summary>
+    public MagazineOwnerAttentionState? OwnerAttention { get; init; }
 }
 
 /// <summary>An article's list metadata, including the current lead importance.</summary>
@@ -160,9 +183,11 @@ public sealed record MagazineArticleSummary(
     int BodyBytes,
     int? LeadImportance = null)
 {
+    internal IReadOnlyList<string>? UsageProjects { get; init; }
+
     public static MagazineArticleSummary From(MagazineArticleHead head) => new(
         head.Scope, head.Slug, head.Revision, head.Title, head.Summary, head.Kind, head.Authors, head.Sources,
-        head.CreatedAt, head.UpdatedAt, head.Pinned, head.ArchivedAt, head.BodyBytes, head.LeadImportance);
+        head.CreatedAt, head.UpdatedAt, head.Pinned, head.ArchivedAt, head.BodyBytes, head.LeadImportance) { UsageProjects = head.UsageProjects };
 }
 
 /// <summary>
@@ -190,6 +215,8 @@ public sealed record MagazineArticle(
     string Body)
 {
     public IReadOnlyList<MagazineEditorialItem> Items { get; init; } = [];
+    public MagazinePublication? Publication { get; init; }
+    public IReadOnlyList<DailyLeadContribution> DailyContributions { get; init; } = [];
     public int? LeadImportance => Items.FirstOrDefault()?.Importance;
 
     [JsonPropertyOrder(-1)]

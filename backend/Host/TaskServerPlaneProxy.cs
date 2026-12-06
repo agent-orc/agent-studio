@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -5,6 +6,7 @@ using AgentStudio.Magazine;
 using AgentStudio.Personas;
 using AgentStudio.Registry;
 using AgentStudio.Tasks;
+using AgentStudio.Tags;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 
@@ -19,6 +21,7 @@ public static class TaskServerPlaneProxy
 {
     public const string ClientName = "standalone-task-server";
     internal const string ModelCallLedgerClientName = "model-call-ledger";
+    internal const string ModelRoutingVerificationClientName = "task-server-model-routing-verification";
     private const string ModelCallLedgerUrlKey = "InstallationPersonas:ModelCallLedgerUrl";
 
     // ForwardAsync always chooses explicitly. Requests made by backend services
@@ -56,14 +59,19 @@ public static class TaskServerPlaneProxy
 
         AddClient(ModelCallLedgerClientName, serviceProvider =>
             TryGetHttpUri(ServiceConfiguration(serviceProvider), ModelCallLedgerUrlKey, out var ledgerUri) ? ledgerUri : null);
+        AddClient(ModelRoutingVerificationClientName, serviceProvider =>
+                TryGetBaseUri(ServiceConfiguration(serviceProvider), out var routingPeer) ? routingPeer : null,
+                TimeSpan.FromSeconds(2))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 
         IConfiguration ServiceConfiguration(IServiceProvider serviceProvider) =>
             serviceProvider.GetService<IConfiguration>() ?? configuration;
 
-        void AddClient(string name, Func<IServiceProvider, Uri?> address) => services.AddHttpClient(name, (serviceProvider, client) =>
+        IHttpClientBuilder AddClient(string name, Func<IServiceProvider, Uri?> address, TimeSpan? timeout = null)
+            => services.AddHttpClient(name, (serviceProvider, client) =>
             {
                 client.BaseAddress = address(serviceProvider);
-                client.Timeout = TimeSpan.FromSeconds(100);
+                client.Timeout = timeout ?? TimeSpan.FromSeconds(100);
                 client.DefaultRequestHeaders.Add(
                     TaskServerProtocol.HeaderName,
                     TaskServerProtocol.Current.ToString());
@@ -82,6 +90,10 @@ public static class TaskServerPlaneProxy
     {
         if (ModelCallLedgerClient(app.Configuration) is not { } clientName) return;
         app.MapGet("/api/v1/projects/{project}/model-calls/{segment}",
+                (HttpContext context) => ForwardAsync(context, clientName))
+            .WithMetadata(TaskServerPlaneProxyEndpoint.Instance)
+            .RequirePermission(IamPermissions.ProjectRead);
+        app.MapPost("/api/v1/projects/{project}/model-calls/what-if",
                 (HttpContext context) => ForwardAsync(context, clientName))
             .WithMetadata(TaskServerPlaneProxyEndpoint.Instance)
             .RequirePermission(IamPermissions.ProjectRead);
@@ -120,9 +132,9 @@ public static class TaskServerPlaneProxy
         // Card authors address these writes by body project or task key.
         // The handler checks the resolved card project before using the edge credential.
         var cardWrite = new RequiredPermissionMetadata(IamPermissions.ProjectCardsWrite, ProjectBindingsSuffice: true);
-        app.MapPost("/api/v1/studio/tasks", ForwardAsync)
+        app.MapPost("/api/v1/studio/tasks", ForwardCardCreationAsync)
             .WithMetadata(TaskServerPlaneProxyEndpoint.Instance, cardWrite);
-        app.MapPost("/api/v1/projects/{projectId}/tasks", ForwardAsync)
+        app.MapPost("/api/v1/projects/{projectId}/tasks", ForwardCardCreationAsync)
             .WithMetadata(TaskServerPlaneProxyEndpoint.Instance, cardWrite);
         app.MapPut("/api/v1/projects/{projectId}/tasks/{taskId}/magazine-deliverable", ForwardAsync)
             .WithMetadata(TaskServerPlaneProxyEndpoint.Instance, cardWrite);
@@ -137,6 +149,10 @@ public static class TaskServerPlaneProxy
             .RequirePermissions(IamPermissions.WorkspaceRead, IamPermissions.WorkspaceOperate);
         return true;
     }
+
+    private static bool IsInternalAuthorityPath(PathString path)
+        => path.StartsWithSegments(ExecutionLeaseObservation.TaskServerPath)
+            || path.StartsWithSegments(AgentStudio.TaskServer.OperatorDecisionJournal.AuthorityPath);
 
     internal static bool TryGetBaseUri(
         IConfiguration configuration,
@@ -162,12 +178,59 @@ public static class TaskServerPlaneProxy
 
     private static Task ForwardAsync(HttpContext context) => ForwardAsync(context, ClientName);
 
-    private static async Task ForwardAsync(HttpContext context, string clientName)
+    internal static async Task<bool?> VerifyModelRoutingServiceAsync(HttpContext context, string bearer)
     {
+        var clients = context.RequestServices.GetRequiredService<IHttpClientFactory>();
+        using var client = clients.CreateClient(ModelRoutingVerificationClientName);
+        if (client.BaseAddress is null) return false;
+        try
+        {
+            using var response = await client.PostAsJsonAsync(ModelRouteAuthorityPaths.VerifyService,
+                new ModelRouteServiceProof(ModelRouteAuthorityCredential.Digest(bearer)), context.RequestAborted);
+            return response.StatusCode switch
+            {
+                HttpStatusCode.NoContent => true,
+                HttpStatusCode.Forbidden => false,
+                _ => null,
+            };
+        }
+        catch (Exception error) when (!context.RequestAborted.IsCancellationRequested
+            && error is HttpRequestException or OperationCanceledException or IOException
+                or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
+
+    private delegate Task<StudioCreateTaskRequest> ClassifyCard(HttpContext context,
+        AutoTaggingService autoTag, string tagProject, ProjectDto destination, StudioCreateTaskRequest request);
+
+    private static Task ForwardCardCreationAsync(HttpContext context)
+        => ForwardAsync(context, ClientName, ClassifyCardCreationAsync);
+
+    private static async Task ForwardAsync(HttpContext context, string clientName, ClassifyCard? classify = null)
+    {
+        if (context.Request.Path.Value?.TrimEnd('/').Equals(ModelRouteAuthorityPaths.VerifyService,
+                StringComparison.OrdinalIgnoreCase) == true)
+        {
+            context.Response.StatusCode = StatusCodes.Status404NotFound;
+            return;
+        }
+
         // Case requests must pass the project and reviewer checks on the Studio case routes.
         if (context.Request.Path.StartsWithSegments(AgentStudio.TaskServer.OperatorCaseEndpoints.TaskServerPrefix, out var casePath)
             && casePath.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries) is [_, var segment, ..]
             && Uri.UnescapeDataString(segment).Equals(AgentStudio.TaskServer.OperatorCaseEndpoints.Segment, StringComparison.OrdinalIgnoreCase))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
+
+        // Result push history is consumed by Pipeline Health with the Studio
+        // service credential and exposed through the project-scoped Operations feed.
+        if (context.Request.Path.StartsWithSegments("/api/v1/studio/projects", out var projectPath)
+            && projectPath.Value?.Split('/', StringSplitOptions.RemoveEmptyEntries) is [_, var projectResource]
+            && Uri.UnescapeDataString(projectResource).Equals("result-push-events", StringComparison.OrdinalIgnoreCase))
         {
             context.Response.StatusCode = StatusCodes.Status403Forbidden;
             return;
@@ -186,13 +249,21 @@ public static class TaskServerPlaneProxy
             .GetRequiredService<IHttpClientFactory>()
             .CreateClient(clientName);
         var path = context.Request.Path.Value!;
-        var author = await AuthorizeCardWriteAsync(context, client, path, useEdgeCredential);
+        var author = await AuthorizeCardWriteAsync(context, client, path, useEdgeCredential, classify);
         if (author.Refusal is { } refusal)
         {
             await refusal.ExecuteAsync(context);
             return;
         }
         var target = (author.Route ?? path) + context.Request.QueryString;
+        // Internal authority routes use the edge credential from their Studio
+        // handlers after policy checks. They cannot accept forwarded requests.
+        if (client.BaseAddress is { } upstream && Uri.TryCreate(upstream, target, out var destination)
+            && IsInternalAuthorityPath(PathString.FromUriComponent(destination.AbsolutePath)))
+        {
+            context.Response.StatusCode = StatusCodes.Status403Forbidden;
+            return;
+        }
         using var request = new HttpRequestMessage(
             new HttpMethod(context.Request.Method),
             target);
@@ -268,13 +339,45 @@ public static class TaskServerPlaneProxy
         }
     }
 
+    private static async Task<StudioCreateTaskRequest> ClassifyCardCreationAsync(HttpContext context,
+        AutoTaggingService autoTag, string tagProject, ProjectDto destination, StudioCreateTaskRequest request)
+    {
+        var correlation = Guid.NewGuid().ToString("N");
+        var actor = (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] as HumanPrincipal)?.User.Id;
+        var cardClass = request.CompatibilityFields?.GetValueOrDefault("taskType") is
+            { ValueKind: JsonValueKind.String } type ? type.GetString() : request.Kind;
+        var item = new TagMaintenanceItem(tagProject, "card", correlation, request.Title, [],
+            request.PromptMarkdown ?? request.Body ?? "", true)
+        {
+            Creation = new(AutoTagClassifier.StepId, destination.ProjectId, null, correlation, "auto-tag.md", null,
+                destination.WorkspaceId, actor, cardClass, request.Mode),
+        };
+
+        // Classification is optional during creation. Provider usage survives
+        // either outcome of the subsequent card write.
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
+        budget.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            var tags = await autoTag.ClassifyCreationAsync(tagProject, item, budget.Token);
+            return tags is null ? request : request with { CreationCorrelationId = correlation, InitialTagIds = tags };
+        }
+        catch (Exception ex) when (!context.RequestAborted.IsCancellationRequested)
+        {
+            context.RequestServices.GetRequiredService<ILogger<AutoTaggingService>>()
+                .LogWarning("Card creation auto-tag did not finish for project {Project}: {ErrorType}",
+                    destination.ProjectId, ex.GetType().Name);
+            return request with { CreationCorrelationId = correlation };
+        }
+    }
+
     private static readonly JsonSerializerOptions MagazineRequestJson = new(JsonSerializerDefaults.Web)
     {
         AllowDuplicateProperties = false,
     };
 
     private static async Task<(IResult? Refusal, string? Actor, string? Route, HttpContent? Content)> AuthorizeCardWriteAsync(
-        HttpContext context, HttpClient client, string path, bool useEdgeCredential)
+        HttpContext context, HttpClient client, string path, bool useEdgeCredential, ClassifyCard? classify)
     {
         // Direct Task Server bearers are checked by the Task Server. The edge
         // must perform the finer IAM check before it lends its own credential.
@@ -323,9 +426,15 @@ public static class TaskServerPlaneProxy
         if (attach && magazine is null)
             return (Results.BadRequest(new { error = "A Magazine deliverable is required." }), null, null, null);
         var access = context.Items[AccessSecurityMiddleware.RequestAccessItem] as RequestAccess;
-        // Preserve the upstream create contract for ordinary writes already
-        // covered by local or installation-wide authority.
-        if (create && magazine is null && (access is null
+        var autoTag = classify is not null && magazine is null && createBody is
+            { CreationCorrelationId: null, InitialTagIds: null } && !string.IsNullOrWhiteSpace(createBody.Title)
+            && createBody.CompatibilityFields?.Any(field => field.Key.Equals("tags", StringComparison.OrdinalIgnoreCase)
+                && field.Value.ValueKind == JsonValueKind.Array && field.Value.GetArrayLength() > 0) != true
+            && context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal
+                ? context.RequestServices.GetService<AutoTaggingService>() : null;
+        var tagProjects = autoTag?.Projects() ?? [];
+        // Preserve ordinary upstream writes when no local project can classify them.
+        if (create && magazine is null && tagProjects.Count == 0 && (access is null
             || access.Allows(IamPermissions.WorkspaceOperate, PermissionTarget.WorkspaceWide)
                 && access.Allows(IamPermissions.ProjectCardsWrite, PermissionTarget.WorkspaceWide)))
             return default;
@@ -371,6 +480,7 @@ public static class TaskServerPlaneProxy
         if (string.IsNullOrWhiteSpace(project))
             return (Results.BadRequest(new { error = "A project id is required." }), null, null, null);
         ProjectDto[]? directory = null;
+        ProjectDto? destination = null;
         var rewriteBody = false;
         if (create && access is not null)
         {
@@ -379,6 +489,7 @@ public static class TaskServerPlaneProxy
             var canonical = directory.FirstOrDefault(p => p.ProjectId.Equals(project, StringComparison.Ordinal))
                 ?? directory.FirstOrDefault(p => p.Name.Equals(project, StringComparison.OrdinalIgnoreCase));
             if (canonical is null) return (Results.NotFound(), null, null, null);
+            destination = canonical;
             project = canonical.ProjectId;
             if (parts.Length == 5)
             {
@@ -396,7 +507,16 @@ public static class TaskServerPlaneProxy
         if (ProjectAccessAuthorization.IsProductRoleIn(context, project))
             return (Results.StatusCode(StatusCodes.Status403Forbidden), null, null, null);
         if (magazine is null)
+        {
+            if (classify is not null && destination is not null && autoTag is not null &&
+                tagProjects.FirstOrDefault(name => name.Equals(destination.Name, StringComparison.OrdinalIgnoreCase)
+                    || name.Equals(destination.ProjectId, StringComparison.OrdinalIgnoreCase)) is { } tagProject)
+            {
+                createBody = await classify(context, autoTag, tagProject, destination, createBody!);
+                rewriteBody = true;
+            }
             return (null, null, route, rewriteBody ? JsonContent.Create(createBody) : null);
+        }
         var catalogue = services.GetRequiredService<PersonaCatalogue>();
         if (MagazineDeliverableContract.Validate(magazine, id => catalogue.Find(id) is not null) is { } error)
             return (Results.BadRequest(new { error }), null, null, null);
@@ -465,7 +585,7 @@ public static class TaskServerPlaneProxy
             : null;
     }
 
-    private static string? ReadServiceToken(IConfiguration configuration)
+    internal static string? ReadServiceToken(IConfiguration configuration)
     {
         var direct = configuration["TaskServer:AuthToken"]?.Trim();
         var file = configuration["TaskServer:AuthTokenFile"]?.Trim();

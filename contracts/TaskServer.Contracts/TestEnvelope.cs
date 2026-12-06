@@ -123,6 +123,7 @@ public sealed class TestCommandEnvelope : IDisposable
 {
     private readonly string _root;
     private readonly string? _cgroup;
+    private readonly bool _ownsCgroup;
     private readonly Action<string>? _log;
     public Dictionary<string, string?> Environment { get; }
     private readonly double? _startLoad = LoadPerCore();
@@ -131,13 +132,21 @@ public sealed class TestCommandEnvelope : IDisposable
     private string? _sdkVersion;
     public string CgroupKind => _cgroup is null ? (OperatingSystem.IsLinux() ? "unavailable" : "none") : "worker";
 
+    /// <param name="processorCount">
+    /// AGT-4654: the cores of the envelope this command holds when review
+    /// steps share one attempt's envelope. Null gives the whole envelope
+    /// (<see cref="TestEnvelope.ProcessorCount"/>); larger values are clamped to it.
+    /// </param>
     public TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log = null,
-        string? home = null, string? temp = null, TestEnvelopeDefinition? definition = null)
-        : this(declared, log, home, temp, definition, null, null) { }
+        string? home = null, string? temp = null, TestEnvelopeDefinition? definition = null,
+        string? reservedCgroup = null, int? processorCount = null)
+        : this(declared, log, home, temp, definition, null, null, reservedCgroup, processorCount) { }
 
     internal TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log,
-        string? home, string? temp, TestEnvelopeDefinition? definition, string? mountRoot, string? selfCgroup)
+        string? home, string? temp, TestEnvelopeDefinition? definition, string? mountRoot, string? selfCgroup,
+        string? reservedCgroup = null, int? processorCount = null)
     {
+        var cores = Math.Clamp(processorCount ?? TestEnvelope.ProcessorCount, 1, TestEnvelope.ProcessorCount);
         _log = log;
         _peakLoad = _startLoad;
         _sampler = new Timer(_ => { var load = LoadPerCore(); if (load is { } value)
@@ -148,12 +157,15 @@ public sealed class TestCommandEnvelope : IDisposable
         Directory.CreateDirectory(home);
         Directory.CreateDirectory(temp);
         Environment = TestEnvelope.BuildEnvironment(declared, home, temp);
-        _cgroup = TryCreateWorker(log, mountRoot ?? "/sys/fs/cgroup", selfCgroup);
+        Environment["DOTNET_PROCESSOR_COUNT"] = cores.ToString(CultureInfo.InvariantCulture);
+        _cgroup = reservedCgroup
+            ?? TryCreateWorker(log, mountRoot ?? "/sys/fs/cgroup", selfCgroup, $"{(long)cores * 100000} 100000");
+        _ownsCgroup = reservedCgroup is null;
         Environment["TEST_ENVELOPE_CGROUP"] = CgroupKind;
         Environment["TEST_ENVELOPE_SHAPE"] = (definition ?? TestEnvelope.Standard).Name;
     }
 
-    private static string? TryCreateWorker(Action<string>? log, string mountRoot, string? selfCgroup)
+    private static string? TryCreateWorker(Action<string>? log, string mountRoot, string? selfCgroup, string cpuMax)
     {
         if (!OperatingSystem.IsLinux()) return null;
         string? leaf = null;
@@ -169,7 +181,7 @@ public sealed class TestCommandEnvelope : IDisposable
             leaf = Path.Combine(service.FullName, "worker-test-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(leaf);
             if (!File.Exists(Path.Combine(leaf, "cpu.max"))) throw new IOException("CPU controller unavailable.");
-            File.WriteAllText(Path.Combine(leaf, "cpu.max"), TestEnvelope.CpuMax);
+            File.WriteAllText(Path.Combine(leaf, "cpu.max"), cpuMax);
             if (File.Exists(Path.Combine(leaf, "pids.max"))) File.WriteAllText(Path.Combine(leaf, "pids.max"), "4096");
             return leaf;
         }
@@ -198,10 +210,11 @@ public sealed class TestCommandEnvelope : IDisposable
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
-            var info = new System.Diagnostics.ProcessStartInfo("dotnet")
+            var launch = _ownsCgroup ? ("dotnet", (IReadOnlyList<string>)["--version"]) : Launch("dotnet", ["--version"]);
+            var info = new System.Diagnostics.ProcessStartInfo(launch.Item1)
             { WorkingDirectory = workingDirectory, RedirectStandardOutput = true, RedirectStandardError = true,
                 UseShellExecute = false, CreateNoWindow = true };
-            info.ArgumentList.Add("--version");
+            foreach (var argument in launch.Item2) info.ArgumentList.Add(argument);
             info.Environment.Clear();
             foreach (var (name, value) in Environment) info.Environment[name] = value;
             using var process = System.Diagnostics.Process.Start(info)!;
@@ -233,7 +246,7 @@ public sealed class TestCommandEnvelope : IDisposable
     public void Dispose()
     {
         _sampler.Dispose();
-        if (_cgroup is not null)
+        if (_ownsCgroup && _cgroup is not null)
         {
             try
             {

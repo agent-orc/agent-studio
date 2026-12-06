@@ -487,6 +487,9 @@ public record OrchestratorLogEntry
     /// <summary>Identity of a durable action that may be projected again after restart.</summary>
     public string? ReceiptId { get; init; }
 
+    public AgentStudio.TaskServer.Contracts.ResultPushReceipt? ResultPush { get; init; }
+    public string? IncidentId { get; init; }
+
     /// <summary>
     /// Agent-message-bus participant that produced this token event, when the
     /// entry was projected from the bus. Legacy orchestrator.jsonl entries

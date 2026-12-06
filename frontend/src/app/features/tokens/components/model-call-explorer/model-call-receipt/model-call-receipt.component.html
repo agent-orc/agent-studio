@@ -1,0 +1,81 @@
+@let response = detail();
+<section id="model-call-receipt" class="detail" aria-label="Response detail" tabindex="-1">
+  <h4>Response {{ response.ordinal }}</h4>
+  <dl>
+    <div><dt>Happened at</dt><dd>{{ response.happenedAtMs | date:'yyyy-MM-dd HH:mm:ss.SSS':'UTC' }} UTC</dd></div>
+    <div><dt>Timestamp basis</dt><dd>{{ label(response.timestampBasis) }}</dd></div>
+    <div><dt>Usage basis</dt><dd>{{ label(response.usageBasis) }}</dd></div>
+    <div><dt>Card and run link</dt><dd>{{ label(response.linkBasis) }}</dd></div>
+    @if (response.liveSource; as live) {
+      <div><dt>Execution host</dt><dd>{{ live.hostId }}</dd></div>
+      <div><dt>Run ID</dt><dd>{{ live.runId }}</dd></div>
+    }
+    @if (provenance(); as context) {
+      <div><dt>Step</dt><dd>{{ context.stepId ?? 'Unknown' }}</dd></div>
+      <div><dt>Run cause</dt><dd>{{ label(context.trigger.cause) }}</dd></div>
+      @if (context.aspect) { <div><dt>Review aspect</dt><dd>{{ context.aspect }}</dd></div> }
+      @if (trigger()?.round; as round) { <div><dt>Linked round</dt><dd>{{ round }}</dd></div> }
+      @if (trigger()?.sharedFindingCost) { <div><dt>Finding charge</dt><dd>Shared</dd></div> }
+      @if (trigger()?.chargedFindingId; as finding) { <div><dt>Finding charge</dt><dd>{{ finding }}</dd></div> }
+    }
+    @if (response.oneShotSource; as oneShot) {
+      <div><dt>One-shot step</dt><dd>{{ label(oneShot.step) }}</dd></div>
+      <div><dt>Execution host</dt><dd>{{ oneShot.hostId }}</dd></div>
+      <div><dt>Invocation outcome</dt><dd>{{ label(oneShot.outcome) }}</dd></div>
+      @if (oneShot.template) {
+        <div><dt>Prompt template</dt><dd>{{ oneShot.template }}</dd></div>
+      }
+    }
+    <div><dt>Call kind</dt><dd>{{ label(response.kind) }}
+      @if (response.classifier) { <span> · inferred ({{ response.classifier }})</span> }
+    </dd></div>
+    <div><dt>Model / reasoning level</dt><dd>{{ response.model ?? 'Unknown' }} / {{ response.reasoningLevel ?? 'Unknown' }}
+      @if (response.model || response.reasoningLevel) { <span> · run context</span> }
+    </dd></div>
+    <div><dt>Prompt tokens</dt><dd>{{ (response.promptTokens | number) ?? 'Unknown' }}</dd></div>
+    <div><dt>Fresh input</dt><dd>{{ (response.freshInput | number) ?? 'Unknown' }}</dd></div>
+    <div><dt>Cached input</dt><dd>{{ (response.cachedInput | number) ?? 'Unknown' }}</dd></div>
+    <div><dt>Output</dt><dd>{{ (response.output | number) ?? 'Unknown' }}</dd></div>
+    <div><dt>Reasoning within output</dt><dd>{{ (response.reasoning | number) ?? 'Unknown' }}</dd></div>
+    <div><dt>List price</dt><dd>
+      @if (response.listUsd !== null) { ${{ response.listUsd | number:'1.2-9' }} }
+      @else { Unpriced · {{ label(response.priceStatus) }} }
+    </dd></div>
+    <div><dt>Service tier</dt><dd>{{ response.serviceTier ?? 'Unknown' }}</dd></div>
+    <div><dt>Provider points</dt><dd>
+      @if (response.pricingFacts?.providerPoints; as points) { {{ points.amount | number }} {{ points.unit }} }
+      @else { Unknown }
+    </dd></div>
+    <div><dt>Request started</dt><dd>{{ (response.pricingFacts?.requestStartedAtMs | date:'yyyy-MM-dd HH:mm:ss.SSS':'UTC') ?? 'Unknown' }}</dd></div>
+    <div><dt>Request duration</dt><dd>Unknown</dd></div>
+    <div><dt>Usage / price revision</dt><dd>{{ response.usageRevision }} / {{ response.priceRevision ?? 1 }}</dd></div>
+  </dl>
+  @if (response.price; as price) {
+    <details>
+      <summary>Tariff evidence</summary>
+      <dl>
+        <div><dt>Catalog revision</dt><dd>{{ price.catalogRevision }}</dd></div>
+        <div><dt>Effective from</dt><dd>{{ price.validFrom | date:'yyyy-MM-dd':'UTC' }} UTC</dd></div>
+        <div><dt>Tariff timestamp</dt><dd>{{ label(price.dateBasis) }}</dd></div>
+        <div><dt>USD per million fresh input</dt><dd>{{ price.inputPerMillion }}</dd></div>
+        <div><dt>USD per million cached input</dt><dd>{{ price.cacheReadPerMillion }}</dd></div>
+        <div><dt>USD per million output</dt><dd>{{ price.outputPerMillion }}</dd></div>
+        <div><dt>Fresh input subtotal</dt><dd>{{ price.inputUsd !== undefined ? '$' + (price.inputUsd | number:'1.2-9') : 'Unknown' }}</dd></div>
+        <div><dt>Cached input subtotal</dt><dd>{{ price.cacheReadUsd !== undefined ? '$' + (price.cacheReadUsd | number:'1.2-9') : 'Unknown' }}</dd></div>
+        @if (price.cacheWriteUsd !== null && price.cacheWriteUsd !== undefined) {
+          <div><dt>Cache write subtotal</dt><dd>{{ price.cacheWriteUsd !== undefined ? '$' + (price.cacheWriteUsd | number:'1.2-9') : 'Unknown' }}</dd></div>
+        }
+        <div><dt>Output subtotal</dt><dd>{{ price.outputUsd !== undefined ? '$' + (price.outputUsd | number:'1.2-9') : 'Unknown' }}</dd></div>
+      </dl>
+      @if (price.evidenceUrl ?? price.source; as source) { <a [href]="source" target="_blank" rel="noopener">Catalog source</a> }
+    </details>
+  }
+  @if (linkedRound()) {
+    <button type="button" class="row" (click)="useRound.emit(response.id)">Use this linked round in a scenario</button>
+  }
+  @if (response.sourceCardUrl; as url) {
+    <a [href]="url" target="_blank" rel="noopener">Source card evidence</a>
+  } @else {
+    <p>Source card evidence unavailable.</p>
+  }
+</section>

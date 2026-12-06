@@ -1,0 +1,31 @@
+@if (status(); as cpu) {
+  <section class="service-cpu" data-testid="task-server-cpu" aria-labelledby="task-server-cpu-title">
+    <header>
+      <h3 id="task-server-cpu-title">Task Server CPU</h3>
+      <p>{{ cpu.hostId }}</p>
+    </header>
+    @if (cpu.incident) {
+      <app-status-indicator tone="warning" label="Sustained CPU warning" />
+    }
+    @if (error()) {
+      <p role="status">Task Server CPU refresh failed. Showing the last successful sample.</p>
+    }
+    @if (cpu.sampleState !== 'fresh') {
+      <p role="status">{{ sampleLabels[cpu.sampleState] }}</p>
+    }
+    <dl class="service-cpu__facts">
+      <div><dt>Latest usage</dt><dd>{{ cpu.coresUsed === null ? 'Unavailable' : (cpu.coresUsed | number:'1.2-2') + ' cores' }}</dd></div>
+      <div><dt>Two-minute mean</dt><dd>{{ cpu.meanCores === null ? 'Unavailable' : (cpu.meanCores | number:'1.2-2') + ' cores' }}</dd></div>
+      <div><dt>Host capacity</dt><dd>{{ cpu.hostCores === null ? 'Unavailable' : (cpu.hostCores | number) + ' logical cores' }}</dd></div>
+      @if (cpu.hostCpuPercent !== null) {
+        <div><dt>Host CPU</dt><dd>{{ cpu.hostCpuPercent | number:'1.0-1' }}%</dd></div>
+      }
+      <div><dt>Last CPU delta</dt><dd>{{ cpu.sampleAgeSeconds === null ? 'Unavailable' : (cpu.sampleAgeSeconds | number:'1.0-0') + ' s ago' }}</dd></div>
+      @if (cpu.git; as git) {
+        <div><dt>Git commands since startup</dt><dd>{{ git.completedSpawns | number }} completed · {{ git.slowSpawns | number }} slow</dd></div>
+      }
+    </dl>
+  </section>
+} @else if (error()) {
+  <p role="status">Task Server CPU status could not be loaded.</p>
+}

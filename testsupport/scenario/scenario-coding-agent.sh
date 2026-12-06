@@ -6,6 +6,14 @@ if [ "${1:-}" = "--version" ]; then
     exit 0
 fi
 
+# The installed runner checks model acceptance in its own empty Git workspace.
+case "$(pwd -P)" in
+    */.model-acceptance-probe/*/workspace|*/.provider-real-probe/workspace)
+        printf '{"type":"agent_message","text":"OK"}\n'
+        exit 0
+        ;;
+esac
+
 if [ -n "${SCENARIO_EXPECTED_WORK_ROOT:-}" ]; then
     case "$(pwd -P)/" in
         "${SCENARIO_EXPECTED_WORK_ROOT%/}/"*) ;;

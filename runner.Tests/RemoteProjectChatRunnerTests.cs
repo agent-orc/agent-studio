@@ -1,3 +1,5 @@
+using AgentStudio.CliHosting;
+using ClaimedModelInvocation = AgentStudio.TaskServer.Contracts.ClaimedModelInvocation;
 using System.Net;
 using System.Text.Json;
 
@@ -115,7 +117,7 @@ public sealed class RemoteProjectChatRunnerTests : IDisposable
             "gpt-5.5",
             "high",
             DateTime.UtcNow,
-            DateTime.UtcNow.AddMinutes(2));
+            DateTime.UtcNow.AddMinutes(2), UsageGrant: "claim-grant");
 
         var exitCode = await runner.RunAsync(work, CancellationToken.None);
 
@@ -142,6 +144,15 @@ public sealed class RemoteProjectChatRunnerTests : IDisposable
         var reply = root.GetProperty("replyText").GetString();
         Assert.Contains($"tool-output cwd={repoPath}", reply);
         _output.WriteLine(reply);
+        var outbox = new ModelInvocationOutbox(options.StateDir, $"claimed:{options.RunnerId}", _output.WriteLine);
+        await outbox.FlushAsync<ClaimedModelInvocation>(client.DeliverClaimedInvocationAsync, default);
+        Assert.NotNull(handler.UsageJson);
+        Assert.DoesNotContain("Report the current working directory", handler.UsageJson);
+        Assert.DoesNotContain(repoPath!, handler.UsageJson);
+        using var evidence = JsonDocument.Parse(handler.UsageJson);
+        var usage = evidence.RootElement.GetProperty("usage");
+        Assert.Empty(usage.GetProperty("responses").EnumerateArray());
+        Assert.Equal(3, usage.GetProperty("receipt").GetProperty("promptTokens").GetInt64());
     }
 
     private RunnerOptions Options(string codex) => new()
@@ -152,6 +163,7 @@ public sealed class RemoteProjectChatRunnerTests : IDisposable
         Hostname = "agent-runner-01",
         BackendName = "test",
         WorkDir = Path.Combine(_root, "runner-work"),
+        StateDir = Path.Combine(_root, "runner-state"),
         BaseBranch = "main",
         ClaudeCliBin = codex,
         CodexCliBin = codex,
@@ -209,6 +221,7 @@ public sealed class RemoteProjectChatRunnerTests : IDisposable
     private sealed class CompletionHandler : HttpMessageHandler
     {
         public string? CompletionJson { get; private set; }
+        public string? UsageJson { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
@@ -216,6 +229,14 @@ public sealed class RemoteProjectChatRunnerTests : IDisposable
         {
             if (request.RequestUri?.AbsolutePath == "/api/runner/project-chat/complete")
                 CompletionJson = await request.Content!.ReadAsStringAsync(cancellationToken);
+            if (request.RequestUri?.AbsolutePath == "/api/runner/model-calls/invocations")
+            {
+                UsageJson = await request.Content!.ReadAsStringAsync(cancellationToken);
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"disposition":"committed"}"""),
+                };
+            }
 
             return new HttpResponseMessage(HttpStatusCode.OK)
             {

@@ -87,6 +87,22 @@ public sealed partial class TaskServerStore
                 created_at TEXT NOT NULL,
                 UNIQUE(subject_id, attempt_number)
             );
+            CREATE TABLE IF NOT EXISTS model_call_review_claims(
+                lease_id TEXT PRIMARY KEY,
+                attempt_id TEXT NOT NULL REFERENCES review_attempts(id) ON DELETE CASCADE,
+                executor_id TEXT NOT NULL,
+                principal_id TEXT NOT NULL,
+                instance_id TEXT NOT NULL,
+                host_id TEXT NOT NULL,
+                fence INTEGER NOT NULL,
+                acquired_at TEXT NOT NULL,
+                provenance_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS model_call_coding_causes(
+                run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE,
+                trigger_json TEXT NOT NULL,
+                conflict_json TEXT
+            );
             CREATE TABLE IF NOT EXISTS review_deliveries(
                 delivery_key TEXT PRIMARY KEY,
                 attempt_id TEXT NOT NULL REFERENCES review_attempts(id),
@@ -105,7 +121,11 @@ public sealed partial class TaskServerStore
                 ON review_attempts(status, created_at);
             CREATE INDEX IF NOT EXISTS ix_review_attempts_subject
                 ON review_attempts(subject_id, attempt_number);
+            CREATE INDEX IF NOT EXISTS ix_review_attempts_task
+                ON review_attempts(task_id);
             """, ct);
+        await AddColumnIfMissingAsync(connection, "review_attempts", "capability_blocked_since", "TEXT", ct);
+        await AddColumnIfMissingAsync(connection, "review_attempts", "missing_capabilities_json", "TEXT", ct);
         await AddColumnIfMissingAsync(connection, "review_attempts", "port_base", "INTEGER", ct);
         await AddColumnIfMissingAsync(connection, "review_attempts", "resource_namespace", "TEXT", ct);
         await AddColumnIfMissingAsync(connection, "review_deliveries", "response_json", "TEXT", ct);
@@ -324,14 +344,22 @@ public sealed partial class TaskServerStore
                     "Review executor has no available slot.");
                 return;
             }
-            var reservation = await EvaluateReviewReservationAsync(
-                connection, transaction, executor.HostId, request.ExecutorId, request.RuntimeCapacityAppliedVersion, ct);
+            var capacity = await ReadPhysicalCapacityAsync(connection, transaction, executor.HostId, ct);
+            var occupied = await ReadHostReservationsAsync(connection, transaction, capacity?.HostId ?? executor.HostId,
+                capacity?.PhysicalReservation is not null, ct);
+            var reservation = await EvaluateHostReservationAsync(connection, transaction, executor.HostId, request.ExecutorId,
+                ReservationRole.Review, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct,
+                physicalLaunchReady: request.PhysicalLaunchReady);
             if (!reservation.Admission.Admitted)
             {
                 response = ReviewClaimEmptyResponses.Empty(
                     ReviewClaimEmptyReasons.CapabilityAdmission,
                     reservation.Admission.Message ?? "Review host capacity admission is closed.")
-                    with { AdmissionReason = reservation.Admission.Reason };
+                    with
+                    {
+                        AdmissionReason = reservation.Admission.Reason,
+                        RuntimeCapacity = CapacityForRoleHost(capacity, executor.HostId),
+                    };
                 return;
             }
             if (!await AuthorCheckHostHasRoomAsync(connection, transaction, executor.HostId, ct))
@@ -457,11 +485,11 @@ public sealed partial class TaskServerStore
                         continue;
                     }
                     var routing = await RouteReviewAsync(connection, transaction, candidate.Subject,
-                        request.ExecutorId, executor.Capabilities, ct);
+                        candidate.Attempt.AttemptId, request.ExecutorId, executor.Capabilities, ct);
                     if (routing.Subject is null)
                     {
                         capabilityBlock = routing.Reason;
-                        capabilityBlockReason = "model-route-wait";
+                        capabilityBlockReason = routing.ReasonCode ?? "model-route-wait";
                         continue;
                     }
                     var candidateRequirements = RequiredReviewCapabilities(
@@ -583,6 +611,11 @@ public sealed partial class TaskServerStore
                 capabilityAdmission.Canaries,
                 attempt.AttemptId,
                 ct);
+            await SavePhysicalLaunchGrantAsync(connection, transaction, attempt.AttemptId, reservation.Grant, ct);
+            await StoreModelRouteAssignmentsAsync(connection, transaction, attempt.TaskId, attempt.AttemptId,
+                request.ExecutorId, executor.HostId, subject.Plan.Commands
+                    .Where(command => ReviewCommandKinds.IsAgent(command.ExecutionKind))
+                    .Select(command => (command.ModelSelection, (string?)command.StepId, (string?)command.Aspect)), ct);
             var claimedAttempt = attempt with
             {
                 Status = "leased",
@@ -604,18 +637,23 @@ public sealed partial class TaskServerStore
                     executor.HostId,
                     fence,
                     resourceNamespace,
+                    QueueMs = (long)(acquired - attempt.CreatedAt).TotalMilliseconds,
                 }), ct);
             var quotaCardNotice = selectedQuotaProject is null ? null : ConsumeQuotaCardNotice(selectedQuotaProject);
             if (quotaCardNotice is not null)
                 await AppendLifecycleEventAsync(connection, transaction, subject.SourceRunId,
                     attempt.TaskId, 0, "quota.meter-unavailable", new { message = quotaCardNotice }, ct);
+            var openFindings = (await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct))?.OpenFindings;
+            var modelCallProject = await SaveReviewModelCallClaimAsync(connection, transaction,
+                subject, lease, attempt.AttemptNumber, claimantPrincipalId, openFindings, ct);
             response = new ReviewClaimResponse(
                 "claimed",
                 claimedAttempt,
                 subject with
                 {
                     DeliveryRange = await ReadDeliveryRangeAsync(connection, transaction, subject, ct),
-                    OpenFindings = (await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct))?.OpenFindings,
+                    OpenFindings = openFindings,
+                    ModelCallProjectId = modelCallProject,
                 },
                 lease,
                 Message: selectedQuotaWarning,
@@ -908,7 +946,8 @@ public sealed partial class TaskServerStore
         string attemptId,
         ReviewReClaimRequest request,
         string actorId,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? claimantPrincipalId = null)
     {
         // Draining closes new queue claims, but must still allow an adopted
         // worker to repair authority and finish its already-running review.
@@ -1014,14 +1053,18 @@ public sealed partial class TaskServerStore
                 AcquiredAt = now,
                 ExpiresAt = expires,
             };
-            var grant = reclaimed.ReservationVersion is { } allocation && reclaimed.ReservationHalfCores is { } charge
+            var grant = await ReadPhysicalLaunchGrantAsync(connection, transaction, attemptId, ct);
+            grant ??= reclaimed.ReservationVersion is { } allocation && reclaimed.ReservationHalfCores is { } charge
                 ? new PhysicalHostGrant(await ResolvePhysicalHostIdAsync(connection, transaction, executor.HostId, ct),
                     allocation, charge)
                 : null;
+            var lease = ToReviewLease(reclaimed);
+            await SaveReviewModelCallClaimAsync(connection, transaction, subject, lease,
+                attempt.AttemptNumber, claimantPrincipalId, null, ct, previousLeaseId: attempt.LeaseId);
             result = new ReviewClaimResponse(
                 "claimed",
                 ToReviewAttempt(reclaimed),
-                Lease: ToReviewLease(reclaimed), PhysicalGrant: grant);
+                Lease: lease, PhysicalGrant: grant);
             var responseJson = JsonSerializer.Serialize(result, ReviewJson);
             await RecordDeliveryAsync(
                 connection,
@@ -1155,8 +1198,18 @@ public sealed partial class TaskServerStore
             }
             settledReport = ReviewFindingIdentity.Record(settledReport, subject.TaskId,
                 await ReadPreviousFindingRoundAsync(connection, transaction, subject.TaskId, ct), classified.Outcome);
+            if (_reviewPricing is not null)
+                settledReport = AgentStudio.Tokens.ReviewSettlementPricing.WithMeasuredCost(settledReport, _reviewPricing);
             var storedJson = JsonSerializer.Serialize(settledReport, ReviewJson);
             var received = UtcNow;
+            await CompleteModelRouteAssignmentsAsync(connection, transaction, attemptId, (assignment, aspect) =>
+            {
+                var evidence = request.Commands.FirstOrDefault(command => command.StepId == assignment.StepId
+                    && command.Aspect == aspect && command.Phase == "verification" && command.WorkspaceRole == "candidate"
+                    && command.ExitCode is not null && command.VerifyReusedFromAttemptId is null
+                    && string.Equals(command.CliType ?? command.FileName, assignment.Route.CliType, StringComparison.OrdinalIgnoreCase));
+                return evidence?.ExitCode is { } exitCode ? exitCode != 0 : null;
+            }, ct);
             await RecordUnprovenFlakeFailuresAsync(
                 connection, transaction, request, attemptId, subject.TaskId, received, ct);
             var reportId = $"rrpt_{Guid.NewGuid():N}";
@@ -1212,12 +1265,7 @@ public sealed partial class TaskServerStore
                 classified.Classification, settledReport.Summary,
                 payloadHash, received, retry, taskState);
         }, ct);
-        if (_selectionPoster is not null)
-            foreach (var command in request.Commands.Where(command => command.ModelSelection?.LedgerId is not null))
-                await _selectionPoster.PostAsync(new { id = "executed:" + command.ModelSelection!.LedgerId,
-                    kind = "executed", executionId = command.ModelSelection.LedgerId, consumer = "review-aspect",
-                    executionProvider = command.CliType ?? command.ModelSelection.Route.CliType,
-                    providerFailure = command.ExitCode is not null and not 0 }, CancellationToken.None);
+        await PublishPendingModelRouteExecutionsAsync(attemptId, CancellationToken.None);
         return result!;
     }
 
@@ -1255,7 +1303,10 @@ public sealed partial class TaskServerStore
                     && !TaskServerTransitionAdapter.ReviewCheckoutRetryExhausted(attempt.FailureClassification, attempt.AttemptNumber));
                 return;
             }
-            ValidateReviewAuthority(attempt, request.ExecutorId, request.InstanceId, request.LeaseId, request.Fence, requireLeased: false);
+            var grant = await ReadPhysicalLaunchGrantAsync(connection, transaction, attemptId, ct);
+            ValidateReviewAuthority(attempt, request.ExecutorId, request.InstanceId, request.LeaseId, request.Fence,
+                requireLeased: false, allowProcessUnknown: PhysicalHostReservationPolicy.MayConfirmUnknownReviewCleanup(
+                    attempt.Status, grant, request.WorkspaceRemoved));
             if (!request.WorkspaceRemoved)
             {
                 var failedAt = UtcNow;
@@ -1434,7 +1485,7 @@ public sealed partial class TaskServerStore
             || !request.Environment.Isolation.TryGetValue("cache", out var cache)
             || !IsContainedPath(workspace, cache)
             || !request.Environment.Isolation.TryGetValue("temp", out var temp)
-            || !IsContainedPath(workspace, temp)
+            || !IsReviewTempPath(workspace, temp)
             || string.Equals(cache, temp, StringComparison.Ordinal)
             || !request.Environment.Isolation.TryGetValue("containers", out var containers)
             || !string.Equals(containers, resourceNamespace, StringComparison.Ordinal)
@@ -1751,6 +1802,8 @@ public sealed partial class TaskServerStore
         ReviewCommandDto? plannedCommand,
         ReviewPreparationCommandDto? plannedPreparation)
     {
+        var candidateReportRetry = command.WorkspaceRole.StartsWith(
+            ReviewRepeatFilterPolicy.CandidateReportRetryRolePrefix, StringComparison.Ordinal);
         if (command.Phase == "preparation")
         {
             return plannedPreparation is not null
@@ -1759,6 +1812,7 @@ public sealed partial class TaskServerStore
                    && plannedPreparation.Arguments.SequenceEqual(command.Arguments, StringComparer.Ordinal)
                    && (command.WorkspaceRole == "candidate"
                        || command.WorkspaceRole is "clean-repeat" or ReviewRepeatFilterPolicy.ConfirmationRole
+                       || candidateReportRetry
                        || command.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
                        || IsTargetMergeRole(command.WorkspaceRole));
         }
@@ -1774,8 +1828,12 @@ public sealed partial class TaskServerStore
                    || (string.Equals(plannedCommand.Model, command.Model, StringComparison.Ordinal)
                        && string.Equals(plannedCommand.ThinkingLevel, command.ThinkingLevel, StringComparison.Ordinal)))
                && (command.WorkspaceRole == "candidate"
+                   || (command.WorkspaceRole == "candidate-report-first" && command.Phase == "verification"
+                       && !ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))
                    || command.WorkspaceRole == "clean-repeat"
                    || (command.WorkspaceRole == ReviewRepeatFilterPolicy.ConfirmationRole && command.Phase == "clean-repeat"
+                       && !ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))
+                   || (candidateReportRetry && command.Phase == "clean-repeat"
                        && !ReviewCommandKinds.IsAgent(plannedCommand.ExecutionKind))
                    || command.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
                    || targetMerge);
@@ -2176,7 +2234,8 @@ public sealed partial class TaskServerStore
         string instanceId,
         string leaseId,
         long fence,
-        bool requireLeased)
+        bool requireLeased,
+        bool allowProcessUnknown = false)
     {
         if (!string.Equals(attempt.ExecutorId, executorId, StringComparison.Ordinal)
             || !string.Equals(attempt.InstanceId, instanceId, StringComparison.Ordinal)
@@ -2185,7 +2244,7 @@ public sealed partial class TaskServerStore
             throw new TaskServerConflictException("stale-review-fence", "Review lease, executor instance, or fence is stale.");
         if (requireLeased && !string.Equals(attempt.Status, "leased", StringComparison.Ordinal))
             throw new TaskServerConflictException("review-lease-not-active", $"Review attempt status is '{attempt.Status}'.");
-        if (!requireLeased && attempt.Status is not ("leased" or "reported"))
+        if (!requireLeased && !allowProcessUnknown && attempt.Status is not ("leased" or "reported"))
             throw new TaskServerConflictException("review-cleanup-not-current", $"Review attempt status is '{attempt.Status}'.");
     }
 
@@ -2449,6 +2508,14 @@ public sealed partial class TaskServerStore
         return normalizedRoot is not null
                && normalizedPath is not null
                && normalizedPath.StartsWith(normalizedRoot + "/", StringComparison.Ordinal);
+    }
+
+    private static bool IsReviewTempPath(string workspace, string temp)
+    {
+        if (IsContainedPath(workspace, temp)) return true;
+        var normalized = NormalizeReportedPath(temp);
+        var expected = $"/{ReviewTemporaryDirectory.Name(workspace)}/{ReviewTemporaryDirectory.Candidate}";
+        return normalized is not null && normalized.EndsWith(expected, StringComparison.Ordinal);
     }
 
     private static bool WorkspaceMatchesNamespace(string workspace, string resourceNamespace)

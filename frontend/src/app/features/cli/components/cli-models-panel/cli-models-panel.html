@@ -114,8 +114,8 @@
             }
           </div>
         }
-        <app-model-migration-badge [model]="primaryModel(g.cliType)" [pending]="isSaving(g.cliType)"
-          testId="cli-models-migration" (apply)="setPrimary(g.cliType, $event)" />
+        <app-model-migration-badge [model]="primaryModel(g.cliType)" [pending]="isSaving(g.cliType)" [cliType]="g.cliType"
+          [thinkingLevel]="routes()[g.cliType]?.primaryThinkingLevel ?? null" testId="cli-models-migration" (apply)="setPrimary(g.cliType, $event.model, $event.thinkingLevel)" />
         <button class="cli-models__refresh"
                 type="button"
                 [attr.data-testid]="'cli-models-refresh-' + g.cliType"

@@ -4,6 +4,11 @@ This runbook is the operator path for adding, connecting, draining, retiring,
 reviving, and permanently removing a remote agent host. The detailed Linux
 installation reference remains [linux-runner-host.md](setup/linux-runner-host.md).
 
+In **Settings > Environment > Hosts**, Tab into the machine list and use the
+arrow keys to browse machines and roles. The split view updates the detail as
+you browse. On a narrow panel, Enter, Space or a tap opens the row. **Back to
+hosts** returns focus to that row.
+
 ## After-merge work
 
 Studio grants after-merge windows to coding roles with the project binding,
@@ -302,6 +307,28 @@ skipped for 10 minutes before it is tried again. The gate log lists every shard 
 test counts under `--- test-shards.json ---`. The
 [pipeline domain map](../system/domains/pipeline.md#sharded-test-suites-in-the-gate-agt-3232)
 describes the planning and verdict rules.
+
+### Gate stage memory (AGT-4698)
+
+SSH and pull gate workers share a host memory budget in addition to the gate
+slots. They use the lowest visible cgroup v2 memory limit or the host's
+`MemTotal`, reserving 10% for other memory use. Admission also checks
+`memory.current` for each constrained cgroup, allowing for reclaimable
+inactive file cache. A frontend production build reserves 16 GiB and receives
+`GOMEMLIMIT=8GiB`, a soft Go runtime memory limit inherited by esbuild.
+A .NET test stage initially reserves 16 GiB and uses the
+highest sampled process-tree RSS from successful runs of the same command
+once available, with 25% headroom and a 4 GiB minimum. Test shards share the
+suite's measured peak. Stages wait within their run budget for a memory lease and
+release it when the process tree finishes.
+
+The worker watches the cgroup's `oom_kill` counter during each shell stage.
+A new kill during an active stage stops its process tree and records
+`oom-killed` with the stage command. The shared counter reports the event at
+cgroup scope. The dispatcher immediately submits one
+replay of the exact candidate. Replay stages take an exclusive memory lease,
+waiting for existing stage leases to clear. A repeated OOM remains an
+environment failure and leaves the gate host eligible for other deliveries.
 
 ### Gate host disk: cache pruning and disk pressure (AGT-3866)
 

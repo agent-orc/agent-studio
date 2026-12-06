@@ -3,10 +3,10 @@
 # Rerunning after a failure resumes the same rotation operation.
 set -euo pipefail
 role="${1:-}"
-case "$role" in studio|engine|runner|review-runner) ;; *) echo 'usage: compose-rotate.sh studio|engine|runner|review-runner [--dev]' >&2; exit 64 ;; esac
+case "$role" in studio|engine|runner|review-runner|integration-runner) ;; *) echo 'usage: compose-rotate.sh studio|engine|runner|review-runner|integration-runner [--dev]' >&2; exit 64 ;; esac
 mode="${2:-}"
 if [[ -n "$mode" && "$mode" != --dev ]]; then
-    echo 'usage: compose-rotate.sh studio|engine|runner|review-runner [--dev]' >&2
+    echo 'usage: compose-rotate.sh studio|engine|runner|review-runner|integration-runner [--dev]' >&2
     exit 64
 fi
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -25,6 +25,7 @@ case "$role" in
     engine) services=("orchestrator-engine${suffix}") ;;
     runner) services=("agent-host-distributed${suffix}") ;;
     review-runner) services=("agent-host-review-distributed${suffix}") ;;
+    integration-runner) services=("agent-host-integration-distributed${suffix}") ;;
 esac
 "${compose[@]}" up -d --no-deps --force-recreate --wait "${services[@]}"
 # The recreated service now reads the new bearer. Prove and acknowledge it so

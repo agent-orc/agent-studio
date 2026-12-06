@@ -764,6 +764,9 @@ public sealed class SummaryGenerationService
             Source = AdHocUsageSources.SummaryGeneration,
             Project = info.ProjectName,
             JobId = info.Id,
+            CardClass = info.TaskType,
+            CardMode = info.Mode,
+            TemplateRef = RuntimePromptService.SummaryProtocol,
             StepId = PipelineCatalogue.SummaryAssessmentStepId,
             RecordUsage = false,
         };

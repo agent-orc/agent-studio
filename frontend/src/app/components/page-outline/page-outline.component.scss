@@ -62,4 +62,5 @@
   overflow-x: auto;
 }
 .outline--horizontal .outline__item { width: auto; min-height: var(--studio-row-min-h-interactive-cozy); white-space: nowrap; }
+.outline--horizontal .outline__item:focus-visible { outline-offset: -2px; }
 .outline--horizontal .outline__item[aria-current='location'] { box-shadow: inset 0 -3px 0 0 var(--studio-nav-active-bar); }

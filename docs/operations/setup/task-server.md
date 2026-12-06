@@ -622,11 +622,12 @@ docker run --rm -p 127.0.0.1:5071:5071 \
 
 [`docker-compose.yml`](../../../docker-compose.yml) at the repository root
 uses one pinned image set. Run `scripts/compose-distributed-bootstrap.sh` to
-create owner-only `.env`, `runner.env`, and four service credentials first:
+create owner-only `.env` and `runner.env`. The Compose bootstrap service
+creates five service credentials on first startup.
 
 | Profile | Services | Purpose |
 |---|---|---|
-| (none) | `bootstrap`, `task-server`, `orchestrator-engine`, `studio-bff`, `orchestrator-api`, `web`, `agent-host-distributed` (coding), `agent-host-review-distributed` (review) | Transitional one-box baseline with one task authority. `orchestrator-api` is the compatibility API: it forwards only versioned `/api/v1` routes to the same Task Server, rejects every other `/api` route, and mounts no workspace or project store. See [Getting started](./getting-started.md) for route and acceptance limits. |
+| (none) | `bootstrap`, `task-server`, `orchestrator-engine`, `studio-bff`, `orchestrator-api`, `web`, `agent-host-distributed` (coding), `agent-host-review-distributed` (review), `agent-host-integration-distributed` (publication) | Transitional one-box baseline with one task authority. `orchestrator-api` is the compatibility API: it forwards only versioned `/api/v1` routes to the same Task Server, rejects every other `/api` route, and mounts no workspace or project store. See [Getting started](./getting-started.md) for route and acceptance limits. |
 | `ops` | `credential-manager` | One-shot credential rotation and revocation against the shared secrets volume. |
 | `edge` | `edge` | Caddy HTTPS listener for an explicit private-network origin; pair it with `STUDIO_ALLOWED_ORIGINS`. |
 | `dev` | a `-dev` sibling of every default and `ops` service | Builds from this checkout's Dockerfiles instead of pulling. This is the only place `build:` is wired in the compose file; name the exact `-dev` services you want (e.g. `docker compose --profile dev up --build task-server-dev web-dev`) rather than a bare `--profile dev up`, which also starts every profile-less default service and collides on their ports. |
@@ -658,6 +659,8 @@ settings.
 | `STUDIO_AUTH_TOKEN`, `ENGINE_AUTH_TOKEN` | Direct bootstrap alternatives for ephemeral deployments | Unset |
 | `BOOTSTRAP_RUNNER_ID` and `BOOTSTRAP_RUNNER_AUTH_TOKEN(_FILE)` | Optional bound Runner bootstrap for deterministic Compose or topology harnesses | Unset |
 | `BOOTSTRAP_REVIEW_RUNNER_ID` and `BOOTSTRAP_REVIEW_RUNNER_AUTH_TOKEN(_FILE)` | Optional second bound Runner principal for the review host. Both values must be set together; the id and the credential must differ from the coding Runner's. Compose sets them from `review_runner_token`. | Unset |
+| `BOOTSTRAP_INTEGRATION_RUNNER_ID` and `BOOTSTRAP_INTEGRATION_RUNNER_AUTH_TOKEN(_FILE)` | Binds the publication Runner principal to the [`integration` role](../../concepts/platform-architecture/task-server-topology.md#publication-executor-credentials). Set both values together and use a distinct id and credential. Compose supplies the credential and the owner grants its host project access. | Unset |
+| `TaskServer__UseDefaultReviewedPublication` | Installs a Codex code-quality review plan and review-decision flow during repository registration for reviewed projects. Compose enables it. Existing plans and flows take precedence. | `false` |
 | `AUTH_TOKEN_FILE`, `AUTH_TOKEN` | Deprecated shared bearer input, mapped to the bootstrap Studio principal only | Unset |
 | `TaskServer:MinimumLeaseSeconds` | Lower clamp for Runner leases | `30` |
 | `TaskServer:MaximumLeaseSeconds` | Upper clamp for Runner leases | `600` |
@@ -740,6 +743,9 @@ The Studio BFF (`studio-bff`) reads two settings of its own:
 - `GET /api/v1/protocol` publishes the compatibility range. Every versioned
   resource request must carry `X-Task-Protocol-Version`. An unsupported or
   missing version gets HTTP 426 with a structured reason before any mutation.
+- Task Server exposes project-scoped reads for aged review capability blockers
+  and an operator replan action for the same delivery.
+  [Standalone Task Server blocker API](../review-lane-runbook.md#standalone-task-server-blocker-api)
 - `GET /api/v1/projects/{projectId}/tasks/{taskIdentity}/history?after={cursor}`
   is the canonical reconnect projection. It includes every run, cursor-ordered
   typed events after the requested cursor, artifacts, related audit records,
@@ -796,6 +802,12 @@ deployment may pin the Task Server leaf certificate by SHA-256 through
 `TaskServer:TlsServerCertificateSha256` on the BFF and
 `RUNNER_TLS_CERTIFICATE_SHA256` on the Runner. Public deployments should use
 the operating-system trust store.
+
+When central model routing is enabled, an upgrade from
+`TaskServer:ModelSelectionBearerToken` uses the existing Studio-to-Task-Server
+connection. Keep the installed peer URLs and Studio principal configuration.
+The Task Server provisions its routing key under its private data directory
+as needed. See the [model routing policy](../../system/domains/model-routing-policy.md#pipeline-classes-quota-reserve-and-provider-switches-agt-4035).
 
 For a zero-argument local profile, set `TASK_SERVER_PROFILE=local-compatibility`.
 The service listens on `127.0.0.1:5031` and uses the current user's application
@@ -1205,7 +1217,7 @@ version 16 adds the studio-operation dispatch ledger and every P2 table.
 | `GET/POST /api/v1/studio/analysis/{project}/reports[/{reportId}]`, `GET/PUT .../analysis/{project}/schedule` | Durable analysis-report log and schedule | `tasks:read` / `tasks:write` |
 | `POST .../drift/{project}/actions/{adr-code-drift,docs-marketing-drift,software-architecture-drift}`, `POST /api/v1/studio/drift/actions/code-pattern-drift`, `GET .../drift/{project}/{architecture,reports[/{reportId}]}`, `POST .../architecture/{modelId}/elements/{elementId}/status`, `GET .../drift/actions/code-pattern-drift/rules` | Drift analysis dispatch and durable reports | `tasks:read` / `tasks:write` |
 | `GET /api/v1/studio/bus/{project}/{messages[/{id}],recent,summary,token-aggregate}` | Durable bus-message projection | `tasks:read` |
-| `GET /api/v1/studio/projects/{project}/token-usage/{expensive,heatmap,job/{taskId},pipeline-cost,summary}`, `POST /api/v1/studio/token-pricing/calculate` | Token-usage projections and pricing calculator | `tasks:read` / `tasks:write` |
+| `GET /api/v1/studio/projects/{project}/token-usage/{expensive,heatmap,job/{taskId},pipeline-cost,summary}` | Token-usage projections. The placeholder `POST /api/v1/studio/token-pricing/calculate` was retired (AGT-4388); prices come from the monolith's TokenEconomy calculator, see [token pricing](../../system/domains/token-pricing.md) | `tasks:read` |
 | `GET /api/v1/studio/runtime/{project}/events` | Durable runtime-event projection | `tasks:read` |
 | `PUT /api/v1/studio/cli/{model-routing/economy-mode,quota/caps,quota/model-routes,quota/wait-policy}` | Global CLI/quota settings singleton | `tasks:write` |
 | `GET/POST /api/v1/studio/crash-recovery/pending[/{id}/{commit,dismiss}]`, `POST/DELETE /api/v1/studio/watch-paths[/{name}]` | Crash-recovery queue and watch-path registry | `tasks:read` / `tasks:write` |

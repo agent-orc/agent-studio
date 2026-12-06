@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Net;
 using System.Diagnostics;
 using System.Text;
@@ -76,11 +77,66 @@ public sealed class OneShotJobClientTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
-    private static RunnerOptions PollOptions() => new()
+    [Fact]
+    public async Task Response_frames_survive_failed_turn_and_outbox_replays_until_commit()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var directory = Directory.CreateTempSubdirectory("one-shot-outbox-");
+        try
+        {
+            var binary = CarStubCli.Write(directory.FullName, """
+                cat >/dev/null
+                printf '%s\n' '{"type":"assistant","message":{"id":"msg_fixtureA","model":"claude-sonnet-4-5","usage":{"input_tokens":10,"output_tokens":2,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"service_tier":"standard"}}}'
+                printf '%s\n' '{"type":"assistant","message":{"id":"msg_fixtureA","model":"claude-sonnet-4-5","usage":{"input_tokens":10,"output_tokens":5,"cache_read_input_tokens":0,"cache_creation_input_tokens":0,"service_tier":"standard"}}}'
+                printf '%s\n' '{"type":"assistant","message":{"id":"msg_fixtureB","model":"claude-sonnet-4-5","usage":{"input_tokens":3,"output_tokens":4}}}'
+                exit 1
+                """);
+            var capture = new ModelUsageCapture("claude");
+            var admission = new OneShotJobAdmission(PollOptions(binary), null!, _ => { });
+            var request = new OneShotJobRequest("claude", "claude-sonnet-4-5", "hello", "low", 10, 4096);
+            var checkpoints = new List<int>();
+            var result = await admission.RunBoundedTurnAsync(request, directory.FullName, default,
+                observeStdout: line =>
+                {
+                    if (capture.ReadLine(line)) checkpoints.Add(capture.Snapshot().Responses.Count);
+                });
+            Assert.Equal(new[] { 1, 1, 2 }, checkpoints);
+            Assert.Equal(1, result.ExitCode);
+            var (turn, responses) = capture.Snapshot();
+            Assert.Null(turn);
+            Assert.Equal(2, responses.Count);
+            Assert.Equal(5, responses[0].Output);
+            Assert.Equal("standard", responses[0].ServiceTier);
+            Assert.Null(responses[1].CachedInput);
+
+            var sends = 0;
+            using var http = new HttpClient(new SequenceHandler(() => ++sends == 1
+                ? new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent("""{"disposition":"replayed"}""", Encoding.UTF8, "application/json"),
+                }, "/api/v1/one-shot-jobs/usage")) { BaseAddress = new Uri("http://task-server/") };
+            using var client = new TaskServerClient(http, "runner-a", runnerInstanceId: "instance-b");
+            var delivery = new OneShotLedgerDelivery("runner-a", "instance-a", "osj_" + Guid.NewGuid().ToString("N"),
+                Guid.NewGuid().ToString("N"), new DateTimeOffset(2026, 12, 3, 12, 0, 0, TimeSpan.Zero).ToUnixTimeMilliseconds(),
+                "failed", true, null, responses);
+            var outbox = new OneShotUsageOutbox(directory.FullName, "runner-a", _ => { });
+            outbox.Save(delivery);
+            await Assert.ThrowsAsync<TaskServerException>(() => outbox.FlushAsync(client, default));
+
+            var reopened = new OneShotUsageOutbox(directory.FullName, "runner-a", _ => { });
+            await reopened.FlushAsync(client, default);
+            await reopened.FlushAsync(client, default);
+            Assert.Equal(2, sends);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
+    private static RunnerOptions PollOptions(string? claude = null) => new()
     {
         ServerUrl = "http://task-server/", RunnerId = "runner-a", RunnerName = "runner-a",
         Hostname = "localhost", BackendName = "test", WorkDir = Path.GetTempPath(),
-        BaseBranch = "develop",
+        BaseBranch = "develop", ClaudeCliBin = claude ?? "claude",
     };
 
     private static HttpResponseMessage EmptyClaim() => new(HttpStatusCode.OK)
@@ -489,12 +545,13 @@ public sealed class OneShotJobClientTests
         }
     }
 
-    private sealed class SequenceHandler(Func<HttpResponseMessage> next) : HttpMessageHandler
+    private sealed class SequenceHandler(Func<HttpResponseMessage> next,
+        string path = "/api/v1/one-shot-jobs/claim") : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
-            Assert.Equal("/api/v1/one-shot-jobs/claim", request.RequestUri?.AbsolutePath);
+            Assert.Equal(path, request.RequestUri?.AbsolutePath);
             return Task.FromResult(next());
         }
     }

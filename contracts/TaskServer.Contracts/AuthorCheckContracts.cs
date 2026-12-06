@@ -70,7 +70,8 @@ public sealed record AuthorCheckSnapshot(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AuthorCheckSubmission(
     AuthorCheckParent Parent, Guid RequestId, string Name, AuthorCheckSnapshot Snapshot,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckSelection? Selection = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckSelection? Selection = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReplacesLocal = false);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AuthorCheckTestClass(string FullyQualifiedName);
@@ -97,6 +98,37 @@ public sealed record AuthorCheckPlan(
 
 public sealed record AuthorCheckStepResult(string Id, int? ExitCode, bool? TestsMatched = null);
 
+public static class AuthorCheckPlanEvidence
+{
+    public static bool MatchesStep(AuthorCheckPlanStep expected, AuthorCheckStepResult? observed)
+        => observed is not null && expected.Id == observed.Id
+            && observed.ExitCode is not (< 0 or > 255)
+            && (observed.TestsMatched is null || expected.TestProject is not null && observed.ExitCode is not null)
+            && (observed.TestsMatched != true || observed.ExitCode == 0);
+
+    public static bool IsConsistent(AuthorCheckPlan plan, string status, int? exitCode,
+        IReadOnlyList<AuthorCheckStepResult>? steps)
+    {
+        var count = steps?.Count ?? 0;
+        if (count > plan.Steps.Count) return false;
+        for (var i = 0; i < count; i++)
+        {
+            if ((i > 0 && steps![i - 1].ExitCode != 0) || !MatchesStep(plan.Steps[i], steps![i]))
+                return false;
+        }
+
+        var lastExitCode = steps?.LastOrDefault()?.ExitCode;
+        return status switch
+        {
+            "passed" => exitCode == 0 && count == plan.Steps.Count && lastExitCode == 0
+                && (plan.TestClass is null || steps!.Any(step => step.TestsMatched == true)),
+            "failed" => lastExitCode is not (null or 0) && lastExitCode == exitCode,
+            "timed-out" or "unavailable" => true,
+            _ => false,
+        };
+    }
+}
+
 public sealed record AuthorCheckWork(
     AuthorCheckSnapshot Snapshot, AuthorCheckProfile Profile, string PlanDigest, DateTime DeadlineUtc,
     DateTime? ExecutionDeadlineUtc = null, AuthorCheckPlan? Plan = null);
@@ -108,15 +140,30 @@ public sealed record AuthorCheckReceipt(
     IReadOnlyList<string>? Diagnostics = null, string? Reason = null, bool LogRedacted = false,
     string? Name = null, string? RunId = null, string? ProfileDigest = null, int? TimeoutSeconds = null,
     AuthorCheckTestClass? TestClass = null, IReadOnlyList<AuthorCheckStepResult>? Steps = null,
-    string? ParentRunId = null, long? ParentFence = null, string? RepositoryId = null, string? Commit = null)
+    string? ParentRunId = null, long? ParentFence = null, string? RepositoryId = null, string? Commit = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckWorkerTiming? WorkerTiming = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SubmissionDisposition = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReplacedLocal = false)
 {
     public string Purpose => "advisory";
 }
 
 public sealed record AuthorCheckSettlement(
     PostWorkAuthority Authority, string Status, int? ExitCode, long ElapsedMs,
-    byte[] Log, long OmittedLogBytes, bool LogRedacted, IReadOnlyList<AuthorCheckStepResult>? Steps = null);
+    byte[] Log, long OmittedLogBytes, bool LogRedacted, IReadOnlyList<AuthorCheckStepResult>? Steps = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckWorkerTiming? WorkerTiming = null);
+
+public sealed record AuthorCheckWorkerTiming(long? DownloadMs, long? MaterializationMs, long? WorkloadCpuMicroseconds = null);
 
 public sealed record AuthorCheckSourceGrant(PostWorkAuthority Authority, string Grant);
 
 public sealed record AuthorCheckProtectedWork(string HostId, int Active, int Queued, int? BridgeSlots = null);
+
+public sealed record AuthorCheckRouteRequest(AuthorCheckParent Parent, string Name, Guid RequestId, string DefinitionDigest,
+    string? CacheBand, bool LocalOnly, Guid? RetryRequestId = null);
+
+public sealed record AuthorCheckRoute(string Reason, AuthorCheckProfile? Profile = null, AuthorCheckPlan? LocalPlan = null);
+
+public sealed record AuthorCheckTimingPair(
+    DateTime ObservedAt, string PlanDigest, string ProfileDigest, string SourceLoadBand, string DestinationLoadBand,
+    string CacheBand, string Tree, long LocalMs, long RemoteMs, double LocalCpuSeconds, double RemoteCpuSeconds);

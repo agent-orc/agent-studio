@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Diagnostics;
 using AgentStudio.TaskServer.Contracts;
 using CodingAgentRunner;
@@ -150,11 +151,18 @@ public partial class GenericCliExecutionService
         var durableEnabled = _configuration.GetValue("LocalCliDurability:Enabled", true)
                              && baseOptions.Spawner == null
                              && CarAfterSpawnForTest == null;
+        var invocationContext = ModelInvocationPublisher.Current;
+        var workerEvidence = durableEnabled && invocationContext is not null
+            ? ModelCalls?.CreateLocal(CliType, invocationModel, invocationThinkingLevel, invocationContext, effectivePrompt)
+            : null;
+        var liveEvidence = !durableEnabled && invocationContext is not null
+            ? ModelCalls?.Start(CliType, invocationModel, invocationThinkingLevel, invocationContext, effectivePrompt, CliType == CliTypes.Codex ? "turn" : "session")
+            : null;
         DurableLocalCliProcessSpawner? durableSpawner = null;
         if (durableEnabled)
         {
             durableSpawner = new DurableLocalCliProcessSpawner(
-                GetDurableWorkerDirectory(jobKey));
+                GetDurableWorkerDirectory(jobKey), invocation: workerEvidence);
         }
         var processSpawner = new DecoratingCliProcessSpawner(
             startInfo =>
@@ -179,6 +187,7 @@ public partial class GenericCliExecutionService
                         _logger.LogWarning(ex, "Could not attach the task process reaper to CAR PID {Pid}", process.Id);
                     }
                 }
+                liveEvidence?.Started();
                 CarAfterSpawnForTest?.Invoke(process);
             },
             networked: !SecurityProfiles.IsLocal(_configuration));
@@ -186,7 +195,7 @@ public partial class GenericCliExecutionService
 
         var runner = new CliRunner(options, _logger, carLogPaths);
         var driver = runner.Get(carCliType);
-        var bridge = new CarCallbackBridge(this, driver, jobKey);
+        var bridge = new CarCallbackBridge(this, driver, jobKey, liveEvidence);
         bridge.Subscribe();
 
         var request = new CliRunRequest
@@ -843,7 +852,8 @@ public partial class GenericCliExecutionService
     private sealed class CarCallbackBridge(
         GenericCliExecutionService owner,
         ICliDriver driver,
-        string jobKey)
+        string jobKey,
+        ModelInvocationCapture? capture)
     {
         private readonly object _gate = new();
         private readonly Queue<CallbackBatch> _ready = new();
@@ -874,6 +884,7 @@ public partial class GenericCliExecutionService
             driver.OnOutput -= OnCarOutput;
             driver.OnRunEvent -= OnCarRunEvent;
             driver.OnFinished -= OnCarFinished;
+            capture?.Dispose();
         }
 
         public void Attach(ProcInfo info, StudioCarLogPathProvider logPaths)
@@ -952,6 +963,7 @@ public partial class GenericCliExecutionService
         {
             if (!string.Equals(id, jobKey, StringComparison.Ordinal)) return;
 
+            if (line.Stream == "stdout") capture?.Observe(line.Text);
             var isCarStartedMarker = string.Equals(line.Stream, "system", StringComparison.OrdinalIgnoreCase)
                                      && line.Text.StartsWith("[runner] Started ", StringComparison.Ordinal);
             lock (_gate)
@@ -1045,6 +1057,8 @@ public partial class GenericCliExecutionService
         private void OnCarFinished(string id, CarRunInfo run)
         {
             if (!string.Equals(id, jobKey, StringComparison.Ordinal)) return;
+            capture?.Finish(string.Equals(run.Status, "stopped", StringComparison.OrdinalIgnoreCase)
+                ? "cancelled" : run.ExitCode == 0 ? "completed" : "failed");
             lock (_gate)
             {
                 if (_detached) return;

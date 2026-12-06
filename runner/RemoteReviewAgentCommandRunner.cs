@@ -39,6 +39,7 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
     private readonly string _artifactPath;
     private readonly string _homePath;
     private readonly Action<string> _log;
+    private readonly string? _modelCallProject;
 
     public RemoteReviewAgentCommandRunner(
         RunnerOptions options,
@@ -46,7 +47,8 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
         string repositoryPath,
         string artifactPath,
         string homePath,
-        Action<string> log)
+        Action<string> log,
+        string? modelCallProject = null)
     {
         _options = options;
         _lease = lease;
@@ -54,6 +56,7 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
         _artifactPath = artifactPath;
         _homePath = homePath;
         _log = log;
+        _modelCallProject = modelCallProject;
     }
 
     public string PlannedExecutable(ReviewCommandDto command)
@@ -146,7 +149,12 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
                 CodingAgentRunner.Model.CliPermissionModes.ReadOnly,
                 CodingAgentRunner.Model.CliContextModes.Clean,
                 runId,
-                CleanContextKey: runId);
+                CleanContextKey: runId,
+                ModelCallCapture: _modelCallProject is { } project
+                    ? new(_options.StateDir, _lease.ExecutorId, _lease.HostId, project, _lease.AttemptId,
+                        _lease.LeaseId, _lease.InstanceId, _lease.Fence, ReviewStepId: command.StepId,
+                        TechnicalRetry: launch.TechnicalRetry, ReviewDeliverySha: launch.ReviewDeliverySha)
+                    : null);
             var (raw, timedOut, _) = await CarWorkerExecution.RunAsync(
                 spec,
                 workerDirectory,
@@ -264,6 +272,7 @@ internal sealed class RemoteReviewAgentCommandRunner : IReviewAgentCommandRunner
                 ? perModel[0].InputIncludesCached : null)
         {
             PinnedModel = model,
+            ObservedCliType = perModel.Any(row => row.ModelSource == "observed") ? cliType : null,
             ModelMismatch = perModel.Any(row => row.ModelMismatch),
             ModelSource = sources.Length == 1 && models.Length == 1 ? sources[0]
                 : perModel.Length > 1 ? "per-model" : "requested-fallback",

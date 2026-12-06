@@ -119,6 +119,22 @@ public sealed partial class ModelCallEndpointTests
         verification.CommandText = "SELECT COUNT(*) FROM model_call;";
         Assert.Equal((long)days * retainedDaily + daily, await verification.ExecuteScalarAsync());
 
+        var retirement = Stopwatch.StartNew();
+        clock.Advance(TimeSpan.FromDays(2));
+        var expiryBatchMs = new List<double>();
+        var ledger = factory.Services.GetRequiredService<ModelCallStore>();
+        while (true)
+        {
+            var part = Stopwatch.StartNew();
+            var hasMore = await ledger.ExpireAsync(days, default);
+            expiryBatchMs.Add(part.Elapsed.TotalMilliseconds);
+            if (!hasMore) break;
+        }
+        var firstDay = (start / 86_400_000 - days) * 86_400_000;
+        var expired = await ledger.ReadArchiveAsync(project, firstDay, default);
+        Assert.Equal(retainedDaily, expired.Buckets.Sum(row => row.Totals.Responses));
+        Assert.Equal(retainedDaily * 110L, expired.Buckets.Sum(row => row.Totals.KnownTokens));
+
         var evidence = Environment.GetEnvironmentVariable("JOB_RESULTS_DIR");
         if (evidence is not null)
             await File.WriteAllTextAsync(Path.Combine(evidence, "codex-ledger-workload.json"), JsonSerializer.Serialize(new
@@ -129,6 +145,8 @@ public sealed partial class ModelCallEndpointTests
                 query7dP95Ms = Percentile95(windows.Where(x => x.Days == 7).Select(x => x.Milliseconds)),
                 query30dP95Ms = Percentile95(windows.Where(x => x.Days == 30).Select(x => x.Milliseconds)),
                 backupBytes = new FileInfo(backupPath).Length, backupSeconds, restoreCheckSeconds = checkedRestore.Elapsed.TotalSeconds,
+                retentionSeconds = retirement.Elapsed.TotalSeconds, expiryBatchP95Ms = Percentile95(expiryBatchMs),
+                expiryDays = 2, expiryBatches = expiryBatchMs.Count, oldestDayResponses = expired.Buckets.Sum(row => row.Totals.Responses),
                 schemaVersion = ModelCallSchema.Version, restoredCalls = days * retainedDaily + daily,
                 restoredOneDayPlusReplayTokens = totals.Totals.Tokens, ackSequence = restoreAck.ThroughSequence,
             }, new JsonSerializerOptions { WriteIndented = true }));

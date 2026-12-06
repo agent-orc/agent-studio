@@ -174,6 +174,8 @@ public static class TaskIntegrationRecordAppendPolicy
         var id = request.Id.Trim();
         if (id.StartsWith("operator-candidate-", StringComparison.Ordinal))
             return new(false, false, "The operator-candidate- record ID prefix is reserved.");
+        if (id.StartsWith(TaskIntegrationRecord.SupersedingRepairPrefix, StringComparison.Ordinal))
+            return new(false, false, "The superseding-repair- record ID prefix is reserved.");
         if (id.Length is < 3 or > 96 || !IsRecordId(id))
             return new(false, false, "id must be 3-96 lowercase letters, digits, or hyphens.");
 

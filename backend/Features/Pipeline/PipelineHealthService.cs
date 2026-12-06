@@ -11,6 +11,8 @@ namespace AgentStudio.Pipeline;
 /// </summary>
 public static class PipelineHealthConventions
 {
+    public static readonly TimeSpan IntegrationConflictHoldBudget = TimeSpan.FromMinutes(30);
+    public const string IntegrationConflictHoldKind = "integration-conflict-hold-stalled";
     public static readonly TimeSpan GateCompletionBudget = TimeSpan.FromMinutes(30);
     public const int RepeatedFingerprintCount = 3;
     public static readonly TimeSpan DrainWindow = TimeSpan.FromHours(1);
@@ -25,6 +27,7 @@ public static class PipelineHealthConventions
     public const string IntegrationLaneDivergedKind = "integration-lane-diverged";
     public const string BatchAdmissionFailedKind = "batch-admission-failed";
     public const string GateHostUnreachableKind = "gate-host-unreachable";
+    public const string OrchestrationApplicationStalledKind = "orchestration-application-stalled";
 }
 
 public sealed record PipelineGateContext(
@@ -49,7 +52,9 @@ public sealed record PipelineHealthAlert(
     string Detail,
     DateTime DetectedAtUtc,
     string? JobId = null,
-    string? Repository = null);
+    string? Repository = null,
+    AgentStudio.TaskServer.Contracts.ResultPushReceipt? ResultPush = null,
+    string? DeliveryId = null);
 
 public sealed record PipelineActiveGateHealth(
     string GateRunId,
@@ -258,7 +263,7 @@ public interface IPipelineHealthSensor
 /// work, emits deduplicated feed alarms, and exposes a compact read model. It
 /// never cancels gates or moves tasks.
 /// </summary>
-public sealed class PipelineHealthService
+public sealed partial class PipelineHealthService
     : BackgroundService, IPipelineHealthSensor, IEvidenceFlushAlarm, IArtifactUploadAfterSettlementAlarm,
         IIntegrationLaneStallAlarm
 {
@@ -283,6 +288,11 @@ public sealed class PipelineHealthService
     private readonly RemoteQueueStarvationWatchdog? _queueStarvation;
     private readonly GateHostOutageMonitor? _gateHost;
     private readonly BatchGateStore? _batchGates;
+    private readonly DeliveryIntegrationQueueBoard? _deliveryQueue;
+    private readonly ResultPushJournal? _resultPushes;
+    private readonly IHttpClientFactory? _httpClients;
+    private readonly IConfiguration? _configuration;
+    private readonly AgentStudio.Deploy.DeployStore? _deployments;
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, DateTime>> _laneBlockedCards =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -301,7 +311,12 @@ public sealed class PipelineHealthService
         AutoReviewQueueStagnationWatchdog? reviewQueue = null,
         RemoteQueueStarvationWatchdog? queueStarvation = null,
         GateHostOutageMonitor? gateHost = null,
-        BatchGateStore? batchGates = null)
+        BatchGateStore? batchGates = null,
+        ResultPushJournal? resultPushes = null,
+        IHttpClientFactory? httpClients = null,
+        IConfiguration? configuration = null,
+        AgentStudio.Deploy.DeployStore? deployments = null,
+        DeliveryIntegrationQueueBoard? deliveryQueue = null)
     {
         _detector = detector;
         _scanner = scanner;
@@ -312,6 +327,11 @@ public sealed class PipelineHealthService
         _queueStarvation = queueStarvation;
         _gateHost = gateHost;
         _batchGates = batchGates;
+        _resultPushes = resultPushes;
+        _httpClients = httpClients;
+        _configuration = configuration;
+        _deployments = deployments;
+        _deliveryQueue = deliveryQueue;
     }
 
     public void GateAcquired(PipelineGateContext gate) => _detector.GateAcquired(gate);
@@ -348,6 +368,7 @@ public sealed class PipelineHealthService
             .Select(pair => pair.Value)
             .Where(alert => alert.Kind != PipelineHealthConventions.GateHostUnreachableKind)
             .Concat(gateHost is null ? [] : [gateHost])
+            .Concat(ResultPushAlerts(project, entry.Path))
             .OrderByDescending(alert => alert.DetectedAtUtc)
             .ToArray();
         var unhealthy = activeGate?.IsHanging == true
@@ -356,8 +377,11 @@ public sealed class PipelineHealthService
             || alerts.Any(alert => alert.Kind is PipelineHealthConventions.EvidenceFlushStalledKind
                 or PipelineHealthConventions.ArtifactUploadAfterSettlementKind
                 or PipelineHealthConventions.IntegrationLaneDivergedKind
+                or PipelineHealthConventions.IntegrationConflictHoldKind
                 or PipelineHealthConventions.BatchAdmissionFailedKind
-                or PipelineHealthConventions.GateHostUnreachableKind)
+                or PipelineHealthConventions.GateHostUnreachableKind
+                or PipelineHealthConventions.OrchestrationApplicationStalledKind
+                or ResultPushJournal.DeliveryKind or ResultPushJournal.IncidentKind)
             || _currentAlerts.ContainsKey(project + "\0" + ReviewClaimStallIdentity);
         return new PipelineHealthSnapshot(
             project,
@@ -614,7 +638,7 @@ public sealed class PipelineHealthService
         }
     }
 
-    internal Task EvaluateAsync(DateTime nowUtc, CancellationToken ct = default)
+    internal async Task EvaluateAsync(DateTime nowUtc, CancellationToken ct = default)
     {
         foreach (var (gate, alert) in _detector.DetectHangingGates(nowUtc))
         {
@@ -626,6 +650,8 @@ public sealed class PipelineHealthService
         {
             ct.ThrowIfCancellationRequested();
             EvaluateGateHost(entry.Name, entry.Path, nowUtc);
+            EvaluateIntegrationConflictHolds(entry.Name, entry.Path, nowUtc);
+            await ImportResultPushesAsync(entry.Name, entry.Path, ct);
             foreach (var lane in BuildLaneDrainHealth(entry.Name, entry.Path, nowUtc).Where(item => item.IsStalled))
             {
                 var oldest = lane.OldestQueuedAtUtc is null
@@ -651,7 +677,43 @@ public sealed class PipelineHealthService
         }
 
         EvaluateReviewClaims(nowUtc);
-        return Task.CompletedTask;
+    }
+
+    private void EvaluateIntegrationConflictHolds(string project, string watchPath, DateTime nowUtc)
+    {
+        if (_deliveryQueue is null) return;
+        var prefix = project + "\0" + PipelineHealthConventions.IntegrationConflictHoldKind + ":";
+        var rows = _deliveryQueue.ReadProject(project)?.Rows ?? [];
+        var active = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var holds = rows.Where(row => row.Activity == DeliveryIntegrationQueueBoard.Waiting)
+            .SelectMany(row => row.Holds.Select(hold => (Card: row.JobId, Hold: hold)))
+            .GroupBy(item => (item.Hold.Holder, item.Hold.Target));
+
+        foreach (var group in holds)
+        {
+            var since = group.Min(item => item.Hold.HeldSinceUtc).UtcDateTime;
+            if (nowUtc - since < PipelineHealthConventions.IntegrationConflictHoldBudget) continue;
+
+            var (owner, target) = group.Key;
+            var identity = PipelineHealthConventions.IntegrationConflictHoldKind + ":" + target + "\0" + owner;
+            var key = project + "\0" + identity;
+            active.Add(key);
+            var held = string.Join(", ", group.Select(item => item.Card).Distinct().Order(StringComparer.Ordinal));
+            var alert = new PipelineHealthAlert(PipelineHealthConventions.IntegrationConflictHoldKind, "high",
+                $"Integration reservation for {owner} is holding {held}",
+                $"The oldest hold on {target} began at {since:O}.", nowUtc, owner);
+            if (_currentAlerts.TryGetValue(key, out var previous))
+                _currentAlerts[key] = alert with { DetectedAtUtc = previous.DetectedAtUtc };
+            else
+                EmitAlert(project, watchPath, alert, identity);
+        }
+
+        foreach (var key in _currentAlerts.Keys.Where(key => key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+                     && !active.Contains(key)))
+        {
+            _currentAlerts.TryRemove(key, out _);
+            _lastAlertAt.TryRemove(key, out _);
+        }
     }
 
     /// <summary>
@@ -765,6 +827,32 @@ public sealed class PipelineHealthService
         }).ToArray();
     }
 
+    internal void ObserveOverdueOrchestrationApplications(
+        IReadOnlyList<MonolithOrchestrationOccurrence> overdue, DateTime now)
+    {
+        const string kind = PipelineHealthConventions.OrchestrationApplicationStalledKind;
+        var projects = _scanner.GetWatchPaths().ToLookup(path => path.Name, StringComparer.OrdinalIgnoreCase);
+        var open = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in overdue)
+        {
+            var run = item.Run;
+            var identity = $"{kind}:{run.RunId}";
+            open.Add(run.ProjectId + "\0" + identity);
+            EmitAlert(run.ProjectId, projects[run.ProjectId].FirstOrDefault()?.Path,
+                new PipelineHealthAlert(kind, "high",
+                    $"{run.TaskId} is waiting for engine decision {run.RunId} to be applied.",
+                    $"The decision entered application at {MonolithOrchestrationStore.SubmittedAt(item):O} "
+                    + "and has no recorded application result.",
+                    now, run.TaskId), identity);
+        }
+        foreach (var key in _currentAlerts.Keys.Where(key => key.Contains("\0" + kind + ":", StringComparison.Ordinal)
+                     && !open.Contains(key)))
+        {
+            _currentAlerts.TryRemove(key, out _);
+            _lastAlertAt.TryRemove(key, out _);
+        }
+    }
+
     private void EmitAlert(
         string project,
         string? watchPath,
@@ -792,12 +880,37 @@ public sealed class PipelineHealthService
                 JobId = alert.JobId,
             });
         }
-        _logger.LogWarning(
+        PublishAlarm(_logger, project, alert);
+    }
+
+    internal static void PublishServiceCpuIncident(ILogger logger, TaskServerCpuStatus status,
+        DateTimeOffset at, bool recovered)
+    {
+        const string kind = "task-server-cpu";
+        using var scope = logger.BeginScope(new Dictionary<string, object?>
+        {
+            ["host_id"] = status.HostId,
+            ["service"] = status.Service,
+            ["opened_at"] = status.Incident?.OpenedAt,
+        });
+        if (recovered)
+        {
+            logger.LogInformation("pipeline_health_alarm_cleared kind={Kind} host={Host} service={Service} at={At:O}",
+                kind, status.HostId, status.Service, at);
+            return;
+        }
+
+        var detail = FormattableString.Invariant(
+            $"Host {status.HostId}. Two-minute mean {status.MeanCores:0.00} cores, latest {status.CoresUsed:0.00} cores, host capacity {status.HostCores?.ToString() ?? "unknown"} cores.");
+        PublishAlarm(logger, "installation", new(kind, "warning", "Task Server sustained CPU is high", detail, at.UtcDateTime));
+    }
+
+    private static void PublishAlarm(ILogger logger, string project, PipelineHealthAlert alert)
+        => logger.LogWarning(
             "pipeline_health_alarm kind={Kind} project={Project} job_id={JobId} summary={Summary} detail={Detail}",
             alert.Kind,
             project,
             alert.JobId ?? "n/a",
             alert.Summary,
             alert.Detail);
-    }
 }

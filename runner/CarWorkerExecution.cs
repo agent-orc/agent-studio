@@ -1,3 +1,5 @@
+using System.Text;
+using System.Security.Cryptography;
 using System.Diagnostics;
 using System.Reflection;
 using System.Text.Json;
@@ -67,6 +69,19 @@ internal static class CarWorkerExecution
     /// is stopped exactly like the watchdog stops it, so the run does not outlive
     /// a caller that has already returned.
     /// </summary>
+    private static ModelInvocationCapture CaptureSession(CodexCaptureRegistration authority, DetachedJobSpec spec,
+        string cli, Action<string> log)
+    {
+        var id = Guid.NewGuid().ToString("N");
+        var stream = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(id)));
+        var launch = new CodexCallLaunch(stream, authority.ProjectId, authority.RunId, authority.LeaseId,
+            authority.InstanceId, authority.HostId, authority.Fence, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+            null, null, ConflictResolution: authority.ConflictResolution, TechnicalRetry: authority.TechnicalRetry);
+        var outbox = new ModelInvocationOutbox(authority.StateRoot, $"coding:{authority.RunnerId}", log);
+        return new(cli, (usage, ready) => outbox.Save(id, usage, ready, item =>
+            new CodingModelInvocation(id, launch, cli, spec.Model, spec.ThinkingLevel, item, authority.CardMode)), "session");
+    }
+
     public static async Task<(ProcessResult Result, bool TimedOut, bool LaunchFailed)> RunAsync(
         DetachedJobSpec spec,
         string workerDirectory,
@@ -94,6 +109,9 @@ internal static class CarWorkerExecution
         var protocolNovelty = new CliProtocolNoveltyTracker(cliType);
         var capture = cliType == CliSelection.CodexCli && spec.ModelCallCapture is { } registration
             ? new CodexSessionCapture(registration, message => append("system", message)) : null;
+        using var invocation = spec.ModelCallCapture is { ReviewStepId: null } authority &&
+            cliType == CliSelection.ClaudeCli
+            ? CaptureSession(authority, spec, cliType, message => append("system", message)) : null;
         string? captureResume = null;
         using var signalRecorder = OperatingSystem.IsLinux()
             ? new SignalRecordingCliSpawner(extraCliArguments, prepareLinuxProcess, onLinuxProcessStarted, stopLinuxProcess)
@@ -106,7 +124,8 @@ internal static class CarWorkerExecution
             Spawner = new CodingWorkerSpawner(cliType, options.Spawner,
                 optionsCustomizer is null ? null : options.EnvironmentOverrides, unattendedCoding,
                 spec.CodexImageEnabled, spec.CodexWebEnabled, statusGuard,
-                capture is null ? null : start => capture.Register(start, captureResume)),
+                capture is null ? null : start => capture.Register(
+                    start.FileName, start.WorkingDirectory, start.Environment, captureResume)),
         };
         var runner = new CliRunner(options, logger, new WorkerRunLogPathProvider(workerDirectory));
         var driver = runner.Get(cliType);
@@ -176,6 +195,7 @@ internal static class CarWorkerExecution
             {
                 stdout.Append(line.Text);
                 capture?.ObserveOutput(line.Text);
+                invocation?.Observe(line.Text);
             }
             else if (line.Stream == "stderr") stderr.Append(line.Text);
             append(line.Stream, line.Text);
@@ -208,7 +228,10 @@ internal static class CarWorkerExecution
             if (cliType == CliSelection.CodexCli)
                 evt = RunnerCodexEventAdapter.MapKnownError(evt);
             if (evt is CliRunEvent.RunStarted)
+            {
                 Volatile.Write(ref processStarted, 1);
+                invocation?.Started();
+            }
             trace.Write(evt);
         }
 
@@ -309,6 +332,7 @@ internal static class CarWorkerExecution
 
             if (timedOut)
             {
+                invocation?.Finish(stopToken.IsCancellationRequested ? "cancelled" : "failed");
                 // Byte parity with the legacy timeout result: classification input
                 // stays "Runner timeout" / exit 124, not a partial transcript.
                 return (new ProcessResult(124, string.Empty,
@@ -318,7 +342,9 @@ internal static class CarWorkerExecution
 
             var info = await finished.Task;
             var exitCode = info.ExitCode ?? 125;
-            if (Volatile.Read(ref tokenCeilingHit) != 0)
+            var tokenLimit = Volatile.Read(ref tokenCeilingHit) != 0;
+            invocation?.Finish(exitCode == 0 && !tokenLimit ? "completed" : "failed");
+            if (tokenLimit)
                 return (new ProcessResult(124, stdout.ToString(), "Resumed mechanical token ceiling reached"), true, false);
             captureInterrupted = exitCode != 0;
             return (
@@ -350,13 +376,14 @@ internal static class CarWorkerExecution
         }
     }
 
-    // CAR 0.3.1 does not know Fable 5.2's ladder. Use Claude Code's native
+    // Preserve the current Claude models' ladders across CAR versions. Use Claude Code's native
     // effort override so worker and read-only turns retain an explicit card level.
     internal static void ApplyThinkingEnvironment(
         Dictionary<string, string> environment, string cli, string? model, string? thinking)
     {
         if (cli != CliSelection.ClaudeCli || model is null
-            || !ExecutionModelIdentity.Equivalent(model, "claude-fable-5-2")) return;
+            || (ClaudeCliRelease.MinimumVersionForModel(model) is null
+                && !ExecutionModelIdentity.Equivalent(model, "claude-fable-5-2"))) return;
         var level = thinking?.Trim().ToLowerInvariant();
         if (level is "low" or "medium" or "high" or "xhigh" or "max")
             environment["CLAUDE_CODE_EFFORT_LEVEL"] = level;

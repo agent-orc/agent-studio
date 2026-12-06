@@ -30,7 +30,9 @@ public sealed class RemoteDispatchRejectionStore
         string code,
         string? reason,
         DateTime? rejectedAtUtc = null,
-        string? capability = null)
+        string? capability = null,
+        string? quotaCliType = null,
+        string? quotaWindow = null)
     {
         var next = new RemoteDispatchRejection
         {
@@ -40,6 +42,8 @@ public sealed class RemoteDispatchRejectionStore
             Reason = Normalize(reason, 1000, "Remote dispatch was rejected without a diagnostic."),
             RejectedAtUtc = (rejectedAtUtc ?? DateTime.UtcNow).ToUniversalTime(),
             Capability = string.IsNullOrWhiteSpace(capability) ? null : Normalize(capability, 200, capability.Trim()),
+            QuotaCliType = string.IsNullOrWhiteSpace(quotaCliType) ? null : Normalize(quotaCliType, 50, quotaCliType.Trim()),
+            QuotaWindow = string.IsNullOrWhiteSpace(quotaWindow) ? null : Normalize(quotaWindow, 50, quotaWindow.Trim()),
         };
         var previous = Read(task.FolderPath);
         if (previous is not null
@@ -48,7 +52,9 @@ public sealed class RemoteDispatchRejectionStore
             && string.Equals(previous.RunnerId, next.RunnerId, StringComparison.Ordinal)
             && string.Equals(previous.RunnerName, next.RunnerName, StringComparison.Ordinal)
             && string.Equals(previous.Reason, next.Reason, StringComparison.Ordinal)
-            && string.Equals(previous.Capability, next.Capability, StringComparison.Ordinal))
+            && string.Equals(previous.Capability, next.Capability, StringComparison.Ordinal)
+            && string.Equals(previous.QuotaCliType, next.QuotaCliType, StringComparison.Ordinal)
+            && string.Equals(previous.QuotaWindow, next.QuotaWindow, StringComparison.Ordinal))
             return previous;
 
         EnsureLaneEntryAnchor(task);

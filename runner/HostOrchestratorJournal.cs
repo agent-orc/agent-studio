@@ -154,7 +154,8 @@ public sealed class HostOrchestratorJournal
         int? effectiveCapacity = null,
         int? occupiedCapacity = null,
         IReadOnlyList<HostPostProcessingStatusDto>? postProcessing = null,
-        IReadOnlyList<HostFaultDto>? faults = null)
+        IReadOnlyList<HostFaultDto>? faults = null,
+        CodingPlacementReport? codingPlacement = null)
     {
         lock (_gate)
         {
@@ -230,7 +231,8 @@ public sealed class HostOrchestratorJournal
                             $"{item.Acceptance.Task.TaskKey} run={item.Acceptance.Run.RunId} " +
                             $"fence={item.Acceptance.Lease.Fence}: {item.HoldReason}",
                             "Verify the exact attempt and resolve its process custody in Task Server.")))
-                        .ToArray()),
+                        .ToArray(),
+                    CodingPlacement: codingPlacement),
             });
             return _state.PendingReport!;
         }

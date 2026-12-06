@@ -17,9 +17,17 @@ public static class TaskServerEndpoints
 
         var api = app.MapGroup("/api/v1")
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
+        api.MapGet("/studio/projects/{project}/result-push-events", async (
+            HttpContext context, string project, long? after, TaskServerStore store, CancellationToken ct) =>
+        {
+            if (context.TaskServerPrincipal() is { Kind: not TaskServerPrincipalKinds.Studio })
+                return Results.StatusCode(StatusCodes.Status403Forbidden);
+            return await InvokeAsync(() => store.ListProjectResultPushEventsAsync(project, after ?? 0, ct));
+        });
         api.MapGet("/protocol", (TaskServerStore store) => Results.Ok(store.Status().Protocol));
-        api.MapPost("/one-shot-jobs", async (OneShotJobRequest request, TaskServerStore store,
-            CancellationToken ct) => await InvokeAsync(() => store.CreateOneShotJobAsync(request, ct)))
+        api.MapPost("/one-shot-jobs", async (HttpContext context, OneShotJobRequest request, TaskServerStore store,
+            CancellationToken ct) => await InvokeAsync(() => store.CreateOneShotJobAsync(request, ct,
+                context.Items["StudioActorId"] as string ?? context.TaskServerPrincipal()?.PrincipalId ?? "local")))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start)
             .RequireTaskServerScope(TaskServerScopes.TasksWrite);
         api.MapGet("/one-shot-jobs/{jobId}", async (string jobId, TaskServerStore store,
@@ -29,7 +37,8 @@ public static class TaskServerEndpoints
             TaskServerStore store, CancellationToken ct) =>
         {
             if (RunnerIdentityMismatch(context, request.RunnerId) is { } mismatch) return mismatch;
-            return await InvokeOneShotClaimAsync(() => store.ClaimOneShotJobAsync(request, ct));
+            return await InvokeOneShotClaimAsync(() => store.ClaimOneShotJobAsync(request, ct,
+                context.TaskServerPrincipal()?.PrincipalId ?? "local"));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim)
             .RequireAnyTaskServerScope(TaskServerScopes.RunsClaim, TaskServerScopes.ReviewsClaim);
         api.MapPost("/one-shot-jobs/complete", async (HttpContext context, OneShotJobCompletion request,
@@ -388,10 +397,11 @@ public static class TaskServerEndpoints
                     ? await StudioTaskLifecycleExtrasEndpoints.CreateStudioCard(context,
                         new StudioCreateTaskRequest(projectId, request.Title, request.Body, request.State, request.TaskId, request.TaskKey)
                         { Mode = request.Mode, Kind = request.Kind, MagazineDeliverable = request.MagazineDeliverable,
-                            CompatibilityFields = request.CompatibilityFields }, store, options, ct)
+                            CompatibilityFields = request.CompatibilityFields, CreationCorrelationId = request.CreationCorrelationId,
+                            InitialTagIds = request.InitialTagIds }, store, options, ct)
                     : await CreateTaskAsync(context, request.CompatibilityFields,
                         () => store.CreateTaskAsync(projectId,
-                            StudioProductSession.IsProduct(context) ? request with { Mode = null } : request, Actor(context), ct)))
+                            StudioProductSession.IsProduct(context) ? request with { Mode = null, InitialTagIds = null } : request, Actor(context), ct)))
             .RequireTaskServerScope(TaskServerScopes.TasksWrite);
         api.MapPut("/projects/{projectId}/tasks/{taskIdentity}", async (
             HttpContext context, string projectId, string taskIdentity, UpdateTaskRequest request, TaskServerStore store, CancellationToken ct)
@@ -574,7 +584,7 @@ public static class TaskServerEndpoints
             if (RunnerIdentityMismatch(context, request.ExecutorId) is { } mismatch) return mismatch;
             var binding = await RunnerRouteAuthorization.RunnerBindingAsync(context, store);
             return await InvokeAsync(() => store.ClaimReviewPackageAsync(request, Actor(context), ct,
-                binding?.Projects));
+                binding?.Projects, context.TaskServerPrincipal()?.PrincipalId));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim)
             .RequireTaskServerScope(TaskServerScopes.ReviewsClaim);
         runners.MapPost("/{runnerId}/review-claims", async (
@@ -1012,6 +1022,13 @@ public static class TaskServerEndpoints
                 : GateRunnerPrincipalPolicy.Denied())
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep)
             .RequireTaskServerScope(TaskServerScopes.ReviewsWrite);
+        postWork.MapPost("/attempts/{attemptId}/containment", async (
+            HttpContext context, string attemptId, PostWorkContainmentRequest request, TaskServerStore store, CancellationToken ct)
+            => GateRunnerPrincipalPolicy.Matches(context.TaskServerPrincipal(), request.Authority.ExecutorId)
+                ? await InvokeAsync(() => store.ConfirmPostWorkContainmentAsync(attemptId, request, Actor(context), ct))
+                : GateRunnerPrincipalPolicy.Denied())
+            .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep)
+            .RequireTaskServerScope(TaskServerScopes.ReviewsWrite);
         postWork.MapPost("/attempts/{attemptId}/report", async (
             HttpContext context, string attemptId, SubmitPostWorkReportRequest request, TaskServerStore store, CancellationToken ct)
             => GateRunnerPrincipalPolicy.Matches(context.TaskServerPrincipal(), request.Authority.ExecutorId)
@@ -1059,7 +1076,7 @@ public static class TaskServerEndpoints
                     statusCode: StatusCodes.Status403Forbidden);
             }
             return await InvokeAsync(() => store.ReClaimReviewAsync(
-                attemptId, request, Actor(context), ct));
+                attemptId, request, Actor(context), ct, context.TaskServerPrincipal()?.PrincipalId));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);
         reviews.MapPost("/attempts/{attemptId}/report", async (
             HttpContext context, string attemptId, ReviewReportRequest request, TaskServerStore store, CancellationToken ct)
@@ -1108,41 +1125,35 @@ public static class TaskServerEndpoints
         // holds the project's publication lease; the report applies the lane.
         var integrations = api.MapGroup("/integrations")
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
+        integrations.MapGet("/runtime-readers", async (TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.ReadRuntimeReadersAsync(ct)))
+            .RequireAnyTaskServerScope(TaskServerScopes.RunsClaim, TaskServerScopes.Management);
         integrations.MapGet("", async (string? taskId, TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.ListIntegrationsAsync(taskId, ct)));
         integrations.MapPost("/claims", async (
             HttpContext context, IntegrationClaimRequest request, TaskServerStore store, CancellationToken ct) =>
         {
-            var principal = context.TaskServerPrincipal();
-            if (principal is { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } runnerId }
-                && runnerId != request.RunnerId)
-                return Results.Json(new ApiError("runner-identity-mismatch", "Integration executor identity differs from its principal."),
-                    statusCode: StatusCodes.Status403Forbidden);
-            return await InvokeAsync(() => store.ClaimIntegrationAsync(request, Actor(context), ct));
+            return RunnerIdentityMismatch(context, request.RunnerId)
+                ?? await RunnerRouteAuthorization.ClaimRefusalAsync(context, store, RunnerCredentialRoles.Integration)
+                ?? await InvokeAsync(() => store.ClaimIntegrationAsync(request, Actor(context), ct));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim)
             .RequireTaskServerScope(TaskServerScopes.RunsClaim);
         integrations.MapPost("/{integrationId}/lease/renew", async (
             HttpContext context, string integrationId, IntegrationLeaseRenewRequest request,
             TaskServerStore store, CancellationToken ct) =>
         {
-            var principal = context.TaskServerPrincipal();
-            if (principal is { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } runnerId }
-                && runnerId != request.RunnerId)
-                return Results.Json(new ApiError("runner-identity-mismatch", "Integration executor identity differs from its principal."),
-                    statusCode: StatusCodes.Status403Forbidden);
-            return await InvokeAsync(() => store.RenewPublicationLeaseAsync(integrationId, request, Actor(context), ct));
+            return RunnerIdentityMismatch(context, request.RunnerId)
+                ?? await RunnerRouteAuthorization.ClaimRefusalAsync(context, store, RunnerCredentialRoles.Integration)
+                ?? await InvokeAsync(() => store.RenewPublicationLeaseAsync(integrationId, request, Actor(context), ct));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep)
             .RequireTaskServerScope(TaskServerScopes.RunsWrite);
         integrations.MapPost("/{integrationId}/report", async (
             HttpContext context, string integrationId, IntegrationReportRequest request,
             TaskServerStore store, CancellationToken ct) =>
         {
-            var principal = context.TaskServerPrincipal();
-            if (principal is { Kind: TaskServerPrincipalKinds.Runner, RunnerId: { } runnerId }
-                && runnerId != request.RunnerId)
-                return Results.Json(new ApiError("runner-identity-mismatch", "Integration executor identity differs from its principal."),
-                    statusCode: StatusCodes.Status403Forbidden);
-            return await InvokeAsync(() => store.ReportIntegrationAsync(integrationId, request, Actor(context), ct));
+            return RunnerIdentityMismatch(context, request.RunnerId)
+                ?? await RunnerRouteAuthorization.ClaimRefusalAsync(context, store, RunnerCredentialRoles.Integration)
+                ?? await InvokeAsync(() => store.ReportIntegrationAsync(integrationId, request, Actor(context), ct));
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.PostStep)
             .RequireTaskServerScope(TaskServerScopes.RunsWrite);
 
@@ -1304,7 +1315,7 @@ public static class TaskServerEndpoints
             TaskServerStore store,
             CancellationToken ct)
             => await InvokeAsync(
-                () => store.CreatePrincipalAsync(request, Actor(context), ct),
+                () => store.CreatePrincipalAsync(request, Actor(context), ct, StudioEndpoints.StudioSessionToken(context)),
                 StatusCodes.Status201Created))
             .RequireStudioRole(StudioUserRoles.Owner);
         management.MapPost("/principals/{principalId}/rotate", async (
@@ -1399,6 +1410,8 @@ public static class TaskServerEndpoints
             => await InvokeAsync(() => store.ListAuditAsync(after ?? 0, ct)));
         management.MapGet("/invariants", async (TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.GetInvariantRegistryAsync(ct)));
+        management.MapGet(ExecutionLeaseObservation.TaskServerSegment, async (TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.ReadExecutionLeasesAsync(ct)));
         management.MapGet("/remote-hosts", async (TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.ListRunnerCapabilitySnapshotsAsync(ct)));
         management.MapGet("/credentials", async (TaskServerStore store, CancellationToken ct)
@@ -1458,7 +1471,8 @@ public static class TaskServerEndpoints
             EnrolHostRequest request,
             TaskServerStore store,
             CancellationToken ct)
-            => await InvokeAsync(() => store.EnrolHostAsync(hostId, request, Actor(context), ct)));
+            => await InvokeAsync(() => store.EnrolHostAsync(hostId, request, Actor(context), ct,
+                StudioEndpoints.StudioSessionToken(context))));
         management.MapPost("/remote-hosts/{hostId}/enrolment/remove", async (
             HttpContext context,
             string hostId,
@@ -1466,6 +1480,24 @@ public static class TaskServerEndpoints
             TaskServerStore store,
             CancellationToken ct)
             => await InvokeAsync(() => store.RemoveHostAsync(hostId, request, Actor(context), ct)));
+        management.MapGet("/remote-hosts/{hostId}/coding-role/removal", async (
+            string hostId, TaskServerStore store, CancellationToken ct)
+            => await InvokeNullableAsync(() => store.GetCodingRoleRemovalAsync(hostId, ct)));
+        management.MapPost("/remote-hosts/{hostId}/coding-role/drain", async (
+            HttpContext context, string hostId, StartCodingRoleDrainRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.StartCodingRoleDrainAsync(hostId, request, Actor(context), ct,
+                StudioEndpoints.StudioSessionToken(context))));
+        management.MapPost("/remote-hosts/{hostId}/coding-role/revoke", async (
+            HttpContext context, string hostId, RevokeCodingRoleRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.RevokeCodingRoleAsync(hostId, request, Actor(context), ct,
+                StudioEndpoints.StudioSessionToken(context))));
+        management.MapPost("/remote-hosts/{hostId}/coding-role/receipts", async (
+            HttpContext context, string hostId, RecordCodingRoleRemovalReceiptRequest request,
+            TaskServerStore store, CancellationToken ct)
+            => await InvokeAsync(() => store.RecordCodingRoleRemovalReceiptAsync(hostId, request, Actor(context), ct,
+                StudioEndpoints.StudioSessionToken(context))));
         management.MapPost("/remote-hosts/{hostId}/cli-update", async (
             HttpContext context,
             string hostId,

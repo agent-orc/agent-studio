@@ -105,6 +105,10 @@ public sealed record CauseBreakerOutcome(
     public bool Parked => Intervention is not null;
 }
 
+public sealed record ReviewPlanReaderHoldSummary(
+    string RequiredCapability, string RepairOwner, string OperatorAction, DateTime Since,
+    IReadOnlyList<string> TaskKeys);
+
 /// <summary>Mints a freshly planned review attempt for a released card.</summary>
 public interface ICauseWaitRelease
 {
@@ -168,6 +172,20 @@ public sealed class CauseBreakerService
     }
 
     public bool IsEnabled(string projectName) => _settings.Get(projectName).CauseBreakerEnabled;
+
+    // Reader compatibility is proven by rebuilding a plan. The installed
+    // reader owns recovery, and the attempt authority retains each wait.
+    internal IReadOnlyList<ReviewPlanReaderHoldSummary> ListPlanReaderHolds()
+        => _authority.ListReviewPlanReaderHolds()
+            .Where(item => V1ReviewPlaneEndpoints.FindTask(_scanner, item.TaskKey)?.State == TaskStates.AutoReview)
+            .GroupBy(item => item.Hold.RequiredCapability, StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal)
+            .Select(group => new ReviewPlanReaderHoldSummary(group.Key, "Task Server",
+                $"Update the Task Server review plan reader to support '{group.Key}'.",
+                group.Min(item => item.Hold.Since),
+                group.Select(item => item.TaskKey).Distinct(StringComparer.OrdinalIgnoreCase)
+                    .Order(StringComparer.OrdinalIgnoreCase).ToArray()))
+            .ToArray();
 
     public IReadOnlyList<CauseBreakerRecord> List(bool openOnly = false)
     {

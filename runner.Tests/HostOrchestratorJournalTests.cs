@@ -99,7 +99,9 @@ public sealed class HostOrchestratorJournalTests
     public async Task Startup_replays_the_same_generation_before_the_slot_handoff(bool slotAlreadySaved)
     {
         using var host = new RecoveryHost();
-        var accepted = Acceptance("TS-1", "task-1", "permit-1", "run-1", "lease-1", 7);
+        // Each case owns its run: the outbox executor registry is process-wide.
+        var runId = slotAlreadySaved ? "run-saved" : "run-1";
+        var accepted = Acceptance("TS-1", "task-1", "permit-1", runId, "lease-1", 7);
         host.Journal.Enqueue(accepted);
         Assert.Equal(accepted, host.Journal.TryStartNext());
         var originalSlot = slotAlreadySaved ? host.CreateSlot(accepted) : null;

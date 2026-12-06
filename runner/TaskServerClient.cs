@@ -51,6 +51,11 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     private DateTime? _centralHostMaxParallelismAppliedAt;
     private int? _roleMaxParallelism;
     private long? _centralRuntimeCapacityVersion;
+    private Contract.RuntimeCapacitySettingsDto? _runtimeCapacity;
+    private readonly object _physicalLaunchGate = new();
+    private long? _verifiedPhysicalVersion;
+    private long? _failedPhysicalVersion;
+    private DateTime _retryPhysicalAfterUtc;
     private readonly RuntimeCapacityCache? _runtimeCapacityCache;
     private readonly Action<string> _capacityWarning;
     private bool _restoredCapacityFromCache;
@@ -186,6 +191,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (compatibility?.Supported != true || compatibility.Server.Current < RunnerOptions.ProtocolVersion)
             throw new TaskServerException(426, compatibility?.Reason ?? "Task Server protocol is not compatible.");
         var serverCapabilities = compatibility.Server.Capabilities ?? [];
+        SupportsHostPlacementObservation = serverCapabilities.Contains(Contract.HostPlacementProtocol.Capability, StringComparer.Ordinal);
         UsesStandaloneTaskServer = serverCapabilities.Contains("management-plane", StringComparer.Ordinal);
         _supportsCredentialObservationV2 = serverCapabilities.Contains("credential-observation-v2", StringComparer.Ordinal);
         _supportsCredentialHealthV2 = _supportsCredentialObservationV2
@@ -200,6 +206,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             ? serverCapabilities.Contains("review-plane", StringComparer.Ordinal)
             : serverCapabilities.Contains("coding-plane", StringComparer.Ordinal);
     }
+
+    internal string? CheckoutReadProbeToken { get; private set; }
 
     /// <summary>
     /// Register the runner as a client identity and adopt the server-assigned id as
@@ -219,7 +227,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             var options = _options ?? throw new InvalidOperationException("Runner options are unavailable for v1 registration.");
             var runnerId = options.RunnerId;
             string[] capabilities = options.Role == "integration"
-                ? [Contract.IntegrationCapabilities.Executor]
+                ? [Contract.IntegrationCapabilities.Executor, Contract.IntegrationCapabilities.RuntimeCompatibility]
                 : options.Role == "post"
                 ? AuthorCheckWorker.Configured
                     ? [Contract.PostWorkCapabilities.Executor, Contract.AuthorCheckProtocol.Kind]
@@ -269,6 +277,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 foreach (var adoption in registered?.AttemptAdoptions ?? [])
                     _registrationAdoptions[adoption.AttemptId] = adoption;
                 AdoptRuntimeCapacity(registered?.RuntimeCapacity);
+                CheckoutReadProbeToken = registered?.CheckoutReadProbeToken;
                 SetClientId(runnerId);
                 if (_useV1)
                     return runnerId;
@@ -402,19 +411,28 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
 
     public bool UsesDurableTaskServer => _useV1;
     internal bool UsesStandaloneTaskServer { get; private set; }
+    internal bool SupportsHostPlacementObservation { get; private set; }
 
     internal long AcknowledgedWorkAllocationVersion => _restoredCapacityFromCache
-        ? 0 : _centralRuntimeCapacityVersion ?? 0;
+        ? 0 : AppliedAllocationVersion() ?? 0;
 
     internal IWorkContainerCredentialSource CreateClaimGitCredentialSource(PersistedRunnerSlot slot)
     {
-        if (!UsesDurableTaskServer || !_usesServiceCredential || slot.ClaimSubjectId is not { Length: > 0 } subject
+        if (!UsesDurableTaskServer || !_usesServiceCredential
             || !_v1Leases.TryGetValue(slot.TaskKey, out var authority)
             || authority.RunId != slot.AttemptId || authority.InstanceId != slot.LeaseInstanceId
             || authority.Lease.RunnerId != slot.Lease.RunnerId || authority.Lease.LeaseId != slot.Lease.LeaseId
             || authority.Lease.FencingToken != slot.Lease.FencingToken)
             throw new InvalidOperationException("The Git checkout requires a live, service-authenticated coding claim.");
-        return new TaskServerWorkCredentialSource(_http, authority.Lease.RunnerId, authority.InstanceId, subject);
+        return CreatePersistedGitCredentialSource(slot);
+    }
+
+    internal IWorkContainerCredentialSource CreatePersistedGitCredentialSource(PersistedRunnerSlot slot)
+    {
+        if (!UsesDurableTaskServer || !_usesServiceCredential || slot.Lease.RunnerId != _deviceLoginRunnerId
+            || slot.ClaimSubjectId is not { Length: > 0 } subject || slot.LeaseInstanceId is not { Length: > 0 } instance)
+            throw new InvalidOperationException("The persisted credential issuance requires its original service identity.");
+        return new TaskServerWorkCredentialSource(_http, slot.Lease.RunnerId, instance, subject);
     }
 
     public bool UsesHostOrchestrator => _useV1 && _supportsHostOrchestrator;
@@ -427,6 +445,13 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         1,
         256);
     internal long? RuntimeCapacityVersion => _centralRuntimeCapacityVersion;
+
+    internal Contract.CodingPlacementReport CodingPlacementReport()
+    {
+        var options = _options ?? throw new InvalidOperationException("Runner options are unavailable.");
+        var allocation = AppliedAllocationVersion();
+        return new(RunnerCapabilityProbe.CodingRequirements(options), allocation, PhysicalLaunchReady(allocation));
+    }
 
     public async Task<Contract.HostReportResponse> ReportHostAsync(
         Contract.HostReportRequest request,
@@ -466,6 +491,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         await _hostProtocolGate.WaitAsync(ct);
         try
         {
+            if (_runtimeCapacity?.PhysicalReservation is not null)
+                await GetHostAllocationVersionAsync(options.Hostname, ct);
+            var applied = AppliedAllocationVersion();
             var acceptance = await SendJsonAsync<Contract.WorkPermitAcceptRequest, Contract.WorkPermitAcceptanceDto>(
                                      HttpMethod.Post,
                                      $"/api/v1/work-permits/{Uri.EscapeDataString(permit.PermitId)}/accept",
@@ -477,11 +505,17 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                                          reportSequence,
                                          policyVersion,
                                          $"host-permit:{options.RunnerId}:{permit.PermitId}",
-                                         options.TtlSeconds),
+                                         options.TtlSeconds,
+                                         applied, PhysicalLaunchReady(applied)),
                                      ct)
                                  ?? throw new TaskServerException(502, "Task Server returned an empty work permit acceptance.");
             AdoptWorkPermit(acceptance);
             return acceptance;
+        }
+        catch (TaskServerException exception) when (exception.ErrorCode is "allocation-version-mismatch" or "physical-launch-not-applied")
+        {
+            await GetHostAllocationVersionAsync(options.Hostname, ct);
+            throw;
         }
         finally
         {
@@ -529,6 +563,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             acceptance.Lease.InstanceId);
         if (!string.IsNullOrWhiteSpace(acceptance.Task.Body))
             _v1TaskBodies[acceptance.Task.TaskKey] = acceptance.Task.Body;
+        var route = ModelSelectionPlanner.ClaimRoute(
+            acceptance.MechanicalFreshRoute, null, null, acceptance.ModelSelection);
         return new RunnerClaimResponse(
             RunnerClaimStatus.Claimed,
             acceptance.Task.TaskKey,
@@ -543,18 +579,20 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             PreviousSession: acceptance.PreviousSession,
             MechanicalDelta: acceptance.MechanicalDelta,
             // AGT-3061: a permit carries the review fix round like a claim.
-            RunSpec: acceptance.MechanicalFreshRoute is { } hostRoute
-                ? new RunSpecDto(hostRoute.CliType, hostRoute.Model, hostRoute.ThinkingLevel,
-                    ContextMode: CodingAgentRunner.Model.CliContextModes.Clean,
+            RunSpec: route.HasRoute
+                ? new RunSpecDto(route.CliType, route.Model, route.ThinkingLevel,
+                    ContextMode: route.CleanContext ? CodingAgentRunner.Model.CliContextModes.Clean : null,
                     FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
-                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds)
+                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
+                    LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode)
                 : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
-                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds),
+                    StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
+                    LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode),
             FreshRunReason: acceptance.MechanicalDelta is null
                 ? acceptance.MechanicalFreshRoute?.Reason : null,
             ContinuationBaseRef: acceptance.ContinuationBaseRef,
             ContinuationBaseSha: acceptance.ContinuationBaseSha,
-            ContinuationBaseReason: acceptance.ContinuationBaseReason);
+            ContinuationBaseReason: acceptance.ContinuationBaseReason, PhysicalGrant: acceptance.PhysicalGrant);
     }
 
     public async Task ReconcileHostRunAsync(
@@ -810,6 +848,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             return legacy;
         }
 
+        var applied = AppliedAllocationVersion();
         var claim = await PostJsonAsync<Contract.ClaimRequest, Contract.ClaimResponse>(
             $"/api/v1/runners/{Uri.EscapeDataString(req.RunnerId)}/claims",
             new Contract.ClaimRequest(
@@ -820,7 +859,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 ToContract(req.Inventory),
                 _options is null ? null : RunnerCapabilityProbe.CodingRequirements(_options),
                 req.EffectiveMaxParallelism ?? HostMaxParallelism,
-                _centralRuntimeCapacityVersion),
+                applied, PhysicalLaunchReady(applied)),
             ct);
         AdoptRuntimeCapacity(claim?.RuntimeCapacity);
         if (claim is null || !string.Equals(claim.Status, "claimed", StringComparison.OrdinalIgnoreCase)
@@ -829,7 +868,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                 RunnerClaimStatus.Empty,
                 Message: claim?.Message ?? "No task available.",
                 ReconciliationActions: FromContract(claim?.ReconciliationActions),
-                ReprobeCapabilities: claim?.ReprobeCapabilities);
+                ReprobeCapabilities: claim?.ReprobeCapabilities,
+                AdmissionReason: claim?.PlacementReason);
 
         var legacyLease = new RunLeaseInfoDto(
             claim.Task.TaskKey,
@@ -849,7 +889,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         // selection, then a provider-refusal fallback) is the shared
         // model-selection planner's (MS-5).
         var route = ModelSelectionPlanner.ClaimRoute(
-            claim.MechanicalFreshRoute, claim.ContinuationIntent, claim.ModelFallback, claim.ModelSelection);
+            claim.MechanicalFreshRoute, claim.ContinuationIntent, claim.ModelFallback, claim.ModelSelection, claim.PrimaryRoute);
         return new RunnerClaimResponse(
             RunnerClaimStatus.Claimed,
             claim.Task.TaskKey,
@@ -872,7 +912,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             // resolve with normal host settings as one route.
             RunSpec: !route.HasRoute && claim.MechanicalFreshRoute is null && claim.FollowUp is null
                 ? new RunSpecDto(BriefVersion: claim.Run.BriefVersion, TaskTitle: claim.Task.Title,
-                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds)
+                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
+                    LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode)
                 : new RunSpecDto(
                     route.CliType,
                     route.Model,
@@ -881,7 +922,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     FollowUp: claim.FollowUp,
                     BriefVersion: claim.Run.BriefVersion,
                     TaskTitle: claim.Task.Title,
-                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds),
+                    StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
+                    LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode),
             ContinuationBaseRef: claim.ContinuationBaseRef,
             ContinuationBaseSha: claim.ContinuationBaseSha,
             ContinuationBaseReason: claim.ContinuationBaseReason,
@@ -889,7 +931,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             MechanicalDelta: claim.MechanicalDelta,
             FreshRunReason: claim.MechanicalDelta is null
                 ? claim.MechanicalFreshRoute?.Reason : null,
-            RequiredCapabilities: claim.RequiredCapabilities);
+            RequiredCapabilities: claim.RequiredCapabilities, PhysicalGrant: claim.PhysicalGrant);
     }
 
     private void AdoptRuntimeCapacity(Contract.RuntimeCapacitySettingsDto? capacity)
@@ -923,9 +965,50 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         var adoptedAt = DateTime.UtcNow;
         _centralHostMaxParallelism = capacity.MaxParallelism;
         _centralHostMaxParallelismAppliedAt = adoptedAt;
+        _runtimeCapacity = capacity;
         _centralRuntimeCapacityVersion = allocationVersion;
         _restoredCapacityFromCache = false;
         _runtimeCapacityCache?.Save(capacity, adoptedAt);
+    }
+
+    private long? AppliedAllocationVersion()
+    {
+        var capacity = _runtimeCapacity;
+        if (capacity?.PhysicalReservation is null) return _centralRuntimeCapacityVersion;
+        if (_restoredCapacityFromCache || _options is null) return null;
+        lock (_physicalLaunchGate)
+        {
+            if (_failedPhysicalVersion == capacity.AllocationVersion && DateTime.UtcNow < _retryPhysicalAfterUtc)
+                return null;
+            if (_verifiedPhysicalVersion == capacity.AllocationVersion) return capacity.AllocationVersion;
+            try
+            {
+                PhysicalLaunch.Verify(_options, capacity, _capacityWarning);
+                _verifiedPhysicalVersion = capacity.AllocationVersion;
+                _failedPhysicalVersion = null;
+                return capacity.AllocationVersion;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException
+                or System.ComponentModel.Win32Exception or ArgumentException)
+            {
+                HoldPhysicalLaunch(capacity.AllocationVersion, exception.Message);
+                return null;
+            }
+        }
+    }
+
+    private bool PhysicalLaunchReady(long? version)
+        => version is not null && _runtimeCapacity?.PhysicalReservation is not null && version == _verifiedPhysicalVersion;
+
+    internal void HoldPhysicalLaunch(long version, string reason)
+    {
+        lock (_physicalLaunchGate)
+        {
+            if (_verifiedPhysicalVersion == version) _verifiedPhysicalVersion = null;
+            _failedPhysicalVersion = version;
+            _retryPhysicalAfterUtc = DateTime.UtcNow.AddMinutes(1);
+            _capacityWarning($"physical-launch-not-applied version={version} reason={reason}");
+        }
     }
 
     private void WarnCapacityOnce(string message)
@@ -960,6 +1043,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         var cached = _runtimeCapacityCache.Load(_options.Hostname, WarnCapacityOnce);
         if (cached is null) return;
         _restoredCapacityFromCache = true;
+        _runtimeCapacity = cached.Capacity;
         _centralHostMaxParallelism = cached.Capacity.MaxParallelism;
         _centralHostMaxParallelismAppliedAt = cached.AdoptedAt;
         _centralRuntimeCapacityVersion = cached.Capacity.AllocationVersion > 0
@@ -989,10 +1073,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     {
         if (!_useV1)
             throw new TaskServerException(409, "Remote review execution requires the versioned Task Server.");
-        return await PostJsonAsync<Contract.ReviewClaimRequest, Contract.ReviewClaimResponse>(
+        var applied = AppliedAllocationVersion();
+        var response = await PostJsonAsync<Contract.ReviewClaimRequest, Contract.ReviewClaimResponse>(
                    $"/api/v1/runners/{Uri.EscapeDataString(request.ExecutorId)}/review-claims",
                    request with
                    {
+                       RuntimeCapacityAppliedVersion = applied ?? (_runtimeCapacity?.PhysicalReservation is null
+                           ? request.RuntimeCapacityAppliedVersion : null),
+                       PhysicalLaunchReady = PhysicalLaunchReady(applied),
                        RequiredCapabilities = request.RequiredCapabilities
                            ?? (_options is null
                                ? null
@@ -1000,6 +1088,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                    },
                    ct)
                 ?? new Contract.ReviewClaimResponse("empty", Message: "Empty review claim response.");
+        AdoptRuntimeCapacity(response.RuntimeCapacity);
+        return response;
     }
 
     public async Task<Contract.IntegrationClaimResponse> ClaimIntegrationAsync(
@@ -1008,15 +1098,32 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                "/api/v1/integrations/claims", request, ct)
            ?? throw new TaskServerException(500, "Empty integration claim response.");
 
-    public async Task<Contract.PostMergeProjectState> GetPostMergeStateAsync(string projectId,
-        CancellationToken ct)
+    public async Task<Contract.PostMergeProjectState?> GetPostMergeStateAsync(string projectId,
+        CancellationToken ct, bool includeRuntimeReaders = false)
     {
+        // Standalone Task Server has no monolith develop containment ledger.
+        // An explicitly configured ledger still has to answer before publishing.
+        if (UsesStandaloneTaskServer && _options?.PostMergeStateUrl is null)
+            return null;
         var path = $"/api/runner/post-merge/projects/{Uri.EscapeDataString(projectId)}";
+        if (includeRuntimeReaders) path += "?runtimeReaders=true";
         var url = _options?.PostMergeStateUrl is { } baseUrl ? baseUrl + path : path;
         using var response = await _http.GetAsync(url, ct);
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<Contract.PostMergeProjectState>(TaskServerContractJson, ct)
             ?? throw new TaskServerException(500, "Empty post-merge project state.");
+    }
+
+    public async Task<Contract.RuntimeReaderCohort> GetRuntimeReadersAsync(string projectId, CancellationToken ct)
+    {
+        using var response = await _http.GetAsync("/api/v1/integrations/runtime-readers", ct);
+        response.EnsureSuccessStatusCode();
+        var server = await response.Content.ReadFromJsonAsync<Contract.RuntimeReaderCohort>(TaskServerContractJson, ct);
+        if (server is null || !server.Readers.Any(reader => reader.Role == Contract.RuntimeReaderRoles.TaskServer))
+            throw new InvalidDataException("Active Task Server identity is unavailable.");
+        var studio = (await GetPostMergeStateAsync(projectId, ct, includeRuntimeReaders: true))?.RuntimeReaders
+            ?? throw new InvalidDataException("Active Studio reader cohort is unavailable.");
+        return new([.. studio.Readers, .. server.Readers]);
     }
 
     public async Task<Contract.PublicationLeaseDto> RenewPublicationLeaseAsync(
@@ -1032,9 +1139,18 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
            ?? throw new TaskServerException(500, "Empty integration report response.");
 
     public async Task<Contract.GateClaimResponse> ClaimGateAsync(Contract.GateClaimRequest request, CancellationToken ct)
-        => await PostJsonAsync<Contract.GateClaimRequest, Contract.GateClaimResponse>(
-               "/api/v1/gates/claims", request, ct)
-           ?? throw new TaskServerException(500, "Empty gate claim response.");
+    {
+        var applied = AppliedAllocationVersion();
+        var response = await PostJsonAsync<Contract.GateClaimRequest, Contract.GateClaimResponse>(
+            "/api/v1/gates/claims", request with
+            {
+                RuntimeCapacityAppliedVersion = applied ?? (_runtimeCapacity?.PhysicalReservation is null
+                    ? request.RuntimeCapacityAppliedVersion : null),
+                PhysicalLaunchReady = PhysicalLaunchReady(applied),
+            }, ct) ?? throw new TaskServerException(500, "Empty gate claim response.");
+        AdoptRuntimeCapacity(response.RuntimeCapacity);
+        return response;
+    }
 
     public async Task<Contract.GateLease> RenewGateAsync(
         string attemptId, Contract.GateRenewRequest request, CancellationToken ct)
@@ -1063,7 +1179,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     public async Task<Contract.PostWorkClaimResponse> ClaimPostWorkAsync(
         Contract.PostWorkClaimRequest request, CancellationToken ct)
         => await PostJsonAsync<Contract.PostWorkClaimRequest, Contract.PostWorkClaimResponse>(
-               "/api/v1/post-work/claims", request, ct)
+               "/api/v1/post-work/claims",
+               request with { PhysicalLaunchReady = PhysicalLaunchReady(request.RuntimeCapacityAppliedVersion) }, ct)
            ?? throw new TaskServerException(500, "Empty post-work claim response.");
 
     public async Task<Contract.PostWorkLease> RenewPostWorkAsync(
@@ -1071,6 +1188,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         => await PostJsonAsync<Contract.PostWorkRenewRequest, Contract.PostWorkLease>(
                $"/api/v1/post-work/attempts/{Uri.EscapeDataString(attemptId)}/renew", request, ct)
            ?? throw new TaskServerException(500, "Empty post-work renewal response.");
+
+    internal async Task ConfirmPostWorkContainmentAsync(
+        string attemptId, Contract.PostWorkContainmentRequest request, CancellationToken ct)
+    {
+        if (!await PostJsonAsync<Contract.PostWorkContainmentRequest, bool>(
+                $"/api/v1/post-work/attempts/{Uri.EscapeDataString(attemptId)}/containment", request, ct))
+            throw new InvalidDataException("The Task Server did not confirm post-work containment.");
+    }
 
     public async Task<Contract.PostWorkSubject> ReportPostWorkAsync(
         string attemptId, Contract.SubmitPostWorkReportRequest request, CancellationToken ct)
@@ -1088,6 +1213,9 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (!response.IsSuccessStatusCode)
             throw new TaskServerException((int)response.StatusCode, $"Runtime capacity read failed: {Trim(detail)}");
         var capacity = JsonSerializer.Deserialize<Contract.RuntimeCapacitySettingsDto>(detail, Json);
+        AdoptRuntimeCapacity(capacity);
+        if (capacity?.PhysicalReservation is not null)
+            return AppliedAllocationVersion() ?? 0;
         return capacity is null ? 0 : capacity.AllocationVersion > 0 ? capacity.AllocationVersion : capacity.Version;
     }
 
@@ -1171,6 +1299,24 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                request, ct)
            ?? throw new TaskServerException(500, "Empty repository probe response.");
 
+    private static string HostPlacementPath(string hostId)
+        => $"/api/v1/hosts/{Uri.EscapeDataString(hostId)}/placement-advertisement";
+
+    internal async Task<long> GetHostPlacementVersionAsync(string hostId, CancellationToken ct)
+    {
+        using var response = await _http.GetAsync(HostPlacementPath(hostId), ct);
+        if (response.StatusCode == HttpStatusCode.NotFound) return 0;
+        response.EnsureSuccessStatusCode();
+        var current = await response.Content.ReadFromJsonAsync<Contract.HostPlacementAdvertisement>(
+            TaskServerContractJson, ct);
+        return current?.Version ?? throw new TaskServerException(500, "Empty host placement response.");
+    }
+
+    internal Task<Contract.HostPlacementAdvertisement?> AdvertiseHostPlacementAsync(
+        string hostId, Contract.UpsertHostPlacementRequest request, CancellationToken ct)
+        => SendJsonAsync<Contract.UpsertHostPlacementRequest, Contract.HostPlacementAdvertisement>(
+            HttpMethod.Put, HostPlacementPath(hostId), request, ct);
+
     public async Task<Contract.RunnerGitSetupWork?> ClaimGitSetupAsync(string runnerId, CancellationToken ct)
     {
         using var response = await _http.PostAsJsonAsync(
@@ -1201,11 +1347,14 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
         {
             var body = await response.Content.ReadAsStringAsync(ct);
-            var error = TryReadError<RepositoryCredentialError>(body);
-            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", error?.Error)
-            {
-                RepositoryAppConnected = error?.AppConnected,
-            };
+            var code = TryReadError<RepositoryCredentialError>(body)?.Error;
+            // Older local servers use the same write refusal as the service credential route.
+            // The reloading service handler can replace the host key before sending the request.
+            if (response.StatusCode == HttpStatusCode.Forbidden && code == Contract.GitHubApp.RepositoryCredentialErrors.WriteDenied
+                && hostKey is not null && string.Equals((response.RequestMessage ?? request).Headers.Authorization?.Parameter,
+                    hostKey, StringComparison.Ordinal))
+                code = Contract.GitHubApp.RepositoryCredentialErrors.HostKeyWriteDenied;
+            throw new TaskServerException((int)response.StatusCode, "Repository credentials refused.", code);
         }
         response.EnsureSuccessStatusCode();
         return await response.Content.ReadFromJsonAsync<Contract.GitHubApp.RepositoryCredentialsResponse>(
@@ -1417,7 +1566,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         try
         {
             return await SendJsonAsync<object, PersonaLeaseWire>(HttpMethod.Post, url,
-                new { runnerId, fleetDiagnosisSupported = true }, ct, allowEmptyResponse: true);
+                new { runnerId, instanceId = RunnerInstanceId, fleetDiagnosisSupported = true }, ct, allowEmptyResponse: true);
         }
         catch (TaskServerException ex) when (ex.StatusCode == (int)HttpStatusCode.NotFound)
         {
@@ -1556,13 +1705,35 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     }
 
     private double? _advertisementRoundTripMs;
+    private IReadOnlyList<Contract.AdvertisedCapabilityDto> _placementCapabilities = [];
+    internal IReadOnlyList<Contract.AdvertisedCapabilityDto> PlacementCapabilities
+        => Volatile.Read(ref _placementCapabilities);
     private readonly LinuxStructureCollector? _structureCollector = OperatingSystem.IsLinux() ? LinuxStructureCollector.Local() : null;
+
+    internal async Task RenewCheckoutReadProbeAsync(CancellationToken ct)
+    {
+        var options = _options ?? throw new InvalidOperationException("Runner options are unavailable.");
+        try
+        {
+            var response = await SendJsonAsync<Contract.CheckoutReadProbeRequest, Contract.CheckoutReadProbeResponse>(
+                HttpMethod.Put,
+                $"/api/v1/runners/{Uri.EscapeDataString(options.RunnerId)}/checkout-read-probe",
+                new(RunnerInstanceId),
+                ct);
+            CheckoutReadProbeToken = response?.Token;
+        }
+        catch (TaskServerException exception) when (exception.StatusCode == 404)
+        {
+            // Older authorities have no renewal route. Keep their original challenge.
+        }
+    }
 
     public async Task AdvertiseCapabilitiesAsync(
         IReadOnlyList<Contract.AdvertisedCapabilityDto> capabilities,
         Contract.HostTelemetrySnapshotDto? telemetry,
         long generation,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? checkoutReadProbeToken = null)
     {
         if (!_useV1 && !_supportsCapabilityAdvertisement) return;
         var options = _options ?? throw new InvalidOperationException("Runner options are unavailable.");
@@ -1602,7 +1773,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             }).ToArray(),
             telemetry,
             RunnerReleaseIdentity.CurrentIdentity,
-            _supportsCredentialHealthV2 ? 2 : _supportsCredentialObservationV2 ? 1 : null);
+            _supportsCredentialHealthV2 ? 2 : _supportsCredentialObservationV2 ? 1 : null)
+        {
+            CheckoutReadProbeToken = checkoutReadProbeToken,
+        };
         var roundTrip = System.Diagnostics.Stopwatch.StartNew();
         var snapshot = await SendJsonAsync<Contract.CapabilityAdvertisementRequest, Contract.RunnerCapabilitySnapshotDto>(
             HttpMethod.Put,
@@ -1622,6 +1796,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         }
         if (snapshot?.ConfiguredModelRoutes is { } configuredRoutes)
             RunnerModelAcceptanceProbe.Shared.UseConfiguredModels(configuredRoutes);
+        if (SupportsHostPlacementObservation && options.Role == "coding")
+            Volatile.Write(ref _placementCapabilities, capabilities);
     }
 
     public async Task<Contract.HostQuotaClaimResponse?> ClaimHostQuotaAsync(
@@ -1741,7 +1917,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         return options;
     }
 
-    public async Task<RunLeaseResponse> RenewLeaseAsync(RunLeaseHeartbeatRequest req, CancellationToken ct)
+    public async Task<RunLeaseResponse> RenewLeaseAsync(RunLeaseHeartbeatRequest req, CancellationToken ct,
+        bool exactContainerAuthority = false)
     {
         if (!_useV1)
             return await PostJsonAsync<RunLeaseHeartbeatRequest, RunLeaseResponse>("/api/runner/lease/renew", req, ct)
@@ -1760,6 +1937,12 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             ct);
         if (response?.Lease is not null)
         {
+            // The v1 coding lease uses its fence as the container authority epoch.
+            if (exactContainerAuthority && (response.Lease.RunId != req.AttemptId
+                || response.Lease.LeaseId != req.LeaseId || response.Lease.Fence != req.FencingToken
+                || response.Lease.Fence != (req.AuthorityEpoch > 0 ? req.AuthorityEpoch : req.FencingToken)
+                || response.Lease.RunnerId != req.RunnerId || response.Lease.InstanceId != authority.InstanceId))
+                return new RunLeaseResponse("Superseded", false, null, "Container lease identity changed.");
             var updated = authority.Lease with { ExpiresAt = response.Lease.ExpiresAt };
             _v1Leases[req.TaskKey] = (authority.RunId, updated, authority.InstanceId);
             return new RunLeaseResponse(
@@ -1778,7 +1961,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             FromContract(response?.StopRequest));
     }
 
-    public async Task<Contract.LeaseDto> ReconcileOutboxAuthorityAsync(
+    internal async Task<RunLeaseInfoDto> ReconcileOutboxAuthorityAsync(
         RunOutboxAuthority authority,
         int requestedTtlSeconds,
         CancellationToken ct)
@@ -1809,22 +1992,20 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             throw new InvalidDataException(
                 $"Task Server renewed mismatched outbox authority for run '{authority.RunId}'.");
         }
-        _v1Leases[authority.TaskKey] = (
-            authority.RunId,
-            new RunLeaseInfoDto(
-                authority.TaskKey,
-                authority.RunnerId,
-                authority.RunnerId,
-                _options?.Hostname ?? "recovery",
-                Environment.ProcessId,
-                _options?.BackendName ?? "task-server",
-                authority.LeaseId,
-                authority.Fence,
-                lease.AcquiredAt,
-                lease.ExpiresAt,
-                authority.RunId),
-            authority.InstanceId);
-        return lease;
+        var restored = new RunLeaseInfoDto(
+            authority.TaskKey,
+            authority.RunnerId,
+            authority.RunnerId,
+            _options?.Hostname ?? "recovery",
+            Environment.ProcessId,
+            _options?.BackendName ?? "task-server",
+            authority.LeaseId,
+            authority.Fence,
+            lease.AcquiredAt,
+            lease.ExpiresAt,
+            authority.RunId);
+        _v1Leases[authority.TaskKey] = (authority.RunId, restored, authority.InstanceId);
+        return restored;
     }
 
     /// <summary>
@@ -2331,30 +2512,48 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             {
                 var payload = JsonSerializer.Deserialize<DurableCompletionPayload>(item.PayloadJson, Json)
                               ?? throw new InvalidDataException("Durable completion payload is empty.");
-                await CompleteHostPostProcessingAsync(
-                    authority.TaskKey,
+                var request = new Contract.CompleteRunRequest(
+                    authority.RunnerId,
+                    authority.InstanceId,
+                    authority.LeaseId,
+                    authority.Fence,
+                    payload.Outcome,
+                    payload.Summary,
                     payload.ResultEnvelopeDigest,
-                    ct);
-                await SendJsonAsync<Contract.CompleteRunRequest, Contract.RunDto>(
-                    HttpMethod.Post,
-                    $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/completion",
-                    new Contract.CompleteRunRequest(
-                        authority.RunnerId,
-                        authority.InstanceId,
-                        authority.LeaseId,
-                        authority.Fence,
-                        payload.Outcome,
-                        payload.Summary,
-                        payload.ResultEnvelopeDigest,
-                        item.IdempotencyKey,
-                        item.Sequence,
-                        payload.OutcomeDecision,
-                        payload.NeedsInputMessage,
-                        payload.SalvageBranch,
-                        payload.SalvageCommitSha,
-                        payload.GateItems,
-                        payload.SessionContinuation),
-                    ct);
+                    item.IdempotencyKey,
+                    item.Sequence,
+                    payload.OutcomeDecision,
+                    payload.NeedsInputMessage,
+                    payload.SalvageBranch,
+                    payload.SalvageCommitSha,
+                    payload.GateItems,
+                    payload.SessionContinuation);
+                var path = $"/api/v1/runs/{Uri.EscapeDataString(authority.RunId)}/completion";
+                Contract.RunDto? receipt;
+                try
+                {
+                    receipt = await SendJsonAsync<Contract.CompleteRunRequest, Contract.RunDto>(
+                        HttpMethod.Post, path, request, ct);
+                }
+                catch (TaskServerException ex) when (
+                    ex.StatusCode == 409 && ex.ErrorCode == "host-post-processing-incomplete"
+                    && _hostAcceptedWork.TryGetValue(authority.TaskKey, out var acceptance)
+                    && acceptance.Run.RunId == authority.RunId
+                    && acceptance.Lease.LeaseId == authority.LeaseId
+                    && acceptance.Lease.Fence == authority.Fence
+                    && acceptance.Lease.InstanceId == authority.InstanceId
+                    && acceptance.Lease.RunnerId == authority.RunnerId)
+                {
+                    // Older journals could contain a completion before its host
+                    // steps ran. A settled replay returns the receipt directly.
+                    await CompleteHostPostProcessingAsync(authority.TaskKey, payload.ResultEnvelopeDigest, ct);
+                    receipt = await SendJsonAsync<Contract.CompleteRunRequest, Contract.RunDto>(
+                        HttpMethod.Post, path, request, ct);
+                }
+                if (receipt is null || !string.Equals(receipt.RunId, authority.RunId, StringComparison.Ordinal)
+                    || receipt.Fence != authority.Fence)
+                    throw new TaskServerException(502, "Task Server returned no matching completion acknowledgement.");
+                _v1CompletedLeases[authority.TaskKey] = authority.LeaseId;
                 return;
             }
             default:
@@ -2500,7 +2699,10 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
         if (!resp.IsSuccessStatusCode)
         {
             var text = await resp.Content.ReadAsStringAsync(ct);
-            var errorCode = TryReadApiErrorCode(text);
+            var errorCode = TryReadApiErrorCode(text)
+                ?? (url == "/api/runner/completion"
+                    ? TryReadError<RemoteRunCompletionResponse>(text)?.FailureClassification
+                    : null);
             throw new TaskServerException(
                 (int)resp.StatusCode,
                 $"POST {url} -> {(int)resp.StatusCode}: {(resp.StatusCode == HttpStatusCode.RequestEntityTooLarge ? text : Trim(text))}",
@@ -2600,7 +2802,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
     internal static TimeSpan EffectiveRequestTimeout(int configuredSeconds)
         => TimeSpan.FromSeconds(Math.Clamp(configuredSeconds, 1, 90));
 
-    private sealed record RepositoryCredentialError(string? Error, bool? AppConnected);
+    private sealed record RepositoryCredentialError(string? Error);
 
     private static string? TryReadApiErrorCode(string response) => TryReadError<Contract.ApiError>(response)?.Code;
 
@@ -2629,7 +2831,6 @@ public sealed class TaskServerException(int statusCode, string message, string? 
     })
 {
     public int StatusCode { get; } = statusCode;
-    internal bool? RepositoryAppConnected { get; init; }
     public string? ErrorCode { get; } = statusCode switch
     {
         413 => "ProxyBodyLimitExceeded",

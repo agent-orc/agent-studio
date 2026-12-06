@@ -11,6 +11,42 @@ namespace AgentRunner.Tests;
 
 public sealed class CodexSessionCaptureTests
 {
+    [Theory]
+    [InlineData("2>/dev/null")]
+    [InlineData(">/dev/null")]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    public void Registration_records_the_first_version_line_while_a_descendant_holds_a_stream_open(string redirect)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var directory = new TempWorkspace("codex-ledger");
+        var executable = Path.Combine(directory.Path, "version-probe");
+        File.WriteAllText(executable, $"""
+            #!/bin/sh
+            [ "$1" = "--version" ] || exit 1
+            printf 'codex-cli 0.154.0\nextra output\n'
+            /bin/sleep 30 {redirect} &
+            echo "$!" > descendant.pid
+            """);
+        File.SetUnixFileMode(executable, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var capture = new CodexSessionCapture(new(directory.Path, "runner", "host", "project", "run", "lease", "instance", 1),
+            _ => { });
+
+        capture.Register(executable, directory.Path, new Dictionary<string, string?> { ["HOME"] = directory.Path }, null);
+
+        using var descendant = Process.GetProcessById(int.Parse(File.ReadAllText(Path.Combine(directory.Path, "descendant.pid"))));
+        try
+        {
+            Assert.False(descendant.HasExited);
+            var launch = Assert.Single(new CodexCallOutbox(directory.Path).OpenCaptures("runner")).Launch;
+            Assert.Equal("0.154.0", launch.CliVersion);
+        }
+        finally
+        {
+            if (!descendant.HasExited) descendant.Kill();
+        }
+    }
+
     [Fact]
     public void Reader_uses_confirmed_thread_and_child_and_resumes_across_partial_lines_and_rotation()
     {
@@ -79,8 +115,10 @@ public sealed class CodexSessionCaptureTests
         Assert.False(state.Files.ContainsKey(file));
     }
 
-    [Fact]
-    public async Task Dead_worker_is_final_drained_and_an_unacknowledged_batch_survives_reconnect()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Dead_worker_is_final_drained_and_an_unacknowledged_batch_survives_reconnect(bool review)
     {
         using var directory = new TempWorkspace("codex-ledger");
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 1, 5, 6, 0, 0, TimeSpan.Zero));
@@ -94,10 +132,13 @@ public sealed class CodexSessionCaptureTests
         var turn = Guid.NewGuid().ToString("D");
         File.WriteAllText(Path.Combine(folder, $"rollout-{root}.jsonl"), Meta(start, root) + Context(start, turn)
             + Usage(start, root, turn, "complete") + "{unfinished");
-        var launch = new CodexCallLaunch(new string('e', 64), "project", "run", "lease", "instance", "host", 1, at, null, null);
+        var launch = new CodexCallLaunch(new string('e', 64), "project", "run", "lease", "instance", "host", 1, at, null, null,
+            ReviewStepId: review ? "aspect-code-quality" : null);
         var outbox = new CodexCallOutbox(directory.Path);
         outbox.Register("runner", launch, new(sessions, int.MaxValue, at, root, new(), new(at, null, 0, null, null, "open")));
-        var failed = new CodexCallDelivery(directory.Path, "runner", (_, _, _) => throw new HttpRequestException(), _ => { }, clock);
+        Assert.Empty(outbox.OpenCaptures("runner", !review));
+        Assert.Empty(outbox.PendingStreams("runner", !review));
+        var failed = new CodexCallDelivery(directory.Path, "runner", (_, _, _) => throw new HttpRequestException(), _ => { }, clock, review);
         await Assert.ThrowsAsync<HttpRequestException>(() => failed.FlushAsync(default));
         var pending = outbox.Batch(launch.StreamId)!;
         Assert.Single(pending.Events);
@@ -109,9 +150,9 @@ public sealed class CodexSessionCaptureTests
             Assert.Equal(pending.Events, batch.Events);
             Assert.Equal(pending.Progress, batch.Progress);
             return Task.FromResult(new CodexCallAck(launch.StreamId, 1, batch.Progress.ObservedAtMs, 1, 0, 0));
-        }, _ => { }, clock);
+        }, _ => { }, clock, review);
         await restarted.FlushAsync(default);
-        Assert.Empty(outbox.PendingStreams("runner"));
+        Assert.Empty(outbox.PendingStreams("runner", review));
     }
 
     [Fact]
@@ -222,6 +263,27 @@ public sealed class CodexSessionCaptureTests
         var outbox = new CodexCallOutbox(stateRoot);
         outbox.Register("runner", launch, reader);
         return (outbox, launch, reader, file, root, started, clock);
+    }
+
+    [Fact]
+    public void Cache_write_counter_survives_capture_with_unknown_policy_and_semantics()
+    {
+        var at = new DateTimeOffset(2026, 11, 29, 0, 0, 0, TimeSpan.Zero);
+        var thread = Guid.NewGuid().ToString("D");
+        var turn = Guid.NewGuid().ToString("D");
+        var launch = new CodexCallLaunch(new string('a', 64), "project", "run", "lease", "instance", "host",
+            1, at.ToUnixTimeMilliseconds(), null, null);
+        using var frame = JsonDocument.Parse(Frame(at, "token_usage_record", new
+        {
+            thread_id = thread, turn_id = turn, response_id = "resp_cache_write",
+            usage = new { input_tokens = 300, cached_input_tokens = 100, output_tokens = 40, cache_write_input_tokens = 25 },
+        }));
+
+        CodexResponseParser.Read(frame.RootElement, new(Thread: thread, Turn: turn, Model: "gpt-6.1-sol"),
+            launch, 0, 1, out var call, out var rejected);
+
+        Assert.False(rejected);
+        Assert.Equal(new ModelCallCacheWrite(25, null, null), call!.PricingFacts!.CacheWrite);
     }
 
     private static string Frame(DateTimeOffset at, string type, object payload)

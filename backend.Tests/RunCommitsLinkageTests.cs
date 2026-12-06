@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -26,6 +27,7 @@ namespace AgentStudio.Tests;
 /// </summary>
 public class RunCommitsLinkageTests : IDisposable
 {
+    private static readonly DateTime FixtureTime = new DateTime(2026, 11, 30, 12, 0, 0, DateTimeKind.Utc);
     private readonly string _tempDir;
 
     public RunCommitsLinkageTests()
@@ -47,84 +49,91 @@ public class RunCommitsLinkageTests : IDisposable
         catch { /* best-effort */ }
     }
 
-    [Fact]
-    public void ShaRange_CapturesEveryCommitMadeDuringTheRun()
+    [Theory]
+    [InlineData(12, "")]
+    [InlineData(0, "")]
+    [InlineData(12, "th-TH")]
+    [InlineData(0, "th-TH")]
+    public void ShaRange_CapturesEveryCommitMadeDuringTheRun(int hour, string cultureName)
     {
-        var (repoRoot, jobFolder, jobId, watchPath) = SetupRepoAndJob();
+        var originalCulture = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(cultureName);
+            AssertShaRange(FixtureTime.Date.AddHours(hour).AddSeconds(30));
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = originalCulture;
+        }
+    }
 
-        // Seed commit (pre-run).
+    private void AssertShaRange(DateTime nowUtc)
+    {
+        var runStart = nowUtc.AddMinutes(-1);
+        var exitAt = nowUtc.AddSeconds(-1);
+        var (repoRoot, jobFolder, jobId, watchPath) = SetupRepoAndJob();
+        var logPath = Path.Combine(jobFolder, "logs", "cli-output.log");
+
         WriteFile(repoRoot, "README.md", "seed");
-        RunGit(repoRoot, "add", "-A");
-        RunGit(repoRoot, "commit", "-q", "-m", "seed");
+        CommitAt(repoRoot, FixtureTime.AddMinutes(-2), "seed");
         var headBefore = RunGitCapture(repoRoot, "rev-parse", "HEAD").Trim();
 
-        // Two commits during the run window.
+        // Use the same Git history for every timeline and culture.
         WriteFile(repoRoot, "src/foo.cs", "// foo");
-        RunGit(repoRoot, "add", "-A");
-        RunGit(repoRoot, "commit", "-q", "-m", "feat: add foo");
+        CommitAt(repoRoot, FixtureTime, "feat: add foo");
+        var firstRunSha = RunGitCapture(repoRoot, "rev-parse", "HEAD").Trim();
 
         WriteFile(repoRoot, "src/bar.cs", "// bar");
-        RunGit(repoRoot, "add", "-A");
-        RunGit(repoRoot, "commit", "-q", "-m", "fix: bar");
+        CommitAt(repoRoot, FixtureTime.AddSeconds(1), "fix: bar");
         var headAfter = RunGitCapture(repoRoot, "rev-parse", "HEAD").Trim();
 
         // Persist a session event the way ProjectRunner does, including
         // the HEAD SHAs that the deterministic linkage path needs.
         AppendSessionEvent(jobFolder, new SessionEvent
         {
-            Ts = DateTime.UtcNow.AddMinutes(-1),
+            Ts = runStart,
             Kind = "start",
             Cli = "claude",
             Resumed = false,
             HeadShaBefore = headBefore,
             HeadShaAfter = headAfter
         });
-        // And a matching [taskboard] Started/exited marker pair so the
-        // timeline picks the run up with a status, not "unknown".
+        // A matching [taskboard] marker pair provides the terminal status.
         AppendCliOutput(jobFolder, [
-            ($"[taskboard] Started claude CLI (PID 1234)", DateTime.UtcNow.AddMinutes(-1).AddSeconds(1)),
-            ("[taskboard] claude CLI exited: status=completed, exitCode=0, duration=55.0s", DateTime.UtcNow.AddSeconds(-1))
+            ("[taskboard] Started claude CLI (PID 1234)", runStart.AddSeconds(1)),
+            ("[taskboard] claude CLI exited: status=completed, exitCode=0, duration=58.0s", exitAt)
         ]);
+        File.SetLastWriteTimeUtc(logPath, nowUtc);
 
         var (git, sessions, jobInfo) = BuildServices(repoRoot, watchPath, jobId);
         var events = sessions.ReadSessionEvents(jobId, watchPath);
         var lines = CliOutputLogParser.ParseFile(Path.Combine(jobInfo.FolderPath, "logs", "cli-output.log"));
-        var timeline = RunTimelineBuilder.Build(events, lines, DateTime.UtcNow);
+        Assert.Equal(new[] { runStart.AddSeconds(1), exitAt }, lines.Select(line => line.Timestamp));
+        var timeline = RunTimelineBuilder.Build(events, lines, nowUtc: nowUtc);
 
         var run = Assert.Single(timeline.Runs);
         Assert.Equal("completed", run.Status);
+        Assert.Equal(exitAt, run.EndedAt);
+        Assert.Equal(0, run.ExitCode);
+        Assert.Equal(58.0, run.DurationSeconds);
         Assert.Equal(headBefore, run.HeadShaBefore);
         Assert.Equal(headAfter, run.HeadShaAfter);
 
         var commits = git.GetCommitsInShaRange(jobId, watchPath, run.HeadShaBefore, run.HeadShaAfter);
-        Assert.Equal(2, commits.Count);
-        // Order: most recent first (git log default).
-        Assert.Equal("fix: bar", commits[0].Subject);
-        Assert.Equal("feat: add foo", commits[1].Subject);
-        Assert.All(commits, c => Assert.True(c.FilesChanged >= 1));
-        Assert.All(commits, c => Assert.True(c.Added >= 1));
+        Assert.Equal(new[] { headAfter, firstRunSha }, commits.Select(commit => commit.Sha));
+        Assert.Equal(new[] { "fix: bar", "feat: add foo" }, commits.Select(commit => commit.Subject));
+        Assert.All(commits, commit => Assert.Equal((1, 1, 0), (commit.FilesChanged, commit.Added, commit.Removed)));
     }
 
     [Fact]
     public void ShaRange_NoCommitsDuringRun_ReturnsEmpty()
     {
-        var (repoRoot, jobFolder, jobId, watchPath) = SetupRepoAndJob();
+        var (repoRoot, _, jobId, watchPath) = SetupRepoAndJob();
 
         WriteFile(repoRoot, "README.md", "seed");
-        RunGit(repoRoot, "add", "-A");
-        RunGit(repoRoot, "commit", "-q", "-m", "seed");
+        CommitAt(repoRoot, FixtureTime, "seed");
         var head = RunGitCapture(repoRoot, "rev-parse", "HEAD").Trim();
-
-        // Run with the same before/after SHA = the agent didn't commit.
-        AppendSessionEvent(jobFolder, new SessionEvent
-        {
-            Ts = DateTime.UtcNow.AddMinutes(-1),
-            Kind = "start",
-            Cli = "claude",
-            Resumed = false,
-            HeadShaBefore = head,
-            HeadShaAfter = head
-        });
 
         var (git, _, _) = BuildServices(repoRoot, watchPath, jobId);
         var commits = git.GetCommitsInShaRange(jobId, watchPath, head, head);
@@ -138,20 +147,17 @@ public class RunCommitsLinkageTests : IDisposable
         // SHAs persisted. The endpoint falls back to the wall-clock
         // window so existing data keeps surfacing commits. This test
         // pins that fallback so a future refactor can't quietly drop it.
-        var (repoRoot, jobFolder, jobId, watchPath) = SetupRepoAndJob();
+        var (repoRoot, _, jobId, watchPath) = SetupRepoAndJob();
 
         WriteFile(repoRoot, "README.md", "seed");
-        RunGit(repoRoot, "add", "-A");
-        RunGit(repoRoot, "commit", "-q", "-m", "seed");
+        CommitAt(repoRoot, FixtureTime.AddMinutes(-1), "seed");
 
-        var runStart = DateTime.UtcNow.AddSeconds(-5);
         WriteFile(repoRoot, "during.txt", "agent wrote this");
-        RunGit(repoRoot, "add", "-A");
-        RunGit(repoRoot, "commit", "-q", "-m", "chore: during");
+        CommitAt(repoRoot, FixtureTime, "chore: during");
 
         var (git, _, _) = BuildServices(repoRoot, watchPath, jobId);
-        var commits = git.GetCommitsBetween(jobId, watchPath, runStart, DateTime.UtcNow);
-        Assert.Contains(commits, c => c.Subject == "chore: during");
+        var commits = git.GetCommitsBetween(jobId, watchPath, FixtureTime.AddSeconds(-5), FixtureTime.AddSeconds(5));
+        Assert.Equal("chore: during", Assert.Single(commits).Subject);
     }
 
     [Fact]
@@ -247,7 +253,7 @@ public class RunCommitsLinkageTests : IDisposable
             state = "3-progress",
             order = 1,
             agent = "claude",
-            createdAt = DateTime.UtcNow.ToString("o")
+            createdAt = FixtureTime.ToString("O", CultureInfo.InvariantCulture)
         };
         File.WriteAllText(Path.Combine(jobFolder, "task.json"),
             JsonSerializer.Serialize(jobJson, new JsonSerializerOptions { WriteIndented = true }));
@@ -292,13 +298,8 @@ public class RunCommitsLinkageTests : IDisposable
         var logs = Path.Combine(jobFolder, "logs");
         Directory.CreateDirectory(logs);
         var path = Path.Combine(logs, "cli-output.log");
-        var sb = new System.Text.StringBuilder();
-        foreach (var (text, ts) in lines)
-        {
-            sb.Append('[').Append(ts.ToString("HH:mm:ss.fff")).Append(']').Append(' ');
-            sb.Append("[system] ").Append(text).Append(Environment.NewLine);
-        }
-        File.AppendAllText(path, sb.ToString());
+        File.AppendAllLines(path, lines.Select(line =>
+            FormattableString.Invariant($"[{line.Ts:yyyy-MM-ddTHH:mm:ss.fffZ}] [system] {line.Text}")));
     }
 
     private static void WriteFile(string root, string relativePath, string content)
@@ -308,7 +309,15 @@ public class RunCommitsLinkageTests : IDisposable
         File.WriteAllText(full, content);
     }
 
-    private static void RunGit(string cwd, params string[] args)
+    private static void CommitAt(string cwd, DateTime at, string subject)
+    {
+        RunGit(cwd, "add", "-A");
+        RunGit(cwd, at, "commit", "-q", "-m", subject);
+    }
+
+    private static void RunGit(string cwd, params string[] args) => RunGit(cwd, null, args);
+
+    private static void RunGit(string cwd, DateTime? commitAt, params string[] args)
     {
         var psi = new ProcessStartInfo
         {
@@ -320,6 +329,12 @@ public class RunCommitsLinkageTests : IDisposable
             CreateNoWindow = true
         };
         foreach (var a in args) psi.ArgumentList.Add(a);
+        if (commitAt is { } at)
+        {
+            var stamp = at.ToString("O", CultureInfo.InvariantCulture);
+            psi.Environment["GIT_AUTHOR_DATE"] = stamp;
+            psi.Environment["GIT_COMMITTER_DATE"] = stamp;
+        }
         using var p = Process.Start(psi)!;
         var stderr = p.StandardError.ReadToEnd();
         p.WaitForExit(15_000);

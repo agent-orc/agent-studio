@@ -7,8 +7,9 @@ namespace AgentStudio.Deploy;
 public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonFileWriter writer,
     ControlPlaneAuditLog audit, InstanceDeployService instance, GitService git, TimeProvider clock)
 {
+    internal const string FileName = "deploy-records.json";
     private readonly string _path = Path.Combine(configuration["TaskRepository"]
-        ?? throw new InvalidOperationException("TaskRepository is required."), "deployments", "deploy-records.json");
+        ?? throw new InvalidOperationException("TaskRepository is required."), "deployments", FileName);
     private readonly object _gate = new();
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { IgnoreReadOnlyProperties = true };
 
@@ -92,8 +93,11 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
         try
         {
             using var file = new FileStream(_path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            return JsonSerializer.Deserialize<List<DeployRecord>>(file, Json)
+            var records = JsonSerializer.Deserialize<List<DeployRecord>>(file, Json)
                 ?? throw new JsonException("Expected an array of deploy records.");
+            for (var i = 0; i < records.Count; i++)
+                records[i] = records[i].RedactNotes();
+            return records;
         }
         catch (FileNotFoundException) { return []; }
         catch (DirectoryNotFoundException) { return []; }
@@ -101,7 +105,7 @@ public sealed class DeployRecordStore(IConfiguration configuration, IAtomicJsonF
 
     private DeployRecord Observe(DeployRecordReport report, DeployRecord? previous)
     {
-        var row = new DeployRecord(report)
+        var row = new DeployRecord(report).RedactNotes() with
         {
             FromCommit = report.FromCommit?.ToLowerInvariant(), ToCommit = report.ToCommit.ToLowerInvariant(),
             StartedAtUtc = report.StartedAtUtc.ToUniversalTime(), EndedAtUtc = report.EndedAtUtc?.ToUniversalTime(),

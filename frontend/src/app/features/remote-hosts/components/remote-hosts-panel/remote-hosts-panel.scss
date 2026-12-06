@@ -7,6 +7,7 @@
 .rh__layout { display: grid; grid-template-columns: minmax(18rem, 21.25rem) minmax(0, 1fr); gap: var(--studio-spacing-4); min-width: 0; }
 .rh__detail { min-width: 0; max-height: calc(100vh - 13rem); overflow-y: auto; border-top: 1px solid var(--studio-border); padding-top: var(--studio-spacing-2); }
 .rh__back { display: none; }
+.rh__back:focus-visible { outline: 2px solid var(--studio-accent); outline-offset: -2px; }
 .rh__error { color: var(--studio-error); }
 .rh__empty, .rh__quiet { color: var(--studio-fg-dim); }
 .rh__history { border-top: 1px solid var(--studio-border); }

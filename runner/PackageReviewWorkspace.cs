@@ -65,6 +65,9 @@ internal sealed class PackageReviewWorkspace
     public string HomePath { get; }
     public string TempPath { get; }
 
+    internal ReviewPackageSubjectDto Subject => _subject;
+    internal string? CandidateSha { get; private set; }
+
     private IReadOnlyList<ReviewPackageMemberDto> Members => _subject.Members.OrderBy(member => member.Order).ToArray();
 
     public async Task<string> MaterializeAsync(CancellationToken ct)
@@ -138,7 +141,8 @@ internal sealed class PackageReviewWorkspace
             steps.Add(new ReviewPackageMemberStepDto(member.TaskKey, before, after, strategy, commits, files, lines));
             exclude.Add(member.ResultSha);
         }
-        return new PackageStack(integrationTip, await HeadAsync(ct), steps, null, []);
+        CandidateSha = await HeadAsync(ct);
+        return new PackageStack(integrationTip, CandidateSha, steps, null, []);
     }
 
     /// <summary>

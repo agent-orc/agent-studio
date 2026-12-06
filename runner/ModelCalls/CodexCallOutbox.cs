@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
@@ -5,7 +6,8 @@ using Microsoft.Data.Sqlite;
 namespace AgentRunner;
 
 internal sealed record CodexCaptureRegistration(string StateRoot, string RunnerId, string HostId, string ProjectId,
-    string RunId, string LeaseId, string InstanceId, long Fence);
+    string RunId, string LeaseId, string InstanceId, long Fence, string? ReviewStepId = null,
+    bool ConflictResolution = false, bool TechnicalRetry = false, string? ReviewDeliverySha = null, string? CardMode = null);
 
 internal sealed record CodexReaderState(
     string SessionsRoot, int WorkerPid, long WorkerStartMs, string? RootThread,
@@ -15,57 +17,25 @@ internal sealed record CodexReaderState(
 internal sealed class CodexCallOutbox(string stateRoot)
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private const long VolumeLimit = 2_000_000_000;
-    private const long GapReserve = 8_000_000;
-    private readonly string directory = Path.Combine(stateRoot, "model-call-outbox");
-    private readonly string path = Path.Combine(stateRoot, "model-call-outbox", "codex.sqlite");
-    private bool initialized;
+    private readonly ModelCallOutboxDatabase database = new(stateRoot, """
+        CREATE TABLE IF NOT EXISTS capture (
+            stream TEXT PRIMARY KEY, runner TEXT NOT NULL, launch_json TEXT NOT NULL,
+            reader_json TEXT NOT NULL, observed_ms INTEGER NOT NULL,
+            state TEXT NOT NULL,
+            acked_observed_ms INTEGER NOT NULL DEFAULT 0
+        );
+        CREATE TABLE IF NOT EXISTS pending_one_shot (
+            runner TEXT NOT NULL, claim TEXT NOT NULL, payload TEXT NOT NULL, observed_ms INTEGER NOT NULL,
+            PRIMARY KEY(runner, claim)
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS pending_event (
+            stream TEXT NOT NULL REFERENCES capture (stream) ON DELETE CASCADE,
+            sequence INTEGER NOT NULL, event_json TEXT NOT NULL, PRIMARY KEY (stream, sequence)
+        ) WITHOUT ROWID;
+        """);
 
-    internal bool Exists => File.Exists(path);
-
-    private SqliteConnection Open()
-    {
-        if (!OperatingSystem.IsWindows())
-            Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
-        else
-            Directory.CreateDirectory(directory);
-        var db = new SqliteConnection(new SqliteConnectionStringBuilder
-        {
-            DataSource = path,
-            ForeignKeys = true,
-            DefaultTimeout = 2,
-        }.ToString());
-        try
-        {
-            db.Open();
-            if (!initialized)
-            {
-                using var schema = Command(db, null, """
-                    PRAGMA journal_mode = WAL;
-                    CREATE TABLE IF NOT EXISTS capture (
-                        stream TEXT PRIMARY KEY, runner TEXT NOT NULL, launch_json TEXT NOT NULL,
-                        reader_json TEXT NOT NULL, observed_ms INTEGER NOT NULL,
-                        state TEXT NOT NULL,
-                        acked_observed_ms INTEGER NOT NULL DEFAULT 0
-                    );
-                    CREATE TABLE IF NOT EXISTS pending_event (
-                        stream TEXT NOT NULL REFERENCES capture (stream) ON DELETE CASCADE,
-                        sequence INTEGER NOT NULL, event_json TEXT NOT NULL, PRIMARY KEY (stream, sequence)
-                    ) WITHOUT ROWID;
-                    """);
-                schema.ExecuteNonQuery();
-                initialized = true;
-            }
-            using var durability = Command(db, null, "PRAGMA synchronous = FULL;");
-            durability.ExecuteNonQuery();
-            return db;
-        }
-        catch
-        {
-            db.Dispose();
-            throw;
-        }
-    }
+    internal bool Exists => database.Exists;
+    internal SqliteConnection Open() => database.Open();
 
     internal void Register(string runner, CodexCallLaunch launch, CodexReaderState reader)
     {
@@ -84,9 +54,9 @@ internal sealed class CodexCallOutbox(string stateRoot)
         using var db = Open();
         using var tx = db.BeginTransaction();
         if (!TryUpdateReader(db, tx, stream, expectedObservation, state)) return false;
-        var bytes = UsedBytes(db, tx);
-        capacity?.Invoke((int)(bytes * 100 / VolumeLimit));
-        if (calls.Count > 0 && bytes >= VolumeLimit - GapReserve)
+        var bytes = ModelCallOutboxDatabase.UsedBytes(db, tx);
+        capacity?.Invoke((int)(bytes * 100 / ModelCallOutboxDatabase.VolumeLimit));
+        if (calls.Count > 0 && bytes >= ModelCallOutboxDatabase.VolumeLimit - ModelCallOutboxDatabase.GapReserve)
             throw new CodexOutboxFullException();
 
         using var insert = Command(db, tx, """
@@ -124,29 +94,31 @@ internal sealed class CodexCallOutbox(string stateRoot)
         return update.ExecuteNonQuery() == 1;
     }
 
-    internal IReadOnlyList<(CodexCallLaunch Launch, CodexReaderState Reader)> OpenCaptures(string runner)
+    internal IReadOnlyList<(CodexCallLaunch Launch, CodexReaderState Reader)> OpenCaptures(string runner, bool review = false)
     {
         if (!Exists) return [];
         using var db = Open();
         using var read = Command(db, null, """
-            SELECT launch_json, reader_json FROM capture WHERE runner = $runner AND state = 'open';
-            """, ("$runner", runner));
+            SELECT launch_json, reader_json FROM capture WHERE runner = $runner AND state = 'open'
+              AND (json_extract(launch_json, '$.reviewStepId') IS NOT NULL) = $review;
+            """, ("$runner", runner), ("$review", review));
         using var rows = read.ExecuteReader();
         var captures = new List<(CodexCallLaunch, CodexReaderState)>();
         while (rows.Read()) captures.Add((Read<CodexCallLaunch>(rows.GetString(0)), Read<CodexReaderState>(rows.GetString(1))));
         return captures;
     }
 
-    internal IReadOnlyList<string> PendingStreams(string runner)
+    internal IReadOnlyList<string> PendingStreams(string runner, bool review = false)
     {
         if (!Exists) return [];
         using var db = Open();
         using var read = Command(db, null, """
             SELECT stream FROM capture
-             WHERE runner = $runner AND (observed_ms > acked_observed_ms OR EXISTS
+             WHERE runner = $runner AND (json_extract(launch_json, '$.reviewStepId') IS NOT NULL) = $review
+               AND (observed_ms > acked_observed_ms OR EXISTS
                 (SELECT 1 FROM pending_event p WHERE p.stream = capture.stream))
              ORDER BY acked_observed_ms, observed_ms, stream;
-            """, ("$runner", runner));
+            """, ("$runner", runner), ("$review", review));
         using var rows = read.ExecuteReader();
         var streams = new List<string>();
         while (rows.Read()) streams.Add(rows.GetString(0));
@@ -197,15 +169,6 @@ internal sealed class CodexCallOutbox(string stateRoot)
             ("$observed", ack.ObservedAtMs), ("$final", batch.Progress.State != "open" ? 1 : 0));
         remove.ExecuteNonQuery();
         tx.Commit();
-    }
-
-    private static long UsedBytes(SqliteConnection db, SqliteTransaction tx)
-    {
-        using var usage = Command(db, tx, """
-            SELECT (p.page_count - f.freelist_count) * s.page_size
-                 FROM pragma_page_count p, pragma_freelist_count f, pragma_page_size s;
-            """);
-        return (long)usage.ExecuteScalar()!;
     }
 
     private static SqliteCommand Command(SqliteConnection db, SqliteTransaction? tx,

@@ -43,7 +43,8 @@ public static class OperatorEndpoints
         // The attention list (AGT-3576): the facts the stream currently sees,
         // in the reader's project scope, as one current list instead of events.
         group.MapGet("/attention", async (HttpContext context, OperatorAttentionReadModel attention, CancellationToken ct)
-            => Results.Ok(await attention.Read(context, ct)));
+            => Results.Ok(await attention.Read(context, ct)))
+            .WithMetadata(StandaloneDecisionDeskReadRoute.Instance);
 
         group.MapPost("/attention/dismiss", async (AttentionDismissRequest request, HttpContext context,
             OperatorAttentionReadModel attention, OperatorAttentionDismissals dismissals, CancellationToken ct) =>

@@ -1,0 +1,209 @@
+import { expect, test, type Page } from '@playwright/test';
+import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
+import type { DecisionPersonStep } from '../../src/app/features/operator-attention/decision-desk/decision-detail';
+import { setTheme } from '../helpers/theme';
+
+test.setTimeout(240_000);
+
+const project = 'proof-fixture';
+const candidate = '497d40ebb' + 'a'.repeat(31);
+const observedAt = '2026-11-27T19:10:00Z';
+const unavailable = { state: 'unavailable' };
+const cards = [
+  { id: 'delivery', key: 'FIX-12', title: 'Validate the published delivery', type: 'human-review.ready' },
+  { id: 'persona', key: 'FIX-13', title: 'Request Fleet Operator activation', type: 'escalation.opened' },
+  { id: 'coding-host', key: 'FIX-14', title: 'Onboard the second coding host', type: 'escalation.opened' },
+  { id: 'approval', key: null, title: 'Confirm the protected request', type: 'operator-approval.pending' },
+];
+
+const publication: DecisionPersonStep = {
+  kind: 'publication-proof', status: 'required', title: 'Record passing publication verification', subject: candidate,
+  actor: 'Signed-in Owner or Operator with project access and workspace operation scope', canAct: false,
+  request: `POST /api/projects/${project}/operator-candidate-verifications`,
+  instruction: 'If you have real passing verification for this candidate, submit candidateSha and cards as shown. Include verificationHost, suites with command and passed, failed and skipped counts, UTC startedAtUtc and endedAtUtc, and the SHA-256 logHash.',
+  evidence: [
+    { label: 'Affected cards', value: 'FIX-12, FIX-15' },
+    { label: 'Resolution', value: `Attest a full suite on published tree ${candidate}, or wait for covering post-merge green.` },
+    { label: 'Integration branch', value: 'develop' },
+  ],
+  success: 'Look for recorded: true for each card. A covering post-merge pass can also clear the proof requirement.',
+  recheck: 'Studio re-reads acceptance readiness and covering proof for the affected deliveries.',
+};
+
+const persona: DecisionPersonStep = {
+  kind: 'persona-activation', status: 'required', title: 'Activate a persona', subject: 'Fleet Operator (fleet-operator) · Fixture workspace',
+  actor: 'Owner', canAct: true, surface: { label: 'Open Team', href: '/workspace/team' },
+  instruction: 'In Team, select Fixture workspace, open Activate a persona, select Fleet Operator, complete Owner verification by verification code or passkey, and select Activate.',
+  evidence: [{ label: 'Catalogue revision', value: '1' }], success: 'Team shows the new activation in its reported state.',
+  recheck: 'Studio re-reads /api/workspaces/fixture/personas for this persona.',
+};
+
+const approval: DecisionPersonStep = {
+  kind: 'approval', status: 'required', title: 'Decide the pending approval', subject: 'host.enrollment · fixture-approval',
+  actor: 'Owner', canAct: true, surface: { label: 'Open approval', href: '/workspace/settings/access?approval=fixture-approval' },
+  instruction: 'Open the approval, verify with an Owner verification code or passkey, then approve or reject the request.',
+  evidence: [], success: 'Access records the decision on this approval.',
+  recheck: 'Studio re-reads /api/auth/iam/operator-approvals for this approval.',
+};
+
+const host: DecisionPersonStep = {
+  kind: 'host-enrollment', status: 'required', title: 'Enroll the coding host', subject: 'kori-coding-fixture · coding',
+  actor: 'Owner with Task Server management access', canAct: true,
+  request: 'PUT /api/v1/management/remote-hosts/kori-coding-fixture/enrolment',
+  instruction: 'Submit the prepared host enrolment record with expectedGeneration 4 from your authenticated Task Server management client.',
+  evidence: [{ label: 'Coding runner binding', value: 'kori-coding-fixture' }, { label: 'Current generation', value: '4' }],
+  success: 'The ledger shows this host and coding principal at the next generation.',
+  recheck: 'Studio re-reads /api/v1/management/remote-hosts/enrolments.',
+};
+
+const provider: DecisionPersonStep = {
+  kind: 'provider-sign-in', status: 'required', title: 'Sign in Claude', subject: 'kori-coding-fixture · coding · Claude',
+  actor: 'Owner with access to the provider account', canAct: true,
+  surface: { label: 'Open Execution Hosts', href: '/workspace/settings/environment?host=kori-coding-fixture&capability=provider-auth%3Aclaude' },
+  instruction: "On kori-coding-fixture in Execution Hosts, select Sign in Claude and finish the provider's browser flow.",
+  evidence: [{ label: 'Observed enrollment generation', value: '5' }],
+  success: 'The coding runner reports fresh, healthy authentication backed by a successful provider request.',
+  recheck: 'Studio re-reads the Claude capability for this runner on kori-coding-fixture.',
+};
+
+test('shows only the live protected step and re-reads its owning state', async ({ context, page }) => {
+  const steps = new Map<string, DecisionPersonStep>([
+    ['delivery', publication], ['persona', persona], ['coding-host', host], ['approval', approval],
+  ]);
+  const errors: string[] = [];
+  const writes: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  page.on('request', request => {
+    const path = new URL(request.url()).pathname;
+    if (request.method() !== 'GET' && /operator-candidate-verifications|\/cards\/FIX-12\/accept|\/personas\/.+\/activate|\/enrolment$/.test(path)) {
+      writes.push(path);
+    }
+  });
+
+  await context.route('**/hubs/v1/studio/negotiate**', route => route.fulfill({ json: {
+    connectionId: 'desk-fixture', connectionToken: 'desk-fixture', negotiateVersion: 1,
+    availableTransports: [{ transport: 'WebSockets', transferFormats: ['Text'] }],
+  } }));
+  await context.routeWebSocket('**/hubs/v1/studio**', socket => socket.onMessage(message => {
+    if (typeof message !== 'string') return;
+    if (message.includes('"protocol":"json"')) socket.send('{}\u001e');
+    if (message.includes('"type":6')) socket.send('{"type":6}\u001e');
+  }));
+  await context.route('**/api/usage/cockpit*', route => route.fulfill({ json: {
+    clis: [], runs: [], slots: [], sources: {}, cost: { currency: 'USD', todayUsd: null, weekUsd: null, projects: [] },
+  } }));
+  await context.route('**/api/workbenches', route => route.fulfill({ json: { items: [] } }));
+  await context.route('**/api/operator/attention', route => route.fulfill({ json: {
+    items: cards.map(card => ({
+      id: card.id, type: card.type, title: card.title, project: card.key ? project : null,
+      cardKey: card.key, cards: card.key ? [card.key] : [], reason: card.title, observedAt,
+      suggestedOperations: [], isDecision: true,
+    })),
+    count: cards.length,
+  } }));
+  let revision = 0;
+  await context.route('**/api/operator/attention/detail', route => {
+    const query = route.request().postDataJSON();
+    const card = cards.find(entry => entry.id === query.occurrenceId)!;
+    const step = steps.get(card.id);
+    const ready = card.id === 'delivery' && !step;
+    const owner = { label: 'Review card', href: `/api/tasks/${card.key}?project=${project}` };
+    const affected = card.id === 'delivery' ? ['FIX-12', 'FIX-15'] : card.key ? [card.key] : [];
+    return route.fulfill({ json: {
+      ...query, title: card.title, revision: String(++revision), owner, observedAt,
+      whyNow: card.id === 'delivery' ? step ? `An owner can record verification for develop tip ${candidate}.` : 'Every completion check passes.' : card.title,
+      requester: unavailable, whatWaits: { state: 'known', value: affected.map(key => ({
+        key, link: { label: key, href: `/api/tasks/${key}?project=${project}` },
+      })) },
+      noAnswerOutcome: unavailable, noAnswerAt: unavailable, options: [], recommendation: unavailable,
+      permittedActions: ready ? [{ id: 'accept', requiresReason: false, owner }] : [],
+      safeChoice: unavailable, evidence: [], recordedChoice: unavailable, personStep: step,
+      ...(ready ? { delivery: {
+        lane: '5-human-review', cardRevision: 'green-fixture',
+        brief: { original: { state: 'known', goal: {}, expectedOutput: {}, acceptance: {} } },
+        reviewSubject: unavailable, results: unavailable, commits: unavailable, publication: unavailable,
+        integration: unavailable, coveringProof: unavailable, currentReview: unavailable, review: { attempts: [] },
+        followUps: unavailable,
+      } } : {}),
+    } });
+  });
+
+  await page.goto('/', { waitUntil: 'domcontentloaded', timeout: 120_000 });
+  await page.getByTestId('studio-attention-trigger').press('Enter', { timeout: 120_000 });
+  await expect(page.getByRole('heading', { name: 'Decision Desk' })).toBeVisible();
+  const panel = page.getByTestId('decision-person-step');
+  const recheck = panel.getByRole('button', { name: 'Recheck status' });
+  await select('Validate the published delivery');
+  await expect(panel).toContainText(candidate);
+  await expect(panel).toContainText('FIX-12, FIX-15');
+  await expect(panel).toContainText('operator-candidate-verifications');
+  await expect(page.getByText('Consequence unknown.', { exact: true })).toBeHidden();
+  await expect(page.getByRole('radio', { name: 'Accept as delivered' })).toHaveCount(0);
+  await capture(page);
+
+  steps.set('delivery', { ...publication, status: 'running', evidence: [
+    ...publication.evidence, { label: 'Post-merge check', value: `check-12 · running · ${candidate}` },
+  ] });
+  await recheck.press('Enter');
+  await expect(panel).toContainText('Post-merge verification running');
+  await expect(panel).toContainText('check-12');
+  steps.delete('delivery');
+  await recheck.press('Enter');
+  await expect(panel).toHaveCount(0);
+  await expect(page.getByRole('radio', { name: 'Accept as delivered' })).toBeVisible();
+
+  await select('Request Fleet Operator activation');
+  await expect(panel).toContainText('Fleet Operator (fleet-operator)');
+  await expect(panel).toContainText('verification code or passkey');
+  const [team] = await Promise.all([page.waitForEvent('popup'), panel.getByRole('link', { name: 'Open Team' }).click()]);
+  await team.waitForURL('**/#/workspace/team');
+  await expect(team.getByTestId('team-page')).toBeVisible();
+  await team.close();
+  steps.set('persona', { ...persona, title: 'Persona shadow', status: 'observed', actor: null, instruction: null });
+  await recheck.press('Enter');
+  await expect(panel.getByRole('heading', { name: 'Persona shadow' })).toBeVisible();
+  await expect(panel).not.toContainText('verification code or passkey');
+
+  await select('Confirm the protected request');
+  await expect(panel.getByRole('link', { name: 'Open approval' })).toHaveAttribute('href', '#/workspace/settings/access?approval=fixture-approval');
+  await expect(panel).toContainText('Owner verification code or passkey');
+
+  await select('Onboard the second coding host');
+  await expect(panel).toContainText('expectedGeneration 4');
+  await expect(panel).not.toContainText('Sign in Claude');
+  steps.set('coding-host', provider);
+  await recheck.press('Enter');
+  await expect(panel.getByRole('heading', { name: 'Sign in Claude' })).toBeVisible();
+  await expect(panel.getByRole('link', { name: 'Open Execution Hosts' })).toHaveAttribute('href', /host=kori-coding-fixture&capability=provider-auth%3Aclaude/);
+  await expect(panel).not.toContainText('expectedGeneration 4');
+  steps.set('coding-host', { ...provider, status: 'observed', title: 'Provider sign-in observed', actor: null, instruction: null });
+  await recheck.press('Enter');
+  await expect(panel).toContainText('Provider sign-in observed');
+  expect(writes).toEqual([]);
+  expect(errors).toEqual([]);
+
+  async function select(title: string): Promise<void> {
+    await page.getByTestId('decision-queue-row').filter({ hasText: title }).click();
+    await expect(page.getByTestId('decision-question')).toHaveText(title);
+  }
+});
+
+async function capture(page: Page): Promise<void> {
+  const results = process.env.JOB_RESULTS_DIR;
+  if (!results) return;
+  mkdirSync(results, { recursive: true });
+  const panel = page.getByTestId('decision-person-step');
+  for (const [device, viewport] of [
+    ['desktop', { width: 1440, height: 900 }], ['phone', { width: 390, height: 844 }],
+  ] as const) {
+    await page.setViewportSize(viewport);
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      if (device === 'phone') await panel.evaluate(el => el.scrollIntoView({ block: 'start' }));
+      expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+      await page.screenshot({ path: join(results, `decision-person-step-${device}-${theme}.png`), animations: 'disabled' });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}

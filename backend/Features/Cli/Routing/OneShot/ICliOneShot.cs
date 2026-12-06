@@ -52,6 +52,8 @@ public sealed record CliOneShotRequest(
 {
     /// <summary>Consumer policy key when the step id is more specific than the selection class.</summary>
     public string? SelectionConsumer { get; init; }
+    /// <summary>Use the caller's route as the primary for this workload.</summary>
+    public bool IsExplicitPin { get; init; }
     public string? PipelineType { get; init; }
     /// <summary>Optional thinking/reasoning level for CLIs and models that
     /// support one. Unsupported combinations are normalized away by the
@@ -74,6 +76,12 @@ public sealed record CliOneShotRequest(
 
     /// <summary>Project slug for usage attribution. Optional.</summary>
     public string? Project { get; init; }
+
+    public string? WorkspaceId { get; init; }
+    public string? CreationCorrelationId { get; init; }
+    public string? ActorId { get; init; }
+    public string? CardClass { get; init; }
+    public string? CardMode { get; init; }
 
     /// <summary>Job slug for usage attribution. Optional.</summary>
     public string? JobId { get; init; }
@@ -405,6 +413,7 @@ public sealed class CliOneShotRegistry
                 Project = request.Project,
                 StepId = request.StepId,
                 TaskKey = request.JobId,
+                IsExplicitPin = request.IsExplicitPin,
                 Pins = new SelectionPins(request.CliType, request.Model, request.ThinkingLevel),
                 Required = new SelectionRequirements(SameClassOnly: SelectionConsumers.IsReview(consumer)),
             },

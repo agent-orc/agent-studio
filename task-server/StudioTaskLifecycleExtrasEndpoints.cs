@@ -136,7 +136,9 @@ internal static class StudioTaskLifecycleExtrasEndpoints
             : TaskServerEndpoints.CreateTaskAsync(context, request.CompatibilityFields,
                 async () =>
                 {
-                    var created = await store.CreateStudioTaskAsync(request, actor, MagazineUser(context), ct);
+                    var created = await store.CreateStudioTaskAsync(
+                        StudioProductSession.IsProduct(context) ? request with { InitialTagIds = null } : request,
+                        actor, MagazineUser(context), ct);
                     return created with { Id = created.TaskId };
                 });
     }

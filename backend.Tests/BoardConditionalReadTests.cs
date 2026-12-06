@@ -61,8 +61,26 @@ public sealed class BoardConditionalReadTests : IClassFixture<BoardConditionalRe
     /// </summary>
     public sealed class Host() : BoardTestHost("atp-board-etag-tests-", ProjectName)
     {
+        private Action? _beforeRefresh;
+
+        internal void SetRefreshGate(Action? gate) => Volatile.Write(ref _beforeRefresh, gate);
+
         protected override void ConfigureServices(IServiceCollection services)
-            => services.AddHostedService(provider => provider.GetRequiredService<GitStateIndexService>());
+        {
+            services.AddHostedService(provider => provider.GetRequiredService<GitStateIndexService>());
+            services.AddSingleton(provider =>
+            {
+                var scanner = provider.GetRequiredService<TaskScannerService>();
+                return new TaskIndexCache(
+                    scanner,
+                    provider.GetRequiredService<ILogger<TaskIndexCache>>(),
+                    provider.GetRequiredService<IConfiguration>(),
+                    scanner.ScanAllJobsRaw,
+                    beforeRefreshGenerationCapture: () => Volatile.Read(ref _beforeRefresh)?.Invoke(),
+                    timeProvider: provider.GetRequiredService<TimeProvider>(),
+                    incremental: true);
+            });
+        }
 
         protected override IEnumerable<KeyValuePair<string, string?>> Settings() => ClockSettings;
     }
@@ -225,12 +243,13 @@ public sealed class BoardConditionalReadTests : IClassFixture<BoardConditionalRe
     }
 
     internal static async Task<(HttpStatusCode Status, string? ETag, string Body)> GetAsync(
-        HttpClient client, string url, string? ifNoneMatch = null)
+        HttpClient client, string url, string? ifNoneMatch = null, CancellationToken cancellationToken = default)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (ifNoneMatch is not null) request.Headers.TryAddWithoutValidation("If-None-Match", ifNoneMatch);
-        using var response = await client.SendAsync(request);
-        return (response.StatusCode, response.Headers.ETag?.ToString(), await response.Content.ReadAsStringAsync());
+        using var response = await client.SendAsync(request, cancellationToken);
+        return (response.StatusCode, response.Headers.ETag?.ToString(),
+            await response.Content.ReadAsStringAsync(cancellationToken));
     }
 
     [Fact]
@@ -591,28 +610,52 @@ public sealed class BoardConditionalReadTests : IClassFixture<BoardConditionalRe
         using var client = CreateClient();
         await WaitForBoardQuiescenceAsync(_host.Services);
 
-        foreach (var order in new[] { new[] { "t-a", "t-b" }, ["t-b", "t-a"], ["t-a", "t-b"], ["t-b", "t-a"] })
+        var initialOrder = await ReadReadyOrderAsync();
+        Assert.Equal(new[] { "t-a", "t-b" }, initialOrder.Order());
+        var order = initialOrder.Reverse().ToArray();
+        var refreshEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseRefresh = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hangGuard = TimeSpan.FromMinutes(1);
+        using var deadline = new CancellationTokenSource(hangGuard);
+        Task<TaskIndexPublication>? publication = null;
+        _host.SetRefreshGate(() =>
         {
-            var reorder = await client.PostAsJsonAsync("/api/tasks/reorder", new
+            refreshEntered.TrySetResult();
+            releaseRefresh.Task.GetAwaiter().GetResult();
+        });
+        try
+        {
+            using var reorder = await client.PostAsJsonAsync("/api/tasks/reorder", new
             {
                 jobs = order.Select(id => new { jobId = id, watchPath = _watchPath }),
-            });
+            }, deadline.Token);
             Assert.Equal(HttpStatusCode.OK, reorder.StatusCode);
 
-            var deadline = System.Diagnostics.Stopwatch.StartNew();
-            while (true)
-            {
-                var read = System.Diagnostics.Stopwatch.StartNew();
-                var board = await GetAsync(client, Grouped);
-                Assert.True(read.Elapsed < TimeSpan.FromSeconds(2), "Board read waited for the reorder refresh.");
-                using var document = JsonDocument.Parse(board.Body);
-                var ready = document.RootElement.GetProperty("ready").EnumerateArray()
-                    .Select(card => card.GetProperty("id").GetString())
-                    .ToArray();
-                if (order.SequenceEqual(ready)) break;
-                Assert.True(deadline.Elapsed < TimeSpan.FromSeconds(10), "The reordered board was not published.");
-                await Task.Delay(25);
-            }
+            publication = _host.Index.WaitForCurrentMutationPublicationAsync(deadline.Token);
+            await refreshEntered.Task.WaitAsync(deadline.Token);
+            Assert.Equal(initialOrder, await ReadReadyOrderAsync(deadline.Token));
+            Assert.False(publication.IsCompleted, "The reorder published while the refresh was held.");
+        }
+        finally
+        {
+            var refresh = _host.Index.RefreshInFlight;
+            _host.SetRefreshGate(null);
+            releaseRefresh.SetResult();
+            if (refresh is not null)
+                await refresh.WaitAsync(hangGuard);
+        }
+
+        await publication;
+        Assert.Equal(order, await ReadReadyOrderAsync(deadline.Token));
+
+        async Task<string[]> ReadReadyOrderAsync(CancellationToken cancellationToken = default)
+        {
+            var board = await GetAsync(client, Grouped, cancellationToken: cancellationToken);
+            Assert.Equal(HttpStatusCode.OK, board.Status);
+            using var document = JsonDocument.Parse(board.Body);
+            return document.RootElement.GetProperty("ready").EnumerateArray()
+                .Select(card => card.GetProperty("id").GetString()!)
+                .ToArray();
         }
     }
 

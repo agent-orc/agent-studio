@@ -55,7 +55,12 @@ public sealed class RemoteCliOneShotTests
         var classifier = new AutoTagClassifier(new CliOneShotRegistry([oneShot]),
             new RuntimePromptService(config, NullLogger<RuntimePromptService>.Instance),
             new AreaRegistryService(tags, settings), settings);
-        var item = new TagMaintenanceItem("Agent Studio", "card", "tag-test", "Test", [], "Test content", true);
+        var creation = Guid.NewGuid().ToString("N");
+        var item = new TagMaintenanceItem("Agent Studio", "card", "tag-test", "Test", [], "Test content", true)
+        {
+            Creation = new(AutoTagClassifier.StepId, "project-a", null, creation, "auto-tag.md", null,
+                "workspace-a", "initiator"),
+        };
 
         var result = await classifier.Prepare(item.Project, item, new([], [], [], []), "low", recordPrompt: false)
             .RunAsync(_ => { }, CancellationToken.None);
@@ -63,6 +68,14 @@ public sealed class RemoteCliOneShotTests
         Assert.Equal(AutoTagOutcome.CapacityDeferred, result.Outcome);
         Assert.Null(result.Usage);
         Assert.Contains("\"claudeMaxOutputTokens\":512", handler.PostBody);
+        using var body = System.Text.Json.JsonDocument.Parse(handler.PostBody!);
+        var ledger = body.RootElement.GetProperty("ledger");
+        Assert.Equal(creation, ledger.GetProperty("creationId").GetString());
+        Assert.Equal("project-a", ledger.GetProperty("project").GetString());
+        Assert.Equal("workspace-a", ledger.GetProperty("workspace").GetString());
+        Assert.Equal("initiator", ledger.GetProperty("actor").GetString());
+        Assert.Equal("auto-tag.md", ledger.GetProperty("template").GetString());
+        Assert.Equal(System.Text.Json.JsonValueKind.Null, ledger.GetProperty("task").ValueKind);
         Assert.Equal("/api/v1/one-shot-jobs", handler.Path);
     }
 

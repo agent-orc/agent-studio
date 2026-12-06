@@ -10,13 +10,17 @@ public sealed record TokenPriceCalculationItem(
     string Model,
     long InputTokens,
     long OutputTokens,
-    long CacheReadTokens,
+    long? CacheReadTokens,
     long CacheWriteTokens,
     DateTime? RecordedAt = null,
     string? Label = null,
     decimal? RecordedCostUsd = null,
     bool? RecordedModelPriced = null,
-    long? PromptTokens = null);
+    long? PromptTokens = null,
+    TokenPriceCalculationCallEvidence? CallEvidence = null);
+
+public sealed record TokenPriceCalculationCallEvidence(
+    string? ServiceTier, DateTime? RequestStartedAt = null, string? CacheWritePolicy = null);
 
 public sealed record TokenPriceCalculationResult(
     string Model,
@@ -24,7 +28,7 @@ public sealed record TokenPriceCalculationResult(
     DateTime CalculatedAt,
     long InputTokens,
     long OutputTokens,
-    long CacheReadTokens,
+    long? CacheReadTokens,
     long CacheWriteTokens,
     TokenCostEstimate Estimate,
     decimal? RecordedCostUsd,
@@ -48,6 +52,9 @@ public static class TokenPricingEndpoints
         {
             if (request.Items.Count is < 1 or > 100)
                 return Results.BadRequest(new { error = "Provide between 1 and 100 pricing items." });
+
+            if (request.Items.Any(item => item.CallEvidence is not null && item.RecordedAt is null))
+                return Results.BadRequest(new { error = "Provide the recorded response timestamp for call pricing." });
 
             var rows = CalculateItems(pricing, request);
             return Results.Ok(new { items = rows, provider = "TokenEconomy" });
@@ -165,19 +172,24 @@ public static class TokenPricingEndpoints
         return request.Items.Select(item =>
         {
             var at = (item.RecordedAt ?? DateTime.UtcNow).ToUniversalTime();
+            var cached = item.CallEvidence is null ? item.CacheReadTokens ?? 0 : item.CacheReadTokens;
+            var estimate = item.CallEvidence is { } callEvidence
+                ? pricing.EstimateCall(new TokenCallPricingRequest(item.Model, at, callEvidence.RequestStartedAt,
+                    callEvidence.ServiceTier, item.PromptTokens, item.InputTokens, cached, item.OutputTokens,
+                    item.CacheWriteTokens, callEvidence.CacheWritePolicy, "disjoint"))
+                : item.PromptTokens is { } promptTokens
+                    ? pricing.EstimateRequest(item.Model, item.InputTokens, item.OutputTokens,
+                        cached ?? 0, item.CacheWriteTokens, Math.Max(0, promptTokens), at)
+                    : pricing.Estimate(item.Model, item.InputTokens, item.OutputTokens, cached ?? 0, item.CacheWriteTokens, at);
             return new TokenPriceCalculationResult(
                 item.Model,
                 item.Label,
                 at,
                 Math.Max(0, item.InputTokens),
                 Math.Max(0, item.OutputTokens),
-                Math.Max(0, item.CacheReadTokens),
+                cached is { } count ? Math.Max(0, count) : null,
                 Math.Max(0, item.CacheWriteTokens),
-                item.PromptTokens is { } promptTokens
-                    ? pricing.EstimateRequest(item.Model, item.InputTokens, item.OutputTokens,
-                        item.CacheReadTokens, item.CacheWriteTokens, Math.Max(0, promptTokens), at)
-                    : pricing.Estimate(item.Model, item.InputTokens, item.OutputTokens,
-                        item.CacheReadTokens, item.CacheWriteTokens, at),
+                estimate,
                 item.RecordedCostUsd, item.RecordedModelPriced);
         }).ToList();
     }

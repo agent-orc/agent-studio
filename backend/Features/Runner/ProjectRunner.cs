@@ -2735,6 +2735,11 @@ public class ProjectRunner
         {
             var info = _scanner.FindJob(jobId, Entry.Path);
             if (info == null) return RunOutcome.Reject(new RunRejection(RunRejectReason.TaskNotFound, "Job not found"));
+            using var cardAdmission = LeaseEndpoints.TryEnterCardAdmission(info, "local run claim", out _);
+            if (cardAdmission is null)
+                return RunOutcome.Reject(new RunRejection(RunRejectReason.ProjectBusy, "Card admission is busy."));
+            info = _scanner.FindJob(jobId, Entry.Path);
+            if (info is null) return RunOutcome.Reject(new RunRejection(RunRejectReason.TaskNotFound, "Job not found"));
             var location = ProjectExecutionPolicy.ResolveExecutionLocation(_projectSettings.Get(ProjectName));
             if (_networked && location != ExecutionLocations.Local)
                 return RunOutcome.Reject(new RunRejection(
@@ -3061,7 +3066,7 @@ public class ProjectRunner
                 {
                     try { _router.Get(info.CliType).Stop(GetJobKey(jobId), RunStopReason.Cancelled); }
                     catch (Exception exception) { _logger.LogWarning(exception, "Could not stop task after authority loss: {JobId}", jobId); }
-                });
+                }, info with { FolderPath = jobFolder }, _projectSettings.Get(ProjectName).IntegrationBranch);
                 if (!claim.Granted)
                 {
                     if (acquiredPickupLockFolder is not null)
@@ -3567,12 +3572,26 @@ public class ProjectRunner
                 ? null : _localRunClaims?.StopGate(localAuthorityTaskKey);
             if (startStopGate is not null) await startStopGate.WaitAsync(ct);
             var stoppedBeforeStart = false;
+            AutoCommitBaseline? autoCommitBaseline = null;
             (CliExecution? execution, string? cliError) startResult = default;
             try
             {
                 stoppedBeforeStart = localAuthorityTaskKey is not null
                     && _localRunClaims?.StopRequested(localAuthorityTaskKey) == true;
                 if (!stoppedBeforeStart)
+                {
+                    if (!isWorktreeRun && !TaskModes.IsReadOnly(info.Mode)
+                        && _git.ResolveRepositoryRoot(Entry) is { } checkout
+                        && WatchPathComparison.PathsEqual(checkout, GitService.ResolveToplevelOrNull(runWorkingDir))
+                        && CommitCandidateGate.ReadDirtyPaths(checkout) is { } dirty)
+                    {
+                        autoCommitBaseline = new(checkout, dirty.Select(entry => entry.Path).ToArray());
+                    }
+                    using var modelAttribution = ModelInvocationPublisher.Attribute(new(
+                        TaskModes.IsReadOnly(info.Mode) ? "research" : "coding", null, info.ProjectName, jobId,
+                        Guid.NewGuid().ToString("N"), plan.TriggerMetadata.TriggeredBy,
+                        plan.PromptTemplate, plan.PromptTemplate is { } template ? _prompts.TryGetEffectiveVersion(template) : null,
+                        SelectionId: admissionPlan.SelectionEventId));
                     startResult = await cli.StartAsync(
                         jobId, GetJobKey(jobId), prompt, runWorkingDir,
                         effSessionToResume, effResumeFlag, runModel, runThinkingLevel,
@@ -3581,6 +3600,7 @@ public class ProjectRunner
                         contextMode: contextMode,
                         environment: activeRunForSpawn?.Preparation?.Environment,
                         ct: ct);
+                }
             }
             finally { startStopGate?.Release(); }
             if (stoppedBeforeStart)
@@ -3706,6 +3726,7 @@ public class ProjectRunner
                 InputSessionId = effSessionToResume,
                 CapturedSessionId = null,
                 Cwd = runWorkingDir,
+                AutoCommitBaseline = autoCommitBaseline,
                 Resumed = effResumeFlag,
                 Reason = admittedSessionReason,
                 HeadShaBefore = headShaBefore,
@@ -3762,6 +3783,16 @@ public class ProjectRunner
                 info.FolderPath,
                 execution.StartedAt,
                 _logger);
+
+            try
+            {
+                if (admissionPlan.CliType == cli.CliType)
+                    _modelSelection?.RecordCodingStart(admissionPlan.SelectionEventId, execution.StartedAt);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Recording the quota start receipt failed for {JobId}", jobId);
+            }
 
             // Mirror run-start onto the bus. Existing canonical signals
             // (session-events.jsonl + cli-output.log "[taskboard] Started ..."
@@ -3844,12 +3875,18 @@ public class ProjectRunner
         bool explicitlyPinned,
         CancellationToken ct)
     {
-        if (!explicitlyPinned || string.IsNullOrWhiteSpace(model))
+        if (string.IsNullOrWhiteSpace(model))
+            return ModelPinAdmissionDecision.Allowed;
+
+        var isCodex = string.Equals(cli.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase);
+        var isVersionGatedClaude = string.Equals(cli.CliType, CliTypes.Claude, StringComparison.OrdinalIgnoreCase)
+            && ClaudeCliRelease.MinimumVersionForModel(model) is not null;
+        if (!explicitlyPinned && !isVersionGatedClaude)
             return ModelPinAdmissionDecision.Allowed;
 
         var probe = cli.TestCliPath();
         IReadOnlyCollection<string>? supportedModels = null;
-        if (string.Equals(cli.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase))
+        if (isCodex || isVersionGatedClaude)
         {
             try
             {
@@ -3859,11 +3896,8 @@ public class ProjectRunner
                     .Select(item => item.Id)
                     .ToArray();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                // Discovery failures are already visible through the catalogue
-                // source. Fail open here and let post-run observation catch a
-                // provider substitution rather than falsely rejecting a pin.
                 SilentCatch.Note(ex, "ProjectRunner: model catalogue unavailable during pin admission");
             }
         }
@@ -4719,6 +4753,9 @@ public class ProjectRunner
         var bootPrompt = BuildOrchestratorBootPrompt(modelId);
 
         _logger.LogInformation("[orchestrator] booting session for {Project} on {Model}", ProjectName, modelId);
+        using var attribution = ModelInvocationPublisher.Attribute(new("orchestrator-session", null, ProjectName,
+            null, Guid.NewGuid().ToString("N"), ManifestId: ProjectBootTemplate,
+            ManifestRevision: _prompts.TryGetEffectiveVersion(ProjectBootTemplate)));
         var result = await _orchestratorRunner.DecideAsync(bootPrompt, modelId, Entry.RootPath, ct);
         if (!result.Success || string.IsNullOrWhiteSpace(result.CapturedSessionId))
         {
@@ -4942,6 +4979,8 @@ public class ProjectRunner
                 "[orchestrator] auto-deciding for {JobId} on model {Model} (session={SessionId})",
                 jobId, modelToUse, session?.SessionId ?? "<one-shot>");
 
+            using var attribution = ModelInvocationPublisher.Attribute(new("orchestrator-decision", null,
+                info.ProjectName, jobId, Guid.NewGuid().ToString("N"), Mode: "live"));
             OrchestratorDecisionResult result;
             if (session != null && !string.IsNullOrWhiteSpace(session.SessionId))
             {
