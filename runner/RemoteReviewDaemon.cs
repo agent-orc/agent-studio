@@ -16,6 +16,7 @@ public sealed class RemoteReviewDaemon
     private readonly OneShotClaimRouteObservation _oneShotClaimRoute = new();
     private readonly Func<int, TaskServerConnectivitySnapshot?, HostTelemetrySample?>? _telemetryProbe;
     private readonly ReviewPlaneBudgetProbe? _planeBudgetProbe;
+    internal TimeProvider AdmissionClock { get; init; } = TimeProvider.System;
     internal TimeProvider CapabilityClock { get; init; } = TimeProvider.System;
     internal Func<CancellationToken, Task<CodexReviewSandboxProbe>>? CheckoutReadProbeOverride { get; init; }
 
@@ -633,7 +634,6 @@ public sealed class RemoteReviewDaemon
                         nextRetentionSweep = DateTime.UtcNow.AddHours(1);
                     }
                     var observedServer = false;
-                    var admissionTelemetry = TakeTelemetry(force: true);
                     if (CapabilityClock.GetUtcNow().UtcDateTime >= nextCapabilityAdvertisement)
                     {
                         await RunnerCapabilityProbe.RefreshDueCanariesAsync(_options, _client, _log, shutdown);
@@ -669,21 +669,17 @@ public sealed class RemoteReviewDaemon
                         : [];
                     var admission = supersededRunning.Count > 0
                         ? ReviewReleaseDrainPolicy.Held(supersededRunning)
-                        : ReviewSlotAdmissionPolicy.Decide(
-                            admissionTelemetry,
-                            active.Count,
-                            slotCeiling,
-                            _options.ClaimMaxLoadPerCore,
-                            // AGT-2866: admission reads the same slot budget the
-                            // per-worker cgroup is derived from, so a centrally
-                            // raised ceiling can never admit a slot this host has
-                            // no envelope left for.
-                            WorkerResourceEnvelope.FromOptions(_options),
-                            // Admission polls read only cpu.max. The stateful
-                            // throttling delta belongs exclusively to the
-                            // minutely capability advertisement above.
-                            planeBudgetProbe.ReadRoleQuotaCores(),
-                            diskAdmission.Observe());
+                        : CheckReviewCapacity();
+                    ReviewSlotAdmissionDecision CheckReviewCapacity()
+                    {
+                        // Only the capability advertisement samples throttle counters.
+                        var roleQuota = planeBudgetProbe.ReadRoleQuotaCores();
+                        var diskPressure = diskAdmission.Observe();
+                        return ReviewSlotAdmissionPolicy.Decide(
+                            TakeTelemetry(force: true), active.Count, slotCeiling,
+                            _options.ClaimMaxLoadPerCore, WorkerResourceEnvelope.FromOptions(_options),
+                            roleQuota, diskPressure, AdmissionClock.GetUtcNow().UtcDateTime);
+                    }
                     if (!admission.Admitted)
                     {
                         if (!admissionClosed)
@@ -707,6 +703,7 @@ public sealed class RemoteReviewDaemon
                         // Admission owns at most one new lease per fresh telemetry
                         // observation. Persisted continuations above do not pass
                         // through this gate and never lose completed test time.
+                        shutdown.ThrowIfCancellationRequested();
                         var claim = await _client.ClaimReviewAsync(
                             new ReviewClaimRequest(
                                 _options.RunnerId,

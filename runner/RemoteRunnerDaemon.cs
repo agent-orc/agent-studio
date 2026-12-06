@@ -31,6 +31,11 @@ public sealed class RemoteRunnerDaemon
     private readonly Action<string> _log;
     private readonly OneShotClaimRouteObservation _oneShotClaimRoute = new();
 
+    internal TimeProvider AdmissionClock { get; init; } = TimeProvider.System;
+    internal Func<int, TaskServerConnectivitySnapshot, HostTelemetrySample?>? AdmissionTelemetryProbe { get; init; }
+    internal Func<double>? AdmissionRoleQuotaProbe { get; init; }
+    internal Func<HostDiskPressureDecision>? AdmissionDiskProbe { get; init; }
+
     public RemoteRunnerDaemon(RunnerOptions options, TaskServerClient client, Action<string> log)
     {
         _options = options;
@@ -410,9 +415,26 @@ public sealed class RemoteRunnerDaemon
             : Task.CompletedTask;
         var preparationSweep = preparationCopies.MonitorAsync(cleanContexts, auxiliaryStop.Token);
         var salvageSweep = salvage?.RunAsync(auxiliaryStop.Token) ?? Task.CompletedTask;
-        HostTelemetrySample? latestTelemetry = telemetry.SampleIfDue(
-            active.Count,
-            connectivity.Snapshot);
+        HostTelemetrySample? latestTelemetry = null;
+        HostTelemetrySample? TakeTelemetry(bool force = false)
+        {
+            try
+            {
+                latestTelemetry = force
+                    ? AdmissionTelemetryProbe is { } probe
+                        ? probe(active.Count, connectivity.Snapshot)
+                        : telemetry.SampleNow(active.Count, connectivity.Snapshot)
+                    : telemetry.SampleIfDue(active.Count, connectivity.Snapshot) ?? latestTelemetry;
+                return latestTelemetry;
+            }
+            catch (Exception ex)
+            {
+                _log($"host-telemetry-sample-failed error={ex.GetType().Name} message={ex.Message}");
+                return null;
+            }
+        }
+
+        TakeTelemetry();
         var loadGate = new RunnerLoadGate(
             _options.ClaimMaxLoadPerCore,
             TimeSpan.FromSeconds(_options.LoadGateSustainedSeconds));
@@ -479,26 +501,33 @@ public sealed class RemoteRunnerDaemon
             state,
             _log);
         var nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
-        HostTelemetrySample? TakeTelemetry(bool force = false)
-        {
-            try
-            {
-                latestTelemetry = telemetry.SampleIfDue(
-                    active.Count,
-                    connectivity.Snapshot,
-                    force) ?? latestTelemetry;
-                return latestTelemetry;
-            }
-            catch (Exception ex)
-            {
-                _log($"host-telemetry-sample-failed error={ex.GetType().Name} message={ex.Message}");
-                return null;
-            }
-        }
         var consecutiveFaults = 0;
         var cliUpdateAttempted = false;
         var codingOccupancy = OccupiedCodingSlots();
         var interactiveChat = new InteractiveChatAdmission(_options, _client, _log);
+        var roleBudgetProbe = new ReviewPlaneBudgetProbe();
+        var diskAdmission = new RunnerDiskAdmission(_options);
+        bool? admissionOpen = null;
+
+        (HostResourceAdmissionDecision Decision, HostTelemetrySample? Sample) CheckCodingCapacity(
+            int occupied, bool logTransition = true)
+        {
+            var quota = AdmissionRoleQuotaProbe?.Invoke() ?? roleBudgetProbe.ReadRoleQuotaCores();
+            var disk = AdmissionDiskProbe?.Invoke() ?? diskAdmission.Observe();
+            var sample = TakeTelemetry(force: true);
+            var decision = HostAdmissionPolicy.DecideResources(
+                sample, occupied + interactiveChat.HeavyCount, _client.HostMaxParallelism,
+                _options.ClaimMaxLoadPerCore, WorkerResourceEnvelope.FromOptions(_options),
+                quota, disk, isReview: false, AdmissionClock.GetUtcNow().UtcDateTime);
+            if (logTransition && admissionOpen != decision.Admitted)
+            {
+                admissionOpen = decision.Admitted;
+                _log($"coding slot admission {(decision.Admitted ? "open" : "closed")}, " +
+                     $"{decision.Reason}, occupiedSlots={occupied}");
+            }
+            return (decision, sample);
+        }
+
         var interactivePoll = interactiveChat.PollAsync(auxiliaryStop.Token);
         using var postMergeStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var postMergePoll = _options.Role == "coding" && _options.PostMergeEnabled
@@ -695,8 +724,6 @@ public sealed class RemoteRunnerDaemon
                 idleWatchdog.RecordPollStarted();
                 var claimedAny = false;
                 SweepBuildNodesIfDue();
-                var inventorySnapshot = inventory.Snapshot();
-                var activeTaskKeys = ActiveTaskKeys(inventorySnapshot, state);
                 var loadDecision = loadGate.Observe(
                     TakeTelemetry(),
                     DateTime.UtcNow);
@@ -726,7 +753,7 @@ public sealed class RemoteRunnerDaemon
                         "load-invariant",
                         DateTime.UtcNow,
                         "claim-stopped",
-                        $"Claim admission stopped after load/core {loadDecision.LoadPerCore:0.00} remained high for {loadDecision.SustainedFor.TotalSeconds:0}s."));
+                        $"Sustained load gate closed after load/core {loadDecision.LoadPerCore:0.00} remained high for {loadDecision.SustainedFor.TotalSeconds:0}s."));
                 }
                 if (loadDecision.EmitOpenEvent)
                 {
@@ -735,12 +762,13 @@ public sealed class RemoteRunnerDaemon
                         "load-invariant",
                         DateTime.UtcNow,
                         "claim-resumed",
-                        $"Claim admission resumed after {loadDecision.SustainedFor.TotalSeconds:0}s closed; load/core {loadDecision.LoadPerCore:0.00} is below {_options.ClaimMaxLoadPerCore:0.00}."));
+                        $"Sustained load gate reopened after {loadDecision.SustainedFor.TotalSeconds:0}s closed; load/core {loadDecision.LoadPerCore:0.00} is below {_options.ClaimMaxLoadPerCore:0.00}."));
                 }
-                AgentStudio.TaskServer.Contracts.HostReportResponse? hostReport = null;
                 if (_client.UsesHostOrchestrator)
                 {
                     var occupied = OccupiedCodingSlots();
+                    var available = draining ? 0
+                        : CheckCodingCapacity(occupied, logTransition: false).Decision.AvailableSlots;
                     var report = hostJournal.PrepareReport(
                         _options.RunnerId,
                         _options.Hostname,
@@ -757,13 +785,10 @@ public sealed class RemoteRunnerDaemon
                                 "ready",
                                 ObservedAt: DateTime.UtcNow),
                         ],
-                        effectiveCapacity: draining || loadDecision.Throttle
-                            ? occupied
-                            : Math.Max(occupied,
-                                _client.HostMaxParallelism - interactiveChat.HeavyCount),
+                        effectiveCapacity: occupied + available,
                         occupiedCapacity: occupied,
                         codingPlacement: _client.CodingPlacementReport());
-                    hostReport = await _client.ReportHostAsync(report, shutdown);
+                    var hostReport = await _client.ReportHostAsync(report, shutdown);
                     hostJournal.AcknowledgeReport(hostReport.AcceptedSequence);
 
                     if (hostReconciliationRequired || DateTime.UtcNow >= nextPermitRecovery)
@@ -781,7 +806,7 @@ public sealed class RemoteRunnerDaemon
                         InteractiveChatAdmission.FreeCodingSlots(
                             _client.HostMaxParallelism, OccupiedCodingSlots(),
                             interactiveChat.HeavyCount) - hostJournal.QueuedCount);
-                    if (!draining && !loadDecision.Throttle && availableQueueSlots > 0)
+                    if (!draining && availableQueueSlots > 0)
                     {
                         var reserved = hostJournal.Snapshot();
                         var offerable = hostReport.AvailableWork.Where(permit =>
@@ -798,6 +823,10 @@ public sealed class RemoteRunnerDaemon
                                 await salvageAdmissionGate.WaitAsync(shutdown);
                                 try
                                 {
+                                    var (admission, _) = CheckCodingCapacity(
+                                        OccupiedCodingSlots() + hostJournal.QueuedCount);
+                                    if (!admission.Admitted) break;
+                                    shutdown.ThrowIfCancellationRequested();
                                     var acceptance = await _client.AcceptWorkPermitAsync(
                                         permit,
                                         hostReport.AcceptedSequence,
@@ -809,7 +838,7 @@ public sealed class RemoteRunnerDaemon
                                     _log(
                                         $"accepted host permit {permit.PermitId} for " +
                                         $"{acceptance.Task.ProjectId}/{acceptance.Task.TaskKey}; " +
-                                        $"queued={hostJournal.QueuedCount}");
+                                        $"queued={hostJournal.QueuedCount}, {admission.Reason}");
                                 }
                                 finally
                                 {
@@ -832,92 +861,46 @@ public sealed class RemoteRunnerDaemon
                         }
                     }
                 }
-                if (loadDecision.Throttle && !(draining && hostJournal.QueuedCount > 0))
-                {
-                    _log(
-                        $"claim-load-gate closed loadPerCore={loadDecision.LoadPerCore:0.00} " +
-                        $"threshold={_options.ClaimMaxLoadPerCore:0.00} " +
-                        $"sustainedSeconds={loadDecision.SustainedFor.TotalSeconds:0} activeSlots={active.Count}");
-                    inventorySnapshot = inventory.Snapshot();
-                    activeTaskKeys = ActiveTaskKeys(inventorySnapshot, state);
-                    if (!_client.UsesHostOrchestrator)
-                    {
-                        var response = await _client.ClaimAsync(new RunnerClaimRequest(
-                            _options.RunnerId, _options.RunnerName, _options.Hostname,
-                            Environment.ProcessId, _options.BackendName, _options.TtlSeconds,
-                            latestTelemetry,
-                            AvailableSlots: 0,
-                            ActiveSlots: active.Count,
-                            IdempotencyKey: $"load-gate:{_options.RunnerId}:{Guid.NewGuid():N}",
-                            ActiveTaskKeys: activeTaskKeys,
-                            Inventory: inventorySnapshot), shutdown);
-                        AcknowledgeInventory(inventory, inventorySnapshot, response);
-                    }
-                    await Task.Delay(TimeSpan.FromSeconds(_options.PollSeconds), shutdown);
-                    consecutiveFaults = 0;
-                    if (connectivity.RecordSuccess(DateTime.UtcNow, "claim poll"))
-                    {
-                        TakeTelemetry(force: true);
-                        nextCapabilityAdvertisement = DateTime.MinValue;
-                    }
-                    continue;
-                }
-                if (InteractiveChatAdmission.FreeCodingSlots(
-                        _client.HostMaxParallelism, OccupiedCodingSlots(),
-                        interactiveChat.HeavyCount) == 0)
-                {
-                    inventorySnapshot = inventory.Snapshot();
-                    activeTaskKeys = ActiveTaskKeys(inventorySnapshot, state);
-                    if (!_client.UsesHostOrchestrator)
-                    {
-                        var response = await _client.ClaimAsync(new RunnerClaimRequest(
-                                _options.RunnerId, _options.RunnerName, _options.Hostname,
-                                Environment.ProcessId, _options.BackendName, _options.TtlSeconds,
-                                TakeTelemetry(), AvailableSlots: 0,
-                                ActiveSlots: active.Count,
-                                IdempotencyKey: $"telemetry:{_options.RunnerId}:{Guid.NewGuid():N}",
-                                ActiveTaskKeys: activeTaskKeys,
-                                Inventory: inventorySnapshot), shutdown);
-                        AcknowledgeInventory(inventory, inventorySnapshot, response);
-                    }
-                }
-                while (InteractiveChatAdmission.FreeCodingSlots(
-                           _client.HostMaxParallelism, OccupiedCodingSlots(),
-                           interactiveChat.HeavyCount) > 0
-                       && (!draining || _client.UsesHostOrchestrator)
-                       && !shutdown.IsCancellationRequested)
+                while ((!draining || _client.UsesHostOrchestrator) && !shutdown.IsCancellationRequested)
                 {
                     if (_client.UsesHostOrchestrator)
                     {
+                        if (hostJournal.QueuedCount == 0) break;
+                        var (admission, _) = CheckCodingCapacity(OccupiedCodingSlots());
+                        if (!admission.Admitted) break;
+                        shutdown.ThrowIfCancellationRequested();
                         var acceptance = hostJournal.TryStartNext();
                         if (acceptance is null) break;
                         claimedAny = true;
+                        _log($"host permit {acceptance.PermitId} admitted for start, {admission.Reason}");
                         active.Add(StartHostPermit(hostJournal, state, inventory, acceptance, shutdown));
                         Volatile.Write(ref codingOccupancy, OccupiedCodingSlots());
                         idleWatchdog.RecordActiveSlots(active.Count);
                         continue;
                     }
 
-                    inventorySnapshot = inventory.Snapshot();
-                    activeTaskKeys = ActiveTaskKeys(inventorySnapshot, state);
+                    var inventorySnapshot = inventory.Snapshot();
+                    var activeTaskKeys = ActiveTaskKeys(inventorySnapshot, state);
                     await salvageAdmissionGate.WaitAsync(shutdown);
                     try
                     {
-                        var claim = await ClaimWithProjectPreflightAsync(new RunnerClaimRequest(
+                        var (admission, sample) = CheckCodingCapacity(OccupiedCodingSlots());
+                        shutdown.ThrowIfCancellationRequested();
+                        var claimRequest = new RunnerClaimRequest(
                             _options.RunnerId, _options.RunnerName, _options.Hostname,
                             Environment.ProcessId, _options.BackendName, _options.TtlSeconds,
-                            TakeTelemetry(),
-                            AvailableSlots: InteractiveChatAdmission.FreeCodingSlots(
-                                _client.HostMaxParallelism, active.Count,
-                                interactiveChat.HeavyCount),
+                            sample,
+                            AvailableSlots: admission.AvailableSlots,
                             ActiveSlots: active.Count,
                             IdempotencyKey: $"claim:{_options.RunnerId}:{Guid.NewGuid():N}",
                             ActiveTaskKeys: activeTaskKeys,
-                            Inventory: inventorySnapshot),
-                            // A claim is an atomic server-side mutation. Once sent,
-                            // do not cancel the HTTP request on SIGTERM.
-                            CancellationToken.None,
-                            shutdown);
+                            Inventory: inventorySnapshot);
+                        // Once a claim can mint authority, shutdown must not hide the response.
+                        var claim = admission.Admitted
+                            ? await ClaimWithProjectPreflightAsync(claimRequest,
+                                () => (admission, sample) = CheckCodingCapacity(OccupiedCodingSlots()),
+                                shutdown)
+                            : await _client.ClaimAsync(claimRequest, shutdown);
                         AcknowledgeInventory(inventory, inventorySnapshot, claim);
                         if (claim.ReprobeCapabilities is { Count: > 0 })
                         {
@@ -926,7 +909,7 @@ public sealed class RemoteRunnerDaemon
                             // so retry-dispatch cannot bounce against stale memory.
                             nextCapabilityAdvertisement = DateTime.MinValue;
                         }
-                        if (claim.Status != RunnerClaimStatus.Claimed
+                        if (!admission.Admitted || claim.Status != RunnerClaimStatus.Claimed
                             || string.IsNullOrWhiteSpace(claim.TaskKey)
                             || claim.Lease is null)
                         {
@@ -965,7 +948,7 @@ public sealed class RemoteRunnerDaemon
                         }
 
                         claimedAny = true;
-                        _log($"claimed {claim.ProjectName}/{claim.TaskKey} using project cache {claim.ProjectId ?? "legacy fallback"} into slot {active.Count + 1}/{_client.HostMaxParallelism}");
+                        _log($"claimed {claim.ProjectName}/{claim.TaskKey} using project cache {claim.ProjectId ?? "legacy fallback"} into slot {active.Count + 1}/{_client.HostMaxParallelism}, {admission.Reason}");
                         active.Add(new ActiveSlot(
                             claim.TaskKey,
                             taskRunner.RunClaimedAsync(
@@ -1372,10 +1355,10 @@ public sealed class RemoteRunnerDaemon
 
     private async Task<RunnerClaimResponse> ClaimWithProjectPreflightAsync(
         RunnerClaimRequest request,
-        CancellationToken claimCancellation,
+        Func<(HostResourceAdmissionDecision Decision, HostTelemetrySample? Sample)> checkCapacity,
         CancellationToken preflightCancellation)
     {
-        var claim = await _client.ClaimAsync(request, claimCancellation);
+        var claim = await _client.ClaimAsync(request, CancellationToken.None);
         if (claim.Status != RunnerClaimStatus.PreflightRequired) return claim;
         if (string.IsNullOrWhiteSpace(claim.ProjectId)
             || string.IsNullOrWhiteSpace(claim.RepositoryUrl)
@@ -1392,9 +1375,15 @@ public sealed class RemoteRunnerDaemon
             _options, claim.ProjectId, claim.RepositoryUrl, claim.DefaultBranch, _log, preflightCancellation);
         _log($"project-delivery-preflight-finished project={claim.ProjectName ?? claim.ProjectId} status={(result.Succeeded ? "ready" : "failed")} detail={result.Detail}");
 
+        var (admission, sample) = checkCapacity();
+        preflightCancellation.ThrowIfCancellationRequested();
+        if (!admission.Admitted)
+            return claim with { Status = RunnerClaimStatus.Empty, Message = admission.Reason };
+
         return await _client.ClaimAsync(request with
         {
-            Telemetry = null,
+            Telemetry = sample,
+            AvailableSlots = admission.AvailableSlots,
             ProjectPreflight = new RunnerProjectPreflightReport(
                 claim.ProjectId,
                 claim.RegistrationFingerprint,
@@ -1403,7 +1392,7 @@ public sealed class RemoteRunnerDaemon
                 DateTime.UtcNow,
                 result.FetchUrl,
                 result.PushUrl),
-        }, claimCancellation);
+        }, CancellationToken.None);
     }
 
     private static async Task DelayThroughShutdown(TimeSpan delay, CancellationToken shutdown)
