@@ -1,6 +1,12 @@
 extern alias Runner;
 
 using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using AgentStudio.Operator;
+using AgentStudio.TaskServer.Contracts;
+using static AgentStudio.TaskServer.Contracts.RunnerEnrollmentRequestProtocol;
 using System.Net.Http.Json;
 using Microsoft.AspNetCore.Builder;
 using System.Text.Json;
@@ -159,6 +165,167 @@ public sealed class NetworkedSecurityEndpointTests
         accepted.EnsureSuccessStatusCode();
         var invitedSession = store.AuthenticateSession(SessionToken(accepted))!.Session;
         Assert.Equal(("StudioTestBrowser/1.0", "203.0.113.15"), (invitedSession.Device, invitedSession.Address));
+    }
+
+    [Theory]
+    [InlineData(HostRoles.Coding, RunnerScopes.RepositoryWrite)]
+    [InlineData(HostRoles.Review, RunnerScopes.RepositoryRead)]
+    [InlineData(HostRoles.Deploy, RunnerScopes.Deploy)]
+    public async Task Host_request_is_approved_once_by_a_stepped_up_owner(string purpose, string purposeScope)
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 2, 12, 0, 0, TimeSpan.Zero));
+        var factory = Ready("203.0.113.15", clock: clock);
+        using var host = EnrollmentHttp(factory);
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var owner = store.Bootstrap(new("enroll.owner", "a long password for enrollment", "Owner"));
+        var principal = store.AuthenticateSession(owner.SessionToken)!;
+        var totp = store.BeginTotpEnrollment(principal);
+        store.ConfirmTotpEnrollment(principal, SecondFactorCodes.CurrentTotp(totp, clock.GetUtcNow().UtcDateTime));
+        using var browser = EnrollmentHttp(factory);
+        AuthorizeBrowser(browser, owner.SessionToken, owner.CsrfToken);
+        var registry = factory.Services.GetRequiredService<ProjectRegistry>();
+        factory.Services.GetRequiredService<WorkspaceRegistry>().EnsureDefaultWorkspace();
+        var ids = new[] { "one", "two", "three" }.Select(name =>
+            registry.EnsureProjectForStorage(Path.Combine(_workspace, name), name, DefaultWorkspace.Id).Id).ToArray();
+
+        var (opened, proof) = await StartEnrollment(host, purpose, [ids[0], ids[1]]);
+        Assert.Matches("^[0-9A-F]{4}-[0-9A-F]{4}$", opened.ComparisonCode);
+        Assert.Equal(clock.GetUtcNow().UtcDateTime.AddMinutes(15), opened.ExpiresAt);
+        Assert.Equal(Pending, await EnrollmentStatus(host, opened.Id));
+        Assert.Empty(store.ListRunners());
+        var details = Assert.Single((await browser.GetFromJsonAsync<RunnerEnrollmentRequestView[]>("/api/auth/runner-enrollment-requests"))!);
+        Assert.Equal(("spare-host", purpose, 8, 16L << 30, "Linux", opened.ComparisonCode),
+            (details.Name, details.Purpose, details.Cores, details.MemoryBytes, details.OperatingSystem, details.ComparisonCode));
+        Assert.Equal(new[] { ids[0], ids[1] }, details.Projects);
+        var attention = await browser.GetFromJsonAsync<OperatorAttentionResponse>("/api/operator/attention");
+        Assert.Contains(attention!.Items, item => item.EnrollmentRequest?.Id == opened.Id && item.IsDecision && !item.CanDismiss);
+
+        var approval = $"/api/auth/runner-enrollment-requests/{opened.Id}/approve";
+        using var unverified = await browser.PostAsJsonAsync(approval, new { projects = new[] { ids[0] } });
+        await AssertEnrollmentError(unverified, HttpStatusCode.Forbidden, "step-up-required");
+        using var premature = await host.PostAsJsonAsync(RedeemPath, new RedeemRunnerEnrollmentRequest(opened.Id, proof));
+        await AssertEnrollmentError(premature, HttpStatusCode.Conflict, "enrollment-request-pending");
+
+        var invite = store.InviteUser(new InviteUserRequest("enroll.operator", "Operator", StudioRoles.Operator, ["*"]), owner.User.Id);
+        using var operatorBrowser = EnrollmentHttp(factory);
+        operatorBrowser.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
+        using var accepted = await operatorBrowser.PostAsJsonAsync("/api/auth/invite/accept",
+            new AcceptInvitationRequest(invite.Token, "another long pass phrase!"));
+        accepted.EnsureSuccessStatusCode();
+        var operatorStatus = (await accepted.Content.ReadFromJsonAsync<AuthStatusResponse>())!;
+        AuthorizeBrowser(operatorBrowser, SessionToken(accepted), operatorStatus.CsrfToken!);
+        using var refusedOperator = await operatorBrowser.PostAsJsonAsync(approval, new { projects = new[] { ids[0] } });
+        Assert.Equal(HttpStatusCode.Forbidden, refusedOperator.StatusCode);
+        using var withoutOwner = await operatorBrowser.GetAsync("/api/operator/attention");
+        if (withoutOwner.IsSuccessStatusCode)
+            Assert.DoesNotContain((await withoutOwner.Content.ReadFromJsonAsync<OperatorAttentionResponse>())!.Items,
+                item => item.EnrollmentRequest is not null);
+
+        using var token = EnrollmentHttp(factory);
+        token.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            store.CreateApiToken(new("enrollment-operator", StudioRoles.Operator, ["*"]), owner.User.Id).Secret);
+        using var refusedToken = await token.PostAsJsonAsync(approval, new { projects = new[] { ids[0] } });
+        await AssertEnrollmentError(refusedToken, HttpStatusCode.Forbidden, "token-route-denied");
+
+        clock.Advance(TimeSpan.FromSeconds(30));
+        using var stepUp = await browser.PostAsJsonAsync("/api/auth/step-up",
+            new StepUpRequest(SecondFactorCodes.CurrentTotp(totp, clock.GetUtcNow().UtcDateTime)));
+        stepUp.EnsureSuccessStatusCode();
+        using var widening = await browser.PostAsJsonAsync(approval, new { projects = new[] { ids[2] } });
+        await AssertEnrollmentError(widening, HttpStatusCode.BadRequest, "enrollment-project-widening");
+        using var approved = await browser.PostAsJsonAsync(approval, new { projects = new[] { ids[0] } });
+        Assert.Equal(HttpStatusCode.NoContent, approved.StatusCode);
+        Assert.Equal(Approved, await EnrollmentStatus(host, opened.Id));
+        Assert.Empty(store.ListRunners());
+        Assert.Empty((await browser.GetFromJsonAsync<RunnerEnrollmentRequestView[]>("/api/auth/runner-enrollment-requests"))!);
+        Assert.DoesNotContain((await browser.GetFromJsonAsync<OperatorAttentionResponse>("/api/operator/attention"))!.Items,
+            item => item.EnrollmentRequest?.Id == opened.Id);
+
+        using var wrongProof = await host.PostAsJsonAsync(RedeemPath, new RedeemRunnerEnrollmentRequest(opened.Id, opened.ComparisonCode));
+        await AssertEnrollmentError(wrongProof, HttpStatusCode.Unauthorized, "invalid-enrollment-proof");
+        var redeem = new RedeemRunnerEnrollmentRequest(opened.Id, proof);
+        var responses = await Task.WhenAll(host.PostAsJsonAsync(RedeemPath, redeem), host.PostAsJsonAsync(RedeemPath, redeem));
+        using var success = Assert.Single(responses, item => item.IsSuccessStatusCode);
+        using var secondUse = Assert.Single(responses, item => !item.IsSuccessStatusCode);
+        await AssertEnrollmentError(secondUse, HttpStatusCode.Conflict, "enrollment-request-used");
+        Assert.True(success.Headers.CacheControl?.NoStore);
+        var credential = (await success.Content.ReadFromJsonAsync<OneTimeSecretResponse>())!;
+        Assert.Equal(purpose == HostRoles.Deploy ? [purposeScope] : RunnerScopes.Minimum.Append(purposeScope), credential.Scopes);
+        var enrolled = Assert.Single(store.ListRunners());
+        Assert.Equal(new[] { ids[0] }, enrolled.Projects);
+        Assert.Equal(enrolled.Id, store.AuthenticateRunner(credential.Secret)!.RunnerId);
+        Assert.Equal(Used, await EnrollmentStatus(host, opened.Id));
+
+        var persisted = await File.ReadAllTextAsync(Path.Combine(store.SecurityFolder, "access-state.json"));
+        Assert.DoesNotContain(proof, persisted);
+        Assert.DoesNotContain(credential.Secret, persisted);
+    }
+
+    [Fact]
+    public async Task Rejected_and_expired_requests_explain_why_they_cannot_enroll()
+    {
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 2, 12, 0, 0, TimeSpan.Zero));
+        var factory = Ready("203.0.113.15", clock: clock);
+        using var host = EnrollmentHttp(factory);
+        var store = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var owner = store.Bootstrap(new("enroll.owner", "a long password for enrollment", "Owner"));
+        var principal = store.AuthenticateSession(owner.SessionToken)!;
+        var totp = store.BeginTotpEnrollment(principal);
+        store.ConfirmTotpEnrollment(principal, SecondFactorCodes.CurrentTotp(totp, clock.GetUtcNow().UtcDateTime));
+        using var browser = EnrollmentHttp(factory);
+        AuthorizeBrowser(browser, owner.SessionToken, owner.CsrfToken);
+
+        var (rejected, rejectedProof) = await StartEnrollment(host, HostRoles.Coding, []);
+        using var reject = await browser.PostAsJsonAsync($"/api/auth/runner-enrollment-requests/{rejected.Id}/reject", new { });
+        Assert.Equal(HttpStatusCode.NoContent, reject.StatusCode);
+        Assert.Equal(Rejected, await EnrollmentStatus(host, rejected.Id));
+        using var rejectedRedeem = await host.PostAsJsonAsync(RedeemPath, new RedeemRunnerEnrollmentRequest(rejected.Id, rejectedProof));
+        await AssertEnrollmentError(rejectedRedeem, HttpStatusCode.Conflict, "enrollment-request-rejected");
+
+        var (expired, expiredProof) = await StartEnrollment(host, HostRoles.Review, []);
+        clock.Advance(Lifetime);
+        Assert.Equal(Expired, await EnrollmentStatus(host, expired.Id));
+        using var expiredRedeem = await host.PostAsJsonAsync(RedeemPath, new RedeemRunnerEnrollmentRequest(expired.Id, expiredProof));
+        await AssertEnrollmentError(expiredRedeem, HttpStatusCode.Conflict, "enrollment-request-expired");
+        using var lateDecision = await browser.PostAsJsonAsync($"/api/auth/runner-enrollment-requests/{expired.Id}/approve", new { projects = Array.Empty<string>() });
+        await AssertEnrollmentError(lateDecision, HttpStatusCode.Conflict, "enrollment-request-expired");
+        Assert.Empty((await browser.GetFromJsonAsync<RunnerEnrollmentRequestView[]>("/api/auth/runner-enrollment-requests"))!);
+        Assert.Empty(store.ListRunners());
+    }
+
+    private static HttpClient EnrollmentHttp(WebApplicationFactory<Program> factory)
+        => factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = false });
+
+    private static void AuthorizeBrowser(HttpClient client, string token, string csrf)
+    {
+        if (!client.DefaultRequestHeaders.Contains("Sec-Fetch-Site"))
+            client.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
+        client.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={token}");
+        client.DefaultRequestHeaders.Add("X-CSRF-Token", csrf);
+    }
+
+    private static async Task<(StartedRunnerEnrollmentRequest Request, string Proof)> StartEnrollment(HttpClient host,
+        string purpose, string[] projects)
+    {
+        var proof = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
+        var verifier = Convert.ToHexString(SHA256.HashData(Encoding.ASCII.GetBytes(proof)));
+        using var response = await host.PostAsJsonAsync(StartPath, new StartRunnerEnrollmentRequest(
+            "spare-host", purpose, 8, 16L << 30, "Linux", projects, verifier));
+        response.EnsureSuccessStatusCode();
+        return ((await response.Content.ReadFromJsonAsync<StartedRunnerEnrollmentRequest>())!, proof);
+    }
+
+    private static async Task<string> EnrollmentStatus(HttpClient host, string id)
+    {
+        using var response = await host.PostAsJsonAsync(StatusPath, new ReadRunnerEnrollmentRequest(id));
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync<RunnerEnrollmentRequestStatus>())!.Status;
+    }
+
+    private static async Task AssertEnrollmentError(HttpResponseMessage response, HttpStatusCode status, string code)
+    {
+        Assert.Equal(status, response.StatusCode);
+        Assert.Equal(code, (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
     }
 
     private static string SessionToken(HttpResponseMessage response)

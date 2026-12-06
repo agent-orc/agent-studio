@@ -225,6 +225,8 @@ select {
 
 .choice-list li + li { margin-block-start: var(--studio-spacing-2); }
 .choice-tag { margin-inline-start: var(--studio-spacing-2); font-size: var(--studio-font-size-sm); }
+.desk-sheet--enrollment { align-self: start; }
+
 .sheet-actions { margin-block-start: var(--studio-spacing-3); }
 
 .disclosure {

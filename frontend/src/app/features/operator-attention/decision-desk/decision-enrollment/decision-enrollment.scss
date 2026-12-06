@@ -1,0 +1,31 @@
+@use '../../../../../styles/mixins' as m;
+
+:host {
+  @include m.action-buttons;
+
+  display: block;
+}
+
+.question-context { margin: var(--studio-spacing-2) 0 var(--studio-spacing-3); }
+
+.enrollment-facts {
+  display: grid;
+  grid-template-columns: minmax(5rem, max-content) minmax(0, 1fr);
+  gap: var(--studio-spacing-2) var(--studio-spacing-3);
+  margin: var(--studio-spacing-4) 0 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.enrollment-facts dt { color: var(--studio-fg-dim); }
+.enrollment-facts dd { margin: 0; }
+.enrollment-facts code { font-family: var(--font-mono); font-weight: 600; }
+
+.sheet-actions {
+  display: flex;
+  align-items: center;
+  margin-block-start: var(--studio-spacing-3);
+}
+
+@media (width <= 760px) {
+  .sheet-actions .btn { min-height: 44px; }
+}
