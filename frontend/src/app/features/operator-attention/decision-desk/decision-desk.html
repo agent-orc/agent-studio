@@ -98,7 +98,7 @@
       </aside>
       @if (selected(); as row) {
         @let data = detail();
-        <article class="desk-sheet" aria-labelledby="desk-question">
+        <article class="desk-sheet" [class.desk-sheet--enrollment]="!!row.item.enrollmentRequest" aria-labelledby="desk-question">
           <div class="question-meta">
             <span>{{ row.spec.label }} @if (card(row.item); as key) { · {{ key }} }</span>
             @if (row.item.project) { <span>{{ row.item.project }}</span> }
@@ -113,7 +113,9 @@
             </label>
           }
           <h2 #questionHeading id="desk-question" data-testid="decision-question" tabindex="-1">{{ data?.question || row.title }}</h2>
-          @if (data) {
+          @if (row.item.enrollmentRequest; as request) {
+            <app-decision-enrollment [request]="request" [reason]="row.item.reason" [actionLabel]="ownerLabel()" (review)="goToOwner(row)" />
+          } @else if (data) {
             <p class="question-context">{{ data.whyNow }}</p>
             @if (data.personStep; as step) {
               <app-person-required-step [step]="step" (recheck)="refresh()" />
@@ -230,7 +232,6 @@
           @else { No open decisions. }
         </p>
       }
-
       <section class="desk-notices" aria-label="Notices">
         <button type="button" class="disclosure" data-testid="decision-notices-toggle" [attr.aria-expanded]="noticesOpen()"
                 aria-controls="desk-notices" (click)="noticesOpen.set(!noticesOpen())">
@@ -251,7 +252,6 @@
     </div>
   }
 }
-
 <ng-template #evidenceLink let-link let-label="label">
   @if (href(link); as target) {
     <a [href]="target" target="_blank" rel="noopener" (click)="follow(link, $event)">{{ label || link.label }}</a>

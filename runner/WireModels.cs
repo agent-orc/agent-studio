@@ -281,7 +281,7 @@ public sealed record RunSpecDto(
     string? RunTimeoutSource = null,
     string? TaskTitle = null,
     bool AllowWebAccess = false,
-    int? StatusCommandIntervalSeconds = null);
+    int? StatusCommandIntervalSeconds = null, string? LedgerProjectId = null, string? CardMode = null);
 
 public sealed record RunnerClaimResponse(
     RunnerClaimStatus Status,
@@ -364,7 +364,7 @@ public sealed record RemoteChatWorkItem(
     string? CliType = null,
     string? ConfiguredCliType = null,
     string? ConfiguredModel = null,
-    string? QuotaFallbackReason = null);
+    string? QuotaFallbackReason = null, string? UsageGrant = null);
 
 public sealed record RemoteChatWorkRenewRequest(
     string WorkId,

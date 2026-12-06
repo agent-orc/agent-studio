@@ -3,6 +3,13 @@
   "baseline": "AGT-4078: measured hotspots explicitly tracked; measured-backlog rows are chosen follow-up strategies, not converted files.",
   "handled": [
     {
+      "path": "runner/TaskServerClient.cs",
+      "status": "measured-backlog",
+      "strategy": "Keep model invocation delivery in TaskServerClient.ModelInvocations.cs. Extract coding claim translation and other feature routes into partials while sharing transport and preserving claim defaults.",
+      "lines": 2840,
+      "bytes": 143846
+    },
+    {
       "path": "backend.Tests/PerCardReviewPlanTests.cs",
       "status": "measured-backlog",
       "strategy": "Keep class selection cases in the ClassSelection partial. Split remaining review-base, strategy fallback and frontend cases into feature partials sharing the existing repository fixture.",
@@ -108,6 +115,13 @@
       "bytes": 125741
     },
     {
+      "path": "backend/Features/Runner/AttemptAuthorityService.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract review planning alongside ReviewPlanReader. Split review claim and lease operations, review report settlement, run attempt lifecycle, and journal checkpoint and migration code into responsibility-specific partials. Preserve the shared authority lock, persistence ordering, receipt replay, and public API.",
+      "lines": 5095,
+      "bytes": 248615
+    },
+    {
       "path": "backend/Features/Runner/MonolithTransitionAdapter.cs",
       "status": "measured-backlog",
       "strategy": "Extract partial adapter files per decision family; keep the existing delegation order.",
@@ -185,6 +199,27 @@
       "bytes": 108816
     },
     {
+      "path": "task-server/ModelCalls/ModelCallEndpoints.cs",
+      "status": "split-by-feature",
+      "strategy": "Keep report query and policy route mappings in ModelCallEndpoints.Reports.cs. Put future endpoint families in feature partials and share the existing project route group and authorization helper.",
+      "lines": 368,
+      "bytes": 23718
+    },
+    {
+      "path": "task-server/TaskServerStore.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract schema bootstrap and migrations, coding claims and lease lifecycle, and run settlement into separate partials. Keep each claim and its model-call cause in the same transaction.",
+      "lines": 6168,
+      "bytes": 324989
+    },
+    {
+      "path": "task-server/TaskServerReviewStore.cs",
+      "status": "measured-backlog",
+      "strategy": "Extract review migrations, claim and lease authority, and report settlement into separate partials. Keep the existing transaction boundaries for fenced claims, delivery receipts and orchestration handoffs.",
+      "lines": 2602,
+      "bytes": 143333
+    },
+    {
       "path": "contracts/TaskServer.Contracts/PostMergeRun.cs",
       "status": "measured-backlog",
       "strategy": "Split contract declarations into run and test verdict evidence, attribution and bisection evidence, project incident and owner state, and window and target records. Preserve the public namespace.",
@@ -197,6 +232,13 @@
       "strategy": "Registered add/add-only union inside comment bounds.",
       "lines": 3664,
       "bytes": 326472
+    },
+    {
+      "path": "docs/system/architecture/monolith-hosted-services.md",
+      "status": "measured-backlog",
+      "strategy": "Split the inventory by hosted-service class and have MonolithDecisionBoundaryTests validate the union of the class tables against service registrations.",
+      "lines": 235,
+      "bytes": 28642
     },
     {
       "path": "docs/dispatcher-personas/index.html",
@@ -260,6 +302,13 @@
       "strategy": "Split frontend feature sections into linked domain pages with stable anchors; keep this map as the navigation entry.",
       "lines": 1783,
       "bytes": 122320
+    },
+    {
+      "path": "docs/system/domains/magazine.md",
+      "status": "measured-backlog",
+      "strategy": "Move workspace editions, installation issue evidence, and model-call reporting into feature-owned contract pages. Keep the scope and access contract and links to the existing section anchors in the Magazine domain map.",
+      "lines": 590,
+      "bytes": 36994
     },
     {
       "path": "docs/system/domains/pipeline.md",

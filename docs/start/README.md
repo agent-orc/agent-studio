@@ -61,7 +61,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Release startup preflight, SSH screenshot shadow and preparation copy cleanup | [operations/studio-host-tools.md](../operations/studio-host-tools.md) |
 | [CLI rollout](../operations/cli-rollout.md) | Operator runbook for CLI rollout, legacy launcher adoption, KORI image pins, drift alerts, and rollback. |
 | [Operator-Handbuch](../operations/operator-handbuch.md) | Twelve German recipes from the November 2026 operator log, covering integration, deployment, capacity, review and operator decisions. |
-| Server-first networked deploy, required release startup preflight, duration journal and rollback | [operations/setup/networked-deploy.md](../operations/setup/networked-deploy.md) |
+| Server-first networked deploy, worker generation overlap, required release startup preflight, duration journal and rollback | [operations/setup/networked-deploy.md](../operations/setup/networked-deploy.md) |
 | Deploy without lost work: host drain, quiet point, server then hosts one by one, resume; review relaunch and gate refund across restarts (AGT-3647) | [operations/deploy-drain-procedure.md](../operations/deploy-drain-procedure.md) |
 | Deployment attempt history, chain reports and historical import | [operations/deploy-records.md](../operations/deploy-records.md) |
 | Report Studio deploys to the Studio: deploy reporter token, `curl` recipe for start, steps and end, live release and "integrated, not live yet" in Bereitstellung (AGT-3879) | [operations/instance-deploy-records.md](../operations/instance-deploy-records.md) |
@@ -72,6 +72,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Runner | [domains/runner.md](../system/domains/runner.md) |
 | Pipeline, including post-merge gate placement, window deadlines and measurement coverage (AGT-4075) | [domains/pipeline.md](../system/domains/pipeline.md) |
 | After-merge host API, including project discovery, window grants, placement and run history (AGT-4433) | [contracts/post-merge-api.md](../system/contracts/post-merge-api.md) |
+| Host enrollment by Owner approval, including host proof, project grants, and one-time credential redemption (AGT-4482) | [contracts/host-enrollment-api.md](../system/contracts/host-enrollment-api.md) |
 | Dispatcher personas: admission role, replay evidence and testing strategy boundaries | [decision Dossier](../dispatcher-personas/index.html) |
 | Integration conflict history, record version 1, rates and selection evidence (AGT-3969) | [contract](../system/contracts/integration-conflicts.md) |
 | Orchestrator | [domains/orchestrator.md](../system/domains/orchestrator.md) |

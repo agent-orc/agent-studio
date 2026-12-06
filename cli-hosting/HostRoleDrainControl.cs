@@ -1,12 +1,12 @@
 using System.Text.Json;
 
-namespace AgentRunner;
+namespace AgentStudio.CliHosting;
 
-/// <summary>Persistent claim barrier used by a host agent for one role adapter.</summary>
+/// <summary>Persistent claim barrier used by a host for one worker generation.</summary>
 public static class HostRoleDrainControl
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    public sealed record Request(string Id, DateTime RequestedAtUtc);
+    public sealed record Request(string Id, DateTime RequestedAtUtc, bool Standby = false);
     public sealed record Acknowledgement(string Id, int ProcessId, int ActiveSlots, DateTime ObservedAtUtc);
 
     public static string RequestPath(string stateDir, string role)
@@ -44,9 +44,10 @@ public static class HostRoleDrainControl
 
     private static T? Read<T>(string path)
     {
-        if (!File.Exists(path)) return default;
         try { return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Json)
                      ?? throw new InvalidDataException($"Drain control is empty: {path}"); }
+        catch (FileNotFoundException) { return default; }
+        catch (DirectoryNotFoundException) { return default; }
         catch (JsonException exception) { throw new InvalidDataException($"Drain control is unreadable: {path}", exception); }
     }
 

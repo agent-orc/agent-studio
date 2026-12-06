@@ -11,6 +11,7 @@ import { ProjectLookupService } from '../../../../services/project-lookup.servic
 import { withRouteSegment } from '../../../../services/url-hash.util';
 import { NowTickService } from '../../../../services/now-tick.service';
 import { BatchPanelComponent } from '../../../batch-gate/batch-panel/batch-panel';
+import { enrollmentMemory, formatAccessTime, HOST_PURPOSE_LABELS } from '../../../access';
 import { readinessPresentation } from '../../../acceptance-readiness';
 import {
   OperatorAttentionService,
@@ -65,6 +66,9 @@ export class AttentionControlComponent {
   readonly count = this.attention.count;
   readonly reviewHostDrift = computed(() => this.attention.items().some(item => item.type === 'review-host.drift'));
   readonly sections = this.attention.sections;
+  readonly enrollmentMemory = enrollmentMemory;
+  readonly enrollmentTime = formatAccessTime;
+  readonly enrollmentPurpose = HOST_PURPOSE_LABELS;
   readonly readinessPresentation = readinessPresentation;
   readonly triggerLabel = computed(() => {
     const count = this.count();
@@ -182,7 +186,7 @@ export class AttentionControlComponent {
         return;
       case 'access':
         this.openSettings('access');
-        if (item.type === 'operator-approval.pending') {
+        if (item.type === 'operator-approval.pending' || item.type === 'runner-enrollment.pending') {
           const href = item.evidence?.[0]?.href;
           if (href?.startsWith('/workspace/settings/access?')) window.location.hash = withRouteSegment(window.location.hash, href);
         }

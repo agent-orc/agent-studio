@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.Runner;
 
 /// <summary>
@@ -12,6 +14,7 @@ namespace AgentStudio.Runner;
 public sealed class RemoteChatWorkBroker
 {
     private readonly ITokenPricing _pricing;
+    private readonly ModelInvocationPublisher? _modelCalls;
     private static readonly TimeSpan ClaimTtl = TimeSpan.FromMinutes(2);
     private readonly TimeSpan _unreachableBudget;
     private readonly object _gate = new();
@@ -24,9 +27,10 @@ public sealed class RemoteChatWorkBroker
 
     public RemoteChatWorkBroker(ITokenPricing pricing,
         ILogger<RemoteChatWorkBroker> logger,
-        TimeSpan? unreachableBudget = null)
+        TimeSpan? unreachableBudget = null, ModelInvocationPublisher? modelCalls = null)
     {
         _pricing = pricing;
+        _modelCalls = modelCalls;
         _logger = logger;
         _unreachableBudget = unreachableBudget ?? TimeSpan.FromSeconds(10);
     }
@@ -40,7 +44,7 @@ public sealed class RemoteChatWorkBroker
         string cliType = CliTypes.Codex,
         string? configuredCliType = null,
         string? configuredModel = null,
-        string? quotaFallbackReason = null)
+        string? quotaFallbackReason = null, ModelInvocationContext? invocation = null)
     {
         var pending = PendingRemoteChatWork.Create(
             RemoteChatWorkKinds.Turn,
@@ -51,7 +55,7 @@ public sealed class RemoteChatWorkBroker
             cliType,
             configuredCliType,
             configuredModel,
-            quotaFallbackReason);
+            quotaFallbackReason, invocation);
         lock (_gate)
         {
             _work.Add(pending);
@@ -258,7 +262,12 @@ public sealed class RemoteChatWorkBroker
                     item.CliType,
                     item.ConfiguredCliType,
                     item.ConfiguredModel,
-                    item.QuotaFallbackReason));
+                    item.QuotaFallbackReason,
+                    request.CaptureUsage && item.Kind == RemoteChatWorkKinds.Turn && item.Prompt is { } prompt
+                        ? _modelCalls?.Grant(request.RunnerId, request.Hostname, item.CliType, item.Model,
+                            item.ThinkingLevel, item.Invocation ?? new("project-chat", null, item.Route.ProjectId,
+                                null, item.Id), prompt, assembledOnly: true)
+                        : null));
         }
     }
 
@@ -389,6 +398,7 @@ public sealed class RemoteChatWorkBroker
         public string? ConfiguredCliType { get; init; }
         public string? ConfiguredModel { get; init; }
         public string? QuotaFallbackReason { get; init; }
+        public ModelInvocationContext? Invocation { get; init; }
         public required DateTime CreatedAt { get; init; }
         public required TaskCompletionSource<RemoteChatWorkResult> Completion { get; init; }
         public PendingRemoteChatWorkState State { get; set; }
@@ -410,7 +420,7 @@ public sealed class RemoteChatWorkBroker
             string cliType,
             string? configuredCliType,
             string? configuredModel,
-            string? quotaFallbackReason) =>
+            string? quotaFallbackReason, ModelInvocationContext? invocation = null) =>
             new()
             {
                 Id = Guid.NewGuid().ToString("N"),
@@ -423,6 +433,7 @@ public sealed class RemoteChatWorkBroker
                 ConfiguredCliType = configuredCliType,
                 ConfiguredModel = configuredModel,
                 QuotaFallbackReason = quotaFallbackReason,
+                Invocation = invocation,
                 CreatedAt = DateTime.UtcNow,
                 Completion = new TaskCompletionSource<RemoteChatWorkResult>(
                     TaskCreationOptions.RunContinuationsAsynchronously),
@@ -484,7 +495,7 @@ public sealed record RemoteChatWorkClaimRequest(
     string RunnerId,
     string RunnerName,
     string Hostname,
-    string? CapabilityInstanceId = null);
+    string? CapabilityInstanceId = null, bool CaptureUsage = false);
 
 public sealed record RemoteChatWorkClaimResponse(
     string Status,
@@ -517,7 +528,7 @@ public sealed record RemoteChatWorkItem(
     string? CliType = null,
     string? ConfiguredCliType = null,
     string? ConfiguredModel = null,
-    string? QuotaFallbackReason = null);
+    string? QuotaFallbackReason = null, string? UsageGrant = null);
 
 public sealed record RemoteChatWorkRenewRequest(
     string WorkId,

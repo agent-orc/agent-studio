@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -16,6 +17,12 @@ public sealed class RunnerGitSetupAgent(RunnerOptions options, TaskServerClient 
             TimeSpan delay;
             try
             {
+                if (options.HostAdapter && HostRoleDrainControl.ReadRequest(options.StateDir, options.Role) is { } drain)
+                {
+                    if (!drain.Standby) return;
+                    await Task.Delay(TimeSpan.FromSeconds(options.PollSeconds), _clock, shutdown);
+                    continue;
+                }
                 var work = await client.ClaimGitSetupAsync(options.RunnerId, shutdown);
                 delay = pacer.RecordAnswered();
                 if (work is not null)

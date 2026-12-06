@@ -371,6 +371,12 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
         Assert.Equal(expected, stored.Cost?.EstimatedUsd);
         Assert.Equal(expected, stored.Cost?.CodeQualityEstimatedUsd);
         Assert.True(stored.Cost?.UsesPinnedModel);
+        var project = Assert.Single(await store.ListProjectsAsync(null, default));
+        var ledgerSettlement = await store.ReadReviewModelCallSettlementAsync(project.ProjectId, attemptId, default);
+        var discovery = Assert.Single(ledgerSettlement!.Discoveries!);
+        Assert.Equal(Assert.Single(stored.FindingRound.OpenFindings).Id, discovery.FindingId);
+        Assert.Equal("code-quality", discovery.Aspect);
+        Assert.Contains(ledgerSettlement.Controls, control => control.StepId == ReviewFindingVerificationPolicy.StepId);
     }
 
     [Fact]
@@ -2430,6 +2436,56 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Report_admits_passing_candidate_retry_with_unreadable_baseline(bool isolatedPreparation)
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var plan = new ReviewPlanDto(
+            [new ReviewCommandDto("verify-2", "build-tests", "dotnet", ["test"], CompareToBaseline: true)],
+            ["build-tests"], IntegrationRef: "refs/heads/develop",
+            Preparation: [new ReviewPreparationCommandDto("prepare-dependencies", "dotnet", ["restore"])]);
+        await SeedReviewSubjectAsync(store, plan: plan);
+        await RegisterReviewerAsync(store, "review-a", "instance-a", "host-a");
+        var claim = await store.ClaimReviewAsync(
+            new ReviewClaimRequest("review-a", "instance-a"), "review-a", default);
+        var request = PassingReport(claim);
+        var candidate = Assert.Single(request.Commands, command => command.Phase == "verification");
+        var preparation = Assert.Single(request.Commands, command => command.Phase == "preparation");
+        ReviewCommandEvidenceDto[] retryPreparation = isolatedPreparation
+            ? [preparation with { WorkspaceRole = ReviewRepeatFilterPolicy.CandidateReportRetryRolePrefix + candidate.StepId }]
+            : [];
+        var baselineSha = new string('c', 40);
+        var baseline = candidate with
+        {
+            WorkspaceRole = "baseline-verify",
+            HeadBefore = baselineSha,
+            BaselineSha = baselineSha,
+            ExitCode = 1,
+        };
+        request = request with
+        {
+            Commands =
+            [
+                preparation,
+                ..retryPreparation,
+                candidate with { WorkspaceRole = "candidate-report-first", ExitCode = 1 },
+                baseline,
+                baseline with { WorkspaceRole = "baseline-verify-report-retry", RetryPerformed = true },
+                candidate with { RetryPerformed = true },
+            ],
+            Verdicts = [new("build-tests", "pass", "BaselineUnavailableCandidatePassed",
+                "Baseline unavailable, candidate passed the full test selection on retry.", "command:verify-2")],
+        };
+
+        var report = await store.ReportReviewAsync(claim.Attempt!.AttemptId, request, "review-a", default);
+        Assert.Equal("Pass", report.Outcome);
+        Assert.Null(report.FailureClassification);
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Report_admits_class_subset_repeat_with_planned_arguments_and_observed_test(bool observed)
@@ -3509,7 +3565,7 @@ public sealed partial class RemoteReviewAuthorityTests(InitializedStoreFixture f
                 {
                     ["workspace"] = workspacePath,
                     ["cache"] = $"{workspacePath}/cache",
-                    ["temp"] = $"{workspacePath}/tmp",
+                    ["temp"] = $"/tmp/{ReviewTemporaryDirectory.Name(workspacePath)}/{ReviewTemporaryDirectory.Candidate}",
                     ["ports"] = $"{lease.PortBase}-{lease.PortBase + 7}",
                     ["containers"] = lease.ResourceNamespace,
                     ["databases"] = lease.ResourceNamespace,

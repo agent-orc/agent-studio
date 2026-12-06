@@ -3066,7 +3066,7 @@ public class ProjectRunner
                 {
                     try { _router.Get(info.CliType).Stop(GetJobKey(jobId), RunStopReason.Cancelled); }
                     catch (Exception exception) { _logger.LogWarning(exception, "Could not stop task after authority loss: {JobId}", jobId); }
-                });
+                }, info with { FolderPath = jobFolder }, _projectSettings.Get(ProjectName).IntegrationBranch);
                 if (!claim.Granted)
                 {
                     if (acquiredPickupLockFolder is not null)
@@ -3572,12 +3572,26 @@ public class ProjectRunner
                 ? null : _localRunClaims?.StopGate(localAuthorityTaskKey);
             if (startStopGate is not null) await startStopGate.WaitAsync(ct);
             var stoppedBeforeStart = false;
+            AutoCommitBaseline? autoCommitBaseline = null;
             (CliExecution? execution, string? cliError) startResult = default;
             try
             {
                 stoppedBeforeStart = localAuthorityTaskKey is not null
                     && _localRunClaims?.StopRequested(localAuthorityTaskKey) == true;
                 if (!stoppedBeforeStart)
+                {
+                    if (!isWorktreeRun && !TaskModes.IsReadOnly(info.Mode)
+                        && _git.ResolveRepositoryRoot(Entry) is { } checkout
+                        && WatchPathComparison.PathsEqual(checkout, GitService.ResolveToplevelOrNull(runWorkingDir))
+                        && CommitCandidateGate.ReadDirtyPaths(checkout) is { } dirty)
+                    {
+                        autoCommitBaseline = new(checkout, dirty.Select(entry => entry.Path).ToArray());
+                    }
+                    using var modelAttribution = ModelInvocationPublisher.Attribute(new(
+                        TaskModes.IsReadOnly(info.Mode) ? "research" : "coding", null, info.ProjectName, jobId,
+                        Guid.NewGuid().ToString("N"), plan.TriggerMetadata.TriggeredBy,
+                        plan.PromptTemplate, plan.PromptTemplate is { } template ? _prompts.TryGetEffectiveVersion(template) : null,
+                        SelectionId: admissionPlan.SelectionEventId));
                     startResult = await cli.StartAsync(
                         jobId, GetJobKey(jobId), prompt, runWorkingDir,
                         effSessionToResume, effResumeFlag, runModel, runThinkingLevel,
@@ -3586,6 +3600,7 @@ public class ProjectRunner
                         contextMode: contextMode,
                         environment: activeRunForSpawn?.Preparation?.Environment,
                         ct: ct);
+                }
             }
             finally { startStopGate?.Release(); }
             if (stoppedBeforeStart)
@@ -3711,6 +3726,7 @@ public class ProjectRunner
                 InputSessionId = effSessionToResume,
                 CapturedSessionId = null,
                 Cwd = runWorkingDir,
+                AutoCommitBaseline = autoCommitBaseline,
                 Resumed = effResumeFlag,
                 Reason = admittedSessionReason,
                 HeadShaBefore = headShaBefore,
@@ -4737,6 +4753,9 @@ public class ProjectRunner
         var bootPrompt = BuildOrchestratorBootPrompt(modelId);
 
         _logger.LogInformation("[orchestrator] booting session for {Project} on {Model}", ProjectName, modelId);
+        using var attribution = ModelInvocationPublisher.Attribute(new("orchestrator-session", null, ProjectName,
+            null, Guid.NewGuid().ToString("N"), ManifestId: ProjectBootTemplate,
+            ManifestRevision: _prompts.TryGetEffectiveVersion(ProjectBootTemplate)));
         var result = await _orchestratorRunner.DecideAsync(bootPrompt, modelId, Entry.RootPath, ct);
         if (!result.Success || string.IsNullOrWhiteSpace(result.CapturedSessionId))
         {
@@ -4960,6 +4979,8 @@ public class ProjectRunner
                 "[orchestrator] auto-deciding for {JobId} on model {Model} (session={SessionId})",
                 jobId, modelToUse, session?.SessionId ?? "<one-shot>");
 
+            using var attribution = ModelInvocationPublisher.Attribute(new("orchestrator-decision", null,
+                info.ProjectName, jobId, Guid.NewGuid().ToString("N"), Mode: "live"));
             OrchestratorDecisionResult result;
             if (session != null && !string.IsNullOrWhiteSpace(session.SessionId))
             {

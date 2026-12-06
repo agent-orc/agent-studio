@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Text;
 using System.Diagnostics;
 using System.Text.Json;
@@ -12,6 +13,8 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan RouteBackoff = TimeSpan.FromMinutes(5);
     private readonly OneShotClaimRouteObservation _route = route ?? new();
+    private readonly OneShotUsageOutbox outbox = new(options.StateDir, options.RunnerId, log);
+    private DateTimeOffset nextUsageFlush;
 
     private Task WaitAsync(TimeSpan interval, CancellationToken cancellationToken)
         => delay is null ? Task.Delay(interval, cancellationToken) : delay(interval, cancellationToken);
@@ -22,6 +25,13 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
         {
             try
             {
+                await FlushUsageAsync(shutdown);
+                if (options.HostAdapter && HostRoleDrainControl.ReadRequest(options.StateDir, options.Role) is { } drain)
+                {
+                    if (!drain.Standby) return;
+                    await WaitAsync(PollInterval, shutdown);
+                    continue;
+                }
                 var work = await client.ClaimOneShotJobAsync(options.RunnerId, shutdown);
                 if (_route.Clear()) log("one-shot-job-poll-restored");
                 if (work is null)
@@ -47,12 +57,66 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
         }
     }
 
+    private async Task FlushUsageAsync(CancellationToken ct)
+    {
+        if (DateTimeOffset.UtcNow < nextUsageFlush) return;
+        try { await outbox.FlushAsync(client, ct); }
+        catch (Exception ex) when (!ct.IsCancellationRequested && (ex is HttpRequestException or TaskServerException
+            or IOException or OperationCanceledException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException
+            or JsonException))
+        {
+            nextUsageFlush = DateTimeOffset.UtcNow.AddSeconds(30);
+            log($"one-shot model-call usage delivery will retry ({ex.GetType().Name})");
+        }
+    }
+
     private async Task ExecuteAsync(OneShotJobWork work, CancellationToken shutdown)
     {
         var request = work.Request;
         var directory = Path.Combine(Path.GetTempPath(), "agent-one-shot", work.JobId);
         Directory.CreateDirectory(directory);
         OneShotJobCompletion completion;
+        var capture = work.CaptureUsage ? new ModelUsageCapture(request.Cli) : null;
+        using var claimedCapture = ClaimedInvocationCapture.Create(options, work.UsageGrant, request.Cli, log);
+        var started = false;
+        var registered = false;
+        var captureGate = new object();
+        var finalized = false;
+        OneShotLedgerDelivery Evidence(string outcome)
+        {
+            var (turn, responses) = capture?.Snapshot() ?? (null, []);
+            return new(options.RunnerId, client.RunnerInstanceId, work.JobId, work.ClaimToken,
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(), outcome, started, turn, responses);
+        }
+
+        bool Persist(OneShotLedgerDelivery delivery)
+        {
+            try { outbox.Save(delivery); return true; }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                log($"one-shot model-call coverage gap job={work.JobId} error={ex.GetType().Name}");
+                return false;
+            }
+        }
+        void Observe(ReadOnlyMemory<byte> line)
+        {
+            lock (captureGate)
+            {
+                if (!finalized && capture!.ReadLine(line))
+                    Persist(Evidence("interrupted"));
+            }
+        }
+
+        void FinalizeUsage(string outcome)
+        {
+            if (!work.CaptureUsage) return;
+            lock (captureGate)
+            {
+                finalized = true;
+                if (registered || started) Persist(Evidence(outcome));
+            }
+        }
+
         try
         {
             if (Encoding.UTF8.GetByteCount(request.Prompt) > 220_000
@@ -65,7 +129,10 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
                 throw new InvalidDataException("one-shot job exceeds its bounded request envelope");
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
             timeout.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds));
-            var process = await RunBoundedTurnAsync(request, directory, timeout.Token);
+            registered = work.CaptureUsage && Persist(Evidence("interrupted"));
+            var process = await RunBoundedTurnAsync(request, directory, timeout.Token,
+                onStarted: () => { started = true; claimedCapture?.Started(); },
+                observeStdout: capture is not null ? Observe : claimedCapture is null ? null : claimedCapture.Observe);
             var parsed = request.Cli == "claude"
                 ? RemoteProjectChatRunner.ParseClaude(process, request.Model, request.ClaudeMaxOutputTokens != null)
                 : RemoteProjectChatRunner.ParseCodex(process, request.Model);
@@ -78,7 +145,12 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
                 usage is null ? null : new(usage.InputTokens, usage.OutputTokens,
                     usage.CacheReadTokens, usage.CacheCreationTokens, usage.Model, usage.ReasoningTokens));
         }
-        catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { throw; }
+        catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
+        {
+            claimedCapture?.Finish("cancelled");
+            FinalizeUsage("cancelled");
+            throw;
+        }
         catch (OperationCanceledException)
         {
             completion = new(options.RunnerId, client.RunnerInstanceId, work.JobId, work.ClaimToken, false, null,
@@ -94,12 +166,16 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             { log($"one-shot-job-cleanup-failed job={work.JobId} error={ex.Message}"); }
         }
+        var outcome = completion.Success ? "completed" : "failed";
+        claimedCapture?.Finish(outcome);
+        FinalizeUsage(outcome);
         if (!await client.CompleteOneShotJobAsync(completion, CancellationToken.None))
             log($"one-shot-job-completion-rejected job={work.JobId}");
     }
 
     internal async Task<ProcessResult> RunBoundedTurnAsync(OneShotJobRequest request, string directory,
-        CancellationToken ct, bool readOnlyTools = false, bool personaIsolation = false)
+        CancellationToken ct, bool readOnlyTools = false, bool personaIsolation = false,
+        Action? onStarted = null, Action<ReadOnlyMemory<byte>>? observeStdout = null)
     {
         var start = new ProcessStartInfo
         {
@@ -149,12 +225,13 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
             start.ArgumentList.Add(flag);
         if (request.Cli == "codex") start.ArgumentList.Add("-");
         using var process = Process.Start(start) ?? throw new InvalidOperationException("Provider CLI did not start.");
+        onStarted?.Invoke();
         try
         {
             var outputExceeded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             var rawBudget = new RawOutputBudget(Math.Min(262_144, request.MaxOutputBytes * 4));
             var stdout = ReadBoundedAsync(process.StandardOutput.BaseStream,
-                rawBudget, process, outputExceeded, ct);
+                rawBudget, process, outputExceeded, ct, observe: observeStdout);
             var stderr = ReadBoundedAsync(process.StandardError.BaseStream,
                 rawBudget, process, outputExceeded, ct, 8_192);
             var input = request.Cli == "claude" ? ClaudeImageEnvelope(request) : request.Prompt;
@@ -201,10 +278,13 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
     }
 
     private static async Task<string> ReadBoundedAsync(Stream stream, RawOutputBudget budget,
-        Process process, TaskCompletionSource outputExceeded, CancellationToken ct, int? streamCap = null)
+        Process process, TaskCompletionSource outputExceeded, CancellationToken ct, int? streamCap = null,
+        Action<ReadOnlyMemory<byte>>? observe = null)
     {
         var buffer = new byte[4096];
         using var result = new MemoryStream();
+        var observed = 0;
+        var scanned = 0;
         while (true)
         {
             var count = await stream.ReadAsync(buffer.AsMemory(), ct);
@@ -217,7 +297,19 @@ internal sealed class OneShotJobAdmission(RunnerOptions options, TaskServerClien
                 throw new InvalidDataException(OneShotJobErrors.RawOutputByteLimit);
             }
             result.Write(buffer, 0, count);
+            if (observe is not null)
+            {
+                var bytes = result.GetBuffer();
+                for (; scanned < result.Length; scanned++)
+                {
+                    if (bytes[scanned] != (byte)'\n') continue;
+                    observe(bytes.AsMemory(observed, scanned - observed));
+                    observed = scanned + 1;
+                }
+            }
         }
+        if (observe is not null && observed < result.Length)
+            observe(result.GetBuffer().AsMemory(observed, (int)result.Length - observed));
         return Encoding.UTF8.GetString(result.GetBuffer(), 0, (int)result.Length);
     }
 }

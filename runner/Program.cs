@@ -1,6 +1,10 @@
+using AgentStudio.CliHosting.RuntimeAssets;
 using AgentRunner;
 using AgentStudio.CliHosting;
 using System.Runtime.InteropServices;
+
+if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAssetProbeExit))
+    return runtimeAssetProbeExit;
 
 if (WindowsProviderBridge.IsBridgeProcess(Environment.ProcessPath, out var bridgeProvider))
     return await WindowsProviderBridge.RunAsync(bridgeProvider, args);
@@ -35,6 +39,13 @@ if (args is ["host-agent", ..])
         });
     return await HostAgentSupervisor.ExecuteAsync(args[1..],
         message => Console.Error.WriteLine($"[host-agent] {message}"), hostStop.Token);
+}
+
+if (args is ["--request-enrollment", .. var enrollmentOptions])
+{
+    using var stop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; stop.Cancel(); };
+    return await RunnerEnrollmentCommand.RequestAsync(enrollmentOptions, Console.Out, Console.Error, stop.Token);
 }
 
 if (args is ["--enroll", var installationUrl, var enrollmentCode])
@@ -540,6 +551,7 @@ static void PrintUsage()
           agent-host <TASK-KEY> [options]
           agent-host --task <TASK-KEY> [options]
           agent-host --poll [options]
+          agent-host --request-enrollment <installation-url> --name <name> --purpose coding|review|deploy [--project <id>]...
           agent-host --enroll <installation-url> <one-time-code>
           agent-host --health-check [--server <url>]
           agent-host --drain --role review [--drain-timeout-seconds <n>]

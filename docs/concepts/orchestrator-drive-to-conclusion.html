@@ -237,6 +237,12 @@
           partial work is not thrown away.</li>
     </ol>
     <p>For a sleeping runner host, resume is admitted only by a fresh fenced Task Server confirmation. The persisted stop-before deadline also gates result replay; a wake after that deadline stops the worker generation before another offline retry. A restarted Windows workstation kills the proven expired worker tree by persisted PID and start time. This is a synthetic sleep contract, not an observed incident. See the <a href="../operations/setup/workstation-runner-host.md">workstation runner-host runbook</a>.</p>
+    <p>A detached Linux review records its command cgroup hierarchy before launch. Recovery releases
+      the prior worker and removes its owned command hierarchy before spending a relaunch attempt.
+      A failed removal retains the slot for reconciliation. Planned handoff keeps the active hierarchy
+      available to the adopted worker.</p>
+
+    <p>A claimed work container has a durable launch handle before start. A replacement coding or review daemon renews the exact lease, fence and authority epoch before it observes the existing container or publishes its result. An interrupted launch settles through the role's lost-attempt path. Authority loss ends that generation and leaves any already-spooled result in local custody. A drain closes claim admission while active attempts renew through reporting and cleanup. The networked deploy can admit a compatible worker generation after a standby acknowledgement and retire the previous slot after its final role acknowledgement.</p>
 
     <h3>The four-terminal model</h3>
     <p>Every post-run path ends in exactly one of four owned terminals. Two transient states feed them:</p>
@@ -398,6 +404,27 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4215-review-command-cgroup-ownership">
+          <td>2026-12-06</td>
+          <td><code>AGT-4215</code><br><span class="small">review-command-cgroup-ownership</span></td>
+          <td>The AGT-4088 source audit traced a detached review worker crash that could strand a reparented command helper with a working directory outside the review workspace.</td>
+          <td>Random command cgroup siblings could only be identified by the worker that created them.</td>
+          <td>The modeled recovery keeps the slot when an owned leaf cannot be removed and permits relaunch after teardown. The audit observed no production crash or terminal outcome for this path.</td>
+        </tr>
+        <tr id="case-agt-4652-review-checkout-host-exclusion">
+          <td>2026-11-30</td>
+          <td><code>AGT-4652</code><br><span class="small">review-checkout-host-exclusion</span></td>
+          <td>No CLI crashed. 17 KORI reviews settled as <code>ReviewInfra / ReviewerCheckoutReadUnavailable</code> in the Codex visual review, the last at 15:10 UTC. Their retry attempts stayed pending in Auto Review for up to 19 h while KORI slots were idle.</td>
+          <td>All three KORI review containers register the host ID <code>kori-docker</code>, so the chain's host exclusion refused every KORI executor and never lifted. Visual review opens screenshot files but did not require the checkout-read proof, so it ran on Codex on hosts whose sandbox cannot start.</td>
+          <td>The failed host stays excluded until a daemon advertises a successful sandbox probe using a token the authority issued after the failure. The daemon can then take the pending retry on its next claim. Visual review on Codex requires the proof. The KORI container profile from AGT-4429 was not yet effective: the operator still has to apply and probe it.</td>
+        </tr>
+        <tr id="case-agt-4480-command-receipt">
+          <td>2026-11-30</td>
+          <td><code>AGT-4480</code><br><span class="small">command-receipt-before-settlement</span></td>
+          <td>No CLI crashed. A failed card counter write could leave the run terminal while the card still awaited completion.</td>
+          <td>Legacy completion settled the run before persisting the measured attempt's card receipt.</td>
+          <td>The fenced completion retries the receipt with the run still leased. After the write recovers, the regression fixture reaches Auto Review with one receipt for the run.</td>
+        </tr>
         <tr id="case-agt-4429-older-brief-offer">
           <td>2026-11-28</td>
           <td><code>AGT-4429</code><br><span class="small">older-brief-offer-refusal</span></td>
@@ -439,6 +466,13 @@
           <td>Codex's read-only bubblewrap sandbox failed before it could read the complete Concept Dossier. The second review encountered the same namespace permission error.</td>
           <td>Both reviews settled as <code>ReviewInfra / ReviewMaterialUnavailable</code>. The card parked at 12:33 UTC and the unchanged-delivery retry returned <code>card-changed-since-park</code> after the park refreshed its result scaffold.</td>
           <td>At 13:00 UTC the operator routed concept-fit to Claude and returned the card for unchanged redelivery. AGT-4429 adds startup proof, a host-attributed checkout-read failure, and retry placement away from the failed host. Operator retry recognizes the engine's fenced park and the watchdog's post-park card state.</td>
+        </tr>
+        <tr id="case-deploy-66-integration-handoff">
+          <td>2026-11-28</td>
+          <td><code>AGT-4546</code><br><span class="small">deploy-66-integration-handoff</span></td>
+          <td>No CLI crashed. AGT-4182 entered integration 55 seconds after the lane was sampled idle. The Deploy 66 restart cut its build gate.</td>
+          <td>Startup rolled the unchecked candidate back. A rerun integrated the same reviewed delivery 13 minutes and 31 seconds after the interruption was recorded.</td>
+          <td>A journaled SSH gate now retains its original candidate and verdict through coordinator replacement. Publication acknowledges the exact remote result or returns a changed base to integration.</td>
         </tr>
         <tr id="case-post-merge-lint-signer-socket">
           <td>2026-11-28</td>
@@ -610,6 +644,13 @@
           <td>No CLI crashed. Delivery <code>5f9803b43</code> passed every review aspect, but its review ran its own six build-tests steps instead of deferring them to the batch gate. The card stayed in Auto Review without an owner. The stranding watchdog re-entered the batch, admission refused it with "Batch admission failed: BuildTestNotDeferred.", and after about 70 minutes the card escalated with "Auto Review had no active owner". Moving it back to Auto Review repeated the cycle three times that day. Terminal at discovery: Escalated.</td>
           <td>The watchdog's recovery for any passed review was "resume integration, else re-enter the batch". A non-deferred pass without a delivery settlement record (for example settled while the card was outside Auto Review) could not resume, and the batch never admits a review that ran its own build and tests. The plan also named no rule for most non-deferral cases, so the card could not show why.</td>
           <td>A passed review that ran its own build and tests now takes the per-task route: integration with the review's journaled verdicts, rebuilding a missing settlement record with the settlement gate policy, or a re-planned review when no recorded verdict admits it. The receipt and the batch gate state name the rule and the route. Every non-deferring plan records its rule. The route is tried once per lane visit; if it does not hold, the card escalates with the reason.</td>
+        </tr>
+        <tr id="case-integration-git-command-timeout">
+          <td>2026-11-29 to 2026-11-30</td>
+          <td><code>AGT-4416</code>, <code>AGT-4599</code>, <code>AGT-4537</code><br><span class="small">integration-git-command-timeout (fix <code>AGT-4624</code>)</span></td>
+          <td>Git timed out during a net-change fast-forward and two direct merges. Host load was 100 to 250 on 12 cores. The reviewed deliveries reached Escalated, and each needed another operator round, coding run and review.</td>
+          <td>A single 30-second timeout reached the terminal merge path as a generic integration error.</td>
+          <td>The integration retries the timed-out command with longer bounds and backoff, including merge parent verification after a completed merge and the merge-base lookup in conflict fallback. An exhausted retry budget parks with the command, duration and host load. Retry integration replays the same passed delivery.</td>
         </tr>
         <tr id="case-agt-4593-result-push-rejections">
           <td>2026-11-29</td>
@@ -3826,12 +3867,26 @@
           <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
           <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
         </tr>
+        <tr id="case-agt-4512-review-lease-expiry">
+          <td>2026-11-29</td>
+          <td><code>AGT-4512</code><br><span class="small">review-lease-expiry</span></td>
+          <td>The 72-hour inventory recorded 48 review leases that expired without a report. Eight cards had five expiries each. The evidence does not establish whether each worker crashed.</td>
+          <td>The claim queue created a successor at every expiry without checking the review infrastructure retry budget.</td>
+          <td>The authority now records an immediate first replacement, gives a second expiry the existing retry backoff when budget remains, and otherwise records an operator hold for the delivery. The stranding watchdog can park the held card in Escalated. Late reports cannot change that decision.</td>
+        </tr>
         <tr id="case-agt-4511-review-plan-reader-hold">
           <td>2026-11-29</td>
           <td><code>AGT-4511</code><br><span class="small">review-plan-reader-hold</span></td>
           <td>Deploy 67 logged 428 retry-fire failures for three terminal review attempts. The same error could interrupt claim hand-out after reservation.</td>
           <td>The deployed Task Server reader rejected the required test selector in the repository inventory.</td>
           <td>The three attempts remained terminal without successors in the export. Review planning now retains the retry and releases undelivered claims when a required class selector is unsupported or invalid, or when its routine suite does not resolve. A held attempt waits for Fast selection before probing compatibility again.</td>
+        </tr>
+        <tr id="case-agt-4631-review-definition-snapshot">
+          <td>2026-12-03</td>
+          <td><code>AGT-4631</code><br><span class="small">review-definition-snapshot</span></td>
+          <td>Review hand-out could lease a fallback plan without the required tests. A temporary project definition could also substitute a test invocation while a hold was being cleared.</td>
+          <td>The fallback skipped the inventory reader, and suite resolution reopened the project definition after its revision was captured.</td>
+          <td>In regression tests, an unresolved suite or unavailable definition leaves the claim pending without a lease and preserves the scheduled retry. Repair allows one successor and hands out the required checks from the captured definition.</td>
         </tr>
         <tr id="case-decision-desk-magazine-integration">
           <td>2026-11-29</td>
@@ -3847,6 +3902,13 @@
           <td>The router sent inconclusive evidence to a human hold, which refused Retry integration.</td>
           <td>AGT-4615 gives the same reviewed delivery one automatic integration replay. The receipt spends the budget when a subsequent merge completion is recorded, so a stop before the merge leaves the replay due. If the evidence remains inconclusive, the card parks with the record and log named and offers Retry integration when the delivery has a passed review.</td>
         </tr>
+        <tr id="case-parked-integration-review-authority">
+          <td>2026-12-03</td>
+          <td><code>AGT-4637</code><br><span class="small">parked-integration-review-authority</span></td>
+          <td>The inconclusive gate reached <code>5e-escalated</code>. A review lookup could fail while routing the park, or a later review could overturn an earlier pass. No CLI crash was reported.</td>
+          <td>A park could keep offering Retry integration after a newer failing review, even though the endpoint refused it.</td>
+          <td>The card checks the latest review for the current delivery. The Git index refreshes the projection when the answer changes. A recovered lookup can offer Retry integration again, and an overturned pass withdraws it.</td>
+        </tr>
         <tr id="case-review-verdicts-on-missing-report">
           <td>2026-11-29</td>
           <td><code>AGT-4433</code><br><span class="small">missing-test-report-verdicts</span></td>
@@ -3861,6 +3923,27 @@
           <td>The deployed reader rejected an additive JSON field. Legacy hand-out built the plan after claiming the attempt. Failed successor builds remained due on every scheduler tick.</td>
           <td>Compatible checks now run with a versioned warning. Failed hand-outs release their fenced lease. Persistent planning failures retry after one and three minutes, then reach Escalated with the plan error. Claim polls reuse the recorded failure during backoff before reading a pinned recovery plan again.</td>
         </tr>
+        <tr id="case-stale-sentinel-unpublished-review-plan">
+          <td>2026-12-01</td>
+          <td><code>AGT-4690</code><br><span class="small">stale-sentinel-unpublished-review-plan</span></td>
+          <td>In Deploy 69, stale DONE recovery moved AGT-4511 to Auto Review and recorded a developer checkout commit containing an operator edit. The commit was never pushed.</td>
+          <td>Six subsequent reviews used the local commit as their plan target and reached <code>ReviewInfra / PlanCommitUnavailable</code>. The operator reset the checkout at about 16:50Z.</td>
+          <td>Remote delivery bypasses developer checkout auto-commit. Local auto-commit requires the first run's dirty-path snapshot for that checkout. New plans use the published target, and unavailable plans stay queued with <code>review-published-plan-unavailable</code>.</td>
+        </tr>
+        <tr id="case-agt-4539-linked-conflict-ownership">
+          <td>2026-11-30</td>
+          <td><code>AGT-4539</code><br><span class="small">linked-conflict-ownership</span></td>
+          <td>Both AGT-4364 and AGT-4489 reached publication. The repair's publication had the same tree as its parent.</td>
+          <td>The original's operator continuation and the linked repair could both claim the original reviewed conflict.</td>
+          <td>The first fenced claim owns the conflict. Both cards can reuse the exact verified publication. After a restart the target confirms a push whose receipt has yet to be recorded.</td>
+        </tr>
+        <tr id="case-agt-4630-conflict-supersession">
+          <td>2026-12-03</td>
+          <td><code>AGT-4630</code><br><span class="small">conflict-supersession</span></td>
+          <td>No CLI crash was reported. Review found that a claim or gate approval could persist against a conflict superseded after lookup.</td>
+          <td>A stale claim could be granted alongside the successor's claim, or a stale approval could release a push.</td>
+          <td>The conflict record lock fences claims and approvals against supersession. A refused claim releases its lease. The linked cards use the successor once its predecessor records the link.</td>
+        </tr>
         <tr id="case-agt-4478-author-check-checkpoint">
           <td>2026-11-30</td>
           <td><code>AGT-4478</code><br><span class="small">author-check-checkpoint</span></td>
@@ -3868,12 +3951,68 @@
           <td>A checkpoint read error stopped recovery before it could try another copy or confirm containment. A successful rename left only one populated copy.</td>
           <td>The restart fixture recovers the original failed build report from a readable copy, or confirms containment when all copies of an already settled report are unreadable. The daemon resumes polling in both cases.</td>
         </tr>
+        <tr id="case-agt-4585-one-box-publication">
+          <td>2026-12-03</td>
+          <td><code>AGT-4585</code><br><span class="small">one-box-publication</span></td>
+          <td>No CLI crashed. A Studio sample card finished coding and stayed in Auto Review.</td>
+          <td>The review report used a short fenced temp path that the server rejected. The engine then received 403 for an optional decision grounds route absent from the standalone server.</td>
+          <td>The server accepts the review worker's fenced temp path and returns 404 for an absent route requested by a valid principal. This allows the engine to use its existing deterministic review decision.</td>
+        </tr>
         <tr id="case-agt-4699-completed-gate-repair-quarantine">
           <td>2026-12-02</td>
           <td><code>AGT-4699</code><br><span class="small">completed-gate-repair-quarantine</span></td>
           <td>The integration gate for AGT-4310 exhausted its run budget on kori-gate. The delivery reached <span class="lane">5e-escalated</span> with <code>gate-environment-exhausted</code>. No CLI crashed.</td>
           <td>The host record was still quarantined after AGT-4650 completed. Parking skipped the held delivery write when the repair was already complete, so Retry integration returned <code>gate-host-quarantined</code>.</td>
           <td>The operator added the held identity to recover AGT-4310. Parking now records the returning fault and grants held deliveries one replay with the completed repair. A successful replay on the repaired host clears quarantine and resets its ladder. A refusal names the repair card and state.</td>
+        </tr>
+        <tr id="case-agt-4639-physical-launch-evidence">
+          <td>2026-12-01</td>
+          <td><code>AGT-4639</code><br><span class="small">physical-launch-evidence</span></td>
+          <td>Review found that a container command could return 125 after starting and the runner could pause claims for the allocation. It also found that a detached coding or gate command could inherit an ancestor ceiling lowered after cgroup preparation.</td>
+          <td>The launch paths relied on an exit code or attachment receipt without sufficient evidence of container startup or the effective ceilings at launch.</td>
+          <td>Detached coding and gate commands recheck the effective ceilings before launch. A confirmed container refusal uses the allocation hold. An unconfirmed refusal preserves exit 125 in the normal step or author-check settlement.</td>
+        </tr>
+        <tr id="case-review-selected-heading-in-sibling-output">
+          <td>2026-11-30</td>
+          <td><code>AGT-4491</code><br><span class="small">review-selected-heading-in-sibling-output</span></td>
+          <td>No CLI crashed. A passing sibling printed the selected failure heading before its own stack frame, leaving the mixed run without an assertion fingerprint.</td>
+          <td>The heading search counted the captured text as a second diagnostic and the mixed review reached <code>ReviewInfra</code>.</td>
+          <td>The heading search and stack scan share the sibling output framing. A matching repeat and passing base control reach <code>ProductFailure</code>.</td>
+        </tr>
+        <tr id="case-review-sibling-framing-after-summary">
+          <td>2026-11-30</td>
+          <td><code>AGT-4491</code><br><span class="small">review-sibling-framing-after-summary</span></td>
+          <td>No CLI crashed. In regression tests, an ambiguous diagnostic retained its fingerprint when a result-like line and output label followed the run summary.</td>
+          <td>The result-like line reopened sibling output framing and hid the detached stack.</td>
+          <td>The run summary closes sibling output framing for the stream. A detached stack makes the fingerprint unavailable, so the exact-test attribution path records incomplete evidence and reaches <code>ReviewInfra</code>.</td>
+        </tr>
+        <tr id="case-agt-4192-unreadable-baseline">
+          <td>2026-12-01</td>
+          <td><code>AGT-4192</code><br><span class="small">unreadable-runner-test-baseline</span></td>
+          <td>Review verify-9 on the merge base reportedly exited 1 after printing passing test cases without a completed result. The test process exit cause is unconfirmed.</td>
+          <td>The worker ended the attempt immediately after the baseline report retry, before it could obtain a completed retry of the full candidate selection.</td>
+          <td>The reported terminal was <code>ReviewInfra/BaselineUnavailable</code>. A completed passing candidate retry now lets the model aspects run and preserves the unavailable baseline in evidence.</td>
+        </tr>
+        <tr id="case-agt-4450-missing-container-export">
+          <td>2026-12-03</td>
+          <td><code>AGT-4450</code><br><span class="small">missing-container-export</span></td>
+          <td>Review found that a worker stopped before staging its result could leave the container, volume and reservation held on every replay.</td>
+          <td>The executor treated the export helper's confirmed absence of a staged result as a retryable launcher failure.</td>
+          <td>The runner records the missing result under the exact claim before cleanup. Replay resumes cleanup and reaches the existing lost-worker release for coding or the infrastructure failure report for review.</td>
+        </tr>
+        <tr id="case-agt-4655-review-failure-stage">
+          <td>2026-12-01</td>
+          <td><code>AGT-4655</code><br><span class="small">review-failure-stage</span></td>
+          <td>No CLI started. Review found that two preparation failures followed by one hand-out failure held the attempt and reported three hand-out failures.</td>
+          <td>Changing the recorded stage carried forward the previous stage's retry count.</td>
+          <td>The counter starts again at a stage change. The third hand-out failure holds the attempt, and the card reaches <code>Escalated</code> with the hand-out cause.</td>
+        </tr>
+        <tr id="case-agt-4549-worker-generation-overlap">
+          <td>2026-12-06</td>
+          <td><code>AGT-4549</code><br><span class="small">worker-generation-overlap</span></td>
+          <td>Deploy 67 left an active review on the earlier image until 01:38:45. An engine process stop also cancelled an active orchestration stage.</td>
+          <td>The coordinator closed all configured identities before its quiet point. The engine claim loop used the process stop token for stage execution.</td>
+          <td>With an approved compatible release pair, each candidate first acknowledges standby. Its previous slot finishes admitted claims and stops after the last role acknowledgement. Capacity exhaustion leaves the previous slot admitting. A failed canary terminates with the previous slot serving.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
@@ -4061,6 +4200,13 @@
           <td>Malformed replies repeated the same prompt. Route admission happened after rendering, and quota refusals could enter the summary retry budget.</td>
           <td>A format rejection leaves the prior Result intact. Quota waits retain one recoverable pending summary for the current evidence. On capacity recovery, successful finalization reaches <code>Ready</code> with a fingerprint-bound Result and assessment.</td>
         </tr>
+        <tr id="case-prepared-container-lineage-and-exit">
+          <td>2026-11-30</td>
+          <td><code>AGT-4449</code><br><span class="small">prepared-container-lineage-and-exit</span></td>
+          <td>Synthetic runner tests reproduced <code>sha-mismatch</code> from a mirror missing an ancestor and <code>preparation-failed</code> after verification exited 88. No live CLI crashed.</td>
+          <td>The borrowed checkout was accepted before validating ancestry. The receipt classified numeric exits before reading the phase log.</td>
+          <td>The runner retries a private fetch from the approved source at the same SHA and records success if lineage and verification pass. A verification command that exits 88 reaches <code>failed</code> with exit code 88.</td>
+        </tr>
         <tr id="case-after-merge-host-integration-recovery">
           <td>2026-11-28</td>
           <td><code>AGT-4433</code><br><span class="small">after-merge-host-integration-recovery</span></td>
@@ -4117,6 +4263,13 @@
           <td>After restart, a newly eligible host sorted ahead of the reserved destination. Both replay paths refused and left the reservation pending.</td>
           <td>Both paths now resume on the recorded destination while it remains eligible, using the original replay ID and budget charge. If that destination is unavailable, the reservation stays pending.</td>
         </tr>
+        <tr id="case-agt-4694-quarantined-gate-host-lane-route">
+          <td>2026-12-01</td>
+          <td><code>AGT-4694</code><br><span class="small">quarantined-gate-host-lane-route</span></td>
+          <td>No CLI crashed. AGT-4640, AGT-4656 and AGT-4293 kept a <code>GateEnvironmentFailure</code> on a quarantined gate host for five to nine hours while the lane integrated other deliveries through the bridge gate.</td>
+          <td>No shard host was configured, so relocation was unavailable. The operator retry answered 409 <code>gate-host-quarantined</code>, and the stranding watchdog read the integrating phase as an owner. The operator sent unchanged-redelivery coding rounds.</td>
+          <td>A held delivery on a quarantined host now relocates once through the lane's own gate route. This requires another delivery to have passed an executed integration gate on that route after this failure. Both the sweep and the operator retry use the retained review. Without a route, the card reads "Waiting for gate host &lt;host&gt;" with the quarantine cause. The watchdog escalates it once the wait passes its threshold.</td>
+        </tr>
         <tr id="case-agt-4545-completion-custody">
           <td>2026-11-29</td>
           <td><code>AGT-4361 / AGT-4545</code><br><span class="small">completion-custody</span></td>
@@ -4144,6 +4297,13 @@
           <td>Delivery <code>e9e8b731453b</code> stopped at <code>merge-into-develop</code> after the direct merge, mechanical merge, and rebase fallback encountered conflicts. No CLI crashed.</td>
           <td>Blocker replanning and the integration changes overlapped in route admission, review plan updates, options, and this case log.</td>
           <td>The resolution kept the capability blocker and the integration changes in the prepared merge with target <code>d06b2e9a4c2f</code> for platform delivery.</td>
+        </tr>
+        <tr id="case-agt-4696-gate-stage-stalled">
+          <td>2026-12-02</td>
+          <td><code>AGT-4696</code><br><span class="small">gate-stage-stalled</span></td>
+          <td>No CLI crashed. Gate run <code>ca6f38c6</code> (post-merge train compile on the gate host) held <code>ng build</code> for 61 minutes at 0.6 % CPU after its esbuild service died. The worker deadline was 13647 s, so the one integration lane stood still from 00:09Z to 01:31Z with 22 reviewed deliveries queued. The operator killed the process; the compile reported <code>verdict=Fail reason=npm-frontend.sh run build exit 1</code>. Terminal at discovery: a code-red train compile.</td>
+          <td>Gate stages had no progress supervision, the run budget ignored the duration class, and a killed stage read as an ordinary exit 1.</td>
+          <td>The gate stage runner stops a stage with no output and less than 5 % of one core of process-tree CPU for 10 minutes. The run is classified as a gate environment failure with reason <code>stage-stalled</code>, the stage and the last output line, so the gate-environment retry replays the same reviewed delivery. A train compile that fails on the environment marks no member red. The remote run budget is three class medians (at least 20 minutes, never above the configured budget). The integration queue shows <code>gate running longer than usual (stage, minutes)</code> once a gate passes its class budget.</td>
         </tr>
         <tr id="case-agt-4649-assignment-output-limit">
           <td>2026-12-01</td>
@@ -4193,6 +4353,20 @@
           <td>Integration gate <code>493806b3</code> for AGT-4310 exceeded its 25-minute run budget during the frontend build.</td>
           <td>Overlapping workloads exhausted the gate container's memory, leaving Angular waiting after esbuild was killed.</td>
           <td>The delivery parked after one replay and kori-gate was quarantined. Verified OOM kills now trigger one memory-admitted replay and do not quarantine the host.</td>
+        </tr>
+        <tr id="case-agt-4700-applying-integration-stall">
+          <td>2026-12-02</td>
+          <td><code>AGT-4700</code><br><span class="small">applying-integration-stall</span></td>
+          <td>At 20:25Z, 69 ReviewReport decisions remained in application and dependency holds kept all 36 Ready cards from being claimed. The coding daemon exited twice with status 4. After the Task Server restart the recovery log showed a superseded occurrence. The final state of the affected deliveries is unknown.</td>
+          <td>An integration wait could retain the application and card gates indefinitely. A failed queue admission read could also end the project drain with pending deliveries still assigned to it. The 15-minute completed auto-push sweep read the integration projection once per eligible card.</td>
+          <td>Application waits release their gates after 30 seconds and replay the recorded decision. Recovery logs its backlog each pass, and pipeline health raises an alarm after 30 minutes without a recorded application result. The lane retries failed admission reads and recovers previously enqueued deliveries into the next eligible train. Auto-push reads the integration projection once per sweep.</td>
+        </tr>
+        <tr id="case-agt-4701-integration-reservation-cycle">
+          <td>2026-12-03</td>
+          <td><code>AGT-4701</code><br><span class="small">integration reservation cycle</span></td>
+          <td>Six deliveries waited behind AGT-4449. Its engine occurrence remained <code>applying</code> and the delivery was absent from the integration queue. No coding CLI crashed.</td>
+          <td>The receipt still reserved the shared file. Serial recovery waited on AGT-4298 before reaching the reserving card. The lane repeated Git eligibility checks once per second.</td>
+          <td>The operator disabled the stale reservation and the lane head started one second later. The lane now requeues admitted owners from their durable settlement before selecting a delivery. Live holds are logged on change and alarm after 30 minutes. Engine completion acknowledges the durable decision before background application.</td>
         </tr>
       </tbody>
     </table>

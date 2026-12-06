@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
@@ -67,7 +68,8 @@ internal sealed record DetachedJobProcessObservation(
 internal sealed record DetachedWorkerIdentity(
     int ProcessId,
     DateTime ProcessStartedAtUtc,
-    string WorktreePath);
+    string WorktreePath,
+    HostBinaryIdentity? Binary = null);
 
 internal sealed class DetachedWorkerLostException(string message) : Exception(message);
 
@@ -157,15 +159,13 @@ internal sealed class DurableAgentProcess
         // DP-S3: shadow evidence only; the detached worker keeps the process executor.
         WorkContainers.WorkContainerShadow.Record(workerDirectory, "coding", options.StateDir, log);
 
-        var executable = Environment.ProcessPath
-            ?? throw new InvalidOperationException("Cannot resolve the runner executable for detached job launch.");
+        var executable = RunnerReleaseIdentity.CurrentBinaryPath;
+        if (executable == "unknown")
+            throw new InvalidOperationException("Cannot resolve the runner executable for detached job launch.");
         var managedHost = string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase)
                           || executable.Contains("testhost", StringComparison.OrdinalIgnoreCase);
-        var attachmentReceipt = physicalGrant is null ? null
-            : Path.Combine(workerDirectory, $"cgroup-attached-{Guid.NewGuid():N}");
         var cgroup = preparedCgroup ?? WorkerCgroup.TryPrepare(options, workerDirectory, log ?? (_ => { }), physicalGrant);
-        if (physicalGrant is not null) cgroup?.VerifyEffective(physicalGrant);
-        var launch = WorkerCgroup.LaunchDetached(
+        var launch = WorkerCgroup.LaunchWorker(
             managedHost ? "dotnet" : executable,
             managedHost
                 ? [typeof(DurableAgentProcess).Assembly.Location, "--detached-worker", specPath]
@@ -173,7 +173,7 @@ internal sealed class DurableAgentProcess
             // AGT-2866: the worker joins its own cgroup and then execs, so this
             // pid is still the worker's pid and every reattachment proof holds.
             cgroup,
-            attachmentReceipt);
+            workerDirectory);
         var start = new ProcessStartInfo
         {
             FileName = launch.FileName,
@@ -183,9 +183,10 @@ internal sealed class DurableAgentProcess
         };
         foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
         ApplyWorkerEnvironment(start.Environment, spec.CliType);
+        if (physicalGrant is not null) cgroup!.VerifyEffective(physicalGrant);
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Failed to start the detached runner worker.");
-        WorkerCgroup.ConfirmDetachedAttachment(process, physicalGrant, attachmentReceipt);
+        WorkerCgroup.ConfirmWorkerAttachment(process, physicalGrant, workerDirectory);
         var started = process.StartTime.ToUniversalTime();
         var handle = new DurableAgentProcess(workerDirectory, process.Id, started);
         return handle;
@@ -498,7 +499,8 @@ internal sealed class DurableAgentProcess
             var identity = new DetachedWorkerIdentity(
                 current.Id,
                 current.StartTime.ToUniversalTime(),
-                Path.GetFullPath(spec.WorkingDirectory));
+                Path.GetFullPath(spec.WorkingDirectory),
+                RunnerReleaseIdentity.CurrentBinary);
             await WriteAtomicAsync(
                 Path.Combine(directory, "worker.json"),
                 JsonSerializer.Serialize(identity, Json));

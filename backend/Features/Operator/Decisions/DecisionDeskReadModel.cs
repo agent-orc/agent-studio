@@ -1,6 +1,7 @@
 using System.Text.Json;
 using AgentStudio.Docs;
 using AgentStudio.Pipeline;
+using AgentStudio.Personas;
 using AgentStudio.Registry;
 using AgentStudio.Review;
 using AgentStudio.Runner;
@@ -27,13 +28,18 @@ internal sealed partial class DecisionDeskReadModel(
     DecisionDeskGapTransfer gaps,
     TimeProvider clock)
 {
-    public async Task<DecisionDeskDetail?> Read(HttpContext context, DecisionDeskQuery query, CancellationToken ct)
+    public Task<DecisionDeskDetail?> Read(HttpContext context, DecisionDeskQuery query, CancellationToken ct)
+        => ReadCurrent(context, query, null, ct);
+
+    private async Task<DecisionDeskDetail?> ReadCurrent(HttpContext context, DecisionDeskQuery query,
+        IReadOnlyList<OperatorAttentionItem>? open, CancellationToken ct)
     {
         if (personSteps.UsesStandalone)
         {
             if (query.Project is not null || query.SubjectKind != "attention" || query.SubjectKey != query.OccurrenceId)
                 return null;
-            var host = personSteps.StandaloneAttention(context).Items.FirstOrDefault(item => item.Id == query.OccurrenceId);
+            var host = (open ?? personSteps.StandaloneAttention(context).Items)
+                .FirstOrDefault(item => item.Id == query.OccurrenceId);
             var step = host is null ? null : await personSteps.ReadStandaloneHost(context, host.Id, ct);
             return step is null ? null : ReadAttention(host!, null, context, step);
         }
@@ -45,8 +51,7 @@ internal sealed partial class DecisionDeskReadModel(
         if (query.SubjectKind == "dossier")
             return project is null ? null : ReadDossier(context, query, project);
 
-        var open = await attention.Read(context, ct);
-        var item = open.Items.FirstOrDefault(item => item.Id == query.OccurrenceId
+        var item = (open ?? (await attention.Read(context, ct)).Items).FirstOrDefault(item => item.Id == query.OccurrenceId
             && (project is null ? item.Project is null : ResolveProject(item.Project)?.Id == project.Id));
         if (!Allows(context, project?.Id, IamPermissions.ProjectRead)) return null;
         if (item is null)
@@ -85,6 +90,90 @@ internal sealed partial class DecisionDeskReadModel(
         var detail = ReadDelivery(context, item, project, card, revision, configuredStep, ct);
         return DecisionDeskBrief.ReadOptional(() => OperatorCoordinationStore.Revision(card.FolderPath)) == revision
             ? detail : null;
+    }
+
+    // Called only for a live installation persona with the Owner-granted observation duty.
+    internal async Task<InstallationDecisions> ReadInstallationAsync(DateTime now,
+        InstallationDecisions? previous, IReadOnlySet<string> reminded, CancellationToken ct)
+    {
+        var context = new DefaultHttpContext();
+        var open = (await attention.ReadInstallationAsync(context, ct)).Items;
+        var rows = new List<InstallationDecision>();
+        var missingRows = new HashSet<string>(StringComparer.Ordinal);
+        var missingProjects = new HashSet<string>(StringComparer.Ordinal);
+        var missingDossiers = new HashSet<(string Project, string Dossier)>();
+        foreach (var item in open.Where(item => item.IsDecision))
+        {
+            var card = item.CardKey is not null && item.Project is not null && item.Type is
+                OperatorDecisionTypes.HumanReviewReady or OperatorDecisionTypes.EscalationOpened
+                or OperatorDecisionTypes.DecisionCardOpened or OperatorDecisionTypes.PushBlocked;
+            var detail = item.EnrollmentRequest is not null ? null : await ReadCurrent(context,
+                new(item.Id, card ? "card" : "attention", card ? item.CardKey! : item.Id, item.Project), open, ct);
+            if (detail is null && item.EnrollmentRequest is null)
+            {
+                missingRows.Add(item.Id);
+                continue;
+            }
+
+            // Native questions can have several points. The owning attention occurrence counts once.
+            if (detail?.DueState == "decided") continue;
+
+            var step = detail?.PersonStep;
+            var recommendation = detail?.Recommendation.Value?.OptionId ??
+                item.OwnerOptions?.FirstOrDefault(option => option.Recommended)?.Id;
+            var action = item.EnrollmentRequest is not null ? "Approve host enrollment"
+                : step?.Kind ?? detail?.PermittedActions.FirstOrDefault(choice => choice.Id == recommendation)?.Id
+                ?? detail?.PermittedActions.FirstOrDefault(choice => choice.Id is not ("inspect" or "dismiss"))?.Id
+                ?? OperatorOperations.For(item.Type).FirstOrDefault(operation => operation != OperatorOperations.CardInspect)
+                ?? "Review the decision in the desk";
+            var severity = item.Type is OperatorDecisionTypes.AuditAlert or OperatorDecisionTypes.BatchRecordUnreadable
+                ? "critical"
+                : item.RequiresPersonalApproval || item.OwnerOptions?.Count > 0 || detail?.DueAt is not null
+                    || item.Type is OperatorDecisionTypes.EscalationOpened or OperatorDecisionTypes.PushBlocked
+                    ? "urgent" : "normal";
+            rows.Add(new(item.Id, item.Type, detail?.Project ?? item.Project, item.CardKey, item.ObservedAt,
+                detail?.DueAt?.UtcDateTime ?? detail?.NoAnswerAt.Value?.UtcDateTime, severity, action, recommendation));
+        }
+        if (!personSteps.UsesStandalone)
+        {
+            foreach (var project in projects.List().Where(project => !project.Archived))
+            {
+                ct.ThrowIfCancellationRequested();
+                var catalogue = docs.ListDecisionWorkbenches(project);
+                if (catalogue is null)
+                {
+                    missingProjects.Add(project.Id);
+                    continue;
+                }
+
+                foreach (var workbench in catalogue.Items.Where(item => item.Status == "decision-pending" && item.OpenDecisionCount > 0))
+                {
+                    var document = docs.ReadDecisionWorkbench(project, workbench.Id);
+                    if (document is null)
+                    {
+                        missingDossiers.Add((project.Id, workbench.Id));
+                        continue;
+                    }
+                    var points = WorkbenchDecisionPointCounter.Points(document.Html, includeDecided: false);
+                    IEnumerable<string?> pointIds = points.Count == 0 ? [null] : points.Select(point => point.Id);
+                    foreach (var pointId in pointIds)
+                    {
+                        var id = DossierOccurrence(workbench.Id, pointId);
+                        var detail = ReadDossier(context, new(id, "dossier", workbench.Id, project.Id,
+                            DecisionId: pointId), project, document);
+                        if (detail is not { DueState: "pending" or "review-due", PermittedActions.Count: > 0 }) continue;
+                        rows.Add(new(id, InstallationDecision.DossierType, project.Id, workbench.Id, workbench.UpdatedAtUtc,
+                            detail.DueAt?.UtcDateTime, detail.DueState == "review-due" ? "urgent" : "normal",
+                            "Open the Dossier in the decision desk", detail.Recommendation.Value?.OptionId));
+                    }
+                }
+            }
+        }
+        return InstallationDecisions.Reconcile(now, rows, previous, reminded,
+            missingRows.Count + missingProjects.Count + missingDossiers.Count, row =>
+                row.Type == InstallationDecision.DossierType
+                    ? missingProjects.Contains(row.Project!) || missingDossiers.Contains((row.Project!, row.Card!))
+                    : missingRows.Contains(row.Id));
     }
 
     private DecisionDeskDetail ReadDelivery(HttpContext context, OperatorAttentionItem item, ProjectRecord project,

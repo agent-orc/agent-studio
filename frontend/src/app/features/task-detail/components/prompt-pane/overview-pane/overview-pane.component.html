@@ -204,10 +204,7 @@
       <div class="ov-pipeline"
            [class.ov-pipeline--historical]="!selectedPipelineIsCurrent()"
            data-testid="overview-pipeline-steps">
-        <!-- Column headers for the right-aligned per-step metric cells. Widths
-             and gaps mirror `.ov-pl-step`'s timing / tokens / cost columns so
-             each caption sits over its values. Introduced once at the top so the
-             bare numbers (clock, duration, token count, cost) are interpretable. -->
+        <!-- Headers follow the step grid so each timing, token and cost label aligns with its values. -->
         <div class="ov-pl-header" data-testid="overview-pipeline-header">
           <span class="ov-pl-header__timing">
             <span class="ov-pl-header__cell ov-pl-header__time">Time</span>
@@ -278,6 +275,7 @@
                [class.ov-pl-step--final-verdict]="row.isFinalVerdict"
                [class.ov-pl-step--historical]="row.historical"
                [attr.data-step-id]="row.id"
+               [attr.tabindex]="row.id === routeStep() ? -1 : null" [appEvidenceTarget]="row.id === routeStep()"
                [attr.data-phase]="row.phaseKey"
                [attr.data-status]="row.status"
                [attr.data-attention-required]="row.attentionRequired || null"
@@ -471,7 +469,7 @@
     </section>
   }
   <app-pipeline-token-usage [summary]="pipelinePoll.pipeline()?.tokensByModel ?? null"
-    [showTaskTotal]="showAllRunsTaskTotal()" [analysisProject]="job().projectName" [analysisJobId]="job().id" />
+    [showTaskTotal]="showAllRunsTaskTotal()" [analysisProject]="job().projectName" [analysisJobId]="job().id" [ledgerCard]="job().key ?? null" />
 
   @if (selectedTokenRow(); as tokenRow) {
     <app-overview-step-token-modal

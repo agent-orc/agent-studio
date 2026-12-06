@@ -66,6 +66,9 @@ public sealed class GlobalOrchestratorBootstrap
         var workingDirectory = ResolveWorkingDirectory();
 
         _logger.LogInformation("[global-orchestrator] booting on {Model} at {Cwd}", modelId, workingDirectory);
+        using var attribution = ModelInvocationPublisher.Attribute(new("orchestrator-session", null, null, null,
+            Guid.NewGuid().ToString("N"), ManifestId: BootTemplate,
+            ManifestRevision: _prompts.TryGetEffectiveVersion(BootTemplate)));
         var result = await _runner.DecideAsync(prompt, modelId, workingDirectory, ct);
 
         if (!result.Success || string.IsNullOrWhiteSpace(result.CapturedSessionId))

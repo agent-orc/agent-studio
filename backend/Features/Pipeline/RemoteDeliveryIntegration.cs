@@ -24,10 +24,15 @@ public static class RemoteDeliveryParkReason
             return result.PostStepParkReason;
         if (!string.IsNullOrWhiteSpace(result.AutomaticRecoveryDetail))
             return $"Delivery integration stopped after automatic recovery: {result.AutomaticRecoveryDetail.Trim().TrimEnd('.')}. Review the integration evidence and retry or send the task for correction.";
+        if (result.FailureCode == AcceptedIntegrationFailureCodes.GitCommandTimeout && result.Error is { } timeout)
+            return ForGitCommandTimeout(timeout);
         if (result.FailureCode == AcceptedIntegrationFailureCodes.ReviewedAttributionPending)
             return Prefix + result.Error;
         return AcceptedIntegrationFailureCodes.For(result) is { } code ? ForCode(code) : null;
     }
+
+    internal static string ForGitCommandTimeout(string reason)
+        => $"[{AcceptedIntegrationFailureCodes.GitCommandTimeout}] {reason.Trim().TrimEnd('.')}. Use Retry integration to replay the reviewed delivery.";
 
     public static string ForCode(string failureCode)
     {
@@ -113,6 +118,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     private readonly DeliveryIntegrationQueueBoard _board;
     private long _sequence;
     private readonly IntegrationConflictRecovery? _conflictRecovery;
+    private readonly Func<TaskInfo, (RemoteDeliveryIntegrationRequest Request, RemoteDeliverySettlementRecord Settlement)?>? _pendingIntegration;
     private readonly Func<RemoteDeliveryIntegrationRequest, IntegrationRedDevelopFacts> _redDevelop;
     private readonly Func<RemoteDeliveryIntegrationRequest, string, QueuedDeliveryPrecheck>? _precheck;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, SemaphoreSlim> _precheckGates =
@@ -141,7 +147,9 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         ConceptDeliveryPostSteps? conceptDelivery = null,
         DeliveryIntegrationQueueBoard? queueBoard = null,
         PostMergeRunStore? postMergeRuns = null,
-        ProjectRegistry? projects = null)
+        ProjectRegistry? projects = null,
+        AgentStudio.Projects.ProjectSettingsService? settings = null,
+        BatchGateStore? batches = null)
         : this(
             request => IntegrateWithRunnerAsync(request, runner, scanner, provenance, timeline,
                 authority, configuration, conceptDelivery, null),
@@ -164,12 +172,15 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             configuration: null,
             planTrain: queue => PlanTrainAsync(runner, queue),
             queueBoard: queueBoard,
-            conflictRecovery: git is null ? null : new IntegrationConflictRecovery(git, scanner),
+            conflictRecovery: git is null ? null : new IntegrationConflictRecovery(git, scanner, timeline),
             redDevelop: request => ReadRedDevelop(request, postMergeRuns, projects),
             precheck: git is null ? null : (request, tip) => PrecheckDelivery(git, request, tip),
             planStack: runner.PlanStackedIntegrationAsync,
             integrateCandidate: (request, candidate) => IntegrateWithRunnerAsync(request, runner, scanner,
-                provenance, timeline, authority, configuration, conceptDelivery, candidate))
+                provenance, timeline, authority, configuration, conceptDelivery, candidate),
+            pendingIntegration: settings is null || batches is null ? null : card =>
+                AutoReviewStrandingWatchdog.PendingIntegration(card, authority, batches, settings,
+                    configuration is not null && MonolithTransitionSwitch.OwnsAutoReview(configuration)))
     {
         runner.Published += SchedulePrecheck;
     }
@@ -249,7 +260,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             ? conceptDelivery.IntegrateAsync(card, request, merge)
             : merge();
 
-    private static bool OwnsRequest(RemoteDeliveryIntegrationRequest request, IConfiguration? configuration)
+    internal static bool OwnsRequest(RemoteDeliveryIntegrationRequest request, IConfiguration? configuration)
         => !request.MonolithOwnedResume || configuration is null
             || MonolithTransitionSwitch.OwnsAutoReview(configuration);
 
@@ -284,11 +295,13 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         Func<RemoteDeliveryIntegrationRequest, IntegrationRedDevelopFacts>? redDevelop = null,
         Func<RemoteDeliveryIntegrationRequest, string, QueuedDeliveryPrecheck>? precheck = null,
         Func<IReadOnlyList<StackedIntegrationItem>, Task<StackedIntegrationBatch?>>? planStack = null,
-        Func<RemoteDeliveryIntegrationRequest, StackedIntegrationCandidate, Task<MergeIntoIntegrationResult>>? integrateCandidate = null)
+        Func<RemoteDeliveryIntegrationRequest, StackedIntegrationCandidate, Task<MergeIntoIntegrationResult>>? integrateCandidate = null,
+        Func<TaskInfo, (RemoteDeliveryIntegrationRequest Request, RemoteDeliverySettlementRecord Settlement)?>? pendingIntegration = null)
     {
         _planStack = planStack;
         _integrateCandidate = integrateCandidate;
         _conflictRecovery = conflictRecovery;
+        _pendingIntegration = pendingIntegration;
         _redDevelop = redDevelop ?? (_ => IntegrationRedDevelopFacts.None);
         _precheck = precheck;
         _planTrain = planTrain;
@@ -333,10 +346,15 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     /// (AGT-2995). An in-flight integration is still coalesced; only a finished
     /// one is no longer handed back.
     /// </param>
+    /// <param name="discardReplayCompletedBefore">
+    /// A durable reopen can discard the older result while preserving any
+    /// result produced by the retry itself.
+    /// </param>
     public Task<MergeIntoIntegrationResult> EnqueueAsync(
         RemoteDeliveryIntegrationRequest request,
-        bool discardCompletedReplay = false)
-        => Enqueue(request, discardCompletedReplay, joinInFlight: true)!;
+        bool discardCompletedReplay = false,
+        DateTimeOffset? discardReplayCompletedBefore = null)
+        => Enqueue(request, discardCompletedReplay, joinInFlight: true, discardReplayCompletedBefore)!;
 
     /// <summary>
     /// Like <see cref="EnqueueAsync"/>, but never joins an integration of the
@@ -348,9 +366,10 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     public bool TryEnqueueUnlessInFlight(
         RemoteDeliveryIntegrationRequest request,
         bool discardCompletedReplay,
-        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Task<MergeIntoIntegrationResult>? result)
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out Task<MergeIntoIntegrationResult>? result,
+        DateTimeOffset? discardReplayCompletedBefore = null)
     {
-        result = Enqueue(request, discardCompletedReplay, joinInFlight: false);
+        result = Enqueue(request, discardCompletedReplay, joinInFlight: false, discardReplayCompletedBefore);
         return result is not null;
     }
 
@@ -428,12 +447,13 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     private Task<MergeIntoIntegrationResult>? Enqueue(
         RemoteDeliveryIntegrationRequest request,
         bool discardCompletedReplay,
-        bool joinInFlight)
+        bool joinInFlight,
+        DateTimeOffset? discardReplayCompletedBefore)
     {
         ArgumentNullException.ThrowIfNull(request);
         var deliveryKey = DeliveryKey(request);
         DeliveryReplay? conflictReplay = null;
-        if (!discardCompletedReplay && _conflictRecovery is not null)
+        if (!discardCompletedReplay && discardReplayCompletedBefore is null && _conflictRecovery is not null)
         {
             lock (_gate)
             {
@@ -454,8 +474,9 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         {
             PruneCompletedReplays(DateTimeOffset.UtcNow);
             if (_deliveryReplays.TryGetValue(deliveryKey, out var finished)
-                && finished.CompletedAtUtc is not null
-                && (discardCompletedReplay || changedConflict && ReferenceEquals(finished, conflictReplay)))
+                && finished.CompletedAtUtc is { } completedAt
+                && (discardCompletedReplay || completedAt < discardReplayCompletedBefore
+                    || discardReplayCompletedBefore is null && changedConflict && ReferenceEquals(finished, conflictReplay)))
             {
                 _deliveryReplays.Remove(deliveryKey);
             }
@@ -494,25 +515,37 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                 sequence,
                 completion));
             projectQueue.Revision++;
+            projectQueue.WakeDrain();
             if (!projectQueue.Running)
             {
                 projectQueue.Running = true;
                 startDrain = true;
             }
         }
-        PublishBoard(request.Project, projectQueue);
-
-        var reenter = discardCompletedReplay && IntegrationLaneEvents.Read(request.JobFolderPath)
-            .Any(e => e.Kind == "ejected" && e.Outcome is ("AgentRoundRequired" or "Conflict"));
-        var reviewTiming = ReviewVerificationStore.Read(request.JobFolderPath);
-        IntegrationLaneEvents.Append(request.JobFolderPath, request.Project, request.JobId,
-            reenter ? "agent-round-re-entry" : "enqueued",
-            sequence: sequence, deliveredAtUtc: request.DeliveredAtUtc,
-            reviewPassedAtUtc: reviewTiming is { Outcome: "Pass" } && reviewTiming.VerifiedAtUtc != default
-                && reviewTiming.AttemptId == request.ReviewAttemptId
-                && string.Equals(reviewTiming.ResultSha, request.ReviewedResultSha, StringComparison.OrdinalIgnoreCase)
-                ? reviewTiming.VerifiedAtUtc : null);
-        if (startDrain) _ = DrainProjectAsync(request.Project, projectQueue);
+        try
+        {
+            var reenter = (discardCompletedReplay || discardReplayCompletedBefore is not null)
+                && IntegrationLaneEvents.Read(request.JobFolderPath)
+                    .Any(e => e.Kind == "ejected" && e.Outcome is ("AgentRoundRequired" or "Conflict"));
+            var reviewTiming = ReviewVerificationStore.Read(request.JobFolderPath);
+            IntegrationLaneEvents.Append(request.JobFolderPath, request.Project, request.JobId,
+                reenter ? "agent-round-re-entry" : "enqueued",
+                sequence: sequence, deliveredAtUtc: request.DeliveredAtUtc,
+                reviewPassedAtUtc: reviewTiming is { Outcome: "Pass" } && reviewTiming.VerifiedAtUtc != default
+                    && reviewTiming.AttemptId == request.ReviewAttemptId
+                    && string.Equals(reviewTiming.ResultSha, request.ReviewedResultSha, StringComparison.OrdinalIgnoreCase)
+                    ? reviewTiming.VerifiedAtUtc : null);
+            PublishBoard(request.Project, projectQueue);
+        }
+        finally
+        {
+            if (startDrain)
+            {
+                // Later deliveries cannot inherit the first card's application context.
+                using (ExecutionContext.SuppressFlow())
+                    _ = Task.Run(() => DrainProjectAsync(request.Project, projectQueue));
+            }
+        }
         return completion.Task;
     }
 
@@ -520,11 +553,14 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     {
         await WaitForStartupRecoveryAsync(project).ConfigureAwait(false);
         StackedIntegrationBatch? stack = null;
+        var loggedHolds = new Dictionary<ConflictHoldKey, DateTimeOffset>();
         while (true)
         {
             QueuedDelivery? delivery;
             TimeSpan wait = TimeSpan.Zero;
             QueuedDelivery[] candidates;
+            RemoteDeliveryIntegrationRequest[] active;
+            Task queueChanged;
             long revision;
             lock (_gate)
             {
@@ -533,6 +569,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                     projectQueue.Running = false;
                     projectQueue.Current = null;
                     _board.Clear(project);
+                    LogHoldChanges(project, loggedHolds, []);
                     if (_projectQueues.TryGetValue(project, out var current)
                         && ReferenceEquals(current, projectQueue))
                     {
@@ -542,32 +579,43 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                 }
 
                 revision = projectQueue.Revision;
-                candidates = projectQueue.Pending.Where(item => item.NotBeforeUtc <= DateTimeOffset.UtcNow)
-                    .OrderBy(item => item, QueuedDeliveryComparer.Instance).ToArray();
+                queueChanged = projectQueue.Changed.Task;
+                var now = DateTimeOffset.UtcNow;
+                var pending = projectQueue.Pending.OrderBy(item => item, QueuedDeliveryComparer.Instance).ToArray();
+                candidates = pending.Where(item => item.NotBeforeUtc <= now).ToArray();
+                active = ActiveDeliveries(project);
             }
             // File admission can invoke Git. Recheck the snapshot after that
             // work so an enqueue during the read participates in selection.
-            var holds = new Dictionary<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>>(
-                ReferenceEqualityComparer.Instance);
             var placements = new Dictionary<RemoteDeliveryIntegrationRequest, IntegrationQueuePlacement>(
                 ReferenceEqualityComparer.Instance);
-            var observedAt = _board.ObservationTime;
             var requests = candidates.Select(item => item.Request).ToArray();
-            var tier = Tiering(requests, placements);
-            var eligible = _conflictRecovery is null ? OrderByTier(requests, tier)
-                : _conflictRecovery.Eligible(requests, (request, blockers) => holds.Add(request, blockers), tier);
+            QueueAdmission admission;
+            try
+            {
+                admission = ReadQueueAdmission(requests, active, Tiering(requests, placements), TryRecoverReservationOwner);
+            }
+            catch (Exception ex)
+            {
+                // No delivery has been dequeued. Keep the queue and retry its
+                // admission facts rather than leaving a faulted drain as owner.
+                _logger.LogWarning(ex, "remote-delivery-integration admission-retry project={Project}", project);
+                await Task.Delay(HoldRetryDelay).ConfigureAwait(false);
+                continue;
+            }
+            var eligible = admission.Eligible;
+            Dictionary<ConflictHoldKey, DateTimeOffset> holdStarts;
             lock (_gate)
             {
                 if (revision != projectQueue.Revision) continue;
-                projectQueue.Holds = holds;
-                projectQueue.HoldsObservedAtUtc = observedAt;
                 projectQueue.Revision++;
                 var now = DateTimeOffset.UtcNow;
                 delivery = candidates.FirstOrDefault(item => ReferenceEquals(item.Request, eligible.FirstOrDefault()));
                 if (delivery is null)
                 {
-                    wait = projectQueue.Pending.Min(item => item.NotBeforeUtc) - now;
-                    if (wait <= TimeSpan.Zero) wait = HoldRetryDelay;
+                    var retryAt = projectQueue.Pending.Where(item => item.NotBeforeUtc > now)
+                        .Select(item => item.NotBeforeUtc).DefaultIfEmpty(now + HoldRetryDelay).Min();
+                    wait = TimeSpan.FromTicks(Math.Min((retryAt - now).Ticks, HoldRetryDelay.Ticks));
                 }
                 else
                 {
@@ -575,13 +623,18 @@ public sealed class RemoteDeliveryIntegrationCoordinator
                     projectQueue.Current = delivery;
                     projectQueue.CurrentSinceUtc = _board.ObservationTime;
                 }
+                PublishBoardSnapshot(project, projectQueue, admission);
+                holdStarts = projectQueue.HoldStarts;
             }
-            PublishBoard(project, projectQueue);
+            LogHoldChanges(project, loggedHolds, holdStarts);
+            loggedHolds = holdStarts;
             if (delivery is null)
             {
                 if (stack is not null) await stack.DisposeAsync().ConfigureAwait(false);
                 stack = null;
-                await Task.Delay(wait > TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : wait).ConfigureAwait(false);
+                using var timer = new CancellationTokenSource();
+                await Task.WhenAny(queueChanged, Task.Delay(wait, timer.Token)).ConfigureAwait(false);
+                timer.Cancel();
                 continue;
             }
 
@@ -803,11 +856,17 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             delivery.Request.Project,
             delivery.Request.JobId,
             delivery.Sequence);
-        _recordFailure(
-            delivery.Request,
-            AcceptedIntegrationFailureCodes.IntegrationError,
-            "Immediate Remote delivery integration failed.",
-            ex.Message);
+        try
+        {
+            _recordFailure(delivery.Request, AcceptedIntegrationFailureCodes.IntegrationError,
+                "Immediate Remote delivery integration failed.", ex.Message);
+        }
+        catch (Exception recordError)
+        {
+            _logger.LogWarning(recordError,
+                "remote-delivery-integration failure-record-unavailable project={Project} job={JobId}",
+                project, delivery.Request.JobId);
+        }
         _board.RecordOutcome(project, delivery.Request.JobId, ex.Message);
         CompleteDelivery(delivery, MergeIntoIntegrationResult.Failed(
             AcceptedIntegrationFailureCodes.IntegrationError,
@@ -863,10 +922,12 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         {
             ProjectQueue? projectQueue;
             QueuedDelivery[] queued;
+            RemoteDeliveryIntegrationRequest[] active;
             lock (_gate)
             {
                 if (!_projectQueues.TryGetValue(publication.Project, out projectQueue)) return;
                 queued = projectQueue.Pending.OrderBy(item => item, QueuedDeliveryComparer.Instance).ToArray();
+                active = ActiveDeliveries(publication.Project);
             }
             var target = AgentStudio.Tasks.TaskIntegrationBranch.Name(publication.IntegrationBranch);
             var sameTarget = queued.Where(item => string.Equals(
@@ -878,7 +939,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             // recovery reservation on its paths is that owner's to clear.
             var requests = sameTarget.Select(item => item.Request).ToArray();
             var eligible = new HashSet<RemoteDeliveryIntegrationRequest>(
-                _conflictRecovery?.Eligible(requests) ?? requests, ReferenceEqualityComparer.Instance);
+                _conflictRecovery?.Eligible(requests, active: active, recover: TryRecoverReservationOwner) ?? requests, ReferenceEqualityComparer.Instance);
             foreach (var item in sameTarget)
                 await PrecheckAsync(publication, projectQueue, item, eligible.Contains(item.Request)).ConfigureAwait(false);
         }
@@ -994,12 +1055,15 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         lock (_gate)
         {
             var now = DateTimeOffset.UtcNow;
-            if (_projectQueues.TryGetValue(delivery.Request.Project, out var queue)
-                && ReferenceEquals(queue.Current, delivery))
+            if (_projectQueues.TryGetValue(delivery.Request.Project, out var queue))
             {
-                queue.Current = null;
+                if (ReferenceEquals(queue.Current, delivery))
+                {
+                    queue.Current = null;
+                    _board.RecordCompletion(delivery.Request.Project);
+                }
                 queue.Revision++;
-                _board.RecordCompletion(delivery.Request.Project);
+                queue.WakeDrain();
             }
             if (_deliveryReplays.TryGetValue(delivery.DeliveryKey, out var replay)
                 && ReferenceEquals(replay.Completion, delivery.Completion))
@@ -1063,63 +1127,158 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         }
     }
 
+    // Called under _gate. A prechecked delivery is still in flight while
+    // its conflict round is being prepared outside the pending list.
+    private RemoteDeliveryIntegrationRequest[] ActiveDeliveries(string project)
+        => _deliveryReplays.Values.Where(replay => replay.CompletedAtUtc is null
+                && string.Equals(replay.Request.Project, project, StringComparison.OrdinalIgnoreCase))
+            .Select(replay => replay.Request).ToArray();
+
+    private bool TryRecoverReservationOwner(TaskInfo card, string target)
+    {
+        try
+        {
+            if (_pendingIntegration?.Invoke(card) is not { } pending || pending.Request.IntegrationBranch != target
+                || !TryEnqueueUnlessInFlight(pending.Request, discardCompletedReplay: false, out var result,
+                    discardReplayCompletedBefore: pending.Settlement.DiscardCompletedReplay
+                        ? pending.Settlement.RecordedAtUtc : null)
+                || result.IsCompleted)
+                return false;
+            _logger.LogInformation(
+                "remote-delivery-integration reservation owner requeued project={Project} job={JobId} target={Target}",
+                pending.Request.Project, card.Id, target);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "remote-delivery-integration reservation owner recovery failed project={Project} job={JobId}",
+                card.ProjectName, card.Id);
+            return false;
+        }
+    }
+
+    private sealed record ConflictHoldKey(RemoteDeliveryIntegrationRequest Request, string Owner, string Target,
+        string? ReceiptSha, DateTimeOffset ReservedAtUtc);
+
+    private void LogHoldChanges(string project, Dictionary<ConflictHoldKey, DateTimeOffset> previous,
+        Dictionary<ConflictHoldKey, DateTimeOffset> current)
+    {
+        if (previous.Count == current.Count && current.Keys.All(previous.ContainsKey)) return;
+        var pairs = current.Select(item =>
+            $"{item.Key.Request.JobId} held by {item.Key.Owner} on {item.Key.Target} since {item.Value:O}");
+        _logger.LogInformation("remote-delivery-integration conflict holds changed project={Project} holds={Holds}",
+            project, current.Count == 0 ? "none" : string.Join(", ", pairs));
+    }
+
     internal TimeSpan HoldRetryDelay { get; set; } = MonolithTransitionAdapter.IntegrationHoldRecheckInterval;
 
     private sealed class ProjectQueue
     {
         public List<QueuedDelivery> Pending { get; } = [];
+        public TaskCompletionSource Changed { get; private set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void WakeDrain()
+        {
+            Changed.TrySetResult();
+            Changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
         public long Revision { get; set; }
         public bool Running { get; set; }
         public QueuedDelivery? Current { get; set; }
         public DateTimeOffset? CurrentSinceUtc { get; set; }
         public string CurrentActivity { get; set; } = DeliveryIntegrationQueueBoard.Integrating;
-        public Dictionary<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>> Holds { get; set; }
-            = new(ReferenceEqualityComparer.Instance);
-        public DateTimeOffset? HoldsObservedAtUtc { get; set; }
+        public Dictionary<ConflictHoldKey, DateTimeOffset> HoldStarts { get; set; } = new();
     }
 
-    /// <summary>
-    /// Called outside <c>_gate</c>: reservation scans can wait on task folders
-    /// and receipts. Publish only a current snapshot, with the running delivery
-    /// first and the pending deliveries in recovery order.
-    /// </summary>
+    private sealed record QueueAdmission(IReadOnlyList<RemoteDeliveryIntegrationRequest> Eligible,
+        IReadOnlyDictionary<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>> Holds,
+        IReadOnlyList<IntegrationConflictReservationStatus> Reservations, DateTimeOffset ObservedAtUtc);
+
+    private QueueAdmission ReadQueueAdmission(RemoteDeliveryIntegrationRequest[] pending,
+        RemoteDeliveryIntegrationRequest[] active, Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement> tier,
+        Func<TaskInfo, string, bool>? recover = null)
+    {
+        var observedAt = _board.ObservationTime;
+        var holds = new Dictionary<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>>(
+            ReferenceEqualityComparer.Instance);
+        IReadOnlyList<IntegrationConflictReservationStatus> reservations = [];
+        var eligible = _conflictRecovery?.Eligible(pending, (request, blockers) => holds.Add(request, blockers),
+            tier, active, recover, observed => reservations = observed) ?? OrderByTier(pending, tier);
+        return new(eligible, holds, reservations, observedAt);
+    }
+
+    // Receipt and path reads can block on disk and Git. The revision fences publication
+    // against enqueues, completions and changes made while these reads were in flight.
     private void PublishBoard(string project, ProjectQueue queue)
     {
         while (true)
         {
             long revision;
             RemoteDeliveryIntegrationRequest[] pending;
-            Dictionary<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>> holds;
-            DateTimeOffset? holdsObservedAt;
-            var rows = new List<DeliveryIntegrationQueueRow>();
+            RemoteDeliveryIntegrationRequest[] active;
             lock (_gate)
             {
-                if (!_projectQueues.TryGetValue(project, out var active) || !ReferenceEquals(active, queue)) return;
+                if (!_projectQueues.TryGetValue(project, out var current) || !ReferenceEquals(current, queue)) return;
                 revision = queue.Revision;
-                if (queue.Current is { } current)
-                    rows.Add(BoardRow(current.Request, queue.CurrentActivity, queue.CurrentSinceUtc));
-                pending = queue.Pending.OrderBy(item => item, QueuedDeliveryComparer.Instance)
-                    .Select(item => item.Request).ToArray();
-                holds = queue.Holds;
-                holdsObservedAt = queue.HoldsObservedAtUtc;
+                var now = DateTimeOffset.UtcNow;
+                pending = queue.Pending.Where(item => item.NotBeforeUtc <= now)
+                    .OrderBy(item => item, QueuedDeliveryComparer.Instance).Select(item => item.Request).ToArray();
+                active = ActiveDeliveries(project);
             }
 
-            var tier = Tiering(pending);
-            pending = _conflictRecovery?.Order(pending, tier).ToArray() ?? OrderByTier(pending, tier);
-            rows.AddRange(pending.Select(request => BoardRow(request, DeliveryIntegrationQueueBoard.Waiting,
-                request.DeliveredAtUtc) with
-                {
-                    Holds = holds.GetValueOrDefault(request) ?? [],
-                    HoldsObservedAtUtc = holds.ContainsKey(request) ? holdsObservedAt : null,
-                }));
+            QueueAdmission? admission = null;
+            try
+            {
+                admission = ReadQueueAdmission(pending, active, Tiering(pending));
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "remote-delivery-integration board-order-unavailable project={Project}", project);
+            }
             lock (_gate)
             {
-                if (!_projectQueues.TryGetValue(project, out var active) || !ReferenceEquals(active, queue)) return;
+                if (!_projectQueues.TryGetValue(project, out var current) || !ReferenceEquals(current, queue)) return;
                 if (revision != queue.Revision) continue;
-                _board.Publish(project, rows);
+                PublishBoardSnapshot(project, queue, admission);
                 return;
             }
         }
+    }
+
+    private void PublishBoardSnapshot(string project, ProjectQueue queue, QueueAdmission? admission)
+    {
+        var rows = new List<DeliveryIntegrationQueueRow>();
+        var nextHoldStarts = new Dictionary<ConflictHoldKey, DateTimeOffset>();
+        var current = queue.Current;
+        if (current is not null)
+            rows.Add(BoardRow(current.Request, queue.CurrentActivity, queue.CurrentSinceUtc));
+        var eligible = admission?.Eligible ?? [];
+        rows.AddRange(eligible.Where(request => !ReferenceEquals(request, current?.Request))
+            .Select(request => BoardRow(request, DeliveryIntegrationQueueBoard.Waiting, request.DeliveredAtUtc)));
+
+        var admitted = new HashSet<RemoteDeliveryIntegrationRequest>(eligible, ReferenceEqualityComparer.Instance);
+        foreach (var item in queue.Pending.Where(item => !admitted.Contains(item.Request)))
+        {
+            var request = item.Request;
+            var holds = admission?.Holds.GetValueOrDefault(request);
+            rows.Add(BoardRow(request, DeliveryIntegrationQueueBoard.Waiting, request.DeliveredAtUtc) with
+            {
+                Holds = holds?.Select(hold =>
+                {
+                    var key = new ConflictHoldKey(request, hold.Holder, hold.Target, hold.ReceiptDeliverySha, hold.SinceUtc);
+                    var since = queue.HoldStarts.GetValueOrDefault(key, admission!.ObservedAtUtc);
+                    nextHoldStarts[key] = since;
+                    return hold with { HeldSinceUtc = since };
+                }).ToArray() ?? [],
+                HoldsObservedAtUtc = holds is null ? null : admission!.ObservedAtUtc,
+                WaitReason = holds is not null ? null : admission is null
+                    ? "waiting for delivery integration admission" : "waiting to retry delivery integration",
+            });
+        }
+        // An unsuccessful observation cannot establish that a previous hold has ended.
+        if (admission is not null) queue.HoldStarts = nextHoldStarts;
+        _board.Publish(project, rows, admission?.Reservations ?? []);
     }
 
     private static DeliveryIntegrationQueueRow BoardRow(RemoteDeliveryIntegrationRequest request,
@@ -1141,8 +1300,10 @@ public sealed class RemoteDeliveryIntegrationCoordinator
     {
         if (_planTrain is null) return;
         RemoteDeliveryIntegrationRequest[] behind;
+        RemoteDeliveryIntegrationRequest[] active;
         lock (_gate)
         {
+            active = ActiveDeliveries(project);
             behind = projectQueue.Pending.Where(item => item.NotBeforeUtc <= DateTimeOffset.UtcNow)
                 .OrderBy(item => item, QueuedDeliveryComparer.Instance)
                 .Select(item => item.Request)
@@ -1152,7 +1313,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
         }
         behind = behind.Where(request => request.ReviewAttemptId is null || _isAdmissibleDelivery(request)).ToArray();
         var tier = Tiering(behind);
-        behind = _conflictRecovery?.Eligible(behind, tier: tier).ToArray() ?? OrderByTier(behind, tier);
+        behind = _conflictRecovery?.Eligible(behind, tier: tier, active: active).ToArray() ?? OrderByTier(behind, tier);
         if (behind.Length == 0) return;
         lock (_gate)
         {
@@ -1309,7 +1470,7 @@ public sealed class RemoteDeliveryIntegrationCoordinator
             request.PipelineType,
             publicationFence,
             request.ReviewedResultSha,
-            candidate).ConfigureAwait(false);
+            candidate, request).ConfigureAwait(false);
 
         if (result.FailureCode == MergeIntoDevelopRunner.StackedCandidateInvalidated) return result;
         var job = scanner.FindJob(request.JobId, request.WatchPath);

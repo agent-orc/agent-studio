@@ -257,6 +257,19 @@ public sealed class OperatorBatchGateFactSource(BatchGateStore store, BatchGateP
     }
 }
 
+/// <summary>Routes the integration lane's current health alarms to the reserving cards.</summary>
+public sealed class OperatorIntegrationConflictHoldFactSource(PipelineHealthService health) : IOperatorDecisionFactSource
+{
+    public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.IntegrationConflictHold];
+
+    public IReadOnlyList<OperatorDecisionFact> Collect(DateTime nowUtc)
+        => health.ReadIntegrationConflictHoldAlerts().Select(item => new OperatorDecisionFact(
+            OperatorDecisionTypes.IntegrationConflictHold,
+            $"{OperatorDecisionTypes.IntegrationConflictHold}|{item.Project}|{item.Occurrence}",
+            item.Project, item.Alert.ReservingCardKey ?? item.Alert.JobId, $"{item.Alert.Summary}. {item.Alert.Detail}",
+            item.Alert.DetectedAtUtc, [])).ToArray();
+}
+
 /// <summary>
 /// AGT-3792: the gate host health state while the host is unreachable. One
 /// installation-wide fact per outage, naming the waiting batch members and

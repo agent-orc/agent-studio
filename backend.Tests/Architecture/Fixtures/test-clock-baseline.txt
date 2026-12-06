@@ -145,7 +145,7 @@ wall-clock backend.Tests/RegressionRadarServiceTests.cs 5
 wall-clock backend.Tests/RemoteChatWorkBrokerTests.cs 2
 wall-clock backend.Tests/RemoteResultFinalizationServiceTests.cs 4
 wall-clock backend.Tests/RemoteReviewReportEvidenceTests.cs 3
-wall-clock backend.Tests/RemoteRunnerEndToEndTests.cs 44
+wall-clock backend.Tests/RemoteRunnerEndToEndTests.cs 43
 wall-clock backend.Tests/RestoreFromFailedPickupTests.cs 1
 wall-clock backend.Tests/ReviewDecisionLogIndexTests.cs 1
 wall-clock backend.Tests/ReviewDecisionOrchestratorCompletionGateTests.cs 2
@@ -156,7 +156,7 @@ wall-clock backend.Tests/ReviewFailureAttributionPolicyTests.cs 2
 wall-clock backend.Tests/RoadmapAlignmentReviewServiceTests.cs 1
 wall-clock backend.Tests/RunLivenessMonitorTests.cs 4
 wall-clock backend.Tests/RunLogStoreTests.cs 2
-wall-clock backend.Tests/RunPipelineCommitAdvancedRegressionTests.cs 2
+wall-clock backend.Tests/RunPipelineCommitAdvancedRegressionTests.cs 1
 wall-clock backend.Tests/RunbookRehearsalTests.cs 4
 wall-clock backend.Tests/SessionContinuationLedgerStoreTests.cs 2
 wall-clock backend.Tests/SessionEventsTests.cs 9
@@ -471,7 +471,6 @@ fixed-date runner.Tests/CliProtocolNoveltyTests.cs
 fixed-date runner.Tests/DetachedReviewWorkerOptionsTests.cs
 fixed-date runner.Tests/ExecutionOutcomeAdapterTests.cs
 fixed-date runner.Tests/ProcessSignalGuardTests.cs
-fixed-date runner.Tests/RemoteReviewExecutorTests.cs
 fixed-date runner.Tests/RemoteReviewWorkspaceTests.cs
 fixed-date runner.Tests/RemoteTaskRunnerProviderAuthTests.cs
 fixed-date runner.Tests/RemoteTaskRunnerRestartTests.cs

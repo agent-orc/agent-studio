@@ -66,11 +66,13 @@ returns these errors in its JSON `error` field:
 | `401 host-key-required` | The request lacks a valid key for this runner. |
 | `403 host-key-write-access-denied` | A valid read key requested write access. This replaces `write-access-denied` in the local profile. |
 
-The `host-key-required` response also includes `appConnected`. Studio marks the
-host as connected but not ready when the runner reports a missing or invalid
-key and either the App is connected or the host has a key file configured.
-A read key refusal for a coding host also blocks readiness. Check the host key
-shown in the readiness reason and follow the installation steps above.
+The `host-key-required` response also includes `appConnected`, which describes
+the server's App connection. A local runner with `RUNNER_REPOSITORY_KEY_FILE`
+configured reports itself as unready if the server rejects its key. Hosts that
+use their own Git credentials can keep working when the App serves other hosts.
+A read key refusal for a coding host also blocks readiness, including when an
+older local server returns `write-access-denied`. Follow the installation steps
+above to install a key with the required access.
 
 ## Give a host access in a networked profile
 
@@ -82,12 +84,12 @@ Hosts present their service credential, so no key is needed.
   principal may read. To grant write access to an existing coding host, follow
   the [standalone host enrolment procedure](identity-and-project-bootstrap.md#enrol-a-host-principal)
   with the same principal and runner IDs and install the new credential.
-- Monolith: in **Access > Runners > New enrollment code**, choose
-  **Coding – read and push** (`repository.write`) for coding or
-  **Review only – read** (`repository.read`) for review. Access is limited to
-  the chosen projects. The GitHub App issues short-lived repository tokens
-  automatically. To fix an already enrolled runner, use **New credential**
-  in its details and follow the [host installation steps](networked-task-server.md#enroll-a-runner).
+- Monolith: [start enrollment on the host](networked-task-server.md#enroll-a-runner)
+  with purpose `coding` (`repository.write`) or `review` (`repository.read`).
+  Request each project explicitly. The Owner can narrow the list in Access
+  before approving with a second factor. The GitHub App issues short-lived
+  repository tokens automatically. Use **New credential** in the runner's
+  details to rotate the credential of an existing runner.
 
 One-box Compose creates the Task Server's wrapping key on first start. The
 owner can choose **Connect GitHub** without supplying a secret. The key is

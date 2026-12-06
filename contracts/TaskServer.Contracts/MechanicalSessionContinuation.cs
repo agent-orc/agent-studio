@@ -7,7 +7,11 @@ public sealed record MechanicalRoundDelta(
     string DeliverySha,
     IReadOnlyList<string> ConflictPaths,
     string Steer,
-    string VerificationPlan)
+    string VerificationPlan,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? ParentRunId = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? DecisionId = null)
 {
     public const string ConflictVerification =
         "If the preparation lists unresolved paths, check their edits with `git diff --check <integrationSha> -- <resolved paths>`, using the SHA and paths from the record. "

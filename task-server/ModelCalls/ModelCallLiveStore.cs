@@ -11,13 +11,18 @@ internal sealed partial class ModelCallStore
     private const long MaxUtcMs = 253402300799999;
     // Keep live fence groups distinct from the bounded export's run ordinals.
     private const int LiveRunOffset = 100_000;
+    private const int ReviewRunOffset = 1_500_000_000;
 
     internal static void Validate(CodexCallBatch batch)
     {
         if (batch is not { Version: CodexCallBatch.CurrentVersion, Launch: { } launch, Progress: { } progress }
             || !IsHash(launch.StreamId) || !IsReference(launch.ProjectId) || !IsReference(launch.RunId)
             || !IsReference(launch.LeaseId) || !IsReference(launch.InstanceId) || !IsReference(launch.HostId)
-            || launch.Fence is < 1 or > int.MaxValue - LiveRunOffset
+            || launch.Fence is < 1 or >= ReviewRunOffset - LiveRunOffset
+            || launch.ReviewStepId is not null && (!IsReference(launch.ReviewStepId)
+                || launch.ConflictResolution)
+            || launch.ReviewDeliverySha is not null && (launch.ReviewStepId is null
+                || !Matches(launch.ReviewDeliverySha, "[0-9a-f]{40}|[0-9a-f]{64}"))
             || launch.StartedAtMs is < 0 or > MaxUtcMs
             || launch.CliVersion is not null && !Matches(launch.CliVersion, "[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}(?:-[a-z0-9.]{1,20})?")
             || launch.CgroupRef is not null && !IsHash(launch.CgroupRef)
@@ -44,7 +49,8 @@ internal sealed partial class ModelCallStore
                 || (call.Kind, call.ClassificationReason) is not (("work", "work-item") or ("wait", "wait-operation")
                     or ("status", "repeated-status") or ("unknown", "ambiguous"))
                 || new[] { call.PromptTokens, call.CachedInput, call.Output, call.Reasoning }.Any(n => n is < 0 or > 100_000_000)
-                || call.CachedInput > call.PromptTokens || call.Reasoning > call.Output)
+                || call.CachedInput > call.PromptTokens || call.Reasoning > call.Output
+                || !ValidPricingFacts(call.ServiceTier, call.PricingFacts, call.HappenedAtMs, call.PromptTokens, call.CachedInput))
                 throw new ArgumentException("The Codex batch contains an invalid response record.");
             previous = call.Sequence;
         }
@@ -72,20 +78,40 @@ internal sealed partial class ModelCallStore
         {
             await using var connection = await OpenAsync(ct);
             using var transaction = connection.BeginTransaction();
+            var cutoff = await ReadSealedBeforeAsync(connection, transaction, ct, project);
+            if (authority.UntilMs is { } finished && finished + ClockToleranceMs < cutoff
+                && progress.ObservedAtMs < cutoff && batch.Events.All(call => call.HappenedAtMs < cutoff))
+                return new(launch.StreamId, batch.Events.LastOrDefault()?.Sequence ?? 0,
+                    progress.ObservedAtMs, 0, batch.Events.Count, 0);
             var manifest = Digest(new { launch, authority.RunnerId, authority.HostId });
             SqliteCommand Write(string sql, params (string, object?)[] values)
                 => Command(connection, transaction, sql, [("$stream", launch.StreamId), .. values]);
 
+            long sealedThrough = 0;
+            if (launch.StartedAtMs < cutoff)
+            {
+                await using var sealedStream = Write("""
+                    SELECT manifest_hash, through_sequence FROM model_call_stream_seal WHERE id = $stream;
+                    """);
+                await using var saved = await sealedStream.ExecuteReaderAsync(ct);
+                if (await saved.ReadAsync(ct))
+                {
+                    if (saved.GetString(0) != manifest)
+                        throw LiveConflict("The capture stream already has a different launch manifest.");
+                    sealedThrough = saved.GetInt64(1);
+                }
+            }
+
             await using (var register = Write("""
                 INSERT INTO codex_call_stream (id, workspace_id, project_id, run_id, host_id, runner_id,
-                    manifest_hash, cli_version, cgroup_ref, started_ms, received_ms)
-                VALUES ($stream, $workspace, $project, $run, $host, $runner, $manifest, $version, $cgroup, $start, $now)
+                    manifest_hash, cli_version, cgroup_ref, started_ms, received_ms, through_sequence)
+                VALUES ($stream, $workspace, $project, $run, $host, $runner, $manifest, $version, $cgroup, $start, $now, $sealed)
                 ON CONFLICT (id) DO NOTHING;
                 INSERT INTO model_call_import (workspace_id, project_id, fingerprint, first_received_ms, actor_id)
                 VALUES ($workspace, $project, $stream, $now, $runner) ON CONFLICT DO NOTHING;
                 """, ("$workspace", project.WorkspaceId), ("$project", project.ProjectId), ("$run", launch.RunId),
                 ("$host", authority.HostId), ("$runner", authority.RunnerId), ("$manifest", manifest),
-                ("$version", launch.CliVersion), ("$cgroup", launch.CgroupRef), ("$start", launch.StartedAtMs), ("$now", received)))
+                ("$version", launch.CliVersion), ("$cgroup", launch.CgroupRef), ("$start", launch.StartedAtMs), ("$now", received), ("$sealed", sealedThrough)))
                 await register.ExecuteNonQueryAsync(ct);
 
             long through;
@@ -98,12 +124,40 @@ internal sealed partial class ModelCallStore
                 through = saved;
             }
 
+            var run = LiveRunOffset + (int)launch.Fence;
+            if (launch.ReviewStepId is not null)
+            {
+                await using var reviewRun = Write("""
+                    INSERT INTO model_call_review_run(number, attempt_id)
+                    VALUES ((SELECT number + 1 FROM model_call_review_run_watermark WHERE singleton = 1), $attempt)
+                    ON CONFLICT(attempt_id) DO NOTHING;
+                    UPDATE model_call_review_run_watermark SET number = MAX(number,
+                        (SELECT number FROM model_call_review_run WHERE attempt_id = $attempt)) WHERE singleton = 1;
+                    SELECT number FROM model_call_review_run WHERE attempt_id = $attempt;
+                    """, ("$attempt", launch.RunId));
+                run = checked(ReviewRunOffset + Convert.ToInt32(await reviewRun.ExecuteScalarAsync(ct)));
+            }
+
+            if (authority.Provenance is { } provenance)
+            {
+                await using var bind = Write("""
+                    INSERT INTO model_call_provenance(stream_id, provenance_json)
+                    VALUES ($stream, $provenance) ON CONFLICT(stream_id) DO NOTHING;
+                    """, ("$provenance", JsonSerializer.Serialize(provenance)));
+                await bind.ExecuteNonQueryAsync(ct);
+            }
+
             int inserted = 0, duplicate = 0, quarantined = 0, newQuarantined = 0;
             using var insert = new ImportCommands(connection, transaction, project, launch.StreamId, received);
             foreach (var call in batch.Events)
             {
                 ct.ThrowIfCancellationRequested();
                 var eventHash = Digest(call);
+                if (call.Sequence <= sealedThrough && call.HappenedAtMs < cutoff)
+                {
+                    duplicate++;
+                    continue;
+                }
                 if (call.Sequence <= through)
                 {
                     await using var old = Write("""
@@ -126,11 +180,11 @@ internal sealed partial class ModelCallStore
                 if (call.Sequence != through + 1)
                     throw LiveConflict("A capture batch must continue the committed sequence.");
 
-                var result = call.HappenedAtMs > (authority.UntilMs ?? received) + ClockToleranceMs
-                    ? "quarantined"
-                    : await AddLiveCallAsync(connection, transaction, authority, launch, call, insert, ct);
+                var result = call.HappenedAtMs < cutoff ? "expired"
+                    : call.HappenedAtMs > (authority.UntilMs ?? received) + ClockToleranceMs ? "quarantined"
+                    : await AddLiveCallAsync(connection, transaction, authority, launch, run, call, insert, ct);
                 if (result == "inserted") inserted++;
-                else if (result == "duplicate") duplicate++;
+                else if (result is "duplicate" or "expired") duplicate++;
                 else { quarantined++; newQuarantined++; }
                 await using var delivery = Write("""
                     INSERT INTO codex_call_delivery (stream_id, sequence, event_hash, disposition)
@@ -165,11 +219,14 @@ internal sealed partial class ModelCallStore
     }
 
     private async Task<string> AddLiveCallAsync(SqliteConnection connection, SqliteTransaction transaction,
-        CodexCallAuthority authority, CodexCallLaunch launch, CodexCallEvent call, ImportCommands write, CancellationToken ct)
+        CodexCallAuthority authority, CodexCallLaunch launch, int run, CodexCallEvent call, ImportCommands write, CancellationToken ct)
     {
         var project = authority.Project;
         var id = LiveId(project, call.EventKey);
-        var usageHash = Digest(new { call.HappenedAtMs, call.PromptTokens, call.CachedInput, call.Output, call.Reasoning });
+        var counters = new { call.HappenedAtMs, call.PromptTokens, call.CachedInput, call.Output, call.Reasoning };
+        var usageHash = call.ServiceTier is null && EncodeFacts(call.PricingFacts) is null
+            ? Digest(counters)
+            : Digest(new { counters, call.ServiceTier, facts = EncodeFacts(call.PricingFacts) });
         await using (var existing = Command(connection, transaction, """
             SELECT c.task_id, live.usage_hash
               FROM codex_live_call live JOIN model_call c ON c.id = live.call_id WHERE live.call_id = $id;
@@ -180,6 +237,8 @@ internal sealed partial class ModelCallStore
                 return row.GetString(0) == authority.TaskId && row.GetString(1) == usageHash ? "duplicate" : "quarantined";
         }
 
+        if (await IsSealedAliasAsync(connection, transaction, project, call.ResponseAlias, ct))
+            return "expired";
         string? historical = null;
         if (call.ResponseAlias is not null)
         {
@@ -196,13 +255,13 @@ internal sealed partial class ModelCallStore
             }
         }
 
-        var usage = new HistoricalModelCall(authority.Card, LiveRunOffset + (int)launch.Fence, (int)call.Sequence,
+        var usage = new HistoricalModelCall(authority.Card, run, (int)call.Sequence,
             call.HappenedAtMs, 1, call.Kind, call.Model, call.ReasoningLevel,
-            call.PromptTokens, call.CachedInput, call.Output, call.Reasoning);
+            call.PromptTokens, call.CachedInput, call.Output, call.Reasoning,
+            ServiceTier: call.ServiceTier, PricingFacts: call.PricingFacts);
         write.Bind(id, authority.TaskId, usage);
         await write.Insert.ExecuteNonQueryAsync(ct);
-        var (status, nanos, evidence) = ResolvePrice(usage);
-        write.BindPrice(status, nanos, evidence);
+        write.BindPrice(ResolvePrice(usage));
         await write.Revise.ExecuteNonQueryAsync(ct);
         await using var source = Command(connection, transaction, """
             INSERT INTO codex_live_call (call_id, stream_id, fence, session_ref, classification_reason, usage_hash,

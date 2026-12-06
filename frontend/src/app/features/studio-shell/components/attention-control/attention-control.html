@@ -84,6 +84,15 @@
                         } @else {
                           <p class="attention-list__reason" data-testid="attention-row-reason" [attr.title]="item.reason">{{ item.reason }}</p>
                         }
+                        @if (item.enrollmentRequest; as request) {
+                          <p class="attention-list__enrollment">
+                            {{ enrollmentPurpose[request.purpose] }} · {{ request.cores }} cores · {{ enrollmentMemory(request.memoryBytes) }} · {{ request.operatingSystem }}
+                          </p>
+                          <p class="attention-list__enrollment">Projects: {{ request.projects.join(', ') || 'None requested' }}</p>
+                          <p class="attention-list__enrollment">
+                            Code <code>{{ request.comparisonCode }}</code> · Expires {{ enrollmentTime(request.expiresAt) }}
+                          </p>
+                        }
                         @if (item.ownerOptions?.length) {
                           <ul class="attention-list__options" data-testid="attention-owner-options">
                             @for (option of item.ownerOptions; track option.id) {

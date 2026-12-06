@@ -74,7 +74,12 @@ lists. It keys on exact command text and working directory and stores only the
 digest and counters. Codex and Claude Code run the guard through a `PreToolUse`
 Bash hook before the tool starts the command. Codex trusts the exact worker
 hook definition for the session and leaves Bash startup to the CLI. The guard
-waits at most 180 seconds within the provider's 200-second hook budget.
+counts commands without delaying them when the hook environment supplies
+`BASH_ENV` or `ENV`, or when a Codex configuration layer declares a shell
+environment override for those variables. Explicit Codex shell environment
+flags also select counting without delay. Clock-setting forms of `date`
+bypass the delay. The guard waits at most 180 seconds within the provider's
+200-second hook budget.
 Each delayed command gets one notice through the provider's hook context,
 including whether the wait was capped. Interactive chat leaves the guard off.
 
@@ -82,6 +87,9 @@ Runner logs and run completion projections report observed command calls,
 delayed calls and the share of all observed calls that repeated an eligible
 status command inside the interval. The card token summary aggregates the
 counts across measured attempts and includes the original per-attempt counts.
+Legacy runner completion writes the card receipt after checking the attempt's
+fence and before settling the run. A failed receipt write returns HTTP 503 and
+the same completion can retry with the existing lease.
 Historical and disabled runs have no guard measurement.
 
 ## Writable preparation copies
@@ -506,13 +514,36 @@ admits under a host-wide grant lock, then creates the attempt volume and
 container, runs it, flushes the timestamped log, removes the container and
 attempt volume, and verifies that nothing remains. A launch that is over
 budget or on a stale allocation is refused before any runtime call.
-Containers run as uid 10001 with a read-only root, all capabilities dropped,
-`no-new-privileges`, `--restart no`, a tmpfs secret directory, and no runtime
-socket or provider home. Each mounts a writable attempt volume plus the
-versioned npm, NuGet and repository-mirror cache volumes. The entry script
-verifies the exact SHA before the work command runs. A mirror that cannot
-supply that SHA is quarantined and rebuilt. Restart reconciliation removes
-every resource without a live lease and fence, and never starts a container.
+Containers run as an attempt-specific UID with a read-only root, all
+capabilities dropped, `no-new-privileges`, `--restart no`, and a tmpfs secret
+directory. Each mounts one writable attempt volume and read-only, versioned
+repository, npm, NuGet and Playwright seeds scoped to its repository. The entry
+script resolves the active Git generation once, borrows its object directory,
+and verifies the exact SHA. A missing or rejected generation falls back to a
+private fetch. Operator quarantine withdraws the generation from new borrowers
+while retaining its object path for active attempts. Restart reconciliation
+removes attempt resources without a live lease and fence and never starts a
+container.
+Coding and review attempts that opt in with `exportResult` stage a typed
+worker result inside `/work`. Coding also stages result files and a Git delta
+against the verified input commit. The launcher can read the single bounded
+export from an exited container's exact attempt volume using a networkless,
+read-only helper under the attempt UID. The host syncs the export to its
+private spool before deleting the volume. The spool binds host, role, attempt,
+lease, fence, authority epoch and input lineage. An interrupted export resumes
+under the same live authority. Acknowledgement leaves a tombstone so replay
+does not launch the command again.
+
+The coding finalizer checks the patch against a private Git index, verifies the
+resulting tree, and imports it into the prepared platform checkout. Imported
+changes can remove inherited symlinks, and new or modified symlinks are refused
+at the host boundary. The platform's existing Git publication and fenced
+artifact ingest own the write authority and acknowledgement. Review uses its
+existing typed report submission and cleanup. An exported result stays in
+host custody during acknowledgement outages. See the
+[result export canary](../../operations/setup/linux-runner-host.md#verify-fenced-container-result-export)
+for the scope and operator commands.
+
 Role images are digest-pinned in a manifest that keeps the previous digest
 for rollback; the release builds `agent-work` from
 `deploy/work-container/Dockerfile`. `RUNNER_WORK_CONTAINER_MODE` defaults to
@@ -535,9 +566,13 @@ injects a one-repository read token through runtime stdin into the container's
 private tmpfs, and revokes it on teardown. AGT-4448 adds an explicit,
 single-task daemon checkout canary. The broker checks the credential-free
 GitHub HTTPS origin against the project's registered repository. Under the
-live coding lease, the container fetches the prepared input SHA directly into
-its private checkout. The daemon records the SHA, issuance ID, successful
-credential refreshes and deletion. The canary runs a fixed checkout command.
+live coding lease, the container uses the prepared input SHA and recreates the
+work branch with its delivery and integration lineage. The daemon records the
+SHA, lineage, cache states, allocated bytes, timings, issuance ID, credential
+refreshes and deletion. The canary prepares dependencies and runs a fixed
+verification command in the private checkout with the same cache paths and
+project environment. A continuation with an active conflicted index requires
+the original worktree.
 The coding worker and its platform-owned result handoff stay on the existing
 execution path. The Git helper accepts only the claimed GitHub repository path.
 Windows has an encrypted-volume and ACL file
@@ -827,14 +862,17 @@ hosts. Codex user subjects and Claude emails are aliases and require explicit
 Owner confirmation. An unresolved or legacy client uses the provider-wide
 probe group. If an observed identity is unchanged, refreshing the native
 credential updates the generation and retains the account window. If the native
-login still has a generation but exposes no digest, the Owner-confirmed account
-remains bound and the Credentials section reports that the account could not be
-re-checked. The binding follows successive registry generations for the role's
+login on the same runner instance still has a generation but exposes no digest,
+the Owner-confirmed account remains bound and the Credentials section reports
+that the account could not be re-checked. A replacement instance that exposes
+no digest needs registry evidence of the confirmed account for its claimed
+generation. The binding follows successive registry generations for the role's
 active native login, including refreshes without a digest. When the registry
 identifies another account, the same write clears the confirmation and advances
 the binding revision. The role uses the provider-wide probe group while the
-registry generation waits for the Owner's confirmation. A delayed quota claim
-does not replace that generation.
+registry generation waits for the Owner's confirmation. A generationless claim
+leaves a registry-matched pending binding in place. A delayed claim for a
+superseded generation without matching evidence uses the provider-wide probe group.
 
 The quota claim response exposes the canonical `subscriptionKey` used for
 grouping. The runner sends the original claim request's `subscriptionKey`
@@ -3581,9 +3619,15 @@ run `succeeded`; otherwise it is `failed`. The run's `verifies` names the
 target, and `verification` holds the target, the result and one sentence of
 what was observed, which the `verification` step log repeats.
 
-The target host keeps operator-owned scripts at
-`/etc/agent-host/runbooks/<project>/<step>.sh`. The host runs each script with
-`/bin/sh` and no shell text from the repository. It supplies
+At request time Studio hashes the raw bytes of each `deploy/runbooks/<step>.sh`
+at the same commit as the runbook definition. Approval preserves that plan.
+The target host keeps operator-installed copies at
+`/etc/agent-host/runbooks/<project>/<step>.sh`. Before reading secrets or
+starting any step, a Linux host with `bound-runbook-v1` verifies all installed
+copies and seals each verified copy in memory for execution with `/bin/sh`.
+Scripts should use explicit paths for any external dependencies because the
+sealed copies run from descriptor paths. Request a fresh run for approvals
+created before script binding. The host supplies
 `AGENT_STUDIO_PROJECT`, `AGENT_STUDIO_ENVIRONMENT`,
 `AGENT_STUDIO_DESTINATION`, a per-run `AGENT_STUDIO_RUNBOOK_RUN` marker,
 scoped plain variables and named secrets as environment variables. Names that
@@ -3595,7 +3639,7 @@ remaining steps. The host keeps the last 200 lines of each step's stdout and
 stderr, masks every secret value it passed to the script (and each line of a
 multi-line one) before cutting a line to 400 characters, and reports that tail
 with the step result. A non-zero exit, a timeout and a missing script add a
-line that says so; a missing script names the path the host looked for. The
+line that says so. A preflight failure identifies the affected step. The
 control plane applies the credential patterns of `CredentialRedactor` and the
 same bounds again and writes the lines to the step's log before its
 `Operation succeeded.` or `Operation failed.` line. A step times out after nine

@@ -126,6 +126,10 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
         PostStepMode mode, TimeSpan timeout, CancellationToken ct)
     {
         var options = CurrentOptions();
+        var binding = _section == RemoteGateOptions.PrimarySection && request.Sharding?.Part is null
+            ? request.IntegrationHandoff : null;
+        if (binding?.Flight is { } existing)
+            return await WaitForDetachedAsync(existing, request, ct).ConfigureAwait(false);
         _slotUsage.Configure(options.GateSlots);
         var runId = Guid.NewGuid().ToString("N");
         using var dispatch = _slotUsage.TryBeginDispatch(runId)
@@ -144,6 +148,15 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
         var estimate = _durations.Estimate(historyKey);
         _logger.LogInformation("remote_gate_duration_class run_id={RunId} project={Project} class={Class} median_seconds={MedianSeconds} samples={Samples}",
             runId, historyKey, estimate.Class, estimate.Median?.TotalSeconds, estimate.Samples);
+        // AGT-4696: the run budget, and with it the worker deadline, follows the gate's duration class.
+        var budgetKey = GateClassBudgetPolicy.ClassKey(historyKey, request);
+        var budgetEstimate = _durations.Estimate(budgetKey);
+        var classBudget = GateClassBudgetPolicy.Budget(budgetEstimate);
+        var configuredTimeout = timeout;
+        timeout = GateClassBudgetPolicy.RunTimeout(configuredTimeout, budgetEstimate);
+        _logger.LogInformation("remote_gate_class_budget run_id={RunId} project={Project} executor={Executor} level={Level} median_seconds={MedianSeconds} samples={Samples} class_budget_seconds={ClassBudgetSeconds} configured_seconds={ConfiguredSeconds} run_seconds={RunSeconds}",
+            runId, historyKey, request.Executor, request.RequiredTestLevel, budgetEstimate.Median?.TotalSeconds,
+            budgetEstimate.Samples, classBudget?.TotalSeconds, configuredTimeout.TotalSeconds, timeout.TotalSeconds);
         var queue = request.QueueWaitTimeout ?? timeout + infra;
         var overallSeconds = checked((int)Math.Ceiling((queue + timeout + infra * 3 + TimeSpan.FromMinutes(2)).TotalSeconds));
         if (overallSeconds is < 1 or > 86400)
@@ -154,25 +167,34 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
         var remoteCreationAttempted = false;
         try
         {
-            _slotUsage.Queued(runId, historyKey, request.GateId, estimate.Class);
+            _slotUsage.Queued(runId, historyKey, request.GateId, estimate.Class, classBudget);
             long sourcePackKiB = 0;
             var preparationBudget = infra;
             var repository = Path.Combine(local, "source.git");
             var knownTips = new List<string>();
             var warm = false;
-            await Ssh(options, local, "umask 077; mkdir -p -- " + Quote(options.Root + "/cache")
-                + "; git init --bare --quiet -- " + Quote(cache)
-                + "; if git --git-dir=" + Quote(cache) + " fsck --full --no-reflogs --no-progress >/dev/null 2>&1; then "
-                + "if git --git-dir=" + Quote(cache) + " cat-file -e " + Quote(request.ExpectedSha! + "^{commit}")
-                + " 2>/dev/null; then printf 'CACHE_WARM\\n'; fi; "
-                + "else mv -- " + Quote(cache) + " " + Quote(cache + ".corrupt-" + runId)
-                + "; git init --bare --quiet -- " + Quote(cache) + "; fi"
-                + "; rm -rf -- " + Quote(cache + ".corrupt-" + runId)
-                + "; git --git-dir=" + Quote(cache) + " for-each-ref --sort=-committerdate --count=16 --format='%(objectname)' refs/heads/gate-cache",
+            long? cacheWaitMs = null;
+            long? cacheValidationMs = null;
+            var probe = Quote(RemoteGateWorker.SourceProbePrefix + request.ExpectedSha + ":" + cache);
+            // Older workers reject the probe argument. They can still receive a full bundle.
+            await Ssh(options, local, "umask 077; dotnet " + Quote(options.WorkerPath)
+                + " --remote-build-test-gate-worker " + probe + " || printf 'CACHE_PROBE_UNAVAILABLE\\n'",
                 infra, ct, line =>
                 {
                     if (line == "CACHE_WARM") warm = true;
-                    else if (Regex.IsMatch(line, "^[0-9a-f]{40}([0-9a-f]{24})?$")) knownTips.Add(line);
+                    else if (line == "CACHE_PROBE_UNAVAILABLE")
+                    {
+                        warm = false;
+                        knownTips.Clear();
+                        _logger.LogInformation("remote_gate_source_probe_unavailable run_id={RunId}", runId);
+                    }
+                    else if (line.StartsWith("CACHE_WAIT_MS ", StringComparison.Ordinal)
+                        && long.TryParse(line["CACHE_WAIT_MS ".Length..], out var wait))
+                        cacheWaitMs = wait;
+                    else if (line.StartsWith("CACHE_VALIDATION_MS ", StringComparison.Ordinal)
+                        && long.TryParse(line["CACHE_VALIDATION_MS ".Length..], out var validation))
+                        cacheValidationMs = validation;
+                    else if (RemoteBuildTestGateRunner.ValidSha(line)) knownTips.Add(line);
                 });
             var bundle = Path.Combine(local, "source.bundle");
             if (!warm)
@@ -250,11 +272,17 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
             { CachePath = cache, SourceFromCache = warm,
                 GateSlots = options.GateSlots, ProcessorCount = options.ProcessorCount,
                 CachePruneAgeHours = options.CachePruneAgeHours };
-            invocation = invocation with { InstallationId = _runs.InstallationId };
-            await File.WriteAllTextAsync(Path.Combine(local, "request.json"),
-                JsonSerializer.Serialize(invocation, RemoteBuildTestGateRunner.Json), ct);
+            invocation = invocation with
+            {
+                InstallationId = _runs.InstallationId,
+                DetachedIntegration = binding is not null,
+            };
+            var invocationBytes = JsonSerializer.SerializeToUtf8Bytes(invocation, RemoteBuildTestGateRunner.Json);
+            await File.WriteAllBytesAsync(Path.Combine(local, "request.json"), invocationBytes, ct);
+            var deadline = _time.GetUtcNow() + TimeSpan.FromSeconds(overallSeconds + 150) + infra + transferBudget;
             TrackLiveRun(runId);
-            _runs.Record(runId, options.Host, options.Root, request.Project, request.WatchPath);
+            _runs.Record(runId, options.Host, options.Root, request.Project, request.WatchPath,
+                binding is null ? null : deadline + StaleRunFolderAge);
             // SSH can fail after mkdir succeeds on the host. From this point,
             // cleanup must prove the directory is gone before dropping its record.
             remoteCreationAttempted = true;
@@ -286,6 +314,20 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                 + overallSeconds + "s env DOTNET_PROCESSOR_COUNT=" + options.ProcessorCount
                 + " dotnet " + Quote(options.WorkerPath)
                 + " --remote-build-test-gate-worker " + Quote(remote + "/request.json");
+            if (binding is not null)
+            {
+                binding.Bind(invocation, Convert.ToHexStringLower(SHA256.HashData(invocationBytes)),
+                    options, deadline, bundleBytes, transfer.ElapsedMilliseconds);
+                var worker = "test ! -e cancel && test ! -e started && touch started || exit 0; "
+                    + "test \"$(sha256sum request.json | cut -d ' ' -f 1)\" = "
+                    + Quote(binding.Flight!.InvocationDigest) + " && ( " + command + " ); touch exited";
+                // The wrapper releases the SSH session immediately. The marker
+                // and lock prevent a second launch even if that reply is lost.
+                var detached = "cd " + Quote(remote) + " && { nohup flock worker-start.lock sh -c "
+                    + Quote(worker) + " </dev/null >worker.log 2>&1 & }";
+                await Ssh(options, local, detached, infra, ct).ConfigureAwait(false);
+                return await WaitForDetachedAsync(binding.Flight!, request, ct).ConfigureAwait(false);
+            }
             using (var heartbeatStop = CancellationTokenSource.CreateLinkedTokenSource(ct))
             {
                 var heartbeat = RefreshHeartbeatAsync(options, local, remote, infra, heartbeatStop.Token);
@@ -323,27 +365,36 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
             var response = JsonSerializer.Deserialize<RemoteGateResponse>(
                 await File.ReadAllTextAsync(responsePath, ct), RemoteBuildTestGateRunner.Json)
                 ?? throw new InvalidDataException("Remote gate response is empty.");
-            if (_slotUsage.HeldFor(runId) is { } held) _durations.Record(historyKey, held);
+            if (_slotUsage.HeldFor(runId) is { } held)
+            {
+                _durations.Record(historyKey, held);
+                _durations.Record(budgetKey, held);
+            }
             var readySeconds = workerSourceReadyMs < 0 ? (double?)null
                 : (dispatchReady + TimeSpan.FromMilliseconds(workerSourceReadyMs)).TotalSeconds;
             _logger.LogInformation("remote_gate_source_checkout_summary run_id={RunId} bytes={Bytes} ready_seconds={ReadySeconds}",
                 runId, bundleBytes, readySeconds);
+            var stages = new Dictionary<string, long>(response.Result.StageDurationsMs)
+            {
+                ["bundleTransfer"] = transfer.ElapsedMilliseconds,
+                ["bundlePreparation"] = Math.Max(0, (long)dispatchReady.TotalMilliseconds - transfer.ElapsedMilliseconds
+                    - cacheWaitMs.GetValueOrDefault() - cacheValidationMs.GetValueOrDefault()),
+                ["verdictHandBack"] = handBack.ElapsedMilliseconds,
+            };
+            if (cacheWaitMs is { } waitMs)
+                stages["sourceLockWait"] = stages.GetValueOrDefault("sourceLockWait") + waitMs;
+            if (cacheValidationMs is { } validationMs)
+                stages["sourceValidation"] = stages.GetValueOrDefault("sourceValidation") + validationMs;
             return AcceptResponse(response, runId, digest, options.Host, request.Executor,
                 bundleBytes, transfer.Elapsed, readySeconds, includeReady: true)
-                with { GrantedCores = options.ProcessorCount,
-                    StageDurationsMs = new Dictionary<string, long>(response.Result.StageDurationsMs)
-                    {
-                        ["bundleTransfer"] = transfer.ElapsedMilliseconds,
-                        ["bundlePreparation"] = Math.Max(0, (long)dispatchReady.TotalMilliseconds - transfer.ElapsedMilliseconds),
-                        ["verdictHandBack"] = handBack.ElapsedMilliseconds,
-                    } };
+                with { GrantedCores = options.ProcessorCount, StageDurationsMs = stages };
         }
         finally
         {
             _slotUsage.Released(runId);
             try
             {
-                if (remoteCreationAttempted)
+                if (remoteCreationAttempted && binding?.Flight is null)
                 {
                     // Cancellation is a worker-owned marker, not an arbitrary PID
                     // kill. The worker observes it while queued or executing. An
@@ -360,7 +411,19 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                         _logger.LogWarning(exception, "remote_gate_cleanup_pending host={Host} run_id={RunId}", options.Host, runId);
                     }
                 }
-                else if (_runs.ReadAll().Any(record => record.RunId == runId))
+                else if (binding?.Flight is not null && ct.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await Ssh(options, local, "touch -- " + Quote(remote + "/cancel"),
+                            TimeSpan.FromSeconds(10), CancellationToken.None).ConfigureAwait(false);
+                    }
+                    catch (Exception ex) when (ex is IOException or TimeoutException)
+                    {
+                        _logger.LogWarning(ex, "remote_gate_cancel_pending run_id={RunId}", runId);
+                    }
+                }
+                else if (!remoteCreationAttempted && _runs.ReadAll().Any(record => record.RunId == runId))
                     _runs.Remove(runId);
             }
             finally
@@ -369,6 +432,109 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                 DeleteLocalRunFolder(local, runId);
             }
         }
+    }
+
+    private async Task<BuildTestGateResult> WaitForDetachedAsync(IntegrationGateHandoff flight,
+        BuildTestGateRequest request, CancellationToken ct)
+    {
+        var progress = new HashSet<string>(StringComparer.Ordinal);
+        while (true)
+        {
+            var result = await ReadDetachedAsync(flight, request.ExpectedSha!, ct, line =>
+            {
+                if (progress.Add(line)) ReportWorkerLine(line, flight.RunId, flight.Host, request);
+            }).ConfigureAwait(false);
+            if (result is not null)
+            {
+                if (_slotUsage.HeldFor(flight.RunId) is { } held)
+                    _durations.Record(request.Project ?? Path.GetFullPath(request.RepositoryPath), held);
+                return result;
+            }
+            await Task.Delay(TimeSpan.FromSeconds(5), _time, ct).ConfigureAwait(false);
+        }
+    }
+
+    internal void ReleaseHandoffEvidence(IntegrationGateHandoff flight)
+    {
+        if (!IsRunFolderName(flight.RunId) || flight.InstallationId != _runs.InstallationId) return;
+        try { _runs.ReleaseHandoff(flight.RunId); }
+        catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "remote_gate_cleanup_pending run_id={RunId}", flight.RunId);
+        }
+    }
+
+    internal async Task<BuildTestGateResult?> ReadDetachedAsync(IntegrationGateHandoff flight,
+        string expectedSha, CancellationToken ct, Action<string>? progress = null)
+    {
+        var options = CurrentOptions();
+        if (!IsRunFolderName(flight.RunId) || flight.InstallationId != _runs.InstallationId
+            || flight.Host != options.Host || flight.Root != options.Root)
+            throw new IOException("The integration handoff's worker host or installation is unavailable.");
+
+        var remote = options.Root + "/" + flight.RunId;
+        var cwd = Path.GetTempPath();
+        var state = "";
+        var progressCommand = progress is null ? "" : """
+            if [ -f worker.log ]; then grep -E '^REMOTE_GATE_(WAITING|SLOT|ACQUIRED) ' worker.log | tail -n 20; fi;
+            """;
+        try
+        {
+            await Ssh(options, cwd, "if [ ! -d " + Quote(remote) + " ]; then echo LOST; else cd " + Quote(remote)
+                + " && { " + progressCommand
+                + " if [ -f response.json ]; then echo READY; elif [ -f exited ]; then echo LOST; fi; }; fi",
+                TimeSpan.FromSeconds(15), ct, line =>
+                {
+                    if (line is "READY" or "LOST") state = line;
+                    else progress?.Invoke(line);
+                }).ConfigureAwait(false);
+        }
+        catch (Exception ex) when ((ex is IOException or TimeoutException) && _time.GetUtcNow() >= flight.Deadline)
+        {
+            throw new InvalidDataException("The detached worker is unreachable after its run deadline.", ex);
+        }
+        if (state != "READY")
+        {
+            if (state == "LOST" || _time.GetUtcNow() >= flight.Deadline)
+                throw new InvalidDataException("The detached integration worker ended without a verdict.");
+            return null;
+        }
+        var local = Path.Combine(_localRoot, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(local);
+        try
+        {
+            // A replacement may first see an already-written verdict after the deadline.
+            // Give that verdict one bounded download, then retire the handoff if retrieval fails.
+            var transferBudget = TimeSpan.FromMinutes(2);
+            var remaining = flight.Deadline - _time.GetUtcNow();
+            if (remaining > TimeSpan.Zero && remaining < transferBudget)
+                transferBudget = remaining;
+            await Scp(options, local, options.Host + ":" + remote + "/response.json", "response.json",
+                transferBudget, ct).ConfigureAwait(false);
+            var path = Path.Combine(local, "response.json");
+            if (new FileInfo(path).Length > 16 * 1024 * 1024)
+                throw new InvalidDataException("Remote gate response exceeds the evidence limit.");
+            var response = JsonSerializer.Deserialize<RemoteGateResponse>(
+                await File.ReadAllBytesAsync(path, ct).ConfigureAwait(false), RemoteBuildTestGateRunner.Json);
+            if (response?.Result is null || response.InvocationSha256 != flight.InvocationDigest
+                || response.Result.GateId != flight.GateId
+                || !string.Equals(response.Result.ExpectedSha, expectedSha, StringComparison.OrdinalIgnoreCase)
+                || (PreDevelopBuildGate.IsGreen(response.Result)
+                    && !string.Equals(response.Result.TestedSha, expectedSha, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidDataException("The detached verdict does not match the integration candidate and plan.");
+            return AcceptResponse(response, flight.RunId, flight.BundleDigest, options.Host,
+                flight.Executor, flight.BundleBytes, TimeSpan.FromMilliseconds(flight.TransferMs))
+                with { GateRunId = flight.RunId };
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidDataException("The detached worker verdict contains invalid JSON.", ex);
+        }
+        catch (Exception ex) when ((ex is IOException or TimeoutException) && _time.GetUtcNow() >= flight.Deadline)
+        {
+            throw new InvalidDataException("The detached worker verdict could not be retrieved by its run deadline.", ex);
+        }
+        finally { DeleteLocalRunFolder(local, Path.GetFileName(local)); }
     }
 
     private RemoteGateOptions CurrentOptions()
@@ -395,6 +561,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
     {
         if (string.IsNullOrWhiteSpace(_configuration[$"{_section}:SshHost"])) return;
         var records = _runs.ReadAll().Where(record => record.InstallationId == _runs.InstallationId
+            && (record.RetainUntil is null || record.RetainUntil <= _time.GetUtcNow())
             && (record.OwnerProcessInstance == _runs.ProcessInstance
                 ? !LiveRuns.ContainsKey(record.OwnerProcessInstance + ":" + record.RunId)
                 : !_ownerIsAlive(record))).ToList();
@@ -570,6 +737,9 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
             _logger.LogWarning("remote_gate_capacity_warning host={Host} {Detail}", host, line);
         if (line == "REMOTE_GATE_ACQUIRED " + runId)
             request.OnMachineGateAcquired?.Invoke();
+        if (line.StartsWith("REMOTE_GATE_STAGE " + runId + " ", StringComparison.Ordinal)
+            && line[("REMOTE_GATE_STAGE " + runId + " ").Length..].Trim() is { Length: > 0 } stage)
+            _slotUsage.StageStarted(runId, GateStageProgress.Label(stage));
         if (line.StartsWith("REMOTE_GATE_SLOT " + runId + " ", StringComparison.Ordinal))
         {
             var usage = line[("REMOTE_GATE_SLOT " + runId + " ").Length..].Split('/');
@@ -821,8 +991,16 @@ internal sealed record RemoteGateOptions(string Host, string WorkerPath, string 
 /// <summary>Small bounded transport processes; never used to run a local build or test.</summary>
 internal static class RemoteGateProcess
 {
-    internal static async Task RunAsync(string fileName, IReadOnlyList<string> args, string cwd,
+    internal static Task RunAsync(string fileName, IReadOnlyList<string> args, string cwd,
         TimeSpan timeout, CancellationToken ct, Action<string>? output = null)
+        => RunCoreAsync(fileName, args, cwd, timeout, ct, output, throwOnFailure: true);
+
+    internal static Task<int> RunForExitCodeAsync(string fileName, IReadOnlyList<string> args, string cwd,
+        TimeSpan timeout, CancellationToken ct)
+        => RunCoreAsync(fileName, args, cwd, timeout, ct, null, throwOnFailure: false);
+
+    private static async Task<int> RunCoreAsync(string fileName, IReadOnlyList<string> args, string cwd,
+        TimeSpan timeout, CancellationToken ct, Action<string>? output, bool throwOnFailure)
     {
         var start = new ProcessStartInfo(fileName)
         {
@@ -857,8 +1035,9 @@ internal static class RemoteGateProcess
             await process.WaitForExitAsync(bounded.Token);
             await Task.WhenAll(stdout, stderr).WaitAsync(bounded.Token);
             gitSpan?.Complete(process.ExitCode);
-            if (process.ExitCode != 0)
+            if (throwOnFailure && process.ExitCode != 0)
                 throw new IOException(fileName + " exited " + process.ExitCode + ": " + string.Join("\n", diagnostics));
+            return process.ExitCode;
         }
         catch
         {

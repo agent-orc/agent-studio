@@ -60,9 +60,11 @@ public sealed class CodingFinalizationReconciler
             var outbox = OutboxFor(slot, outboxes);
             if (outbox is not null && DurableHandoffRecovery.OwnsFinalization(outbox))
             {
-                if (outbox.Items.Any(item => item.Kind == "completion"
-                        && item.Sequence <= outbox.LastAcknowledgedSequence)
-                    || outbox.Snapshot.FinalHandoffState == "superseded")
+                var completed = outbox.Items.Any(item => item.Kind == "completion"
+                    && item.Sequence <= outbox.LastAcknowledgedSequence);
+                if (completed && outbox.Snapshot.FinalHandoffState == "completed")
+                    WorkContainers.WorkContainerResultSpool.For(slot).Acknowledge();
+                if (completed || outbox.Snapshot.FinalHandoffState == "superseded")
                     await runner.ReleaseSettledAsync(slot, $"outbox state: {outbox.Snapshot.FinalHandoffState}");
                 continue;
             }

@@ -806,13 +806,17 @@ public static class TaskCrudEndpoints
             var run = authority.GetTaskProjection(taskKey).CurrentRunAttempt;
             if (run is not { State: AttemptLifecycleState.Completed, ResultEnvelope: not null, ResultSha: not null })
                 return Results.Conflict(new { code = "content-review-delivery", error = "The current delivery has no completed run to review." });
-            var required = TaskModes.IsConcept(card.Mode) ? "concept-fit" : "requirement-fit";
+            var required = AgentStudio.TaskServer.Contracts.ContentVerdictPolicy.RequiredAspect(TaskModes.IsConcept(card.Mode));
             var currentBrief = BriefVersionStore.ReadCurrent(card.FolderPath);
             var repository = git.ResolveRepoRootForWatchPath(card.WatchPath);
             var settings = projectSettings.Get(card.ProjectName);
-            var oldPlan = authority.GetTaskProjection(taskKey).CurrentReviewAttempt?.Subject.Plan;
-            var plan = plans.Build(card, repository, settings, oldPlan?.IntegrationRef,
-                run.ResultSha, immutableResultRef: run.ResultEnvelope.ImmutableRemoteRef);
+            var projectRecord = projects.FindByStorageLocation(card.WatchPath)
+                ?? projects.FindByIdOrDisplayName(card.ProjectName);
+            var integrationRef = V1ReviewPlaneEndpoints.ResolveBaselineBranch(card, projectRecord, projectSettings).IntegrationRef;
+            var plan = plans.Build(card, repository, settings, integrationRef,
+                run.ResultSha, immutableResultRef: run.ResultEnvelope.ImmutableRemoteRef, ct: ct);
+            if (plan.PublishedPlanWaitReason is { } wait)
+                return Results.Conflict(new { code = AgentStudio.TaskServer.Contracts.ReviewClaimEmptyReasons.PublishedPlanUnavailable, error = wait });
             var full = string.Equals(scope, "full", StringComparison.OrdinalIgnoreCase);
             var commands = full ? plan.Commands.ToArray()
                 : plan.Commands.Where(command => command.Aspect == required).ToArray();

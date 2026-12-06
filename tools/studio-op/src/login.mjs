@@ -156,7 +156,10 @@ export async function login(ctx, options, { wait = sleep, now = () => Date.now()
           ctx.output.protect(body.token);
           const file = path.join(ctx.configDir, SESSION_FILE);
           writePrivateFile(file, `${body.token}\n`);
-          await agentCall(key.endpoint, { operation: 'attach', token: body.token, expiresAt: body.expiresAt, sessionId: body.sessionId, keyExpiresAt: body.keyExpiresAt, baseUrl: ctx.client.base.href });
+          await agentCall(key.endpoint, {
+            operation: 'attach', token: body.token, expiresAt: body.expiresAt, sessionId: body.sessionId,
+            keyExpiresAt: body.keyExpiresAt, bindingKind: body.bindingKind ?? 'memory', baseUrl: ctx.client.base.href,
+          });
           await stopAgent(ctx.configDir);
           writePrivateFile(path.join(ctx.configDir, AGENT_FILE), JSON.stringify({ endpoint: key.endpoint, tokenHash: digest(body.token), thumbprint: key.thumbprint }));
           attached = true;

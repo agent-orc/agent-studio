@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.TaskServer.Diagnostics;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
@@ -5,6 +6,9 @@ using AgentStudio.TaskServer.Recovery;
 using AgentStudio.Tokens;
 using Microsoft.Extensions.Options;
 using System.Text.Json;
+
+if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAssetProbeExit))
+    return runtimeAssetProbeExit;
 
 if (args.Length > 0 && args[0] == "attempt-credentials")
     return await AgentStudio.TaskServer.AttemptCredentials.AttemptCredentialImportCommand.RunAsync(args[1..], default);
@@ -56,7 +60,9 @@ builder.Services
     {
         if (!string.IsNullOrWhiteSpace(configuration["ARCHIVE_PATH"]))
             options.RetentionArchivePath = configuration["ARCHIVE_PATH"];
-    });
+    })
+    .Validate(options => options.ModelCallDetailRetentionDays is >= 30 and <= 365,
+        "TaskServer model call detail retention must be between 30 and 365 days.");
 builder.Services.AddSingleton<TimeProvider>(TimeProvider.System);
 builder.Services.AddSingleton(new HostQuotaCoordinator(
     builder.Configuration.GetValue<int?>("Quota:TtlSeconds") ?? HostQuotaCoordinator.DefaultTtlSeconds));
@@ -87,6 +93,7 @@ builder.Services.AddSingleton<IResultFinalizationSummaryGenerator, ApplicationRe
 builder.Services.AddSingleton<TaskServerStore>();
 builder.Services.AddSingleton<ITokenPricing, TokenEconomyPriceProvider>();
 builder.Services.AddSingleton<ModelCallStore>();
+builder.Services.AddHostedService<ModelCallRetentionService>();
 builder.Services.AddSingleton<ArtifactChunkStore>();
 builder.Services.AddSingleton<AgentStudio.TaskServer.AttemptCredentials.IAttemptRootSecretStore>(services =>
 {
@@ -334,6 +341,16 @@ if (bootstrap.RequiresAuthentication)
             bootstrap.BootstrapReviewRunnerId,
             app.Lifetime.ApplicationStopping,
             role: RunnerCredentialRoles.Review);
+    if (bootstrap.BootstrapIntegrationRunnerAuthenticationToken is not null)
+        await BootstrapPrincipalAsync(
+            store,
+            $"runner:{bootstrap.BootstrapIntegrationRunnerId}",
+            TaskServerPrincipalKinds.Runner,
+            bootstrap.BootstrapIntegrationRunnerAuthenticationToken,
+            bootstrap.BootstrapIntegrationRunnerId,
+            app.Lifetime.ApplicationStopping,
+            repositoryWrite: true,
+            role: RunnerCredentialRoles.Integration);
     if (bootstrap.LegacyRunnerAuthenticationToken is not null)
         await BootstrapPrincipalAsync(
             store,

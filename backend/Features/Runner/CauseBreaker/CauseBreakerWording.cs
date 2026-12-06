@@ -30,6 +30,7 @@ public static class CauseBreakerWording
             "LeaseExpired" => "the review lease expires",
             "ProviderUnauthorized" => "the review provider refuses its credentials",
             "AspectVerdictUnparseable" => "a review aspect returns no readable verdict",
+            "ContentVerdictMissing" => "the content review aspect returns no verdict",
             "" or "Unknown" => "review keeps failing for the same cause",
             _ => $"review keeps failing ({value})",
         };

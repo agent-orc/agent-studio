@@ -133,6 +133,8 @@ public sealed class AccessSecurityMiddleware
             return;
         }
 
+        if (path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase))
+            context.Response.Headers.CacheControl = "no-store";
         // Binding applies before route-specific exemptions, cookies and authorization.
         // A copied terminal session is never admitted through an anonymous route.
         var operatorBearer = ReadBearer(context.Request.Headers.Authorization.FirstOrDefault());
@@ -214,7 +216,8 @@ public sealed class AccessSecurityMiddleware
         }
 
         // These endpoints enforce the bearer and proof themselves. Neither is activity.
-        if (path is OperatorSessionEndpoints.RenewPath or OperatorSessionEndpoints.StatusPath)
+        if (path.Equals(OperatorSessionEndpoints.RenewPath, StringComparison.OrdinalIgnoreCase)
+            || path.Equals(OperatorSessionEndpoints.StatusPath, StringComparison.OrdinalIgnoreCase))
         {
             await _next(context);
             return;
@@ -239,8 +242,6 @@ public sealed class AccessSecurityMiddleware
             return;
         }
         context.Items[AttributionClientIdItem] = context.Request.Headers["X-Client-Id"].FirstOrDefault();
-        if (path.StartsWith("/api/auth", StringComparison.OrdinalIgnoreCase))
-            context.Response.Headers.CacheControl = "no-store";
         var sessionToken = context.Request.Cookies[AccessSecurityStore.SessionCookieName]
                            ?? (SecurityProfiles.IsNetworked(_configuration)
                                ? null
@@ -671,7 +672,9 @@ public sealed class AccessSecurityMiddleware
         // route, which declares the permission only that role adds.
         if (!safeMethod && projected.LegacyRole == StudioRoles.Viewer
             && required.Permission is not (IamPermissions.EnvironmentProductionDeployApprove
-                or IamPermissions.ProjectCardsReview))
+                or IamPermissions.ProjectCardsReview)
+            && !(required.Permission == IamPermissions.MagazineRead
+                && endpoint.Metadata.GetMetadata<AgentStudio.Magazine.MagazineReadRoute>() is not null))
         {
             await Reject(context, 403, "role-denied", "Viewer role is read-only.");
             return;
@@ -1169,7 +1172,7 @@ public sealed class AccessSecurityMiddleware
         string decoded;
         try { decoded = Uri.UnescapeDataString(header); }
         catch (UriFormatException) { decoded = header; }
-        decoded = decoded.Trim();
+        decoded = CredentialRedactor.Redact(decoded.Trim());
         return decoded.Length <= 500 ? decoded : decoded[..500];
     }
 
@@ -1410,7 +1413,8 @@ public sealed class AccessSecurityMiddleware
             return RunnerScopes.Orchestration;
         if (HttpMethods.IsPost(method) && path.Equals("/api/v1/one-shot-jobs/claim", StringComparison.OrdinalIgnoreCase))
             return RunnerScopes.Claim;
-        if (HttpMethods.IsPost(method) && path.Equals("/api/v1/one-shot-jobs/complete", StringComparison.OrdinalIgnoreCase))
+        if (HttpMethods.IsPost(method) && (path.Equals("/api/v1/one-shot-jobs/complete", StringComparison.OrdinalIgnoreCase)
+            || path.Equals("/api/v1/one-shot-jobs/usage", StringComparison.OrdinalIgnoreCase)))
             return RunnerScopes.Completion;
         // Keep the versioned client surface explicit. A service credential must
         // never fall through to browser-session authorization on a new route.
@@ -1418,6 +1422,7 @@ public sealed class AccessSecurityMiddleware
         {
             if (HttpMethods.IsPut(method) && path.EndsWith("/outbox-status", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPut(method) && path.EndsWith("/capabilities", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
+            if (HttpMethods.IsPut(method) && path.EndsWith("/checkout-read-probe", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
             if (HttpMethods.IsPut(method) && path.Split('/').Length == 5) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && (path.EndsWith("/claims", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/review-claims", StringComparison.OrdinalIgnoreCase)
@@ -1464,6 +1469,7 @@ public sealed class AccessSecurityMiddleware
         }
         if (path.StartsWith("/api/v1/integrations/", StringComparison.OrdinalIgnoreCase))
         {
+            if (HttpMethods.IsGet(method) && path.EndsWith("/runtime-readers", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/claims", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/lease/renew", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Lease;
             if (HttpMethods.IsPost(method) && path.EndsWith("/report", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
@@ -1493,6 +1499,7 @@ public sealed class AccessSecurityMiddleware
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/orchestrator-decisions/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/orchestrator-decisions/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/personas/claim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+        if (HttpMethods.IsPost(method) && path.Equals("/api/runner/model-calls/invocations", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/personas/complete", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/logs", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Logs;
         if (HttpMethods.IsPost(method) && path.Equals("/api/runner/events", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Events;
@@ -1588,6 +1595,7 @@ public sealed class AccessSecurityMiddleware
            || path.Equals("/api/v1/studio/auth/invite/accept", StringComparison.OrdinalIgnoreCase)
            || path.Equals("/api/v1/studio/auth/invite/preview", StringComparison.OrdinalIgnoreCase)
            || path.Equals("/api/auth/runner-enroll", StringComparison.OrdinalIgnoreCase)
+           || AgentStudio.TaskServer.Contracts.RunnerEnrollmentRequestProtocol.IsHostPath(path)
            // ES-3: the terminal has no credential yet; the routes throttle and bound themselves.
            || path.Equals(OperatorSignInEndpoints.StartPath, StringComparison.OrdinalIgnoreCase)
            || path.Equals(OperatorSignInEndpoints.PollPath, StringComparison.OrdinalIgnoreCase);
@@ -1624,6 +1632,12 @@ public sealed class AccessSecurityMiddleware
         if (path.Equals("/api/token-pricing/calculate", StringComparison.OrdinalIgnoreCase)
             || path.Equals("/api/token-pricing/what-if", StringComparison.OrdinalIgnoreCase)) return true;
         var parts = path.Split('/', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 6
+            && parts[0].Equals("api", StringComparison.OrdinalIgnoreCase)
+            && parts[1].Equals("v1", StringComparison.OrdinalIgnoreCase)
+            && parts[2].Equals("projects", StringComparison.OrdinalIgnoreCase)
+            && parts[4].Equals("model-calls", StringComparison.OrdinalIgnoreCase)
+            && parts[5].Equals("what-if", StringComparison.OrdinalIgnoreCase)) return true;
         return parts.Length >= 4
                && parts[0].Equals("api", StringComparison.OrdinalIgnoreCase)
                && parts[1].Equals("projects", StringComparison.OrdinalIgnoreCase)
@@ -1810,6 +1824,9 @@ public sealed class AccessSecurityMiddleware
                     return ProjectRouteAddress.Addressed(Uri.UnescapeDataString(contextKey[prefix.Length..].Split('/', 2)[0]));
             return ProjectRouteAddress.WorkspaceWide;
         }
+        if (path.Equals("/api/workspace/model-calls/reports", StringComparison.OrdinalIgnoreCase))
+            return ProjectRouteAddress.DeferredToHandler;
+
         // Magazine routes (MAG-1) name their scope in the segment after
         // /api/magazine. project:{id} addresses that project; the installation
         // and workspace magazines and the list (scope in the query) are checked

@@ -137,6 +137,48 @@ public sealed partial class ModelCallEndpointTests
     }
 
     [Fact]
+    public async Task Codex_ingress_keeps_pricing_facts_and_replays_them_idempotently_after_restart()
+    {
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 29, 6, 0, 0, TimeSpan.Zero));
+        using var directory = new TempDirectory();
+        var ownerToken = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+        var engineToken = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+        string runnerToken, query;
+        CodexCallBatch batch;
+        ModelCallDetail published;
+        await using (var factory = new Factory(directory.Path, ownerToken, engineToken, clock))
+        {
+            var (claim, token, _) = await SeedLiveClaimAsync(factory.Services.GetRequiredService<TaskServerStore>());
+            runnerToken = token;
+            clock.Advance(TimeSpan.FromSeconds(2));
+            var at = clock.GetUtcNow().ToUnixTimeMilliseconds();
+            query = $"/api/v1/projects/{claim.Task!.ProjectId}/model-calls";
+            var facts = new ModelCallPricingFacts(at + 1, new ModelCallCacheWrite(5, "30m", "disjoint"),
+                new ModelCallProviderPoints(3.5m, "codex-credits"));
+            var priced = Response(1, at + 5, 'f') with { ServiceTier = "standard", PricingFacts = facts };
+            batch = new(1, Manifest(claim, at), [priced], new(at + 7, at + 6, 0, null, null, "open"));
+            using var runner = Client(factory, runnerToken);
+            using var owner = Client(factory, ownerToken);
+            Assert.Equal(1, (await SendAsync(runner, batch)).Inserted);
+            var row = Assert.Single((await owner.GetFromJsonAsync<ModelCallWindow>(
+                $"{query}/query?fromMs={at - 1000}&untilMs={at + 60000}&card=AGT-1&run={100_000 + batch.Launch.Fence}"))!.Responses);
+            query = $"{query}/{row.Id}";
+            published = (await owner.GetFromJsonAsync<ModelCallDetail>(query))!;
+            Assert.Equal(facts, published.PricingFacts);
+            Assert.Equal("observed", published.ProviderPointsStatus);
+            Assert.Equal("priced", published.PriceStatus);
+            Assert.Equal("standard", published.Price!.ServiceTier);
+            Assert.Equal("30m", published.Price.CacheWritePolicy);
+        }
+
+        await using var restarted = new Factory(directory.Path, ownerToken, engineToken, clock);
+        using var replayRunner = Client(restarted, runnerToken);
+        using var reader = Client(restarted, ownerToken);
+        Assert.Equal(1, (await SendAsync(replayRunner, batch)).Duplicate);
+        Assert.Equal(published, await reader.GetFromJsonAsync<ModelCallDetail>(query));
+    }
+
+    [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Billable_codex_capture_replays_after_a_lost_ack()
     {
@@ -236,8 +278,9 @@ public sealed partial class ModelCallEndpointTests
         var card = await store.CreateTaskAsync(project.ProjectId,
             new CreateTaskRequest("Ledger probe", State: "2-ready", TaskKey: "AGT-1"), "test", default);
         const string principalId = "runner:" + RunnerId;
-        var issued = await store.CreatePrincipalAsync(new CreatePrincipalRequest(principalId,
-            TaskServerPrincipalKinds.Runner, RunnerId: RunnerId), "test", default);
+        // A coding-role grant needs an owner step-up session; a bootstrap runner principal does not.
+        var credential = "ledger-" + Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+        await store.EnsureBootstrapPrincipalAsync(principalId, TaskServerPrincipalKinds.Runner, credential, RunnerId, default);
         await store.RegisterRunnerAsync(RunnerId,
             new RegisterRunnerRequest(RunnerId, HostId, InstanceId, "1.0.0", TaskServerProtocol.Current,
                 [ReviewCapabilities.CodingExecutor, CapabilityProtocol.CliExecution("codex"),
@@ -246,7 +289,7 @@ public sealed partial class ModelCallEndpointTests
         await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, card.CreatedAt, RunnerId, InstanceId);
         var claim = await store.ClaimAsync(new ClaimRequest(RunnerId, InstanceId), "test", default, principalId);
         Assert.True(claim.Status == "claimed", $"{claim.Status} {claim.PlacementReason}: {claim.Message}");
-        return (claim, issued.Credential!, other.ProjectId);
+        return (claim, credential, other.ProjectId);
     }
 
     private static CodexCallLaunch Manifest(ClaimResponse claim, long at) =>

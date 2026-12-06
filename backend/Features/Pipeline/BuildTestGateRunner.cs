@@ -110,6 +110,9 @@ public sealed record BuildTestGateRequest(
     public bool ReplayAfterOomKill { get; init; }
     /// <summary>Stacked candidates use ordinary host slots and isolated workspaces.</summary>
     public bool StackedIntegration { get; init; }
+
+    internal IntegrationGateHandoffBinding? IntegrationHandoff { get; init; }
+
     /// <summary>Worker-owned persistent repository, serialized by its integration workspace lease.</summary>
     public bool WarmIntegrationWorkspace { get; init; }
     public string? BackendGuardTree { get; init; }
@@ -179,6 +182,8 @@ public sealed record BuildTestGateProcessEvidence
     public IReadOnlyDictionary<string, string> FailureMessages { get; init; } = new Dictionary<string, string>();
     public string? FirstError { get; init; }
     public GateShardHangEvidence? ShardHang { get; init; }
+    /// <summary>AGT-4696: the stage was stopped because it made no progress; an environment failure.</summary>
+    public GateStageStallEvidence? StageStall { get; init; }
     public long OriginalBudgetMs { get; init; }
 
     /// <summary>
@@ -474,6 +479,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
     private readonly Func<CancellationToken, Task<bool>> _composeRenderHost = ComposeRenderHostProbe.IsAvailableAsync;
     internal TimeSpan? ShardIdleBoundForTesting { get; set; }
     internal TimeSpan? ShardCompletedGraceForTesting { get; set; }
+    /// <summary>AGT-4696: the stage stall window; <see cref="GateStageStallWatch.DefaultWindow"/> when unset.</summary>
+    internal TimeSpan? StageStallWindowForTesting { get; set; }
 
     public BuildTestGateRunner(
         ILogger<BuildTestGateRunner> logger,
@@ -1832,7 +1839,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     : process.OomKilled || process.ExitCode != 0 || process.TimedOut || process.Cancelled || process.LaunchError is not null)
             {
                 var kind = shardedKind ?? ClassifyFailure(process);
-                if (process.TimedOut && process.ShardHang is null && findings.Count > 0)
+                if (process.TimedOut && process.ShardHang is null && process.StageStall is null && findings.Count > 0)
                     kind = BuildTestGateFailureKind.Code;
                 if (kind == BuildTestGateFailureKind.Code && !command.BlocksWorkPackage && !process.TimedOut)
                 {
@@ -2091,6 +2098,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             return $"{GateEnvironmentKinds.OomReasonPrefix}{process.Phase} stage `{process.Command}`";
         if (process.ShardHang is { } hang)
             return hang.Summary();
+        if (process.StageStall is { } stall)
+            return stall.Summary();
         var excerpt = FailureOutputExcerpt(process);
         if (process.FailedTestsObserved && process.TimedOut) commandDescription += "; failed tests were observed before cutoff";
         if (process.ViolatedBudget is not null)
@@ -2791,13 +2800,18 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             var timings = new GateTestTiming();
             using var resources = _resourceFactory(process.Id);
             var processClock = Stopwatch.StartNew();
-            var stdoutTask = ReadTestOutputAsync(process.StandardOutput, timings, shardWatch);
-            var stderrTask = ReadTestOutputAsync(process.StandardError, timings, shardWatch);
+            var stallWatch = new GateStageStallWatch(GateStageProgress.Label(command),
+                StageStallWindowForTesting ?? GateStageStallWatch.DefaultWindow);
+            GateStageProgress.Started(command);
+            var stdoutTask = ReadTestOutputAsync(process.StandardOutput, timings, shardWatch, stallWatch);
+            var stderrTask = ReadTestOutputAsync(process.StandardError, timings, shardWatch, stallWatch);
             var measurement = resources.Sample();
+            stallWatch.Check(measurement);
             var timedOut = false;
             var cancelled = false;
             var oomKilled = false;
             GateShardHangEvidence? shardHang = null;
+            GateStageStallEvidence? stageStall = null;
             try
             {
                 var exit = process.WaitForExitAsync(bounded.Token);
@@ -2805,6 +2819,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     ? TimeSpan.FromSeconds(memory is not null && reportPrefix is not null ? 1 : 5)
                     : ShardCompletedGraceForTesting is null ? TimeSpan.FromSeconds(1)
                     : TimeSpan.FromMilliseconds(250);
+                // AGT-4696: sample often enough that the stall watch sees its window.
+                if (stallWatch.Window < resourcePoll * 4) resourcePoll = stallWatch.Window / 4;
                 var oomPoll = HostMemory?.CanWatchOom == true ? TimeSpan.FromMilliseconds(250) : resourcePoll;
                 var lastSample = processClock.Elapsed;
                 while (!exit.IsCompleted)
@@ -2818,6 +2834,14 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     if (shardWatch?.Check(reportDirectory, reportPrefix) is { } hang)
                     {
                         shardHang = hang;
+                        bounded.Cancel();
+                        break;
+                    }
+                    // AGT-4696: a stage without output or CPU progress is killed
+                    // as an environment failure long before the run budget ends.
+                    if (stallWatch.Check(measurement) is { } stall)
+                    {
+                        stageStall = stall;
                         bounded.Cancel();
                         break;
                     }
@@ -2893,19 +2917,24 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             BuildTestGateBudgetEvidence? violatedBudget = null;
             if (timedOut)
             {
-                var consumed = shardHang is null ? elapsedBefore + (completedAt - startedAt)
-                    : TimeSpan.FromMilliseconds(shardHang.StallMs);
-                violatedBudget = shardHang is null
-                    ? NewBudgetEvidence("gate-run", budget.Limit, consumed, phase)
-                    : NewBudgetEvidence("test-shard-hang",
+                var consumed = shardHang is not null ? TimeSpan.FromMilliseconds(shardHang.StallMs)
+                    : stageStall is not null ? TimeSpan.FromMilliseconds(stageStall.StalledMs)
+                    : elapsedBefore + (completedAt - startedAt);
+                violatedBudget = shardHang is not null
+                    ? NewBudgetEvidence("test-shard-hang",
                         shardHang.Kind == "completed report but host still alive"
-                            ? shardWatch!.CompletedGrace : shardWatch!.IdleBound, consumed, phase);
+                            ? shardWatch!.CompletedGrace : shardWatch!.IdleBound, consumed, phase)
+                    : stageStall is not null
+                    ? NewBudgetEvidence(GateStageStallEvidence.Reason, stallWatch.Window, consumed, phase)
+                    : NewBudgetEvidence("gate-run", budget.Limit, consumed, phase);
                 output.AppendLine(
                     $"{fileName} violated {violatedBudget.Name} budget " +
                     $"limit={violatedBudget.LimitMs}ms consumed={violatedBudget.ConsumedMs}ms phase={phase}");
             }
             if (shardHang is not null)
                 output.AppendLine("# " + shardHang.Summary());
+            if (stageStall is not null)
+                output.AppendLine("# " + stageStall.Summary());
             if (cancelled) output.AppendLine($"{fileName} was cancelled");
             int? exitCode = process.HasExited ? process.ExitCode : null;
             var signal = oomKilled ? GateEnvironmentKinds.OomKilled : ResolveTerminationSignal(exitCode, timedOut, cancelled);
@@ -2928,12 +2957,13 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 SlowTests = timings.Slowest,
                 TestReport = timings.Report,
                 ShardHang = shardHang,
+                StageStall = stageStall,
             };
         }
     }
 
     private static async Task<string> ReadTestOutputAsync(StreamReader reader, GateTestTiming timings,
-        GateShardHangWatch? shardWatch = null)
+        GateShardHangWatch? shardWatch = null, GateStageStallWatch? stallWatch = null)
     {
         var text = new StringBuilder();
         while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
@@ -2941,6 +2971,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             text.AppendLine(line);
             timings.Observe(line);
             shardWatch?.Observe(line);
+            stallWatch?.Observe(line);
         }
         return text.ToString();
     }
@@ -2979,6 +3010,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
     internal static BuildTestGateFailureKind ClassifyFailure(BuildTestGateProcessEvidence process)
     {
         if (process.OomKilled) return BuildTestGateFailureKind.Environment;
+        // AGT-4696: a stalled stage never becomes a code verdict, red tests before the stall included.
+        if (process.StageStall is not null) return BuildTestGateFailureKind.Environment;
         var evidence = process.StandardError + "\n" + process.StandardOutput;
         if (evidence.Contains("test envelope attach failed", StringComparison.Ordinal)) return BuildTestGateFailureKind.Environment;
         if (TestEnvelope.CanaryFailed(process.TestReport?.FailedTests

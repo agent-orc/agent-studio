@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Text.Json;
 using AgentRunner;
 using Xunit;
@@ -54,6 +55,33 @@ public sealed class HostAgentSupervisorTests : IDisposable
         Assert.Equal("review-id", state.Roles["review"].RunnerId);
         Assert.Equal(codingRequest.Id, state.Roles["coding"].LegacyDrainId);
         Assert.Equal(reviewRequest.RequestId, state.Roles["review"].LegacyDrainId);
+    }
+
+    [Fact]
+    public async Task A_new_rollout_role_can_start_only_behind_a_standby_barrier()
+    {
+        var config = CreateConfiguration();
+        var stateDir = Path.Combine(_root, "coding-state");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => HostAgentSupervisor.ExecuteAsync(
+            ["prepare-role", config, "coding"], _ => { }, CancellationToken.None));
+        Directory.CreateDirectory(stateDir);
+        var path = HostRoleDrainControl.RequestPath(stateDir, "coding");
+        File.WriteAllText(path, JsonSerializer.Serialize(
+            new HostRoleDrainControl.Request("candidate", SampleTimeUtc, Standby: true),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+
+        for (var attempt = 0; attempt < 2; attempt++)
+            Assert.Equal(0, await HostAgentSupervisor.ExecuteAsync(
+                ["prepare-role", config, "coding"], _ => { }, CancellationToken.None));
+
+        var standby = HostRoleDrainControl.ReadRequest(stateDir, "coding");
+        Assert.Equal("candidate", standby?.Id);
+        Assert.True(standby?.Standby);
+        var state = JsonSerializer.Deserialize<HostAgentState>(
+            File.ReadAllText(Path.Combine(_root, "host-state", "roles.json")),
+            new JsonSerializerOptions(JsonSerializerDefaults.Web))!;
+        Assert.True(state.Roles["coding"].Enabled);
+        Assert.False(state.Roles.ContainsKey("review"));
     }
 
     [Fact]

@@ -809,8 +809,18 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
         Assert.Equal((DecisionActionKinds.Prepare, "review-subject"),
             (frozen.DeterministicAction, frozen.DeterministicTarget));
         var ledger = frozen.Grounds.RunLedger;
-        Assert.Equal((2, 1, 1), (ledger.RawRows, ledger.CountedRows, ledger.ExcludedDuplicateRows));
+        // AGT-4660 records the settled attempt even when its CLI log has no usage.
+        Assert.Equal((3, 2, 1), (ledger.RawRows, ledger.CountedRows, ledger.ExcludedDuplicateRows));
         Assert.Equal(new DecisionTokenUsageV1(10_000, 90_000, 0, 1_000), ledger.Tokens);
+        var settledCard = factory.Services.GetRequiredService<TaskScannerService>().FindJob(card, projectPath)!;
+        using var cardDocument = JsonDocument.Parse(File.ReadAllText(Path.Combine(settledCard.FolderPath, "task.json")));
+        var usageReceipt = cardDocument.RootElement.GetProperty("tokenSummary")
+            .Deserialize<TaskTokenSummary>(TaskJsonFile.ReadOpts)!;
+        var marker = Assert.Single(usageReceipt.Entries, entry =>
+            entry.ParticipantId == $"{TokenUsageHost.RemoteRunnerParticipantPrefix}{lease.Lease.AttemptId}");
+        Assert.Equal(TokenUsageUnpricedReasons.NoUsageReported, marker.UnpricedReason);
+        Assert.Equal((0L, 0L, 0L, 0L),
+            (marker.InputTokens, marker.CacheReadTokens, marker.CacheCreationTokens, marker.OutputTokens));
         Assert.Contains(frozen.Grounds.Facts, fact => fact.Id == "result.sha" && fact.Value == resultSha);
         Assert.DoesNotContain(frozen.Grounds.Facts, fact => fact.Value.Contains("CreateReview"));
 
@@ -1518,7 +1528,8 @@ public sealed class OrchestratorDecisionReceiptTests : IDisposable
             [
                 .. providers.SelectMany(cli => new AdvertisedCapabilityDto[]
                 {
-                    new(CapabilityProtocol.CliExecution(cli), "cli"),
+                    new(CapabilityProtocol.CliExecution(cli), "cli",
+                        Version: cli == "claude" ? ClaudeCliRelease.MinimumVersionForModel(ClaudeCliRelease.Opus55) : null),
                     new(CapabilityProtocol.ProviderAuthentication(cli), "provider-auth", CredentialGeneration: cli + "-login"),
                 }),
                 .. models.Select(model => new AdvertisedCapabilityDto(

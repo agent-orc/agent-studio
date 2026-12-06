@@ -8,11 +8,18 @@ namespace AgentStudio.Operator;
 
 internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publisher, ProjectRegistry projects,
     TaskScannerService scanner, AttemptAuthorityService attempts, OperatorAttentionDismissals dismissals,
-    DecisionDeskPersonSteps personSteps)
+    DecisionDeskPersonSteps personSteps, AccessSecurityStore access)
 {
-    public async Task<OperatorAttentionResponse> Read(HttpContext context, CancellationToken ct)
+    public Task<OperatorAttentionResponse> Read(HttpContext context, CancellationToken ct)
+        => Read(context, installation: false, ct);
+
+    internal Task<OperatorAttentionResponse> ReadInstallationAsync(HttpContext context, CancellationToken ct)
+        => Read(context, installation: true, ct);
+
+    private async Task<OperatorAttentionResponse> Read(HttpContext context, bool installation, CancellationToken ct)
     {
-        if (personSteps.UsesStandalone) return personSteps.StandaloneAttention(context);
+        if (personSteps.UsesStandalone)
+            return WithEnrollments(context, personSteps.StandaloneAttention(context).Items, installation);
         var facts = await publisher.CurrentFactsAsync(ct);
         var registry = projects.List();
         var archived = registry.Where(project => project.Archived)
@@ -27,8 +34,25 @@ internal sealed class OperatorAttentionReadModel(OperatorDecisionPublisher publi
         var open = OperatorAttention.Project(facts, OperatorEndpoints.ReaderFor(context, projects),
             project => !archived.Contains(project), board);
         var hidden = dismissals.Hidden();
-        var items = open.Items.Where(item => !hidden.Contains(item.Id))
-            .Select(item => item with { CanDismiss = !item.RequiresPersonalApproval && CanDismiss(context, item.Project) }).ToArray();
+        var visible = open.Items.Where(item => !hidden.Contains(item.Id))
+            .Select(item => item with { CanDismiss = !item.RequiresPersonalApproval && CanDismiss(context, item.Project) });
+        return WithEnrollments(context, visible, installation);
+    }
+
+    private OperatorAttentionResponse WithEnrollments(HttpContext context, IEnumerable<OperatorAttentionItem> visible, bool installation)
+    {
+        // Device requests contain machine facts and belong only to the Owner's attention list.
+        var enrollments = installation || AccessSecurityEndpoints.FindHuman(context, access, touch: false) is
+            { User.Role: StudioRoles.Owner, Session.SecondFactorEnrollmentOnly: false }
+            ? access.PendingRunnerEnrollmentRequests().Select(request => new OperatorAttentionItem(
+                $"runner-enrollment|{request.Id}", OperatorAttentionItem.RunnerEnrollmentPending, null, null, [],
+                "Compare the request code with the code shown on the host.", request.RequestedAt, [],
+                [new("Host enrollment request", $"/workspace/settings/access?enrollmentRequest={request.Id}")], request.Name)
+            {
+                EnrollmentRequest = request,
+            })
+            : [];
+        var items = enrollments.Concat(visible).ToArray();
         return new(items, items.Length);
     }
 

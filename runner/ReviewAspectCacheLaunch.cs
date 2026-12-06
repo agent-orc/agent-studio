@@ -9,7 +9,7 @@ namespace AgentRunner;
 /// (see <see cref="ReviewAspectInputBudget.Result"/>); <paramref name="OnFirstUsage"/>
 /// fires once, on the first provider usage the CLI streams.
 /// </summary>
-internal sealed record ReviewAspectLaunch(int SharedPrefixLength, Action<RemoteAgentUsage>? OnFirstUsage = null)
+internal sealed record ReviewAspectLaunch(int SharedPrefixLength, Action<RemoteAgentUsage>? OnFirstUsage = null, bool TechnicalRetry = false, string? ReviewDeliverySha = null)
 {
     public static readonly ReviewAspectLaunch Plain = new(0);
 }

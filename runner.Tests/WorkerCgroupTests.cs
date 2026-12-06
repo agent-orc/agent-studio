@@ -223,14 +223,15 @@ public sealed class WorkerCgroupTests : IDisposable
     [InlineData("cpu.max", "210000 150000")]
     [InlineData("memory.max", "67108864")]
     [InlineData("pids.max", "359")]
-    public void Prepared_physical_worker_rechecks_ancestor_ceilings_at_launch(string knob, string value)
+    public void Detached_coding_rechecks_the_prepared_cgroups_ancestor_ceilings_before_start(string knob, string value)
     {
         var role = Path.Combine(_root, "slice", "service");
         Directory.CreateDirectory(role);
         var envelope = WorkerResourceEnvelope.Compute(12, 1, 1) with { CpuQuotaPercent = 150, TasksMax = 360 };
         var limits = new AgentStudio.TaskServer.Contracts.PhysicalLaunchLimits(128L << 20, 360);
         var grant = new AgentStudio.TaskServer.Contracts.PhysicalHostGrant("host", 4, 3, limits);
-        var prepared = WorkerCgroup.TryCreate(role, Path.Combine(_root, "attempt"), "attempt",
+        var workerDirectory = Path.Combine(_root, "attempt");
+        var prepared = WorkerCgroup.TryCreate(role, workerDirectory, "attempt",
             envelope, Ignore, limits, required: true, createDirectory: path =>
             {
                 Directory.CreateDirectory(path);
@@ -242,7 +243,13 @@ public sealed class WorkerCgroupTests : IDisposable
 
         File.WriteAllText(Path.Combine(_root, "slice", knob), value);
 
-        Assert.Equal(grant, Assert.Throws<PhysicalLaunchException>(() => prepared.VerifyEffective(grant)).Grant);
+        var options = RunnerOptionsFixture.WithSlots(1, 1, workDir: _root);
+        // A missing working directory prevents an actual spawn if the ceiling check regresses.
+        var failure = Assert.Throws<PhysicalLaunchException>(() => DurableAgentProcess.Start(
+            options, workerDirectory, Path.Combine(_root, "missing-checkout"), "fixture", _root,
+            physicalGrant: grant, preparedCgroup: prepared));
+        Assert.Equal(grant, failure.Grant);
+        Assert.False(File.Exists(prepared.ProcsPath));
     }
 
     [Fact]
@@ -376,18 +383,25 @@ public sealed class WorkerCgroupTests : IDisposable
     }
 
     [SkippableFact]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
     public void An_unwritable_cgroup_never_costs_the_run_its_worker()
     {
         PlatformGate.RequiresPosixShell();
-        Directory.CreateDirectory(_root);
-        var launch = WorkerCgroup.Wrap(
-            Path.Combine(_root, "missing-subtree", "cgroup.procs"),
+        var delegated = FakeDelegatedRoot("optional");
+        var workerDirectory = Path.Combine(_root, "attempt");
+        var cgroup = WorkerCgroup.TryCreate(delegated, workerDirectory, "optional",
+            WorkerResourceEnvelope.Compute(12, 2, 2), Ignore)!;
+        Directory.CreateDirectory(cgroup.ProcsPath);
+        File.WriteAllText(Path.Combine(cgroup.CgroupDirectory, "cpu.stat"), "usage_usec 0\n");
+        File.WriteAllText(Path.Combine(cgroup.CgroupDirectory, "pids.peak"), "0\n");
+        var launch = WorkerCgroup.LaunchWorker(
             PosixShell.RequirePath(),
-            ["-c", "echo worker-still-ran"]);
+            ["-c", "echo worker-still-ran"], cgroup, workerDirectory);
 
         var start = new ProcessStartInfo
         {
-            FileName = PosixShell.RequirePath(),
+            FileName = launch.FileName,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
@@ -403,6 +417,85 @@ public sealed class WorkerCgroupTests : IDisposable
         Assert.Equal(0, process.ExitCode);
         Assert.Contains("worker-still-ran", output);
         Assert.Contains("worker cgroup attach failed", diagnostics);
+        var observation = WorkerCgroup.ObserveWorker(workerDirectory, process.Id);
+        Assert.Equal(WorkerAttachment.Failed, observation.Attachment);
+        Assert.Equal(new WorkerResourceUsage(0, 0), observation.Usage);
+        Assert.StartsWith("applied=no attachment=failed accounting=measured", observation.Describe());
+    }
+
+    [Fact]
+    public void Worker_accounting_and_pid_bound_attachment_are_independent()
+    {
+        var delegated = FakeDelegatedRoot("optional");
+        var workerDirectory = Path.Combine(_root, "attempt");
+        var cgroup = WorkerCgroup.TryCreate(delegated, workerDirectory, "optional",
+            WorkerResourceEnvelope.Compute(12, 2, 2), Ignore)!;
+        var stat = Path.Combine(cgroup.CgroupDirectory, "cpu.stat");
+        var receipt = Path.Combine(workerDirectory, "worker-cgroup-attachment");
+        File.WriteAllText(receipt, "1234 verified\n");
+        File.WriteAllText(stat, "usage_usec invalid\n");
+
+        var verified = WorkerCgroup.ObserveWorker(workerDirectory, 1234);
+        Assert.Equal(WorkerAttachment.Verified, verified.Attachment);
+        Assert.Null(verified.Usage);
+        Assert.Equal("applied=yes attachment=verified accounting=unavailable", verified.Describe());
+
+        File.WriteAllText(stat, "usage_usec 0\n");
+        var differentPid = WorkerCgroup.ObserveWorker(workerDirectory, 4321);
+        Assert.Equal(WorkerAttachment.Unverified, differentPid.Attachment);
+        Assert.Equal(0d, differentPid.Usage!.CpuSeconds);
+        Assert.StartsWith("applied=no attachment=unverified accounting=measured", differentPid.Describe());
+    }
+
+    [Fact]
+    public void Review_recovery_requires_removal_of_the_dead_generations_leaves_only()
+    {
+        var delegated = FakeDelegatedRoot();
+        var dead = Path.Combine(_root, "dead");
+        var live = Path.Combine(_root, "live");
+        Directory.CreateDirectory(dead);
+        Directory.CreateDirectory(live);
+        var deadParent = WorkerCgroup.PrepareReviewCommands(dead, delegated, Ignore)!;
+        var liveParent = WorkerCgroup.PrepareReviewCommands(live, delegated, Ignore)!;
+        var firstLeaf = AddCommand(deadParent, "first");
+        var busyLeaf = AddCommand(deadParent, "busy");
+        var liveLeaf = AddCommand(liveParent, "running");
+        var canRemoveBusyLeaf = false;
+
+        Assert.False(WorkerCgroup.TryReleaseReviewFor(dead, null, Ignore, out _, delegated, Remove));
+        Assert.Throws<IOException>(() => WorkerCgroup.PrepareReviewCommands(dead, delegated, Ignore));
+        Assert.True(Directory.Exists(busyLeaf));
+        Assert.Equal("0", File.ReadAllText(Path.Combine(liveLeaf, "cgroup.kill")));
+
+        // The orphan exits asynchronously after the first kill request.
+        Assert.Equal("1", File.ReadAllText(Path.Combine(busyLeaf, "cgroup.kill")));
+        canRemoveBusyLeaf = true;
+        Assert.True(WorkerCgroup.TryReleaseReviewFor(dead, null, Ignore, out _, delegated, Remove));
+        Assert.True(WorkerCgroup.TryReleaseReviewFor(dead, null, Ignore, out _, delegated, Remove));
+        Assert.False(Directory.Exists(firstLeaf));
+        Assert.False(Directory.Exists(deadParent));
+        Assert.Equal("0", File.ReadAllText(Path.Combine(liveLeaf, "cgroup.kill")));
+        Assert.NotEqual(deadParent, WorkerCgroup.PrepareReviewCommands(dead, delegated, Ignore));
+
+        static string AddCommand(string parent, string name)
+        {
+            var path = Directory.CreateDirectory(Path.Combine(parent, name)).FullName;
+            File.WriteAllText(Path.Combine(path, "cgroup.kill"), "0");
+            return path;
+        }
+
+        void Remove(string path)
+        {
+            if (path == busyLeaf && !canRemoveBusyLeaf)
+                throw new IOException("The cgroup still holds a process.");
+            var kill = Path.Combine(path, "cgroup.kill");
+            if (File.Exists(kill))
+            {
+                Assert.Equal("1", File.ReadAllText(kill));
+                File.Delete(kill);
+            }
+            Directory.Delete(path);
+        }
     }
 
     [Fact]
@@ -788,6 +881,67 @@ public sealed class WorkerCgroupTests : IDisposable
         finally
         {
             WorkerCgroup.ReleaseFor(workerDirectory);
+        }
+    }
+
+    [SkippableFact]
+    [Trait("Category", "MachineBound")]
+    [Trait("Category", "ReviewFlaky")]
+    [Trait(PlatformGate.TraitName, PlatformGate.Linux)]
+    public async Task Review_recovery_kills_a_reparented_command_helper_outside_the_attempt()
+    {
+        PlatformGate.LinuxOnly("Review command recovery requires Linux cgroup v2");
+        var delegated = WritableDelegatedSubtree();
+        Skip.If(delegated is null, "Requires a dedicated delegated run-*.scope and AGENT_STUDIO_TEST_CGROUP_ROOT.");
+
+        var attempt = Directory.CreateDirectory(Path.Combine(_root, "review")).FullName;
+        var outside = Directory.CreateDirectory(Path.Combine(_root, "outside")).FullName;
+        var parent = WorkerCgroup.PrepareReviewCommands(attempt, delegated, Ignore);
+        try
+        {
+            Assert.NotNull(parent);
+            await WorkerCgroup.RunReviewCommandsAsync(parent, async () =>
+            {
+                using var envelope = WorkerCgroup.PrepareTestCommand(TestEnvelope.EmptyEnvironment, Ignore);
+                Assert.Equal("worker", envelope.CgroupKind);
+                var launch = envelope.Launch("/bin/sh",
+                    ["-c", "cd \"$1\" || exit 1; echo $$; " + DetachedFixtureScript, "helper", outside]);
+                var start = new ProcessStartInfo
+                {
+                    FileName = "/bin/sh",
+                    ArgumentList = { "-c", "\"$@\" || exit; exec sleep 60", "owner", launch.FileName },
+                    RedirectStandardOutput = true,
+                    UseShellExecute = false,
+                    WorkingDirectory = attempt,
+                };
+                foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
+                using var owner = Process.Start(start)!;
+                try
+                {
+                    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                    var commandPid = int.Parse((await owner.StandardOutput.ReadLineAsync(deadline.Token))!);
+                    var helperPid = int.Parse((await owner.StandardOutput.ReadLineAsync(deadline.Token))!);
+                    Assert.True(SpinWait.SpinUntil(() => IsGoneOrZombie(commandPid), TimeSpan.FromSeconds(5)));
+                    owner.Kill();
+                    await owner.WaitForExitAsync(deadline.Token);
+                    Assert.False(IsGoneOrZombie(helperPid));
+                    Assert.Equal(outside, Directory.ResolveLinkTarget($"/proc/{helperPid}/cwd", true)?.FullName);
+                    Assert.True(WorkerCgroup.TryReleaseReviewFor(attempt, null, Ignore, out var killed, delegated));
+                    Assert.True(killed >= 1);
+                    Assert.False(Directory.Exists(parent));
+                    Assert.True(SpinWait.SpinUntil(() => IsGoneOrZombie(helperPid), TimeSpan.FromSeconds(5)));
+                }
+                finally
+                {
+                    if (!owner.HasExited) owner.Kill();
+                    owner.WaitForExit(5_000);
+                }
+                return true;
+            });
+        }
+        finally
+        {
+            WorkerCgroup.TryReleaseReviewFor(attempt, null, Ignore, out _, delegated);
         }
     }
 

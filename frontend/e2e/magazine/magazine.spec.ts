@@ -79,7 +79,22 @@ function articleSummary(scope: string, slug: string, revision: number) {
   }
 }
 
-async function setup(page: Page, edition = { revision: 1 }, path = '/'): Promise<{ revise: () => void }> {
+interface ReaderFixture {
+  user: string;
+  state: Map<string, number>;
+  failNext?: boolean;
+}
+
+async function setup(page: Page, edition = { revision: 1 }, path = '/',
+  reader: ReaderFixture = { user: 'local', state: new Map() }): Promise<{ revise: () => void }> {
+  if (reader.user !== 'local') {
+    await page.route('**/api/auth/status', route => route.fulfill({ json: {
+      profile: 'networked', bootstrapRequired: false, authenticated: true,
+      user: { id: reader.user, username: reader.user, displayName: reader.user, role: 'owner', projects: [] },
+    } }));
+    await page.route('**/api/auth/iam/operator-agents', route => route.fulfill({ json: [] }));
+    await page.route('**/api/auth/sessions', route => route.fulfill({ json: [] }));
+  }
   await page.route('**/api/v1/workspaces*', route => route.fulfill({ json: [workspace] }));
   await page.route('**/api/v1/projects*', route => route.fulfill({ json: [project] }));
   await page.route('**/api/v1/studio/board*', route => route.fulfill({ json: {
@@ -104,15 +119,31 @@ async function setup(page: Page, edition = { revision: 1 }, path = '/'): Promise
     const { revision } = edition;
     const url = new URL(route.request().url());
     const parts = url.pathname.split('/');
+    if (parts[3] === 'owner-notifications') return route.fulfill({ json: { notices: [] } });
     const scope = parts[3] ? decodeURIComponent(parts[3]) : url.searchParams.get('scope') || 'installation';
     const slug = parts[4] ? decodeURIComponent(parts[4]) : 'decisions';
     if (scope === 'project:private') return route.fulfill({ status: 403, json: { message: 'Private title and body' } });
     const currentRevision = slug === zeroSlug || slug === legacySlug ? 1 : revision;
+    const key = (articleSlug: string) => `${reader.user}/${scope}/${articleSlug}`;
+    if (parts[5] === 'read-state' && route.request().method() === 'POST') {
+      if (reader.failNext) {
+        reader.failNext = false;
+        return route.fulfill({ status: 503, json: { error: 'magazine-read-state-unavailable' } });
+      }
+      const { revision: opened } = route.request().postDataJSON() as { revision: number };
+      const seen = Math.max(reader.state.get(key(slug)) ?? 0, opened);
+      reader.state.set(key(slug), seen);
+      return route.fulfill({ json: { revision: seen } });
+    }
     if (parts.length === 3) {
       const articles = scope === `workspace:${workspace.id}`
         ? [articleSummary(scope, securitySlug, revision), articleSummary(scope, legacySlug, 1), articleSummary(scope, zeroSlug, 1)]
         : [articleSummary(scope, scope === 'installation' ? 'decisions' : 'pulse', revision)];
-      return route.fulfill({ json: { scope, articles } });
+      const readState = Object.fromEntries(articles.flatMap(article => {
+        const seen = reader.state.get(key(article.slug));
+        return seen === undefined ? [] : [[article.slug, seen]];
+      }));
+      return route.fulfill({ json: { scope, articles, ...(url.searchParams.has('includeReadState') ? { readState } : {}) } });
     }
     if (parts[5] === 'history') return route.fulfill({ json: { scope, slug, currentRevision, revisions: Array.from({ length: currentRevision }, (_, index) => ({
       revision: currentRevision - index, at: updatedAt, author: index ? oldAuthor : author, title: articleSummary(scope, slug, revision).title,
@@ -312,7 +343,7 @@ test('the Team issue cites a frozen revision and browser Back restores its selec
   const issue = page.getByTestId('weekly-issue');
   await page.getByRole('button', { name: 'weekly-2026-11-23' }).click();
   const link = issue.getByRole('link', { name: 'Security report' });
-  await expect(link).toHaveAttribute('href', `${workspaceMagazine}/${securitySlug}/1`);
+  await expect(link).toHaveAttribute('href', `${workspaceMagazine}/${securitySlug}/1?workspace=ws-demo&issue=weekly-2026-11-23`);
   await link.click();
   await expect(page.getByTestId('magazine-article')).toContainText('Revision 1 of 2');
   await page.goBack();
@@ -342,10 +373,82 @@ test('missing and denied article targets clear the reader and show the same scop
     await expect(page.getByTestId('magazine-view')).not.toContainText(/Security report|title and body/);
   }
   expect(articlePaths.filter(path => path.endsWith('/history'))).toEqual([]);
+  expect(articlePaths.filter(path => path.endsWith('/read-state'))).toEqual([]);
   await page.goBack();
   await expect(unavailable).toBeVisible();
   await page.getByRole('link', { name: /Demo workspace magazine/ }).click();
   await expect(page.getByTestId('magazine-list')).toBeVisible();
+});
+
+test('reading markers follow the account across desktop and phone', async ({ page, browser }) => {
+  mkdirSync(resultDir, { recursive: true });
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+  try {
+    const mobile = await phone.newPage();
+    const edition = { revision: 1 };
+    const state = new Map<string, number>();
+    const desktopReader: ReaderFixture = { user: 'first-reader', state, failNext: true };
+    await page.addInitScript(() => localStorage.setItem('magazine-seen', JSON.stringify({ 'workspace:ws-demo/security-report': 99 })));
+    await setup(page, edition, `/${workspaceMagazine}`, desktopReader);
+    await setup(mobile, edition, `/${workspaceMagazine}`, { user: 'first-reader', state });
+    const marker = (target: Page, label: string) => target.getByTestId(`magazine-entry-${securitySlug}`)
+      .getByText(label, { exact: true });
+    const back = (target: Page) => target.getByRole('link', { name: '← Demo workspace magazine' }).click();
+    const open = async (target: Page, displayed: number, status: number, pinned = false) => {
+      const response = target.waitForResponse(reply => reply.url().endsWith(`/${securitySlug}/read-state`)
+        && reply.request().method() === 'POST');
+      if (pinned) await target.evaluate(hash => { window.location.hash = hash; }, `${workspaceMagazine}/${securitySlug}/1`);
+      else await target.getByTestId(`magazine-entry-${securitySlug}`).click();
+      await expect(target.getByTestId('magazine-article')).toContainText(`Revision ${displayed} of ${edition.revision}`);
+      const acknowledgement = await response;
+      expect(acknowledgement.status()).toBe(status);
+      expect(acknowledgement.request().postDataJSON()).toEqual({ revision: displayed });
+    };
+    const capture = async (label: 'New' | 'Updated') => {
+      for (const [target, theme] of [[page, 'light'], [mobile, 'dark']] as const) {
+        await setTheme(target, theme);
+        await expect(marker(target, label)).toBeVisible();
+        await marker(target, label).scrollIntoViewIfNeeded();
+        await expect(target.locator('html')).toHaveAttribute('data-studio-theme', theme);
+        await target.screenshot({ path: join(resultDir, `magazine-reader-${label.toLowerCase()}-${theme}.png`) });
+      }
+    };
+
+    await capture('New');
+    expect(state.size).toBe(0);
+    await open(page, 1, 503);
+    await back(page);
+    await expect(marker(page, 'New')).toBeVisible();
+    await open(page, 1, 200);
+    await back(page);
+    await mobile.reload();
+    for (const target of [page, mobile]) {
+      await expect(target.getByTestId(`magazine-entry-${securitySlug}`)).toBeVisible();
+      await expect(marker(target, 'New')).toHaveCount(0);
+    }
+
+    edition.revision = 2;
+    await page.reload();
+    await mobile.reload();
+    await capture('Updated');
+    await open(mobile, 1, 200, true);
+    await back(mobile);
+    await expect(marker(mobile, 'Updated')).toBeVisible();
+    await open(mobile, 2, 200);
+    await back(mobile);
+    await page.reload();
+    for (const target of [page, mobile]) {
+      await expect(target.getByTestId(`magazine-entry-${securitySlug}`)).toBeVisible();
+      await expect(marker(target, 'Updated')).toHaveCount(0);
+      await expect(marker(target, 'New')).toHaveCount(0);
+    }
+
+    desktopReader.user = 'second-reader';
+    await page.reload();
+    await expect(marker(page, 'New')).toBeVisible();
+  } finally {
+    await phone.close();
+  }
 });
 
 for (const width of [1280, 390]) {
@@ -422,3 +525,57 @@ async function expectNoOverflow(magazine: Locator): Promise<void> {
   const sizes = await magazine.evaluate(({ scrollWidth, clientWidth }) => ({ scrollWidth, clientWidth }));
   expect(sizes.scrollWidth).toBeLessThanOrEqual(sizes.clientWidth);
 }
+
+test('model usage issue keeps its cutoffs and evidence links visible across revisions', async ({ page }) => {
+  await setup(page);
+  const scope = `workspace:${workspace.id}`;
+  const slug = 'model-usage-day-2026-10-25';
+  const base = {
+    ...baseArticle(scope, slug, 2), kind: 'report', title: 'Model usage · Daily · 2026-10-25',
+    summary: 'Observed model requests, cost, coverage and waiting evidence.', sources: [],
+  };
+  const filter = '/#/workspace/settings/tokens/model-calls&mc=project%3DPROJ-002%26kind%3Dwait%26snapshot%3D5.0';
+  await page.route('**/api/magazine**', route => {
+    const url = new URL(route.request().url());
+    const parts = url.pathname.split('/');
+    if (parts.length === 3 && url.searchParams.get('scope') === scope) {
+      return route.fulfill({ json: { scope, articles: [base] } });
+    }
+    if (parts[4] !== slug) return route.fallback();
+    if (parts[5] === 'history') return route.fulfill({ json: { revisions: [2, 1]
+      .map(revision => ({ revision, at: updatedAt, author, title: base.title })) } });
+    const revision = Number(url.searchParams.get('revision')) || 2;
+    return route.fulfill({ json: {
+      ...base, revision, currentRevision: 2, author, archivedAt: null, revisionAt: updatedAt,
+      body: [
+        `**Revision ${revision} · Preliminary**`, '',
+        'Calendar: Europe/Berlin. UTC window: 2026-10-24 22:00:00Z inclusive to 2026-10-25 23:00:00Z exclusive.',
+        `[Structured snapshot](/api/workspace/model-calls/reports?workspaceId=ws-demo&period=day&date=2026-10-25&revision=${revision})`,
+        '', '## Usage and cost',
+        revision === 1 ? '12 observed requests · 2,150 known tokens · USD unknown priced subtotal.'
+          : '14 observed requests · 2,490 known tokens · USD 0.02 priced subtotal.',
+        'Price coverage is partial. One source was behind cutoff.', '',
+        '## Waiting and repeat evidence',
+        `[Waiting responses](${filter}) · 10 observed waiting responses.`,
+      ].join('\n'),
+    } });
+  });
+
+  await page.goto(`/${workspaceMagazine}/${slug}/1`);
+  const article = page.getByTestId('magazine-article');
+  await expect(article).toContainText('12 observed requests');
+  await expect(article).toContainText('2026-10-25 23:00:00Z');
+  await expect(article.getByRole('link', { name: 'Structured snapshot' })).toHaveAttribute('href', /revision=1$/);
+  await page.getByRole('link', { name: 'Read latest' }).click();
+  await expect(article).toContainText('14 observed requests');
+  await expect(article.getByRole('link', { name: 'Waiting responses' })).toHaveAttribute('href', filter);
+
+  mkdirSync(resultDir, { recursive: true });
+  for (const [width, height] of [[1280, 900], [390, 844]]) {
+    await page.setViewportSize({ width, height });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await page.screenshot({ path: join(resultDir, `model-usage-issue-${width}-${theme}.png`) });
+    }
+  }
+});

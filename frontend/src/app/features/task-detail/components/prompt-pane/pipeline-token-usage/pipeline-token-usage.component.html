@@ -147,6 +147,7 @@
         }
       </div>
     }
+    @if (modelCallsHref(); as link) { <a class="ptu__analysis" [href]="link">Explore model calls for this card</a> }
     @if (analysisProject() && analysisJobId()) {
       <button type="button" class="ptu__analysis" data-testid="pipeline-token-usage-analysis-link"
               (click)="openAnalysis()">Where did this card spend its tokens?</button>

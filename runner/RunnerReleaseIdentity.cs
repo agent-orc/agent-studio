@@ -47,7 +47,6 @@ internal static class RunnerReleaseIdentity
     /// </summary>
     internal const string CommitMarkerFile = "COMMIT";
 
-    internal static string Current { get; } = Resolve(AppContext.BaseDirectory);
 
     /// <summary>
     /// Fully resolved path of the executable this process runs, i.e. the real
@@ -58,12 +57,23 @@ internal static class RunnerReleaseIdentity
     /// </summary>
     internal static string CurrentBinaryPath { get; } = ResolveBinaryPath(Environment.ProcessPath);
 
+    private static string CurrentReleaseDirectory { get; } = Path.GetDirectoryName(
+        Path.GetFileNameWithoutExtension(CurrentBinaryPath) == "agent-host" ? CurrentBinaryPath
+            : ResolveBinaryPath(typeof(RunnerReleaseIdentity).Assembly.Location)) ?? AppContext.BaseDirectory;
+
+    internal static string Current { get; } = Resolve(CurrentReleaseDirectory);
+    internal static Contract.HostBinaryIdentity CurrentBinary { get; } =
+        new(Current, typeof(RunnerReleaseIdentity).Module.ModuleVersionId);
+
     internal static string ResolveBinaryPath(string? processPath)
     {
         if (string.IsNullOrWhiteSpace(processPath)) return "unknown";
         var resolved = Path.GetFullPath(processPath);
         try
         {
+            if (OperatingSystem.IsLinux() && processPath == Environment.ProcessPath
+                && new FileInfo("/proc/self/exe").ResolveLinkTarget(returnFinalTarget: true) is { } executable)
+                return executable.FullName;
             if (new FileInfo(resolved).ResolveLinkTarget(returnFinalTarget: true) is { } file)
                 resolved = file.FullName;
             // A release reached through a symlinked directory keeps its literal
@@ -89,7 +99,7 @@ internal static class RunnerReleaseIdentity
     /// capability heartbeat (AGT-2826), so Execution Hosts can compare a host
     /// against the Stable release instead of only showing an opaque label.
     /// </summary>
-    internal static Contract.RunnerReleaseIdentityDto CurrentIdentity { get; } = Describe(Current);
+    internal static Contract.RunnerReleaseIdentityDto CurrentIdentity { get; } = Describe(Current, releaseDirectory: CurrentReleaseDirectory);
 
     internal static string Resolve(string baseDirectory, string? configured = null)
     {

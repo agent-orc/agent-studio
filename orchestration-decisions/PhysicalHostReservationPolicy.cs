@@ -6,7 +6,7 @@ public enum ReservationRole { Coding, Review, Post, Gate, AuthorCheck }
 
 public sealed record HostReservationOccupancy(
     int Coding, int Review, int Post, int Gates, int LegacyGrantGates, long HalfCores, bool HasActiveMergeGate,
-    long MemoryBytes = 0, long TasksMax = 0, int UnboundedAttempts = 0);
+    long MemoryBytes = 0, long TasksMax = 0, int UnboundedAttempts = 0, bool HasActiveAuthorCheck = false);
 
 public sealed record PhysicalHostReservationDecision(
     HostEnvelopeAdmission Admission, PhysicalHostGrant? Grant = null);
@@ -48,11 +48,13 @@ public static class PhysicalHostReservationPolicy
 
         if (physical)
         {
+            var reserveForAuthorCheck = role == ReservationRole.AuthorCheck
+                || (occupied.HasActiveAuthorCheck && role is ReservationRole.Coding or ReservationRole.Post);
             var reserveForMerge = role == ReservationRole.Gate && gateSubjectKind == GateSubjectKinds.PostMerge
                 && !occupied.HasActiveMergeGate;
-            var shared = SharedSlots(physicalEnrolment, role, occupied, reserveForMerge);
+            var shared = SharedSlots(physicalEnrolment, role, occupied, reserveForMerge || reserveForAuthorCheck);
             return shared.Admitted
-                ? DecidePhysical(capacity!, appliedVersion, role, occupied, reserveForMerge, requestedHalfCores, physicalLaunchReady)
+                ? DecidePhysical(capacity!, appliedVersion, role, occupied, reserveForMerge, requestedHalfCores, physicalLaunchReady, reserveForAuthorCheck)
                 : new(shared);
         }
 
@@ -90,7 +92,8 @@ public static class PhysicalHostReservationPolicy
         HostReservationOccupancy occupied,
         bool reserveForMerge,
         int? requestedHalfCores,
-        bool physicalLaunchReady)
+        bool physicalLaunchReady,
+        bool reserveForAuthorCheck)
     {
         var profile = capacity.PhysicalReservation!;
         if (profile.Resources is not null && !physicalLaunchReady && appliedVersion is null)
@@ -111,12 +114,8 @@ public static class PhysicalHostReservationPolicy
             return Refuse("host-capacity-full",
                 $"Coding slots are full ({occupied.Coding}/{capacity.MaxParallelism}).");
 
-        var protectedReserve = role switch
-        {
-            ReservationRole.AuthorCheck => Math.Max(profile.ReviewHalfCores, profile.GateHalfCores),
-            ReservationRole.Gate when reserveForMerge => profile.GateHalfCores,
-            _ => 0,
-        };
+        var protectedReserve = reserveForAuthorCheck ? Math.Max(profile.GateHalfCores, profile.ReviewHalfCores)
+            : reserveForMerge ? profile.GateHalfCores : 0;
         if (occupied.HalfCores + profile.BridgeGateHalfCores + charge + protectedReserve > profile.CpuHalfCores)
             return Refuse("host-grant-full", $"Physical host '{capacity.HostId}' has insufficient CPU half-cores.");
 
@@ -139,17 +138,16 @@ public static class PhysicalHostReservationPolicy
     }
 
     private static HostEnvelopeAdmission SharedSlots(HostEnrolmentDto? physicalEnrolment,
-        ReservationRole role, HostReservationOccupancy occupied, bool reserveForMerge)
+        ReservationRole role, HostReservationOccupancy occupied, bool reserveSlot)
     {
         if (physicalEnrolment is null) return HostEnvelopeAdmission.Open;
         if (physicalEnrolment.Status == HostEnrolmentStatuses.Removed)
             return HostEnvelopeAdmission.Refused(HostAdmissionReasons.HostRemoved, "Physical host was removed.");
-        var reservedSlots = reserveForMerge || role == ReservationRole.AuthorCheck ? 1 : 0;
-        var slots = occupied.Coding + occupied.Review + occupied.Post + occupied.Gates + reservedSlots;
+        var slots = occupied.Coding + occupied.Review + occupied.Post + occupied.Gates + (reserveSlot ? 1 : 0);
         if (slots >= physicalEnrolment.Envelope.TotalSlots)
             return HostEnvelopeAdmission.Refused(HostAdmissionReasons.SlotBudgetFull,
-                reserveForMerge
-                    ? $"Physical host '{physicalEnrolment.HostId}' must keep a shared slot for merge gates."
+                reserveSlot
+                    ? $"Physical host '{physicalEnrolment.HostId}' must keep a shared slot for protected work."
                     : $"Physical host '{physicalEnrolment.HostId}' shared slot budget is full.");
         var roleCap = role switch
         {

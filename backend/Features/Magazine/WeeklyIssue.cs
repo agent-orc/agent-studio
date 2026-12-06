@@ -47,8 +47,11 @@ public sealed record WeeklyIssue(
 {
     /// <summary>Accepted report articles in lead order; legacy issues hold every workspace head here.</summary>
     public IReadOnlyList<IssueArticle> Articles { get; init; } = [];
-    /// <summary>Reference of the lead report article, or null.</summary>
+    /// <summary>Pinned reference of the lead article, or null.</summary>
     public string? ArticleLead { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal IssueArticle? DailyLead => Kind == "daily" && ArticleLead is not null
+        ? Articles.FirstOrDefault(article => article.Reference == ArticleLead) : null;
     /// <summary>Other workspace articles cited at publication without counting as reports.</summary>
     public IReadOnlyList<IssueArticle> CitedArticles { get; init; } = [];
     public long EditorTokens { get; init; }
@@ -146,7 +149,7 @@ public static class WeeklyIssueComposer
                 r.PublishedAtUtc >= published.AddDays(-7) && r.PublishedAtUtc <= published)
             .Select(r => "Stub report: " + r.PersonaId + " (" + r.Reason + ")"))
             .Order(StringComparer.Ordinal).ToArray();
-        return new WeeklyIssue((daily ? "daily-" : "weekly-") + date.ToString("yyyy-MM-dd"), workspaceId,
+        return new WeeklyIssue(Id(date, daily), workspaceId,
             daily ? "daily" : "weekly", published, start, end, daily ? "Studio Daily" : "Studio Weekly",
             $"{reportIds} personas reported · {count} items", count, lead, sides, decisions,
             daily ? [] : BuildWatch(watch, selected, published), sections,
@@ -154,7 +157,10 @@ public static class WeeklyIssueComposer
             corrections, colophon) { Articles = issueArticles, ArticleLead = issueArticles.FirstOrDefault()?.Reference };
     }
 
-    /// <summary>The monday 07:00 workspace cutoff of an edition date, in UTC.</summary>
+    internal static string Id(DateOnly date, bool daily) => (daily ? "daily-" : "weekly-")
+        + date.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+
+    /// <summary>The 07:00 workspace cutoff of an edition date, in UTC.</summary>
     public static DateTime Cutoff(DateOnly date, TimeZoneInfo zone)
         => TimeZoneInfo.ConvertTimeToUtc(date.ToDateTime(new TimeOnly(7, 0), DateTimeKind.Unspecified), zone);
 

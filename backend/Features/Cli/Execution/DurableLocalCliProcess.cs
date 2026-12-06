@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -11,7 +12,7 @@ internal sealed record DurableLocalCliSpec(
     IReadOnlyList<string> ArgumentList,
     string WorkingDirectory,
     IReadOnlyDictionary<string, string?> Environment,
-    bool RedirectStandardInput);
+    bool RedirectStandardInput, ModelInvocationDelivery? Invocation = null);
 
 internal sealed record DurableLocalCliIdentity(
     int ProcessId,
@@ -87,7 +88,8 @@ internal sealed class DurableLocalCliProcess
             new DurableLocalCliOutputStream(LogPath, ResultPath, ProcessId, stream),
             new UTF8Encoding(false));
 
-    public static DurableLocalCliProcess Start(string workerDirectory, ProcessStartInfo cliStartInfo)
+    public static DurableLocalCliProcess Start(string workerDirectory, ProcessStartInfo cliStartInfo,
+        ModelInvocationDelivery? invocation = null)
     {
         if (Directory.Exists(workerDirectory))
             Directory.Delete(workerDirectory, recursive: true);
@@ -99,7 +101,7 @@ internal sealed class DurableLocalCliProcess
             cliStartInfo.ArgumentList.ToArray(),
             Path.GetFullPath(cliStartInfo.WorkingDirectory),
             cliStartInfo.Environment.ToDictionary(pair => pair.Key, pair => pair.Value),
-            cliStartInfo.RedirectStandardInput);
+            cliStartInfo.RedirectStandardInput, invocation);
         WriteAtomic(
             Path.Combine(workerDirectory, "spec.json"),
             JsonSerializer.Serialize(spec, Json));
@@ -345,6 +347,10 @@ internal sealed class DurableLocalCliProcess
         // parses line by line, not a document.
         await using var logWriter = new StreamWriter(logStream, new UTF8Encoding(false)) { AutoFlush = true };
 
+        using var capture = spec.Invocation is { } invocation
+            ? ModelInvocationPublisher.OpenWorkerCapture(invocation, message => Append("system", message))
+            : null;
+
         void Append(string stream, string text)
         {
             var line = new DurableLocalCliLogLine(
@@ -366,7 +372,12 @@ internal sealed class DurableLocalCliProcess
             if (!child.Start())
                 throw new InvalidOperationException("The durable worker could not start the CLI process.");
 
-            var stdout = PumpLinesAsync(child.StandardOutput, "stdout", Append);
+            capture?.Started();
+            var stdout = PumpLinesAsync(child.StandardOutput, "stdout", (stream, line) =>
+            {
+                capture?.Observe(line);
+                Append(stream, line);
+            });
             var stderr = PumpLinesAsync(child.StandardError, "stderr", Append);
             var stdin = spec.RedirectStandardInput
                 ? PumpInputAsync(directory, child)
@@ -384,6 +395,7 @@ internal sealed class DurableLocalCliProcess
             result = new DurableLocalCliResult(125, DateTime.UtcNow, true, ex.ToString());
         }
 
+        capture?.Finish(result.ExitCode == 0 ? "completed" : "failed");
         WriteAtomic(
             Path.Combine(directory, "result.json"),
             JsonSerializer.Serialize(result, Json));
@@ -555,14 +567,14 @@ internal sealed class DurableLocalCliProcess
 /// <summary>CAR spawner decorator that substitutes the durable worker process.</summary>
 internal sealed class DurableLocalCliProcessSpawner(
     string workerDirectory,
-    Action<Process>? onSpawned = null) : ICliProcessSpawner
+    Action<Process>? onSpawned = null, ModelInvocationDelivery? invocation = null) : ICliProcessSpawner
 {
     public DurableLocalCliProcess? Worker { get; private set; }
     public Process? SpawnedProcess { get; private set; }
 
     public CliSpawn Spawn(ProcessStartInfo startInfo)
     {
-        var worker = DurableLocalCliProcess.Start(workerDirectory, startInfo);
+        var worker = DurableLocalCliProcess.Start(workerDirectory, startInfo, invocation);
         Worker = worker;
         try
         {

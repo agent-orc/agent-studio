@@ -10,6 +10,10 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static TimeSpan? ReviewLeaseRecoveryDelay(int retriesSpent, int retryBudget,
+        bool previouslyExpired, IReadOnlyList<TimeSpan> retryBackoff)
+        => ReviewLeaseExpiryPolicy.RecoveryDelay(retriesSpent, retryBudget, previouslyExpired, retryBackoff);
+
     internal static bool IsInstallationAssignment(string creationSource)
         => AssignmentCardPolicy.IsAssignment(creationSource);
 
@@ -95,9 +99,12 @@ public static class MonolithTransitionAdapter
         => IntegrationConflictPolicy.Precheck(facts);
     public static bool IntegrationConflictRetry(bool deliveryChanged, bool targetChanged, bool pathsChanged)
         => IntegrationConflictPolicy.MayRetry(deliveryChanged, targetChanged, pathsChanged);
-    public static IEnumerable<IntegrationRecoveryReservation> IntegrationConflictBlockers(string card, string target, DateTimeOffset at,
+    public static IReadOnlyList<string> IntegrationConflictReservationPaths(IReadOnlyList<string> paths,
+        IReadOnlySet<string>? registeredPaths = null)
+        => IntegrationConflictPolicy.ReservationPaths(paths, registeredPaths);
+    public static IEnumerable<IntegrationRecoveryReservation> IntegrationConflictBlockers(string card, string target, DateTimeOffset at, DateTimeOffset now,
         IReadOnlyList<string>? paths, IReadOnlyList<IntegrationRecoveryReservation> reservations)
-        => IntegrationConflictPolicy.BlockingReservations(card, target, at, paths, reservations);
+        => IntegrationConflictPolicy.BlockingReservations(card, target, at, now, paths, reservations);
     public static DateTimeOffset IntegrationConflictOrder(string card, string target, DateTimeOffset at,
         IReadOnlyList<IntegrationRecoveryReservation> reservations)
         => IntegrationConflictPolicy.OrderAt(card, target, at, reservations);
@@ -106,6 +113,13 @@ public static class MonolithTransitionAdapter
         => IntegrationQueuePriorityPolicy.Place(card, holdsConflictReservation, redDevelop);
     public static int IntegrationQueueRank(IntegrationQueueClass placement, bool redRepairWaiting)
         => IntegrationQueuePriorityPolicy.Rank(placement, redRepairWaiting);
+
+    internal static ConflictClaimAction ClaimIntegrationConflict(ConflictOwner? owner, ConflictOwner claimant,
+        bool previousAttemptRetired, bool hasPublication, bool usesRecordedResolution)
+        => IntegrationConflictPolicy.Claim(owner, claimant, previousAttemptRetired, hasPublication, usesRecordedResolution);
+
+    internal static bool OwnsIntegrationConflict(ConflictOwner? owner, string cardId, string attemptId, long fence)
+        => IntegrationConflictPolicy.Owns(owner, cardId, attemptId, fence);
 
     public static int DispatchWaveOrder(int requested, int allocated, string? wave)
         => DispatchWavePolicy.InitialOrder(requested, allocated, wave);
@@ -718,6 +732,9 @@ public static class MonolithTransitionAdapter
 
     public static bool ReviewCheckoutFailedOnHost(string? classification, string? failedHost, string claimingHost)
         => ReviewCheckoutRetryPolicy.FailedOnHost(classification, failedHost, claimingHost);
+
+    public static bool ReviewCheckoutRetryExcludesHost(DateTime? lastFailureOnHostAt, DateTime? checkoutReadProbeIssuedAt)
+        => ReviewCheckoutRetryPolicy.ExcludesHost(lastFailureOnHostAt, checkoutReadProbeIssuedAt);
 
     public static ReviewInfrastructureRepeatDiagnosis? ReviewInfrastructureRepeatPolicyDiagnose(IReadOnlyList<ReviewInfrastructureAttemptFact> chainOldestFirst, string? plannedIntegrationRef)
         => ReviewInfrastructureRepeatPolicy.Diagnose(chainOldestFirst, plannedIntegrationRef);

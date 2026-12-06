@@ -153,12 +153,13 @@ and an integration screenshot to `networked-project-checkout/`.
 
 Run `npm --prefix frontend run e2e -- e2e/settings/run-host-enrollment.spec.ts`.
 The `run-host` profile is a fresh networked monolith over HTTPS with a private
-encryption key, so the Owner can seal a second factor. The browser issues a
-run host code from Hosts > Add host > Run host (deploy). The test enrolls with
-that code and makes one deploy claim with the run host credential. Hosts must
-then list the run host online, with no "Not enrolled" tag. With
-`JOB_RESULTS_DIR` set, it writes light and dark wizard and Hosts screenshots to
-`run-host-enrollment/`.
+encryption key, so the Owner can seal a second factor. Hosts > Add host > Run
+host (deploy) prepares the approval command. The test starts that request with
+the real host binary, follows Needs you to Access, and approves with a recovery
+code. The host writes its credential privately and makes an authenticated
+deploy claim. Hosts then lists it online. With `JOB_RESULTS_DIR` set, the spec
+writes Access and attention captures in both themes at desktop and phone
+widths under `run-host-enrollment/`.
 
 ### Product card detail check
 

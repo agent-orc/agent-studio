@@ -9,6 +9,7 @@ public sealed record InstallationDutySnapshot(string Duty, string Principal, Mea
     string Trigger, string CoverageStatus, IReadOnlyList<string> CoverageGaps, DateTime NextRunUtc,
     IReadOnlyList<MeasurementSnapshot> Goals, IReadOnlyList<InstallationFinding> Findings)
 {
+    public InstallationDecisions? Decisions { get; init; }
     public WardenHosts? Hosts { get; init; }
     public WardenSecurityBackup? SecurityBackup { get; init; }
     public IReadOnlyList<WardenHandoff> Handoffs { get; init; } = [];
@@ -29,6 +30,7 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
 
     internal static string? Role(string duty) => duty switch
     {
+        InstallationMeasurements.Decisions => InstallationAssignments.Chief,
         InstallationMeasurements.Efficiency => InstallationMeasurements.CostRole,
         InstallationMeasurements.Integration => InstallationMeasurements.QualityRole,
         InstallationMeasurements.Hosts or InstallationMeasurements.SecurityBackup => InstallationMeasurements.OperationsRole,
@@ -54,15 +56,20 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
             {
                 row.Key, row.WindowEndUtc, row.CreatedAtUtc, row.InstallationDuty!.CoverageStatus, row.InstallationDuty.Research, row.InstallationDuty.Handoffs,
             }),
-            nextRunUtc = active is null ? (DateTime?)null : duty == InstallationMeasurements.Hosts
-                ? InstallationOperationsDuty.Slot(clock.GetUtcNow().UtcDateTime).Add(InstallationOperationsDuty.Interval)
-                : Next(MeasurementPeriod.DailyCutoff(clock.GetUtcNow().UtcDateTime)),
+            nextRunUtc = active is null ? (DateTime?)null : NextRun(duty, clock.GetUtcNow().UtcDateTime),
             catalogue = InstallationMeasurements.Catalogue.Where(rule => rule.Owner == role &&
                 (duty != InstallationMeasurements.Hosts || rule == InstallationMeasurements.HostCoverage) &&
                 (duty != InstallationMeasurements.SecurityBackup || rule != InstallationMeasurements.HostCoverage)),
             rollIn = "GP-D1 B, GP-D2 B, GP-D3 B, GP-D4 B, GP-D5 B, GP-D6 B",
         };
     }
+
+    internal static DateTime NextRun(string duty, DateTime now) => duty switch
+    {
+        InstallationMeasurements.Decisions => InstallationChiefOfStaff.Hour(now).AddHours(1),
+        InstallationMeasurements.Hosts => InstallationOperationsDuty.Slot(now).Add(InstallationOperationsDuty.Interval),
+        _ => Next(MeasurementPeriod.DailyCutoff(now)),
+    };
 
     internal async Task SweepAsync(DateTime now, CancellationToken ct)
     {

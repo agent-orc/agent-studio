@@ -6,7 +6,7 @@ import { DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, HostListener, computed, effect, inject, input, output, signal, type WritableSignal } from '@angular/core';
 import { take } from 'rxjs';
-import { hostStateLabel, hostStateTone, metric, ratio, type OperationsLogResult, type OperationsTrace, type OperationsSpan, type ProjectOperations } from './project-operations.model';
+import { hostStateLabel, hostStateTone, metric, ratio, type IntegrationConflictReservation, type OperationsLogResult, type OperationsTrace, type OperationsSpan, type ProjectOperations } from './project-operations.model';
 import { OperationsTrendComponent } from '../operations-trend/operations-trend';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { studioProjectSlug } from '../../../../services/studio-project-slug.util';
@@ -42,6 +42,7 @@ export class ProjectOperationsComponent {
   readonly error = signal<string | null>(null);
   readonly afterMergeRuns = signal<AfterMergeRun[]>([]);
   readonly afterMergeError = signal(false);
+  readonly conflictReservations = signal<readonly IntegrationConflictReservation[]>([]);
   readonly pendingWindow = signal<{ starved: boolean; openedAtUtc: string; admissionReason: string } | null>(null);
   readonly selectedEnvironment = signal('');
   readonly since = signal('');
@@ -83,6 +84,14 @@ export class ProjectOperationsComponent {
   load(project: string): void {
     this.loadCoverage(project);
     const generation = ++this.readGeneration;
+    this.conflictReservations.set([]);
+    this.http.get<{ integrationConflictReservations?: readonly IntegrationConflictReservation[] }>(
+      `/api/projects/${encodeURIComponent(project)}/pipeline-health`).pipe(take(1)).subscribe({
+      next: value => {
+        if (generation === this.readGeneration) this.conflictReservations.set(value.integrationConflictReservations ?? []);
+      },
+      error: () => { /* Keep Operations available when pipeline health cannot be read. */ },
+    });
     this.pendingWindow.set(null);
     this.http.get<{ project: string; pendingWindow?: { starved: boolean; openedAtUtc: string; admissionReason: string } }[]>(
       '/api/develop-states').pipe(take(1)).subscribe({

@@ -2,14 +2,15 @@
   "schemaVersion": 1,
   "id": "global-personas",
   "title": "Global personas",
-  "summary": "Four existing roles take responsibility for installation duties, Owner assignments and measurable goals. The first slice takes model discovery through qualification, scoped route adoption and rollback evidence.",
+  "summary": "Four installation roles retain the AGT-4377 charter. A workspace Steering persona owns the versioned build and gate process of a named project through ordinary cards and measured outcomes.",
   "entrypoint": "index.html",
   "status": "decided",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-28T12:43:39Z",
+  "updatedAt": "2026-12-06T15:46:59Z",
   "sourceTaskKeys": [
-    "AGT-4377"
+    "AGT-4377",
+    "AGT-4710"
   ],
   "relatedTaskKeys": [
     "AGT-3958",
@@ -24,218 +25,154 @@
     "AGT-4304",
     "AGT-4310",
     "AGT-4351",
-    "AGT-4352"
+    "AGT-4352",
+    "AGT-4056",
+    "AGT-4698",
+    "AGT-4706",
+    "AGT-4709"
   ],
   "openDecisions": [
     {
-      "id": "GP-D1",
-      "decisionId": "GP-D1",
-      "title": "Installation roster",
-      "question": "Which roles should have installation scope?",
+      "id": "GP-D7",
+      "decisionId": "GP-D7",
+      "title": "Undeclared stage resources",
+      "question": "How should the gate admit older projects without resource declarations?",
       "options": {
-        "A": "One installation supervisor",
-        "B": "Four existing catalogue roles with installation instances",
-        "C": "Promote every specialist"
+        "A": "Require declarations before the project can run",
+        "B": "Use exclusive host-memory admission for undeclared stages during migration",
+        "C": "Use a fixed shared reservation for undeclared stages"
       },
       "recommended": "B",
-      "recommendation": "B. Four existing catalogue roles with installation instances",
-      "rationale": "Four bounded roles with existing charters. Start with the Cost controller and add roles as their duties land.",
+      "recommendation": "B. Use exclusive host-memory admission for undeclared stages during migration",
+      "rationale": "Preserve legacy command resolution and serialize undeclared gate stages on the host. A malformed declaration gets a typed refusal. Migrate known declarations in the same release as the classifier removal.",
       "status": "open"
     },
     {
-      "id": "GP-D2",
-      "decisionId": "GP-D2",
-      "title": "Model roll-in authority",
-      "question": "What may the model watch change after comparing a candidate?",
+      "id": "GP-D8",
+      "decisionId": "GP-D8",
+      "title": "Steering grant",
+      "question": "What authority should the Owner be able to activate for a named project area?",
       "options": {
-        "A": "Require a person for every change",
-        "B": "Time-box an exact rollbackable route grant after seven days of shadow evidence",
-        "C": "Allow general route mutations"
+        "A": "Observation and human-authored cards only",
+        "B": "Scoped T1 card creation and steering through the normal pipeline",
+        "C": "Direct writes to project settings or repositories"
       },
       "recommended": "B",
-      "recommendation": "B. Time-box an exact rollbackable route grant after seven days of shadow evidence",
-      "rationale": "Use a narrow live grant. Default to recommendation until the Owner grants it after shadow.",
+      "recommendation": "B. Scoped T1 card creation and steering through the normal pipeline",
+      "rationale": "Permit scoped card creation and feedback after Owner activation. Enforce path and budget limits, accountable authorship, ordinary gates and the prohibited action boundary.",
       "status": "open"
     },
     {
-      "id": "GP-D3",
-      "decisionId": "GP-D3",
-      "title": "Individual assignments",
-      "question": "How does the Owner delegate an individual task?",
+      "id": "GP-D9",
+      "decisionId": "GP-D9",
+      "title": "Outcome window",
+      "question": "What evidence should close the first build-process trial?",
       "options": {
-        "A": "Create a card immediately",
-        "B": "Confirm a bounded assignment and schedule its execution cards",
-        "C": "Keep the request in chat"
+        "A": "One successful gate",
+        "B": "A canary followed by comparable baseline and trial windows with stop criteria",
+        "C": "A fixed calendar window regardless of sample or coverage"
       },
       "recommended": "B",
-      "recommendation": "B. Confirm a bounded assignment and schedule its execution cards",
-      "rationale": "Default to one-off research with a fit-for-purpose receipt, stated cap and one confirmation.",
-      "status": "open"
-    },
-    {
-      "id": "GP-D4",
-      "decisionId": "GP-D4",
-      "title": "Goal measurement",
-      "question": "How should attainment appear?",
-      "options": {
-        "A": "One combined score",
-        "B": "Per-goal measured value, target, trend and evidence coverage",
-        "C": "Narrative assessment"
-      },
-      "recommended": "B",
-      "recommendation": "B. Per-goal measured value, target, trend and evidence coverage",
-      "rationale": "Start with the thresholds in Goals. Keep incomplete and missing coverage visible and version changes prospectively.",
-      "status": "open"
-    },
-    {
-      "id": "GP-D5",
-      "decisionId": "GP-D5",
-      "title": "Budget and model",
-      "question": "How should the team spend its allowance?",
-      "options": {
-        "A": "Single undivided budget",
-        "B": "Installation, persona and duty ceilings with GPT-6.2 Sol medium by default",
-        "C": "Open model choice per run"
-      },
-      "recommended": "B",
-      "recommendation": "B. Installation, persona and duty ceilings with GPT-6.2 Sol medium by default",
-      "rationale": "Start model watch at 100k metered tokens and USD 3.50 per seven days within the parent ceiling. Publish a fact-only receipt when the budget is exhausted.",
-      "status": "open"
-    },
-    {
-      "id": "GP-D6",
-      "decisionId": "GP-D6",
-      "title": "Issues and decisions",
-      "question": "How should the Owner receive outcomes and requests?",
-      "options": {
-        "A": "Separate report stream per role",
-        "B": "Daily and weekly installation issues and the existing decision desk",
-        "C": "Exception notices only"
-      },
-      "recommended": "B",
-      "recommendation": "B. Daily and weekly installation issues and the existing decision desk",
-      "rationale": "Publish daily at 09:30 and weekly on Monday at 11:00. Lead with misses and decisions taken. Reuse decision IDs and publish facts without an editor when needed.",
+      "recommendation": "B. A canary followed by comparable baseline and trial windows with stop criteria",
+      "rationale": "Use adjacent seven-day windows with at least 30 eligible attempts per arm and predeclared regression tolerances. Treat insufficient evidence as inconclusive and contain attributable failures immediately.",
       "status": "open"
     }
   ],
   "implementationTasks": [
     {
-      "id": "GP-1",
-      "title": "Run the installation model watch",
+      "id": "steering-stage-resources",
+      "title": "Read gate stage resources from project data",
       "dependsOn": [],
-      "section": "duties",
-      "decisionId": "GP-D2",
-      "promptMarkdown": "Deliver the Cost controller model watch as the first usable vertical slice on the AGT-4377 installation. Use GP-D1, GP-D2, GP-D4 and GP-D5 as working decisions unless explicitly superseded. Read the Dossier, AGT-3958, the model routing domain, PT-1 through PT-4 and AGT-4277\u0027s OP-06/OP-09 boundary. Reuse the catalogue, activation step-up, Watcher occurrence and budget path. Extend the scope of these contracts to this one installation instance. Admit standard research cards with persona authorship on gpt-6.2-sol at medium through its qualified invocation path. Start shadow and require the documented single-use Owner step-up, prospective qualifying period and named live grant. Until these hold, report proposed actions.\n\nImplement typed allowlisted model, price and CLI-release observations for the configured installation providers, host capability checks, and a fresh inventory of effective and configured routes. Cover new cards, product-generated cards, consumer/fallback and project/step inheritance. Read pin and review routes for drift and evidence. The sole mutation family is one named eligible installation default, initially an inherited research/new-card default with a designated canary. Preserve pinned cards, project/review overrides, current attempts and routing floors. Use the existing settings service and decision library, with revisioned intent, compare-and-set and rollback. Reuse any integrated operation-admission adapter. Keep project review-route mutation within OP-09 and generic intervention admission within OP-06. Use the existing proposal or card path for code-owned defaults or candidate qualification. Implement a small Team receipt including coverage and target/trend for this duty and an installation Magazine result via the existing publication API.\n\nRun a prospective scheduled observation on the target installation after deployment through the normal rollout path. Freeze the actual baseline after the Owner\u0027s manual changes. Rehearse a bounded write/readback/restore on the designated canary through the same resolver and authority path, using authorized settings and leaving the baseline restored. If an eligible installation change and live grant exist, verify the first five eligible new attempts within 24 h and record verified or reverted. Otherwise record the evidence for a no-op or the specific Owner decision. The rollout operator retains identity, deployment and step-up custody. Report the selected options and the actual evidence for each transition.",
+      "section": "project-data-boundary",
+      "decisionId": "GP-D7",
+      "promptMarkdown": "Read docs/global-personas/index.html and the active AGENTS.md. Use the named recommendation unless a recorded Owner decision selects another option, and report the choice used. Keep normal delivery, verification and human approval in force. Use GP-D7 B. Extend the existing repository-first project execution definition and build-profile plan with stable stage IDs and typed resource declarations covering memory reservation and an optional per-host cap keyed by project and stage. Reuse shared slot leases for the cap across worker processes. Charge admission wait to the run ceiling and execution to the stage and run ceilings. Unwind partial lease acquisition before waiting. Follow VerifyCommandPlanner, BuildProfileGate, BuildProfileDryRun and BuildProfileContradictionPolicy through local verification and SSH/pull remote gate execution. Resolve and carry the pinned revision and effective stage resources to the gate. Dry-run the same resolution and validate supported stage environment, units, bounds and precedence before launch. Preserve legacy command lists and central profile fallback. Use conservative exclusive host-memory admission for undeclared gated stages. Refuse invalid declarations with typed evidence and refuse or bound the wait for declarations that do not fit an eligible host.\n\nMove AGT-4698\u0027s build reservation (16 GiB), build environment (GOMEMLIMIT=8GiB), test startup reservation (16 GiB), measured test floor (4 GiB) and peak margin (25%) into the project\u0027s repository build profile. Declare the suite-to-shard measurement grouping there. Remove Angular/npm command classification and hard-coded Go environment injection from GateHostMemory and BuildTestGateRunner. Keep cgroup/host capacity, generic host headroom, cross-worker memory leases via MachineGateSlots, process-tree RSS via GateProcessResources, cancellation, gate ceilings and generic OOM handling. Use revision-compatible project and stage/group measurement keys. Keep the existing replay authority and sanitized launch environment. Record effective reservation, admission delay, duration, peak RSS, budget and typed outcome with revision and stage identifiers.\n\nDeliver migration and consumer together. Prove a non-Angular project works with the same contract. Cover declared, absent, malformed and impossible requests, consistent revision and declaration resolution across the local and remote paths, a cross-worker stage cap, duplicates, cancellation and lease release on failed launch, and replay using the same pinned revision. Run focused build-profile/gate tests and both transition boundary guards if touched. Keep the generic cap at its declared or legacy behavior. The frontend cap value and fail-fast changes belong to the pilot slice.",
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "GP-1",
+        "slice": "steering-stage-resources",
         "criteria": [
-          "A scheduled observation on the named installation yields an attributable, budgeted occurrence, a Team receipt and a revisioned installation Magazine result.",
-          "Replay the 17 and 28 November case with GPT-6.2 Sol/Astra, prices, older new-card and review defaults, gpt-5.5 automated cards and host CLI qualification. Show how it would have exposed each stale row.",
-          "Pass paired comparison and explicit-pin canary tests plus denial for missing grants, unsupported hosts, pin-only default, stale revision and budget exhaustion. Prove future-only effect, recovery without duplicate mutation, successful readback and revision-fenced restore in the target canary."
+          "An effective pinned declaration reaches gate admission and launch, and dry run and execution agree on the declaration.",
+          "The project repository holds all four AGT-4698 constants, plus measured margin and grouping. The shared admission path works for a second toolchain.",
+          "Legacy, malformed and oversized inputs and concurrent/cancelled leases have the specified outcomes. Two workers respect a declared stage cap with other stages still eligible under host capacity."
         ]
       }
     },
     {
-      "id": "GP-2",
-      "title": "Measure spend and integration duties",
+      "id": "steering-role",
+      "title": "Register the Steering persona and scoped grants",
       "dependsOn": [
-        "GP-1"
+        "steering-stage-resources"
       ],
-      "section": "duties",
-      "decisionId": "GP-D4",
-      "promptMarkdown": "Extend GP-1\u0027s occurrence and goal snapshots for the Cost controller efficiency duty and the Quality lead integration/test duty. Add the typed measurement catalogue with versioned targets and comparable periods. Use existing usage and price, review, task history, verification, guard and host load records. Preserve published assignments of causes and leave ambiguous joins unknown. Reconcile AGT-4351 repeat-review attribution and AGT-4352 scope accounting with the available producer contracts. Implement the thresholds and denominators in the Dossier, deterministic receipts for quiet periods, and budgeted research cards for meaningful findings. Keep integration decisions with the existing gate. Publish read-side snapshots for both roles; GP-5 owns the full Team UI. Record the decisions used.",
+      "section": "steering-safety",
+      "decisionId": "GP-D8",
+      "promptMarkdown": "Read docs/global-personas/index.html and the active AGENTS.md. Use the named recommendation unless a recorded Owner decision selects another option, and report the choice used. Keep normal delivery, verification and human approval in force. Use GP-D8 B. Add steering.persona.json, steering.role.v1.json and steering.grants.v1.json under backend/Policies/personas and register the revisions and role in the existing catalogue and capability admission. Bind the persona to a workspace identity and named project/build area with approved paths, evidence permissions, allowance and current revisions. Grant observation and redacted publication plus conditional T1 card creation and steering in that area after activation. These grants authorize ordinary task APIs only. Define T2 as explicit and expiring and grant none to Steering for this area.\n\nEnforce denial of forbidden writes and of requests involving credentials, access roles, human gates, Owner-only routes, platform code and the public repository. Ship the Owner-only Studio activation preview via the existing workspace persona path with named scope, allowance, evidence and existing single-use step-up. Leave the entry inactive. Include permission checks for wrong workspace/project/path, missing or revoked grants, stop-all and inactive identities. Prove the existing Owner activation path is available in isolated verification, with Playwright evidence if a visible surface changes. The next slice wires case-driven card effects.",
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "GP-2",
+        "slice": "steering-role",
         "criteria": [
-          "Duplicate invocation exports and attempts cannot inflate tokens, rounds or repeated wait-only calls. Show sample count, coverage, unknown-price count and comparable trend.",
-          "A tip change, a red tip spanning midnight, incomplete coverage and a load-dependent failure yield distinct facts and one correlated finding. Prove that a clean verification matches the observed tip SHA.",
-          "Cap exhaustion and a missing producer receipt leave a visible gap and next run without starting a paid call."
+          "The existing catalogue loads the inactive persona, role and grants with pinned revisions.",
+          "Owner activation preview and authorization work in isolated verification. No live workspace is activated.",
+          "Runtime admission denies scope expansion, forbidden operations and inactive or revoked grants."
         ]
       }
     },
     {
-      "id": "GP-3",
-      "title": "Measure host, security and backup duties",
+      "id": "steering-cards",
+      "title": "Route gate evidence into scoped Steering cards",
       "dependsOn": [
-        "GP-2"
+        "steering-role"
       ],
-      "externalDependsOn": [
-        "AGT-4289",
-        "AGT-4324",
-        "AGT-4325"
-      ],
-      "section": "duties",
-      "decisionId": "GP-D1",
-      "promptMarkdown": "Add the Operations warden\u0027s host, security and backup read-side duties to the same receipt and goal contracts. Consume Fleet operator, IAM/security finding, host registry and backup evidence. Reuse AGT-4289 and AGT-4324/4325 on the corresponding surfaces. Add required external card edges during promotion where new producer facts are needed. Keep host recovery and write authority with the existing operator and Operations workflows. Report fresh heartbeat/capability, disk and memory health, lease stall evidence, critical overdue findings, and verified off-host copy and isolated restore drill age. Route one redacted handoff per condition to its owner. Record the decisions used.",
+      "section": "steering-loop",
+      "decisionId": "GP-D8",
+      "promptMarkdown": "Read docs/global-personas/index.html and the active AGENTS.md. Use the named recommendation unless a recorded Owner decision selects another option, and report the choice used. Keep normal delivery, verification and human approval in force. Use GP-D8 B. Reuse scoped persona occurrences and task APIs to map a Fleet operator case and Reliability engineer report to gate-stage and verification receipts produced by steering-stage-resources. Require project, stage, attempt and revision identity and retain unknowns when evidence is unavailable. Use the existing orchestrator admission boundary for new transitions. Implement the authorized case-to-card path with hypothesis, allowed paths, baseline, canary, stop criteria and revert target. Allow bounded updates through existing card feedback/continuation, and let the Dispatcher sequence eligible cards. Recheck identity, scope, authority and revision for each request. Preserve persona authorship and case linkage.\n\nEnforce the authorized diff before review and integration, including deletions and renames. Require human review of indirect effects and retain execution isolation and existing mandatory verifications. Coalesce repeats and allow one active experiment per project area. Reconcile card creation or feedback across restart and duplicate delivery with stable case and occurrence IDs. Retain fleet and reliability read roles. Keep all per-run decisions with the existing platform and delivery roles.",
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "GP-3",
+        "slice": "steering-cards",
         "criteria": [
-          "A disconnected registered host and a stale capability advertisement remain in coverage. Respect each host\u0027s thresholds and retention of typed evidence.",
-          "A successful backup without a drill keeps the drill goal open. Expired or missing evidence is distinct from a measured miss. Repeated signals coalesce into one occurrence.",
-          "Unauthorized principals cannot see cross-scope raw evidence or mutate a host or backup through the warden."
+          "A scoped case with real stage evidence creates one linked card through the ordinary entry point and new evidence can steer it.",
+          "Replay and restart do not duplicate cards or feedback. Revocation and out-of-scope diffs prevent effects, including through renames.",
+          "The card reaches normal Dispatcher scheduling, review and gate paths under existing authority."
         ]
       }
     },
     {
-      "id": "GP-4",
-      "title": "Assign a persona individual work",
+      "id": "steering-outcomes",
+      "title": "Measure Steering trials and route reverts",
       "dependsOn": [
-        "GP-3"
+        "steering-cards"
       ],
-      "section": "assignments",
-      "decisionId": "GP-D3",
-      "promptMarkdown": "Add one assignment command and history to Team and Studio chat for the Owner, reusing GP-1/GP-2 admission and budget fences. Confirm the exact draft with the persona, action class, scope, deliverable, finish condition, cost cap, due time and cadence. Default to one-off research. Schedule recurring occurrences with an end condition and versioned future edits. Persist authenticated requester, persona author and occurrence links to each resulting card. Expose pause, cancel and retry using the existing pipeline controls. A card\u0027s result closes its occurrence only with an accepted finish-condition receipt. Existing authority must cover each execution; a confirmation grants no new capabilities. Record the decisions used.",
+      "section": "steering-loop",
+      "decisionId": "GP-D9",
+      "promptMarkdown": "Read docs/global-personas/index.html and the active AGENTS.md. Use the named recommendation unless a recorded Owner decision selects another option, and report the choice used. Keep normal delivery, verification and human approval in force. Use GP-D9 B. Pin baseline, trial revision, host and stage cohorts, metric denominators, tolerances and stop rules in the experiment receipt. Start the window only on evidence of the deployed declaration. Compare adjacent seven-day windows with at least 30 eligible attempts per arm. Measure failures, timeouts, admissions, peak RSS, duration, red verifications and throughput with coverage. Keep low-coverage and incomparable outcomes inconclusive. Record results with exact evidence.\n\nStop on attributable safety or verification regression and use the same scoped card path to propose a revert of the tested change to the last known green declaration. Reconcile intervening edits and use existing red-tip recovery ownership if normal delivery is blocked. Require the standard reviewed and gated integration and verify the restored revision. Test improvements, regressions, missing and stale evidence, immediate stops and idempotent revert requests. Prepare activation readiness evidence and keep real activation with the Owner.",
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "GP-4",
+        "slice": "steering-outcomes",
         "criteria": [
-          "A one-sentence request made in either entry point can be previewed, confirmed, admitted, delivered and linked back to its evidence.",
-          "Duplicate confirmations and restart cannot create duplicate work. A paused or cancelled recurring assignment prevents new admissions and preserves prior receipts.",
-          "Authorized read and mutation boundaries, budget shortfall and unconfirmed or ambiguous draft behavior are tested."
+          "Comparable receipts support retain or revert and incomplete evidence remains inconclusive.",
+          "A stop criterion pauses the trial and yields one scoped revert request. A newer human revision cannot be overwritten.",
+          "A revert closes only after the combined delivery and restored-verification receipt matches the restored revision."
         ]
       }
     },
     {
-      "id": "GP-5",
-      "title": "Show installation persona goals in Team",
+      "id": "steering-pilot",
+      "title": "Prepare the frontend gate hardening pilot",
       "dependsOn": [
-        "GP-4"
+        "steering-outcomes"
       ],
-      "section": "goals",
-      "decisionId": "GP-D4",
-      "promptMarkdown": "Extend the Team detail view with installation roster and the proposed goals-first layout. Present current value, threshold, trend, coverage and cutoffs, then open duties and assignments, last evidence-backed actions and priced cost/tokens including reservations and missing price. Use existing Studio tokens, loading and status components, flat responsive surfaces and deep links to authorized evidence. Keep existing workspace views and dispatcher pages functional. Respect scope in every projection and total. Record the decisions used.",
+      "section": "esbuild-case",
+      "decisionId": "GP-D9",
+      "promptMarkdown": "Read docs/global-personas/index.html and the active AGENTS.md. Use the named recommendation unless a recorded Owner decision selects another option, and report the choice used. Keep normal delivery, verification and human approval in force. Prepare the first build-data pilot for the Owner. Use GP-D9 B and the migrated project declaration. Prepare a proposal that caps the frontend stage at one concurrent instance per gate host across workers while keeping overall capacity admission. Use the generic per-host stage cap from steering-stage-resources. Prepare a separate project-script change for a positive esbuild service-death signal that exits nonzero and preserves the error. Keep ordinary compiler failure and successful build behavior intact. Use fault injection in isolated verification and record the hypothesized effect, exact cohorts and guardrails before the first live comparison. Use the normal reviewed project card path in an authorized workspace repository, or leave a proposal for a separately authorized maintainer where the target is public.\n\nRecord a fixture or canary dry-run showing bounded exit and useful admissions. Prepare the real evidence, named scope and allowance up to the Owner activation click. Do not activate Steering, trigger a live trial or claim a measured improvement from fixture evidence. If later activated, the persona steers the project cards and measures the live outcome under the preceding slice\u0027s contract.",
       "acceptanceScope": {
         "deliveryMode": "bounded-slice",
-        "slice": "GP-5",
+        "slice": "steering-pilot",
         "criteria": [
-          "Prove populated, inactive, shadow, live, paused, expired-grant, empty and partial evidence states, including no cross-project leak and reconciliation of displayed subtotals.",
-          "Capture light and dark desktop and phone in Playwright with goal drilldown and assignment confirmation. Preserve target, actual, trend, source and last action at both widths."
-        ]
-      }
-    },
-    {
-      "id": "GP-6",
-      "title": "Publish the installation decision and goal issues",
-      "dependsOn": [
-        "GP-5"
-      ],
-      "section": "magazine",
-      "decisionId": "GP-D6",
-      "promptMarkdown": "Add the Chief of staff decision watch and installation daily/weekly issues. Consume the decision desk read model and existing journal through AGT-4304 and AGT-4310, and reuse the applicable Magazine issue/storage work in AGT-4312..4323. Schedule the specific upstream card edges at promotion. Keep the decision desk as the action destination. Count current actionable decision occurrence IDs and age, reconcile superseded items, and add at most one reminder per overdue occurrence. Compose from immutable persona receipts and versioned article references. Publish a deterministic issue on zero editor budget and append dated corrections for late evidence. Record the decisions used.",
-      "acceptanceScope": {
-        "deliveryMode": "bounded-slice",
-        "slice": "GP-6",
-        "criteria": [
-          "Daily and weekly snapshots lead with missed/unmeasurable goals and recorded decisions, with linked evidence, coverage, remaining human choices, due times and cost.",
-          "Repeated publication produces one issue identity and no duplicate decisions or alerts. Corrections preserve the earlier issue and its references.",
-          "Verify the pending count and age against desk occurrences, and publisher access against installation scope."
+          "A proposed cap and a separate affirmative service-death change have bounded, scoped card briefs and isolated validation.",
+          "Review evidence distinguishes prompt service failure, normal compiler failure, success and generic OOM evidence.",
+          "Owner readiness records the baseline plan, pilot and rollback evidence, with live activation pending."
         ]
       }
     }
   ],
   "key": "AGT-W3473",
-  "editedBy": "AGT-4377"
+  "editedBy": "AGT-4710"
 }

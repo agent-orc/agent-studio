@@ -141,6 +141,14 @@ public sealed partial class GitWorkspace
     public SalvageReconciliationResult? PickupReconciliation => _pickupReconciliation;
     public PushProtectionCause? PushProtectionRecovery => _pushProtectionRecovery;
     public ContinuationMergePreparation? ContinuationPreparation { get; private set; }
+    internal WorkContainers.WorkContainerSourceLineage ContainerSourceLineage()
+    {
+        if (ContinuationPreparation is { Outcome: ContinuationMergePreparationOutcome.Conflicted })
+            throw new InvalidOperationException("An active continuation merge requires its prepared worktree and index.");
+        return new(WorkBranch, IntegrationBranchRef, ContinuationPreparation?.DeliverySha ?? _continuationBaseSha,
+            ContinuationPreparation?.IntegrationSha);
+    }
+
     private string PushProtectionMarkerPath => WorktreeLeasePath + ".push-protection.json";
     private string RetainedWorktreeMarkerPath => WorktreeLeasePath + ".retained.json";
     private string CleanupPendingPath => WorktreeLeasePath + ".cleanup-pending.json";
@@ -900,6 +908,60 @@ public sealed partial class GitWorkspace
         => WithSalvageGateAsync(token =>
             SecureAndRemoveAsync(outcome, sourceRunAttemptId, quarantine: true, token),
             retainForResume: false, ct);
+
+    internal async Task ImportContainerChangesAsync(WorkContainers.WorkResultPayload payload, CancellationToken ct)
+    {
+        if (BaseSha != payload.InputSha)
+            throw new InvalidDataException("Container changes do not match the prepared coding base.");
+        var head = (await Git(["rev-parse", "HEAD"], RepoPath, ct)).StdOut.Trim();
+        if (head != payload.InputSha)
+        {
+            // Publication may have committed between a previous import and
+            // the outbox write. Only the exact platform commit can resume.
+            var identity = (await Git(["show", "-s", "--format=%T %P", "HEAD"], RepoPath, ct)).StdOut.Trim();
+            if (identity == $"{payload.OutputTree} {payload.InputSha}") return;
+            throw new InvalidDataException("The coding checkout moved outside the exported lineage.");
+        }
+
+        var scratch = Directory.CreateTempSubdirectory("agent-container-delta-");
+        try
+        {
+            var index = Path.Combine(scratch.FullName, "index");
+            var patch = Path.Combine(scratch.FullName, "changes.patch");
+            var environment = new Dictionary<string, string?> { ["GIT_INDEX_FILE"] = index };
+            async Task<string> IndexAsync(string[] args)
+            {
+                var result = await GitDeadlines.RunAsync(args, RepoPath, ct, environment: environment, repository: SharedRepoPath);
+                if (!result.Success) throw new InvalidDataException("Invalid container Git delta.");
+                return result.StdOut.Trim();
+            }
+            await IndexAsync(["read-tree", payload.InputSha]);
+            if (payload.Patch is { Length: > 0 } bytes)
+            {
+                await File.WriteAllBytesAsync(patch, bytes, ct);
+                await IndexAsync(["apply", "--cached", "--whitespace=nowarn", patch]);
+            }
+            var isNewSymlink = false;
+            var modes = await GitDeadlines.RunAsync(
+                ["diff", "--cached", "--raw", "--no-renames", payload.InputSha, "--"],
+                RepoPath, ct, environment: environment, repository: SharedRepoPath,
+                onStdOut: line =>
+                {
+                    if (line.Length > 14 && line[0] == ':' && line.AsSpan(8, 6).SequenceEqual("120000"))
+                        isNewSymlink = true;
+                });
+            if (!modes.Success || isNewSymlink)
+                throw new InvalidDataException("Container Git changes cannot introduce or modify symbolic links.");
+            if (await IndexAsync(["write-tree"]) != payload.OutputTree)
+                throw new InvalidDataException("Container Git delta does not produce its declared tree.");
+
+            // This is the platform-owned, prepared worktree. Resetting its
+            // index and checkout to the verified tree also replays a partial
+            // checkout after interruption. HEAD and refs stay untouched.
+            await Git(["read-tree", "--reset", "-u", payload.OutputTree!], RepoPath, ct);
+        }
+        finally { scratch.Delete(recursive: true); }
+    }
 
     /// <summary>
     /// Secure the result on both the salvage ref and a run-scoped immutable ref,

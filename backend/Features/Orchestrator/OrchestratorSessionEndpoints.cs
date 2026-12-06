@@ -100,7 +100,7 @@ public static class OrchestratorSessionEndpoints
             return Results.Ok(registry.GetOrCreate(parsedGet.Value));
         });
 
-        static IResult PostTurn(string contextKey, OrchestratorTurnRequest request, OrchestratorSessionRegistry registry, OrchestratorTurnService turns)
+        static IResult PostTurn(string contextKey, OrchestratorTurnRequest request, OrchestratorSessionRegistry registry, OrchestratorTurnService turns, HttpContext http)
         {
             if (registry.SessionsRoot == null)
                 return Results.Problem("TaskRepository is not configured.", statusCode: StatusCodes.Status500InternalServerError);
@@ -111,7 +111,8 @@ public static class OrchestratorSessionEndpoints
             if (string.IsNullOrWhiteSpace(request.Prompt))
                 return Results.BadRequest(new { error = "Prompt is required." });
 
-            return Results.Accepted($"/api/orchestrator/sessions/{parsed.Value}", turns.Enqueue(parsed.Value, request));
+            var actor = (http.Items[AccessSecurityMiddleware.HumanPrincipalItem] as AgentStudio.Security.HumanPrincipal)?.User.Id;
+            return Results.Accepted($"/api/orchestrator/sessions/{parsed.Value}", turns.Enqueue(parsed.Value, request, actor: actor));
         }
 
         static IResult Park(string contextKey, OrchestratorSessionRegistry registry, OrchestratorTurnService turns)
@@ -125,17 +126,17 @@ public static class OrchestratorSessionEndpoints
             return Results.Ok(turns.Park(parsedPark.Value));
         }
 
-        group.MapPost("/global/turns", (OrchestratorTurnRequest request, OrchestratorSessionRegistry registry, OrchestratorTurnService turns) =>
-            PostTurn("global", request, registry, turns))
+        group.MapPost("/global/turns", (OrchestratorTurnRequest request, OrchestratorSessionRegistry registry, OrchestratorTurnService turns, HttpContext http) =>
+            PostTurn("global", request, registry, turns, http))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
-        group.MapPost("/project:{projectId}/turns", (string projectId, OrchestratorTurnRequest request, OrchestratorSessionRegistry registry, OrchestratorTurnService turns) =>
-            PostTurn($"project:{projectId}", request, registry, turns))
+        group.MapPost("/project:{projectId}/turns", (string projectId, OrchestratorTurnRequest request, OrchestratorSessionRegistry registry, OrchestratorTurnService turns, HttpContext http) =>
+            PostTurn($"project:{projectId}", request, registry, turns, http))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
-        group.MapPost("/workbench:{projectId}/{workbenchKey}/turns", (string projectId, string workbenchKey, OrchestratorTurnRequest request, OrchestratorSessionRegistry registry, OrchestratorTurnService turns) =>
-            PostTurn($"workbench:{projectId}/{workbenchKey}", request, registry, turns))
+        group.MapPost("/workbench:{projectId}/{workbenchKey}/turns", (string projectId, string workbenchKey, OrchestratorTurnRequest request, OrchestratorSessionRegistry registry, OrchestratorTurnService turns, HttpContext http) =>
+            PostTurn($"workbench:{projectId}/{workbenchKey}", request, registry, turns, http))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
-        group.MapPost("/task:{projectId}/{taskKey}/turns", (string projectId, string taskKey, OrchestratorTurnRequest request, OrchestratorSessionRegistry registry, OrchestratorTurnService turns) =>
-            PostTurn($"task:{projectId}/{taskKey}", request, registry, turns))
+        group.MapPost("/task:{projectId}/{taskKey}/turns", (string projectId, string taskKey, OrchestratorTurnRequest request, OrchestratorSessionRegistry registry, OrchestratorTurnService turns, HttpContext http) =>
+            PostTurn($"task:{projectId}/{taskKey}", request, registry, turns, http))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Chat);
 
         group.MapPost("/global/park", (OrchestratorSessionRegistry registry, OrchestratorTurnService turns) =>

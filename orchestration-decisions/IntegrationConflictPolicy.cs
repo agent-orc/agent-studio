@@ -2,9 +2,19 @@ namespace AgentStudio.OrchestrationDecisions;
 
 public sealed record IntegrationRecoveryReservation(
     string Card, string Target, DateTimeOffset DeliveredAtUtc, IReadOnlyList<string> Paths,
-    string? ReceiptDeliverySha = null);
+    string? ReceiptDeliverySha = null, DateTimeOffset? ReservedAtUtc = null)
+{
+    public DateTimeOffset StartedAtUtc => ReservedAtUtc ?? DeliveredAtUtc;
+
+    public bool IsActive(DateTimeOffset now)
+        => Paths.Count > 0 && now - StartedAtUtc < IntegrationConflictPolicy.ReservationLimit;
+}
 
 public enum IntegrationConflictAction { None, StartAgentRound, LeaveForHumanReview }
+
+public enum ConflictClaimAction { Acquire, Replay, Wait }
+
+public sealed record ConflictOwner(string CardId, string AttemptId, long Fence, long AuthorityEpoch);
 
 /// <summary>AGT-4657: what a publication does with one queued delivery before it reaches the lane head.</summary>
 public enum QueuedConflictPrecheckAction
@@ -35,6 +45,20 @@ public sealed record QueuedConflictPrecheckFacts(
 public static class IntegrationConflictPolicy
 {
     public const int MaximumRounds = 2;
+    public static readonly TimeSpan ReservationLimit = TimeSpan.FromMinutes(30);
+
+    public static ConflictClaimAction Claim(ConflictOwner? owner, ConflictOwner claimant,
+        bool previousAttemptRetired, bool hasPublication, bool usesRecordedResolution)
+    {
+        if (owner is null) return ConflictClaimAction.Acquire;
+        if (owner == claimant) return ConflictClaimAction.Replay;
+        return owner.CardId == claimant.CardId && previousAttemptRetired && !hasPublication
+            && usesRecordedResolution
+            ? ConflictClaimAction.Acquire : ConflictClaimAction.Wait;
+    }
+
+    public static bool Owns(ConflictOwner? owner, string cardId, string attemptId, long fence)
+        => owner is not null && owner.CardId == cardId && owner.AttemptId == attemptId && owner.Fence == fence;
 
     public static IntegrationConflictAction Round(string outcome, int used, int maximum = MaximumRounds)
     {
@@ -67,15 +91,20 @@ public static class IntegrationConflictPolicy
     public static bool MayRetry(bool deliveryChanged, bool targetChanged, bool targetTouchedConflictPaths)
         => deliveryChanged || (targetChanged && targetTouchedConflictPaths);
 
-    public static bool MayIntegrate(string card, string target, DateTimeOffset deliveredAtUtc,
-        IReadOnlyList<string>? changedPaths, IReadOnlyList<IntegrationRecoveryReservation> reservations)
-        => !BlockingReservations(card, target, deliveredAtUtc, changedPaths, reservations).Any();
+    public static IReadOnlyList<string> ReservationPaths(IReadOnlyList<string> paths,
+        IReadOnlySet<string>? registeredPaths = null)
+        // Shared documentation is edited across cards, so the cost of blocking
+        // the lane exceeds the protection it gives the recovery. Registered
+        // append-only paths and generated registries already have merge handling.
+        => paths.Where(path => !path.StartsWith("docs/", StringComparison.Ordinal)
+            && registeredPaths?.Contains(path) != true).Distinct(StringComparer.Ordinal).ToArray();
 
     public static IEnumerable<IntegrationRecoveryReservation> BlockingReservations(string card, string target,
-        DateTimeOffset deliveredAtUtc, IReadOnlyList<string>? changedPaths,
+        DateTimeOffset deliveredAtUtc, DateTimeOffset now, IReadOnlyList<string>? changedPaths,
         IReadOnlyList<IntegrationRecoveryReservation> reservations)
-        => reservations.Where(reservation => reservation.Card != card
-            && reservation.Target == target && reservation.DeliveredAtUtc < deliveredAtUtc
+        => reservations.Select(reservation => reservation with { Paths = ReservationPaths(reservation.Paths) })
+            .Where(reservation => reservation.Card != card && reservation.Target == target
+            && reservation.DeliveredAtUtc < deliveredAtUtc && reservation.IsActive(now)
             && (changedPaths is null || reservation.Paths.Intersect(changedPaths, StringComparer.Ordinal).Any()));
 
     public static DateTimeOffset OrderAt(string card, string target, DateTimeOffset deliveredAtUtc,

@@ -2,6 +2,7 @@
 """Repository-owned transport and artifact builder for networked deploy."""
 
 import argparse
+import base64
 import hashlib
 import io
 import json
@@ -137,21 +138,56 @@ def build(config, action, commit, retry=None):
                 Path(checksum_temporary).unlink(missing_ok=True)
 
 
+REMOTE_CAPABILITY = "python-tar-data-filter-v1"
+REMOTE_BOOTSTRAP = """
+import base64
+import hashlib
+import json
+import os
+import sys
+import tarfile
+
+capability = "python-tar-data-filter-v1"
+if not hasattr(tarfile, "data_filter"):
+    sys.exit(f"remote host lacks {capability}")
+source = base64.b64decode(sys.argv[1], validate=True)
+digest = hashlib.sha256(source).hexdigest()
+if digest != sys.argv[2]:
+    sys.exit("remote helper digest mismatch")
+scope = {"__name__": "networked_remote_host"}
+exec(compile(source, "remote_host.py", "exec"), scope)
+result = scope["main"](json.load(sys.stdin))
+result["remoteHelper"] = {"sha256": digest, "capability": capability,
+                          "executable": os.path.realpath(sys.executable), "version": sys.version}
+print(json.dumps(result, separators=(",", ":")))
+"""
+
+
 def remote(config, host, action, fields):
     target = host["target"]
     if target.startswith("-") or any(c.isspace() for c in target):
         raise AdapterError("invalid SSH target")
-    script = (Path(__file__).parent / "remote_host.py").read_text(encoding="utf-8")
+    root = Path(__file__).resolve().parent
+    script = (root / "remote_host.py").read_bytes()
+    digest = hashlib.sha256(script).hexdigest()
+    binding = root / "remote_host.sha256"
+    if binding.exists() and binding.read_text(encoding="ascii") != digest:
+        raise AdapterError("remote helper digest differs from the deployment binding")
     request = {"action": action, "host": host, "settings": config, "fields": fields}
     command = ["ssh", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "--", target,
-               "python3 -c " + shlex.quote(script)]
+               shlex.join(["python3", "-c", REMOTE_BOOTSTRAP, base64.b64encode(script).decode("ascii"), digest])]
     result = subprocess.run(command, input=json.dumps(request), text=True, capture_output=True)
     if result.returncode:
         raise AdapterError(f"remote {action} failed on {host['id']}: {result.stderr.strip()}")
     try:
-        return json.loads(result.stdout)
+        response = json.loads(result.stdout)
     except json.JSONDecodeError as error:
         raise AdapterError(f"remote {action} returned invalid JSON on {host['id']}") from error
+    proof = response.get("remoteHelper") if isinstance(response, dict) else None
+    if not isinstance(proof, dict) or proof.get("sha256") != digest or proof.get("capability") != REMOTE_CAPABILITY \
+            or not proof.get("executable") or not proof.get("version"):
+        raise AdapterError(f"remote {action} returned no matching helper evidence on {host['id']}")
+    return response
 
 
 def copy_release(host, path, digest, destination):
@@ -252,7 +288,18 @@ def main():
                 if len(fields) != 2:
                     raise AdapterError("gate verify needs release digest and commit")
                 fields = [f"/tmp/networked-{fields[0]}.tar.gz", fields[0], fields[1]]
-            result = remote(config, host, action, fields)
+            if action == "worker_roll":
+                payload, archive = fields
+                rollout = json.loads(payload)
+                result = remote(config, host, action, [payload])
+                if result.get("phase") == "needs-artifact":
+                    owner, archive_digest = rollout["owner"], rollout["agentHostSha256"]
+                    if not hex_value(owner, 32) or not hex_value(archive_digest, 64):
+                        raise AdapterError("invalid worker rollout archive staging identity")
+                    copy_release(host, archive, archive_digest, f"/tmp/networked-{owner}-{archive_digest}.tar.gz")
+                    result = remote(config, host, action, [payload])
+            else:
+                result = remote(config, host, action, fields)
         print(json.dumps(result, separators=(",", ":")))
     except (AdapterError, DeployError, OSError, ValueError, KeyError, IndexError, TypeError, subprocess.CalledProcessError) as error:
         print(f"host-adapter: {error}", file=sys.stderr)

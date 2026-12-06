@@ -1,6 +1,7 @@
 """Focused tests for the agent check wrapper. Run with python3 -B."""
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import importlib.util
 import json
 import os
@@ -414,19 +415,22 @@ class AgentCheckTests(unittest.TestCase):
                     def respond():
                         with server.accept()[0] as conn, conn.makefile("rb") as body:
                             conn.settimeout(10)
-                            size, = struct.unpack(">I", body.read(4))
-                            request = json.loads(body.read(size))
+                            self.assertEqual(self.read_remote_request(body), {"capabilities": True})
+                            conn.sendall(b'{"capability":"named-author-check-v1"}\n')
+                            request = self.read_remote_request(body)
                             conn.sendall(json.dumps({"receipt": receipt}).encode())
                             return request
 
                     response = thread.submit(respond)
                     result = subprocess.run([SCRIPT, name, "--remote", *options], capture_output=True, text=True,
-                                            env={**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(address)}, timeout=10)
+                                            env={**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(address),
+                                                 "JOB_RESULTS_DIR": str(self.results)}, timeout=10)
                     request = response.result()
                     self.assertEqual(request["name"], name)
-                    self.assertEqual(request["testClass"], receipt.get("testClass"))
-                    self.assertEqual(request["timeoutSeconds"], 30 if options else None)
-                    self.assertEqual(set(request), {"name", "requestId", "additions", "reconnect", "testClass", "timeoutSeconds"})
+                    self.assertEqual(request.get("testClass"), receipt.get("testClass"))
+                    self.assertEqual(request.get("timeoutSeconds"), 30 if options else None)
+                    self.assertEqual(request["helperSha256"],
+                                     hashlib.sha256(SCRIPT.with_name("agent-check-remote").read_bytes()).hexdigest())
                     self.assertEqual(result.returncode, exit_code, result.stderr)
                     self.assertIn(path, result.stdout)
                     self.assertIn("advisory", result.stdout)
@@ -437,6 +441,127 @@ class AgentCheckTests(unittest.TestCase):
                         self.assertIn("test-1=interrupted", result.stdout)
                     self.assertEqual(len(result.stdout.splitlines()), 20)
                     self.assertLessEqual(max(map(len, result.stdout.splitlines())), 300)
+
+    @staticmethod
+    def read_remote_request(body):
+        size, = struct.unpack(">I", body.read(4))
+        return json.loads(body.read(size))
+
+    def test_new_remote_client_sends_only_plain_build_to_a_legacy_host(self):
+        address = str(self.results / "legacy.sock")
+        receipt = {"checkId": "legacy", "status": "passed", "tree": "a" * 40,
+                   "inputBytes": 10, "planDigest": "b" * 64}
+        with socket.socket(socket.AF_UNIX) as server, ThreadPoolExecutor(max_workers=1) as thread:
+            server.bind(address)
+            server.listen(1)
+            server.settimeout(5)
+
+            invocations = [
+                ["frontend-lint", "--remote"],
+                ["build", "--remote", "--timeout-seconds", "15"],
+                ["build", "--auto"],
+                ["build", "--remote", "--replaces-local"],
+            ]
+
+            def legacy_host():
+                probes = ({"error": "only build is supported"},) * (len(invocations) + 1)
+                for reply in (*probes, {"receipt": receipt}):
+                    with server.accept()[0] as connection, connection.makefile("rb") as body:
+                        connection.settimeout(5)
+                        request = self.read_remote_request(body)
+                        if "receipt" in reply:
+                            self.assertEqual(set(request), {"name", "requestId", "additions", "reconnect"})
+                            self.assertEqual(request["name"], "build")
+                        else:
+                            self.assertEqual(request, {"capabilities": True})
+                        connection.sendall(json.dumps(reply).encode())
+
+            response = thread.submit(legacy_host)
+            env = {**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": address, "JOB_RESULTS_DIR": str(self.results)}
+            for arguments in invocations:
+                result = subprocess.run([SCRIPT, *arguments], env=env,
+                                        capture_output=True, text=True, timeout=8)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("lacks named-author-check-v1", result.stdout)
+            build = subprocess.run([SCRIPT, "build", "--remote"], env=env,
+                                   capture_output=True, text=True, timeout=8)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            response.result()
+
+    def test_missing_remote_helper_exits_unavailable(self):
+        wrapper = self.results / "agent-check.sh"
+        shutil.copy2(SCRIPT, wrapper)
+        result = subprocess.run([wrapper, "build", "--remote"], capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("helper is missing or unreadable", result.stdout)
+
+    def test_auto_launches_local_only_after_a_pre_submission_decision(self):
+        address = self.results / "route.sock"
+        calls = self.results / "calls"
+        plan = {"timeoutSeconds": 30, "steps": [{"command": f"touch {calls}"}]}
+
+        def respond(server, reply):
+            with server.accept()[0] as conn, conn.makefile("rb") as body:
+                conn.settimeout(10)
+                self.assertEqual(self.read_remote_request(body), {"capabilities": True})
+                conn.sendall(b'{"capability":"named-author-check-v1"}\n')
+                request = self.read_remote_request(body)
+                self.assertEqual(request["helperSha256"],
+                                 hashlib.sha256(SCRIPT.with_name("agent-check-remote").read_bytes()).hexdigest())
+                if reply is not None:
+                    conn.sendall(json.dumps(reply).encode())
+                return request
+
+        receipt = {"checkId": "ac_fixture", "status": "passed", "tree": "e" * 40, "inputBytes": 42}
+        with socket.socket(socket.AF_UNIX) as server, ThreadPoolExecutor(max_workers=1) as executor:
+            server.bind(str(address))
+            server.listen()
+            server.settimeout(10)
+            env = {**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(address), "JOB_RESULTS_DIR": str(self.results)}
+            cases = [
+                (["--auto"], None, 2, False),
+                (["--auto"], {"error": "capacity lost after submission"}, 2, False),
+                (["--remote"], {"local": "capacity-unavailable", "plan": plan, "error": "unavailable"}, 2, False),
+                (["--local", "--retry-request-id", str(uuid.uuid4())], {"error": "retry-unconfirmed"}, 2, False),
+                (["--auto", "--replaces-local"],
+                 {"receipt": {**receipt, "replacedLocal": True}, "submission": "replayed"}, 0, False),
+                (["--auto", "--replaces-local"], {"receipt": receipt, "submission": "deduplicated"}, 0, False),
+                (["--auto", "--replaces-local"], {"local": "insufficient-timing", "plan": plan}, 0, True),
+            ]
+            for options, reply, code, launched in cases:
+                with self.subTest(options=options, reply=reply):
+                    future = executor.submit(respond, server, reply)
+                    result = subprocess.run([SCRIPT, "build", *options], env=env, capture_output=True,
+                                            text=True, timeout=10)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    request = future.result(10)
+                    self.assertEqual(request.get("replacesLocal", False), "--replaces-local" in options)
+                    if "--retry-request-id" in options:
+                        self.assertEqual(request["retryRequestId"], options[-1])
+                    self.assertEqual(calls.exists(), launched)
+        records = [json.loads(line) for line in (self.results / "agent-check" / "routing.jsonl").read_text().splitlines()]
+        self.assertEqual([record["route"] for record in records], ["unavailable"] * 4 + ["remote", "remote", "local"])
+        self.assertTrue(records[-1]["executionOwner"])
+        self.assertEqual(sum(record.get("replacedLocal", False) for record in records), 1)
+
+    def test_unreachable_command_host_allows_explicit_local_but_not_local_retry(self):
+        calls = self.results / "calls"
+        (self.results / "dotnet").write_text('#!/bin/sh\nprintf "build\\n" >> "$CHECK_CALLS"\n')
+        env = {
+            **os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(self.results / "missing.sock"),
+            "JOB_RESULTS_DIR": str(self.results), "CHECK_CALLS": str(calls),
+            "PATH": f"{self.results}{os.pathsep}{os.environ['PATH']}",
+        }
+        for options in (["--remote"], ["--auto"], ["--local", "--retry-request-id", str(uuid.uuid4())]):
+            with self.subTest(options=options):
+                result = subprocess.run([SCRIPT, "build", *options], env=env, capture_output=True,
+                                        text=True, timeout=10)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(calls.exists())
+        result = subprocess.run([SCRIPT, "build", "--local"], env=env, capture_output=True,
+                                text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ["build"])
 
     def test_remote_rejects_commands_expressions_and_environment_options(self):
         for args in [
@@ -473,7 +598,7 @@ class AgentCheckTests(unittest.TestCase):
                     tempfile.TemporaryFile() as flight,
                     patch.object(agent_check.os, "getloadavg", return_value=(load, 0, 0)),
                     patch.object(agent_check.time, "monotonic", return_value=1000),
-                    patch.object(agent_check, "run_command", return_value=(124, True)) as run,
+                    patch.object(agent_check, "run_command", return_value=(124, True, 0.0)) as run,
                 ):
                     _, summary = agent_check.run_check(
                         [["dotnet", "build"]], 300, self.results, "agent-check build", "build", flight,

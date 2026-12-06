@@ -34,13 +34,18 @@ public static class GateEnvironmentRetrySources
 /// Automatic rungs spent on the current ladder for this delivery SHA. An
 /// operator retry starts a fresh ladder, so rungs before it do not count.
 /// </param>
-/// <param name="LastAttemptAt">Instant of the most recent replay from any source.</param>
+/// <param name="LastAttemptAt">Instant of the most recent ladder replay.</param>
 /// <param name="Parked">Whether a parked receipt for this delivery SHA is already durable.</param>
+/// <param name="EvidenceReplaySpent">Whether the automatic evidence replay advanced the merge step.</param>
+/// <param name="ParkedAt">Instant of the current parked receipt, or null.</param>
+/// <param name="ParkedReason">The current parked receipt's operator-facing reason, or null.</param>
 public sealed record GateEnvironmentRetryLedger(
     int AttemptsSpent,
     DateTimeOffset? LastAttemptAt,
     bool Parked,
-    bool EvidenceReplaySpent = false)
+    bool EvidenceReplaySpent = false,
+    DateTimeOffset? ParkedAt = null,
+    string? ParkedReason = null)
 {
     public static GateEnvironmentRetryLedger Empty { get; } = new(0, null, false);
 }
@@ -104,17 +109,19 @@ public static class GateEnvironmentRetryReceipts
             entry.Details?.GetValueOrDefault(SourceKey) != GateEnvironmentRetrySources.Shutdown
             && (lastOperatorRetry is null || Utc(entry.Ts) > Utc(lastOperatorRetry.Ts)));
 
-        var parked = entries.Any(entry =>
+        var parked = entries.LastOrDefault(entry =>
             entry.Kind == TimelineEventKinds.IntegrationGateEnvironmentParked
             && (lastOperatorRetry is null || Utc(entry.Ts) > Utc(lastOperatorRetry.Ts)));
 
         return new GateEnvironmentRetryLedger(
             spent,
             ladderRetries.Length == 0 ? null : ladderRetries.Max(entry => Utc(entry.Ts)),
-            parked,
-            mergeCompletedAt is { } completed && retries.Any(entry =>
+            parked is not null,
+            EvidenceReplaySpent: mergeCompletedAt is { } completed && retries.Any(entry =>
                 entry.Details?.GetValueOrDefault(SourceKey) == GateEnvironmentRetrySources.GateEvidence
-                && Utc(completed) > Utc(entry.Ts)));
+                && Utc(completed) > Utc(entry.Ts)),
+            ParkedAt: parked is null ? null : Utc(parked.Ts),
+            ParkedReason: parked?.Summary);
     }
 
     public static bool RecordRetry(

@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Http.Metadata;
@@ -180,6 +181,8 @@ public static class RoutePermissionCatalog
         void BodyEnvironment(string methods, string permission, string pattern, string field)
             => rules.Add(new Rule(methods, Split(pattern), new RequiredPermissionMetadata(permission, EnvironmentBodyField: field)));
 
+        Add("POST", IamPermissions.MagazineRead, "/api/magazine/{}/{}/" + AgentStudio.Magazine.MagazineEndpoints.ReadStateSuffix);
+
         // --- Anonymous, own session, and access administration -------------
         // The move tool reads this health probe from inside the API container;
         // the endpoint itself rejects non-loopback callers before returning host facts.
@@ -194,6 +197,7 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.Anonymous, "/api/auth/status", "/api/auth/invite/preview", "/recovery");
         Add("POST", IamPermissions.Anonymous,
             "/api/auth/bootstrap", "/api/auth/login", "/api/auth/invite/accept", "/api/auth/runner-enroll",
+            RunnerEnrollmentRequestProtocol.StartPath, RunnerEnrollmentRequestProtocol.StatusPath, RunnerEnrollmentRequestProtocol.RedeemPath,
             "/api/auth/passkeys/assertion-options", "/api/auth/operator-sign-in", "/api/auth/operator-sign-in/poll", OperatorSessionEndpoints.RenewPath);
         Add("GET", IamPermissions.Anonymous, OperatorSessionEndpoints.StatusPath);
         Add("R", IamPermissions.SelfSession, "/api/auth/session");
@@ -206,10 +210,10 @@ public static class RoutePermissionCatalog
         Add("R", IamPermissions.RunnerService, "/api/auth/runner");
         Add("POST", IamPermissions.RunnerService, AgentStudio.TaskServer.Contracts.RunnerCredentialRenewalProtocol.Path);
         Add("R", IamPermissions.AccessRead,
-            "/api/auth/users/**", "/api/auth/runners/**", "/api/auth/runner-enrollments/**", "/api/auth/api-tokens/**",
+            "/api/auth/users/**", "/api/auth/runners/**", "/api/auth/runner-enrollments/**", "/api/auth/runner-enrollment-requests/**", "/api/auth/api-tokens/**",
             "/api/auth/iam/**", "/api/auth/audit/**");
         Add("W", IamPermissions.AccessManage,
-            "/api/auth/users/**", "/api/auth/invitations", "/api/auth/runners/**", "/api/auth/runner-enrollments/**",
+            "/api/auth/users/**", "/api/auth/invitations", "/api/auth/runners/**", "/api/auth/runner-enrollments/**", "/api/auth/runner-enrollment-requests/**",
             "/api/auth/api-tokens/**", "/api/auth/iam/**", "/api/auth/audit/**");
         Add("POST", IamPermissions.AccessManage, "/api/auth/restore-notice/acknowledge");
         // First-run setup writes Git credentials and probes repositories for
@@ -226,7 +230,7 @@ public static class RoutePermissionCatalog
         Add("PUT", IamPermissions.RunnerService, "/api/v1/runners/{}/quota/report");
         Add("POST", IamPermissions.RunnerService, "/api/v1/runners/{}/review-package-claims");
         Add("POST", IamPermissions.RunnerService,
-            "/api/v1/one-shot-jobs/claim", "/api/v1/one-shot-jobs/complete");
+            "/api/v1/one-shot-jobs/claim", "/api/v1/one-shot-jobs/complete", "/api/v1/one-shot-jobs/usage");
         Add("POST", IamPermissions.WorkspaceOperate, "/api/v1/one-shot-jobs");
         Add("GET", IamPermissions.WorkspaceOperate, "/api/v1/one-shot-jobs/{}");
         Add("R", IamPermissions.RunnerService, "/api/deploy/run-targets/{}/desired-state");
@@ -247,7 +251,7 @@ public static class RoutePermissionCatalog
         Add("POST", IamPermissions.RunnerService,
             "/api/runner/claim", "/api/runner/completion", "/api/runner/events", "/api/runner/logs",
             "/api/runner/orchestrator-decisions/**", "/api/runner/personas/**", "/api/runner/project-chat/claim", "/api/runner/project-chat/renew",
-            "/api/runner/project-chat/complete", "/api/runner/replay/events",
+            "/api/runner/project-chat/complete", "/api/runner/model-calls/invocations", "/api/runner/replay/events",
             "/api/runner/post-merge/projects/{}/runs",
             "/api/clients/{}/runner-git-capability", "/api/deploy/jobs/**", "/api/deploy/gate-releases");
         Add("GET", IamPermissions.RunnerService, "/api/runner/post-merge/projects", "/api/runner/post-merge/projects/{}");

@@ -131,8 +131,15 @@ public sealed class QueuedDeliveryConflictPrecheckTests : IDisposable
         var head = Request("head", 2);
         var held = Request("held", 3);
         var ownerCard = new TaskInfo { Id = "owner", FolderPath = owner.JobFolderPath, State = TaskStates.Ready };
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        Assert.True(timeline.Append(ownerCard.FolderPath, TimelineEventKinds.LaneChanged, TimelineActors.System,
+            "Queued conflict round.", details: new()
+            {
+                ["from"] = TaskStates.AutoReview, ["to"] = TaskStates.Ready,
+                [LaneChangeCauses.DetailKey] = LaneChangeCauses.IntegrationRecovery,
+            }));
         var recovery = new IntegrationConflictRecovery(_ => Tip, (_, _, _) => false,
-            request => request.JobId == "head" ? ["head.cs"] : ["shared.cs"], _ => [ownerCard]);
+            request => request.JobId == "head" ? ["head.cs"] : ["shared.cs"], _ => [ownerCard], timeline);
         recovery.Record(owner, ConflictAt(Tip));
         IntegrationConflictRecovery.MarkQueued(owner.JobFolderPath);
         var coordinator = Coordinator(_ => true, recovery);
@@ -140,11 +147,19 @@ public sealed class QueuedDeliveryConflictPrecheckTests : IDisposable
         await _headEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var pending = coordinator.EnqueueAsync(held);
 
-        await coordinator.PrecheckQueuedDeliveriesAsync(Publication(Tip));
+        try
+        {
+            await coordinator.PrecheckQueuedDeliveriesAsync(Publication(Tip));
 
-        Assert.Empty(_checked);
-        Assert.False(pending.IsCompleted);
-        _headRelease.SetResult();
+            Assert.Empty(_checked);
+            Assert.False(pending.IsCompleted);
+        }
+        finally
+        {
+            recovery.Record(owner, MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged));
+            _headRelease.TrySetResult();
+            await pending.WaitAsync(TimeSpan.FromSeconds(5));
+        }
     }
 
     [Theory]

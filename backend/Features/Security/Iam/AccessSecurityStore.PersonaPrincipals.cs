@@ -25,7 +25,7 @@ public sealed partial class AccessSecurityStore
             return account?.CreatedBy is { } owner && ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(owner)
                 && state.StandingGrants.Any(grant => grant.PrincipalId == account.Id && OperatorPolicy.IsLive(grant, Now)
                     && grant.Operations.Contains(OperatorOperationIds.PersonaReportPublish)
-                    && (role == InstallationMeasurements.OperationsRole
+                    && (role is InstallationMeasurements.OperationsRole or InstallationAssignments.Chief
                         || grant.Operations.Contains(OperatorOperationIds.PersonaProposalDraft)))
                 ? account.Id : null;
         }

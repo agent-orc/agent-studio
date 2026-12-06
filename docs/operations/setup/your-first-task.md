@@ -37,7 +37,11 @@ fresh host probes; **Refresh** reads them again.
    owner sign-in is needed; the step reads **Not applicable** and does not
    block the proof run.
 2. **Provider login on an execution host**: the sample selects a working coding provider
-   on a connected host eligible for the project. Each provider named by an agent
+   on a connected host eligible for the project. For a Task Server project, the
+   checklist uses the server's claim checks for fresh CLI execution, fresh
+   provider authentication, and any active host-wide authorization block. If the
+   Task Server reports a block, the provider step shows the reason even when
+   the runner's login badge reads OK. Each provider named by an agent
    step in the review plan needs a fresh probe on the chosen review runner.
    Tool-only review needs repository access and runs without a provider login. Choose **Sign in** next to the host's Codex or Claude badge and
    finish the device sign-in.
@@ -53,9 +57,13 @@ fresh host probes; **Refresh** reads them again.
    the project.
 4. **First project**: **Create project** opens the dialog in step 3 of this
    guide. Enter the **Repository clone URL** and **Integration branch** in that dialog.
-5. **Execution host**: verified when a host's heartbeat reaches the Task
-   Server. In the one-box stack, `distributed-runner` (coding) and
-   `distributed-review-runner` (review) are already running. Elsewhere, start
+5. **Execution host**: for a reviewed project, grant project access to
+   `distributed-runner` (coding), `distributed-review-runner` (review), and
+   `distributed-integration-runner` (publication) under **Execution hosts >
+   Project access**. The one-box stack starts all three. New reviewed projects
+   use a Codex code-quality review by default. Give the review host Codex
+   access and Git read access, and give the coding and integration hosts Git
+   write access. Elsewhere, start
    a runner next to the source checkout in **Workspace Settings > Execution
    Hosts > Set up agent host**
    ([host walkthrough](./linux-runner-host.md#product-onboarding-from-execution-hosts));

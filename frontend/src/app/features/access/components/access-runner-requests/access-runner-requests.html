@@ -1,0 +1,52 @@
+<app-page-section level="sub" anchor="access-runner-requests" title="Host enrollment requests" [count]="requests().length">
+  @if (result()) { <p class="access-hint" role="status">{{ result() }}</p> }
+  @if (loadError()) {
+    <p class="access-error" role="alert">Host enrollment requests could not be loaded.</p>
+  } @else if (loaded() && !requests().length) {
+    <p class="access-hint">No hosts are waiting. Start enrollment with <code>agent-host --request-enrollment</code> on the host.</p>
+  }
+  <ul class="requests" aria-label="Pending host enrollment requests">
+    @for (request of requests(); track request.id) {
+      <li class="requests__entry" tabindex="-1" [attr.data-enrollment-id]="request.id" data-testid="access-runner-request">
+        <header class="requests__head">
+          <h4>{{ request.name }}</h4>
+          <p class="access-hint">{{ purposeLabels[request.purpose] }}</p>
+          <time class="access-hint access-numeric" [attr.datetime]="request.expiresAt">Expires {{ time(request.expiresAt) }}</time>
+        </header>
+        <dl class="requests__facts">
+          <dt>Request code</dt>
+          <dd><code class="requests__code">{{ request.comparisonCode }}</code></dd>
+          <dt>Reported host</dt>
+          <dd class="access-numeric">{{ request.cores }} cores · {{ memory(request.memoryBytes) }} · {{ request.operatingSystem }}</dd>
+          <dt>Scopes</dt>
+          <dd class="access-mono">{{ request.scopes.join(', ') }}</dd>
+        </dl>
+        <fieldset class="requests__projects" [disabled]="pending() || verifying()">
+          <legend>Requested projects</legend>
+          @for (project of request.projects; track project) {
+            @let name = projectNames().get(project.toLowerCase());
+            <label class="access-choice">
+              <input type="checkbox" [disabled]="!name" [checked]="!!name && !omitted().get(request.id)?.has(project)"
+                     (change)="setProject(request, project, $any($event.target).checked)" />
+              {{ name || 'Unavailable project' }} ({{ project }})
+            </label>
+          } @empty {
+            <p class="access-hint">No projects requested.</p>
+          }
+        </fieldset>
+        @if (decisions()?.id === request.id) { <p class="access-error" role="alert">{{ decisions()?.message }}</p> }
+        @if (approving() === request.id) {
+          <p class="access-hint">Compare the request code with the one shown on the host, then verify to approve the selected projects.</p>
+          <app-owner-step-up codeLabel="Verify and approve" inputTestId="host-enrollment-step-up"
+            [disabled]="pending()" (pendingChange)="verifying.set($event)" (verified)="decide(request, true)" />
+          <button type="button" class="btn" [disabled]="pending() || verifying()" (click)="approving.set(null)">Cancel</button>
+        } @else {
+          <div class="access-form__actions">
+            <button type="button" class="btn btn--primary" [disabled]="pending() || verifying()" (click)="approving.set(request.id)">Approve</button>
+            <button type="button" class="btn" [disabled]="pending() || verifying()" (click)="decide(request, false)">Reject</button>
+          </div>
+        }
+      </li>
+    }
+  </ul>
+</app-page-section>

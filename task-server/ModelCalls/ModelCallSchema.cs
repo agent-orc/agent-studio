@@ -1,8 +1,14 @@
 namespace AgentStudio.TaskServer;
 
-internal static class ModelCallSchema
+internal static partial class ModelCallSchema
 {
-    internal const int Version = 2;
+    internal const int Version = 7;
+
+    public const string AddPricingFacts = """
+        ALTER TABLE model_call_revision ADD COLUMN pricing_facts TEXT;
+        ALTER TABLE model_call_revision ADD COLUMN catalog_revision TEXT;
+        ALTER TABLE model_call_revision ADD COLUMN current_price_revision INTEGER;
+        """;
 
     public const string Create = """
         CREATE TABLE IF NOT EXISTS model_call_import (
@@ -51,6 +57,19 @@ internal static class ModelCallSchema
             price_evidence TEXT,
             PRIMARY KEY (call_id, revision)
         );
+        CREATE TABLE IF NOT EXISTS model_call_price_repair (
+            call_id TEXT NOT NULL,
+            usage_revision INTEGER NOT NULL,
+            price_revision INTEGER NOT NULL CHECK (price_revision > 1),
+            received_ms INTEGER NOT NULL,
+            actor_id TEXT NOT NULL,
+            catalog_revision TEXT NOT NULL,
+            price_status TEXT NOT NULL,
+            usd_nanos INTEGER,
+            price_evidence TEXT,
+            PRIMARY KEY (call_id, usage_revision, price_revision),
+            FOREIGN KEY (call_id, usage_revision) REFERENCES model_call_revision (call_id, revision)
+        ) WITHOUT ROWID;
         CREATE TABLE IF NOT EXISTS model_call_alias (
             workspace_id TEXT NOT NULL,
             project_id TEXT NOT NULL,
@@ -82,6 +101,8 @@ internal static class ModelCallSchema
         );
         CREATE INDEX IF NOT EXISTS ix_codex_stream_scope_time
             ON codex_call_stream (workspace_id, project_id, started_ms);
+        CREATE INDEX IF NOT EXISTS ix_codex_stream_scope_run
+            ON codex_call_stream (workspace_id, project_id, run_id);
         CREATE TABLE IF NOT EXISTS codex_call_delivery (
             stream_id TEXT NOT NULL REFERENCES codex_call_stream (id),
             sequence INTEGER NOT NULL,
@@ -95,6 +116,14 @@ internal static class ModelCallSchema
             event_hash TEXT NOT NULL,
             PRIMARY KEY (stream_id, sequence, event_hash)
         ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS model_call_provenance (
+            stream_id TEXT PRIMARY KEY REFERENCES codex_call_stream(id),
+            provenance_json TEXT NOT NULL
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS model_call_review_run (
+            number INTEGER PRIMARY KEY,
+            attempt_id TEXT NOT NULL UNIQUE
+        );
         CREATE TABLE IF NOT EXISTS codex_live_call (
             call_id TEXT PRIMARY KEY REFERENCES model_call (id),
             stream_id TEXT NOT NULL REFERENCES codex_call_stream (id),
@@ -134,5 +163,25 @@ internal static class ModelCallSchema
             PRIMARY KEY (workspace_id, project_id, source, receipt_key),
             CHECK (until_ms > from_ms)
         );
+        CREATE TABLE IF NOT EXISTS one_shot_execution (
+            id TEXT PRIMARY KEY, workspace_id TEXT NOT NULL, project_id TEXT NOT NULL,
+            task_id TEXT, card TEXT, creation_id TEXT, finished_ms INTEGER NOT NULL,
+            source_json TEXT NOT NULL, delivery_hash TEXT NOT NULL,
+            granularity TEXT NOT NULL, turn_usage_json TEXT, observed_responses INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS ix_one_shot_execution_scope
+            ON one_shot_execution(workspace_id, project_id, finished_ms, id);
+        CREATE INDEX IF NOT EXISTS ix_one_shot_pending_creation
+            ON one_shot_execution(project_id, creation_id) WHERE task_id IS NULL;
+        CREATE TABLE IF NOT EXISTS one_shot_call_source (
+            call_id TEXT PRIMARY KEY REFERENCES model_call(id),
+            execution_id TEXT NOT NULL REFERENCES one_shot_execution(id),
+            response_hash TEXT NOT NULL
+        ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS one_shot_call_conflict (
+            execution_id TEXT NOT NULL REFERENCES one_shot_execution(id),
+            delivery_hash TEXT NOT NULL,
+            PRIMARY KEY(execution_id, delivery_hash)
+        ) WITHOUT ROWID;
         """;
 }
