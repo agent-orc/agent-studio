@@ -215,6 +215,9 @@ count; `estimatedBytes` is an estimate from a sample of at most eight items per
 collection level, extrapolated to the count, so use it to rank owners, not as
 an exact retained size.
 
+The memory monitor names the same owners when the API passes 70 % of its
+memory limit; see [api-memory.md](api-memory.md).
+
 ## Sample managed CPU stacks
 
 Send `POST /api/diagnostics/cpu-sample` to sample the backend process that

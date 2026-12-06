@@ -134,6 +134,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | PipelineHealthService | always | report | Authority host |
 | PostMergeCoverageRefresher | !PD | report | Authority host. Once a minute reads the develop tip and the post-merge receipts and publishes whether a fast or balanced project lacks post-merge runs (AGT-3965); no lane move and no fallback. |
 | ApiStallDetector | always | report | Every API host. Logs an `api-stall` warning when its own timer tick runs late (GC pause or starved thread pool); no lane transition (AGT-3369). |
+| ApiMemoryMonitor | always | report | Every API host. Reads the process memory against its limit every 15 s; at 70 % and 85 % logs an `api-memory-pressure` warning with the largest owners and appends one installation-wide `api_memory_pressure` operator-feed event; no lane transition (AGT-4744). |
 | ApiHostDiskService | always | report | API host. Measures instance data and gate evidence mounts, reports disk pressure, and supplies claim admission; makes no lane transition decision. |
 | PublishEnvironmentReconciliationService | always | infra | Authority host. Polls website deployment state and releases stopped hosting reservations; no lane transition. |
 | IntegrationReleaseReconciler | !PD | infra | Authority host. Every 15 seconds creates the release of a gated integration branch tip and queues its automatic Staging run (AGT-3891); no lane transition. |

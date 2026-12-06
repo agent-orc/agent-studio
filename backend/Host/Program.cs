@@ -943,6 +943,9 @@ builder.Services.AddHostedService<TaskIndexCacheDiagnosticsService>();
 builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensus>();
 builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensusService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.MemoryFootprintCensusService>());
+// AGT-4744: warns at 70 % of the API's memory limit, before an OutOfMemoryException.
+builder.Services.AddSingleton<AgentStudio.Diagnostics.ApiMemoryMonitor>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.ApiMemoryMonitor>());
 // Board card enrichment shared by the board routes and the persisted board
 // (Git facts S5): the persister writes the slim cards of each published
 // generation to board-summaries.db, and a cold board read answers from them
