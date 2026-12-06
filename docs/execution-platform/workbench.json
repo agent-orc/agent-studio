@@ -1,0 +1,208 @@
+{
+  "schemaVersion": 1,
+  "id": "execution-platform",
+  "title": "Execution platform",
+  "summary": "Use Kubernetes as the default execution substrate for qualified server installations. Keep a native, Docker-free start for a single developer. The Task Server owns the same work and evidence contracts on both.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-06T18:52:21Z",
+  "sourceTaskKeys": [
+    "AGT-4731"
+  ],
+  "relatedTaskKeys": [
+    "AGT-3171",
+    "AGT-4729",
+    "AGT-4728"
+  ],
+  "implementationTasks": [
+    {
+      "id": "pilot",
+      "title": "Qualify runtime and node costs",
+      "dependsOn": [],
+      "section": "measurements",
+      "promptMarkdown": "Read docs/execution-platform/index.html and the active AGENTS.md. Apply the recorded decision when available and the Dossier recommendation otherwise. Record the choice implemented. Prepare and run the measurement matrix with pinned Studio inputs and redacted results. Start with read-only inventory. Secure approval for the named disposable infrastructure and budget before installing or changing a runtime, k3s, networking or virtualization, or sending live requests. Compare matched runc and gVisor on a KORI-like no-KVM VM and runc, gVisor and eligible Kata variants on KVM bare metal. Capture the three workloads, startup milestones, cache cases, colocated load and RAM/CPU results. Record unsupported cells and why. This slice owns experimental evidence and baseline thresholds. It carries no production enrollment or defaults.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "pilot",
+        "criteria": [
+          "The two hardware classes have source and pin provenance, raw repeated measurements and exact comparison boundaries, or explicit unverified cells.",
+          "The report recommends a qualified first runtime based on containment, compatibility, resource footprint and contention, with any outstanding approvals named."
+        ]
+      },
+      "decisionId": "runtime"
+    },
+    {
+      "id": "executor",
+      "title": "Seal the backend choice per attempt",
+      "dependsOn": [],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/execution-platform/index.html and the active AGENTS.md. Apply the recorded decision when available and the Dossier recommendation otherwise. Record the choice implemented. Introduce a shared execution contract around the existing Task Server attempt, lease and result envelopes for coding, review and verification. Reuse the current process and Docker routes and leave their normal behavior and default intact. Persist executor and capability choice before launch, consume the existing orchestration decision library actions, and add backend conformance for old records, lost replies, restart, duplicate results and cancellation. Keep AGT-4396 to AGT-4411 role, provider and authority contracts. Keep backend capability differences explicit.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "executor",
+        "criteria": [
+          "Existing process and Docker routes satisfy the shared contract through normal entry points.",
+          "Restart or repeated dispatch cannot route a current fenced attempt to two backends or accept two results."
+        ]
+      },
+      "decisionId": "substrate"
+    },
+    {
+      "id": "jobs",
+      "title": "Reconcile a fenced Kubernetes Job",
+      "dependsOn": [
+        "executor",
+        "pilot"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/execution-platform/index.html and the active AGENTS.md. Apply the recorded decision when available and the Dossier recommendation otherwise. Record the choice implemented. Deliver an inactive Task Server Kubernetes adapter for a single finite fixture Job. Implement scoped Job creation, lookup on uncertain submit, start grant bound to Pod UID, cancellation, result staging and durable acknowledgement before cleanup, and retry through the existing decision boundary. Scope RBAC and admission, pin image digest, prove quotas, RuntimeClass binding and no socket or host access. Map Pending, invalid runtime, eviction, API loss and lost node into existing infrastructure handling. Adapt platform facts and readiness for AGT-4396, AGT-4398, AGT-4399 and AGT-4411, and exercise AGT-4403 and AGT-4404 budget and drain compatibility in a fixture. Leave individual rollout and hosted application deployment to their slices.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "jobs",
+        "criteria": [
+          "An approved Job fixture proves one live grant and one accepted exact-subject result through create timeout, duplicate pod, controller restart and cancellation.",
+          "Effective resource and security policy is captured with evidence from the running pod and retains one physical budget during coexistence."
+        ]
+      },
+      "decisionId": "workload-controller"
+    },
+    {
+      "id": "review",
+      "title": "Qualify the Codex review Job",
+      "dependsOn": [
+        "jobs"
+      ],
+      "section": "workloads",
+      "promptMarkdown": "Read docs/execution-platform/index.html and the active AGENTS.md. Apply the recorded decision when available and the Dossier recommendation otherwise. Record the choice implemented. Apply the recorded AGT-4729 review decision. With option B, use a per-attempt Job, read-only exact-SHA snapshot and evidence, private scratch and separately authenticated transport, reusing AGT-3331 custody. Qualify effective runtime and egress policy, revoked grant, blocked secrets and host resource access. Run bounded live text, image and verdict probes once authorized. If the pinned client cannot prove separation, mark this B route unavailable, coordinate the existing AGT-4729 option C qualification and record its size and dependencies before opening deployment. Keep any existing KORI override during proof.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "review",
+        "criteria": [
+          "A qualified review route proves exact-SHA reads, image input, output attribution and control of credential and network access, with redacted evidence.",
+          "Failed or absent proof leaves the affected capability held and supplies a bounded option C handoff if required."
+        ]
+      },
+      "decisionId": "review-boundary"
+    },
+    {
+      "id": "integration",
+      "title": "Run claimed Integration check as a Job",
+      "dependsOn": [
+        "jobs"
+      ],
+      "section": "continuity",
+      "promptMarkdown": "Read docs/execution-platform/index.html and the active AGENTS.md. Apply the recorded decision when available and the Dossier recommendation otherwise. Record the choice implemented. Adapt AGT-4410's claimed worker and the AGT-4400, AGT-4408 and AGT-4409 shared capacity and queue concerns to the inactive Job backend. Preserve AGT-4728-compatible execution-purpose aliases, exact tree and plan, result lineage, gate deadlines and existing semantic independence. Prepare dependencies using the approved cache path and give deterministic Jobs zero provider credentials. Replay fixture green, red and environment failures and exercise drained rollback. Keep the existing claimed or SSH route available for authorized rollback.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "integration",
+        "criteria": [
+          "The normal Integration check claim path yields an equivalent receipt for the exact proposed tree with no provider call.",
+          "The check preserves project policy and converges after Job loss or duplicate evidence without publishing a false pass."
+        ]
+      }
+    },
+    {
+      "id": "release",
+      "title": "Run Release check with a dedicated reservation",
+      "dependsOn": [
+        "integration"
+      ],
+      "section": "continuity",
+      "promptMarkdown": "Read docs/execution-platform/index.html and the active AGENTS.md. Apply the recorded decision when available and the Dossier recommendation otherwise. Record the choice implemented. Reuse the shared verification executor for Release check after the AGT-4728 Release check and T4 contracts are implemented. Bind complete verification evidence to the exact candidate and independent release capacity. If the product receipt prerequisite is still pending, coordinate delivery on its existing slices before enabling this consumer. Exercise red, missing, partial and changed-plan reports, restart and capacity contention. Validate on a named pilot. Preserve the kori-gate stopgap until Owner-authorized receipts and drain demonstrate an equivalent release route.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "release",
+        "criteria": [
+          "The T4 path consumes one correct complete exact-candidate receipt and works during Integration check load.",
+          "Partial, stale or missing proof cannot satisfy release eligibility and the pilot can restore the stopgap safely."
+        ]
+      },
+      "decisionId": "colocation",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ]
+    },
+    {
+      "id": "coding",
+      "title": "Run coding attempts with isolated checkout custody",
+      "dependsOn": [
+        "jobs"
+      ],
+      "section": "workloads",
+      "promptMarkdown": "Read docs/execution-platform/index.html and the active AGENTS.md. Apply the recorded decision when available and the Dossier recommendation otherwise. Record the choice implemented. Adapt the AGT-4106, AGT-4107, AGT-4113 and AGT-4147 invariants to Jobs. Mount only authorized writable attempt files with read-only seeds, use an admitted Codex transport and brokered preparation, and export a validated patch, tree identity and artifacts for platform-owned handoff. Reuse AGT-4401, AGT-4402 and AGT-4407 provider binding and quota evidence, and AGT-4405 and AGT-4406 drain and warm locality behavior as applicable. Prove grants, durable handoff and crash or cancellation replay before enabling a fenced canary.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "coding",
+        "criteria": [
+          "A normal coding claim on the canary route completes with a verified patch and artifacts and no workload Git publication authority.",
+          "Wrong subject, image or budget, failed cleanup, stale grant and duplicate completion are covered through the actual execution boundary."
+        ]
+      },
+      "decisionId": "substrate"
+    },
+    {
+      "id": "post-merge",
+      "title": "Run bounded post-merge units as Jobs",
+      "dependsOn": [
+        "jobs"
+      ],
+      "section": "continuity",
+      "promptMarkdown": "Read docs/execution-platform/index.html and the active AGENTS.md. Apply the recorded decision when available and the Dossier recommendation otherwise. Record the choice implemented. Adapt the existing post-work and after-merge entry points to the Job backend. Keep window admission, plan digest, exact source, deadlines, idempotency and separate evidence. Run deterministic stages without a provider credential and route opt-in model steps through a qualified Codex capability. Prove expiration, cancellation, restart and replay under a fixture branch window. Keep Release check receipt ownership independent.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "post-merge",
+        "criteria": [
+          "An existing bounded unit completes through its normal claim and evidence path with an equivalent Job receipt.",
+          "Ordinary, expired and duplicate attempts maintain one terminal receipt with correct source and purpose."
+        ]
+      }
+    },
+    {
+      "id": "hosting",
+      "title": "Qualify colocated hosting and capacity",
+      "dependsOn": [
+        "jobs",
+        "integration",
+        "release"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/execution-platform/index.html and the active AGENTS.md. Apply the recorded decision when available and the Dossier recommendation otherwise. Record the choice implemented. On approved pilot infrastructure, deploy one fixture app by digest under its own namespace, credential, service, TLS and storage policy. Protect platform and app capacity, preserve separate check reservations, and demonstrate bounded agent backfill, voluntary reclaim, and recovery under load. Test backups and restore off node, storage and ingress isolation and failed-host behavior. Let one ingress own 80/443. Use synthetic traffic and disposable data. Qualify scheduler preemption separately before enabling it.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "hosting",
+        "criteria": [
+          "The pilot app meets hosting latency and errors criteria while checks and agent Jobs compete.",
+          "Restore works from off-host data and scope tests prove work pods cannot reach hosted data or credentials."
+        ]
+      },
+      "decisionId": "colocation"
+    },
+    {
+      "id": "profiles",
+      "title": "Publish native and Kubernetes installation profiles",
+      "dependsOn": [
+        "review",
+        "integration",
+        "release",
+        "coding",
+        "post-merge",
+        "hosting"
+      ],
+      "section": "recommendation",
+      "promptMarkdown": "Read docs/execution-platform/index.html and the active AGENTS.md. Apply the recorded decision when available and the Dossier recommendation otherwise. Record the choice implemented. Package the H defaults for personal Windows or other laptop, single k3s server, company cluster and supported managed profiles. Verify a fresh Docker-free native Codex start and the qualified Codex-only server workload matrix, including AGT-4729 auxiliary routes on their accepted implementation. Validate readiness, capabilities, backup, diagnostics, opt-in hosting and rollback. Gate default enablement on the approved runtime, security and capacity evidence. If a capability is still unqualified, record a hold and keep that target inactive. Recheck the named card inventory through the API. Coordinate remaining overlapping work by key, preserve in-flight and completed delivery history, and publish the Dossier link in the documentation index. Require separate Owner authorization for a named production cutover.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "profiles",
+        "criteria": [
+          "Fresh-install and canary evidence covers enabled role types by profile, including a Docker-free laptop and a Codex-only server.",
+          "An operator can diagnose and roll back a cohort without duplicate work, lost results or a weaker agent boundary."
+        ]
+      },
+      "decisionId": "substrate"
+    }
+  ]
+}
