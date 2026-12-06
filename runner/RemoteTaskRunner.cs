@@ -43,6 +43,7 @@ public sealed class RemoteTaskRunner
     private readonly Action<string> _log;
     private readonly RunnerStateStore _state;
     private readonly RunnerProcessInventoryTracker _inventory;
+    private readonly HostOrchestratorJournal? _hostJournal;
     private readonly MonolithResultPushOutbox _resultPushOutbox;
 
     internal RepositoryPushRecovery PushRecovery { get; init; } = RepositoryPushRecovery.Host;
@@ -52,13 +53,15 @@ public sealed class RemoteTaskRunner
         TaskServerClient client,
         Action<string> log,
         RunnerStateStore? state = null,
-        RunnerProcessInventoryTracker? inventory = null)
+        RunnerProcessInventoryTracker? inventory = null,
+        HostOrchestratorJournal? hostJournal = null)
     {
         _options = options;
         _client = client;
         _log = log;
         _state = state ?? new RunnerStateStore(options.StateDir);
         _inventory = inventory ?? new RunnerProcessInventoryTracker();
+        _hostJournal = hostJournal;
         _resultPushOutbox = new MonolithResultPushOutbox(options, client, log);
     }
 
@@ -130,6 +133,8 @@ public sealed class RemoteTaskRunner
         // AGT-3056: "review-fix-round" makes the base required for the worktree.
         string? continuationBaseReason = null,
         string? claimSubjectId = null,
+        AgentStudio.TaskServer.Contracts.WorkPermitAcceptanceDto? hostPermit = null,
+        PersistedRunnerSlot? pendingSlot = null,
         PhysicalHostGrant? physicalGrant = null)
     {
         if (_state.LoadAll().FirstOrDefault(slot =>
@@ -148,14 +153,16 @@ public sealed class RemoteTaskRunner
             _log(
                 $"remote-runner-project-not-remote-capable projectId={projectId ?? "unknown"} " +
                 $"task={taskKey} reason=repository-url-not-configured");
-            await ReleaseAsync(lease, CancellationToken.None);
+            if (await ReleaseAsync(lease, CancellationToken.None))
+                SettleRejectedPermit(hostPermit, pendingSlot);
             return 2;
         }
         if (!WorkstationProfile.TryAdmitClaim(
                 _options, repositoryUrl, requiredCapabilities, out var workstationReason))
         {
             _log($"workstation claim rejected before execution task={taskKey} reason={workstationReason}");
-            await ReleaseWithRetryAsync(lease, "workstation-admission-rejected");
+            if (await ReleaseWithRetryAsync(lease, "workstation-admission-rejected"))
+                SettleRejectedPermit(hostPermit, pendingSlot);
             return 2;
         }
 
@@ -180,22 +187,43 @@ public sealed class RemoteTaskRunner
         {
             PushRecovery = PushRecovery,
         };
-        var slot = _state.Create(
+        var slot = pendingSlot ?? _state.Create(
             taskKey, lease, workspace.RepoPath, runId, leaseInstanceId,
             projectId, repositoryUrl, defaultBranch, taskKind, runSpec, physicalGrant);
         slot = _state.Save(slot with
         {
+            Lease = lease,
             PreviousSession = previousSession,
             MechanicalDelta = mechanicalDelta,
             FreshRunReason = freshRunReason,
             ClaimSubjectId = claimSubjectId,
         });
+        // Confirm only after the slot and the claim metadata are durable.
+        // No execution or worker evidence can be created before this write.
+        if (hostPermit is not null)
+            _hostJournal!.ConfirmSlot(hostPermit, slot);
         return await RunPersistedAsync(
             slot,
             workspace,
             shutdown,
             reattach: false,
             daemonShutdown);
+    }
+
+    private void SettleRejectedPermit(
+        AgentStudio.TaskServer.Contracts.WorkPermitAcceptanceDto? permit,
+        PersistedRunnerSlot? pendingSlot)
+    {
+        if (permit is not null)
+            _hostJournal!.RecordSettlement(permit);
+        if (pendingSlot is not null)
+            _state.Delete(pendingSlot);
+    }
+
+    private void DeleteSettledSlot(PersistedRunnerSlot slot)
+    {
+        _hostJournal?.RecordSettlement(slot);
+        _state.Delete(slot);
     }
 
     /// <summary>Continue a positively verified detached process from durable host state.</summary>
@@ -303,7 +331,7 @@ public sealed class RemoteTaskRunner
             : LostWorkerRecoveryPolicy.ReleaseOutcome;
         if (await ReleaseWithRetryAsync(slot.Lease, outcome, handoff))
         {
-            _state.Delete(slot);
+            DeleteSettledSlot(slot);
             return true;
         }
 
@@ -523,12 +551,12 @@ public sealed class RemoteTaskRunner
             // Outbox recovery has already delivered the fenced completion.
             // A completed v1 lease has nothing left for the runner to release.
             _client.ForgetCompletedLease(slot.TaskKey, slot.Lease.LeaseId);
-            _state.Delete(slot);
+            DeleteSettledSlot(slot);
             return true;
         }
         if (await ReleaseWithRetryAsync(slot.Lease, "runner-finalization-settled"))
         {
-            _state.Delete(slot);
+            DeleteSettledSlot(slot);
             return true;
         }
 
@@ -1337,7 +1365,7 @@ public sealed class RemoteTaskRunner
                 {
                     if (infrastructureFailureCode is not null)
                         outbox?.RecordHandoffState("abandoned-prelaunch");
-                    _state.Delete(slot);
+                    DeleteSettledSlot(slot);
                 }
                 else if (missingContainerResult)
                 {
