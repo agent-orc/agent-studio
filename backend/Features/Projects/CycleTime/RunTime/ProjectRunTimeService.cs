@@ -9,7 +9,8 @@ public sealed class ProjectRunTimeService(
     RunTimeStore store,
     TaskScannerService scanner,
     RunTimeRecorder recorder,
-    AgentStudio.Registry.ProjectRegistry? projects = null)
+    AgentStudio.Registry.ProjectRegistry? projects = null,
+    ProjectCycleTimeService? cycleTime = null)
 {
     public ProjectRunTimeResponse? Build(string projectHandle, string? window, DateTime? untilUtc = null, DateTime? nowUtc = null)
     {
@@ -24,6 +25,27 @@ public sealed class ProjectRunTimeService(
             .Where(r => WatchPathComparison.PathsEqual(r.WatchPath, entry.Path))
             .ToList();
         return RunTimeReport.Build(entry.Name, normalized, now, since, until, rows);
+    }
+
+    /// <summary>
+    /// Builds per card by stage and each completed card's run time next to its
+    /// waits. The cards and their waits are the cycle-time report of the same
+    /// window (its memoised read model); run time and builds come from the
+    /// stored breakdowns. Null when the project is unknown.
+    /// </summary>
+    public ProjectRunTimeCardsResponse? BuildCards(string projectHandle, string? window, DateTime? untilUtc = null)
+    {
+        if (cycleTime is null) throw new InvalidOperationException("The cycle-time read model is not registered.");
+        var until = (untilUtc ?? DateTime.UtcNow).ToUniversalTime();
+        var cycle = cycleTime.Build(projectHandle, window, until, ProjectCycleTimeService.TransitionsDetail);
+        var entry = cycle is null ? null : Resolve(projectHandle);
+        if (cycle is null || entry is null) return null;
+        var cards = cycle.Tasks.Where(t => t.Stages is not null).ToList();
+        var earliest = cards.Count == 0 ? until : cards.Min(t => t.Flow?.Start ?? t.CreatedAt);
+        var rows = store.Read(earliest, until.AddMinutes(5))
+            .Where(r => WatchPathComparison.PathsEqual(r.WatchPath, entry.Path))
+            .ToList();
+        return RunTimeCardReport.Build(cycle, until, rows);
     }
 
     /// <summary>Every stored attempt of one card, newest first; null when the project is unknown.</summary>

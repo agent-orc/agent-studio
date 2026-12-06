@@ -29,6 +29,7 @@ export type {
   TransitionDirection,
 } from './models/project-cycle-time.model';
 export type {
+  ProjectRunTimeCardsResponse,
   ProjectRunTimeResponse,
   ProjectRunTimeTaskResponse,
   RunTimeBreakdown,

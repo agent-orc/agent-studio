@@ -339,7 +339,9 @@ the parallel view), every aspect with its model and duration, the checks,
 host and outcome.
 
 **Host load.** Each check carries the run host's `load1` and thread count
-while it ran: the mean of the samples inside the check from
+while it ran (the mean over the check rather than one sample at its start or
+end, so a check that started on a quiet host and ran into a busy one counts
+as busy): the mean of the samples inside the check from
 `HostTelemetryStore` (48 h raw, 14 days at five minutes, keyed by the
 runner's client id), else the sample nearest its midpoint within ten minutes.
 No new collector exists; older checks have no load. Load buckets are the
@@ -352,13 +354,39 @@ review) with attempts, wall time, median and p90 wall time and category
 shares; `days` (seconds per UTC day, kind and category); `checks` (per
 source, check name and category: count, median, p90, timeout and failure
 share and counts, hours; one row over all hosts, then one per host);
-`loadBuckets` (per check category and bucket); `cpu` (CPU seconds per coding
-run); `review` (median wall time, mean and median aspect union, mean summed
+`loadBuckets` (per check category and bucket); `loadPressure` (waiting for
+CPU: per source, over all checks and per check category, the check hours, the
+hours with a recorded host load, the hours at a load of two per thread or
+more, which is exactly the 2x-4x, 4x-8x and above-8x buckets, and that share
+of the measured hours); `cpu` (CPU seconds per coding run); `review` (median wall time, mean and median aspect union, mean summed
 time per category, outcome counts); `integration` (count, median, p90,
 failed); `groups` (wall time and shares per host, CLI and model).
 `GET .../cycle-time/run-time/tasks/{taskKey}` returns one card's stored
 breakdowns; the card detail Timeline tab and the drill-down rows of the
 cycle-time page show them.
+
+**Builds and waits per card.** `GET /api/projects/{project}/cycle-time/run-time/cards?window=1d|7d|30d|all[&until=ISO]`
+joins the completed cards of the cycle-time report for the same window (the
+`GET .../cycle-time` read model with its memoised per-task rows; the cards
+are its evidenced rows) with the stored breakdowns of each card's attempts
+that started inside the card's latest completion episode (`flow.start` to
+`flow.end`, else creation to completion). The waits are never computed a
+second time: `waits` is the cycle-time `resources` list and `flow` the
+cycle-time `flow` totals, passed through unchanged, and each card's wait
+seconds are read off its own cycle-time episode segments. The main run-time
+route stays free of task-folder reads; this route costs what the cycle-time
+report costs (memoised, warm when the cycle-time page loaded it).
+
+| Field | Meaning |
+|---|---|
+| `builds[]` per stage (`coding`, `review`, `integration`) | completed cards, cards with at least one build, builds, median, p90, max and mean per card (over cards with builds), wall hours. Coding: every build-category check of the coding attempts (`agent-check build`, `verify`, `release-build`, `frontend-build`, `dotnet build`, npm and ng builds). Review: one build per review attempt that reached a build check. Integration: one per `post-merge-into-develop` run, its hours the step's wall time. |
+| `reviewsPerCard` | review attempts per completed card (cards with a review): median, p90, mean |
+| `rows[]` per card | task id, key, title, completion; coding runs, reviews, coding builds, review builds, integration checks; `runSeconds` (`build`, `tests`, `lintGuards`, `e2e`, `model`, `other` (other commands and preparation), `integration`), summed over coding and review attempts from their exclusive category split; `waitSeconds` (`codingSlot`, `reviewSlot`, `integration` = integration lane, gate host and batch gate queues, `human` = the cycle-time human wait); check seconds at high load and with a measured load; machine cycle |
+| `days[]` | the same run and wait seconds summed per UTC completion day, with the card count |
+
+The Run time section shows the builds table, a stacked bar of run time and
+waits per completion day with its table, the wait table and the per-card
+table (25 rows, then "Show all"; a card key opens the card).
 
 ## Performance
 
@@ -439,7 +467,10 @@ AGT-3114 synthetic-store measurement is in that task's `results/` report.
   because remote reviews run build and tests inside the attempt and write no
   `post-build-test-gate` step; it now falls back to the stored review
   breakdowns. The page section, the classifier and the backfill are described
-  under [Run time](#run-time).
+  under [Run time](#run-time). Owner follow-up the same day: builds per card
+  by stage, run time next to the cycle-time waits per card and day (the
+  `cards` route reuses the cycle-time rows instead of recomputing waits), and
+  the share of check time at a load of two per thread or more.
 
 - 2026-10-13 (AGT-3114 review follow-up): bounded integration pairing and
   batch evidence to their lane stays, with regressions for repeated outcomes,

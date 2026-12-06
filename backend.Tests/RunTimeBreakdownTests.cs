@@ -322,6 +322,18 @@ public sealed class RunTimeBreakdownTests
         Assert.Equal(1, buckets.Single(r => r.Bucket == "above-8x").TimeoutShare);
         Assert.Equal(1, buckets.Single(r => r.Bucket == RunTimeReport.UnknownLoadBucket).Count);
 
+        // Waiting for CPU: the 1,500 s check at load 120 and the 360 s check at load 30 ran at two per thread or more.
+        var pressure = report.LoadPressure.Single(r => r.Source == RunTimeAttemptKinds.Coding && r.Category == "all");
+        Assert.Equal(0.6, pressure.MeasuredHours);
+        Assert.Equal(0.52, pressure.HighLoadHours);
+        Assert.Equal(0.8611, pressure.HighLoadShare);
+        Assert.Contains(report.LoadPressure, r => r.Source == RunTimeAttemptKinds.Coding && r.Category == RunTimeCategories.Build);
+        // The review check carries no load: it counts as check time, never as measured or high-load time.
+        var reviewPressure = report.LoadPressure.Single(r => r.Source == RunTimeAttemptKinds.Review && r.Category == "all");
+        Assert.Equal(0.17, reviewPressure.CheckHours);
+        Assert.Equal(0, reviewPressure.MeasuredHours);
+        Assert.Equal(0, reviewPressure.HighLoadShare);
+
         Assert.Equal(2, report.Cpu.Runs);
         Assert.Equal(1500, report.Cpu.P50Seconds);
         Assert.Equal("ProductFailure", Assert.Single(report.Review.Outcomes).Outcome);
@@ -339,7 +351,12 @@ public sealed class RunTimeBreakdownTests
     [InlineData(97, 12, "above-8x")]
     [InlineData(30, 28, "1x-2x")]
     public void LoadBucket_ScalesWithTheHostThreadCount(double load, int cores, string bucket)
-        => Assert.Equal(bucket, RunTimeReport.LoadBucket(load, cores));
+    {
+        Assert.Equal(bucket, RunTimeReport.LoadBucket(load, cores));
+        // High load is exactly the 2x buckets and above.
+        var check = new RunTimeCheck("b", RunTimeCategories.Build, T0, 60, 0, false, true) { Load1 = load, CpuCores = cores };
+        Assert.Equal(bucket is "2x-4x" or "4x-8x" or "above-8x", RunTimeReport.IsHighLoad(check));
+    }
 
     // ---- helpers ----
 

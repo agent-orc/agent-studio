@@ -85,4 +85,36 @@
       </tbody>
     </table>
   </div>
+
+  <h4 class="rtc__title">Waiting for CPU</h4>
+  <p class="rtc__note">Share of check time measured while the run host's load average was two per thread or more (24 on a 12-thread host): the 2x buckets and above.</p>
+  <div class="rt-table-wrap">
+    <table class="rt-table" data-testid="run-time-load-pressure-table">
+      <caption>Check time at a host load of two per thread or more, per source and category</caption>
+      <thead>
+        <tr>
+          <th scope="col">Category</th>
+          <th scope="col">Source</th>
+          <th scope="col" class="rt-num">Check hours</th>
+          <th scope="col" class="rt-num">With load recorded</th>
+          <th scope="col" class="rt-num">At high load</th>
+          <th scope="col" class="rt-num">Share</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of loadPressure(); track row.source + row.category) {
+          <tr [attr.data-source]="row.source" [attr.data-category]="row.category">
+            <th scope="row">{{ pressureCategory(row) }}</th>
+            <td>{{ row.source === 'review' ? 'Review' : 'Coding' }}</td>
+            <td class="rt-num">{{ hours(row.checkHours) }}</td>
+            <td class="rt-num">{{ hours(row.measuredHours) }}</td>
+            <td class="rt-num">{{ hours(row.highLoadHours) }}</td>
+            <td class="rt-num">{{ share(row.highLoadShare) }}</td>
+          </tr>
+        } @empty {
+          <tr><td colspan="6">No check ran in this window.</td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
 </div>
