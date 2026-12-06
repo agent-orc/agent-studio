@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Collections.Concurrent;
+using AgentStudio.Git;
 using AgentStudio.State;
 using AgentStudio.Supervisor;
 
@@ -10,8 +11,10 @@ namespace AgentStudio.Pipeline;
 /// commits off the run path.
 /// Failures are visible and retried with bounded exponential backoff. Exact-SHA
 /// obligations survive restart and are swept without requiring another commit.
+/// An exact-SHA platform commit that origin rejects as non-fast-forward is
+/// replayed onto the published tip (AGT-4759); see the Replay part.
 /// </summary>
-public sealed class WorkspaceArtifactPushWorker : BackgroundService
+public sealed partial class WorkspaceArtifactPushWorker : BackgroundService
 {
     private readonly WorkspaceArtifactPushQueue _queue;
     private readonly HashSet<(string Repository, string Branch, string Sha)> _attempted = [];
@@ -29,6 +32,8 @@ public sealed class WorkspaceArtifactPushWorker : BackgroundService
     private readonly IConfiguration _configuration;
     private readonly TimeProvider _time;
     private readonly Func<string, IReadOnlyList<string>, TimeSpan, CancellationToken, Task<PushGitResult>> _runGit;
+    private readonly GitService? _git;
+    private readonly RefMutationLeaseService? _refLeases;
     private static readonly ConcurrentDictionary<string, SemaphoreSlim> RepositoryPushGates =
         new(StringComparer.OrdinalIgnoreCase);
 
@@ -37,8 +42,10 @@ public sealed class WorkspaceArtifactPushWorker : BackgroundService
         ILogger<WorkspaceArtifactPushWorker> logger,
         IConfiguration configuration,
         AgentStudio.Bus.AgentMessageBusBridge? bus = null,
-        SupervisorAdvisoryStore? advisories = null)
-        : this(queue, logger, configuration, bus, advisories, TimeProvider.System, null)
+        SupervisorAdvisoryStore? advisories = null,
+        GitService? git = null,
+        RefMutationLeaseService? refLeases = null)
+        : this(queue, logger, configuration, bus, advisories, TimeProvider.System, null, git, refLeases)
     {
     }
 
@@ -49,7 +56,9 @@ public sealed class WorkspaceArtifactPushWorker : BackgroundService
         AgentStudio.Bus.AgentMessageBusBridge? bus,
         SupervisorAdvisoryStore? advisories,
         TimeProvider time,
-        Func<string, IReadOnlyList<string>, TimeSpan, CancellationToken, Task<PushGitResult>>? runGit)
+        Func<string, IReadOnlyList<string>, TimeSpan, CancellationToken, Task<PushGitResult>>? runGit,
+        GitService? git = null,
+        RefMutationLeaseService? refLeases = null)
     {
         _queue = queue;
         _logger = logger;
@@ -72,6 +81,8 @@ public sealed class WorkspaceArtifactPushWorker : BackgroundService
         _sweepInterval = TimeSpan.FromSeconds(Math.Clamp(
             configuration.GetValue<int?>("WorkspaceArtifacts:PushOutboxSweepSeconds") ?? 60, 1, 3600));
         _runGit = runGit ?? RunGitAsync;
+        _git = git;
+        _refLeases = refLeases;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -216,12 +227,40 @@ public sealed class WorkspaceArtifactPushWorker : BackgroundService
         }
 
         var timeout = _defaultTimeout;
+        var pushSha = request.Sha;
         for (var attempt = 1; attempt <= 3; attempt++)
         {
             var result = await _runGit(request.RepositoryRoot,
-                ["push", "origin", $"{request.Sha ?? "HEAD"}:refs/heads/{request.TargetBranch}"], timeout, ct);
+                ["push", "origin", $"{pushSha ?? "HEAD"}:refs/heads/{request.TargetBranch}"], timeout, ct);
+            if (result.Code != 0 && CanReplay(request, result))
+            {
+                // Never force: replay the original commit onto origin's tip and
+                // push that new commit with the same non-force refspec.
+                var replay = await ReplayRejectedAsync(request, ct).ConfigureAwait(false);
+                switch (replay.Outcome)
+                {
+                    case PlatformCommitReplayOutcome.AlreadyApplied:
+                        await CompleteReplayAsync(request, replay.PublishedTip!, ct).ConfigureAwait(false);
+                        return true;
+                    case PlatformCommitReplayOutcome.Conflict:
+                        await ParkConflictAsync(request, replay, ct).ConfigureAwait(false);
+                        return false;
+                    case PlatformCommitReplayOutcome.Replayed:
+                        pushSha = replay.ReplayedSha!;
+                        result = await _runGit(request.RepositoryRoot,
+                            ["push", "origin", $"{pushSha}:refs/heads/{request.TargetBranch}"], timeout, ct);
+                        break;
+                    default:
+                        _logger.LogWarning(
+                            "workspace-artifact-push-replay-failed jobId={JobId} repo={Repo} branch={Branch} sha={Sha} error={Error}",
+                            request.JobId, request.RepositoryRoot, request.TargetBranch, request.Sha, replay.Error);
+                        break;
+                }
+            }
             if (result.Code == 0)
             {
+                if (!string.Equals(pushSha, request.Sha, StringComparison.OrdinalIgnoreCase))
+                    await CompleteReplayAsync(request, pushSha!, ct).ConfigureAwait(false);
                 _logger.LogInformation(
                     "workspace-artifact-push-succeeded jobId={JobId} repo={Repo} attempt={Attempt}",
                     request.JobId, request.RepositoryRoot, attempt);
@@ -262,24 +301,33 @@ public sealed class WorkspaceArtifactPushWorker : BackgroundService
 
     private async Task<bool> RemoteContainsAsync(WorkspaceArtifactPushRequest request, CancellationToken ct)
     {
-        var branchRef = $"refs/heads/{request.TargetBranch}";
-        var remote = await _runGit(request.RepositoryRoot,
-            ["ls-remote", "--heads", "origin", branchRef], _defaultTimeout, ct).ConfigureAwait(false);
-        if (remote.Code != 0) return false;
-        var fields = remote.Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (fields.Length != 2 || fields[1] != branchRef) return false;
-        var tip = fields[0];
+        var tip = await ObservePublishedTipAsync(request, ct).ConfigureAwait(false);
+        if (tip == null) return false;
         if (tip.Equals(request.Sha, StringComparison.OrdinalIgnoreCase)) return true;
-        if (tip.Length is not (40 or 64) || !tip.All(Uri.IsHexDigit)) return false;
-
-        // Fetch objects by the observed remote tip without moving local branches,
-        // tracking refs or FETCH_HEAD. Never substitute local HEAD for the receipt.
-        var fetch = await _runGit(request.RepositoryRoot,
-            ["fetch", "--no-tags", "--no-write-fetch-head", "origin", tip], _defaultTimeout, ct).ConfigureAwait(false);
-        if (fetch.Code != 0) return false;
         var contains = await _runGit(request.RepositoryRoot,
             ["merge-base", "--is-ancestor", request.Sha!, tip], _defaultTimeout, ct).ConfigureAwait(false);
         return contains.Code == 0;
+    }
+
+    /// <summary>
+    /// Origin's current tip of the target branch, with its objects fetched by
+    /// SHA. Local branches, tracking refs and FETCH_HEAD do not move. Never
+    /// substitute local HEAD for the receipt.
+    /// </summary>
+    private async Task<string?> ObservePublishedTipAsync(WorkspaceArtifactPushRequest request, CancellationToken ct)
+    {
+        var branchRef = $"refs/heads/{request.TargetBranch}";
+        var remote = await _runGit(request.RepositoryRoot,
+            ["ls-remote", "--heads", "origin", branchRef], _defaultTimeout, ct).ConfigureAwait(false);
+        if (remote.Code != 0) return null;
+        var fields = remote.Output.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        if (fields.Length != 2 || fields[1] != branchRef) return null;
+        var tip = fields[0];
+        if (tip.Equals(request.Sha, StringComparison.OrdinalIgnoreCase)) return tip;
+        if (tip.Length is not (40 or 64) || !tip.All(Uri.IsHexDigit)) return null;
+        var fetch = await _runGit(request.RepositoryRoot,
+            ["fetch", "--no-tags", "--no-write-fetch-head", "origin", tip], _defaultTimeout, ct).ConfigureAwait(false);
+        return fetch.Code == 0 ? tip : null;
     }
 
     private async Task<WorkspacePushBacklog> MeasureBacklogAsync(
@@ -298,9 +346,21 @@ public sealed class WorkspaceArtifactPushWorker : BackgroundService
         return new WorkspacePushBacklog(ahead, bytes, aheadResult.Code == 0, bytesResult.Code == 0);
     }
 
-    private async Task RaiseFinalAdvisoryAsync(
+    private Task RaiseFinalAdvisoryAsync(
         WorkspaceArtifactPushRequest request,
         WorkspacePushBacklog backlog,
+        string error,
+        int attempts,
+        CancellationToken ct) =>
+        RaiseAdvisoryAsync(request, "workspace-repository-push-failed",
+            $"Workspace repository push failed after {attempts} attempts. Repository: {request.RepositoryRoot}; branch: {request.TargetBranch}; ahead: {backlog.AheadCount}; error: {error}",
+            "failed", error, attempts, ct);
+
+    private async Task RaiseAdvisoryAsync(
+        WorkspaceArtifactPushRequest request,
+        string topic,
+        string message,
+        string pushStatus,
         string error,
         int attempts,
         CancellationToken ct)
@@ -311,8 +371,8 @@ public sealed class WorkspaceArtifactPushWorker : BackgroundService
             project,
             SupervisorSeverity.Warn,
             SupervisorSource.HardCheck,
-            "workspace-repository-push-failed",
-            $"Workspace repository push failed after {attempts} attempts. Repository: {request.RepositoryRoot}; branch: {request.TargetBranch}; ahead: {backlog.AheadCount}; error: {error}",
+            topic,
+            message,
             request.JobId);
 
         if (_advisories != null)
@@ -331,7 +391,7 @@ public sealed class WorkspaceArtifactPushWorker : BackgroundService
         {
             await _bus.EmitManagedRepoPushFailureAsync(
                 request.Project, request.JobId, request.RepositoryRoot, request.TargetBranch,
-                "failed", error, attempts, ct).ConfigureAwait(false);
+                pushStatus, error, attempts, ct).ConfigureAwait(false);
             if (_advisories != null)
                 await _bus.EmitAdvisoryAsync(advisory, ct).ConfigureAwait(false);
         }

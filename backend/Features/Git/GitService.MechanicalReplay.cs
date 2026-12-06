@@ -8,9 +8,11 @@ public partial class GitService
     /// Replays a linear delivery using Git's in-memory merge engine. Git 2.43
     /// supports this path, so no checkout or index is created on either host.
     /// A Git too old for the required merge-tree options uses the worktree path.
+    /// A given <paramref name="committer"/> replaces the configured committer.
     /// </summary>
     private MechanicalRebaseAttempt? TryMechanicalTreeReplay(
-        string repoRoot, string integrationTip, IReadOnlyList<string> originalCommits)
+        string repoRoot, string integrationTip, IReadOnlyList<string> originalCommits,
+        StudioCommitIdentity? committer = null)
     {
         var tip = integrationTip;
         var replacements = new List<RebasedCommitReplacement>();
@@ -51,6 +53,11 @@ public partial class GitService
                 ["GIT_AUTHOR_EMAIL"] = fields[1],
                 ["GIT_AUTHOR_DATE"] = fields[2],
             };
+            if (committer is not null)
+            {
+                environment["GIT_COMMITTER_NAME"] = committer.Name;
+                environment["GIT_COMMITTER_EMAIL"] = committer.Email;
+            }
             var (rebased, commitError, commitCode) = RunGitArgs(repoRoot,
                 ["commit-tree", tree, "-p", tip, "-F", "-"], fields[3], environment);
             if (commitCode != 0)
