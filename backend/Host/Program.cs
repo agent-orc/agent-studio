@@ -209,6 +209,12 @@ builder.Services.AddSingleton<AgentStudio.Personas.PersonaSweepCoordinator>();
 builder.Services.AddSingleton<AgentStudio.Personas.FleetDiagnosisGrounds>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationModelWatch>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationDuties>();
+builder.Services.AddSingleton(sp => new AgentStudio.Personas.InstallationChiefOfStaff(
+    sp.GetRequiredService<AgentStudio.Personas.InstallationModelWatch>(), sp.GetRequiredService<AccessSecurityStore>(),
+    sp.GetRequiredService<AgentStudio.Personas.PersonaSchedulingService>(), sp.GetRequiredService<DecisionDeskReadModel>(),
+    sp.GetRequiredService<DecisionDeskJournal>(), sp.GetRequiredService<OperatorCoordinationStore>(),
+    sp.GetRequiredService<AgentStudio.Magazine.MagazineStore>(),
+    sp.GetRequiredService<ILogger<AgentStudio.Personas.InstallationChiefOfStaff>>()));
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationTeam>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationOperationsDuty>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationOperationsSources>();

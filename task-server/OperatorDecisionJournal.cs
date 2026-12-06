@@ -4,7 +4,10 @@ namespace AgentStudio.TaskServer;
 
 public sealed record OperatorJournalDecision(string ReceiptId, string Attribution, string? Subject,
     string Choice, string Reason, string? DelegatedBy, string? GrantId, string? ApprovalId, string? ApprovedBy,
-    string Lane, string? FollowUp, string? NextRoundId, string? Instruction, string? Timeline);
+    string Lane, string? FollowUp, string? NextRoundId, string? Instruction, string? Timeline)
+{
+    public string? OccurrenceId { get; init; }
+}
 
 public sealed record OperatorJournalArticle(string Scope, string Slug, int Revision);
 

@@ -341,7 +341,7 @@ public sealed class InstallationModelWatch(
 
     internal static DateTime WindowEnd(DateTime utc) => utc.Date.AddHours(6 * (utc.Hour / 6));
 
-    private static string Slug(PersonaOccurrenceReceipt receipt) =>
+    internal static string Slug(PersonaOccurrenceReceipt receipt) =>
         FormattableString.Invariant($"model-watch-{receipt.WindowEndUtc:yyyyMMdd-HH}-r{receipt.ActivationRevision}");
 
     private static DateTime WeekStart(DateTime utc)

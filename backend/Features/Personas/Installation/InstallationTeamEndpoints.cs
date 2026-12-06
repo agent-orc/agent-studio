@@ -21,7 +21,7 @@ internal static class InstallationTeamEndpoints
         group.MapPost("/{role}/{action}", (string role, string action, HttpContext context, AccessSecurityStore access,
             InstallationModelWatch modelWatch) => Owner(context, access, owner =>
         {
-            if (role == InstallationAssignments.Chief || !InstallationAssignments.Roles.Contains(role))
+            if (!InstallationAssignments.Roles.Contains(role))
                 return Results.NotFound();
             return action switch
             {

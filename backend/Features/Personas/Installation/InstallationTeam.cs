@@ -45,17 +45,12 @@ internal sealed class InstallationTeam(InstallationModelWatch modelWatch, Instal
     ProjectRegistry projects, TimeProvider clock)
 {
     private const string Watch = "model-watch";
-    private const string Decisions = "decisions";
     private static readonly MeasurementRule TriageRule = new("triage-within-24h", 1, InstallationModelWatch.RoleId,
         "Verified CLI release and disposition receipts", "Confirmed CLI changes",
         MeasurementReducer.Ratio, MeasurementComparator.AtLeast, 95, "percent", MeasurementCadence.Weekly, 1, 1);
     private static readonly MeasurementRule RoutesRule = new("unexplained-routes", 1, InstallationModelWatch.RoleId,
         "Effective installation route inventory and dispositions", "Installation route rows",
         MeasurementReducer.Count, MeasurementComparator.AtMost, 0, "routes", MeasurementCadence.Daily, 1, 1);
-    private static readonly MeasurementRule DecisionRule = new("urgent-decisions-overdue", 1, InstallationAssignments.Chief,
-        "Decision desk journal", "Open urgent human decisions",
-        MeasurementReducer.Count, MeasurementComparator.AtMost, 0, "decisions", MeasurementCadence.Daily, 1, 1);
-
     internal InstallationTeamRole[] Roster() => InstallationAssignments.Roles
         .Join(modelWatch.Roster(), id => id, entry => entry.Id, (_, entry) => Role(entry)).ToArray();
 
@@ -89,13 +84,15 @@ internal sealed class InstallationTeam(InstallationModelWatch modelWatch, Instal
             var hold = latest?.InstallationDuty?.Research.OrderByDescending(row => row.AtUtc).FirstOrDefault()?.Reason;
             var dutyState = active ? latest?.InstallationDuty?.CoverageStatus ?? latest?.ModelWatch?.Status ?? "scheduled" : role.State;
             duties.Add(new(id, dutyTitle, dutyState, due,
-                hold ?? gaps?.FirstOrDefault() ?? (role.Available ? null : "decision-watch-pending"), latest?.Key));
+                hold ?? gaps?.FirstOrDefault(), latest?.Key));
 
             goals.AddRange(Goals(id, rows, now));
             actions.AddRange(DutyActions(rows));
             costs.Add(DutyCost(id, rows, start));
         }
 
+        if (roleId == InstallationAssignments.Chief)
+            costs.Add(Cost("magazine", "Magazine", 35_000, 1.25m, [], [], start));
         var limits = InstallationAssignments.Limits(roleId);
         var assignmentOccurrences = history.SelectMany(row => row.Occurrences.Select(item =>
             (Row: row, Item: item, Revision: row.Revisions.First(revision => revision.Preview.Revision == item.Revision))))
@@ -145,21 +142,21 @@ internal sealed class InstallationTeam(InstallationModelWatch modelWatch, Instal
         return new(entry.Id, entry.Title, activation?.Descriptor.Charter ?? entry.Descriptor.Charter, state, grantState,
             grant?.ExpiresAt, activation?.ActivationRevision, activation?.DescriptorRevision ?? entry.Revision,
             livePrincipal ? grant?.Operations.Intersect(activation!.Operations, StringComparer.Ordinal).ToArray() ?? [] : [],
-            entry.Id != InstallationAssignments.Chief);
+            Available: true);
     }
 
-    private static string[] DutyIds(string role) => role switch
+    internal static string[] DutyIds(string role) => role switch
     {
         InstallationModelWatch.RoleId => [Watch, InstallationMeasurements.Efficiency],
         InstallationMeasurements.QualityRole => [InstallationMeasurements.Integration],
         InstallationMeasurements.OperationsRole => [InstallationMeasurements.Hosts, InstallationMeasurements.SecurityBackup],
-        InstallationAssignments.Chief => [Decisions],
+        InstallationAssignments.Chief => [InstallationMeasurements.Decisions],
         _ => [],
     };
 
-    private static string DutyId(PersonaOccurrenceReceipt row) => row.InstallationDuty?.Duty ?? Watch;
+    internal static string DutyId(PersonaOccurrenceReceipt row) => row.InstallationDuty?.Duty ?? Watch;
 
-    private static string DutyTitle(string duty) => duty switch
+    internal static string DutyTitle(string duty) => duty switch
     {
         Watch => "Model watch",
         InstallationMeasurements.Efficiency => "Spend and efficiency",
@@ -182,7 +179,7 @@ internal sealed class InstallationTeam(InstallationModelWatch modelWatch, Instal
         _ => "Urgent decisions older than 24 hours",
     };
 
-    private static IEnumerable<InstallationTeamGoal> Goals(string duty, PersonaOccurrenceReceipt[] rows, DateTime now)
+    internal static IEnumerable<InstallationTeamGoal> Goals(string duty, PersonaOccurrenceReceipt[] rows, DateTime now)
     {
         var latest = rows.FirstOrDefault(row => row.InstallationDuty?.Goals.Count > 0) ?? rows.FirstOrDefault();
         if (duty == Watch)
@@ -211,7 +208,7 @@ internal sealed class InstallationTeam(InstallationModelWatch modelWatch, Instal
             InstallationMeasurements.Integration => [InstallationMeasurements.Red],
             InstallationMeasurements.Hosts => [InstallationMeasurements.HostCoverage],
             InstallationMeasurements.SecurityBackup => [InstallationMeasurements.CriticalFindings, InstallationMeasurements.RestoreAge],
-            _ => [DecisionRule],
+            _ => [InstallationMeasurements.DecisionAge],
         };
         foreach (var rule in expected)
             yield return Goal(rule, null, latest, latest?.InstallationDuty?.CoverageGaps ?? []);
@@ -279,6 +276,7 @@ internal sealed class InstallationTeam(InstallationModelWatch modelWatch, Instal
             Watch => (100_000L, 3.50m),
             InstallationMeasurements.Efficiency => (50_000L, 1.50m),
             InstallationMeasurements.Integration => (75_000L, 3m),
+            InstallationMeasurements.Decisions => (25_000L, 1m),
             _ => (0L, 0m), // Other standing duties are deterministic.
         };
         return Cost(duty, DutyTitle(duty), cap.Item1, cap.Item2, rows,

@@ -689,6 +689,9 @@ public class ProjectDocsService
                 snapshot.Workbenches);
     }
 
+    internal WorkbenchCatalogue? ListDecisionWorkbenches(ProjectRecord project)
+        => _workbenches?.ListForDecisionDesk(project, _wikiContentCache.TryGetPublished(project.Id));
+
     internal WorkbenchDocument? ReadDecisionWorkbench(ProjectRecord project, string id)
         => _workbenches?.ReadForDecisionDesk(project, id, _wikiContentCache.TryGetPublished(project.Id));
 

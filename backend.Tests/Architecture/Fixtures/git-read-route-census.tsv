@@ -110,6 +110,7 @@
 /api/first-run/git-setups/{id}	free	-	-	-
 /api/first-run/projects/{projectId}/repository	reachable	gap	Registry and diagnostics	Repository facts from the Git fact store
 /api/magazine	free	-	-	-
+/api/magazine/installation/{slug}/issue-evidence	free	-	-	-
 /api/magazine/{scope}/{slug}	free	-	-	-
 /api/magazine/{scope}/{slug}/history	free	-	-	-
 /api/model-selection/active	free	-	-	-

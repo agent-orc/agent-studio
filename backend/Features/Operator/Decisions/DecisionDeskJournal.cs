@@ -27,7 +27,7 @@ internal sealed class DecisionDeskJournal(DecisionDeskReceiptStore receipts, Ope
             Decision = new OperatorJournalDecision(receipt.Id, attribution, Redact(receipt.Subject), intent.Action,
                 Redact(intent.Reason)!, Redact(receipt.DelegatedBy), Redact(receipt.GrantId), Redact(receipt.ApprovalId),
                 Redact(receipt.ApprovedBy), effect.Lane, effect.FollowUp, effect.NextRoundId,
-                Redact(intent.Instruction), receipt.Timeline),
+                Redact(intent.Instruction), receipt.Timeline) { OccurrenceId = Redact(intent.OccurrenceId) },
         };
 
         try

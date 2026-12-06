@@ -49,6 +49,7 @@ public sealed class WatcherHostedService : BackgroundService
     private readonly PersonaSweepCoordinator? _personas;
     private readonly PersonaOccurrenceService? _occurrences;
     private readonly InstallationModelWatch? _modelWatch;
+    private readonly InstallationChiefOfStaff? _chiefOfStaff;
     private readonly InstallationDuties? _installationDuties;
     private readonly AgentStudio.Magazine.WeeklyIssueService? _weeklyIssues;
     private readonly AgentStudio.Magazine.PresenterDeckService? _presenterDecks;
@@ -71,7 +72,7 @@ public sealed class WatcherHostedService : BackgroundService
         PersonaSweepCoordinator? personas = null, PersonaOccurrenceService? occurrences = null,
         AgentStudio.Magazine.WeeklyIssueService? weeklyIssues = null,
         AgentStudio.Magazine.PresenterDeckService? presenterDecks = null, InstallationModelWatch? modelWatch = null,
-        InstallationDuties? installationDuties = null)
+        InstallationDuties? installationDuties = null, InstallationChiefOfStaff? chiefOfStaff = null)
     {
         _probes = probes;
         _engine = engine;
@@ -88,6 +89,7 @@ public sealed class WatcherHostedService : BackgroundService
         _personas = personas;
         _modelWatch = modelWatch;
         _installationDuties = installationDuties;
+        _chiefOfStaff = chiefOfStaff;
         _occurrences = occurrences;
         _weeklyIssues = weeklyIssues;
         _presenterDecks = presenterDecks;
@@ -178,6 +180,11 @@ public sealed class WatcherHostedService : BackgroundService
             try { await _installationDuties.SweepAsync(nowUtc, ct); }
             catch (Exception ex) when (!ct.IsCancellationRequested)
             { _logger.LogWarning(ex, "Installation duty sweep failed"); }
+
+        if (_chiefOfStaff is not null)
+            try { await _chiefOfStaff.SweepAsync(nowUtc, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            { _logger.LogWarning(ex, "Installation Chief of staff sweep failed"); }
 
         if (_weeklyIssues is not null)
             try { await _weeklyIssues.ComposeDueAllAsync(nowUtc, ct); }

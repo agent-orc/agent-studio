@@ -61,6 +61,7 @@ internal sealed record MeasurementInput(decimal? Value, decimal? Numerator, int 
 internal static class InstallationMeasurements
 {
     internal const string Efficiency = "spend-efficiency";
+    internal const string Decisions = "decisions";
     internal const string Integration = "integration-tests";
     internal const string CostRole = InstallationModelWatch.RoleId;
     internal const string QualityRole = "quality-lead";
@@ -94,8 +95,12 @@ internal static class InstallationMeasurements
         "Operations backup assurance", "Successful isolated data and key recovery drills",
         MeasurementReducer.Maximum, MeasurementComparator.AtMost, 30, "days", MeasurementCadence.Daily, 1, 1);
 
+    internal static readonly MeasurementRule DecisionAge = new("urgent-decisions-overdue", 1, InstallationAssignments.Chief,
+        "Decision desk occurrences", "Open urgent human decisions",
+        MeasurementReducer.Count, MeasurementComparator.AtMost, 0, "decisions", MeasurementCadence.Daily, 1, 1);
+
     internal static readonly IReadOnlyList<MeasurementRule> Catalogue =
-        [Waits, Tokens, Red, HostCoverage, CriticalFindings, RestoreAge];
+        [Waits, Tokens, Red, HostCoverage, CriticalFindings, RestoreAge, DecisionAge];
 
     internal static MeasurementSnapshot Evaluate(MeasurementRule rule, MeasurementPeriod period,
         DateTime observed, MeasurementInput current, MeasurementInput? previous = null)

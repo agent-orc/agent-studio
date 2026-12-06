@@ -318,6 +318,15 @@ public sealed partial class DecisionDeskReadTests : IDisposable
         Assert.Equal("It exercises key recovery.", Value(detail["recommendation"]!["value"]!["reason"]!, "value"));
         Assert.Equal("unavailable", Value(detail["recordedChoice"]!["value"]!["reason"]!, "state"));
         Assert.Contains(detail["permittedActions"]!.AsArray(), action => Value(action!, "id") == "decide");
+
+        var watch = await factory.Services.GetRequiredService<DecisionDeskReadModel>()
+            .ReadInstallationAsync(At, null, new HashSet<string>(), CancellationToken.None);
+        var decision = Assert.Single(watch.Open, row => row.Card == key);
+        Assert.Equal(Value(detail, "occurrenceId"), decision.Id);
+        Assert.Equal("cold", decision.Recommendation);
+        Assert.Equal(DateTime.UnixEpoch, decision.DueAtUtc);
+        Assert.Contains(decision.Id, watch.Reminders);
+        Assert.DoesNotContain(watch.Open, row => row.Id == FixtureNotice.Id);
     }
 
     [Fact]
@@ -348,6 +357,11 @@ public sealed partial class DecisionDeskReadTests : IDisposable
         Assert.Equal(factory.Services.GetRequiredService<ProjectDocsService>().ReadDecisionWorkbench(
                 factory.Services.GetRequiredService<ProjectRegistry>().FindByIdOrDisplayName(Project)!, "restore-plan")!.Fingerprint,
             Value(detail, "revision"));
+        var watch = await factory.Services.GetRequiredService<DecisionDeskReadModel>()
+            .ReadInstallationAsync(At, null, new HashSet<string>(), CancellationToken.None);
+        var point = Assert.Single(watch.Open, row => row.Type == AgentStudio.Personas.InstallationDecision.DossierType);
+        Assert.Equal(Value(detail, "occurrenceId"), point.Id);
+        Assert.Equal("cold", point.Recommendation);
         Assert.Equal(before, Snapshot(dossier));
     }
 
