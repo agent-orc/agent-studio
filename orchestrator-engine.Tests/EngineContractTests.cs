@@ -1,5 +1,6 @@
 extern alias TaskServerAssembly;
 
+using AgentStudio.CliHosting;
 using AgentStudio.OrchestratorEngine;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
@@ -151,6 +152,112 @@ public sealed class EngineContractTests
 
         static HttpResponseMessage Reply<T>(T response) => new(HttpStatusCode.OK)
             { Content = JsonContent.Create(response) };
+    }
+
+    [Fact]
+    public async Task Worker_rollout_drains_a_late_engine_claim_through_completion_retry()
+    {
+        using var temp = new TempDirectory();
+        var now = new DateTime(2026, 11, 27, 0, 0, 0, DateTimeKind.Utc);
+        var run = new OrchestrationRunDto("orch_late", "project", "card", 1, "leased",
+            OrchestrationStage.ReviewDecision, "{}", 0, now, now, null);
+        var server = new ProtocolRangeDto(TaskServerProtocol.Current, 1, TaskServerProtocol.Current,
+            "1.0.0", "server-1", [TaskServerProtocol.EngineClientKind]);
+        var oldClaimSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var returnOldClaim = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newClaimSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completeRequests = new ConcurrentQueue<CompleteOrchestrationStageRequest>();
+        var confirmCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var oldReviewClaims = 0;
+        var releases = 0;
+
+        using var http = new HttpClient(new CaptureHandler(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/compatibility", StringComparison.Ordinal))
+                return Reply(new ProtocolCompatibilityResponse(true, server));
+            if (path.EndsWith("/claims", StringComparison.Ordinal))
+            {
+                var claim = (await request.Content!.ReadFromJsonAsync<OrchestrationClaimRequest>())!;
+                if (claim.EngineId == "candidate")
+                    newClaimSent.TrySetResult();
+                if (claim.EngineId == "previous" && claim.SupportedStages.Single() == OrchestrationStage.ReviewDecision
+                    && Interlocked.Increment(ref oldReviewClaims) == 1)
+                {
+                    oldClaimSent.TrySetResult();
+                    await returnOldClaim.Task;
+                    return Reply(new OrchestrationClaimResponse("claimed", run,
+                        new("lease", run.RunId, claim.EngineId, claim.InstanceId, 3, now, now.AddMinutes(2), "active")));
+                }
+                return Reply(new OrchestrationClaimResponse("empty"));
+            }
+            if (path.EndsWith("/stages/complete", StringComparison.Ordinal))
+            {
+                completeRequests.Enqueue((await request.Content!.ReadFromJsonAsync<CompleteOrchestrationStageRequest>())!);
+                if (completeRequests.Count == 1)
+                    return new HttpResponseMessage(HttpStatusCode.BadGateway);
+                await confirmCompletion.Task;
+                return Reply(run with { Status = "applying" });
+            }
+            Interlocked.Increment(ref releases);
+            return new HttpResponseMessage(HttpStatusCode.Conflict);
+        })) { BaseAddress = new Uri("http://localhost") };
+        using var client = new EngineTaskServerClient(http);
+        var candidateRoot = Path.Combine(temp.Path, "candidate");
+        var previousRoot = Path.Combine(temp.Path, "previous");
+        Directory.CreateDirectory(candidateRoot);
+        File.WriteAllText(HostRoleDrainControl.RequestPath(candidateRoot, "engine"),
+            """{"id":"canary","requestedAtUtc":"2026-11-27T00:00:00Z","standby":true}""");
+
+        using var oldEngine = Engine("previous", previousRoot);
+        using var newEngine = Engine("candidate", candidateRoot);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await oldEngine.StartAsync(timeout.Token);
+        await newEngine.StartAsync(timeout.Token);
+        try
+        {
+            await oldClaimSent.Task.WaitAsync(timeout.Token);
+            await UntilAsync(() => HostRoleDrainControl.ReadAcknowledgement(candidateRoot, "engine")?.Id == "canary",
+                timeout.Token);
+            Assert.False(newClaimSent.Task.IsCompleted);
+
+            var drain = HostRoleDrainControl.RequestDrain(previousRoot, "engine");
+            HostRoleDrainControl.Clear(candidateRoot, "engine");
+            await newClaimSent.Task.WaitAsync(timeout.Token);
+            await UntilAsync(() => HostRoleDrainControl.ReadAcknowledgement(previousRoot, "engine")
+                is { ActiveSlots: > 0 } ack && ack.Id == drain.Id, timeout.Token);
+
+            returnOldClaim.TrySetResult();
+            await UntilAsync(() => completeRequests.Count == 2, timeout.Token);
+            Assert.True(HostRoleDrainControl.ReadAcknowledgement(previousRoot, "engine")!.ActiveSlots > 0);
+            confirmCompletion.TrySetResult();
+            await UntilAsync(() => HostRoleDrainControl.ReadAcknowledgement(previousRoot, "engine")
+                is { ActiveSlots: 0 } ack && ack.Id == drain.Id, timeout.Token);
+            Assert.Equal(1, oldReviewClaims);
+            Assert.Equal(0, releases);
+            Assert.Equal(completeRequests.First(), completeRequests.Last());
+        }
+        finally
+        {
+            returnOldClaim.TrySetResult();
+            confirmCompletion.TrySetResult();
+            await oldEngine.StopAsync(timeout.Token);
+            await newEngine.StopAsync(timeout.Token);
+        }
+
+        OrchestratorEngineService Engine(string id, string controlDirectory) => new(
+            new EngineOptions { ServerUrl = "http://localhost", ClientId = id, ReviewConcurrency = 1,
+                PollSeconds = 1, ControlDirectory = controlDirectory },
+            client, Enum.GetValues<OrchestrationStage>().Select(stage => new FixedDecision(stage)),
+            new SubmissionLogger());
+
+        static HttpResponseMessage Reply<T>(T response) => new(HttpStatusCode.OK)
+            { Content = JsonContent.Create(response) };
+
+        static async Task UntilAsync(Func<bool> condition, CancellationToken ct)
+        {
+            while (!condition()) await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
+        }
     }
 
     private sealed class FixedDecision(OrchestrationStage stage) : IOrchestrationStageHandler

@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -62,9 +63,14 @@ public sealed class RemoteGateDaemon
                     {
                         // This poll owns the claim request. It can acknowledge zero only after
                         // any in-flight request, execution and durable cleanup have finished.
-                        var occupied = flights.Count(flight => flight is not null);
+                        var occupied = 0;
+                        for (var slot = 0; slot < flights.Length; slot++)
+                        {
+                            if (flights[slot] is not null || File.Exists(paths[slot]))
+                                occupied++;
+                        }
                         HostRoleDrainControl.Acknowledge(_options.StateDir, "gate", drain, occupied);
-                        if (occupied == 0) return;
+                        if (occupied == 0 && !drain.Standby) return;
                         await DelayPollAsync(shutdown);
                         continue;
                     }

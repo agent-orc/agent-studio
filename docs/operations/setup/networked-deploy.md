@@ -279,7 +279,7 @@ bash deploy/networked/deploy.sh deploy "$commit" --manifest "$manifest" --journa
 ```
 
 The live run starts with a fresh journal, or continues a journal whose artifact
-retry completed. It rechecks the approved live identities, drains the listed
+retry completed. In the default quiet-point procedure it rechecks the approved live identities, drains the listed
 runner identities, waits for a quiet point, then checks pending pushes,
 publishing, active commits, integration gates, drain and review
 occupancy after server drain and immediately before the switch. The server lock
@@ -320,6 +320,128 @@ this record.
 ```sh
 bash deploy/networked/deploy.sh observe "$commit" --manifest "$manifest" --journal "$journal"
 ```
+
+
+### Rolling worker generations
+
+AGT-4549 implements the AGT-4527 D5 recommendation. Enable it for a known
+compatible release pair with `workerRollout` in the operator-owned manifest.
+The exact approval includes the manifest digest. Confirm the previous workers
+can claim, renew and settle against the candidate Task Server and decision
+plane. This includes any worker binary retained because its host has no
+capacity. The old and candidate hosts must already support role barriers.
+The API must use a serving authority initialized before this deployment.
+
+The regular preflight and fenced server switch still apply. The coordinator
+verifies the live previous worker slots before the switch. It then starts spare
+slots with admission closed, checks their exact revision and role acknowledgements,
+opens them, and closes admission on the corresponding previous slots. A claim
+already in flight at closure belongs to the previous slot. Its existing
+identity, fence and attempt resources stay with that slot through completion.
+The coordinator retires a previous slot after every role in it acknowledges
+zero outstanding work. Other slots can advance while a role drains.
+
+Use the same SSH target and rollout state directory for entries sharing a
+physical host. Use distinct slots with independent service units or Compose
+projects, runner and client identities, provider CLI homes and writable state
+directories. Keep both versions installed for the duration of the procedure.
+Point each control at the role's own `RUNNER_STATE_DIR`. For the engine, mount
+its control directory read-write and set `ENGINE_CONTROL_DIRECTORY` to that
+mount inside the container. A slot may host multiple roles when its start and
+stop commands operate on exactly those roles.
+
+Add this policy to the manifest. Each configured gate, engine, coding and
+review host needs a `workerGenerations` object. Include the `post` role on the
+host that provides it. This example shows a coding host with a post adapter.
+Use the full old and new release SHAs and the actual local command paths.
+
+```json
+{
+  "workerRollout": {
+    "previousServerCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "candidateCommit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "canarySeconds": 120,
+    "deadlineSeconds": 3600,
+    "pollSeconds": 10
+  },
+  "workerGenerations": {
+    "stateDirectory": "/var/lib/agent-host/rollout",
+    "capacity": ["/usr/local/libexec/studio-slot-capacity", "green"],
+    "previous": {
+      "id": "blue",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "controls": {
+        "coding": "/var/lib/agent-host/blue/coding",
+        "post": "/var/lib/agent-host/blue/post"
+      },
+      "health": ["/usr/local/libexec/studio-slot-health", "blue"],
+      "stop": ["/usr/local/libexec/studio-slot-stop", "blue"]
+    },
+    "candidate": {
+      "id": "green",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "controls": {
+        "coding": "/var/lib/agent-host/green/coding",
+        "post": "/var/lib/agent-host/green/post"
+      },
+      "start": ["/usr/local/libexec/studio-slot-start", "green"],
+      "health": ["/usr/local/libexec/studio-slot-health", "green"],
+      "stop": ["/usr/local/libexec/studio-slot-stop", "green"]
+    }
+  }
+}
+```
+
+Put `workerGenerations` inside the host record. Keep the existing manifest
+commands and add:
+
+```json
+"worker_roll": ["python3", "{adapter}", "--config", "{manifest}",
+                "worker-roll", "{host_id}", "{worker_rollout}", "{agent_host_ref}"]
+```
+
+The host commands are installation-owned argv arrays. Setup must provide these
+behaviors before enabling the policy.
+
+- **Capacity** reports `{"available":true}` only when the combined generations
+  fit the host's runtime and work-container allocations. It runs under the
+  shared host lock. Account for other slot reservations on the same host.
+- **Start** idempotently reserves the capacity and starts the exact installed
+  `STUDIO_WORKER_RELEASE` or pinned `STUDIO_ENGINE_IMAGE`. For supervised
+  adapters, call the candidate binary's `host-agent prepare-role` for each
+  role before starting its supervisor. This command requires the standby
+  marker that the deploy adapter has already installed. Leave that marker in
+  place. Use a generation-specific supervisor configuration and state directory.
+- **Health** observes the revision, process or container health and authority
+  compatibility for the requested slot. It returns an object with boolean
+  `healthy` and `compatible`, the observed full `commit`, the observed slot ID
+  as `generation`, and the sorted `roles` array. The commands receive
+  `STUDIO_WORKER_GENERATION` and `STUDIO_WORKER_COMMIT` as expected inputs.
+  The deploy helper also requires live standby acknowledgements from each
+  candidate role before opening admission.
+- **Stop** idempotently stops only the named slot and releases its capacity
+  reservation. The deploy adapter invokes it after a closed canary fails, or
+  after the previous roles acknowledge their work. Keep role state directories
+  and immutable attempt resources available to their owners.
+
+A host lacking capacity records `deferred` with its previous admission open.
+A canary that fails before admission opens records `rejected` and leaves the
+previous slot serving. If candidate health drops after opening and before
+retirement, the helper restores previous admission before it drains the
+candidate. The journal and deploy record contain per-role progress. When the
+convergence deadline passes, the journal retains the last observation and any
+unretired slot retains ownership of its attempts.
+
+Continue a partial rollout after freeing capacity or restoring reachability.
+Use the original manifest and journal. If the approval expired, use a fresh
+plan and approval for the same manifest, candidate and original fleet
+identities. The live server must still prove ownership of the same switch.
+
+```bash
+bash deploy/networked/deploy.sh resume-workers "$commit" --manifest "$manifest" \
+  --journal "$journal" --plan-file "$plan" --approval "$approval"
+```
+
 
 ## Retry one artifact build
 

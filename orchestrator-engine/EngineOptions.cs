@@ -33,6 +33,7 @@ public sealed class EngineOptions
     public string? AdvisorAnthropicCredential { get; init; }
     public string? AdvisorOpenAiCredential { get; init; }
     public string? ModelCallStateDirectory { get; init; }
+    public string? ControlDirectory { get; init; }
 
     public static EngineOptions FromEnvironment()
         => Parse(Environment.GetEnvironmentVariable);
@@ -102,6 +103,10 @@ public sealed class EngineOptions
         if (!string.IsNullOrEmpty(modelCallState) && !Path.IsPathFullyQualified(modelCallState))
             throw new ArgumentException("ENGINE_MODEL_CALL_STATE_DIR must be an absolute path.");
 
+        var controlDirectory = value("ENGINE_CONTROL_DIRECTORY")?.Trim();
+        if (!string.IsNullOrEmpty(controlDirectory) && !Path.IsPathFullyQualified(controlDirectory))
+            throw new ArgumentException("ENGINE_CONTROL_DIRECTORY must be an absolute path.");
+
         return new EngineOptions
         {
             ServerUrl = serverUrl,
@@ -127,6 +132,7 @@ public sealed class EngineOptions
             BatchPlanConcurrency = Cap(value, "BATCH_PLAN_CONCURRENCY", 1),
             AdvisorAnthropicCredential = anthropicCredential,
             AdvisorOpenAiCredential = openAiCredential,
+            ControlDirectory = string.IsNullOrEmpty(controlDirectory) ? null : controlDirectory,
             ModelCallStateDirectory = string.IsNullOrEmpty(modelCallState) ? null : modelCallState,
         };
     }

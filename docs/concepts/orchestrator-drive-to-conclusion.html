@@ -242,7 +242,7 @@
       A failed removal retains the slot for reconciliation. Planned handoff keeps the active hierarchy
       available to the adopted worker.</p>
 
-    <p>A claimed work container has a durable launch handle before start. A replacement coding or review daemon renews the exact lease, fence and authority epoch before it observes the existing container or publishes its result. An interrupted launch settles through the role's lost-attempt path. Authority loss ends that generation and leaves any already-spooled result in local custody. A drain closes claim admission while active attempts renew through reporting and cleanup.</p>
+    <p>A claimed work container has a durable launch handle before start. A replacement coding or review daemon renews the exact lease, fence and authority epoch before it observes the existing container or publishes its result. An interrupted launch settles through the role's lost-attempt path. Authority loss ends that generation and leaves any already-spooled result in local custody. A drain closes claim admission while active attempts renew through reporting and cleanup. The networked deploy can admit a compatible worker generation after a standby acknowledgement and retire the previous slot after its final role acknowledgement.</p>
 
     <h3>The four-terminal model</h3>
     <p>Every post-run path ends in exactly one of four owned terminals. Two transient states feed them:</p>
@@ -4006,6 +4006,13 @@
           <td>No CLI started. Review found that two preparation failures followed by one hand-out failure held the attempt and reported three hand-out failures.</td>
           <td>Changing the recorded stage carried forward the previous stage's retry count.</td>
           <td>The counter starts again at a stage change. The third hand-out failure holds the attempt, and the card reaches <code>Escalated</code> with the hand-out cause.</td>
+        </tr>
+        <tr id="case-agt-4549-worker-generation-overlap">
+          <td>2026-12-06</td>
+          <td><code>AGT-4549</code><br><span class="small">worker-generation-overlap</span></td>
+          <td>Deploy 67 left an active review on the earlier image until 01:38:45. An engine process stop also cancelled an active orchestration stage.</td>
+          <td>The coordinator closed all configured identities before its quiet point. The engine claim loop used the process stop token for stage execution.</td>
+          <td>With an approved compatible release pair, each candidate first acknowledges standby. Its previous slot finishes admitted claims and stops after the last role acknowledgement. Capacity exhaustion leaves the previous slot admitting. A failed canary terminates with the previous slot serving.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">

@@ -144,7 +144,8 @@ public sealed class ShadowDecisionService(
     IDecisionReceiptPlane plane,
     ShadowDecisionStep step,
     EngineOptions options,
-    ILogger<ShadowDecisionService> logger) : BackgroundService
+    ILogger<ShadowDecisionService> logger,
+    EngineAdmission? admission = null) : BackgroundService
 {
     private static readonly TimeSpan FailureBackoff = TimeSpan.FromMinutes(5);
     private readonly Dictionary<string, DateTime> _retryAfter = new(StringComparer.Ordinal);
@@ -160,7 +161,10 @@ public sealed class ShadowDecisionService(
                     active.Remove(done);
                 if (active.Count < options.ShadowDecisionConcurrency)
                 {
-                    var pending = await plane.GetPendingDecisionGroundsAsync(50, stoppingToken);
+                    using var poll = admission?.TryEnter();
+                    var pending = admission is null || poll is not null
+                        ? await plane.GetPendingDecisionGroundsAsync(50, stoppingToken)
+                        : [];
                     var now = DateTime.UtcNow;
                     lock (_retryAfter)
                         foreach (var expired in _retryAfter.Where(item => item.Value <= now).Select(item => item.Key).ToArray())
@@ -168,7 +172,11 @@ public sealed class ShadowDecisionService(
                     foreach (var occurrence in pending.Where(id => !active.ContainsKey(id)
                                      && !IsBackingOff(id))
                                  .Take(options.ShadowDecisionConcurrency - active.Count))
-                        active[occurrence] = RecordAsync(occurrence, stoppingToken);
+                    {
+                        var claim = admission?.TryEnter();
+                        if (admission is not null && claim is null) break;
+                        active[occurrence] = RecordAsync(occurrence, claim, stoppingToken);
+                    }
                 }
                 await Task.Delay(TimeSpan.FromSeconds(Math.Max(1, options.PollSeconds)), stoppingToken);
             }
@@ -192,8 +200,9 @@ public sealed class ShadowDecisionService(
         lock (_retryAfter) return _retryAfter.ContainsKey(occurrenceId);
     }
 
-    private async Task RecordAsync(string occurrenceId, CancellationToken ct)
+    private async Task RecordAsync(string occurrenceId, IDisposable? claim, CancellationToken ct)
     {
+        using var admitted = claim;
         try
         {
             var input = await plane.GetGroundsInputAsync(occurrenceId, ct);
