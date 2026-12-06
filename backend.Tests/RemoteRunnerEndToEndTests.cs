@@ -3528,7 +3528,9 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Equal("claude", claim.RunSpec!.CliType);
         Assert.Equal("claude-opus-4-8", claim.RunSpec.Model);
         Assert.Equal("max", claim.RunSpec.ThinkingLevel);
-        Assert.DoesNotContain("## Prompt enrichment", claim.RunSpec.ModeFraming);
+        Assert.Contains("### Waiting for builds and tests", claim.RunSpec.ModeFraming);
+        Assert.Contains("### Check your own diff before you deliver", claim.RunSpec.ModeFraming);
+        Assert.DoesNotContain("### Waiting inside the tool script", claim.RunSpec.ModeFraming);
         Assert.DoesNotContain("repo-instructions-source", claim.RunSpec.ModeFraming);
         // Both modes resolve from live project settings, so they are always
         // stated; the runner transports them but does not yet build flags.
@@ -3562,17 +3564,18 @@ public sealed partial class RemoteRunnerEndToEndTests : IDisposable
         Assert.Equal("AGT-SPEC-CODEX", codexClaim.JobId);
         Assert.Equal("codex", codexClaim.RunSpec!.CliType);
         Assert.Equal("gpt-5.6-codex", codexClaim.RunSpec.Model);
-        Assert.DoesNotContain("## Prompt enrichment", codexClaim.RunSpec.ModeFraming);
-        // Codex has no "max" rung; the server resolves the card's request against
-        // the model's ladder rather than shipping an invalid selector.
-        Assert.Equal("medium", codexClaim.RunSpec.ThinkingLevel);
+        Assert.Contains("### Waiting for builds and tests", codexClaim.RunSpec.ModeFraming);
+        Assert.Contains("### Check your own diff before you deliver", codexClaim.RunSpec.ModeFraming);
+        Assert.Contains("### Waiting inside the tool script", codexClaim.RunSpec.ModeFraming);
+        // This model's ladder tops out at xhigh, so the max pin resolves down.
+        Assert.Equal("xhigh", codexClaim.RunSpec.ThinkingLevel);
 
         // The card routes to the other provider-specific binary. CAR owns argv.
         var codexInvocation = Runner::AgentRunner.CliSelection.Resolve(
             RunnerOptions("claude"), codexClaim.RunSpec);
         Assert.Equal("codex", codexInvocation.FileName);
         Assert.Equal("gpt-5.6-codex", codexInvocation.Model);
-        Assert.Equal("medium", codexInvocation.ThinkingLevel);
+        Assert.Equal("xhigh", codexInvocation.ThinkingLevel);
     }
 
     [Fact]

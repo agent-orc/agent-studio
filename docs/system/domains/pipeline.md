@@ -2641,7 +2641,9 @@ See [auto-tag apply recovery](areas-and-tags.md#auto-tag-apply-recovery).
   The report records `rejected-source-missing`
   with the missing path, and each appended block records its project,
   repository, and source verification mode. The step is default-on and can be
-  disabled through the normal per-project `PipelineSteps` convention.
+  disabled through the normal per-project `PipelineSteps` convention. See
+  [mandatory prompt rules](#mandatory-prompt-rules) for the versioned launch
+  instructions that have a separate allowance.
 - `backend/Features/Pipeline/PipelineStepEconomyAdvisor.cs`: opt-in automated
   recommendation layer for cheap pipeline work. It passes only live-discovered
   Spark candidates to `IModelEconomyAdvisor`, preserves explicit step pins, and
@@ -5664,3 +5666,70 @@ train compile) is not a gate run. A delivery that reached a stage whose events
 carry no duration, as rows written before these fields existed do, is listed
 under that stage's `unknown` and stays out of its percentiles. Batch
 publications write no `push-finished` per member, so their push is unknown.
+
+## Mandatory prompt rules
+
+The local task runner and the backend remote-claim endpoint pass the resolved
+launch CLI and card mode to `pre-prompt-enrichment`. The step uses the existing
+mode framing after the authored brief and its summary. The selected rules are
+mandatory project policy. They remain active when project enrichment is
+disabled or legacy context selection fails. Existing task instructions and
+repository guardrails retain their authority.
+
+- Platform defaults ship as embedded resources under
+  [backend/Policies/prompt-rules](../../../backend/Policies/prompt-rules). The
+  backend validates its required default catalogue at startup.
+- Projects publish one UTF-8 Markdown file per block directly under
+  `.agent-studio/prompt-rules/` in their configured repository. This directory
+  is independent of `.agent-studio/project.yml`. Repository paths containing
+  symbolic links are excluded. The standalone v1 Task Server claim plane
+  does not invoke this backend enrichment step.
+- Platform ids are reserved. Platform rules are considered first in catalogue
+  order, followed by project files in ordinal filename order. A heading
+  already present in the brief, including its legacy parenthetical attribution,
+  skips that rule with `already-in-brief`. An optional `legacyHeading` also
+  matches a prior inline section that supplied the same instructions.
+- The rule set has a separate allowance of 12,000 rendered characters. The
+  optional context keeps its 6,000-character and two-block limits. A project
+  block that exceeds the remaining rule allowance is skipped with
+  `rule-character-limit`. A malformed block produces
+  `invalid-project-rule`; an id reserved by the platform produces
+  `duplicate-id`. Both decisions appear with a typed warning and allow launch.
+
+Between two `---` lines, write a JSON metadata object with `schemaVersion` set
+to `1`. Then write the instruction body in Markdown. The `id` must match the
+filename without `.md` and use lowercase letters, digits and hyphens. Use a
+`MAJOR.MINOR.PATCH` version. The `appliesTo.cli` and `appliesTo.mode` arrays
+both have to match. Use `["*"]` for all values, or list the lowercase CLI or
+mode ids. The file limit is 16,384 UTF-8 bytes.
+
+For example, `.agent-studio/prompt-rules/check-fixtures.md` could contain:
+
+```markdown
+---
+{
+  "schemaVersion": 1,
+  "id": "check-fixtures",
+  "version": "1.0.0",
+  "heading": "Check the fixtures",
+  "appliesTo": { "cli": ["*"], "mode": ["coding"] }
+}
+---
+Check the fixture inventory before publishing a delivery.
+```
+
+Update a project block through an ordinary project card. Keep its id and
+filename and bump its version with every content or selector change. Use a
+patch for clarifications, a minor for compatible additions, and a major for
+changes to required workflow or applicability. The same convention applies to
+shipped defaults. Adding a platform default also registers its id in the
+required catalogue.
+
+The Task tab shows the latest `enrichment-report.json`. Its `ruleBlocks`
+entries carry the id, version, source (`platform-default` or `project`),
+source path, SHA-256 of the file bytes, decision (`included` or `skipped`) and
+reason. For an invalid file, metadata or its digest can be unavailable.
+`ruleWarnings` carries a code, source path and message. A pre-step execution
+links to its own report in `intake/enrichment-reports/` so prior runs retain
+their recorded versions in pipeline history. Older reports load with empty
+rule lists.

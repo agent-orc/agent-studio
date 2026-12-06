@@ -31,3 +31,5 @@ deploy/runbooks/<step>.sh	GitBlob	backend/Features/Deploy/Runbooks/RunbookServic
 backend/Policies/personas/*.persona.json	EmbeddedResource	backend/Features/Personas/PersonaCatalogue.cs:LoadEmbedded	GetManifestResourceStream
 backend/Policies/personas/*.persona.json	EmbeddedResource	backend/Features/Personas/PersonaCatalogue.cs:LoadEmbedded	new StreamReader
 .agent-studio/review-base.json	Checkout	cli-hosting/RuntimeAssets/RuntimeAssetProbe.cs:CheckReview	File.ReadAllText
+.agent-studio/prompt-rules/*.md	Checkout	backend/Features/Runner/PromptRuleCatalogue.cs:ReadProjectBytes	File.OpenRead
+backend/Policies/prompt-rules/*.md	EmbeddedResource	backend/Features/Runner/PromptRuleCatalogue.cs:OpenEmbedded	GetManifestResourceStream

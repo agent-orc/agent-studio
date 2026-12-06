@@ -18,6 +18,8 @@ public sealed record PromptEnrichmentReport
     public List<string> DetectedAreas { get; init; } = [];
     public List<PromptEnrichmentCandidate> Candidates { get; init; } = [];
     public List<PromptEnrichmentBlock> AppendedBlocks { get; init; } = [];
+    public List<PromptRuleReceipt> RuleBlocks { get; init; } = [];
+    public List<PromptRuleWarning> RuleWarnings { get; init; } = [];
     public PromptEnrichmentTokens Tokens { get; init; } = new();
     public PromptEnrichmentCost Cost { get; init; } = new();
     public long TimingMs { get; init; }
@@ -34,6 +36,7 @@ public sealed record PromptEnrichmentPolicy
     public string Tokenizer { get; init; } = "character-estimate-v1";
     public int TokenBudget { get; init; }
     public int OptionalBlockLimit { get; init; }
+    public int? RuleCharacterLimit { get; init; }
     public string? StyleGuideSnapshotId { get; init; }
 }
 
@@ -65,6 +68,12 @@ public sealed record PromptEnrichmentBlock
     public int EstimatedTokens { get; init; }
     public string ExactContent { get; init; } = "";
 }
+
+public sealed record PromptRuleReceipt(
+    string Id, string? Version, string Source, string SourcePath, string? DigestSha256,
+    string Decision, string Reason);
+
+public sealed record PromptRuleWarning(string Code, string SourcePath, string Message);
 
 /// <summary>
 /// Token ledger attribution. Appended tokens are part of the final core prompt
