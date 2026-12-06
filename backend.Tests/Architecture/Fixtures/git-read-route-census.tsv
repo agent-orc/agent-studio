@@ -265,6 +265,7 @@
 /api/projects/{projectName}/design/references/{fileName}	free	-	-	-
 /api/projects/{projectName}/dispatch/overlap-evidence	free	-	-	-
 /api/projects/{projectName}/dispatch/overlap-window	free	-	-	-
+/api/projects/{projectName}/dossier-item-references	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{project}/dispatch/conflicts	free	-	-	-
 /api/projects/{project}/dispatch/forecasts	free	-	-	-
 /api/projects/{project}/dispatch/hub-files	free	-	-	-
@@ -351,6 +352,7 @@
 /api/projects/{projectName}/workbenches	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/workbenches/{id}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/workbenches/{id}/cards	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/workbenches/{id}/decision-references	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/workbenches/{key}/references	reachable	frozen	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{project}/auto-tag/	free	-	-	-
 /api/projects/{project}/auto-tag/backfill-jobs/{id}	free	-	-	-
