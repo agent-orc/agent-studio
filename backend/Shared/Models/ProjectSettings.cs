@@ -1121,6 +1121,10 @@ public record BuildProfile
     /// </summary>
     public IReadOnlyList<string>? TestCmds { get; init; }
 
+    /// <summary>Optional stage declarations for the central command fallback.</summary>
+    public IReadOnlyList<AgentStudio.TaskServer.Contracts.ProjectExecutionStage>? Stages { get; init; }
+
+
     /// <summary>
     /// Lockfile paths (worktree-relative, e.g. <c>["package-lock.json",
     /// "frontend/package-lock.json"]</c>) whose content hash decides whether a

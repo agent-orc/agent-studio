@@ -1007,6 +1007,7 @@ public partial class ProjectSettingsService
             InstallCmd = string.IsNullOrWhiteSpace(profile.InstallCmd) ? null : profile.InstallCmd.Trim(),
             BuildCmds = Clean(profile.BuildCmds),
             TestCmds = Clean(profile.TestCmds),
+            Stages = profile.Stages is { Count: > 0 } ? profile.Stages : null,
             Lockfiles = Clean(profile.Lockfiles),
             InstallCoveredByLockfiles = profile.InstallCoveredByLockfiles,
             PreserveGlobs = Clean(profile.PreserveGlobs),

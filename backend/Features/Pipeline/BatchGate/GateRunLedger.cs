@@ -57,7 +57,10 @@ public sealed record GateRunSpan(string Name, string Kind, string Host,
     DateTimeOffset? StartedAtUtc, DateTimeOffset? FinishedAtUtc,
     long DurationMs, string Outcome, string? RerunCause = null, long RerunDurationMs = 0,
     IReadOnlyList<string>? Classes = null,
-    IReadOnlyDictionary<string, double>? ClassDurationsMs = null);
+    IReadOnlyDictionary<string, double>? ClassDurationsMs = null)
+{
+    public GateStageEvidence? Stage { get; init; }
+}
 
 public sealed record GateRunLedgerPage(IReadOnlyList<GateRunLedgerRow> Rows, int Total, int Page, int PageSize);
 public sealed record GateRunDailySummary(DateOnly Day,
@@ -300,7 +303,8 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
             $"process-{index + 1}", process.Phase, process.Host ?? Environment.MachineName,
             process.StartedAtUtc, process.CompletedAtUtc,
             Math.Max(0, (long)(process.CompletedAtUtc - process.StartedAtUtc).TotalMilliseconds),
-            process.ExitCode == 0 ? "pass" : process.Cancelled ? "cancelled" : "fail")).ToList();
+            process.ExitCode == 0 ? "pass" : process.Cancelled ? "cancelled" : "fail")
+            { Stage = process.Stage }).ToList();
         foreach (var suite in result.TestShards)
             spans.AddRange(suite.Shards.Select(shard => new GateRunSpan(
                 suite.SuiteId + ":" + shard.Index, "shard", shard.Host,
