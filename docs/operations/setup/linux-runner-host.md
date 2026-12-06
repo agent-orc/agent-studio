@@ -4479,12 +4479,16 @@ probe_dir=$(mktemp -d)
 (
   cd "$probe_dir" || exit 1
   printf '%s' codex-review-checkout-read > probe.txt
-  timeout 20s codex -c 'sandbox_mode="read-only"' sandbox linux -- /bin/cat probe.txt
+  timeout 20s codex -c 'sandbox_mode="read-only"' sandbox -- /bin/cat probe.txt
 )
 probe_exit=$?
 rm -r -- "$probe_dir"
 test "$probe_exit" -eq 0
 ```
+
+If `codex sandbox --help` lists `linux` under Commands (as in Codex 0.100.0),
+insert `linux` immediately after `sandbox` in the command above. The runner
+checks the configured CLI's help to make the same choice automatically.
 
 A working host prints `codex-review-checkout-read` and advertises
 `review:codex-checkout-read` as ready. A permission failure is advertised
