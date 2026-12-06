@@ -44,6 +44,7 @@ public class BackendCrashSurfaceIsolatedTests
             "Deliberately drives an unobserved task exception to the finalizer, which is a fatal "
             + "host crash under ThrowUnobservedTaskExceptions. Runs only when that flag is off.");
         using var temp = new TempDir();
+        var startFailure = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         // The marker file is keyed on the resolved log directory at
         // process startup, so we point the WebApplicationFactory at the
         // temp dir before it boots.
@@ -64,11 +65,12 @@ public class BackendCrashSurfaceIsolatedTests
                     });
                     b.ConfigureServices(s =>
                     {
-                        s.AddHostedService<ThrowingHostedService>();
+                        s.AddHostedService(_ => new ThrowingHostedService(startFailure.Task));
                     });
                 });
 
             using var client = factory.CreateClient();
+            startFailure.SetResult();
 
             // Give the hosted service time to fire the throwing task and
             // for the GC to surface the UnobservedTaskException.
@@ -139,8 +141,13 @@ public class BackendCrashSurfaceIsolatedTests
     private sealed class HostileException : Exception
     {
         public override string Message => throw new InvalidOperationException("Message accessor blew up");
-        public override string? StackTrace => throw new InvalidOperationException("StackTrace accessor blew up");
+        public override string? StackTrace => throw new HostileMessageException();
         public override string ToString() => throw new InvalidOperationException("ToString blew up");
+    }
+
+    private sealed class HostileMessageException : Exception
+    {
+        public override string Message => throw new InvalidOperationException("Fallback Message accessor blew up");
     }
 
 
@@ -233,11 +240,16 @@ public class BackendCrashSurfaceIsolatedTests
     /// finalises the orphaned task - which is exactly the silent-crash
     /// path this task is here to make visible.
     /// </summary>
-    private sealed class ThrowingHostedService : IHostedService
+    private sealed class ThrowingHostedService(Task startFailure) : IHostedService
     {
         public Task StartAsync(CancellationToken cancellationToken)
         {
-            _ = Task.Run(() => throw new InvalidOperationException("synthetic-hosted-service-crash"));
+            _ = Task.Run(async () =>
+            {
+                // Let the host attach its process handler before the task faults.
+                await startFailure.WaitAsync(cancellationToken);
+                throw new InvalidOperationException("synthetic-hosted-service-crash");
+            }, cancellationToken);
             return Task.CompletedTask;
         }
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;
