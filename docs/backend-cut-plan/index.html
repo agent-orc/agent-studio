@@ -1,0 +1,946 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Backend dependency graph and cut plan | Concept Dossier</title>
+  <style data-article-template="v2">
+    :root {
+      color-scheme: light;
+      --article-paper: #fcfcfb;
+      --article-surface: #f2f1ee;
+      --article-surface-strong: #e9e8e3;
+      --article-ink: #151515;
+      --article-muted: #5f5e59;
+      --article-faint: #696762;
+      --article-line: #d8d6cf;
+      --article-link: #1f67b2;
+      --article-link-soft: #eaf1fb;
+      --article-good: #18753a;
+      --article-good-soft: #eaf4ea;
+      --article-warn: #8b6100;
+      --article-warn-soft: #f8f0dd;
+      --article-bad: #b72f2f;
+      --article-bad-soft: #fbecec;
+      --article-serif: Georgia, "Times New Roman", serif;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --article-paper: #1a1a19;
+        --article-surface: #232322;
+        --article-surface-strong: #2c2c2a;
+        --article-ink: #f7f7f4;
+        --article-muted: #c3c2b7;
+        --article-faint: #9d9c94;
+        --article-line: #3d3d3a;
+        --article-link: #78aef0;
+        --article-link-soft: #1e2a3a;
+        --article-good: #67b867;
+        --article-good-soft: #1f2f1f;
+        --article-warn: #d9a63f;
+        --article-warn-soft: #33301e;
+        --article-bad: #e66767;
+        --article-bad-soft: #382222;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 17px/1.75 var(--article-serif);
+      text-rendering: optimizeLegibility;
+    }
+    main,
+    .article {
+      width: min(70ch, calc(100% - 48px));
+      margin: 0 auto;
+      padding: 0 0 80px;
+    }
+    header.page {
+      margin-bottom: 12px;
+      padding: 48px 0 28px;
+      border-bottom: 1px solid var(--article-line);
+    }
+    h1,
+    h2,
+    h3,
+    h4,
+    .kicker,
+    .meta,
+    .number,
+    nav,
+    table,
+    figcaption,
+    .box,
+    .callout,
+    .evidence-figure,
+    .variant-grid,
+    .evidence-list {
+      font-family: var(--article-sans);
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2.2rem, 6vw, 3.4rem);
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+    }
+    h2 {
+      margin: 56px 0 10px;
+      font-size: 1.55rem;
+      line-height: 1.25;
+    }
+    h3 { margin: 34px 0 8px; font-size: 1.08rem; line-height: 1.35; }
+    h4 { margin: 0 0 8px; font-size: 0.94rem; }
+    p { margin: 0 0 18px; }
+    p:last-child { margin-bottom: 0; }
+    .kicker,
+    .number {
+      margin: 0 0 12px;
+      color: var(--article-faint);
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      line-height: 1;
+      text-transform: uppercase;
+    }
+    .lede { margin: 0; color: var(--article-muted); font-size: 1.18rem; line-height: 1.6; }
+    .meta { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 20px; color: var(--article-faint); font-size: 0.78rem; }
+    .meta b { color: var(--article-muted); font-weight: 650; }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    a:focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 2px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.84em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 24px 0;
+      padding: 16px 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+    ul,
+    ol { margin: 0 0 18px; padding-left: 24px; }
+    li + li { margin-top: 6px; }
+    table { width: 100%; margin: 24px 0; border-collapse: collapse; font-size: 0.88rem; line-height: 1.5; }
+    th,
+    td { padding: 10px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    th { color: var(--article-faint); font-size: 0.74rem; letter-spacing: 0.06em; text-transform: uppercase; }
+    .box,
+    .callout {
+      margin: 24px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+      font-size: 0.92rem;
+      line-height: 1.65;
+    }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 30%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 30%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 30%, var(--article-line)); background: var(--article-bad-soft); }
+    figure { margin: 30px 0; }
+    figure > img,
+    figure > svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.8rem; line-height: 1.5; }
+    .evidence-figure { margin-top: 38px; margin-bottom: 38px; }
+    .evidence-captures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+      gap: 12px;
+    }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      line-height: 1.35;
+    }
+    .capture-theme {
+      top: 10px;
+      left: 10px;
+      padding: 3px 8px;
+      text-transform: uppercase;
+    }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+      letter-spacing: 0;
+      text-transform: none;
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.84rem; }
+    .figure-as-of {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 14px;
+      margin-top: 6px;
+      color: var(--article-faint);
+      font-size: 0.72rem;
+    }
+    .breakout,
+    .media-breakout {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+    }
+    .variant-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 24px 0; }
+    .variant {
+      min-width: 0;
+      padding: 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    [data-document-pattern="ui"] .mockup { width: min(1120px, calc(100vw - 48px)); margin-left: 50%; transform: translateX(-50%); }
+    .evidence-list { display: grid; gap: 10px; margin: 24px 0; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 9px;
+      background: var(--article-surface);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    .evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.88rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.78rem; line-height: 1.45; }
+    .dim { color: var(--article-muted); }
+
+    @media (max-width: 760px) {
+      main,
+      .article { width: min(100% - 28px, 70ch); padding-bottom: 52px; }
+      header.page { padding-top: 32px; }
+      .breakout,
+      .media-breakout,
+      [data-document-pattern="ui"] .variant-grid,
+      [data-document-pattern="ui"] .mockup { width: calc(100vw - 20px); }
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures { grid-template-columns: 1fr; }
+      table { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+  </style>
+  <style>
+    .table-scroll { overflow-x: auto; margin: 24px 0; }
+    .table-scroll > table { min-width: 640px; margin: 0; }
+    .table-scroll.breakout { width: min(1120px, calc(100vw - 48px)); margin-left: 50%; transform: translateX(-50%); }
+    table caption { margin: 0 0 8px; color: var(--article-muted); text-align: left; caption-side: top; font-size: 0.8rem; }
+    th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
+    td.num { white-space: nowrap; }
+    .table-scroll td:nth-child(2) { min-width: 11em; }
+    tbody th { color: var(--article-ink); font-size: 0.88rem; letter-spacing: 0; text-transform: none; font-weight: 600; }
+    nav.contents { margin: 18px 0 0; font-size: 0.82rem; line-height: 1.9; color: var(--article-faint); }
+    .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin: 24px 0; font-family: var(--article-sans); }
+    .fact { padding: 14px 16px; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-surface); }
+    .fact b { display: block; font-size: 1.35rem; line-height: 1.2; color: var(--article-ink); }
+    .fact span { display: block; margin-top: 4px; color: var(--article-muted); font-size: 0.78rem; line-height: 1.4; }
+    .card-list li { margin-top: 8px; }
+    .decision { margin: 22px 0; padding: 16px 20px; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-surface); font-family: var(--article-sans); font-size: 0.9rem; line-height: 1.6; }
+    .decision h3 { margin: 0 0 8px; }
+    .decision ol { margin: 8px 0; }
+    .decision p { margin: 8px 0 0; }
+    figure.breakout > svg { width: 100%; }
+  </style>
+</head>
+<body>
+<main class="article">
+  <header class="page">
+    <p class="kicker">Concept Dossier</p>
+    <h1>Backend dependency graph and cut plan</h1>
+    <p class="lede">The backend compiles as one project of 515,623 lines in 59 areas. Measured with the compiler, 58 areas reference each other in one cycle, and 8 areas with 315,193 lines stay in a cycle even when only references from ten or more files count. Twenty-three ordered cards split it into 17 layered projects and cut the code a typical backend change compiles by about a third.</p>
+    <div class="meta"><span><b>Source</b> AGT-4752</span><span><b>Status</b> Decision pending</span><span><b>Subject</b> develop <code>2bc014b29d</code></span><span><b>Evidence date</b> <time datetime="2026-12-06">6 December 2026</time></span></div>
+    <nav class="contents" aria-label="Contents">
+      <a href="#summary">Summary</a> · <a href="#measurement">Measurement</a> · <a href="#graph">Area graph</a> · <a href="#cycles">Cycles</a> · <a href="#shared">Shared references</a> · <a href="#composition">Host composition</a> · <a href="#coupling">Change coupling</a> · <a href="#tests">Test projects</a> · <a href="#alternatives">Alternatives</a> · <a href="#recommendation">Recommendation</a> · <a href="#cut-plan">Cut plan</a> · <a href="#loose-areas">Loose areas</a> · <a href="#layout">Project layout</a> · <a href="#risks">Risks</a> · <a href="#cards">Follow-up cards</a> · <a href="#evidence">Evidence</a> · <a href="#open-decisions">Open decisions</a> · <a href="#implementation">Implementation</a>
+    </nav>
+  </header>
+
+  <section id="summary">
+    <h2>Summary</h2>
+    <p>This Dossier replaces the rough count by type names with a measurement by the C# compiler. On develop <code>2bc014b29d</code> it binds every name in the 2,020 backend source files, attributes each reference to the area that declares its target, and records the DI registrations and route wiring of the Host. Four weeks of integration history, 634 cards that changed backend code, supply the change coupling.</p>
+    <div class="facts">
+      <div class="fact"><b>8 areas</b><span>in the cycle at 10 files, 315,193 lines (rough count: 16 areas)</span></div>
+      <div class="fact"><b>24 types</b><span>in 13 feature areas used by Shared, in 14 files</span></div>
+      <div class="fact"><b>1,118 type changes</b><span>for the whole plan: 666 moves down, 82 up, 370 interfaces</span></div>
+      <div class="fact"><b>36 % fewer lines</b><span>compiled per backend change, 77.0 s to 49.3 s at the measured rate</span></div>
+    </div>
+    <ul>
+      <li>The cycle is real but narrower than the rough count suggested. With every reference counted, 58 of 59 areas form one cycle; at 3 files it is 37 areas with 498,650 lines, at 10 files 8 areas: Runner, Pipeline, Tasks, Git, Projects, Operator, Review and Tokens. The rough core of 16 areas came from matching type names. Pipeline declares a private nested class named <code>Runner</code>, so every file in the <code>AgentStudio.Runner</code> namespace matched.</li>
+      <li>Shared references 13 feature areas through 24 types in 14 files. Most are records used as property types of Shared models; moving them into Shared, with their dependencies, removes the cut.</li>
+      <li>The strong pairs have a dominant direction. Runner uses 168 Pipeline types, Pipeline uses 66 Runner types, and 42 of the 77 Pipeline files that reference Runner use the static <code>MonolithTransitionAdapter</code>. Tasks sits below both; its upward references go to a few hubs such as <code>AttemptAuthorityService</code> and <code>ReviewSubjectStore</code>.</li>
+      <li>Changes concentrate in the core. Pipeline, Runner and Tasks were changed by 235, 223 and 197 of 634 backend cards, and 83 % of backend cards change a non-private declaration, which rebuilds every project that references the changed one.</li>
+      <li>Personas is not a loose area: Magazine, Dispatch, Security and Operator use 56 of its types, and 62 counting every area. Drift, Supervisor and Watcher extract with small changes.</li>
+    </ul>
+    <p>The recommended plan cuts from the bottom up: Shared first, then the Host as composition root, a Platform project for small infrastructure areas, then Git, Security, Cli, Tasks and Pipeline. Runner stays with Operator, Tokens, Docs, Management, Deploy and Magazine in <code>AgentStudio.Features</code>. Consumer projects above the features form a second, independent track. The planner sizes the whole plan at 1,118 type changes in about 632 files; the core track holds 952 of them, and the Tasks step is extra large and is split into three cards.</p>
+    <p>The mean compiled backend lines per backend change fall from 515,623 to 340,846 after the core track and to 330,243 after all steps. The test projects decide the rest: today a backend change also recompiles about 518,000 lines of tests on average. If the tests stay in one project, the plan saves 18 % of all compiled lines; with the test split mirroring the target projects it saves 36 %.</p>
+  </section>
+
+  <section id="measurement">
+    <h2>Measurement</h2>
+    <p><b>Inputs.</b> MSBuild resolves the compiler inputs of <code>backend/OrchestratorApi.csproj</code>: 2,023 source files, 346 references, 22 analyzers and generators, the global usings and <code>InternalsVisibleTo</code>. The analysis builds the same compilation with Roslyn 5.6.0, the version the backend pins, and runs the build's source generators. The compilation has 0 errors. Of 884,178 names in hand-written code, 884,063 bind to one symbol, 10 to a candidate and 105 to none.</p>
+    <p><b>What counts.</b> A name that binds to a type, method, property, field, event or constructor declared in another area. Inheritance, attributes, constructor parameters, generic arguments, <code>typeof</code>, <code>nameof</code> and extension-method calls count. Namespace imports, comments, <code>var</code>, tuples, anonymous types, locals and parameters do not. The project-wide global usings make every feature namespace visible, so a <code>using</code> says nothing about use.</p>
+    <p><b>Weights.</b> An edge carries the number of referencing source files, the measure of the rough count, plus references, distinct symbols and distinct top-level types. 690 area pairs carry 87,937 references. DI calls, service-locator reads, route wiring and calls to feature modules are recorded separately. <code>backend.Tests</code> and <code>runner.Tests</code> compile against the in-memory backend compilation, also with 0 errors, so their references are attributed the same way.</p>
+    <p><b>Areas.</b> 59 areas: 57 feature folders, Shared and Host, with 515,623 lines in 2,020 files and 7,001 declared types. The rough count named 57 areas and about 514,000 lines; the physical line total including one linked cli-hosting file is 515,829.</p>
+    <div class="table-scroll" role="region" aria-label="The 20 largest areas. Inbound and outbound count source files in other areas; cards are backend cards of the last four weeks that changed the area." tabindex="0"><table><caption>The 20 largest areas. Inbound and outbound count source files in other areas; cards are backend cards of the last four weeks that changed the area.</caption><thead><tr><th scope="col">Area</th><th scope="col" class="num">Lines</th><th scope="col" class="num">Files</th><th scope="col">Role</th><th scope="col" class="num">Inbound files</th><th scope="col" class="num">Outbound files</th><th scope="col" class="num">Cards</th><th scope="col">Cycle at 10</th></tr></thead><tbody><tr><th scope="row">Runner</th><td class="num">97,373</td><td class="num">239</td><td>library</td><td class="num">311</td><td class="num">138</td><td class="num">223</td><td>yes</td></tr><tr><th scope="row">Pipeline</th><td class="num">82,018</td><td class="num">312</td><td>mixed</td><td class="num">229</td><td class="num">198</td><td class="num">235</td><td>yes</td></tr><tr><th scope="row">Tasks</th><td class="num">60,993</td><td class="num">212</td><td>library</td><td class="num">400</td><td class="num">123</td><td class="num">197</td><td>yes</td></tr><tr><th scope="row">Git</th><td class="num">29,417</td><td class="num">88</td><td>library</td><td class="num">197</td><td class="num">45</td><td class="num">66</td><td>yes</td></tr><tr><th scope="row">Cli</th><td class="num">21,358</td><td class="num">94</td><td>library</td><td class="num">113</td><td class="num">45</td><td class="num">32</td><td></td></tr><tr><th scope="row">Projects</th><td class="num">19,850</td><td class="num">77</td><td>library</td><td class="num">170</td><td class="num">43</td><td class="num">77</td><td>yes</td></tr><tr><th scope="row">Security</th><td class="num">19,482</td><td class="num">103</td><td>library</td><td class="num">232</td><td class="num">36</td><td class="num">128</td><td></td></tr><tr><th scope="row">Shared</th><td class="num">18,255</td><td class="num">95</td><td>library</td><td class="num">925</td><td class="num">14</td><td class="num">92</td><td></td></tr><tr><th scope="row">Docs</th><td class="num">15,162</td><td class="num">47</td><td>mixed</td><td class="num">34</td><td class="num">29</td><td class="num">21</td><td></td></tr><tr><th scope="row">Management</th><td class="num">13,466</td><td class="num">50</td><td>consumer</td><td class="num">12</td><td class="num">34</td><td class="num">32</td><td></td></tr><tr><th scope="row">Personas</th><td class="num">11,626</td><td class="num">59</td><td>mixed</td><td class="num">28</td><td class="num">45</td><td class="num">41</td><td></td></tr><tr><th scope="row">Operator</th><td class="num">10,195</td><td class="num">63</td><td>mixed</td><td class="num">48</td><td class="num">54</td><td class="num">66</td><td>yes</td></tr><tr><th scope="row">Deploy</th><td class="num">8,720</td><td class="num">48</td><td>mixed</td><td class="num">20</td><td class="num">29</td><td class="num">35</td><td></td></tr><tr><th scope="row">Review</th><td class="num">8,183</td><td class="num">48</td><td>mixed</td><td class="num">41</td><td class="num">31</td><td class="num">15</td><td>yes</td></tr><tr><th scope="row">Registry</th><td class="num">7,858</td><td class="num">27</td><td>library</td><td class="num">209</td><td class="num">18</td><td class="num">11</td><td></td></tr><tr><th scope="row">Tokens</th><td class="num">7,164</td><td class="num">58</td><td>mixed</td><td class="num">49</td><td class="num">36</td><td class="num">29</td><td>yes</td></tr><tr><th scope="row">Drift</th><td class="num">7,150</td><td class="num">14</td><td>mixed</td><td class="num">4</td><td class="num">8</td><td class="num">1</td><td></td></tr><tr><th scope="row">Watcher</th><td class="num">5,707</td><td class="num">30</td><td>mixed</td><td class="num">12</td><td class="num">15</td><td class="num">23</td><td></td></tr><tr><th scope="row">Host</th><td class="num">5,263</td><td class="num">15</td><td>library</td><td class="num">44</td><td class="num">0</td><td class="num">136</td><td></td></tr><tr><th scope="row">Magazine</th><td class="num">4,656</td><td class="num">21</td><td>mixed</td><td class="num">24</td><td class="num">15</td><td class="num">18</td><td></td></tr></tbody></table></div>
+    <p><b>Reproduction.</b> <code>docs/backend-cut-plan/analysis/run.sh</code> captures the inputs, runs the map, reads the history and derives the data. A rerun at the same commit reproduces every file in <a href="data/README.md">data/</a> byte for byte except run timings. The analysis code is in <a href="analysis/README.md">analysis/</a>.</p>
+  </section>
+
+  <section id="graph">
+    <h2>Area graph</h2>
+    <figure class="breakout">
+      <svg viewBox="0 0 1100 760" role="img" aria-labelledby="graph-before-title graph-before-desc" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<title id="graph-before-title">Backend area graph today</title>
+<desc id="graph-before-desc">59 areas of backend, drawn as circles sized by lines of code. Lines join areas where one references the other in at least 10 files; red lines mark pairs that do so in both directions. The shaded centre holds the 8 areas that form a cycle at 10 files, the dashed ring the further 29 areas in the cycle at 3 files, and the outer ring the 22 areas outside it. With every reference counted, 58 of the 59 areas form one cycle.</desc>
+<ellipse cx="550" cy="380" rx="160" ry="150" fill="var(--article-bad-soft)" stroke="var(--article-bad)" stroke-opacity="0.35"/>
+<ellipse cx="550" cy="380" rx="331" ry="251" fill="none" stroke="var(--article-warn)" stroke-opacity="0.6" stroke-dasharray="6 6"/>
+<line x1="574.4" y1="155.7" x2="685.9" y2="581.4" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.42" stroke-linecap="round"><title>Cli to Diagnostics: 28 files; Diagnostics to Cli: 1 files</title></line>
+<line x1="574.4" y1="155.7" x2="639.2" y2="164.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.13" stroke-linecap="round"><title>Cli to Security: 15 files; Security to Cli: 1 files</title></line>
+<line x1="574.4" y1="155.7" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.60" stroke-linecap="round"><title>Cli to Shared: 36 files; Shared to Cli: 0 files</title></line>
+<line x1="849.5" y1="337.3" x2="663.3" y2="331.5" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.04" stroke-linecap="round"><title>Deploy to Pipeline: 11 files; Pipeline to Deploy: 2 files</title></line>
+<line x1="849.5" y1="337.3" x2="507.1" y2="488.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.20" stroke-linecap="round"><title>Deploy to Projects: 18 files; Projects to Deploy: 9 files</title></line>
+<line x1="849.5" y1="337.3" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.11" stroke-linecap="round"><title>Deploy to Shared: 14 files; Shared to Deploy: 0 files</title></line>
+<line x1="372.4" y1="562.9" x2="592.9" y2="272.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.07" stroke-linecap="round"><title>Dispatch to Runner: 12 files; Runner to Dispatch: 1 files</title></line>
+<line x1="372.4" y1="562.9" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.16" stroke-linecap="round"><title>Dispatch to Shared: 16 files; Shared to Dispatch: 2 files</title></line>
+<line x1="753.4" y1="212.3" x2="685.9" y2="581.4" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.07" stroke-linecap="round"><title>Docs to Diagnostics: 12 files; Diagnostics to Docs: 1 files</title></line>
+<line x1="753.4" y1="212.3" x2="602.7" y2="484.3" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.09" stroke-linecap="round"><title>Docs to Git: 13 files; Git to Docs: 2 files</title></line>
+<line x1="753.4" y1="212.3" x2="854.9" y2="385.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.04" stroke-linecap="round"><title>Docs to Registry: 11 files; Registry to Docs: 1 files</title></line>
+<line x1="753.4" y1="212.3" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.33" stroke-linecap="round"><title>Docs to Shared: 24 files; Shared to Docs: 0 files</title></line>
+<line x1="753.4" y1="212.3" x2="667.4" y2="419.4" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.13" stroke-linecap="round"><title>Docs to Tasks: 15 files; Tasks to Docs: 5 files</title></line>
+<line x1="602.7" y1="484.3" x2="685.9" y2="581.4" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.33" stroke-linecap="round"><title>Git to Diagnostics: 24 files; Diagnostics to Git: 1 files</title></line>
+<line x1="602.7" y1="484.3" x2="663.3" y2="331.5" stroke="var(--article-bad)" stroke-opacity="0.8" stroke-width="2.27" stroke-linecap="round"><title>Git to Pipeline: 17 files; Pipeline to Git: 66 files</title></line>
+<line x1="602.7" y1="484.3" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.36" stroke-linecap="round"><title>Git to Shared: 25 files; Shared to Git: 2 files</title></line>
+<line x1="602.7" y1="484.3" x2="667.4" y2="419.4" stroke="var(--article-bad)" stroke-opacity="0.8" stroke-width="1.80" stroke-linecap="round"><title>Git to Tasks: 18 files; Tasks to Git: 45 files</title></line>
+<line x1="797.5" y1="248.5" x2="685.9" y2="581.4" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.16" stroke-linecap="round"><title>Management to Diagnostics: 16 files; Diagnostics to Management: 0 files</title></line>
+<line x1="797.5" y1="248.5" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.04" stroke-linecap="round"><title>Management to Shared: 11 files; Shared to Management: 0 files</title></line>
+<line x1="436.7" y1="428.5" x2="574.4" y2="155.7" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.04" stroke-linecap="round"><title>Operator to Cli: 11 files; Cli to Operator: 4 files</title></line>
+<line x1="436.7" y1="428.5" x2="663.3" y2="331.5" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.16" stroke-linecap="round"><title>Operator to Pipeline: 16 files; Pipeline to Operator: 2 files</title></line>
+<line x1="436.7" y1="428.5" x2="854.9" y2="385.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.18" stroke-linecap="round"><title>Operator to Registry: 17 files; Registry to Operator: 0 files</title></line>
+<line x1="436.7" y1="428.5" x2="592.9" y2="272.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.40" stroke-linecap="round"><title>Operator to Runner: 27 files; Runner to Operator: 2 files</title></line>
+<line x1="436.7" y1="428.5" x2="639.2" y2="164.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.49" stroke-linecap="round"><title>Operator to Security: 31 files; Security to Operator: 9 files</title></line>
+<line x1="436.7" y1="428.5" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.62" stroke-linecap="round"><title>Operator to Shared: 37 files; Shared to Operator: 1 files</title></line>
+<line x1="436.7" y1="428.5" x2="667.4" y2="419.4" stroke="var(--article-bad)" stroke-opacity="0.8" stroke-width="1.33" stroke-linecap="round"><title>Operator to Tasks: 24 files; Tasks to Operator: 13 files</title></line>
+<line x1="830.0" y1="290.8" x2="741.4" y2="555.2" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.02" stroke-linecap="round"><title>Personas to Magazine: 10 files; Magazine to Personas: 6 files</title></line>
+<line x1="830.0" y1="290.8" x2="854.9" y2="385.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.16" stroke-linecap="round"><title>Personas to Registry: 16 files; Registry to Personas: 0 files</title></line>
+<line x1="830.0" y1="290.8" x2="639.2" y2="164.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.36" stroke-linecap="round"><title>Personas to Security: 25 files; Security to Personas: 2 files</title></line>
+<line x1="830.0" y1="290.8" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.47" stroke-linecap="round"><title>Personas to Shared: 30 files; Shared to Personas: 1 files</title></line>
+<line x1="830.0" y1="290.8" x2="667.4" y2="419.4" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.18" stroke-linecap="round"><title>Personas to Tasks: 17 files; Tasks to Personas: 4 files</title></line>
+<line x1="663.3" y1="331.5" x2="685.9" y2="581.4" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="2.64" stroke-linecap="round"><title>Pipeline to Diagnostics: 83 files; Diagnostics to Pipeline: 3 files</title></line>
+<line x1="663.3" y1="331.5" x2="507.1" y2="488.0" stroke="var(--article-bad)" stroke-opacity="0.8" stroke-width="1.53" stroke-linecap="round"><title>Pipeline to Projects: 33 files; Projects to Pipeline: 12 files</title></line>
+<line x1="663.3" y1="331.5" x2="854.9" y2="385.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.22" stroke-linecap="round"><title>Pipeline to Registry: 19 files; Registry to Pipeline: 0 files</title></line>
+<line x1="663.3" y1="331.5" x2="592.9" y2="272.0" stroke="var(--article-bad)" stroke-opacity="0.8" stroke-width="2.51" stroke-linecap="round"><title>Pipeline to Runner: 77 files; Runner to Pipeline: 62 files</title></line>
+<line x1="663.3" y1="331.5" x2="639.2" y2="164.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.04" stroke-linecap="round"><title>Pipeline to Security: 11 files; Security to Pipeline: 2 files</title></line>
+<line x1="663.3" y1="331.5" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="4.22" stroke-linecap="round"><title>Pipeline to Shared: 154 files; Shared to Pipeline: 3 files</title></line>
+<line x1="663.3" y1="331.5" x2="667.4" y2="419.4" stroke="var(--article-bad)" stroke-opacity="0.8" stroke-width="2.73" stroke-linecap="round"><title>Pipeline to Tasks: 87 files; Tasks to Pipeline: 40 files</title></line>
+<line x1="507.1" y1="488.0" x2="854.9" y2="385.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.02" stroke-linecap="round"><title>Projects to Registry: 10 files; Registry to Projects: 6 files</title></line>
+<line x1="507.1" y1="488.0" x2="592.9" y2="272.0" stroke="var(--article-bad)" stroke-opacity="0.8" stroke-width="1.40" stroke-linecap="round"><title>Projects to Runner: 10 files; Runner to Projects: 27 files</title></line>
+<line x1="507.1" y1="488.0" x2="639.2" y2="164.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.02" stroke-linecap="round"><title>Projects to Security: 10 files; Security to Projects: 2 files</title></line>
+<line x1="507.1" y1="488.0" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.62" stroke-linecap="round"><title>Projects to Shared: 37 files; Shared to Projects: 0 files</title></line>
+<line x1="507.1" y1="488.0" x2="667.4" y2="419.4" stroke="var(--article-bad)" stroke-opacity="0.8" stroke-width="1.31" stroke-linecap="round"><title>Projects to Tasks: 23 files; Tasks to Projects: 23 files</title></line>
+<line x1="854.9" y1="385.8" x2="639.2" y2="164.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.02" stroke-linecap="round"><title>Registry to Security: 10 files; Security to Registry: 9 files</title></line>
+<line x1="854.9" y1="385.8" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.24" stroke-linecap="round"><title>Registry to Shared: 20 files; Shared to Registry: 1 files</title></line>
+<line x1="432.6" y1="340.6" x2="663.3" y2="331.5" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.09" stroke-linecap="round"><title>Review to Pipeline: 13 files; Pipeline to Review: 3 files</title></line>
+<line x1="432.6" y1="340.6" x2="592.9" y2="272.0" stroke="var(--article-bad)" stroke-opacity="0.8" stroke-width="1.07" stroke-linecap="round"><title>Review to Runner: 12 files; Runner to Review: 10 files</title></line>
+<line x1="432.6" y1="340.6" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.27" stroke-linecap="round"><title>Review to Shared: 21 files; Shared to Review: 2 files</title></line>
+<line x1="432.6" y1="340.6" x2="667.4" y2="419.4" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.13" stroke-linecap="round"><title>Review to Tasks: 15 files; Tasks to Review: 9 files</title></line>
+<line x1="592.9" y1="272.0" x2="574.4" y2="155.7" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.20" stroke-linecap="round"><title>Runner to Cli: 18 files; Cli to Runner: 7 files</title></line>
+<line x1="592.9" y1="272.0" x2="685.9" y2="581.4" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.60" stroke-linecap="round"><title>Runner to Diagnostics: 36 files; Diagnostics to Runner: 4 files</title></line>
+<line x1="592.9" y1="272.0" x2="602.7" y2="484.3" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.29" stroke-linecap="round"><title>Runner to Git: 22 files; Git to Runner: 8 files</title></line>
+<line x1="592.9" y1="272.0" x2="516.4" y2="713.6" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.13" stroke-linecap="round"><title>Runner to Persistence: 15 files; Persistence to Runner: 0 files</title></line>
+<line x1="592.9" y1="272.0" x2="258.5" y2="446.3" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.31" stroke-linecap="round"><title>Runner to Prompts: 23 files; Prompts to Runner: 1 files</title></line>
+<line x1="592.9" y1="272.0" x2="854.9" y2="385.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.16" stroke-linecap="round"><title>Runner to Registry: 16 files; Registry to Runner: 4 files</title></line>
+<line x1="592.9" y1="272.0" x2="639.2" y2="164.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.11" stroke-linecap="round"><title>Runner to Security: 14 files; Security to Runner: 7 files</title></line>
+<line x1="592.9" y1="272.0" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="4.04" stroke-linecap="round"><title>Runner to Shared: 146 files; Shared to Runner: 3 files</title></line>
+<line x1="592.9" y1="272.0" x2="667.4" y2="419.4" stroke="var(--article-bad)" stroke-opacity="0.8" stroke-width="2.78" stroke-linecap="round"><title>Runner to Tasks: 89 files; Tasks to Runner: 58 files</title></line>
+<line x1="592.9" y1="272.0" x2="497.3" y2="275.7" stroke="var(--article-bad)" stroke-opacity="0.8" stroke-width="1.33" stroke-linecap="round"><title>Runner to Tokens: 10 files; Tokens to Runner: 24 files</title></line>
+<line x1="639.2" y1="164.8" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.40" stroke-linecap="round"><title>Security to Shared: 27 files; Shared to Security: 0 files</title></line>
+<line x1="667.4" y1="419.4" x2="574.4" y2="155.7" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.27" stroke-linecap="round"><title>Tasks to Cli: 21 files; Cli to Tasks: 4 files</title></line>
+<line x1="667.4" y1="419.4" x2="685.9" y2="581.4" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.56" stroke-linecap="round"><title>Tasks to Diagnostics: 34 files; Diagnostics to Tasks: 3 files</title></line>
+<line x1="667.4" y1="419.4" x2="854.9" y2="385.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.73" stroke-linecap="round"><title>Tasks to Registry: 42 files; Registry to Tasks: 5 files</title></line>
+<line x1="667.4" y1="419.4" x2="639.2" y2="164.8" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.60" stroke-linecap="round"><title>Tasks to Security: 36 files; Security to Tasks: 6 files</title></line>
+<line x1="667.4" y1="419.4" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="4.27" stroke-linecap="round"><title>Tasks to Shared: 156 files; Shared to Tasks: 4 files</title></line>
+<line x1="497.3" y1="275.7" x2="247.7" y2="349.9" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.04" stroke-linecap="round"><title>Tokens to Bus: 11 files; Bus to Tokens: 2 files</title></line>
+<line x1="497.3" y1="275.7" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.76" stroke-linecap="round"><title>Tokens to Shared: 43 files; Shared to Tokens: 1 files</title></line>
+<line x1="497.3" y1="275.7" x2="667.4" y2="419.4" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.09" stroke-linecap="round"><title>Tokens to Tasks: 13 files; Tasks to Tokens: 9 files</title></line>
+<line x1="823.4" y1="479.7" x2="699.8" y2="184.0" stroke="var(--article-faint)" stroke-opacity="0.45" stroke-width="1.02" stroke-linecap="round"><title>Watcher to Shared: 10 files; Shared to Watcher: 0 files</title></line>
+<circle cx="154.4" cy="494.2" r="5.0" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>AdHoc: 377 lines</title></circle>
+<text x="143.8" y="500.8" text-anchor="end" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">AdHoc</text>
+<circle cx="254.9" cy="141.3" r="4.5" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>Admin: 166 lines</title></circle>
+<text x="246.8" y="138.2" text-anchor="end" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Admin</text>
+<circle cx="492.9" cy="601.0" r="8.3" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Analysis: 3,663 lines</title></circle>
+<text x="489.3" y="618.9" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Analysis</text>
+<circle cx="444.5" cy="168.9" r="5.8" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Areas: 831 lines</title></circle>
+<text x="439.2" y="162.4" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Areas</text>
+<circle cx="247.7" cy="349.9" r="7.5" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Bus: 2,578 lines</title></circle>
+<text x="234.3" y="352.6" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Bus</text>
+<circle cx="574.4" cy="155.7" r="15.1" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Cli: 21,358 lines</title></circle>
+<text x="576.6" y="135.7" text-anchor="middle" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Cli</text>
+<circle cx="263.6" cy="302.7" r="7.1" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Clients: 2,113 lines</title></circle>
+<text x="250.9" y="303.2" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Clients</text>
+<circle cx="399.5" cy="692.5" r="5.4" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>Companion: 583 lines</title></circle>
+<text x="394.6" y="706.3" text-anchor="end" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Companion</text>
+<circle cx="970.1" cy="359.0" r="6.2" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>Configuration: 1,129 lines</title></circle>
+<text x="982.2" y="361.9" text-anchor="start" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Configuration</text>
+<circle cx="583.6" cy="46.4" r="7.2" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>Connector: 2,191 lines</title></circle>
+<text x="585.0" y="36.8" text-anchor="start" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Connector</text>
+<circle cx="464.1" cy="52.4" r="4.0" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>Conversation: 47 lines</title></circle>
+<text x="461.5" y="46.2" text-anchor="end" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Conversation</text>
+<circle cx="129.9" cy="401.0" r="4.9" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>DemoReplay: 325 lines</title></circle>
+<text x="119.0" y="405.0" text-anchor="end" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">DemoReplay</text>
+<circle cx="849.5" cy="337.3" r="10.9" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Deploy: 8,720 lines</title></circle>
+<text x="866.2" y="338.9" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Deploy</text>
+<circle cx="748.5" cy="675.1" r="5.9" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>Design: 908 lines</title></circle>
+<text x="755.2" y="688.4" text-anchor="start" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Design</text>
+<circle cx="685.9" cy="581.4" r="8.7" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Diagnostics: 4,354 lines</title></circle>
+<text x="694.1" y="597.6" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Diagnostics</text>
+<circle cx="372.4" cy="562.9" r="8.1" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Dispatch: 3,388 lines</title></circle>
+<text x="362.5" y="577.0" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Dispatch</text>
+<circle cx="753.4" cy="212.3" r="13.2" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Docs: 15,162 lines</title></circle>
+<text x="768.2" y="204.1" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Docs</text>
+<circle cx="846.1" cy="434.0" r="10.2" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Drift: 7,150 lines</title></circle>
+<text x="862.0" y="440.9" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Drift</text>
+<circle cx="139.5" cy="306.1" r="4.9" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>ExecutionPreparation: 317 lines</title></circle>
+<text x="128.8" y="307.6" text-anchor="end" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">ExecutionPreparation</text>
+<circle cx="182.3" cy="217.1" r="4.6" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>GeneratedFiles: 195 lines</title></circle>
+<text x="172.6" y="216.3" text-anchor="end" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">GeneratedFiles</text>
+<circle cx="602.7" cy="484.3" r="17.1" fill="var(--article-surface-strong)" stroke="var(--article-bad)" stroke-width="1.6"><title>Git: 29,417 lines</title></circle>
+<text x="602.7" y="489.3" text-anchor="middle" font-size="15" font-weight="650" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Git</text>
+<circle cx="945.6" cy="265.8" r="6.2" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>GitHubApp: 1,164 lines</title></circle>
+<text x="957.3" y="265.9" text-anchor="start" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">GitHubApp</text>
+<circle cx="788.0" cy="520.7" r="9.2" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Host: 5,263 lines</title></circle>
+<text x="801.1" y="532.5" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Host</text>
+<circle cx="351.5" cy="84.9" r="4.5" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>HostSetup: 151 lines</title></circle>
+<text x="345.6" y="79.7" text-anchor="end" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">HostSetup</text>
+<circle cx="741.4" cy="555.2" r="8.9" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Magazine: 4,656 lines</title></circle>
+<text x="752.4" y="569.2" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Magazine</text>
+<circle cx="797.5" cy="248.5" r="12.7" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Management: 13,466 lines</title></circle>
+<text x="814.0" y="243.7" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Management</text>
+<circle cx="436.7" cy="428.5" r="11.5" fill="var(--article-surface-strong)" stroke="var(--article-bad)" stroke-width="1.6"><title>Operator: 10,195 lines</title></circle>
+<text x="436.7" y="433.5" text-anchor="middle" font-size="15" font-weight="650" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Operator</text>
+<circle cx="323.2" cy="530.5" r="8.0" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Orchestrator: 3,206 lines</title></circle>
+<text x="311.6" y="542.2" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Orchestrator</text>
+<circle cx="516.4" cy="713.6" r="5.4" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>Persistence: 584 lines</title></circle>
+<text x="515.2" y="728.4" text-anchor="end" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Persistence</text>
+<circle cx="830.0" cy="290.8" r="12.0" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Personas: 11,626 lines</title></circle>
+<text x="847.2" y="289.4" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Personas</text>
+<circle cx="663.3" cy="331.5" r="26.1" fill="var(--article-surface-strong)" stroke="var(--article-bad)" stroke-width="1.6"><title>Pipeline: 82,018 lines</title></circle>
+<text x="663.3" y="336.5" text-anchor="middle" font-size="15" font-weight="650" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Pipeline</text>
+<circle cx="700.5" cy="67.5" r="6.4" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>ProjectChat: 1,330 lines</title></circle>
+<text x="705.8" y="59.8" text-anchor="start" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">ProjectChat</text>
+<circle cx="960.5" cy="453.9" r="6.1" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>ProjectGraph: 1,092 lines</title></circle>
+<text x="972.4" y="459.6" text-anchor="start" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">ProjectGraph</text>
+<circle cx="917.7" cy="542.9" r="6.1" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>Projection: 1,083 lines</title></circle>
+<text x="928.7" y="551.3" text-anchor="start" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Projection</text>
+<circle cx="507.1" cy="488.0" r="14.6" fill="var(--article-surface-strong)" stroke="var(--article-bad)" stroke-width="1.6"><title>Projects: 19,850 lines</title></circle>
+<text x="507.1" y="493.0" text-anchor="middle" font-size="15" font-weight="650" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Projects</text>
+<circle cx="258.5" cy="446.3" r="7.6" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Prompts: 2,717 lines</title></circle>
+<text x="245.3" y="453.3" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Prompts</text>
+<circle cx="294.9" cy="646.2" r="5.4" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>Proposals: 567 lines</title></circle>
+<text x="287.0" y="657.9" text-anchor="end" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Proposals</text>
+<circle cx="246.0" cy="398.5" r="7.5" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Publishing: 2,611 lines</title></circle>
+<text x="232.5" y="403.4" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Publishing</text>
+<circle cx="845.1" cy="618.7" r="6.0" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>QualityStudio: 961 lines</title></circle>
+<text x="854.3" y="629.7" text-anchor="start" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">QualityStudio</text>
+<circle cx="805.1" cy="113.8" r="6.3" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>Quota: 1,244 lines</title></circle>
+<text x="813.6" y="108.5" text-anchor="start" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Quota</text>
+<circle cx="889.1" cy="181.8" r="6.3" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>Readiness: 1,215 lines</title></circle>
+<text x="899.7" y="179.1" text-anchor="start" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Readiness</text>
+<circle cx="854.9" cy="385.8" r="10.5" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Registry: 7,858 lines</title></circle>
+<text x="871.4" y="390.1" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Registry</text>
+<circle cx="210.9" cy="578.2" r="5.2" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>RegressionRadar: 465 lines</title></circle>
+<text x="201.2" y="587.4" text-anchor="end" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">RegressionRadar</text>
+<circle cx="432.6" cy="340.6" r="10.7" fill="var(--article-surface-strong)" stroke="var(--article-bad)" stroke-width="1.6"><title>Review: 8,183 lines</title></circle>
+<text x="432.6" y="345.6" text-anchor="middle" font-size="15" font-weight="650" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Review</text>
+<circle cx="592.9" cy="272.0" r="28.2" fill="var(--article-surface-strong)" stroke="var(--article-bad)" stroke-width="1.6"><title>Runner: 97,373 lines</title></circle>
+<text x="592.9" y="277.0" text-anchor="middle" font-size="15" font-weight="650" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Runner</text>
+<circle cx="334.1" cy="221.1" r="6.4" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Runtime: 1,309 lines</title></circle>
+<text x="324.1" y="217.8" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Runtime</text>
+<circle cx="635.9" cy="707.6" r="5.8" fill="var(--article-surface-strong)" stroke="var(--article-faint)" stroke-width="1.6"><title>Search: 879 lines</title></circle>
+<text x="638.9" y="722.6" text-anchor="start" font-size="10.5" font-weight="400" fill="var(--article-muted)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Search</text>
+<circle cx="429.8" cy="586.8" r="8.3" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Secrets: 3,661 lines</title></circle>
+<text x="422.6" y="603.1" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Secrets</text>
+<circle cx="639.2" cy="164.8" r="14.5" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Security: 19,482 lines</title></circle>
+<text x="647.0" y="149.9" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Security</text>
+<circle cx="699.8" cy="184.0" r="14.2" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Shared: 18,255 lines</title></circle>
+<text x="712.0" y="172.0" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Shared</text>
+<circle cx="508.4" cy="157.1" r="5.5" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>State: 643 lines</title></circle>
+<text x="506.3" y="149.8" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">State</text>
+<circle cx="558.6" cy="604.9" r="8.5" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Supervisor: 4,022 lines</title></circle>
+<text x="559.2" y="625.4" text-anchor="middle" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Supervisor</text>
+<circle cx="284.7" cy="491.0" r="7.7" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Tags: 2,765 lines</title></circle>
+<text x="272.1" y="500.3" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Tags</text>
+<circle cx="385.4" cy="190.6" r="6.3" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>TaskAccess: 1,299 lines</title></circle>
+<text x="377.3" y="185.2" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">TaskAccess</text>
+<circle cx="667.4" cy="419.4" r="23.0" fill="var(--article-surface-strong)" stroke="var(--article-bad)" stroke-width="1.6"><title>Tasks: 60,993 lines</title></circle>
+<text x="667.4" y="424.4" text-anchor="middle" font-size="15" font-weight="650" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Tasks</text>
+<circle cx="624.0" cy="598.3" r="8.6" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Telemetry: 4,220 lines</title></circle>
+<text x="628.7" y="616.1" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Telemetry</text>
+<circle cx="292.8" cy="259.1" r="6.4" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>TestRuns: 1,374 lines</title></circle>
+<text x="281.6" y="257.8" text-anchor="end" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">TestRuns</text>
+<circle cx="497.3" cy="275.7" r="10.2" fill="var(--article-surface-strong)" stroke="var(--article-bad)" stroke-width="1.6"><title>Tokens: 7,164 lines</title></circle>
+<text x="497.3" y="280.7" text-anchor="middle" font-size="15" font-weight="650" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Tokens</text>
+<circle cx="823.4" cy="479.7" r="9.5" fill="var(--article-surface-strong)" stroke="var(--article-warn)" stroke-width="1.6"><title>Watcher: 5,707 lines</title></circle>
+<text x="837.9" y="489.0" text-anchor="start" font-size="12" font-weight="500" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Watcher</text>
+<g font-size="12.5" fill="var(--article-muted)"><line x1="24" y1="706" x2="50" y2="706" stroke="var(--article-bad)" stroke-width="3"/><text x="58" y="710">both directions in 10+ files</text><line x1="24" y1="728" x2="50" y2="728" stroke="var(--article-faint)" stroke-width="2"/><text x="58" y="732">one direction in 10+ files</text><text x="1076" y="710" text-anchor="end">shaded: cycle at 10 files (8 areas, 315k lines)</text><text x="1076" y="732" text-anchor="end">dashed ring: cycle at 3 files (37 areas, 498k lines)</text></g>
+</svg>
+      <figcaption class="figure-claim">Measured area graph on develop 2bc014b29d. Circles are sized by lines; lines join areas where one references the other in at least 10 files. The eight areas in the shaded centre form the cycle at 10 files; red lines are pairs above 10 files in both directions. Hover a line or circle for its counts.</figcaption>
+    </figure>
+    <div class="table-scroll" role="region" aria-label="Strong pairs, measured. Forward is the first area referencing the second; back is the reverse." tabindex="0"><table><caption>Strong pairs, measured. Forward is the first area referencing the second; back is the reverse.</caption><thead><tr><th scope="col">Pair</th><th scope="col" class="num">Files forward</th><th scope="col" class="num">Files back</th><th scope="col" class="num">Types forward</th><th scope="col" class="num">Types back</th><th scope="col" class="num">References forward</th><th scope="col" class="num">References back</th></tr></thead><tbody><tr><th scope="row">Runner and Pipeline</th><td class="num">62</td><td class="num">77</td><td class="num">168</td><td class="num">66</td><td class="num">2,758</td><td class="num">1,029</td></tr><tr><th scope="row">Runner and Tasks</th><td class="num">89</td><td class="num">58</td><td class="num">49</td><td class="num">163</td><td class="num">1,537</td><td class="num">1,738</td></tr><tr><th scope="row">Pipeline and Tasks</th><td class="num">87</td><td class="num">40</td><td class="num">50</td><td class="num">112</td><td class="num">876</td><td class="num">1,262</td></tr><tr><th scope="row">Pipeline and Git</th><td class="num">66</td><td class="num">17</td><td class="num">60</td><td class="num">13</td><td class="num">1,825</td><td class="num">189</td></tr><tr><th scope="row">Tasks and Git</th><td class="num">45</td><td class="num">18</td><td class="num">68</td><td class="num">29</td><td class="num">990</td><td class="num">259</td></tr></tbody></table></div>
+    <h3>Comparison with the rough count</h3>
+    <p>The rough count matched type names declared in one area against the tokens of another area's files. Running the same method on the same commit reproduces its numbers: Runner to Pipeline 239 files, Pipeline to Shared 143, Tasks to Shared 149. The compiler finds 62 Runner files that use Pipeline symbols. The difference has two causes:</p>
+    <ul>
+      <li>Name collisions with namespaces and members. <code>ArtifactUploadAfterSettlementTracker.Runner</code> is a private class in Pipeline; its name matches the namespace token in 177 Runner files. Nested types named <code>Verdict</code>, <code>Decision</code> and <code>Match</code> match unrelated identifiers.</li>
+      <li>Comments and strings. A type named in a comment counts as a reference by name and not by the compiler.</li>
+    </ul>
+    <p>References into Shared agree within 4 to 11 files, because Shared types are used as types and their names are distinctive. The 59 % share of develop commits touching <code>backend/</code> since 29 November measures 51.9 % of first-parent commits (192 of 370) and 49.6 % of non-merge commits (239 of 482); counting the backend test folders as backend gives about 62 %.</p>
+    <div class="table-scroll" role="region" aria-label="Rough file counts by type names against the compiler measurement." tabindex="0"><table><caption>Rough file counts by type names against the compiler measurement.</caption><thead><tr><th scope="col">Reference</th><th scope="col" class="num">Rough files</th><th scope="col" class="num">Measured files</th><th scope="col" class="num">Measured types</th><th scope="col" class="num">Measured references</th></tr></thead><tbody><tr><th scope="row">Runner to Pipeline</th><td class="num">239</td><td class="num">62</td><td class="num">168</td><td class="num">2,758</td></tr><tr><th scope="row">Pipeline to Runner</th><td class="num">147</td><td class="num">77</td><td class="num">66</td><td class="num">1,029</td></tr><tr><th scope="row">Runner to Tasks</th><td class="num">94</td><td class="num">89</td><td class="num">49</td><td class="num">1,537</td></tr><tr><th scope="row">Tasks to Runner</th><td class="num">85</td><td class="num">58</td><td class="num">163</td><td class="num">1,738</td></tr><tr><th scope="row">Pipeline to Tasks</th><td class="num">89</td><td class="num">87</td><td class="num">50</td><td class="num">876</td></tr><tr><th scope="row">Tasks to Pipeline</th><td class="num">73</td><td class="num">40</td><td class="num">112</td><td class="num">1,262</td></tr><tr><th scope="row">Pipeline to Git</th><td class="num">73</td><td class="num">66</td><td class="num">60</td><td class="num">1,825</td></tr><tr><th scope="row">Git to Pipeline</th><td class="num">24</td><td class="num">17</td><td class="num">13</td><td class="num">189</td></tr><tr><th scope="row">Tasks to Git</th><td class="num">52</td><td class="num">45</td><td class="num">68</td><td class="num">990</td></tr><tr><th scope="row">Git to Tasks</th><td class="num">20</td><td class="num">18</td><td class="num">29</td><td class="num">259</td></tr><tr><th scope="row">Shared to Runner</th><td class="num">28</td><td class="num">3</td><td class="num">3</td><td class="num">4</td></tr><tr><th scope="row">Shared to Pipeline</th><td class="num">23</td><td class="num">3</td><td class="num">3</td><td class="num">4</td></tr><tr><th scope="row">Shared to Tasks</th><td class="num">12</td><td class="num">4</td><td class="num">5</td><td class="num">9</td></tr><tr><th scope="row">Shared to Git</th><td class="num">12</td><td class="num">2</td><td class="num">1</td><td class="num">2</td></tr><tr><th scope="row">Runner to Shared</th><td class="num">142</td><td class="num">146</td><td class="num">216</td><td class="num">13,679</td></tr><tr><th scope="row">Pipeline to Shared</th><td class="num">143</td><td class="num">154</td><td class="num">124</td><td class="num">6,621</td></tr><tr><th scope="row">Tasks to Shared</th><td class="num">149</td><td class="num">156</td><td class="num">320</td><td class="num">13,583</td></tr></tbody></table></div>
+  </section>
+
+  <section id="cycles">
+    <h2>Cycles</h2>
+    <p>Every threshold yields a single cycle group. It shrinks slowly: at 5 files 20 areas with 426,428 lines still reference each other in a cycle, and only Runner, Pipeline and Tasks remain at 30 files. A project boundary needs zero references, so the 1-file row is the real constraint; the higher thresholds show which references are cheap to cut.</p>
+    <div class="table-scroll breakout" role="region" aria-label="Strongly connected components of the area graph. An edge counts when at least that many source files reference the target area. Each threshold yields one cycle group." tabindex="0"><table><caption>Strongly connected components of the area graph. An edge counts when at least that many source files reference the target area. Each threshold yields one cycle group.</caption><thead><tr><th scope="col">Edge threshold</th><th scope="col" class="num">Areas</th><th scope="col" class="num">Lines</th><th scope="col" class="num">Edges inside</th><th scope="col">Rough count</th><th scope="col">Members</th></tr></thead><tbody><tr><th scope="row">1 or more files</th><td class="num">58</td><td class="num">515,039</td><td class="num">672</td><td>57 areas</td><td>all areas except Persistence</td></tr><tr><th scope="row">2 or more files</th><td class="num">48</td><td class="num">509,355</td><td class="num">401</td><td></td><td>11 areas outside</td></tr><tr><th scope="row">3 or more files</th><td class="num">37</td><td class="num">498,650</td><td class="num">269</td><td>36 areas, 492,000 lines</td><td>22 areas outside</td></tr><tr><th scope="row">5 or more files</th><td class="num">20</td><td class="num">426,428</td><td class="num">124</td><td></td><td>Runner, Pipeline, Tasks, Git, Cli, Projects, Security, Docs, Personas, Operator, Deploy, Review, Registry, Tokens, Watcher, Host, Magazine, Diagnostics, Secrets, Dispatch</td></tr><tr><th scope="row">10 or more files</th><td class="num">8</td><td class="num">315,193</td><td class="num">28</td><td>16 areas, 423,000 lines</td><td>Runner, Pipeline, Tasks, Git, Projects, Operator, Review, Tokens</td></tr><tr><th scope="row">20 or more files</th><td class="num">4</td><td class="num">260,234</td><td class="num">10</td><td></td><td>Runner, Pipeline, Tasks, Projects</td></tr><tr><th scope="row">30 or more files</th><td class="num">3</td><td class="num">240,384</td><td class="num">6</td><td></td><td>Runner, Pipeline, Tasks</td></tr></tbody></table></div>
+  </section>
+
+  <section id="shared">
+    <h2>Shared references</h2>
+    <p>Shared uses 24 types of 13 feature areas, in 36 references from 14 files. Records used as property types of <code>TaskInfo</code>, <code>PipelineModels</code>, <code>ProjectSettings</code> and <code>TaskRequests</code> are the majority. Moving them into Shared pulls in their own dependencies, for example the seven <code>TaskCore</code> records behind <code>TaskCoreRecord</code> and the static <code>TaskPaths</code>; the planner moves 42 types into Shared in total. <code>CapacityTrialRecord</code> and <code>PersonaDescriptorValidator</code> depend on services and stay in their features; Shared stops using them.</p>
+    <div class="table-scroll breakout" role="region" aria-label="Every Shared to feature reference by target type (36 rows with line numbers in &lt;a href=&quot;data/shared-to-feature.csv&quot;&gt;shared-to-feature.csv&lt;/a&gt;)." tabindex="0"><table><caption>Every Shared to feature reference by target type (36 rows with line numbers in <a href="data/shared-to-feature.csv">shared-to-feature.csv</a>).</caption><thead><tr><th scope="col">Target area</th><th scope="col">Type</th><th scope="col">Kind</th><th scope="col">Shared files</th><th scope="col">Proposed fix</th></tr></thead><tbody><tr><th scope="row">Clients</th><td><code>HostTelemetrySample</code></td><td>record</td><td>Lease/RunLeaseWireModels.cs</td><td>move into Shared</td></tr><tr><th scope="row">Diagnostics</th><td><code>SilentCatch</code></td><td>static class</td><td>FileVersionedReadCache.cs</td><td>move into Shared</td></tr><tr><th scope="row">Dispatch</th><td><code>TouchForecastV1</code></td><td>record</td><td>Models/TaskDetail.cs</td><td>move into Shared</td></tr><tr><th scope="row">Dispatch</th><td><code>DispatchWeightRevision</code></td><td>record</td><td>Models/WorkspaceSettings.cs</td><td>move into Shared</td></tr><tr><th scope="row">Git</th><td><code>IntegrationConflictReport</code></td><td>record</td><td>Models/PipelineModels.cs, Models/TaskProvenance.cs</td><td>move into Shared</td></tr><tr><th scope="row">Operator</th><td><code>CapacityTrialRecord</code></td><td>record</td><td>Models/ClientIdentity.cs</td><td>keep in the feature; Shared stops using it</td></tr><tr><th scope="row">Personas</th><td><code>PersonaDescriptorValidator</code></td><td>static class</td><td>Models/TaskReferences.cs</td><td>keep in the feature; Shared stops using it</td></tr><tr><th scope="row">Pipeline</th><td><code>GateVerdictSource</code></td><td>enum</td><td>Models/PipelineModels.cs</td><td>move into Shared</td></tr><tr><th scope="row">Pipeline</th><td><code>BatchGateFormationOptions</code></td><td>record</td><td>Models/ProjectSettings.cs</td><td>move into Shared</td></tr><tr><th scope="row">Pipeline</th><td><code>ActiveBatchMembership</code></td><td>record</td><td>Models/TaskRequests.cs</td><td>move into Shared</td></tr><tr><th scope="row">Registry</th><td><code>ComponentRoutingRequest</code></td><td>record</td><td>Models/TaskRequests.cs</td><td>move into Shared</td></tr><tr><th scope="row">Review</th><td><code>ReviewFindingCounts</code></td><td>record</td><td>Models/PipelineModels.cs</td><td>move into Shared</td></tr><tr><th scope="row">Review</th><td><code>ReviewProjectionView</code></td><td>record</td><td>Models/TaskInfo.cs</td><td>move into Shared</td></tr><tr><th scope="row">Runner</th><td><code>WorktreeRunPolicy</code></td><td>static class</td><td>Models/PickupHold.cs</td><td>move into Shared</td></tr><tr><th scope="row">Runner</th><td><code>ProviderLimitStatus</code></td><td>record</td><td>Models/RunnerStatus.cs</td><td>move into Shared</td></tr><tr><th scope="row">Runner</th><td><code>RemoteClaimFailureState</code></td><td>record</td><td>Models/TaskInfo.cs</td><td>move into Shared</td></tr><tr><th scope="row">Tasks</th><td><code>TaskIndexWork</code></td><td>class</td><td>FileVersionedReadCache.cs</td><td>move into Shared or pass the value in</td></tr><tr><th scope="row">Tasks</th><td><code>TaskCoreRecord</code></td><td>record</td><td>Models/RunnerStatus.cs</td><td>move into Shared</td></tr><tr><th scope="row">Tasks</th><td><code>OlderBriefDeliveryOffer</code></td><td>record</td><td>Models/TaskInfo.cs</td><td>move into Shared</td></tr><tr><th scope="row">Tasks</th><td><code>AcceptanceAttemptGap</code></td><td>record</td><td>Models/TaskInfo.cs</td><td>move into Shared</td></tr><tr><th scope="row">Tasks</th><td><code>CompletionContentFacts</code></td><td>record</td><td>Models/TaskRequests.cs</td><td>move into Shared</td></tr><tr><th scope="row">TestRuns</th><td><code>TaskTestRunEvidence</code></td><td>record</td><td>Models/TaskInfo.cs</td><td>move into Shared</td></tr><tr><th scope="row">Tokens</th><td><code>ModelIdentity</code></td><td>static class</td><td>Models/AdHocUsageModels.cs</td><td>move into Shared</td></tr><tr><th scope="row">Tokens</th><td><code>ResolvedModelIdentity</code></td><td></td><td>Models/AdHocUsageModels.cs</td><td>move into Shared</td></tr></tbody></table></div>
+  </section>
+
+  <section id="composition">
+    <h2>Host composition</h2>
+    <p>The backend has 967 service registrations; 859 of them are in the Host, almost all in <code>Program.cs</code>. Runner (126), Pipeline (111) and Tasks (89) contribute the most registered types, and 29 Host registrations name internal types. The Host makes 200 of the 254 calls to feature modules (<code>Add...</code> and <code>Map...Endpoints</code>) and 376 of the 589 service-locator reads, mostly in registration factories. Features own their routes: 1,324 route mapping calls sit in 50 areas, and the Host composes them through <code>EndpointMapping</code>.</p>
+    <p>The dependency also runs the wrong way. 18 feature areas use Host types in 44 file-edges, almost all through the static <code>TaskServerPlaneProxy</code> (619 lines); <code>OrchestratorContextHubBroadcaster</code>, <code>TaskHub</code>, <code>EndpointMapping</code> and <code>StudioV1LegacyRouteAlias</code> account for the rest. Per-area figures are in <a href="data/composition.csv">composition.csv</a>, the raw calls in <a href="data/map/di.csv">di.csv</a>, <a href="data/map/modules.csv">modules.csv</a>, <a href="data/map/endpoints.csv">endpoints.csv</a> and <a href="data/map/resolves.csv">resolves.csv</a>.</p>
+  </section>
+
+  <section id="coupling">
+    <h2>Change coupling</h2>
+    <p>Between 8 November and 6 December, 1,127 first-parent commits of develop form 1,036 cards; 634 of them change backend code. 224 of these touch one area, 162 two, 106 three, 63 four and 79 five or more. 527 cards (83 %) add, remove or alter a non-private declaration. The reference assembly then changes, because <code>InternalsVisibleTo</code> exposes internal members to the tests, and every project that references the changed one recompiles.</p>
+    <div class="table-scroll" role="region" aria-label="Most changed areas, last four weeks. A declaration change adds, removes or alters a non-private member or type." tabindex="0"><table><caption>Most changed areas, last four weeks. A declaration change adds, removes or alters a non-private member or type.</caption><thead><tr><th scope="col">Area</th><th scope="col" class="num">Cards</th><th scope="col" class="num">With declaration change</th><th scope="col" class="num">Lines added</th><th scope="col" class="num">Lines removed</th></tr></thead><tbody><tr><th scope="row">Pipeline</th><td class="num">235</td><td class="num">169</td><td class="num">35,518</td><td class="num">10,385</td></tr><tr><th scope="row">Runner</th><td class="num">223</td><td class="num">152</td><td class="num">16,739</td><td class="num">4,995</td></tr><tr><th scope="row">Tasks</th><td class="num">197</td><td class="num">103</td><td class="num">12,534</td><td class="num">4,056</td></tr><tr><th scope="row">Host</th><td class="num">136</td><td class="num">4</td><td class="num">1,413</td><td class="num">239</td></tr><tr><th scope="row">Security</th><td class="num">128</td><td class="num">54</td><td class="num">6,552</td><td class="num">644</td></tr><tr><th scope="row">Shared</th><td class="num">92</td><td class="num">81</td><td class="num">5,618</td><td class="num">4,431</td></tr><tr><th scope="row">Projects</th><td class="num">77</td><td class="num">37</td><td class="num">5,248</td><td class="num">709</td></tr><tr><th scope="row">Git</th><td class="num">66</td><td class="num">50</td><td class="num">4,545</td><td class="num">785</td></tr><tr><th scope="row">Operator</th><td class="num">66</td><td class="num">55</td><td class="num">8,469</td><td class="num">455</td></tr><tr><th scope="row">Personas</th><td class="num">41</td><td class="num">35</td><td class="num">12,056</td><td class="num">489</td></tr><tr><th scope="row">Deploy</th><td class="num">35</td><td class="num">28</td><td class="num">4,334</td><td class="num">337</td></tr><tr><th scope="row">Cli</th><td class="num">32</td><td class="num">21</td><td class="num">2,754</td><td class="num">1,465</td></tr></tbody></table></div>
+    <div class="table-scroll" role="region" aria-label="Areas changed together in the same card, last four weeks (634 backend cards)." tabindex="0"><table><caption>Areas changed together in the same card, last four weeks (634 backend cards).</caption><thead><tr><th scope="col">Pair</th><th scope="col" class="num">Cards with both</th><th scope="col" class="num">Cards first</th><th scope="col" class="num">Cards second</th><th scope="col" class="num">Share of the smaller</th></tr></thead><tbody><tr><th scope="row">Pipeline and Runner</th><td class="num">99</td><td class="num">235</td><td class="num">223</td><td class="num">44 %</td></tr><tr><th scope="row">Runner and Tasks</th><td class="num">87</td><td class="num">223</td><td class="num">197</td><td class="num">44 %</td></tr><tr><th scope="row">Pipeline and Tasks</th><td class="num">71</td><td class="num">235</td><td class="num">197</td><td class="num">36 %</td></tr><tr><th scope="row">Shared and Tasks</th><td class="num">69</td><td class="num">92</td><td class="num">197</td><td class="num">75 %</td></tr><tr><th scope="row">Host and Security</th><td class="num">57</td><td class="num">136</td><td class="num">128</td><td class="num">45 %</td></tr><tr><th scope="row">Runner and Shared</th><td class="num">51</td><td class="num">223</td><td class="num">92</td><td class="num">55 %</td></tr><tr><th scope="row">Host and Tasks</th><td class="num">45</td><td class="num">136</td><td class="num">197</td><td class="num">33 %</td></tr><tr><th scope="row">Host and Runner</th><td class="num">44</td><td class="num">136</td><td class="num">223</td><td class="num">32 %</td></tr><tr><th scope="row">Host and Pipeline</th><td class="num">42</td><td class="num">136</td><td class="num">235</td><td class="num">31 %</td></tr><tr><th scope="row">Host and Operator</th><td class="num">39</td><td class="num">136</td><td class="num">66</td><td class="num">59 %</td></tr><tr><th scope="row">Git and Tasks</th><td class="num">36</td><td class="num">66</td><td class="num">197</td><td class="num">55 %</td></tr><tr><th scope="row">Git and Pipeline</th><td class="num">34</td><td class="num">66</td><td class="num">235</td><td class="num">52 %</td></tr></tbody></table></div>
+    <p>Pipeline and Runner change together in 99 cards, 44 % of the smaller area's changes. A cut between them still saves work, because 136 Pipeline cards and 124 Runner cards changed only one of the two. Shared changed in 92 cards, 81 with a declaration change; as the bottom project, it rebuilds everything above it in each of them.</p>
+  </section>
+
+  <section id="tests">
+    <h2>Test projects</h2>
+    <p><code>backend.Tests</code> has 1,523 files and 453,272 lines; 1,400 files make 196,888 references into the backend. 389 test files use one area, 288 two and 267 six or more. Because it references the whole backend, it recompiles on every declaration change, which is why it decides the build time as much as the backend does.</p>
+    <div class="table-scroll" role="region" aria-label="backend.Tests files that reference each backend area (top 12 of 52)." tabindex="0"><table><caption>backend.Tests files that reference each backend area (top 12 of 52).</caption><thead><tr><th scope="col">Area</th><th scope="col" class="num">Test files</th><th scope="col" class="num">References</th></tr></thead><tbody><tr><th scope="row">Shared</th><td class="num">821</td><td class="num">46,229</td></tr><tr><th scope="row">Tasks</th><td class="num">546</td><td class="num">16,536</td></tr><tr><th scope="row">Runner</th><td class="num">457</td><td class="num">23,456</td></tr><tr><th scope="row">Pipeline</th><td class="num">453</td><td class="num">32,371</td></tr><tr><th scope="row">Review</th><td class="num">340</td><td class="num">2,830</td></tr><tr><th scope="row">Git</th><td class="num">277</td><td class="num">7,866</td></tr><tr><th scope="row">Registry</th><td class="num">271</td><td class="num">2,886</td></tr><tr><th scope="row">Projects</th><td class="num">230</td><td class="num">6,657</td></tr><tr><th scope="row">Host</th><td class="num">197</td><td class="num">639</td></tr><tr><th scope="row">Security</th><td class="num">171</td><td class="num">13,417</td></tr><tr><th scope="row">Cli</th><td class="num">167</td><td class="num">4,519</td></tr><tr><th scope="row">Clients</th><td class="num">142</td><td class="num">695</td></tr></tbody></table></div>
+    <p><code>runner.Tests</code> has 219 files; only 5 of them use backend symbols (131 references to Cli, Pipeline, Projects, Secrets, Security and Runner types), against 262 in the rough count. Its whole-backend reference can shrink to those projects. <code>task-server.Tests</code> references the backend only for build order (<code>ReferenceOutputAssembly="false"</code>) and cannot use backend types; the rough count of 427 files came from shared type names. <code>OrchestratorApi</code> references TaskServer, TaskServer.Contracts, Operations.Contracts, CliHosting, Retention and Orchestration.Decisions as stated, plus the SilentCatch analyzer, and compiles one cli-hosting file by link.</p>
+  </section>
+
+  <section id="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <div class="variant-grid">
+      <article class="variant">
+        <h3>A · One project with a guard</h3>
+        <p>Keep the single backend project and add the dependency map as a ratchet so that no new upward reference appears. One small card. No compile gain: every backend change keeps compiling 515,623 backend lines and, as today, about 518,000 lines of tests on average. The cycle stops growing but stays.</p>
+      </article>
+      <article class="variant">
+        <h3>B · Peel the edges</h3>
+        <p>Shared, the Host, a Platform project and the consumer projects come out; Git, Security, Cli, Tasks, Pipeline and Runner stay one <code>AgentStudio.Features</code> project of about 410,000 lines. Sixteen cards (15 steps and the guard) with 432 type changes, 121 of them interfaces. The mean compiled backend lines fall to 454,199 (12 %), and to 852,345 including mirrored tests (18 %). The hubs that cause most rebuilds stay in the large project.</p>
+      </article>
+      <article class="variant">
+        <h3>C · Layered core</h3>
+        <p>B plus Git, Security, Cli, Tasks and Pipeline as projects, cut from the bottom up, leaving Runner in <code>AgentStudio.Features</code>. Twenty-three cards with 1,118 type changes and 370 interfaces; the Tasks step alone is extra large. The mean compiled backend lines fall to 330,243 (36 %), and to 664,617 including mirrored tests (36 %).</p>
+      </article>
+      <article class="variant">
+        <h3>D · One contracts project</h3>
+        <p>Move every type that crosses an area boundary into one contracts project and give each area its own implementation project. This removes cycles quickly, but the contracts project would hold the most frequently changed declarations: 83 % of backend cards change a declaration, mostly in the core hubs, and every such change would rebuild every project. It also mixes ownership that the folder-per-feature rule keeps apart. Not measured further.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent">
+      <p><strong>Choose C, the layered core, in two tracks.</strong> Start with the dependency guard, Shared and the Host; then run the core track (Platform, Git, Security, Cli, Tasks, Pipeline) and let the consumer track follow or run in between, since it only needs the Host step. Before the extra-large Tasks step, remeasure and confirm the gain. Pair the plan with the test split so that test projects mirror the target projects; without it the backend split saves 18 % of compiled lines instead of 36 %.</p>
+    </div>
+    <p>C carries most of the gain where the changes are: the core track alone takes the mean from 515,623 to 340,846 compiled backend lines, while the nine consumer cards together save another 10,603 lines per change. C can stop after any step with a consistent layout: if the checkpoint before the Tasks cards shows less gain than measured here, stopping after the Cli step leaves 421,022 lines per change, against 454,199 for B.</p>
+
+    <h3 id="cut-plan">Cut plan</h3>
+    <p>Each step adds one project or moves a group of areas into an existing one. The order is bottom-up because a project can only reference projects below it: Pipeline cannot leave the feature project while Tasks, which it uses, is still inside it. The strongest pairs are therefore cut in the order Git and Tasks, Git and Pipeline, Tasks and Runner, Tasks and Pipeline, and Pipeline and Runner last. For every step, <a href="data/cut-plan-actions.csv">cut-plan-actions.csv</a> lists each type to move down, move up or put behind an interface, and <a href="data/cut-plan.json">cut-plan.json</a> the upward references by project pair.</p>
+    <figure class="breakout">
+      <svg viewBox="0 0 960 380" role="img" aria-labelledby="model-title model-desc" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<title id="model-title">Mean compiled lines per backend change after each step</title>
+<desc id="model-desc">Backend projects only. Today every backend change compiles all 515,829 lines. After all 20 steps the mean is 330,243 lines. The largest drops come from the Shared cut and the Git, Security, Cli, Tasks and Pipeline extractions. The table below the figure lists every value.</desc>
+<line x1="78" y1="314.0" x2="810" y2="314.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="318.0" text-anchor="end" font-size="12" fill="var(--article-muted)">0</text>
+<line x1="78" y1="266.0" x2="810" y2="266.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="270.0" text-anchor="end" font-size="12" fill="var(--article-muted)">100K</text>
+<line x1="78" y1="218.0" x2="810" y2="218.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="222.0" text-anchor="end" font-size="12" fill="var(--article-muted)">200K</text>
+<line x1="78" y1="170.0" x2="810" y2="170.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="174.0" text-anchor="end" font-size="12" fill="var(--article-muted)">300K</text>
+<line x1="78" y1="122.0" x2="810" y2="122.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="126.0" text-anchor="end" font-size="12" fill="var(--article-muted)">400K</text>
+<line x1="78" y1="74.0" x2="810" y2="74.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="78.0" text-anchor="end" font-size="12" fill="var(--article-muted)">500K</text>
+<line x1="78" y1="26.0" x2="810" y2="26.0" stroke="var(--article-line)" stroke-width="1"/>
+<text x="68" y="30.0" text-anchor="end" font-size="12" fill="var(--article-muted)">600K</text>
+<text x="78.0" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">0</text>
+<text x="114.6" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">1</text>
+<text x="151.2" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">2</text>
+<text x="187.8" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">3</text>
+<text x="224.4" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">4</text>
+<text x="261.0" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">5</text>
+<text x="297.6" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">6</text>
+<text x="334.2" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">7</text>
+<text x="370.8" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">8</text>
+<text x="407.4" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">9</text>
+<text x="444.0" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">10</text>
+<text x="480.6" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">11</text>
+<text x="517.2" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">12</text>
+<text x="553.8" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">13</text>
+<text x="590.4" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">14</text>
+<text x="627.0" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">15</text>
+<text x="663.6" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">16</text>
+<text x="700.2" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">17</text>
+<text x="736.8" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">18</text>
+<text x="773.4" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">19</text>
+<text x="810.0" y="332" text-anchor="middle" font-size="11" fill="var(--article-muted)">20</text>
+<text x="444" y="366" text-anchor="middle" font-size="12" fill="var(--article-muted)">Plan step (0 = today; numbers match the cut plan table)</text>
+<path d="M78.0 66.5 L114.6 66.5 L114.6 74.4 L151.2 74.4 L151.2 75.4 L187.8 75.4 L187.8 76.9 L224.4 76.9 L224.4 80.0 L261.0 80.0 L261.0 83.8 L297.6 83.8 L297.6 86.1 L334.2 86.1 L334.2 96.6 L370.8 96.6 L370.8 105.5 L407.4 105.5 L407.4 111.9 L444.0 111.9 L444.0 134.8 L480.6 134.8 L480.6 150.4 L517.2 150.4 L517.2 150.6 L553.8 150.6 L553.8 150.7 L590.4 150.7 L590.4 151.1 L627.0 151.1 L627.0 151.7 L663.6 151.7 L663.6 152.6 L700.2 152.6 L700.2 153.4 L736.8 153.4 L736.8 153.8 L773.4 153.8 L773.4 153.8 L810.0 153.8 L810.0 155.5" fill="none" stroke="var(--article-link)" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<g><title>Step 0 baseline: 515,623 lines, about 77 s at the measured rate</title><circle cx="78.0" cy="66.5" r="11" fill="transparent"/><circle cx="78.0" cy="66.5" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<text x="84.0" y="54.5" font-size="12" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">today: 516K</text>
+<g><title>Step 1 shared: 499,197 lines, about 75 s at the measured rate</title><circle cx="114.6" cy="74.4" r="11" fill="transparent"/><circle cx="114.6" cy="74.4" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<text x="120.6" y="96.4" font-size="12" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Shared leaf: 499K</text>
+<g><title>Step 2 host: 497,002 lines, about 74 s at the measured rate</title><circle cx="151.2" cy="75.4" r="11" fill="transparent"/><circle cx="151.2" cy="75.4" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 3 platform: 493,970 lines, about 74 s at the measured rate</title><circle cx="187.8" cy="76.9" r="11" fill="transparent"/><circle cx="187.8" cy="76.9" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 4 platform-services: 487,545 lines, about 73 s at the measured rate</title><circle cx="224.4" cy="80.0" r="11" fill="transparent"/><circle cx="224.4" cy="80.0" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 5 platform-prompts-secrets: 479,569 lines, about 72 s at the measured rate</title><circle cx="261.0" cy="83.8" r="11" fill="transparent"/><circle cx="261.0" cy="83.8" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 6 platform-diagnostics: 474,864 lines, about 71 s at the measured rate</title><circle cx="297.6" cy="86.1" r="11" fill="transparent"/><circle cx="297.6" cy="86.1" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 7 core-git: 452,849 lines, about 68 s at the measured rate</title><circle cx="334.2" cy="96.6" r="11" fill="transparent"/><circle cx="334.2" cy="96.6" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<text x="340.2" y="84.6" font-size="12" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Git library: 453K</text>
+<g><title>Step 8 core-security: 434,338 lines, about 65 s at the measured rate</title><circle cx="370.8" cy="105.5" r="11" fill="transparent"/><circle cx="370.8" cy="105.5" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 9 core-cli: 421,022 lines, about 63 s at the measured rate</title><circle cx="407.4" cy="111.9" r="11" fill="transparent"/><circle cx="407.4" cy="111.9" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 10 core-tasks: 373,357 lines, about 56 s at the measured rate</title><circle cx="444.0" cy="134.8" r="11" fill="transparent"/><circle cx="444.0" cy="134.8" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<text x="450.0" y="122.8" font-size="12" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Tasks project: 373K</text>
+<g><title>Step 11 core-pipeline: 340,846 lines, about 51 s at the measured rate</title><circle cx="480.6" cy="150.4" r="11" fill="transparent"/><circle cx="480.6" cy="150.4" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<text x="486.6" y="138.4" font-size="12" fill="var(--article-ink)" paint-order="stroke" stroke="var(--article-paper)" stroke-width="4" stroke-linejoin="round">Pipeline project: 341K</text>
+<g><title>Step 12 consumer-drift: 340,396 lines, about 51 s at the measured rate</title><circle cx="517.2" cy="150.6" r="11" fill="transparent"/><circle cx="517.2" cy="150.6" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 13 consumer-supervisor: 340,150 lines, about 51 s at the measured rate</title><circle cx="553.8" cy="150.7" r="11" fill="transparent"/><circle cx="553.8" cy="150.7" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 14 consumer-watcher: 339,448 lines, about 51 s at the measured rate</title><circle cx="590.4" cy="151.1" r="11" fill="transparent"/><circle cx="590.4" cy="151.1" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 15 apps: 338,029 lines, about 50 s at the measured rate</title><circle cx="627.0" cy="151.7" r="11" fill="transparent"/><circle cx="627.0" cy="151.7" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 16 apps-rest: 336,277 lines, about 50 s at the measured rate</title><circle cx="663.6" cy="152.6" r="11" fill="transparent"/><circle cx="663.6" cy="152.6" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 17 consumer-analysis: 334,660 lines, about 50 s at the measured rate</title><circle cx="700.2" cy="153.4" r="11" fill="transparent"/><circle cx="700.2" cy="153.4" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 18 consumer-dispatch: 333,837 lines, about 50 s at the measured rate</title><circle cx="736.8" cy="153.8" r="11" fill="transparent"/><circle cx="736.8" cy="153.8" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 19 consumer-orchestrator: 333,676 lines, about 50 s at the measured rate</title><circle cx="773.4" cy="153.8" r="11" fill="transparent"/><circle cx="773.4" cy="153.8" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<g><title>Step 20 consumer-personas: 330,243 lines, about 49 s at the measured rate</title><circle cx="810.0" cy="155.5" r="11" fill="transparent"/><circle cx="810.0" cy="155.5" r="4.5" fill="var(--article-link)" stroke="var(--article-paper)" stroke-width="2"/></g>
+<text x="820.0" y="159.5" font-size="12.5" font-weight="650" fill="var(--article-ink)">330K lines</text>
+<text x="820.0" y="176.5" font-size="12" fill="var(--article-muted)">about 49 s of 77 s</text>
+</svg>
+      <figcaption class="figure-claim">Mean compiled backend lines per backend card of the last four weeks after each step, backend projects only. The largest drops come from the Shared cut and the Git, Security, Cli, Tasks and Pipeline projects. Hover a point for its value; the recompile model table lists every value with and without test projects.</figcaption>
+    </figure>
+    <div class="table-scroll breakout" role="region" aria-label="Cut plan" tabindex="0"><table><caption>Ordered cut plan. Upward references are type-level references that would point from a lower to a higher project. Moves and interfaces are the planner's fixes; files touched is an estimate. Lines after is the mean compiled backend lines per backend card once the step is done; seconds saved apply the measured compile rate.</caption><thead><tr><th scope="col" class="num">#</th><th scope="col">Step</th><th scope="col" class="num">Upward type refs in files</th><th scope="col" class="num">Down / up / interfaces</th><th scope="col" class="num">Files touched</th><th scope="col" class="num">Internal symbols</th><th scope="col">Effort</th><th scope="col">Risk</th><th scope="col" class="num">Lines after</th><th scope="col" class="num">Seconds saved</th></tr></thead><tbody><tr><th scope="row" class="num">1</th><td>Shared stops referencing features</td><td class="num">26 in 14</td><td class="num">42 / 1 / 2</td><td class="num">24</td><td class="num">44</td><td>M</td><td>low</td><td class="num">499k</td><td class="num">2.5</td></tr><tr><th scope="row" class="num">2</th><td>Host becomes the composition root</td><td class="num">46 in 43</td><td class="num">5 / 0 / 2</td><td class="num">7</td><td class="num">65</td><td>S</td><td>medium</td><td class="num">497k</td><td class="num">0.3</td></tr><tr><th scope="row" class="num">3</th><td>Platform with six leaf areas</td><td class="num">27 in 8</td><td class="num">9 / 4 / 3</td><td class="num">10</td><td class="num">4</td><td>S</td><td>medium</td><td class="num">494k</td><td class="num">0.5</td></tr><tr><th scope="row" class="num">4</th><td>Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</td><td class="num">73 in 14</td><td class="num">34 / 7 / 11</td><td class="num">38</td><td class="num">63</td><td>M</td><td>medium</td><td class="num">488k</td><td class="num">1.0</td></tr><tr><th scope="row" class="num">5</th><td>Platform: Prompts, Secrets, Telemetry</td><td class="num">74 in 16</td><td class="num">36 / 5 / 8</td><td class="num">29</td><td class="num">21</td><td>M</td><td>low</td><td class="num">480k</td><td class="num">1.2</td></tr><tr><th scope="row" class="num">6</th><td>Platform: Diagnostics, QualityStudio, Areas, RegressionRadar</td><td class="num">87 in 18</td><td class="num">27 / 13 / 9</td><td class="num">36</td><td class="num">5</td><td>M</td><td>medium</td><td class="num">475k</td><td class="num">0.7</td></tr><tr><th scope="row" class="num">7</th><td>Git library</td><td class="num">124 in 22</td><td class="num">45 / 3 / 36</td><td class="num">38</td><td class="num">159</td><td>M</td><td>high</td><td class="num">453k</td><td class="num">3.3</td></tr><tr><th scope="row" class="num">8</th><td>Security library</td><td class="num">98 in 26</td><td class="num">47 / 3 / 32</td><td class="num">36</td><td class="num">75</td><td>M</td><td>high</td><td class="num">434k</td><td class="num">2.8</td></tr><tr><th scope="row" class="num">9</th><td>Cli library</td><td class="num">65 in 21</td><td class="num">26 / 7 / 16</td><td class="num">28</td><td class="num">21</td><td>M</td><td>medium</td><td class="num">421k</td><td class="num">2.0</td></tr><tr><th scope="row" class="num">10</th><td>Tasks with Projects and Registry</td><td class="num">807 in 108</td><td class="num">253 / 29 / 139</td><td class="num">225</td><td class="num">210</td><td>XL</td><td>high</td><td class="num">373k</td><td class="num">7.1</td></tr><tr><th scope="row" class="num">11</th><td>Pipeline with Review</td><td class="num">136 in 62</td><td class="num">49 / 9 / 40</td><td class="num">74</td><td class="num">135</td><td>L</td><td>high</td><td class="num">341k</td><td class="num">4.9</td></tr><tr><th scope="row" class="num">12</th><td>Drift</td><td class="num">1 in 1</td><td class="num">0 / 0 / 1</td><td class="num">1</td><td class="num">0</td><td>S</td><td>low</td><td class="num">340k</td><td class="num">0.1</td></tr><tr><th scope="row" class="num">13</th><td>Supervisor</td><td class="num">2 in 2</td><td class="num">1 / 0 / 1</td><td class="num">2</td><td class="num">0</td><td>S</td><td>low</td><td class="num">340k</td><td class="num">0.0</td></tr><tr><th scope="row" class="num">14</th><td>Watcher</td><td class="num">22 in 11</td><td class="num">9 / 1 / 11</td><td class="num">12</td><td class="num">49</td><td>S</td><td>medium</td><td class="num">339k</td><td class="num">0.1</td></tr><tr><th scope="row" class="num">15</th><td>Apps with ten unreferenced consumers</td><td class="num">7 in 1</td><td class="num">6 / 0 / 5</td><td class="num">3</td><td class="num">0</td><td>S</td><td>medium</td><td class="num">338k</td><td class="num">0.2</td></tr><tr><th scope="row" class="num">16</th><td>Apps: six more consumers</td><td class="num">23 in 10</td><td class="num">4 / 0 / 16</td><td class="num">12</td><td class="num">3</td><td>S</td><td>medium</td><td class="num">336k</td><td class="num">0.3</td></tr><tr><th scope="row" class="num">17</th><td>Analysis</td><td class="num">11 in 7</td><td class="num">0 / 0 / 3</td><td class="num">7</td><td class="num">0</td><td>S</td><td>low</td><td class="num">335k</td><td class="num">0.2</td></tr><tr><th scope="row" class="num">18</th><td>Dispatch</td><td class="num">6 in 3</td><td class="num">2 / 0 / 2</td><td class="num">4</td><td class="num">2</td><td>S</td><td>medium</td><td class="num">334k</td><td class="num">0.1</td></tr><tr><th scope="row" class="num">19</th><td>Orchestrator</td><td class="num">37 in 4</td><td class="num">16 / 0 / 10</td><td class="num">10</td><td class="num">5</td><td>M</td><td>low</td><td class="num">334k</td><td class="num">0.0</td></tr><tr><th scope="row" class="num">20</th><td>Personas</td><td class="num">122 in 20</td><td class="num">55 / 0 / 23</td><td class="num">36</td><td class="num">51</td><td>M</td><td>medium</td><td class="num">330k</td><td class="num">0.5</td></tr></tbody></table></div>
+    <p>Effort: S up to 25 type changes and 40 files, M up to 90 and 140, L up to 250 and 400, XL above. Risk is high with more than 30 interfaces or 200 type changes, and medium with more than 10 interfaces or code that reads its own assembly. The planner is mechanical: it proves that each step can be done at the stated size, and a card may choose another fix per reference that keeps the layer rule. It never deletes code; where a listed reference turns out to be dead, the card deletes it instead of moving it. Internal symbols counts the internal members that a new boundary separates from their users; they become public or stay internal with <code>InternalsVisibleTo</code> for the Host and the tests.</p>
+    <div class="table-scroll breakout" role="region" aria-label="Recompile model" tabindex="0"><table><caption>Recompile model per step for the 634 backend cards of the window. Test columns add backend.Tests and runner.Tests, once as one project each referencing everything (as today) and once split along the target projects.</caption><thead><tr><th scope="col" class="num">#</th><th scope="col">After step</th><th scope="col" class="num">Mean backend lines</th><th scope="col" class="num">Median</th><th scope="col" class="num">Mean seconds</th><th scope="col" class="num">Mean with tests as today</th><th scope="col" class="num">Mean with tests mirrored</th></tr></thead><tbody><tr><th scope="row" class="num">0</th><td>Today</td><td class="num">515,623</td><td class="num">515,623</td><td class="num">77.0</td><td class="num">1,033,887</td><td class="num">953,543</td></tr><tr><th scope="row" class="num">1</th><td>Shared stops referencing features</td><td class="num">499,197</td><td class="num">496,409</td><td class="num">74.5</td><td class="num">1,017,462</td><td class="num">934,133</td></tr><tr><th scope="row" class="num">2</th><td>Host becomes the composition root</td><td class="num">497,002</td><td class="num">496,409</td><td class="num">74.2</td><td class="num">1,015,267</td><td class="num">915,777</td></tr><tr><th scope="row" class="num">3</th><td>Platform with six leaf areas</td><td class="num">493,970</td><td class="num">492,888</td><td class="num">73.7</td><td class="num">1,012,234</td><td class="num">912,114</td></tr><tr><th scope="row" class="num">4</th><td>Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</td><td class="num">487,545</td><td class="num">484,901</td><td class="num">72.8</td><td class="num">1,005,810</td><td class="num">904,316</td></tr><tr><th scope="row" class="num">5</th><td>Platform: Prompts, Secrets, Telemetry</td><td class="num">479,569</td><td class="num">474,695</td><td class="num">71.6</td><td class="num">997,834</td><td class="num">894,555</td></tr><tr><th scope="row" class="num">6</th><td>Platform: Diagnostics, QualityStudio, Areas, RegressionRadar</td><td class="num">474,864</td><td class="num">469,268</td><td class="num">70.9</td><td class="num">993,128</td><td class="num">888,138</td></tr><tr><th scope="row" class="num">7</th><td>Git library</td><td class="num">452,849</td><td class="num">439,188</td><td class="num">67.6</td><td class="num">971,114</td><td class="num">863,437</td></tr><tr><th scope="row" class="num">8</th><td>Security library</td><td class="num">434,338</td><td class="num">418,045</td><td class="num">64.8</td><td class="num">952,603</td><td class="num">836,562</td></tr><tr><th scope="row" class="num">9</th><td>Cli library</td><td class="num">421,022</td><td class="num">398,511</td><td class="num">62.8</td><td class="num">939,286</td><td class="num">813,981</td></tr><tr><th scope="row" class="num">10</th><td>Tasks with Projects and Registry</td><td class="num">373,357</td><td class="num">398,511</td><td class="num">55.7</td><td class="num">891,622</td><td class="num">746,177</td></tr><tr><th scope="row" class="num">11</th><td>Pipeline with Review</td><td class="num">340,846</td><td class="num">338,237</td><td class="num">50.9</td><td class="num">859,110</td><td class="num">683,170</td></tr><tr><th scope="row" class="num">12</th><td>Drift</td><td class="num">340,396</td><td class="num">337,835</td><td class="num">50.8</td><td class="num">858,661</td><td class="num">682,450</td></tr><tr><th scope="row" class="num">13</th><td>Supervisor</td><td class="num">340,150</td><td class="num">337,835</td><td class="num">50.8</td><td class="num">858,414</td><td class="num">681,901</td></tr><tr><th scope="row" class="num">14</th><td>Watcher</td><td class="num">339,448</td><td class="num">337,835</td><td class="num">50.7</td><td class="num">857,713</td><td class="num">680,359</td></tr><tr><th scope="row" class="num">15</th><td>Apps with ten unreferenced consumers</td><td class="num">338,029</td><td class="num">337,835</td><td class="num">50.5</td><td class="num">856,294</td><td class="num">677,785</td></tr><tr><th scope="row" class="num">16</th><td>Apps: six more consumers</td><td class="num">336,277</td><td class="num">337,835</td><td class="num">50.2</td><td class="num">854,542</td><td class="num">674,505</td></tr><tr><th scope="row" class="num">17</th><td>Analysis</td><td class="num">334,660</td><td class="num">334,172</td><td class="num">50.0</td><td class="num">852,924</td><td class="num">672,771</td></tr><tr><th scope="row" class="num">18</th><td>Dispatch</td><td class="num">333,837</td><td class="num">334,172</td><td class="num">49.8</td><td class="num">852,101</td><td class="num">671,204</td></tr><tr><th scope="row" class="num">19</th><td>Orchestrator</td><td class="num">333,676</td><td class="num">334,172</td><td class="num">49.8</td><td class="num">851,940</td><td class="num">670,961</td></tr><tr><th scope="row" class="num">20</th><td>Personas</td><td class="num">330,243</td><td class="num">334,172</td><td class="num">49.3</td><td class="num">848,507</td><td class="num">664,617</td></tr></tbody></table></div>
+
+    <h3 id="loose-areas">Loose areas</h3>
+    <p>The 42 areas outside the rough 16-area core hold 86,210 lines (the rough count: 41 areas, about 91,000 lines). Nineteen are libraries the core uses and go below the features into Platform; 23 are consumers and go above the features. 37 are small extractions, four medium (Secrets, Telemetry, QualityStudio, Orchestrator) and one large: Personas, because Magazine, Dispatch, Security and Operator use 56 of its types. Each consumer saves little compile time on its own, at most about 6,300 lines per change, because the core changes far more often; their value is a smaller feature project and enforced boundaries. The table ranks by gain per change effort; the plan groups the small areas into the Platform and Apps steps.</p>
+    <div class="table-scroll breakout" role="region" aria-label="Loose areas" tabindex="0"><table><caption>Extraction order of the 42 areas outside the rough 16-area core, each measured alone from the state after the Host step. Changes count moved types plus interfaces. Lines saved is the mean per backend card.</caption><thead><tr><th scope="col" class="num">#</th><th scope="col">Area</th><th scope="col" class="num">Lines</th><th scope="col">Position</th><th scope="col" class="num">Files with upward refs</th><th scope="col" class="num">Changes</th><th scope="col">Effort</th><th scope="col" class="num">Cards</th><th scope="col" class="num">Lines saved</th><th scope="col">Planned in</th></tr></thead><tbody><tr><th scope="row" class="num">1</th><td>Persistence</td><td class="num">584</td><td>below</td><td class="num">0</td><td class="num">0</td><td>S</td><td class="num">3</td><td class="num">579</td><td>3 · Platform with six leaf areas</td></tr><tr><th scope="row" class="num">2</th><td>HostSetup</td><td class="num">151</td><td>above</td><td class="num">1</td><td class="num">1</td><td>S</td><td class="num">1</td><td class="num">793</td><td>15 · Apps with ten unreferenced consumers</td></tr><tr><th scope="row" class="num">3</th><td>Connector</td><td class="num">2,191</td><td>above</td><td class="num">0</td><td class="num">0</td><td>S</td><td class="num">1</td><td class="num">363</td><td>15 · Apps with ten unreferenced consumers</td></tr><tr><th scope="row" class="num">4</th><td>Readiness</td><td class="num">1,215</td><td>above</td><td class="num">3</td><td class="num">1</td><td>S</td><td class="num">2</td><td class="num">974</td><td>16 · Apps: six more consumers</td></tr><tr><th scope="row" class="num">5</th><td>Design</td><td class="num">908</td><td>above</td><td class="num">1</td><td class="num">1</td><td>S</td><td class="num">2</td><td class="num">926</td><td>15 · Apps with ten unreferenced consumers</td></tr><tr><th scope="row" class="num">6</th><td>Search</td><td class="num">879</td><td>above</td><td class="num">1</td><td class="num">1</td><td>S</td><td class="num">2</td><td class="num">921</td><td>15 · Apps with ten unreferenced consumers</td></tr><tr><th scope="row" class="num">7</th><td>Configuration</td><td class="num">1,129</td><td>below</td><td class="num">1</td><td class="num">2</td><td>S</td><td class="num">1</td><td class="num">614</td><td>3 · Platform with six leaf areas</td></tr><tr><th scope="row" class="num">8</th><td>Drift</td><td class="num">7,150</td><td>above</td><td class="num">5</td><td class="num">3</td><td>S</td><td class="num">1</td><td class="num">1,181</td><td>12 · Drift</td></tr><tr><th scope="row" class="num">9</th><td>Diagnostics</td><td class="num">4,354</td><td>below</td><td class="num">9</td><td class="num">18</td><td>S</td><td class="num">9</td><td class="num">3,675</td><td>6 · Platform: Diagnostics, QualityStudio, Areas, RegressionRadar</td></tr><tr><th scope="row" class="num">10</th><td>TaskAccess</td><td class="num">1,299</td><td>below</td><td class="num">1</td><td class="num">2</td><td>S</td><td class="num">0</td><td class="num">488</td><td>4 · Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</td></tr><tr><th scope="row" class="num">11</th><td>Publishing</td><td class="num">2,611</td><td>above</td><td class="num">6</td><td class="num">8</td><td>S</td><td class="num">3</td><td class="num">1,961</td><td>16 · Apps: six more consumers</td></tr><tr><th scope="row" class="num">12</th><td>Runtime</td><td class="num">1,309</td><td>below</td><td class="num">2</td><td class="num">4</td><td>S</td><td class="num">0</td><td class="num">1,111</td><td>3 · Platform with six leaf areas</td></tr><tr><th scope="row" class="num">13</th><td>Companion</td><td class="num">583</td><td>above</td><td class="num">0</td><td class="num">0</td><td>S</td><td class="num">0</td><td class="num">97</td><td>15 · Apps with ten unreferenced consumers</td></tr><tr><th scope="row" class="num">14</th><td>Bus</td><td class="num">2,578</td><td>below</td><td class="num">3</td><td class="num">19</td><td>S</td><td class="num">7</td><td class="num">2,688</td><td>4 · Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</td></tr><tr><th scope="row" class="num">15</th><td>State</td><td class="num">643</td><td>below</td><td class="num">3</td><td class="num">6</td><td>S</td><td class="num">0</td><td class="num">731</td><td>3 · Platform with six leaf areas</td></tr><tr><th scope="row" class="num">16</th><td>Areas</td><td class="num">831</td><td>below</td><td class="num">5</td><td class="num">5</td><td>S</td><td class="num">0</td><td class="num">604</td><td>6 · Platform: Diagnostics, QualityStudio, Areas, RegressionRadar</td></tr><tr><th scope="row" class="num">17</th><td>Dispatch</td><td class="num">3,388</td><td>above</td><td class="num">12</td><td class="num">14</td><td>S</td><td class="num">14</td><td class="num">2,081</td><td>18 · Dispatch</td></tr><tr><th scope="row" class="num">18</th><td>Prompts</td><td class="num">2,717</td><td>below</td><td class="num">6</td><td class="num">20</td><td>S</td><td class="num">6</td><td class="num">2,418</td><td>5 · Platform: Prompts, Secrets, Telemetry</td></tr><tr><th scope="row" class="num">19</th><td>Analysis</td><td class="num">3,663</td><td>above</td><td class="num">7</td><td class="num">3</td><td>S</td><td class="num">0</td><td class="num">607</td><td>17 · Analysis</td></tr><tr><th scope="row" class="num">20</th><td>GitHubApp</td><td class="num">1,164</td><td>above</td><td class="num">3</td><td class="num">5</td><td>S</td><td class="num">5</td><td class="num">968</td><td>16 · Apps: six more consumers</td></tr><tr><th scope="row" class="num">21</th><td>ProjectGraph</td><td class="num">1,092</td><td>above</td><td class="num">1</td><td class="num">1</td><td>S</td><td class="num">0</td><td class="num">181</td><td>15 · Apps with ten unreferenced consumers</td></tr><tr><th scope="row" class="num">22</th><td>TestRuns</td><td class="num">1,374</td><td>below</td><td class="num">3</td><td class="num">19</td><td>S</td><td class="num">5</td><td class="num">1,864</td><td>4 · Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</td></tr><tr><th scope="row" class="num">23</th><td>Quota</td><td class="num">1,244</td><td>below</td><td class="num">2</td><td class="num">2</td><td>S</td><td class="num">5</td><td class="num">160</td><td>4 · Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</td></tr><tr><th scope="row" class="num">24</th><td>Supervisor</td><td class="num">4,022</td><td>above</td><td class="num">9</td><td class="num">8</td><td>S</td><td class="num">1</td><td class="num">647</td><td>13 · Supervisor</td></tr><tr><th scope="row" class="num">25</th><td>Clients</td><td class="num">2,113</td><td>below</td><td class="num">4</td><td class="num">16</td><td>S</td><td class="num">13</td><td class="num">1,493</td><td>4 · Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</td></tr><tr><th scope="row" class="num">26</th><td>Projection</td><td class="num">1,083</td><td>above</td><td class="num">4</td><td class="num">2</td><td>S</td><td class="num">0</td><td class="num">184</td><td>16 · Apps: six more consumers</td></tr><tr><th scope="row" class="num">27</th><td>Conversation</td><td class="num">47</td><td>above</td><td class="num">0</td><td class="num">0</td><td>S</td><td class="num">0</td><td class="num">8</td><td>15 · Apps with ten unreferenced consumers</td></tr><tr><th scope="row" class="num">28</th><td>RegressionRadar</td><td class="num">465</td><td>below</td><td class="num">1</td><td class="num">4</td><td>S</td><td class="num">0</td><td class="num">405</td><td>6 · Platform: Diagnostics, QualityStudio, Areas, RegressionRadar</td></tr><tr><th scope="row" class="num">29</th><td>Proposals</td><td class="num">567</td><td>above</td><td class="num">1</td><td class="num">1</td><td>S</td><td class="num">0</td><td class="num">94</td><td>15 · Apps with ten unreferenced consumers</td></tr><tr><th scope="row" class="num">30</th><td>Secrets</td><td class="num">3,661</td><td>below</td><td class="num">7</td><td class="num">30</td><td>M</td><td class="num">7</td><td class="num">3,071</td><td>5 · Platform: Prompts, Secrets, Telemetry</td></tr><tr><th scope="row" class="num">31</th><td>Telemetry</td><td class="num">4,220</td><td>below</td><td class="num">5</td><td class="num">47</td><td>M</td><td class="num">5</td><td class="num">4,727</td><td>5 · Platform: Prompts, Secrets, Telemetry</td></tr><tr><th scope="row" class="num">32</th><td>ExecutionPreparation</td><td class="num">317</td><td>below</td><td class="num">1</td><td class="num">4</td><td>S</td><td class="num">1</td><td class="num">213</td><td>3 · Platform with six leaf areas</td></tr><tr><th scope="row" class="num">33</th><td>DemoReplay</td><td class="num">325</td><td>above</td><td class="num">1</td><td class="num">1</td><td>S</td><td class="num">0</td><td class="num">54</td><td>15 · Apps with ten unreferenced consumers</td></tr><tr><th scope="row" class="num">34</th><td>AdHoc</td><td class="num">377</td><td>below</td><td class="num">3</td><td class="num">8</td><td>S</td><td class="num">3</td><td class="num">229</td><td>4 · Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</td></tr><tr><th scope="row" class="num">35</th><td>GeneratedFiles</td><td class="num">195</td><td>below</td><td class="num">1</td><td class="num">1</td><td>S</td><td class="num">0</td><td class="num">12</td><td>3 · Platform with six leaf areas</td></tr><tr><th scope="row" class="num">36</th><td>Watcher</td><td class="num">5,707</td><td>above</td><td class="num">13</td><td class="num">21</td><td>S</td><td class="num">23</td><td class="num">907</td><td>14 · Watcher</td></tr><tr><th scope="row" class="num">37</th><td>Tags</td><td class="num">2,765</td><td>above</td><td class="num">10</td><td class="num">10</td><td>S</td><td class="num">5</td><td class="num">455</td><td>16 · Apps: six more consumers</td></tr><tr><th scope="row" class="num">38</th><td>ProjectChat</td><td class="num">1,330</td><td>above</td><td class="num">2</td><td class="num">6</td><td>S</td><td class="num">0</td><td class="num">212</td><td>16 · Apps: six more consumers</td></tr><tr><th scope="row" class="num">39</th><td>Personas</td><td class="num">11,626</td><td>above</td><td class="num">28</td><td class="num">105</td><td>L</td><td class="num">41</td><td class="num">6,315</td><td>20 · Personas</td></tr><tr><th scope="row" class="num">40</th><td>Admin</td><td class="num">166</td><td>above</td><td class="num">1</td><td class="num">5</td><td>S</td><td class="num">0</td><td class="num">18</td><td>15 · Apps with ten unreferenced consumers</td></tr><tr><th scope="row" class="num">41</th><td>QualityStudio</td><td class="num">961</td><td>below</td><td class="num">6</td><td class="num">41</td><td>M</td><td class="num">0</td><td class="num">892</td><td>6 · Platform: Diagnostics, QualityStudio, Areas, RegressionRadar</td></tr><tr><th scope="row" class="num">42</th><td>Orchestrator</td><td class="num">3,206</td><td>above</td><td class="num">4</td><td class="num">26</td><td>M</td><td class="num">1</td><td class="num">513</td><td>19 · Orchestrator</td></tr></tbody></table></div>
+
+    <h3 id="layout">Project layout</h3>
+    <figure class="breakout">
+      <svg viewBox="0 0 960 720" role="img" aria-labelledby="graph-after-title graph-after-desc" font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+<title id="graph-after-title">Target backend projects</title>
+<desc id="graph-after-desc">Target projects from top to bottom: the Host as composition root; the Apps project and seven consumer projects; AgentStudio.Features with Runner, Operator, Tokens, Docs, Management, Deploy and Magazine; AgentStudio.Pipeline; AgentStudio.Tasks; the Git, Security and Cli libraries; AgentStudio.Platform; AgentStudio.Shared. Every project references only projects below it.</desc>
+<g><title>OrchestratorApi (Host): 3,987 lines</title><rect x="24.0" y="16" width="912.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="480.0" y="40" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">OrchestratorApi (Host)</text>
+<text x="480.0" y="58" text-anchor="middle" font-size="12" fill="var(--article-muted)">4.0k lines</text>
+</g>
+<path d="M480 85 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 97 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Apps: 16,654 lines: Admin, Companion, Connector, Conversation, DemoReplay, Design, GitHubApp, HostSetup, ProjectChat, ProjectGraph, Projection, Proposals, Publishing, Readiness, Search, Tags</title><rect x="24.0" y="104" width="152.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="100.0" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Apps</text>
+<text x="100.0" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">16.7k lines</text>
+</g>
+<g><title>AgentStudio.Drift: 7,129 lines</title><rect x="184.0" y="104" width="96.7" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="232.3" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Drift</text>
+<text x="232.3" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">7.1k lines</text>
+</g>
+<g><title>AgentStudio.Supervisor: 3,909 lines</title><rect x="288.6" y="104" width="95.7" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="336.5" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Supervisor</text>
+<text x="336.5" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">3.9k lines</text>
+</g>
+<g><title>AgentStudio.Watcher: 5,527 lines</title><rect x="392.3" y="104" width="95.7" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="440.2" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Watcher</text>
+<text x="440.2" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">5.5k lines</text>
+</g>
+<g><title>AgentStudio.Analysis: 3,663 lines</title><rect x="496.0" y="104" width="95.7" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="543.9" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Analysis</text>
+<text x="543.9" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">3.7k lines</text>
+</g>
+<g><title>AgentStudio.Dispatch: 3,279 lines</title><rect x="599.7" y="104" width="95.7" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="647.6" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Dispatch</text>
+<text x="647.6" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">3.3k lines</text>
+</g>
+<g><title>AgentStudio.Orchestrator: 3,100 lines</title><rect x="703.4" y="104" width="95.7" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="751.3" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Orchestrator</text>
+<text x="751.3" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">3.1k lines</text>
+</g>
+<g><title>AgentStudio.Personas: 10,814 lines</title><rect x="807.1" y="104" width="120.9" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="867.6" y="128" text-anchor="middle" font-size="12" font-weight="650" fill="var(--article-ink)">Personas</text>
+<text x="867.6" y="146" text-anchor="middle" font-size="12" fill="var(--article-muted)">10.8k lines</text>
+</g>
+<path d="M480 173 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 185 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Features: 169,606 lines: Deploy, Docs, Magazine, Management, Operator, Runner, Tokens</title><rect x="24.0" y="192" width="912.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="480.0" y="216" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Features</text>
+<text x="480.0" y="234" text-anchor="middle" font-size="12" fill="var(--article-muted)">169.6k lines</text>
+<text x="480.0" y="250" text-anchor="middle" font-size="10.5" fill="var(--article-faint)">Runner, Docs, Management, Operator, Deploy, Tokens, Magazine</text>
+</g>
+<path d="M480 261 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 273 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Pipeline: 86,025 lines: Pipeline, Review</title><rect x="24.0" y="280" width="912.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="480.0" y="304" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Pipeline</text>
+<text x="480.0" y="322" text-anchor="middle" font-size="12" fill="var(--article-muted)">86.0k lines</text>
+<text x="480.0" y="338" text-anchor="middle" font-size="10.5" fill="var(--article-faint)">Pipeline, Review</text>
+</g>
+<path d="M480 349 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 361 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Tasks: 84,818 lines: Projects, Registry, Tasks</title><rect x="24.0" y="368" width="912.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="480.0" y="392" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Tasks</text>
+<text x="480.0" y="410" text-anchor="middle" font-size="12" fill="var(--article-muted)">84.8k lines</text>
+<text x="480.0" y="426" text-anchor="middle" font-size="10.5" fill="var(--article-faint)">Tasks, Projects, Registry</text>
+</g>
+<path d="M480 437 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 449 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Git: 30,080 lines</title><rect x="24.0" y="456" width="336.9" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="192.5" y="480" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Git</text>
+<text x="192.5" y="498" text-anchor="middle" font-size="12" fill="var(--article-muted)">30.1k lines</text>
+</g>
+<g><title>AgentStudio.Security: 21,143 lines</title><rect x="368.9" y="456" width="281.2" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="509.5" y="480" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Security</text>
+<text x="509.5" y="498" text-anchor="middle" font-size="12" fill="var(--article-muted)">21.1k lines</text>
+</g>
+<g><title>AgentStudio.Cli: 19,534 lines</title><rect x="658.1" y="456" width="269.9" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="793.0" y="480" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Cli</text>
+<text x="793.0" y="498" text-anchor="middle" font-size="12" fill="var(--article-muted)">19.5k lines</text>
+</g>
+<path d="M480 525 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 537 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Platform: 27,141 lines: AdHoc, Areas, Bus, Clients, Configuration, Diagnostics, ExecutionPreparation, GeneratedFiles, Persistence, Prompts, QualityStudio, Quota, RegressionRadar, Runtime, Secrets, State, TaskAccess, Telemetry, TestRuns</title><rect x="24.0" y="544" width="912.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="480.0" y="568" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Platform</text>
+<text x="480.0" y="586" text-anchor="middle" font-size="12" fill="var(--article-muted)">27.1k lines</text>
+<text x="480.0" y="602" text-anchor="middle" font-size="10.5" fill="var(--article-faint)">Diagnostics, Telemetry, Secrets, Prompts, Bus, Clients, TestRuns, Runtime, TaskAccess, Quota, Configuration, ...</text>
+</g>
+<path d="M480 613 v13" stroke="var(--article-link)" stroke-width="2"/><path d="M475 625 h10 l-5 6 z" fill="var(--article-link)"/>
+<g><title>AgentStudio.Shared: 19,214 lines</title><rect x="24.0" y="632" width="912.0" height="66" rx="9" fill="var(--article-surface)" stroke="var(--article-line)"/>
+<text x="480.0" y="656" text-anchor="middle" font-size="14" font-weight="650" fill="var(--article-ink)">AgentStudio.Shared</text>
+<text x="480.0" y="674" text-anchor="middle" font-size="12" fill="var(--article-muted)">19.2k lines</text>
+</g>
+</svg>
+      <figcaption class="figure-claim">Target projects after the 20 steps with their lines after the planned moves. Every project references only projects below it, and the Host references all of them. In the library row the order is Git, Security, Cli: each may use the ones to its left.</figcaption>
+    </figure>
+    <p>Files stay where they are. Each project file sits in the folder it compiles: <code>backend/Shared/AgentStudio.Shared.csproj</code>, <code>backend/Features/AgentStudio.Features.csproj</code> for the remaining features, <code>backend/Features/Git/AgentStudio.Git.csproj</code> and so on, with the parent project removing extracted folders through <code>Compile Remove</code>. Platform and Apps include their member folders explicitly. The namespace still follows the folder, so <code>FeatureFolderBoundaryTests</code> and the path-based guards keep working; a moved type takes the namespace of its new folder, and global usings keep its users compiling.</p>
+    <pre><code>&lt;!-- backend/Directory.Build.props --&gt;
+&lt;Project&gt;
+  &lt;Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" /&gt;
+  &lt;PropertyGroup&gt;
+    &lt;TargetFramework&gt;net10.0&lt;/TargetFramework&gt;
+    &lt;Nullable&gt;enable&lt;/Nullable&gt;
+    &lt;ImplicitUsings&gt;enable&lt;/ImplicitUsings&gt;
+    &lt;RestorePackagesWithLockFile&gt;true&lt;/RestorePackagesWithLockFile&gt;
+    &lt;WarningsAsErrors&gt;$(WarningsAsErrors);CS8509;CA1416&lt;/WarningsAsErrors&gt;
+    &lt;EnableRequestDelegateGenerator&gt;true&lt;/EnableRequestDelegateGenerator&gt;
+  &lt;/PropertyGroup&gt;
+  &lt;ItemGroup&gt;
+    &lt;FrameworkReference Include="Microsoft.AspNetCore.App" /&gt;
+    &lt;ProjectReference Include="$(MSBuildThisFileDirectory)../tools/SilentCatchAnalyzer/SilentCatchAnalyzer.csproj"
+                      OutputItemType="Analyzer" ReferenceOutputAssembly="false" /&gt;
+    &lt;InternalsVisibleTo Include="OrchestratorApi" /&gt;
+    &lt;InternalsVisibleTo Include="OrchestratorApi.Tests" /&gt;
+    &lt;InternalsVisibleTo Include="OrchestratorApi.Isolated.Tests" /&gt;
+    &lt;Using Include="Microsoft.Extensions.Logging" /&gt;
+    &lt;Using Include="Microsoft.Extensions.Configuration" /&gt;
+    &lt;Using Include="AgentStudio.Shared" /&gt;
+  &lt;/ItemGroup&gt;
+&lt;/Project&gt;</code></pre>
+    <p>The props file imports the repository props, so the version check and the vulnerable-package rule keep applying. The root <code>Directory.Build.targets</code> is found above <code>backend/</code> as before. Each project lists the global usings of the namespaces it may see, which are those of the projects it references; a guard test compares the list with the project references. Package references stay in the projects that use them (Markdig, AngleSharp, Sqlite, Porta.Pty and the CodingAgentRunner and TokenEconomy pins), each with its lock file. The test split uses the same pattern for its own folder.</p>
+    <p>What changes for the Host:</p>
+    <ul>
+      <li><code>backend/OrchestratorApi.csproj</code> keeps its path and the assembly name <code>OrchestratorApi</code>, so <code>api.sh</code>, the Dockerfile entry point, the release promotion check for <code>OrchestratorApi.dll</code> and the process-name watchdogs stay valid. It compiles only <code>Host/**</code> and the root files and references every backend project.</li>
+      <li><code>Program.cs</code> stays the composition root. Each extracted project exposes <code>Add&lt;Project&gt;(IServiceCollection)</code> and <code>Map&lt;Project&gt;Endpoints(IEndpointRouteBuilder)</code>, and its registrations move there in the extraction card; Program.cs shrinks from 859 registrations step by step. <code>EndpointMapping</code> keeps composing routes; route strings do not change.</li>
+      <li>Types that features use leave the Host in step 2: <code>TaskServerPlaneProxy</code> and its endpoint into a feature, hub broadcasting behind interfaces in the features.</li>
+      <li>Publishing copies all referenced assemblies next to <code>OrchestratorApi.dll</code>; the runtime asset manifests and their tests must accept the additional assemblies.</li>
+    </ul>
+
+    <h3 id="risks">Risks</h3>
+    <ul>
+      <li>Code that reads its own assembly: <code>DurableLocalCliProcess</code> starts the durable worker with its own assembly location, which would point at a library after the Cli step; <code>PersonaCatalogue</code>, <code>LineGuardianRole</code>, <code>DispatcherCapabilities</code>, <code>ConnectorRouteInventory</code> and three Pipeline registries read embedded resources; <code>MemoryFootprintCensus</code> scans its own assembly; <code>GitService</code> and <code>BuildIdentity</code> read assembly identity. Each card that moves such code names the fix and a test.</li>
+      <li>Tests that identify product code by <code>typeof(Program).Assembly</code>: <code>TestHostFactoryTests</code> expects <code>BatchGatePilotHostedService</code> in the entry assembly. The test host itself removes all hosted services by type and is not affected.</li>
+      <li>Internal visibility: 1,134 distinct internal symbols are referenced across areas today, and the steps separate 912 internal symbols from their users in total. <code>InternalsVisibleTo</code> covers the Host and the tests; the rest become public in the card that separates them.</li>
+      <li>Ambiguous names: 30 simple type names are declared in more than one area. A moved type that takes a new namespace can collide with one of them; the compiler reports this at once.</li>
+      <li>Persisted data: no code persists type names (no polymorphic JSON discriminators or type-name handling), so namespace changes do not affect stored records.</li>
+      <li>Build overhead: each project adds evaluation and copy time to every build. Seventeen projects instead of one are a moderate increase; the guard card measures a no-op build before and after the first extractions.</li>
+      <li>Linked sources: <code>runner/AgentRunner.csproj</code> compiles two Pipeline files by link, and the Task Server embeds <code>backend/Policies</code> files. Both stay valid while those files do not move.</li>
+    </ul>
+
+    <h3 id="cards">Follow-up cards</h3>
+    <p>The cards in delivery order, one cut or one extraction each. The consumer cards depend only on the Host step and can run between core cards. Their prompts and acceptance criteria are in <code>workbench.json</code>.</p>
+    <ol class="card-list"><li><b>Ratchet the backend layer references</b> <span class="dim">(guard; after: none)</span>. A new reference from a lower planned project to a higher one fails the check with the file, line and symbol.</li><li><b>Shared stops referencing features; AgentStudio.Shared</b> <span class="dim">(shared; after: guard)</span>. AgentStudio.Shared builds alone and references no backend project; the backend and all test projects build.</li><li><b>Host becomes the composition root</b> <span class="dim">(host; after: shared)</span>. OrchestratorApi contains only the Host files and starts, serves the frontend and runs the host tests unchanged.</li><li><b>Platform project with the leaf infrastructure areas</b> <span class="dim">(platform; after: host)</span>. AgentStudio.Platform references only AgentStudio.Shared and builds alone.</li><li><b>Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</b> <span class="dim">(platform-services; after: platform)</span>. The six areas compile in AgentStudio.Platform without any reference to AgentStudio.Features.</li><li><b>Platform: Prompts, Secrets, Telemetry</b> <span class="dim">(platform-prompts-secrets; after: platform-services)</span>. Prompts, Secrets and Telemetry compile in AgentStudio.Platform without references to AgentStudio.Features.</li><li><b>Platform: Diagnostics, QualityStudio, Areas, RegressionRadar</b> <span class="dim">(platform-diagnostics; after: platform-prompts-secrets)</span>. The four areas compile in AgentStudio.Platform without references to AgentStudio.Features.</li><li><b>Git stops referencing Tasks, Pipeline and Runner; AgentStudio.Git</b> <span class="dim">(core-git; after: platform-diagnostics)</span>. AgentStudio.Git references only Shared and Platform and builds alone.</li><li><b>Security below the features; AgentStudio.Security</b> <span class="dim">(core-security; after: core-git)</span>. AgentStudio.Security references only lower projects and builds alone.</li><li><b>Cli below the features; AgentStudio.Cli</b> <span class="dim">(core-cli; after: core-security)</span>. AgentStudio.Cli references only lower projects and builds alone.</li><li><b>Tasks stops referencing Runner</b> <span class="dim">(tasks-runner-cut; after: core-cli)</span>. No type in Tasks, Projects or Registry references a Runner type, measured by the dependency map.</li><li><b>Tasks stops referencing Pipeline</b> <span class="dim">(tasks-pipeline-cut; after: tasks-runner-cut)</span>. No type in Tasks, Projects or Registry references a Pipeline or Review type, measured by the dependency map.</li><li><b>AgentStudio.Tasks with Projects and Registry</b> <span class="dim">(core-tasks; after: tasks-pipeline-cut)</span>. AgentStudio.Tasks references only Shared, Platform, Git, Security and Cli and builds alone.</li><li><b>Pipeline stops referencing Runner; AgentStudio.Pipeline</b> <span class="dim">(core-pipeline; after: core-tasks)</span>. AgentStudio.Pipeline references only lower projects and builds alone; the runner still compiles its linked files.</li><li><b>Drift as its own project above the features</b> <span class="dim">(consumer-drift; after: host)</span>. AgentStudio.Drift is referenced only by the Host and builds alone.</li><li><b>Supervisor as its own project above the features</b> <span class="dim">(consumer-supervisor; after: host)</span>. AgentStudio.Supervisor is referenced only by the Host and builds alone.</li><li><b>Watcher as its own project above the features</b> <span class="dim">(consumer-watcher; after: host)</span>. AgentStudio.Watcher is referenced only by the Host and builds alone.</li><li><b>Apps project with the consumers nothing else uses</b> <span class="dim">(apps; after: host)</span>. AgentStudio.Apps is referenced only by the Host and builds alone.</li><li><b>Apps: Tags, Publishing, ProjectChat, Readiness, GitHubApp, Projection</b> <span class="dim">(apps-rest; after: apps)</span>. The six areas compile in AgentStudio.Apps without being referenced by lower projects.</li><li><b>Analysis as its own project above the features</b> <span class="dim">(consumer-analysis; after: host)</span>. AgentStudio.Analysis is referenced only by the Host and builds alone.</li><li><b>Dispatch as its own project above the features</b> <span class="dim">(consumer-dispatch; after: host)</span>. AgentStudio.Dispatch is referenced only by the Host and builds alone.</li><li><b>Orchestrator as its own project above the features</b> <span class="dim">(consumer-orchestrator; after: host)</span>. AgentStudio.Orchestrator is referenced only by the Host and builds alone.</li><li><b>Personas as its own project above the features</b> <span class="dim">(consumer-personas; after: host)</span>. AgentStudio.Personas is referenced only by the Host and builds alone.</li></ol>
+  </section>
+
+  <section id="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <p>Observed items are measurements on develop <code>2bc014b29d</code> on 6 December 2026. Inferred items are model results built on them. Proposed items are design choices of this Dossier.</p>
+    <div class="evidence-list">
+      <a class="evidence" href="data/summary.json"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Semantic measurement</b><small>884,178 names bound with 0 compiler errors; 87,937 references between 59 areas in 690 pairs. Data: summary.json, areas.csv, edges.csv, edge-types.csv.</small></span></a>
+      <a class="evidence" href="data/cycles.json"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Cycles at seven thresholds</b><small>58, 48, 37, 20, 8, 4 and 3 areas at 1, 2, 3, 5, 10, 20 and 30 files.</small></span></a>
+      <a class="evidence" href="data/shared-to-feature.csv"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Shared to feature list</b><small>36 references with file, line, type, member and use.</small></span></a>
+      <a class="evidence" href="data/coupling/card-areas.csv"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Change coupling</b><small>1,036 cards from 1,127 first-parent commits, areas and declaration changes per card; three cards checked by hand against git show.</small></span></a>
+      <a class="evidence" href="data/test-usage.csv"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Test project usage</b><small>backend.Tests and runner.Tests compiled against the backend with 0 errors; per-area file and reference counts.</small></span></a>
+      <a class="evidence" href="data/summary.json"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Compile time</b><small>One Csc run of backend/OrchestratorApi.csproj took 77.0 s (80 s wall) on the coding host at load 18 to 26. The seconds in this Dossier scale that rate by compiled lines.</small></span></a>
+      <a class="evidence" href="data/rough-vs-measured.csv"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Rough count reproduced</b><small>Name matching on the same commit gives the rough numbers; the compiler numbers differ for the reasons in the comparison.</small></span></a>
+      <a class="evidence" href="data/recompile-model.csv"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>Recompile model</b><small>Projects touched by each card plus dependents of projects with declaration changes, before and after each step; with and without test projects.</small></span></a>
+      <a class="evidence" href="data/cut-plan-actions.csv"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>Cut sizes</b><small>Type-level planner: 1,118 type changes over 20 steps, listed per type with owner, kind, lines, from and to project.</small></span></a>
+      <a class="evidence" href="data/loose-areas.csv"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>Extraction order</b><small>Each of the 42 loose areas measured alone from the state after the Host step.</small></span></a>
+      <a class="evidence" href="#layout"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b>Target layout</b><small>17 projects, backend/Directory.Build.props, Host as composition root with module registration.</small></span></a>
+    </div>
+    <p>Limits. The card change sets come from integrated diffs, so builds during a coding run are approximated by the card's final change. The declaration-change heuristic reads diff lines and can count a reformatted signature as a change. Seconds are proportional estimates from one compile; projects compile in parallel where the graph allows, which the line totals do not show. Builds per card were not available, so gains are stated per build.</p>
+  </section>
+
+  <section id="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+    <div class="decision" id="decision-composition-root">
+      <h3>Composition root</h3>
+      <ol type="A">
+        <li><b>Thin Host.</b> OrchestratorApi keeps only the Host files and references every project; consumer projects can sit above the features.</li>
+        <li><b>Host inside the residual project.</b> Only libraries can leave, below the residual project; consumers stay until the core is split.</li>
+      </ol>
+      <p>Recommended: A. It costs one small card and unlocks the whole consumer track.</p>
+    </div>
+    <div class="decision" id="decision-depth">
+      <h3>Core split depth</h3>
+      <p>The options are the alternatives of the same letter.</p>
+      <ul>
+        <li><b>C · Layered core.</b> All steps, with a remeasurement before the Tasks cards.</li>
+        <li><b>B · Peel the edges.</b> Skip the core steps, or stop after the Cli step.</li>
+        <li><b>A · Guard only.</b></li>
+      </ul>
+      <p>Recommended: C, with the checkpoint. B is the fallback if the checkpoint shows less gain.</p>
+    </div>
+    <div class="decision" id="decision-moved-types">
+      <h3>Moved types and namespaces</h3>
+      <ol type="A">
+        <li><b>Into the folder of the lowest project that uses them,</b> taking that folder's namespace; Shared receives only types used across many areas.</li>
+        <li><b>Per-area contracts projects</b> (<code>Features/&lt;Area&gt;/Contracts</code>) at the needed layer, keeping the owner's namespace.</li>
+        <li><b>Everything into Shared.</b></li>
+      </ol>
+      <p>Recommended: A. It needs no new kind of project and keeps the namespace rule; B doubles the number of core projects, and C makes Shared the most rebuilt project.</p>
+    </div>
+    <div class="decision" id="decision-tests">
+      <h3>Test projects</h3>
+      <ol type="A">
+        <li><b>Mirror the target projects</b> in the test split, and reduce the runner.Tests backend reference to the projects its five files use.</li>
+        <li><b>Keep one backend test project.</b></li>
+      </ol>
+      <p>Recommended: A. With one test project the backend split saves 18 % of compiled lines instead of 36 %. The test split card owns the change.</p>
+    </div>
+    <div class="decision" id="decision-grouping">
+      <h3>Grouping of small areas</h3>
+      <ol type="A">
+        <li><b>Group:</b> Platform for 19 small libraries, Apps for 16 small consumers, own projects for areas of about 3,000 lines and more.</li>
+        <li><b>One project per area.</b></li>
+      </ol>
+      <p>Recommended: A. One project per area would mean about 60 projects and their build overhead for very little compile gain per area.</p>
+    </div>
+    <div class="decision" id="decision-personas">
+      <h3>Personas</h3>
+      <ol type="A">
+        <li><b>Own project, last in the consumer track.</b></li>
+        <li><b>Together with Magazine and Dispatch,</b> which use most of its types.</li>
+      </ol>
+      <p>Recommended: A. Magazine is part of the core cycle today and would make the step larger; the Personas card can revisit this with a fresh measurement.</p>
+    </div>
+  </section>
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>Delivery slices append their current implementation status here. Decision content above remains unchanged.</p>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+</body>
+</html>
