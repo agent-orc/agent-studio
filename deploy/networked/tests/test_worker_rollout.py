@@ -126,7 +126,8 @@ class WorkerRolloutTests(unittest.TestCase):
             return {"checkedAtUtc": deploy.timestamp(), "allowed": True, "blockers": [],
                     "facts": {"pendingPushes": [], "activeCommits": [], "flights": []}}
         if action == "gate_publish":
-            return {"commit": self.commit, "artifactRef": "/gate", "workerPath": "/fixture/gate/OrchestratorApi.dll"}
+            return {"commit": self.commit, "artifactRef": "/gate", "release": "fixture",
+                    "workerPath": "/fixture/gate/OrchestratorApi.dll"}
         if action == "gate_verify":
             return {"sha256": self.archive_digest}
         self.fail(f"unexpected command: {action}")
