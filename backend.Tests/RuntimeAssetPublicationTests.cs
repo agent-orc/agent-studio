@@ -152,11 +152,12 @@ public sealed partial class RuntimeAssetPublicationTests : IDisposable
     }
 
     [Theory]
-    [InlineData(RuntimeReaderRoles.Runner, false, "unknown-field")]
-    [InlineData(RuntimeReaderRoles.Gate, true, "requires-platform")]
+    [InlineData(RuntimeReaderRoles.Runner, false, false, "[unknown-field]")]
+    [InlineData(RuntimeReaderRoles.Gate, true, false, "[requires-platform]")]
+    [InlineData(RuntimeReaderRoles.Gate, false, true, "stages: Top-level field")]
     [Trait("Category", "MachineBound")]
     public async Task Deployed_reader_refuses_incompatible_definition_before_single_and_batch_publication(
-        string role, bool newerSchema, string issue)
+        string role, bool newerSchema, bool legacyProbe, string expectedFinding)
     {
         if (OperatingSystem.IsWindows()) return;
         var (repo, origin, _, _) = Seed();
@@ -188,7 +189,17 @@ public sealed partial class RuntimeAssetPublicationTests : IDisposable
             archive.CreateEntryFromFile(library, libraryName);
             using var script = new StreamWriter(archive.CreateEntry("probe").Open());
             script.WriteLine("#!/bin/sh");
-            script.WriteLine($"exec {Quote(dotnet)} {Quote(verifier)} --runtime-asset-assembly-probe \"$2\" \"${{0%/*}}/{libraryName}\"");
+            if (legacyProbe)
+            {
+                var legacyResponse = JsonSerializer.Serialize(new
+                {
+                    Compatible = false,
+                    Detail = ".agent-studio/project.yml: stages: Top-level field 'stages' is not supported.",
+                });
+                script.WriteLine($"echo {Quote(legacyResponse)}");
+            }
+            else
+                script.WriteLine($"exec {Quote(dotnet)} {Quote(verifier)} --runtime-asset-assembly-probe \"$2\" \"${{0%/*}}/{libraryName}\"");
         }
         var roles = new[] { RuntimeReaderRoles.Studio, role };
         File.WriteAllText(Path.Combine(artifacts, "catalog.json"), JsonSerializer.Serialize(roles.Select(readerRole =>
@@ -209,7 +220,7 @@ public sealed partial class RuntimeAssetPublicationTests : IDisposable
         Assert.Equal(single.Status, batch.Status);
         Assert.Equal(single.Error, batch.Error);
         Assert.StartsWith(role + " installed", single.Error);
-        Assert.Contains($"[{issue}]", single.Error);
+        Assert.Contains(expectedFinding, single.Error);
         Assert.Contains(ProjectDefinitionIssueText.CompatibilityRecovery, single.Error);
         Assert.Equal(baseline, Run(origin, "rev-parse", "develop"));
         Assert.Empty(Directory.GetFiles(receipts));

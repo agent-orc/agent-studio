@@ -95,10 +95,15 @@ public static class RuntimeAssetProbe
         var yaml = File.ReadAllText(Path.Combine(root, ProjectPreparationPaths.Definition));
         var result = parse.Invoke(null, WithDefaults(parse, yaml, root))!;
         if (Property(result, "IsValid") is true) return [];
+        var parsed = Property(result, "Parsed");
+        var schemaVersion = parsed is null ? null : Property(parsed, "SchemaVersion") as int?;
         var issues = ((IEnumerable)Property(result, "Issues")!).Cast<object>()
             .Select(issue => new ProjectDefinitionIssue(
                 (string)Property(issue, "Path")!, (string)Property(issue, "Code")!,
                 (string)Property(issue, "Message")!, (int?)Property(issue, "Line")))
+            .Select(issue => issue is { Path: "schemaVersion", Code: "unsupported-version" } && schemaVersion > 0
+                ? issue with { Code = ProjectDefinitionIssueText.RequiresPlatform }
+                : issue)
             .ToArray();
         return issues.Length > 0 ? issues
             : throw new InvalidDataException("The released project reader supplied no reason for its refusal.");
