@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 1,
+  "id": "naming-integration-release-check",
+  "title": "Integration check and Release check",
+  "summary": "Rename delivery and release verification across the platform, data and documentation. Deploy dual readers before canonical writes. Make complete exact-candidate Release check a product feature with independently reserved project resources.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-06T18:05:00Z",
+  "sourceTaskKeys": [
+    "AGT-4728"
+  ],
+  "implementationTasks": [
+    {
+      "id": "catalogue",
+      "title": "Read both pipeline step dialects",
+      "dependsOn": [],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Own the pipeline catalogue, projection, saved step settings and history readers. Add canonical identities for the three step IDs and purpose-aware resolution of dispatch IDs. Accept old and canonical overrides, order and task folder history and refuse conflicting config. Keep legacy writes in the reader release. Prove a migrated settings snapshot, a disabled per-type step and an old task resumed after a restart. Coordinate receipt-facing interfaces with integration-state. Extend deployed project-definition validation to recognize the inactive release policy/capability contract after these prerequisite cards are integrated. No project.yml enrollment.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ]
+    },
+    {
+      "id": "integration-state",
+      "title": "Read both Integration check state dialects",
+      "dependsOn": [
+        "catalogue"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Own A receipts, verification journal, exact-subject cache, batch record/ownership, retry and quarantine stores, ledger, cleanup, host repairs and A timeline projection. Add scoped alias readers and conflict/dedupe rules for existing and canonical kinds and paths. Keep one lease/lock namespace and keep writing old state. Prove a mixed receipt directory, interrupted merge replay, a batch pending push after restart, and host repair rearm. Preserve orchestration decisions in the decision library and run the transition guards. Leave workers and HTTP aliases to their slices.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ]
+    },
+    {
+      "id": "authority",
+      "title": "Add verification execution protocol readers",
+      "dependsOn": [
+        "catalogue"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Own shared verification contracts, Task Server and monolith attempt/subject readers and /api/v1/verification aliases, IAM and connector routes. Bind new gateId/verificationId, kind and capability aliases to the same authority and idempotency key before matching. Preserve verification of the signed or hashed native plan and the original evidence bundle. Add only backward-tolerant schema changes. Prove old and new clients through create, claim, renew, report, cleanup, duplicate create, wrong principal and resume tests, including a mixed Engine/monolith boundary. Keep writers in the old dialect and data enrollment off.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ]
+    },
+    {
+      "id": "host-readers",
+      "title": "Read both worker and deployment dialects",
+      "dependsOn": [
+        "authority",
+        "integration-state"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Own SSH, pull and claimed workers, runner and review embedding, deployment manifests, installers, env prefixes and CLI flags that use the shared verification or A protocol. Accept aliases using generation-aware capability negotiation and pin the selected native request, refs and result dialect for the attempt. Preserve cleanup and single capacity authority. Prove each transport in old/new dispatcher and worker combinations, including cancellation, outstanding bundle locators and old fallback images. Stage compatible workers without switching live write names.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ]
+    },
+    {
+      "id": "public-readers",
+      "title": "Expose both Integration check and release eligibility routes",
+      "dependsOn": [
+        "authority",
+        "integration-state"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Own Integration check and existing B/eligibility HTTP route and DTO aliases outside the shared lease protocol. Update permissions and BFF mapping, normalize event aliases for operator clients and expose old response names to old callers. Include pull, artifacts, batch, cache, economics, capacity, deploy refusal, release-suite verification and dependencies across both verbs and read paths. Change no default writes. Verify permissions, public demo restrictions, method parity, DTO validation, old/new dashboard decodes and task explicit-release semantics.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ]
+    },
+    {
+      "id": "release-executor",
+      "title": "Add the inactive Release check executor",
+      "dependsOn": [
+        "host-readers",
+        "public-readers"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Extend T4 and shared execution for on-demand exact-candidate Release check with a complete plan and eligible worker placement. Reuse the same service for an optional nightly trigger. Keep ordinary post-merge windows and attribution. Bind plan, tree, approved resources, toolchain, host generation and results. Add separate release admission within the shared allocator and return a typed wait without borrowing A capacity. Test coalescing, a missing report, red and interrupted attempts, capacity wait, no starvation of A, and retry after worker loss. Keep default policy and project data unchanged.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ],
+      "decisionId": "execution"
+    },
+    {
+      "id": "release-consumers",
+      "title": "Consume Release check receipts in release eligibility",
+      "dependsOn": [
+        "release-executor"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Own T4 evidence consumers in deploy, promotion and PROD plus the release script bridge. Use the same exact candidate/plan receipt, preserve existing branch health, optional/off, explicit approval, Stage exceptions, tools-contract, artifact verifications and atomic main/tag prerequisites. Prove complete, partial, missing, stale and red receipts, and a legacy receipt covering the exact plan. Keep existing consumers authoritative until rollout. Keep the operator path as recorded break-glass and use matched replay to compare the complete command inventory and reports.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ],
+      "decisionId": "execution"
+    },
+    {
+      "id": "presentation",
+      "title": "Adopt check names in Studio and operator clients",
+      "dependsOn": [
+        "public-readers",
+        "release-consumers"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Own Angular, operator CLI and public client projections. Apply the naming table to task steps, history, batch panels, attention, Structure, release status and explicit task release. Resolve old route IDs and deep links. Expose Release check attempts and controls only on compatible enabled installations. Add focused Playwright proof of relevant screens and both themes, and operator command tests for both dialects and preserved link/evidence authority.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ]
+    },
+    {
+      "id": "reader-deploy",
+      "title": "Prove the 0.10.0 reader release on deployed hosts",
+      "dependsOn": [
+        "presentation"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Operator deployment slice. Use the operator skill and standard release process. Record deployed verified revisions and compatibility capability for Task Server/Engine, monolith/Studio/BFF, coding, review, SSH, pull, claimed, post-merge and release/deploy workers, enabled clients, tooling and fallback generations. Compare old/new read and old write behavior, check branch definition against deployed readers, prove a resumed old attempt and permissions, and rehearse rollback. Publish a deployment receipt with per-role results and block canonical writes until complete. No new data declarations.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ],
+      "decisionId": "retirement"
+    },
+    {
+      "id": "store-migration",
+      "title": "Migrate Integration check settings, journals and batch state",
+      "dependsOn": [
+        "reader-deploy"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Own mutable A settings, sidecar paths, counters, batch roots, ledger discriminators and host repair state. Install a default-off canonical writer and migration with dry run, fenced owner, counts, atomic checkpoint, restart and rollback. Preserve original immutable receipts and ledger history, with dual projections and one active lease namespace. Exercise equal/conflicting overrides, old queued and active attempt, stale file, restart, exact-candidate evidence and cross-store joins. Run both transition boundary guard suites.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ]
+    },
+    {
+      "id": "protocol-migration",
+      "title": "Enable canonical verification protocol and event writes",
+      "dependsOn": [
+        "store-migration"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Own the default-off canonical writers for shared wire contracts, host manifests, SQL tables, release eligibility/T4 state, timeline and metrics. Backfill resumably under owning stores, keep old live aliases and one attempt identity, update telemetry and alerts to union the retained series. Verify old/new round trip, same digest and identity, metrics parity and absence of duplicate claims or notifications. Demonstrate a 0.10.0 reader rollback with new data already present.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ]
+    },
+    {
+      "id": "writer-deploy",
+      "title": "Verify the 0.11.0 canonical-write canary",
+      "dependsOn": [
+        "protocol-migration"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Operator rollout slice. Require the per-role 0.10.0 reader receipt and an installation-copy migration/rollback rehearsal. Admit one supported cohort, enable canonical writers and reconcile receipts, state and metric counts. Verify both old and canonical clients and fail closed or roll back to compatible readers on evidence mismatch, refusal, duplicate claim or lost history. Publish exactly which project and readers accept the new data. No Release check resource declaration in this slice.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ],
+      "decisionId": "retirement"
+    },
+    {
+      "id": "release-resources",
+      "title": "Declare and prove Release check capacity for Agent Studio",
+      "dependsOn": [
+        "writer-deploy"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Deliver Agent Studio project data using the deployed AGT-4720/4721 stage schema and AGT-4722 prevention. Declare the Release check policy and complete release-blocking stage plan with measured, purpose-specific resources on the initial isolated worker. Confirm compatibility from every affected runtime before integration. Prove same SHA and full coverage through product T4, promotion and release eligibility, compare representative green/red/interrupted receipts to the operator plan, and verify resource, cancel and restart behavior under A load. Switch the enrolled cohort only after parity and record the break-glass boundary.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ],
+      "decisionId": "placement"
+    },
+    {
+      "id": "docs-wiki",
+      "title": "Publish the check glossary, runbooks and Wiki paths",
+      "dependsOn": [
+        "release-resources"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Own repository docs and the Wiki publication proof. Update navigation, docs/start/README.md including the Naming Dossier row, glossary, taxonomy, companion metadata, active runbooks, commands, cross-repository references, assets and live contract descriptions. Check both new terms against the inventory and preserve dated evidence and durable Wiki URLs with redirects or supported aliases. Replace outdated UI captures where claims change. Verify publication of the accepted revision and representative paths in the hosted Wiki via the supported flow."
+    },
+    {
+      "id": "open-prompts",
+      "title": "Update open task prompts through the Task API",
+      "dependsOn": [
+        "docs-wiki"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Operator slice. Start with the Dossier open task snapshot, including the ten permission-limited backlog cards, and refresh a full project/lane and active-attempt inventory through the Task API skill with authorized operator access. Inspect titles and authored prompts across the installation, apply A/B/C to actionable text only, and preserve evidence quotes and IDs. Preview the diff, recheck lane, attempt authority and prompt immediately before each PUT of prompt.md (and title update where needed). Skip running, claimed, completed, archived and API-conflict cases. Re-read edits and report every candidate key, changed or skipped outcome and reason. Never write directly to task storage."
+    },
+    {
+      "id": "retire",
+      "title": "Retire live aliases and the operator verification loop",
+      "dependsOn": [
+        "open-prompts",
+        "writer-deploy",
+        "release-resources"
+      ],
+      "promptMarkdown": "Read docs/naming-integration-release-check/index.html and its inventory. Apply the relevant recorded decision or the Dossier recommendation and report the choice. Own the 0.12.0 removal of old live route and protocol aliases, writer toggles, worker shims and scheduled host verify-loop. Require the documented usage window, migrated/expired stores, supported-client cohort, receipt parity, and rollback/restore checks. If any condition fails, retain aliases and record the next named release. Keep a versioned archive reader/importer, historical provenance, Wiki redirects and the authorized break-glass verified artifact path. Repeat exact candidate promotion and deployment and demonstrate older retained data still renders.",
+      "externalDependsOn": [
+        "AGT-4720",
+        "AGT-4721",
+        "AGT-4722"
+      ],
+      "decisionId": "retirement"
+    }
+  ]
+}
