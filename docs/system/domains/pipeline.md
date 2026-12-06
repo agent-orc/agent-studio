@@ -3124,7 +3124,12 @@ comparison before Quality Studio's verdict contract can decide a review.
   pinned commit. Command lists retain command order and verification coverage.
   [Stage fields and precedence](../../operations/setup/onboard-a-project.md#declare-gate-stage-resources)
   and [host admission and receipts](../../operations/remote-hosts.md#gate-stage-memory-agt-4698)
-  describe the contract and the central fallback retained during rollout.
+  describe the contract.
+- AGT-4721: the Studio declares its gate stage resources in
+  `.agent-studio/project.yml`. `GateHostMemory` and `BuildTestGateRunner` no
+  longer classify frontend builds or .NET tests and no longer inject
+  `GOMEMLIMIT`; narrowed invocations inherit the stage of the command they
+  narrow, and undeclared commands take the 1 GiB shared default.
 - AGT-2827: a project's build profile or a review pipeline-step edit only
   reaches a ReviewAttempt that is still queued (`Pending`, unclaimed) for that
   project - `AttemptAuthorityService.ReplanPendingReview`, driven by

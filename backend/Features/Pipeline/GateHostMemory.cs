@@ -1,7 +1,5 @@
 using System.Globalization;
 using System.Security.Cryptography;
-using System.Text;
-using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Persistence;
 
@@ -12,38 +10,33 @@ internal sealed class GateHostMemory(
     string lockPrefix, long limitBytes, IReadOnlyList<GateHostMemory.Cgroup> groups, Func<string, string[]> read)
 {
     internal const long GiB = 1024L * 1024 * 1024;
-    internal const string FrontendGoMemoryLimit = "8GiB";
     private const int MaximumUnits = 64;
-    private const long FrontendBuildBytes = 16 * GiB;
-    private const long UnmeasuredTestBytes = 16 * GiB;
-    private const long MinimumMeasuredTestBytes = 4 * GiB;
-    private static readonly Regex FrontendBuild = new(
-        @"(?:^|[\s/])(?:npm-frontend\.sh|npm)\s+run\s+build\b|\bng\s+build\b",
-        RegexOptions.CultureInvariant);
 
-    internal sealed record Request(ProjectStageResources? Resources, bool CentralFallback = false,
-        string? LegacyMeasuredCommand = null, bool UseFrontendEnvironment = false)
+    /// <summary>
+    /// Admission for one stage invocation. Memory values come only from the project's
+    /// stage declarations. A command without its own binding uses the plan command it
+    /// repeats. In a plan that uses declarations, a build or test the project lists
+    /// without a reservation is serialized on the host (GP-D7 B); a platform-added
+    /// command with no declared source keeps the 1 GiB shared default.
+    /// </summary>
+    internal sealed record Request(ProjectExecutionStage? Stage, ProjectStageResources? Resources,
+        bool SharedDefault, string? Invocation)
     {
-        internal static Request Resolve(ProjectExecutionStage? stage, string command,
-            string? shardMeasurementCommand, bool allowExclusive)
+        /// <param name="stageMeasurement">Shards share their stage's peak; any other narrowed
+        /// invocation (filter, guard step, targeted re-run) is measured on its own.</param>
+        internal static Request Resolve(VerifyPlan? plan, VerifyCommand? verification, string command, bool stageMeasurement)
         {
-            if (stage?.Resources is { } declared) return new(declared);
-            if (FrontendBuild.IsMatch(command))
-                return new(new(FrontendBuildBytes), CentralFallback: true, UseFrontendEnvironment: true);
-            var measuredCommand = shardMeasurementCommand ?? (GateFlakyRerunPolicy.IsTargetableDotNetTest(command) ? command : null);
-            if (measuredCommand is not null)
-                return new(new(UnmeasuredTestBytes, MeasuredFloorBytes: MinimumMeasuredTestBytes, PeakMarginPercent: 25),
-                    CentralFallback: true, LegacyMeasuredCommand: measuredCommand);
-            return allowExclusive ? new(Resources: null) : new(new(GiB), CentralFallback: true);
+            var listed = verification is null ? null : plan?.Listed(verification);
+            var stage = verification?.Stage ?? listed?.Stage;
+            var invocation = stage is null || stageMeasurement || stage.Command.Trim() == command.Trim() ? null : command;
+            if (stage?.Resources is { } declared) return new(stage, declared, SharedDefault: false, invocation);
+            var exclusive = plan?.HasStageDeclarations == true
+                && verification?.Kind is VerifyCommandKind.Build or VerifyCommandKind.Test
+                && (stage is not null || listed is not null);
+            return new(stage, exclusive ? null : new(GiB), SharedDefault: !exclusive, invocation);
         }
 
-        internal string Source => CentralFallback ? "central-fallback" : Resources is null ? "exclusive-legacy" : "declared";
-
-        internal void ApplyEnvironment(IDictionary<string, string?> environment, ProjectExecutionStage? stage)
-        {
-            if (UseFrontendEnvironment && stage?.Environment.Keys.Any(key => key.Equals("GOMEMLIMIT", StringComparison.OrdinalIgnoreCase)) != true)
-                environment["GOMEMLIMIT"] = FrontendGoMemoryLimit;
-        }
+        internal string Source => SharedDefault ? "central-fallback" : Resources is null ? "exclusive-legacy" : "declared";
     }
 
     // Round charges up and capacity down after leaving headroom for the host.
@@ -115,41 +108,43 @@ internal sealed class GateHostMemory(
 
     internal CapacityException? CheckDeclaration(string project, string stageId, string? revision, ProjectStageResources resources)
     {
-        var path = DeclarationPeakPath(project, stageId, revision, resources);
-        return RefusalFor(Estimate(resources, path is null ? null : ReadNumber(path), centralFallback: false));
+        var path = DeclarationPeakPath(project, stageId, revision, resources, invocation: null);
+        return RefusalFor(Estimate(resources, path is null ? null : ReadNumber(path)));
     }
 
-    private string? DeclarationPeakPath(string project, string stageId, string? revision, ProjectStageResources? resources)
-        => resources?.MeasuredFloorBytes is null || revision is null ? null
-            : lockPrefix + ".peak-" + Digest(project, resources.MeasurementGroup ?? stageId, revision,
-                CapacityBytes.ToString(CultureInfo.InvariantCulture), TestEnvelope.ProcessorCount.ToString(CultureInfo.InvariantCulture))
-                + ".json";
+    // Peak files are host-local. A stage, its shards and the stages of its
+    // measurement group share one sample; a narrowed invocation of the stage
+    // (a filtered run, a guard step, a targeted re-run) keeps its own sample.
+    private string? DeclarationPeakPath(string project, string stageId, string? revision,
+        ProjectStageResources? resources, string? invocation)
+    {
+        if (resources?.MeasuredFloorBytes is null || revision is null) return null;
+        string[] fields = [project, resources.MeasurementGroup ?? stageId, revision,
+            CapacityBytes.ToString(CultureInfo.InvariantCulture), TestEnvelope.ProcessorCount.ToString(CultureInfo.InvariantCulture)];
+        return lockPrefix + ".peak-" + Digest(invocation is null ? fields : [.. fields, invocation]) + ".json";
+    }
 
-    private long Estimate(ProjectStageResources? resources, long? sampled, bool centralFallback)
+    private long Estimate(ProjectStageResources? resources, long? sampled)
         => sampled is > 0 && resources?.MeasuredFloorBytes is { } floor
-            ? Math.Max(floor, (long)Math.Min(long.MaxValue / 2m, centralFallback
-                ? sampled.Value + (decimal)(sampled.Value / 4)
-                : decimal.Ceiling(sampled.Value * (100m + resources.PeakMarginPercent!.Value) / 100m)))
+            ? Math.Max(floor, (long)Math.Min(long.MaxValue / 2m,
+                decimal.Ceiling(sampled.Value * (100m + resources.PeakMarginPercent!.Value) / 100m)))
             : resources?.MemoryBytes ?? CapacityBytes;
 
     internal async Task<Lease> AcquireAsync(string project, string stageId, string? revision,
         ProjectStageResources? resources, CancellationToken ct, bool trackStage = true,
-        bool centralFallback = false, string? legacyMeasuredCommand = null)
+        bool sharedDefault = false, string? invocation = null)
     {
         var stageSlots = trackStage ? new MachineGateSlots(lockPrefix + ".stage-" + Digest(project, stageId)) : null;
-        // Peak files are host-local. Keep the legacy command key for central admission
-        // and use the declaration and capacity class for opt-in measurements.
-        var peakPath = legacyMeasuredCommand is not null
-            ? lockPrefix + ".peak-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(legacyMeasuredCommand))) + ".json"
-            : DeclarationPeakPath(project, stageId, revision, resources);
+        var peakPath = DeclarationPeakPath(project, stageId, revision, resources, invocation);
         var mutex = lockPrefix + ".admission.lock";
         while (true)
         {
             using (await GateSourceCacheRetention.LockAsync(mutex, ct).ConfigureAwait(false))
             {
                 var sampled = peakPath is null ? null : ReadNumber(peakPath);
-                var estimate = Estimate(resources, sampled, centralFallback);
-                if (resources is not null && !centralFallback && RefusalFor(estimate) is { } refusal)
+                var estimate = Estimate(resources, sampled);
+                // The shared default clamps to the host; a declaration that cannot fit is refused.
+                if (resources is not null && !sharedDefault && RefusalFor(estimate) is { } refusal)
                     throw refusal;
 
                 var needed = IsReplay || resources is null ? Capacity
@@ -179,7 +174,7 @@ internal sealed class GateHostMemory(
                             acquired = memoryLeases.Count == needed;
                             if (acquired)
                                 return new Lease(memoryLeases, stageLease, peakPath, mutex, estimate, needed * _unit,
-                                    sampled is > 0 ? "measured" : centralFallback ? "central-fallback"
+                                    sampled is > 0 ? "measured" : sharedDefault ? "central-fallback"
                                         : resources is null ? "exclusive-legacy" : "declared");
                         }
                     }
