@@ -10,7 +10,7 @@ import { realpath, stat } from 'node:fs/promises';
 import { pathToFileURL } from 'node:url';
 
 const mime = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.webmanifest': 'application/manifest+json' };
-const isProxy = url => /^\/(api|hubs)(?:[/?]|$)/.test(url);
+const isProxy = url => /^\/(api|hubs)(?:[/?]|$)/.test(url) || /^\/healthz(?:\?|$)/.test(url);
 // Profiles whose proxy terminates TLS and keeps the browser's Host, so the
 // backend sees the page origin and issues a Secure cookie the browser keeps.
 const tlsProfiles = ['public-demo', 'networked-https', 'networked-checkout', 'networked-https-demo', 'run-host'];
@@ -28,9 +28,12 @@ async function createFrontendHandlers(directory, backendUrl) {
   const backend = new URL(backendUrl);
   if (backend.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(backend.hostname)) throw new Error('Backend must be a loopback HTTP endpoint');
   if (!(await stat(path.join(root, 'index.html'))).isFile()) throw new Error('Frontend index.html must be a file');
+  const bff = ['project-registration', 'one-box-publication'].includes(process.env.PW_E2E_PROFILE)
+    ? new URL('http://127.0.0.1:' + process.env.PW_E2E_BFF_PORT) : backend;
+  const upstreamFor = url => /^\/(api\/v1|hubs)(?:[/?]|$)/.test(url) ? bff : backend;
   const handleRequest = async (request, response) => {
     if (isProxy(request.url)) {
-      const upstream = http.request(proxyOptions(backend, request), result => {
+      const upstream = http.request(proxyOptions(upstreamFor(request.url), request), result => {
         response.writeHead(result.statusCode, result.headers);
         result.on('error', () => response.destroy());
         result.on('aborted', () => response.destroy());
@@ -71,7 +74,7 @@ async function createFrontendHandlers(directory, backendUrl) {
   };
   const handleUpgrade = (request, socket, head) => {
     if (!isProxy(request.url)) { socket.destroy(); return; }
-    const upstream = http.request(proxyOptions(backend, request));
+    const upstream = http.request(proxyOptions(upstreamFor(request.url), request));
     // Observe a client FIN while the upstream handshake is pending. Keep any
     // early frames bounded until a remote socket exists to receive them.
     const pending = head.length ? [head] : [];

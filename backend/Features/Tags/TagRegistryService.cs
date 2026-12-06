@@ -80,6 +80,8 @@ public sealed class TagRegistryService
     /// </summary>
     private static readonly TagRegistryEntry[] Seed = BuildSeed();
 
+    internal static bool IsSeeded(string id) => Seed.Any(tag => tag.Id == id);
+
     private static TagRegistryEntry[] BuildSeed()
     {
         var seed = new List<TagRegistryEntry>();

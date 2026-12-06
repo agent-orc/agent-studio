@@ -216,23 +216,61 @@ public class AgentMessageBusStoreTests : IDisposable
         Assert.Null(store.GetById(_workspace, "p", "does-not-exist"));
     }
 
+    private const int HighVolumeMessageCount = 10_000;
+
     [Fact]
-    public async Task HighVolume_TenThousandMessages_LoadsAndQueriesQuickly()
+    public async Task HighVolume_TenThousandMessages_LoadsAndQueries()
     {
-        const int N = 10_000;
-        var project = "agent-taskboard";
+        const string project = "agent-taskboard";
         var day = new DateTime(2026, 5, 5, 0, 0, 0, DateTimeKind.Utc);
+        await SeedHighVolumeAsync(project, day);
+        var store = new AgentMessageBusStore();
+
+        var recent = Assert.Single(store.Recent(_workspace, project, limit: 1));
+        Assert.Equal(day.AddSeconds(HighVolumeMessageCount - 1), recent.CreatedAt);
+
+        var byKind = store.Query(_workspace, project, new AgentMessageQuery(Kind: "decision"));
+        Assert.Equal((HighVolumeMessageCount + 6) / 7, byKind.Count);
+        Assert.All(byKind, message => Assert.Equal("decision", message.Kind));
+
+        var byJob = store.Query(_workspace, project, new AgentMessageQuery(JobId: "job-7"));
+        Assert.Equal(HighVolumeMessageCount / 50, byJob.Count);
+        Assert.All(byJob, message => Assert.Equal("job-7", message.JobId));
+        Assert.Equal(HighVolumeMessageCount, store.Summarize(_workspace, project).TotalMessages);
+
+        var newId = "01HXYZ0000000000000000Z999";
+        await store.AppendAsync(_workspace, NewMessage(newId, project, createdAt: day.AddDays(1)));
+        Assert.NotNull(store.GetById(_workspace, project, newId));
+        Assert.Equal(HighVolumeMessageCount + 1, store.Summarize(_workspace, project).TotalMessages);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task HighVolume_TenThousandMessages_ColdLoadBenchmark()
+    {
+        const string project = "agent-taskboard";
+        await SeedHighVolumeAsync(project, new DateTime(2026, 5, 5, 0, 0, 0, DateTimeKind.Utc));
+        var store = new AgentMessageBusStore();
+
+        var clock = Stopwatch.StartNew();
+        var recent = store.Recent(_workspace, project, limit: 1);
+        clock.Stop();
+
+        Assert.Single(recent);
+        _out.WriteLine($"cold-load+recent(1): {clock.ElapsedMilliseconds} ms for {HighVolumeMessageCount} messages");
+        Assert.True(clock.Elapsed < TimeSpan.FromSeconds(10), $"Cold load took {clock.Elapsed}.");
+    }
+
+    private async Task SeedHighVolumeAsync(string project, DateTime day)
+    {
         var path = AgentMessageBusPaths.DayFile(_workspace, project, day);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
 
-        // Pre-populate the file directly so the fixture cost is not in the
-        // measured numbers; this is a load-and-query benchmark.
-        var sw = Stopwatch.StartNew();
         await using (var stream = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read,
                          bufferSize: 64 * 1024, useAsync: true))
         await using (var writer = new StreamWriter(stream, Encoding.UTF8))
         {
-            for (int i = 0; i < N; i++)
+            for (int i = 0; i < HighVolumeMessageCount; i++)
             {
                 var id = "01HXYZ0000000000000000H" + i.ToString("D5");
                 var m = NewMessage(id, project,
@@ -246,46 +284,6 @@ public class AgentMessageBusStoreTests : IDisposable
                 await writer.WriteLineAsync(JsonSerializer.Serialize(m, AgentMessageBusStore.SerializerOptions));
             }
         }
-        sw.Stop();
-        _out.WriteLine($"fixture-write: {sw.ElapsedMilliseconds} ms for {N} lines");
-
-        var store = new AgentMessageBusStore();
-
-        sw.Restart();
-        var all = store.Recent(_workspace, project, limit: 1);
-        sw.Stop();
-        var loadMs = sw.ElapsedMilliseconds;
-        _out.WriteLine($"cold-load+recent(1): {loadMs} ms for {N} messages");
-        Assert.Single(all);
-
-        sw.Restart();
-        var byKind = store.Query(_workspace, project, new AgentMessageQuery(Kind: "decision"));
-        sw.Stop();
-        _out.WriteLine($"warm-query(kind=decision): {sw.ElapsedMilliseconds} ms returned {byKind.Count}");
-        Assert.True(byKind.Count > 1000 && byKind.Count < N, $"unexpected count {byKind.Count}");
-
-        sw.Restart();
-        var byJob = store.Query(_workspace, project, new AgentMessageQuery(JobId: "job-7"));
-        sw.Stop();
-        _out.WriteLine($"warm-query(jobId=job-7): {sw.ElapsedMilliseconds} ms returned {byJob.Count}");
-
-        sw.Restart();
-        var summary = store.Summarize(_workspace, project);
-        sw.Stop();
-        _out.WriteLine($"warm-summary: {sw.ElapsedMilliseconds} ms total={summary.TotalMessages}");
-        Assert.Equal(N, summary.TotalMessages);
-
-        // Add a fresh append on top of the loaded projection; the new message
-        // must show up in the next query without a reload.
-        var newId = "01HXYZ0000000000000000Z999";
-        await store.AppendAsync(_workspace, NewMessage(newId, project, createdAt: day.AddDays(1)));
-        Assert.NotNull(store.GetById(_workspace, project, newId));
-        Assert.Equal(N + 1, store.Summarize(_workspace, project).TotalMessages);
-
-        // Loose acceptance bound: cold load of 10k small messages should not
-        // approach the seconds range; we want to know if a future change
-        // regresses by an order of magnitude.
-        Assert.True(loadMs < 10_000, $"cold load took {loadMs} ms; well above the in-memory budget");
     }
 
     /// <summary>
@@ -296,17 +294,10 @@ public class AgentMessageBusStoreTests : IDisposable
     /// wedged <c>/api/tasks</c> + <c>/api/tasks/grouped</c> (profiler showed every
     /// worker thread parked in Projection.Append -> Dictionary..ctor).
     ///
-    /// The old <see cref="HighVolume_TenThousandMessages_LoadsAndQueriesQuickly"/>
-    /// test missed it twice over: 10K is too small for the quadratic to bite,
-    /// and a 10s threshold is loose enough that even the quadratic squeaked
-    /// under it. This test pins the *shape*: doubling the message count must
-    /// roughly double load time (linear), not quadruple it (quadratic), and a
-    /// 50K-line cold load must finish in well under the time a quadratic load
-    /// could ever achieve. Machine-independent: the ratio assertion holds
-    /// regardless of CPU speed; the absolute bound is generous for O(N) yet
-    /// unreachable for O(N^2) at this volume.
+    /// The 10,000-message benchmark can pass even with the quadratic bug.
+    /// This test compares 25,000 and 50,000 messages to measure how cold-load
+    /// cost grows with input size.
     /// </summary>
-    // MachineBound 19.07.: 25K/50K-Cold-Load-Scaling-Messung (Stopwatch-Ratio) flakt unter Parallellast im Karten-Gate.
     [Trait("Category", "MachineBound")]
     [Fact]
     public void ColdLoad_ScalesLinearly_NotQuadratically()
@@ -500,29 +491,20 @@ public class AgentMessageBusStoreTests : IDisposable
         }
 
         var store = new AgentMessageBusStore();
-        var warmSw = Stopwatch.StartNew();
-        var loaded = store.WarmProject(_workspace, project);
-        warmSw.Stop();
-        _out.WriteLine($"WarmProject: {warmSw.ElapsedMilliseconds} ms loaded={loaded}");
-        Assert.Equal(N, loaded);
+        Assert.Equal(N, store.WarmProject(_workspace, project));
 
-        // After warmup, a Recent / Query / Summarize must be served from
-        // memory in single-digit ms. Three orders of magnitude headroom over
-        // the cold load lets the assertion survive a slow CI box without
-        // letting a regression that re-introduces per-request disk I/O slip
-        // past.
-        var readSw = Stopwatch.StartNew();
+        // Remove the source file so a replay would produce an empty projection.
+        File.Delete(path);
         var recent = store.Recent(_workspace, project, limit: 1);
         var byKind = store.Query(_workspace, project, new AgentMessageQuery(Kind: "token-usage"));
         var summary = store.Summarize(_workspace, project);
-        readSw.Stop();
-        _out.WriteLine($"post-warmup-reads: {readSw.ElapsedMilliseconds} ms");
-        Assert.Single(recent);
-        Assert.True(byKind.Count > 0);
+
+        Assert.Equal(day.AddSeconds(N - 1), Assert.Single(recent).CreatedAt);
+        Assert.Equal((N + 2) / 3, byKind.Count);
         Assert.Equal(N, summary.TotalMessages);
-        Assert.True(readSw.ElapsedMilliseconds < Math.Max(500, warmSw.ElapsedMilliseconds),
-            $"Post-warmup reads took {readSw.ElapsedMilliseconds} ms; the projection should be in memory now. "
-            + $"WarmProject took {warmSw.ElapsedMilliseconds} ms — a second comparable cost means the cache slot was lost.");
+
+        store.InvalidateProjection(_workspace, project);
+        Assert.Empty(store.Recent(_workspace, project, limit: 1));
     }
 
     [Fact]

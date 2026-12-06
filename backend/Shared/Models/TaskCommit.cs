@@ -55,6 +55,10 @@ public record TaskCommitInfo
     public string? DeliveryAttemptId { get; init; }
     [JsonPropertyName("deliveryRef")]
     public string? DeliveryRef { get; init; }
+
+    /// <summary>The just-in-time recovery of a missing reviewed commit chain produced this attribution.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RecoveredAttribution { get; init; }
     /// <summary>Last reconciled decision, derived afresh by the integration projection.</summary>
     [JsonPropertyName("integrationRule")]
     public string? IntegrationRule { get; init; }

@@ -56,7 +56,9 @@ public sealed record RunAttemptDto(
     IReadOnlyList<string> EvidenceDigests,
     AgentStudio.TaskServer.Contracts.ImmutableResultEnvelope? ResultEnvelope = null,
     string? ResultEnvelopeDigest = null,
-    string? BriefVersion = null);
+    string? BriefVersion = null,
+    bool CompletionPending = false,
+    RemoteRunCompletionResponse? CompletionReceipt = null);
 
 public sealed record ReviewAttemptDto(
     string AttemptId,
@@ -75,7 +77,24 @@ public sealed record ReviewAttemptDto(
     string? FailureClassification,
     string? TestedResultSha,
     string? TerminalReason,
-    IReadOnlyList<ReviewReportDeliveryDto> Reports);
+    IReadOnlyList<ReviewReportDeliveryDto> Reports,
+    ReviewLeaseExpiryRecovery? LeaseExpiryRecovery = null)
+{
+    internal AgentStudio.OrchestrationDecisions.ReviewPlanReaderHold? PlanReaderHold { get; init; }
+}
+
+public sealed record ReviewLeaseExpiryRecovery(
+    string ExecutorId,
+    string HostId,
+    DateTime? LastHeartbeatAt,
+    System.Collections.Immutable.ImmutableArray<string> AttemptChain,
+    DateTime? NextEligibleAt,
+    string Owner,
+    int RetrySlotsSpent)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool Held => NextEligibleAt is null;
+}
 
 /// <summary>One leased attempt an executor still runs; Kind is <c>coding</c> or <c>review</c>.</summary>
 public sealed record ExecutorActiveAttempt(string Kind, string AttemptId, string TaskKey, DateTime AcquiredAt);
@@ -109,6 +128,7 @@ public enum AttemptWriteStatus
     Superseded,
     SubjectMismatch,
     InvalidState,
+    ReceiptPersistenceFailed,
 }
 
 public sealed record AttemptWriteResult(
@@ -133,7 +153,10 @@ public sealed record CreateReviewAttemptRequest(
     string? SourceReviewAttemptId = null,
     string? RepositoryUrl = null,
     string? ResultRef = null,
-    AgentStudio.TaskServer.Contracts.ReviewPlanDto? Plan = null);
+    AgentStudio.TaskServer.Contracts.ReviewPlanDto? Plan = null)
+{
+    internal string? ExpectedScheduledRetryAttemptId { get; init; }
+}
 
 public sealed record ClaimReviewAttemptRequest(
     string AttemptId,
@@ -162,6 +185,7 @@ public sealed record SettleRunAttemptRequest
     public string? LeaseId { get; init; }
     public string? ExpectedTaskKey { get; init; }
     public bool RequireResultSha { get; init; } = true;
+    public bool RequiresCompletionReceipt { get; init; }
     public AgentStudio.TaskServer.Contracts.ImmutableResultEnvelope? ResultEnvelope { get; init; }
     public string? ResultEnvelopeDigest { get; init; }
 }

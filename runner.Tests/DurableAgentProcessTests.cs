@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using AgentRunner;
 using Xunit;
 
@@ -6,6 +7,94 @@ namespace AgentRunner.Tests;
 
 public sealed class DurableAgentProcessTests
 {
+    [Theory]
+    [InlineData(null, null, false, false, false)]
+    [InlineData(" AGT-12 , agt-34 ", "AGT-12", false, true, false)]
+    [InlineData("AGT-12", "*", false, false, true)]
+    [InlineData(null, null, true, false, true)]
+    public void Coding_worker_spec_carries_tool_opt_ins(
+        string? imageTasks, string? webTasks, bool allowWebAccess, bool image, bool web)
+    {
+        var (options, _, _, _) = RunnerOptions.Parse([], name => name switch
+        {
+            "RUNNER_CODEX_IMAGE_TASKS" => imageTasks,
+            "RUNNER_CODEX_WEB_TASKS" => webTasks,
+            _ => null,
+        });
+
+        var spec = DurableAgentProcess.BuildSpec(options, Path.GetTempPath(), "fixture", Path.GetTempPath(),
+            new RunSpecDto(CliType: "codex", AllowWebAccess: allowWebAccess), cleanContextKey: "AGT-34");
+
+        Assert.Equal(image, spec.CodexImageEnabled);
+        Assert.Equal(web, spec.CodexWebEnabled);
+    }
+
+    [Fact]
+    public async Task Detached_worker_keeps_starting_release_after_current_switch()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var root = Directory.CreateTempSubdirectory("detached-release-");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try
+        {
+            var releases = root.CreateSubdirectory("releases");
+            var old = releases.CreateSubdirectory("old-release");
+            var next = releases.CreateSubdirectory("new-release");
+            // Use the runner build output, including its apphost and runtime files.
+            var output = new DirectoryInfo(AppContext.BaseDirectory);
+            while (output is not null && !File.Exists(Path.Combine(output.FullName, "runner", "AgentRunner.csproj")))
+                output = output.Parent;
+            Assert.NotNull(output);
+            var configuration = new DirectoryInfo(AppContext.BaseDirectory).Parent!.Name;
+            var hostOutput = Path.Combine(output.FullName, "runner", "bin", configuration, "net10.0");
+            foreach (var file in Directory.EnumerateFiles(hostOutput))
+                File.Copy(file, Path.Combine(old.FullName, Path.GetFileName(file)));
+            var current = Path.Combine(root.FullName, "current");
+            Directory.CreateSymbolicLink(current, old.FullName);
+            var done = Path.Combine(root.FullName, "continue");
+            var stub = CarStubCli.Write(root.FullName,
+                $"while [ ! -f '{done}' ]; do sleep 0.1; done; printf 'worker completed\\n'");
+            var spec = new DetachedJobSpec(stub, [], root.FullName, "fixture", root.FullName, 50, CliType: "claude");
+            var specPath = Path.Combine(root.FullName, "spec.json");
+            var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+            await File.WriteAllTextAsync(specPath, JsonSerializer.Serialize(spec, json), deadline.Token);
+            var start = new ProcessStartInfo(Path.Combine(current, "agent-host"))
+            {
+                WorkingDirectory = root.FullName,
+                UseShellExecute = false,
+            };
+            start.Environment.Remove("RUNNER_RELEASE_ID");
+            start.ArgumentList.Add("--detached-worker");
+            start.ArgumentList.Add(specPath);
+            using var worker = Process.Start(start)!;
+            try
+            {
+                var identityPath = Path.Combine(root.FullName, "worker.json");
+                while (!File.Exists(identityPath))
+                    await Task.Delay(50, deadline.Token);
+                Directory.Delete(current);
+                Directory.CreateSymbolicLink(current, next.FullName);
+                Assert.False(worker.HasExited);
+                var identity = JsonSerializer.Deserialize<DetachedWorkerIdentity>(
+                    await File.ReadAllTextAsync(identityPath, deadline.Token), json)!;
+                Assert.Equal("old-release", identity.Binary!.ReleaseId);
+                Assert.Equal(RunnerReleaseIdentity.CurrentBinary.ModuleVersionId, identity.Binary.ModuleVersionId);
+                await File.WriteAllTextAsync(done, "", deadline.Token);
+                await worker.WaitForExitAsync(deadline.Token);
+                Assert.Equal(0, worker.ExitCode);
+            }
+            finally
+            {
+                if (!worker.HasExited)
+                {
+                    worker.Kill(entireProcessTree: true);
+                    await worker.WaitForExitAsync();
+                }
+            }
+        }
+        finally { root.Delete(recursive: true); }
+    }
+
     private static readonly string[] CredentialNames =
     [
         "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "CODEX_API_KEY",

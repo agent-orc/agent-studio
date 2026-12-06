@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 
 namespace AgentStudio.Tests;
@@ -21,6 +23,34 @@ public sealed class VisualQaPolicyTests : IDisposable
         Assert.True(VisualQaPolicy.IsApplicable("AGT-2654", ["frontend/src/app/app.ts"]));
         Assert.False(VisualQaPolicy.IsApplicable("AGT-2654", ["backend/Host/Program.cs"]));
         Assert.False(VisualQaPolicy.IsApplicable("OPS-12", ["frontend/src/app/app.ts"]));
+    }
+
+    [Theory]
+    [InlineData(null, "medium")]
+    [InlineData("high", "high")]
+    public async Task VisualVerdictRecordsTheWorkloadEffort(string? pin, string expected)
+    {
+        const string project = "visual-project";
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+            ["VisualQa:CaptureScript"] = Path.Combine(_root, "missing-capture.mjs"),
+        }).Build();
+        var settings = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, configuration);
+        if (pin is not null)
+            settings.SetPipelineStep(project, PipelineCatalogue.UiVisualVerdictStepId,
+                new PipelineStepSetting { ThinkingLevel = pin });
+        var service = new VisualQaService(configuration, new CliOneShotRegistry([]),
+            new RuntimePromptService(configuration, NullLogger<RuntimePromptService>.Instance),
+            settings, new ProjectRegistry(configuration, NullLogger<ProjectRegistry>.Instance),
+            NullLogger<VisualQaService>.Instance);
+        var task = new TaskInfo { Id = "AGT-2654", FolderPath = _root, ProjectName = project, WatchPath = _root };
+
+        var result = await service.RunAsync(new VisualQaRequest(task, _root, null, 1), CancellationToken.None);
+
+        Assert.True(result.Applicable);
+        Assert.Equal(CodexCliRelease.Gpt62Sol, result.Model);
+        Assert.Equal(expected, result.ThinkingLevel);
     }
 
     [Fact]

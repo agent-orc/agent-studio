@@ -1,4 +1,4 @@
-import { Injectable, computed, inject, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, signal, untracked } from '@angular/core';
 import { Observable, Subject, TimeoutError, defaultIfEmpty, map, tap, throwIfEmpty, timeout } from 'rxjs';
 import { CliType, CLI_TYPES, ComponentRoutingRequest, ComponentRoutingResolution, PromoteToCodingResponse, TaskMode, TaskState, WatchPathEntry } from '../../../models/task.model';
 import type { CliModelInfo } from '../../../features/cli';
@@ -50,6 +50,7 @@ export class CreateTaskFormService {
   newTitle = '';
   newWatchPath = '';
   newAgent: CliType = 'claude';
+  newSummary = '';
   newPrompt = '';
   newTargetState: string = TaskState.Preparation;
   newTaskType = 'chore';
@@ -70,7 +71,8 @@ export class CreateTaskFormService {
   /** Allowed manual-create lanes (everything before 3-progress). */
   static readonly ALLOWED_TARGET_STATES = [TaskState.Backlog, TaskState.Preparation, TaskState.Ready] as const;
 
-  readonly availableModels = signal<CliModelInfo[]>([]);
+  private readonly cachedModels = computed(() => this.catalogStore.cachedModelsFor(this.newCliType()));
+  readonly availableModels = computed(() => this.cachedModels() ?? []);
   readonly policySuggestion = signal<ModelRoutingRecommendation | null>(null);
   /** A policy suggestion is in flight; it may still replace the chip's model. */
   readonly suggestionPending = signal(false);
@@ -86,6 +88,14 @@ export class CreateTaskFormService {
   /** Fired after a successful createJob; shell listens to refresh the board. */
   private readonly submittedSubject = new Subject<{ jobId: string; watchPath: string; title: string }>();
   readonly submitted$: Observable<{ jobId: string; watchPath: string; title: string }> = this.submittedSubject.asObservable();
+
+  constructor() {
+    effect(() => {
+      if (!this.visible()) return;
+      const models = this.cachedModels();
+      untracked(() => this.applyCatalogueDefaults(models));
+    });
+  }
 
   /**
    * Whether a "+ Add task" button is allowed in the named lane. Lanes
@@ -163,7 +173,7 @@ export class CreateTaskFormService {
    * the card detail and promoted it. The agent is the stored default CLI.
    * Emits {@link submitted$} like the dialog, so the shell refreshes the board.
    */
-  createBacklogCard(draft: { watchPath: string; title: string; prompt: string; taskType: string }): Observable<{ jobId: string; watchPath: string }> {
+  createBacklogCard(draft: { watchPath: string; title: string; summary?: string; prompt: string; taskType: string }): Observable<{ jobId: string; watchPath: string }> {
     const cliType = readDefaultCliPref();
     return this.jobService.createJob({
       title: draft.title,
@@ -172,6 +182,7 @@ export class CreateTaskFormService {
       cliType,
       model: readDefaultModelPref(cliType).trim() || undefined,
       thinkingLevel: readDefaultThinkingLevelPref(cliType) || undefined,
+      summary: draft.summary,
       promptMarkdown: draft.prompt,
       targetState: TaskState.Backlog,
       taskType: draft.taskType,
@@ -288,6 +299,7 @@ export class CreateTaskFormService {
    */
   openPromotePlanning(payload: PromoteToCodingResponse, attachments: PendingAttachment[]): void {
     this.newTitle = payload.title;
+    this.newSummary = payload.summary ?? '';
     this.newPrompt = payload.promptMarkdown;
     this.newWatchPath = payload.watchPath;
     this.newMode = 'coding';
@@ -307,9 +319,7 @@ export class CreateTaskFormService {
     if (this.newCliType() === t) return;
     this.projectDefaultsRequest++;
     this.defaultsPending.set(false);
-    this.newCliType.set(t);
-    this.newModel.set(readDefaultModelPref(t));
-    this.newThinkingLevel.set(readDefaultThinkingLevelPref(t));
+    this.applyStoredRoute(t);
     this.modelSelectionExplicit.set(false);
     this.loadCreateModels(t);
     this.refreshPolicySuggestion();
@@ -339,8 +349,9 @@ export class CreateTaskFormService {
         this.defaultsPending.set(false);
         const project = projects.find(p => p.storageLocation === watchPath);
         if (!project) return;
-        if (project.cliDefault && (CLI_TYPES as readonly string[]).includes(project.cliDefault)) {
-          this.newCliType.set(project.cliDefault as CliType);
+        if (project.cliDefault && (CLI_TYPES as readonly string[]).includes(project.cliDefault)
+          && project.cliDefault !== this.newCliType()) {
+          this.applyStoredRoute(project.cliDefault as CliType);
         }
         if (project.modelDefault) {
           this.newModel.set(project.modelDefault);
@@ -389,15 +400,13 @@ export class CreateTaskFormService {
     if (ev.cliType === this.newCliType()) {
       this.newModel.set(ev.model);
       this.newThinkingLevel.set(ev.thinkingLevel);
+      if (this.visible()) this.applyCatalogueDefaults(this.cachedModels());
     }
   }
 
   /** Apply user's stored CLI default before showing the dialog. */
   applyStoredCliDefault(): void {
-    const t = readDefaultCliPref();
-    this.newCliType.set(t);
-    this.newModel.set(readDefaultModelPref(t));
-    this.newThinkingLevel.set(readDefaultThinkingLevelPref(t));
+    this.applyStoredRoute(readDefaultCliPref());
   }
 
   // ---------- close + submit ----------
@@ -408,6 +417,7 @@ export class CreateTaskFormService {
     this.defaultsPending.set(false);
     this.defaultsError.set(null);
     this.newTitle = '';
+    this.newSummary = '';
     this.newPrompt = '';
     this.newAgent = 'claude';
     this.newTaskType = 'chore';
@@ -419,7 +429,6 @@ export class CreateTaskFormService {
     this.newModel.set(readDefaultModelPref(this.newCliType()));
     this.newThinkingLevel.set(readDefaultThinkingLevelPref(this.newCliType()));
     this.modelSelectionExplicit.set(false);
-    this.availableModels.set([]);
     this.policySuggestion.set(null);
     this.suggestionPending.set(false);
     this.suggestionRequest++;
@@ -446,6 +455,7 @@ export class CreateTaskFormService {
       });
       return;
     }
+    this.applyCatalogueDefaults(this.cachedModels());
     const attachments = this.newAttachments;
     const title = this.newTitle.trim();
     const promptDraft = this.newPrompt.trim();
@@ -462,6 +472,7 @@ export class CreateTaskFormService {
       title,
       watchPath,
       agent: this.newCliType(),
+      summary: this.newSummary || undefined,
       promptMarkdown: initialPrompt,
       targetState: this.newTargetState,
       cliType: this.newCliType(),
@@ -502,39 +513,38 @@ export class CreateTaskFormService {
 
   // ---------- internal ----------
 
+  private applyStoredRoute(cliType: CliType): void {
+    this.newCliType.set(cliType);
+    this.newModel.set(readDefaultModelPref(cliType));
+    this.newThinkingLevel.set(readDefaultThinkingLevelPref(cliType));
+  }
+
   private loadCreateModels(cliType: CliType): void {
-    // ADR-0046: prefer the shared cache so the Create dialog renders the
-    // model dropdown synchronously when the user opens it.
-    if (this.catalogStore.hasFresh(cliType)) {
-      const models = [...this.catalogStore.modelsFor(cliType)];
-      this.availableModels.set(models);
-      this.applyCatalogueDefaults(models);
-      return;
+    this.applyCatalogueDefaults(this.cachedModels());
+    if (!this.catalogStore.hasFresh(cliType)) {
+      this.catalogStore.ensure(cliType).subscribe({ error: () => void 0 });
     }
-    this.catalogStore.ensure(cliType).subscribe({
-      next: (models) => {
-        if (cliType !== this.newCliType()) return;
-        const list = [...models];
-        this.availableModels.set(list);
-        this.applyCatalogueDefaults(list);
-      },
-      error: () => {
-        if (cliType === this.newCliType()) this.availableModels.set([]);
-      },
-    });
   }
 
   /**
    * AGT-3709: the chip names the model and thinking level the create request
    * sends. An empty field let the server pick one the chip never showed.
    */
-  private applyCatalogueDefaults(models: readonly CliModelInfo[]): void {
-    if (!this.newModel()) {
-      const def = models.find((m) => m.isDefault);
+  private applyCatalogueDefaults(models: readonly CliModelInfo[] | undefined): void {
+    if (!models) return;
+    const currentModel = this.newModel().trim();
+    const explicit = this.modelSelectionExplicit();
+    if (explicit && !currentModel) return;
+    if (!explicit && currentModel && !canUseAutomaticModel(models, currentModel)) {
+      this.newModel.set('');
+      this.newThinkingLevel.set(null);
+    }
+    if (!this.newModel().trim()) {
+      const def = models.find((m) => m.isDefault && m.available !== false);
       if (def) this.newModel.set(def.id);
     }
     if (!this.newThinkingLevel()) {
-      const selected = models.find((m) => m.id === this.newModel());
+      const selected = models.find((m) => m.id === this.newModel().trim());
       if (selected?.defaultThinkingLevel) this.newThinkingLevel.set(selected.defaultThinkingLevel);
     }
   }
@@ -566,10 +576,13 @@ export class CreateTaskFormService {
   private applyPolicySuggestion(): void {
     if (this.modelSelectionExplicit()) return;
     const suggestion = this.policySuggestion();
-    if (typeof suggestion?.model !== 'string' || !suggestion.model.trim()) return;
-    this.newModel.set(suggestion.model);
-    this.newThinkingLevel.set(suggestion.thinkingLevel ?? null);
-    this.applyCatalogueDefaults(this.availableModels());
+    const models = this.cachedModels();
+    const model = typeof suggestion?.model === 'string' ? suggestion.model.trim() : '';
+    if (model && canUseAutomaticModel(models, model)) {
+      this.newModel.set(model);
+      this.newThinkingLevel.set(suggestion?.thinkingLevel ?? null);
+    }
+    this.applyCatalogueDefaults(models);
   }
 
   private async uploadCreateAttachments(
@@ -636,6 +649,10 @@ export class CreateTaskFormService {
 
 const SUGGESTION_TIMEOUT_MS = 3000;
 const PROJECT_DEFAULTS_TIMEOUT_MS = 5000;
+
+function canUseAutomaticModel(models: readonly CliModelInfo[] | undefined, id: string): boolean {
+  return !models || models.some((model) => model.id === id && model.available !== false);
+}
 
 function readDefaultCliPref(): CliType {
   const stored = localStorage.getItem('defaultCliType') as CliType | null;

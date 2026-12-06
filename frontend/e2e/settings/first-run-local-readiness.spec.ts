@@ -47,7 +47,7 @@ test('fresh local checklist reaches Create sample card with a degraded runner an
 
   await page.goto('/#/workspace/settings/first-run');
   await expect(page.getByTestId('first-run-owner')).toHaveAttribute('data-state', 'ready');
-  await expect(page.getByTestId('first-run-owner')).toContainText('No owner sign-in is needed');
+  await expect(page.getByTestId('first-run-owner')).toContainText('The local profile opens without sign-in');
   await expect(page.getByTestId('first-run-providers')).toHaveAttribute('data-state', 'ready');
   await expect(page.getByTestId('first-run-host')).toHaveAttribute('data-state', 'ready');
   await expect(page.getByTestId('first-run-git')).toHaveAttribute('data-state', 'ready');

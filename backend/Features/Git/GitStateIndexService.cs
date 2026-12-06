@@ -72,6 +72,7 @@ public sealed class GitStateIndexService : BackgroundService
     private readonly GitStateIndexOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly Func<string, string> _settingsVersion;
+    private readonly Func<TaskInfo, bool>? _hasCurrentPassedReview;
     private readonly SemaphoreSlim _repoSlots;
     private readonly GitOriginStore? _originStore;
     private readonly Func<string, string?> _originRoot;
@@ -173,7 +174,7 @@ public sealed class GitStateIndexService : BackgroundService
                 var entries = project.PublishAutomation is null ? "" : string.Join(";",
                     project.PublishAutomation.OrderBy(pair => pair.Key, StringComparer.Ordinal)
                         .Select(pair => $"{pair.Key}={pair.Value}"));
-                return $"{project.IntegrationBranch}\0{entries}";
+                return $"{project.IntegrationBranch}\0{entries}\0{integrationStatus.PostMergeEvidenceVersion(projectName)}";
             },
             originStore,
             // Publish under the same root TaskIntegrationStatusService asks for.
@@ -191,7 +192,8 @@ public sealed class GitStateIndexService : BackgroundService
                 GitCardFactOptions.FromConfiguration(config),
                 logger,
                 TimeProvider.System,
-                files))
+                files),
+            hasCurrentPassedReview: integrationStatus.HasCurrentPassedReview)
     {
     }
 
@@ -210,7 +212,8 @@ public sealed class GitStateIndexService : BackgroundService
         GitFactStore? factStore = null,
         Func<string, IReadOnlyList<string>>? fingerprintBranches = null,
         string? producerId = null,
-        GitCardFactProducer? cardFacts = null)
+        GitCardFactProducer? cardFacts = null,
+        Func<TaskInfo, bool>? hasCurrentPassedReview = null)
     {
         _scanner = scanner;
         _watcher = watcher;
@@ -221,6 +224,7 @@ public sealed class GitStateIndexService : BackgroundService
         _options = options;
         _timeProvider = timeProvider;
         _settingsVersion = settingsVersion ?? (_ => "");
+        _hasCurrentPassedReview = hasCurrentPassedReview;
         _originStore = originStore;
         _originRoot = originRoot ?? (_ => null);
         _factStore = factStore;
@@ -628,10 +632,11 @@ public sealed class GitStateIndexService : BackgroundService
                         state.ProjectName);
                     config = SweepConfigUnavailable;
                 }
+                TaskInfo[] repoTasks;
                 string taskSignature;
                 try
                 {
-                    var repoTasks = allTasks.Where(task =>
+                    repoTasks = allTasks.Where(task =>
                         WatchPathComparison.PathsEqual(task.WatchPath, state.WatchPath)).ToArray();
                     taskSignature = CaptureTaskInputSignature(repoTasks, _projectionCache);
                 }
@@ -645,7 +650,12 @@ public sealed class GitStateIndexService : BackgroundService
                 if (Volatile.Read(ref state.LastErrorReason) is null
                     && refs == state.LastSweepSignature && config == state.LastSweepConfig
                     && _settingsVersion(state.ProjectName) == state.LastSettingsVersion
-                    && taskSignature == state.LastPublishedInput?.Tasks) continue;
+                    && taskSignature == state.LastPublishedInput?.Tasks)
+                {
+                    if (ParkedGateEvidenceReviewChanged(repoTasks))
+                        RequestRefreshCore(state, "gate-evidence-review");
+                    continue;
+                }
                 state.LastSweepSignature = refs;
                 state.LastSweepConfig = config;
                 RequestRefreshCore(state, "sweep");
@@ -653,6 +663,22 @@ public sealed class GitStateIndexService : BackgroundService
             finally { _repoSlots.Release(); }
         }
     }
+
+    private bool ParkedGateEvidenceReviewChanged(IReadOnlyCollection<TaskInfo> tasks)
+    {
+        if (_hasCurrentPassedReview is null) return false;
+        var escalated = tasks.Where(task => task.State == TaskStates.Escalated).ToArray();
+        if (escalated.Length == 0) return false;
+        var published = _projectionCache.ReadCacheOnly(escalated).Integration;
+        return escalated.Any(task => published.TryGetValue(task.TaskKey, out var status)
+            && ParkedGateEvidenceReviewChanged(task, status, _hasCurrentPassedReview));
+    }
+
+    internal static bool ParkedGateEvidenceReviewChanged(TaskInfo task, TaskIntegrationStatus published,
+        Func<TaskInfo, bool> hasCurrentPassedReview)
+        => task.State == TaskStates.Escalated
+            && published.Failure is { Code: AcceptedIntegrationFailureCodes.GateEvidenceUndecidable } failure
+            && failure.ReplayAvailable != hasCurrentPassedReview(task);
 
     /// <summary>
     /// AGT-3083: every capture the index pays for also refreshes the shared
@@ -728,6 +754,8 @@ public sealed class GitStateIndexService : BackgroundService
         await _repoSlots.WaitAsync().ConfigureAwait(false);
         var stopwatch = Stopwatch.StartNew();
         var spawns = 0;
+        var commands = "";
+        string? processFailure = null;
         (string Command, int Count, long Ms)? slowest = null;
         var run = new RunContext();
         try
@@ -740,7 +768,7 @@ public sealed class GitStateIndexService : BackgroundService
                 }
                 finally
                 {
-                    spawns = GitProcessTelemetry.CurrentTally()?.Spawns ?? 0;
+                    (spawns, commands, processFailure) = GitProcessTelemetry.CurrentRunEvidence();
                     slowest = GitProcessTelemetry.CurrentSlowestCommand();
                 }
             }
@@ -749,6 +777,7 @@ public sealed class GitStateIndexService : BackgroundService
         {
             _logger.LogWarning(ex, "git-index-run-failed repository={Repository} trigger={Trigger}", state.ProjectName, trigger);
             run.Outcome = "failed";
+            run.Error = ex.Message;
             var reason = ex is OperationCanceledException ? "timeout"
                 : ex is DirectoryNotFoundException ? "repository-unavailable"
                 : "refresh-failed";
@@ -760,9 +789,12 @@ public sealed class GitStateIndexService : BackgroundService
             stopwatch.Stop();
             _repoSlots.Release();
             var elapsedMs = stopwatch.ElapsedMilliseconds;
+            var report = new GitIndexRunReport(state.ProjectName, trigger, run.Outcome, spawns,
+                elapsedMs, run.ConfigCaptured, run.Attempted?.Version, commands, processFailure, run.Error);
             _logger.LogInformation(
-                "git-index-run repository={Repository} spawns={Spawns} ms={ElapsedMs} trigger={Trigger} outcome={Outcome}",
-                state.ProjectName, spawns, elapsedMs, trigger, run.Outcome);
+                "git-index-run repository={Repository} spawns={Spawns} ms={ElapsedMs} trigger={Trigger} outcome={Outcome} inputVersion={InputVersion} commands=[{Commands}] processFailure={ProcessFailure} error={Error}",
+                report.ProjectName, report.Spawns, report.ElapsedMs, report.Trigger, report.Outcome,
+                report.InputVersion, report.Commands, report.ProcessFailure, report.Error);
             if (elapsedMs >= _options.SlowRunWarnMs.TotalMilliseconds)
             {
                 _logger.LogWarning(
@@ -772,8 +804,7 @@ public sealed class GitStateIndexService : BackgroundService
             RecordRunHealth(state, run.Outcome, spawns, slowest);
             try
             {
-                RunCompleted?.Invoke(new GitIndexRunReport(state.ProjectName, trigger, run.Outcome, spawns,
-                    elapsedMs, run.ConfigCaptured));
+                RunCompleted?.Invoke(report);
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
@@ -871,8 +902,8 @@ public sealed class GitStateIndexService : BackgroundService
             _logger.LogWarning(
                 "git-index-repository-degraded repository={Repository} lookup={Lookup} reason={Reason} detail={Detail}",
                 state.ProjectName, failure.Lookup, failure.ReasonCode, failure.Detail);
-            var retry = RecordFailure(state, "repository-degraded",
-                $"{failure.Lookup}: {failure.ReasonCode}: {failure.Detail}", input);
+            run.Error = $"{failure.Lookup}: {failure.ReasonCode}: {failure.Detail}";
+            var retry = RecordFailure(state, "repository-degraded", run.Error, input);
             if (retry > 0) _ = RetryAfterBackoffAsync(state, retry);
             return "degraded";
         }
@@ -1297,6 +1328,7 @@ public sealed class GitStateIndexService : BackgroundService
         public RepoInput? Attempted;
         public bool ConfigCaptured;
         public string Outcome = "failed";
+        public string? Error;
     }
 
     private sealed record RepoInput(string RepositoryPath, GitRefSignature Refs, string RefFingerprint,
@@ -1325,7 +1357,7 @@ public sealed record GitStateRepositoryStatus(
 
 /// <summary>One finished index run, for tests and diagnostics.</summary>
 internal sealed record GitIndexRunReport(string ProjectName, string Trigger, string Outcome, int Spawns,
-    long ElapsedMs, bool ConfigCaptured);
+    long ElapsedMs, bool ConfigCaptured, string? InputVersion, string Commands, string? ProcessFailure, string? Error);
 
 /// <summary>Tunable knobs for <see cref="GitStateIndexService"/>, all with safe defaults.</summary>
 public sealed record GitStateIndexOptions(

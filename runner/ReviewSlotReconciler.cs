@@ -1,4 +1,5 @@
 using AgentStudio.TaskServer.Contracts;
+using AgentRunner.WorkContainers;
 
 namespace AgentRunner;
 
@@ -87,11 +88,7 @@ internal static class ReviewSlotRecoveryPolicy
             reason = $"review attempt is server-side status '{serverAttempt.Status}'";
             return false;
         }
-        if (!string.Equals(serverAttempt.AttemptId, localAttempt.AttemptId, StringComparison.Ordinal)
-            || !string.Equals(serverAttempt.SubjectId, localAttempt.SubjectId, StringComparison.Ordinal)
-            || serverAttempt.Fence != lease.Fence
-            || !string.Equals(serverAttempt.ExecutorId, lease.ExecutorId, StringComparison.Ordinal)
-            || !string.Equals(serverAttempt.HostId, lease.HostId, StringComparison.Ordinal))
+        if (!MatchesFence(localAttempt, lease, serverAttempt))
         {
             reason = "server-side review authority does not match the persisted lease";
             return false;
@@ -105,6 +102,10 @@ internal static class ReviewSlotRecoveryPolicy
         reason = "server-side review attempt and unexpired persisted lease match";
         return true;
     }
+
+    internal static bool MatchesFence(ReviewAttemptDto local, ReviewLeaseDto lease, ReviewAttemptDto remote)
+        => remote.AttemptId == local.AttemptId && remote.SubjectId == local.SubjectId
+            && remote.Fence == lease.Fence && remote.ExecutorId == lease.ExecutorId && remote.HostId == lease.HostId;
 }
 
 /// <summary>
@@ -131,7 +132,8 @@ internal sealed class ReviewSlotReconciler
         _state = state;
         _getAttempt = getAttempt;
         _observeProcess = observeProcess ?? ObserveProcess;
-        _hasDurableResult = hasDurableResult ?? DurableReviewProcess.HasCompleted;
+        _hasDurableResult = hasDurableResult ?? (slot => DurableReviewProcess.HasCompleted(slot)
+            || WorkContainerResultSpool.For(slot).OwnsAttempt);
         _log = log ?? (_ => { });
     }
 
@@ -154,6 +156,7 @@ internal sealed class ReviewSlotReconciler
             var slot = await RecoverLaunchingIdentityAsync(persisted, shutdown);
             var process = _observeProcess(slot);
             var hasDurableResult = _hasDurableResult(slot);
+            var containerSpool = WorkContainerResultSpool.For(slot);
             var createdAt = slot.CreatedAtUtc
                             ?? slot.Claim.Attempt?.CreatedAt
                             ?? slot.UpdatedAtUtc;
@@ -163,11 +166,30 @@ internal sealed class ReviewSlotReconciler
 
             bool? leaseValid = null;
             var reason = process.Reason;
-            if (!process.Live && !exceedsMaximumDormantAge)
+            var holdsGrant = slot.Claim.PhysicalGrant?.Limits is not null;
+            if (containerSpool.OwnsAttempt || (!process.Live && (!exceedsMaximumDormantAge || holdsGrant)))
             {
                 try
                 {
                     var serverAttempt = await _getAttempt(slot.AttemptId, shutdown);
+                    var acceptedContainerReport = serverAttempt?.Status == "reported" && containerSpool.OwnsAttempt;
+                    if ((holdsGrant || acceptedContainerReport) && serverAttempt is not null
+                        && ReviewSlotRecoveryPolicy.MatchesFence(slot.Claim.Attempt!, slot.Claim.Lease!, serverAttempt)
+                        && (serverAttempt.Status is "reported" or "process-unknown"
+                            || (serverAttempt.Status == "leased" && !containerSpool.OwnsAttempt && slot.Claim.Lease!.ExpiresAt <= utcNow)))
+                    {
+                        var cleanup = serverAttempt.Status == "reported" || containerSpool.OwnsAttempt || !hasDurableResult;
+                        if (cleanup) slot = _state.Save(slot with { Phase = "report-accepted" });
+                        continuations.Add(new(slot, ReviewSlotContinuationKind.Reattach,
+                            cleanup ? "fenced physical cleanup pending" : "durable review result requires fence recovery"));
+                        continue;
+                    }
+                    if (containerSpool.OwnsAttempt && serverAttempt is { Status: "leased" }
+                        && ReviewSlotRecoveryPolicy.MatchesFence(slot.Claim.Attempt!, slot.Claim.Lease!, serverAttempt))
+                    {
+                        continuations.Add(new(slot, ReviewSlotContinuationKind.Reattach, "persisted container custody"));
+                        continue;
+                    }
                     leaseValid = ReviewSlotRecoveryPolicy.LeaseMatches(
                         slot,
                         serverAttempt,
@@ -188,10 +210,18 @@ internal sealed class ReviewSlotReconciler
                 }
             }
 
+            // A container handle always goes through exact renewal or fenced
+            // cleanup. The process age and relaunch policy applies to workers.
+            if (containerSpool.OwnsAttempt && leaseValid is null)
+            {
+                continuations.Add(new(slot, ReviewSlotContinuationKind.Reattach, reason));
+                continue;
+            }
+
             var action = ReviewSlotRecoveryPolicy.Decide(
                 process.Live,
                 hasDurableResult,
-                exceedsMaximumDormantAge,
+                exceedsMaximumDormantAge && !holdsGrant,
                 leaseValid,
                 DurableReviewProcess.CanRelaunch(slot));
             switch (action)
@@ -215,17 +245,20 @@ internal sealed class ReviewSlotReconciler
                         process.Reason));
                     break;
                 case ReviewSlotRecoveryAction.PurgeInvalidAuthority:
-                    await MarkCleanedAndDeleteAsync(slot, reason, shutdown);
-                    purged++;
+                    if (await MarkCleanedAndDeleteAsync(slot, reason, shutdown)) purged++;
+                    else deferred++;
                     break;
                 case ReviewSlotRecoveryAction.PurgeAged:
-                    await MarkCleanedAndDeleteAsync(
+                    if (await MarkCleanedAndDeleteAsync(
                         slot,
                         $"record age {Math.Max(0, dormantAge.TotalHours):0.0}h exceeded " +
                         $"the {MaximumDormantAge.TotalHours:0}h dormant limit",
-                        shutdown);
-                    purged++;
-                    agedPurged++;
+                        shutdown))
+                    {
+                        purged++;
+                        agedPurged++;
+                    }
+                    else deferred++;
                     break;
                 case ReviewSlotRecoveryAction.Defer:
                     deferred++;
@@ -262,8 +295,14 @@ internal sealed class ReviewSlotReconciler
         return slot with { AdoptionFailure = reason };
     }
 
-    private async Task MarkCleanedAndDeleteAsync(PersistedReviewSlot slot, string reason, CancellationToken ct)
+    private async Task<bool> MarkCleanedAndDeleteAsync(PersistedReviewSlot slot, string reason, CancellationToken ct)
     {
+        if (WorkContainerResultSpool.For(slot).IsPending)
+            await WorkContainerExecutor.RecoverPendingResultAsync(
+                Path.GetDirectoryName(_state.Root)!, WorkResultOwner.From(slot),
+                slot.Claim.Subject!.ExpectedResultSha, ct, abandon: true);
+        if (!WorkerCgroup.TryReleaseReviewFor(slot.WorkerDirectory, slot.Claim.PhysicalGrant, _log, out _))
+            return false;
         try
         {
             slot = _state.Save(slot with
@@ -282,6 +321,7 @@ internal sealed class ReviewSlotReconciler
         {
             _state.Delete(slot);
         }
+        return true;
     }
 
     private static ReviewProcessObservation ObserveProcess(PersistedReviewSlot slot)

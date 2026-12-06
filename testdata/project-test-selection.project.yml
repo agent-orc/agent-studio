@@ -10,26 +10,26 @@ commands:
     - bash scripts/check-release-build.sh
     - bash scripts/npm-frontend.sh run build
   test:
+    - node tools/studio-op/tools-contract.mjs
     - dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+    # AGT-4641: tests that may take their test host down run in their own process.
+    - dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
     - dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
+    - dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
     - bash scripts/npm-frontend.sh run test:ci
     - node scripts/check-public-docs.mjs
   lint:
     - bash scripts/npm-frontend.sh run lint
 testSuites:
-  - id: docs-check
-    category: routine
-    expectedDurationSeconds: 10
-    command: node scripts/check-public-docs.mjs
-  # Base suites run in full routine windows. Affected windows use only the
-  # suites selected by testSelection. Together the base suites must finish
+  # Base suites run in full routine windows. Affected windows use the suites
+  # selected by testSelection. Together the base suites must finish
   # within about ten minutes on the run host. How to choose them: see
   # "Base suite" in docs/system/domains/pipeline.md.
   - id: backend-base
     category: base
     expectedDurationSeconds: 90
-    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard|FullyQualifiedName~TransitionDecisionBoundaryTests|FullyQualifiedName~MonolithDecisionBoundaryTests|FullyQualifiedName~LocalStateStartupTests|FullyQualifiedName~TaskListProjectFilterEndpointTests|FullyQualifiedName~IntegrationReleaseServiceTests)"
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "(Category!=MachineBound)&(FullyQualifiedName~.Architecture.|Category=Guard|FullyQualifiedName~TransitionDecisionBoundaryTests|FullyQualifiedName~MonolithDecisionBoundaryTests|FullyQualifiedName~LocalStateStartupTests|FullyQualifiedName~TaskListProjectFilterEndpointTests|FullyQualifiedName~IntegrationReleaseServiceTests|FullyQualifiedName~TestEnvelopeCanaryTests)"
   - id: frontend-unit-base
     category: base
     expectedDurationSeconds: 210
@@ -38,12 +38,20 @@ testSuites:
     category: base
     expectedDurationSeconds: 300
     command: bash scripts/base-product-start.sh
+  - id: tools-contract
+    category: routine
+    expectedDurationSeconds: 30
+    command: node tools/studio-op/tools-contract.mjs
   - id: backend-routine
     category: routine
     expectedDurationSeconds: 1440
     # Measured on the gate host, see "Sharded test suites in the gate" in docs/system/domains/pipeline.md.
     shards: 4
     command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: backend-isolated-routine
+    category: routine
+    expectedDurationSeconds: 30
+    command: dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
   - id: runner-routine
     category: routine
     expectedDurationSeconds: 90
@@ -52,6 +60,10 @@ testSuites:
     category: routine
     expectedDurationSeconds: 150
     command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
+  - id: orchestrator-engine-routine
+    category: routine
+    expectedDurationSeconds: 10
+    command: dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
   # Coverage runs outside review gates (Dossier test-acceleration B11): the
   # collector made the same backend tests 1.7-2.5x slower on agent-runner-01.
   - id: backend-coverage
@@ -79,36 +91,60 @@ testSuites:
     category: machine-bound
     expectedDurationSeconds: 900
     command: bash scripts/npm-frontend.sh run e2e
+  # Run only on a quiet measurement host. Real host-start medians are sensitive
+  # to fleet load; routine and review commands above exclude MachineBound.
+  - id: backend-instance-startup-cost
+    category: machine-bound
+    expectedDurationSeconds: 300
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~BatchGateHostStartupCostTests|FullyQualifiedName~BatchGateStartupCostTests)"
+  - id: backend-process-proofs
+    category: machine-bound
+    expectedDurationSeconds: 300
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~RunnerCredentialRenewalEndToEndTests|FullyQualifiedName~GitStaleLockGuardTests)"
+  - id: backend-bus-cold-load-and-git-inventory
+    category: machine-bound
+    expectedDurationSeconds: 60
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter "Category=MachineBound&(FullyQualifiedName~AgentMessageBusStoreTests.HighVolume_TenThousandMessages_ColdLoadBenchmark|FullyQualifiedName~GitStaleLockGuardTests)"
   - id: task-switch-workstation-budget
     category: machine-bound
     expectedDurationSeconds: 5400
     command: bash scripts/npm-frontend.sh run e2e:task-switch-budget
+  - id: docs-check
+    category: routine
+    expectedDurationSeconds: 10
+    command: node scripts/check-public-docs.mjs
 # Shared by review, batch, integration and affected merge-window gates.
 # Build/lint indices address commands above, starting at zero. Unknown paths
 # and * rows select the full inventory. Keep the inventory guard green.
 testSelection:
+  - paths: [tools/studio-op/, frontend/package.json, frontend/package-lock.json]
+    suites: [tools-contract]
   - paths: [frontend/]
     suites: [frontend-unit]
     build: [2]
     lint: [0]
     prepare: [bash scripts/npm-frontend.sh ci --prefer-offline]
-  - paths: [backend/, backend.Tests/]
-    suites: [backend-routine]
+  - paths: [backend/, backend.Tests/, backend.Isolated.Tests/]
+    suites: [backend-routine, backend-isolated-routine]
     build: [0, 1]
     prepare: [dotnet restore agent-taskboard.sln --locked-mode]
   - paths: [runner/, runner.Tests/]
-    suites: [backend-routine, runner-routine, task-server-routine]
+    suites: [backend-routine, backend-isolated-routine, runner-routine, task-server-routine, orchestrator-engine-routine]
     build: [0, 1]
     prepare: [dotnet restore agent-taskboard.sln --locked-mode]
   - paths: [task-server/, task-server.Tests/]
-    suites: [backend-routine, task-server-routine]
+    suites: [backend-routine, backend-isolated-routine, task-server-routine, orchestrator-engine-routine]
+    build: [0, 1]
+    prepare: [dotnet restore agent-taskboard.sln --locked-mode]
+  - paths: [orchestrator-engine/, orchestrator-engine.Tests/]
+    suites: [backend-routine, backend-isolated-routine, orchestrator-engine-routine]
     build: [0, 1]
     prepare: [dotnet restore agent-taskboard.sln --locked-mode]
   - paths: [docs/, README.md, ROADMAP.md, CHANGELOG.md, AGENTS.md, CLAUDE.md, GEMINI.md]
     suites: [docs-check]
   # Shared contracts, build tooling and sources without a separately declared
   # routine suite keep the conservative full inventory.
-  - paths: [.agent-studio/, .agents/, contracts/, orchestration-decisions/, cli-hosting/, retention/, testsupport/, tools/, scripts/, setup/, setup.Tests/, orchestrator-engine/, orchestrator-engine.Tests/, operations-server/, operations-server.Tests/, operations-agent/, studio-bff/, update-service/, demo-replay-runner/, demo-replay-runner.Tests/, retention.Tests/, project-templates/, prompts/, agent-rules/, companion/, deploy/, testdata/]
+  - paths: [.agent-studio/, .agents/, contracts/, orchestration-decisions/, cli-hosting/, retention/, testsupport/, tools/, scripts/, scenarios/, setup/, setup.Tests/, operations-server/, operations-server.Tests/, operations-agent/, studio-bff/, update-service/, demo-replay-runner/, demo-replay-runner.Tests/, retention.Tests/, project-templates/, prompts/, agent-rules/, companion/, deploy/, testdata/]
     suites: ['*']
 cachePaths:
   - frontend/node_modules

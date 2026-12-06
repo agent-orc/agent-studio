@@ -29,6 +29,9 @@
   </Target>
 
   <ItemGroup>
+    <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" Version="0.2.510501" />
+    <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" Version="3.1.21" />
+    <PackageReference Include="TokenEconomy" Version="[0.3.9]" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.9" />
     <PackageReference Include="SQLitePCLRaw.lib.e_sqlite3" Version="3.53.3" />
     <ProjectReference Include="..\contracts\TaskServer.Contracts\TaskServer.Contracts.csproj" />
@@ -47,6 +50,8 @@
          the ArchitectureBoundaryTests project-reference allowlist. -->
     <EmbeddedResource Include="..\backend\Policies\model-routing-policy.v1.json"
                       Link="Policies\model-routing-policy.v1.json" />
+    <EmbeddedResource Include="..\backend\Policies\personas\*.persona.json"
+                      LogicalName="MagazineCatalogue.%(Filename)" />
     <!-- I9 executes the reviewed runbook catalogue itself; steps are allowlisted opcodes. -->
     <EmbeddedResource Include="..\docs\credentials-and-logins\runbooks.json"
                       Link="CredentialRunbooks\runbooks.json"
@@ -67,6 +72,7 @@
   </Target>
 
   <ItemGroup>
+    <ProjectReference Include="../cli-hosting/AgentStudio.CliHosting.csproj" />
     <ProjectReference Include="../orchestration-decisions/Orchestration.Decisions.csproj" />
   </ItemGroup>
 </Project>

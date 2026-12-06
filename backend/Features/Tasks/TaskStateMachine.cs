@@ -48,6 +48,8 @@ public class TaskStateMachine
     private readonly AgentStudio.Pipeline.TaskGateCancellationRegistry? _gateCancellation;
     private readonly TaskMutationService? _mutations;
     private readonly bool _guardedDelivery;
+    private readonly CliRouter? _cliRouter;
+    private readonly AgentStudio.Pipeline.BatchGateStore? _batchStore;
 
     public TaskStateMachine(
         TaskScannerService scanner,
@@ -61,7 +63,9 @@ public class TaskStateMachine
         IConfiguration? configuration = null,
         AgentStudio.Runner.AttemptAuthorityService? attemptAuthority = null,
         AgentStudio.Pipeline.TaskGateCancellationRegistry? gateCancellation = null,
-        TaskMutationService? mutations = null)
+        TaskMutationService? mutations = null,
+        CliRouter? cliRouter = null,
+        AgentStudio.Pipeline.BatchGateStore? batchStore = null)
     {
         _scanner = scanner;
         _logger = logger;
@@ -77,6 +81,8 @@ public class TaskStateMachine
         _attemptAuthority = attemptAuthority;
         _gateCancellation = gateCancellation;
         _mutations = mutations;
+        _cliRouter = cliRouter;
+        _batchStore = batchStore;
         _guardedDelivery = configuration?.GetValue("DeliveryChain:Guarded", true) ?? true;
     }
 
@@ -139,7 +145,10 @@ public class TaskStateMachine
         Func<TaskInfo, MoveJobOutcome?>? beforeMove = null,
         DateTime? expectedSourceEnteredLaneAt = null,
         long? expectedSourceTaskJsonWriteTicks = null,
-        AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null)
+        AgentStudio.Dispatch.DispatchRecutArchivePermit? recutArchive = null,
+        string? operationId = null,
+        Func<TaskInfo, IDisposable?>? acquireMoveGuard = null,
+        IReadOnlyDictionary<string, object>? acceptedResearchFields = null)
     {
         if (!TaskStates.All.Contains(targetState))
             return new MoveJobOutcome(MoveJobStatus.Failure, $"Invalid state: {targetState}");
@@ -150,9 +159,15 @@ public class TaskStateMachine
         // writer moves between those enumerations.
         using var requestedPathLock = string.IsNullOrWhiteSpace(watchPath)
             ? null
-            : _laneMutex.Acquire(watchPath);
+            : acceptedResearchFields is null
+                ? _laneMutex.Acquire(watchPath)
+                : _laneMutex.TryAcquireStrict(watchPath);
+        if (acceptedResearchFields is not null && requestedPathLock is null)
+            return new MoveJobOutcome(MoveJobStatus.DirectoryLocked, "The card is moving. Retry the Magazine review transition.");
         var info = FindJobForLaneMutation(jobId, watchPath);
         if (info == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
+        if (!AgentStudio.Runner.MonolithTransitionAdapter.AssignmentAllowsLane(info.CreationSource, targetState))
+            return new MoveJobOutcome(MoveJobStatus.Failure, AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal);
         if (DecisionGuardApplies(info, targetState)
             && DecisionLaneGuard.Refusal(info, targetState, _scanner.GetReferenceIndex(), decisionReopenPermit) is { } refusal)
             return new MoveJobOutcome(MoveJobStatus.Failure, refusal);
@@ -176,6 +191,8 @@ public class TaskStateMachine
             ? FindJobForLaneMutation(jobId, watchPath)
             : info;
         if (recheck == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
+        if (!AgentStudio.Runner.MonolithTransitionAdapter.AssignmentAllowsLane(recheck.CreationSource, targetState))
+            return new MoveJobOutcome(MoveJobStatus.Failure, AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal);
         if (DecisionGuardApplies(recheck, targetState)
             && DecisionLaneGuard.Refusal(recheck, targetState, _scanner.GetReferenceIndex(), decisionReopenPermit) is { } recheckRefusal)
             return new MoveJobOutcome(MoveJobStatus.Failure, recheckRefusal);
@@ -246,6 +263,10 @@ public class TaskStateMachine
                 return new MoveJobOutcome(MoveJobStatus.Failure, ArchiveOverrideActorPolicy.Refusal);
         }
 
+        using var moveGuard = acquireMoveGuard?.Invoke(recheck);
+        if (acquireMoveGuard is not null && moveGuard is null)
+            return new MoveJobOutcome(MoveJobStatus.SourceStateMismatch, "The attempt changed before the lane move.");
+
         // The admission guard has accepted the move. Keep the result write
         // inside the lane lock so a failed write leaves the source lane intact.
         if (beforeMove?.Invoke(recheck) is { } resultFailure)
@@ -301,7 +322,8 @@ public class TaskStateMachine
                         "escalation-diagnostic key={Key} from={From} to={To} stack={Stack}",
                         key, recheck.State, targetState, Environment.StackTrace);
 
-                var result = TaskLayoutTransition.ChangeState(recheck.WatchPath, key, targetState, _logger);
+                var result = TaskLayoutTransition.ChangeState(recheck.WatchPath, key, targetState, _logger,
+                    targetState == TaskStates.Ready ? operationId : null, acceptedResearchFields);
                 if (result.Location == null) return new MoveJobOutcome(MoveJobStatus.NotFound);
                 if (result.Changed)
                 {
@@ -310,7 +332,7 @@ public class TaskStateMachine
                         TaskJsonFile.RemoveField(recheck.FolderPath, "completionClaim", _logger);
                     ClearIncompatiblePhase(recheck.FolderPath, targetState, recheck.State);
                     RecordLaneChange(recheck.FolderPath, recheck.State, targetState, cause, authorityWrite, reason,
-                        transitionCause, transitionDetail);
+                        transitionCause, transitionDetail, operationId);
                     RecordParkedBlocker(recheck.FolderPath, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
                     _scanner.InvalidateCache();
                     _scanner.PublishCoreFromFolder(recheck.FolderPath, recheck.WatchPath, recheck.ProjectName, targetState);
@@ -373,6 +395,8 @@ public class TaskStateMachine
         var endCoreMove = _scanner.BeginCoreMove(recheck);
         try
         {
+            if (!StageLegacyReadyMove(recheck, targetState, operationId))
+                return new MoveJobOutcome(MoveJobStatus.Failure, "Could not record the correlated Ready move.");
             var moveFailure = MoveDirectoryWithRetry(
                 recheck.FolderPath,
                 targetDir,
@@ -381,18 +405,23 @@ public class TaskStateMachine
                 targetState);
             if (moveFailure != null) return moveFailure with { NewFolderPath = null };
 
-            TaskJsonFile.UpdateField(targetDir, "state", targetState, _logger);
+            var stagedResearchMetadata = acceptedResearchFields is { Count: > 0 };
+            if (stagedResearchMetadata)
+                WriteLegacyLaneMetadata(targetDir, targetState, acceptedResearchFields!);
+            else
+                TaskJsonFile.UpdateField(targetDir, "state", targetState, _logger);
             // Lane-entry sort anchor: the task just entered targetState, so
             // re-stamp its entry time. Drives the lane-entry default sort
             // (newest entry on top). Migration paths deliberately skip this.
-            TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", DateTime.UtcNow.ToString("o"), _logger);
+            if (!stagedResearchMetadata)
+                TaskJsonFile.UpdateField(targetDir, "enteredLaneAt", DateTime.UtcNow.ToString("o"), _logger);
             if (recheck.State == TaskStates.Completed && targetState != TaskStates.Archive)
                 TaskJsonFile.RemoveField(targetDir, "completionClaim", _logger);
             ClearIncompatiblePhase(targetDir, targetState, recheck.State);
             // T2b: write the lane-change ledger row to the *new* folder (the
             // source folder is gone after the move above).
             RecordLaneChange(targetDir, recheck.State, targetState, cause, authorityWrite, reason,
-                transitionCause, transitionDetail);
+                transitionCause, transitionDetail, operationId);
             RecordParkedBlocker(targetDir, recheck.State, targetState, cause, reason, transitionCause, transitionDetail);
             // Keep the canonical id in lockstep with the (possibly suffixed)
             // folder name so FindJob resolves the moved folder immediately,
@@ -420,6 +449,38 @@ public class TaskStateMachine
             return new MoveJobOutcome(MoveJobStatus.Failure, ex.Message);
         }
         finally { endCoreMove(); }
+    }
+
+    internal const string ReadyOperationField = "readyMoveOperationId";
+    private const string StagedReadyOperationField = "stagedReadyMoveOperationId";
+
+    internal static bool HasCorrelatedReadyMove(TaskInfo card, string operationId, ILogger logger)
+    {
+        if (TaskJsonFile.TryReadStringField(card.FolderPath, ReadyOperationField, logger, out var committed)
+            && committed == operationId) return true;
+        // In the legacy layout, the Ready directory is the commit point.
+        return Path.GetFileName(Path.GetDirectoryName(card.FolderPath)) == TaskStates.Ready
+            && TaskJsonFile.TryReadStringField(card.FolderPath, StagedReadyOperationField, logger, out var staged)
+            && staged == operationId;
+    }
+
+    private bool StageLegacyReadyMove(TaskInfo source, string target, string? operationId)
+    {
+        if (source.State != TaskStates.Ready && target != TaskStates.Ready) return true;
+        if (!TaskJsonFile.TryReadStringField(source.FolderPath, StagedReadyOperationField, _logger, out var staged))
+            return false;
+        if (source.State == TaskStates.Ready)
+        {
+            if (string.IsNullOrEmpty(staged)) return true;
+            // Retain the completed rename's identity before leaving Ready.
+            return TaskJsonFile.UpdateFields(source.FolderPath, new Dictionary<string, object>
+            {
+                [ReadyOperationField] = staged,
+                [StagedReadyOperationField] = string.Empty,
+            }, _logger);
+        }
+        if (operationId is null && string.IsNullOrEmpty(staged)) return true;
+        return TaskJsonFile.UpdateField(source.FolderPath, StagedReadyOperationField, operationId ?? string.Empty, _logger);
     }
 
     // Keep the registry and the lane mutation atomic with respect to reopen.
@@ -451,7 +512,22 @@ public class TaskStateMachine
         return true;
     }
 
-    private TaskInfo? FindJobForLaneMutation(string jobId, string? watchPath)
+    // Legacy cards commit the lane with a directory rename. Finish the
+    // accompanying metadata in one write, including on restart recovery.
+    internal bool WriteLegacyLaneMetadata(string folder, string targetState,
+        IReadOnlyDictionary<string, object> transitionFields)
+    {
+        if (!string.Equals(Path.GetFileName(Path.GetDirectoryName(folder)), targetState, StringComparison.Ordinal))
+            return false;
+        var fields = new Dictionary<string, object>(transitionFields)
+        {
+            ["state"] = targetState,
+            ["enteredLaneAt"] = DateTime.UtcNow.ToString("o"),
+        };
+        return TaskJsonFile.UpdateFields(folder, fields, _logger);
+    }
+
+    internal TaskInfo? FindJobForLaneMutation(string jobId, string? watchPath)
     {
         if (!string.IsNullOrWhiteSpace(watchPath)
             && string.Equals(Path.GetFileName(jobId), jobId, StringComparison.Ordinal)
@@ -496,16 +572,17 @@ public class TaskStateMachine
         string? transitionCause = null,
         string? transitionDetail = null,
         string? expectedSourceState = null,
-        bool beforePendingIntents = false)
+        bool beforePendingIntents = false, string? operationId = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) return 0;
 
+        if (operationId is not null && info.State != expectedSourceState) return 0;
         if (info.State != TaskStates.Ready)
         {
             var moved = MoveJob(jobId, TaskStates.Ready, watchPath, cause,
                 expectedSourceState: expectedSourceState,
-                transitionCause: transitionCause, transitionDetail: transitionDetail);
+                transitionCause: transitionCause, transitionDetail: transitionDetail, operationId: operationId);
             if (moved.Status != MoveJobStatus.Success) return 0;
         }
 
@@ -803,26 +880,60 @@ public class TaskStateMachine
     }
 
     public bool DeleteJob(string jobId, string? watchPath = null)
+        => DeleteJobChecked(jobId, watchPath).Status == DeleteJobStatus.Success;
+
+    /// <summary>
+    /// Hard deletion is for unstarted drafts only. Work with execution or
+    /// delivery evidence must use the guarded archive path, which retains the
+    /// evidence and owns discard permissions, written reasons and approvals.
+    /// </summary>
+    public DeleteJobOutcome DeleteJobChecked(string jobId, string? watchPath = null)
     {
         var info = _scanner.FindJob(jobId, watchPath);
-        if (info != null)
-        {
-            // F21: serialise with concurrent lane writers (move, archive,
-            // dead-letter) so we cannot delete a folder a peer thread is in
-            // the middle of renaming.
-            using var _ = _laneMutex.Acquire(info.WatchPath);
-            var recheck = _scanner.FindJob(jobId, watchPath);
-            if (recheck == null) return false;
-            // F21: a peer lane-writer may have moved the job while we waited
-            // on the mutex. Deleting it at its NEW location would let both
-            // writers report success (lost update: the mover believes the
-            // card now lives in the target lane). The delete targeted the
-            // folder resolved before the wait — if the job no longer lives
-            // there, fail cleanly and let the caller re-issue.
-            if (!WatchPathComparison.PathsEqual(recheck.FolderPath, info.FolderPath)) return false;
+        if (info is null) return new(DeleteJobStatus.NotFound);
 
-            try
+        // Deletion orders itself against the admission of this card only, not
+        // behind the process-wide ClaimGate that every claim, completion and
+        // operator move of every project holds. A local pickup moves to
+        // Progress under the lane mutex. A remote claim or lease acquire holds
+        // the card's admission mark from its selection until the card is in
+        // Progress; the attempt authority below then shows the run.
+        try
+        {
+            using var lane = _laneMutex.TryAcquireStrict(info.WatchPath, DeleteLaneWait);
+            if (lane is null)
+                return new(DeleteJobStatus.Conflict, "card-delete-busy", "The card's lane is busy. Retry deletion later.");
+            lock (TaskJsonFile.SyncRoot(info.FolderPath))
             {
+                using var admission = LeaseEndpoints.TryEnterCardAdmission(info, "deletion", out var admittedBy);
+                if (admission is null)
+                    return new(DeleteJobStatus.Conflict, "card-delete-busy",
+                        $"Run admission of this card is in progress ({admittedBy}). Retry deletion later.");
+                var recheck = FindJobForLaneMutation(jobId, watchPath);
+                if (recheck is null) return new(DeleteJobStatus.NotFound);
+                if (!WatchPathComparison.PathsEqual(recheck.FolderPath, info.FolderPath))
+                    return new(DeleteJobStatus.Conflict, "card-delete-changed", "The card moved. Reload it before deleting.");
+
+                // A published snapshot or a folder memo can precede the lock.
+                // Read the actual metadata and evidence under the deletion locks.
+                var entry = new WatchPathEntry { Path = recheck.WatchPath, Name = recheck.ProjectName };
+                recheck = _scanner.ScanJobFolder(recheck.FolderPath, entry, recheck.State, bypassMemo: true);
+                if (recheck is null) return new(DeleteJobStatus.NotFound);
+                // Flat storage keeps the same path across lane changes. Guard
+                // the lane generation and metadata stamp as well as the path.
+                if (recheck.State != info.State || recheck.EnteredLaneAt != info.EnteredLaneAt
+                    || recheck.TaskJsonWriteTicks != info.TaskJsonWriteTicks)
+                    return new(DeleteJobStatus.Conflict, "card-delete-changed", "The card changed. Reload it before deleting.");
+
+                var evidence = GetDeletionProtectionEvidence(recheck);
+                if (evidence is not null)
+                    return new(DeleteJobStatus.Conflict, "card-delete-protected",
+                        $"Hard deletion is limited to unstarted drafts. Evidence: {evidence}. "
+                        + "Stop active runs and wait for active batches. Retain work through the guarded archive move: "
+                        + $"POST /api/tasks/{Uri.EscapeDataString(jobId)}/move with targetState={TaskStates.Archive}; "
+                        + "discarding unintegrated work requires "
+                        + "project.cards.override and a usable written reason.");
+
                 Directory.Delete(recheck.FolderPath, true);
                 if (IsUnderFlatLayout(recheck.FolderPath))
                     TaskLayoutIndex.Rebuild(recheck.WatchPath, _logger);
@@ -830,16 +941,53 @@ public class TaskStateMachine
                 _scanner.RemoveCore(recheck);
                 _notifier?.PublishDeleted(recheck.ProjectName, recheck.Id, recheck.WatchPath);
                 ClearReviewPriorityOnExit(recheck, string.Empty);
-                return true;
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "Failed to delete job {JobId}", jobId);
-                return false;
+                return new(DeleteJobStatus.Success);
             }
         }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to delete job {JobId}", jobId);
+            return new(DeleteJobStatus.Failure, Message: "Card deletion failed.");
+        }
+    }
 
-        return false;
+    // Lane writes are short file moves; a longer wait means a wedged writer.
+    private static readonly TimeSpan DeleteLaneWait = TimeSpan.FromSeconds(5);
+
+    private string? GetDeletionProtectionEvidence(TaskInfo card)
+    {
+        if (card.State is not (TaskStates.Backlog or TaskStates.Preparation or TaskStates.Ready))
+            return $"lane {card.State}";
+        if (_cliRouter?.All.Any(cli => cli.GetExecution(card.TaskKey) is not null) == true)
+            return "local CLI execution";
+        // Both local and remote authority have used these identities. A past
+        // attempt is evidence too, including an attempt compacted to history.
+        if (_attemptAuthority is not null && new[] { card.Key, card.TaskKey, card.Id }
+            .Where(key => !string.IsNullOrWhiteSpace(key)).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Any(key => !_attemptAuthority.GetTaskProjection(key!).LegacyTask))
+            return "run attempt";
+        // Deletion ends membership regardless of the card's current lane, so
+        // inspect even a member whose lane was changed outside the batch path.
+        if (_batchStore is not null && new AgentStudio.Pipeline.ActiveBatchMemberGuard(_batchStore)
+            .Find(card with { State = TaskStates.AutoReview }, TaskStates.Archive) is not null)
+            return "active batch membership";
+        if (card.Commit is not null) return "task.json commit";
+        if (card.Commits.Count > 0) return "task.json commits";
+        if (card.CompletionClaim is not null) return "task.json completionClaim";
+        if (card.LastUsage is not null) return "task.json lastUsage";
+        if (!string.IsNullOrWhiteSpace(card.SessionName)) return "task.json sessionName";
+        if (card.SessionChain.Count > 0) return "task.json sessionChain";
+        var pickupLock = Path.Combine(card.FolderPath, AgentStudio.Runner.PickupLockFile.LockFileName);
+        if (File.Exists(pickupLock)) return Path.GetRelativePath(card.FolderPath, pickupLock);
+        var reviewSubject = AgentStudio.Pipeline.ReviewSubjectStore.PathFor(card.FolderPath);
+        if (File.Exists(reviewSubject)) return Path.GetRelativePath(card.FolderPath, reviewSubject);
+        if (AgentStudio.Pipeline.BatchGateOwnershipStore.Read(card.FolderPath) is not null)
+            return "batch gate ownership";
+        if (File.Exists(TaskPaths.CliOutputLog(card.FolderPath))) return "logs/cli-output.log";
+        if (File.Exists(TaskPaths.SessionEventsLog(card.FolderPath))) return "logs/session-events.jsonl";
+        if (File.Exists(Path.Combine(card.FolderPath, "status.md"))) return "status.md";
+        var result = TaskPaths.ResultArtifacts(card.FolderPath).FirstOrDefault();
+        return result is null ? null : Path.GetRelativePath(card.FolderPath, result);
     }
 
     /// <summary>
@@ -969,7 +1117,8 @@ public class TaskStateMachine
         AttemptWriteReference? authorityWrite = null,
         string? reason = null,
         string? transitionCause = null,
-        string? transitionDetail = null)
+        string? transitionDetail = null,
+        string? operationId = null)
     {
         if (_timeline == null) return;
         try
@@ -980,6 +1129,7 @@ public class TaskStateMachine
                 ["from"] = fromState ?? "",
                 ["to"] = toState ?? "",
             };
+            if (operationId is not null) details["operationId"] = operationId;
             if (!string.IsNullOrWhiteSpace(reason))
                 details["reason"] = reason.Trim();
             var resolvedCause = ResolveTransitionCause(actor, fromState, toState, transitionCause);
@@ -1298,7 +1448,7 @@ public class TaskStateMachine
         }
     }
 
-    private static bool IsFlatLayoutJobDir(string jobDir)
+    internal static bool IsFlatLayoutJobDir(string jobDir)
         => IsUnderFlatLayout(jobDir) && File.Exists(Path.Combine(jobDir, "task.json"));
 
     private static bool IsUnderFlatLayout(string jobDir)
@@ -1630,5 +1780,15 @@ public enum OrphanFolderDeleteStatus
     NonTerminalLane,
     NotFound,
     HasJobJson,
+    Failure
+}
+
+public sealed record DeleteJobOutcome(DeleteJobStatus Status, string? Code = null, string? Message = null);
+
+public enum DeleteJobStatus
+{
+    Success,
+    NotFound,
+    Conflict,
     Failure
 }

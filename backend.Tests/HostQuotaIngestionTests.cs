@@ -160,6 +160,233 @@ public sealed class HostQuotaIngestionTests : IDisposable
         Assert.Equal(expected, json.GetProperty("snapshots")[0].GetProperty("windows")[0].GetProperty("elapsedPct").GetDouble());
     }
 
+    [Theory]
+    [InlineData(0, SelectionOutcome.Refused)]
+    [InlineData(1, SelectionOutcome.Primary)]
+    [InlineData(2, SelectionOutcome.Wait)]
+    public void YesterdayFailureCannotBecomeProviderUnavailability(int successes, SelectionOutcome expected)
+    {
+        var quota = NewService();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        quota.IngestHostReading(Reading('c', 0, now.AddDays(-1)) with
+        {
+            Windows = [], Error = "A codex host quota probe failed.", ProbeFailedAt = now.AddDays(-1)
+        });
+        for (var i = 0; i < successes; i++)
+            quota.IngestHostReading(Reading((char)('a' + i), 20 + i, now));
+
+        var result = Select(quota);
+
+        Assert.Equal(expected, result.Outcome);
+        Assert.DoesNotContain("probe failed", result.Reason);
+        Assert.Equal(successes + 1, quota.GetCached().Snapshots.Count);
+        if (successes == 0)
+        {
+            Assert.Null(result.RetryAt);
+            Assert.Contains("sign in", result.Reason);
+            Assert.Contains("refresh", result.Reason);
+        }
+        else Assert.Null(result.RetryAt);
+    }
+
+    [Fact]
+    public void RetryingAnExpiredFailureDoesNotRenewItsAuthority()
+    {
+        var quota = NewService();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var failed = Reading('c', 0, now) with
+        {
+            Windows = [], Error = "A codex host quota probe failed.", ProbeFailedAt = now
+        };
+        quota.IngestHostReading(failed);
+        _clock.Advance(TimeSpan.FromSeconds(600));
+        var first = Select(quota);
+        _clock.Advance(TimeSpan.FromMinutes(2));
+        quota.IngestHostReading(failed);
+        var retry = Select(quota);
+
+        Assert.Equal(SelectionOutcome.Refused, first.Outcome);
+        Assert.Equal(first.Outcome, retry.Outcome);
+        Assert.Null(first.RetryAt);
+        Assert.Null(retry.RetryAt);
+        Assert.Equal(now, Assert.Single(quota.GetCached().Snapshots).ProbeFailedAt);
+        quota.IngestHostReading(Reading('a', 20, _clock.GetUtcNow().UtcDateTime));
+        Assert.Equal(SelectionOutcome.Primary, Select(quota).Outcome);
+    }
+
+    [Fact]
+    public void ClaimingAnAbandonedSubscriptionDoesNotRefreshItsReading()
+    {
+        var coordinator = new HostQuotaCoordinator();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var key = new string('a', 64);
+        var hosts = new HashSet<string> { "host-a" };
+        var claim = coordinator.Claim("host-a", new("instance", "codex", key), now, true, hosts);
+        Assert.True(coordinator.Report("host-a", new("instance", "codex", key, claim.ProbeId!,
+            now, null, null, [new("Weekly", 20, null, null)], null), now, true));
+        _clock.Advance(TimeSpan.FromSeconds(600));
+        var later = _clock.GetUtcNow().UtcDateTime;
+        Assert.True(coordinator.Claim("host-a", new("instance", "codex", key), later, true, hosts).Granted);
+        var quota = NewService();
+        quota.IngestHostReading(Assert.Single(coordinator.Readings()));
+
+        Assert.Null(quota.GetCachedFor("codex"));
+        Assert.Equal(SelectionOutcome.Refused, Select(quota).Outcome);
+        Assert.Single(quota.GetCached().Snapshots);
+    }
+
+    [Fact]
+    public void RoutingEvidenceExpiresAtTheOriginalObservationDeadline()
+    {
+        var quota = NewService();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        quota.IngestHostReading(Reading('a', 20, now));
+        var evidence = quota.GetRoutingEvidence("codex");
+        Assert.Equal(QuotaRoutingEvidenceKind.CurrentAccount, evidence.Kind);
+        Assert.Equal(new string('a', 64), Assert.Single(evidence.Accounts).SubscriptionKey);
+        _clock.Advance(TimeSpan.FromSeconds(599));
+        Assert.Equal(QuotaRoutingEvidenceKind.CurrentAccount, quota.GetRoutingEvidence("codex").Kind);
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(QuotaRoutingEvidenceKind.Missing, quota.GetRoutingEvidence("codex").Kind);
+        quota.IngestHostReading(Reading('a', 20, now));
+        Assert.Equal(QuotaRoutingEvidenceKind.Missing, quota.GetRoutingEvidence("codex").Kind);
+        Assert.Single(quota.GetCached().Snapshots);
+        var restored = NewService();
+        Assert.Equal(QuotaRoutingEvidenceKind.Missing, restored.GetRoutingEvidence("codex").Kind);
+        Assert.Single(restored.GetCached().Snapshots);
+    }
+
+    [Fact]
+    public void FreshProbeFailureRemainsObservableWithoutProviderWideAuthority()
+    {
+        var quota = NewService();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        quota.IngestHostReading(Reading('c', 0, now) with
+        {
+            Windows = [], Error = "A codex host quota probe failed.", ProbeFailedAt = now
+        });
+        quota.IngestHostReading(Reading('a', 20, now));
+        quota.IngestHostReading(Reading('b', 30, now));
+        var evidence = quota.GetRoutingEvidence("codex");
+        Assert.Equal(QuotaRoutingEvidenceKind.MultipleAccounts, evidence.Kind);
+        Assert.Equal(2, evidence.Accounts.Count);
+        Assert.All(evidence.Accounts, account => Assert.Null(account.Error));
+        Assert.Null(evidence.Snapshot);
+        Assert.Equal(SelectionRules.AccountQuota, Select(quota).Rule);
+        Assert.NotNull(Assert.Single(quota.GetCached().Snapshots, account => account.Error is not null));
+    }
+
+    [Fact]
+    public void Coding_uses_the_bound_account_and_keeps_the_short_step_reserve()
+    {
+        var quota = NewService();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        quota.IngestHostReading(Reading('a', 90, now));
+        quota.IngestHostReading(Reading('b', 20, now));
+        var shared = new SelectionAccountBinding("codex", new string('a', 64), "shared");
+        var independent = new SelectionAccountBinding("codex", new string('b', 64), "independent");
+        var primary = new SelectionPins("codex", ModelIds.Gpt62Sol, "high", SelectionPinMode.Hard);
+        SelectionResult Plan(string host, SelectionAccountBinding account, string consumer = SelectionConsumers.Coding) =>
+            Select(quota, request: new SelectionRequest
+            {
+                Consumer = consumer, IsExplicitPin = true, Host = new(host), Pins = primary, AccountBindings = [account]
+            });
+
+        foreach (var host in new[] { "host-a", "host-b" })
+        {
+            var wait = Plan(host, shared);
+            Assert.Equal(SelectionOutcome.Wait, wait.Outcome);
+            Assert.Equal(shared, wait.AccountQuota?.Binding);
+            Assert.Equal(ModelIds.Gpt62Sol, wait.Route.Model);
+        }
+        Assert.True(Plan("host-a", shared, SelectionConsumers.ReviewAspect).ShouldLaunch);
+        var selected = Plan("host-c", independent);
+        Assert.True(selected.ShouldLaunch);
+        Assert.Equal(independent, selected.AccountQuota?.Binding);
+        Assert.Equal(now.AddMinutes(10), selected.AccountQuota?.ValidUntil);
+        _clock.Advance(TimeSpan.FromMinutes(10));
+        var stale = Plan("host-c", independent);
+        Assert.Equal(SelectionOutcome.Wait, stale.Outcome);
+        Assert.Equal(SelectionRules.AccountQuota, stale.Rule);
+        Assert.Null(stale.AccountQuota?.ObservedAt);
+    }
+
+    [Fact]
+    public void Strict_account_scope_does_not_borrow_provider_wide_or_other_account_readings()
+    {
+        var quota = NewService();
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var fallback = ProviderAccountDigest.Create("codex", null);
+        quota.IngestHostReading(Reading('a', 10, now) with { SubscriptionKey = fallback });
+        var request = new SelectionRequest
+        {
+            IsExplicitPin = true, Pins = new("codex", ModelIds.Gpt62Sol, "high"),
+            Continuation = new("codex", ModelIds.Gpt61Sol, "medium"), AccountBindings = []
+        };
+        foreach (var bindings in new IReadOnlyList<SelectionAccountBinding>[]
+        {
+            [],
+            [new("codex", fallback, "invalid")],
+            [new("codex", new string('b', 64), "missing")],
+        })
+        {
+            var wait = Select(quota, request: request with { AccountBindings = bindings });
+            Assert.Equal(SelectionOutcome.Wait, wait.Outcome);
+            Assert.Equal(SelectionRules.AccountQuota, wait.Rule);
+            Assert.Equal(new SelectionRoute("codex", ModelIds.Gpt61Sol, "medium"), wait.Route);
+        }
+    }
+
+    [Fact]
+    public void MissingAccountEvidenceHasTheSameRecoveryForAHardPin()
+    {
+        var result = Select(NewService(), SelectionPinMode.Hard);
+        Assert.Equal(SelectionOutcome.Refused, result.Outcome);
+        Assert.Null(result.RetryAt);
+        Assert.Contains("refresh", result.Reason);
+    }
+
+    [Fact]
+    public void ExplicitAccountSnapshotOverrideDoesNotUseProviderCacheEvidence()
+    {
+        var now = _clock.GetUtcNow().UtcDateTime;
+        var result = Select(NewService(), snapshotOverride: _ => new QuotaSnapshot
+        {
+            CliType = "codex", FetchedAt = now,
+            SubscriptionKey = new string('a', 64),
+            Windows = [new() { Label = "Weekly", UsedPct = 20 }]
+        });
+        Assert.Equal(SelectionOutcome.Primary, result.Outcome);
+        Assert.Null(result.RetryAt);
+    }
+
+    [Fact]
+    public void ProvidersWithoutHostSubscriptionQuotaDoNotRequireAccountEvidence()
+    {
+        var evidence = NewService().GetRoutingEvidence(CliTypes.Gemini);
+        Assert.Equal(QuotaRoutingEvidenceKind.Unscoped, evidence.Kind);
+        Assert.Null(evidence.Snapshot);
+        Assert.Empty(evidence.Accounts);
+    }
+
+    private SelectionResult Select(QuotaService quota, SelectionPinMode pinMode = SelectionPinMode.Preference,
+        Func<string?, QuotaSnapshot?>? snapshotOverride = null,
+        SelectionRequest? request = null)
+    {
+        var service = new ModelSelectionService(quota,
+            new CliQuotaCapsService(NullLogger<CliQuotaCapsService>.Instance, _config),
+            new CliQuotaFallbackService(_config, NullLogger<CliQuotaFallbackService>.Instance),
+            new CliQuotaWaitPolicyService(NullLogger<CliQuotaWaitPolicyService>.Instance, _config),
+            new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, _config),
+            timeProvider: _clock);
+        return service.Select(new ModelSelectionCall(request ?? new SelectionRequest
+        {
+            Consumer = SelectionConsumers.OneShot("title"),
+            IsExplicitPin = true,
+            Pins = new SelectionPins("codex", ModelIds.Gpt6Sol, "low", pinMode)
+        }, "card-creation", Preview: true, SnapshotOverride: snapshotOverride)).Result;
+    }
+
     private QuotaService NewService()
         => new(NullLogger<QuotaService>.Instance, [new NeverProbe()], _config,
             new QuotaCacheStore(_config, NullLogger<QuotaCacheStore>.Instance), clock: _clock);

@@ -7,6 +7,57 @@ namespace AgentRunner.Tests;
 [Collection(ProcessEnvironmentCollection.Name)]
 public sealed class RunnerCapabilityProbeTests
 {
+    [Theory]
+    [InlineData(false, "read")]
+    [InlineData(true, "read")]
+    [InlineData(false, "namespace-denied")]
+    [InlineData(false, "wrong-output")]
+    public async Task Codex_read_only_sandbox_proof_is_advertised_with_the_command_result(bool legacy, string outcome)
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        using var temp = new TempDirectory();
+        var codex = Path.Combine(temp.Path, "codex");
+        var platform = OperatingSystem.IsMacOS() ? "macos" : "linux";
+        const string failure = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted";
+        await File.WriteAllTextAsync(codex, $$"""
+            #!/bin/sh
+            [ "$1" = -c ] && [ "$2" = 'sandbox_mode="read-only"' ] && [ "$3" = sandbox ] || exit 64
+            shift 3
+            if [ "$1" = --help ]; then
+                [ "$#" -eq 1 ] && [ ! -e help-read ] || exit 64
+                touch help-read
+                printf '%s\n' 'Commands:' '{{(legacy ? $"  {platform}    Run commands under the sandbox" : "  uninstall  Remove legacy Windows sandbox accounts")}}' '  help       Print help'
+                exit 0
+            fi
+            {{(legacy ? $"[ \"$1\" = {platform} ] || exit 64; shift" : "")}}
+            [ -e help-read ] && [ "$#" -eq 3 ] && [ "$1" = -- ] && [ "$2" = /bin/cat ] && [ "$3" = probe.txt ] || { echo 'Unexpected probe arguments' >&2; exit 64; }
+            case '{{outcome}}' in
+                namespace-denied)
+                    printf '%s%450s%s\n%s\n' 'sandbox' '' 'startup diagnostic' '{{failure}}' >&2
+                    exit 1 ;;
+                wrong-output) echo 'unexpected file content' ;;
+                read) exec "$2" "$3" ;;
+            esac
+            """);
+        File.SetUnixFileMode(codex, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var options = new RunnerOptions
+        {
+            Role = "review", CodexCliBin = codex, ServerUrl = "http://127.0.0.1:5031",
+            RunnerId = "review-a", RunnerName = "review-a", Hostname = "host-a", BackendName = "test",
+            WorkDir = temp.Path, BaseBranch = "main",
+        };
+        var proof = await CodexReviewSandboxProbe.RunAsync(options, default);
+
+        var capability = Assert.Single(RunnerCapabilityProbe.Advertise(options, gitPushReady: false,
+            codexReviewSandbox: proof), item => item.Key == ReviewCapabilities.CodexCheckoutRead);
+        var ready = outcome == "read";
+        Assert.Equal(ready, proof.Ready);
+        Assert.Equal(ready ? "ready" : "unavailable", capability.Status);
+        Assert.Equal(outcome == "namespace-denied" ? failure : null, proof.NamespaceFailure);
+        if (outcome == "namespace-denied") Assert.Contains(failure, capability.Detail);
+        if (outcome == "wrong-output") Assert.Contains("unexpected file content", capability.Detail);
+    }
+
     [Fact]
     public void Allowed_warning_event_is_authenticated_provider_evidence()
     {
@@ -20,8 +71,10 @@ public sealed class RunnerCapabilityProbeTests
         Assert.Null(evidence.LimitedUntil);
     }
 
-    [Fact]
-    public void Gate_role_advertises_dedicated_claim_and_materialization_capabilities()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Gate_role_advertises_dedicated_claim_and_materialization_capabilities(bool hostAdapter)
     {
         var options = new RunnerOptions
         {
@@ -31,6 +84,7 @@ public sealed class RunnerCapabilityProbeTests
             Hostname = "host-a",
             BackendName = "test",
             Role = "gate",
+            HostAdapter = hostAdapter,
             WorkDir = Path.GetTempPath(),
             BaseBranch = "main",
         };
@@ -41,6 +95,8 @@ public sealed class RunnerCapabilityProbeTests
         Assert.Contains(GateCapabilities.PostMerge, registered);
         Assert.Contains(advertised, item => item.Key == GateCapabilities.PostMerge);
         Assert.Contains(advertised, item => item.Key == GateCapabilities.Executor);
+        Assert.Equal(hostAdapter, advertised.Any(item => item.Key == CapabilityProtocol.HostAgentAdapter
+            && item.Identity == "gate" && item.Status == "ready"));
         Assert.Contains(advertised, item => item.Key == GateCapabilities.GitMaterialization);
         Assert.Contains(advertised, item => item.Key == GateCapabilities.BundleMaterialization);
         Assert.DoesNotContain(advertised, item => item.Key == CapabilityProtocol.ReviewExecutor);
@@ -197,6 +253,67 @@ public sealed class RunnerCapabilityProbeTests
             }
             else Assert.Equal("unknown", capability.Status);
         }
+    }
+
+    [Fact]
+    public async Task Codex_catalogue_filters_configured_and_version_gated_acceptance_probes()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var temp = new TempDirectory();
+        var codex = Path.Combine(temp.Path, "codex");
+        await File.WriteAllTextAsync(codex,
+            """
+            #!/bin/sh
+            if [ "$1" = --version ]; then
+                echo 'codex-cli 0.166.0'
+            elif [ "$1 $2" = 'debug models' ]; then
+                echo '{"models":[{"slug":"gpt-6-sol","visibility":"list"},{"slug":"gpt-5.5","visibility":"hide"}]}'
+            else
+                exit 1
+            fi
+            """);
+        File.SetUnixFileMode(codex, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        (string Provider, string Model)[] configured = [("codex", "gpt-5.5"), ("codex", "gpt-6-sol")];
+        var options = new RunnerOptions
+        {
+            ServerUrl = "http://127.0.0.1:5031", RunnerId = "runner-test",
+            RunnerName = "runner-test", Hostname = "host-test", BackendName = "test",
+            Role = "review", WorkDir = temp.Path, BaseBranch = "main", CodexCliBin = codex,
+            ClaudeCliBin = Path.Combine(temp.Path, "missing-claude"),
+        };
+
+        Assert.Equal(new[] { ("codex", "gpt-6-sol") }, RunnerCapabilityProbe.ModelCandidates(options, configured));
+        Assert.Contains(("codex", "gpt-5.5"),
+            RunnerCapabilityProbe.ModelCandidates(options, configured, includeUnlisted: true));
+    }
+
+    [Theory]
+    [InlineData("2.1.292", false)]
+    [InlineData("2.1.293-beta.1", false)]
+    [InlineData("2.1.293", true)]
+    public async Task Haiku55_is_probed_only_at_the_claude_cli_floor(string version, bool probeable)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        using var temp = new TempDirectory();
+        var claude = Path.Combine(temp.Path, "claude");
+        await File.WriteAllTextAsync(claude, $"#!/bin/sh\necho '{version} (Claude Code)'\n");
+        File.SetUnixFileMode(claude, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        var options = new RunnerOptions
+        {
+            ServerUrl = "http://127.0.0.1:5031", RunnerId = "runner-test",
+            RunnerName = "runner-test", Hostname = "host-test", BackendName = "test",
+            Role = "coding", WorkDir = temp.Path, BaseBranch = "main",
+            ClaudeCliBin = claude, CodexCliBin = Path.Combine(temp.Path, "missing-codex"),
+        };
+        var candidates = RunnerCapabilityProbe.ModelCandidates(options, [("claude", "claude-haiku-5.5")]);
+        Assert.Equal(probeable, candidates.Contains(("claude", ClaudeCliRelease.Haiku55)));
+        Assert.Contains(("claude", "claude-haiku-4-5"), candidates);
+        Assert.Contains(("claude", "claude-fable-5-2"), candidates);
+        Assert.Contains(("claude", "claude-sonnet-4-5"), candidates);
+        Assert.Contains(("claude", "claude-opus-5"), candidates);
+        var capability = Assert.Single(RunnerCapabilityProbe.Advertise(options, gitPushReady: false),
+            item => item.Key == CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Haiku55));
+        Assert.Equal(probeable ? "unknown" : "unavailable", capability.Status);
     }
 
     [Theory]

@@ -48,6 +48,11 @@
   <!-- AGT-2378: the live strip reads the board-fresh runtime overlay, not the
        detail snapshot frozen at open time. -->
   <app-task-live-status [task]="liveRunInfo()" variant="detail" />
+  @if (detail().info.state === '4-auto-review') {
+    <app-review-capability-blockers [projectName]="detail().info.projectName"
+      [taskKey]="detail().info.key ?? detail().info.taskKey"
+      [mutationsBlocked]="mutationsBlocked()" (replanned)="fileSaved.emit()" />
+  }
   <!-- AGT-3617: an intervention card that holds other cards offers "Re-check now". -->
   <app-cause-breaker-recheck [job]="detail().info" />
   <app-card-environment-badges [task]="detail().info" />

@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using AgentStudio.OrchestrationDecisions;
 using System.Runtime.CompilerServices;
 
 namespace AgentStudio.Dispatch;
@@ -14,6 +15,7 @@ public sealed record TouchForecastV1(IReadOnlyList<string> CitedFiles, IReadOnly
     IReadOnlyList<string> Modules, IReadOnlyList<string> HubFiles, string Confidence, string IndexRevision)
 {
     public int Version { get; init; } = 1;
+    public string RepositoryStatus { get; init; } = "available";
     public string IntegrationTip { get; init; } = "";
     public string PromptRevision { get; init; } = "";
     public DateTimeOffset ComputedAt { get; init; }
@@ -98,12 +100,14 @@ public static class TouchForecast
         return new($"co-change.v1:{asOf:yyyyMMddTHHmmssfffffffZ}:{tip}", asOf, tip, inventory, expansion);
     }
 
-    public static TouchForecastV1 Compute(string text, CoChangeIndex index, IReadOnlyList<string> hubs)
+    public static TouchForecastV1 Compute(string text, CoChangeIndex index, IReadOnlyList<string> hubs,
+        IReadOnlyList<string>? citedPaths = null)
     {
-        var tokens = Regex.Matches(text.Replace('\\', '/'), @"[\p{L}\p{N}_.@/-]+")
+        var inventory = Inventories.GetValue(index.TrackedFiles, static tracked => new ForecastInventory(tracked));
+        var explicitFiles = (citedPaths ?? []).Where(inventory.Files.Contains).ToHashSet(StringComparer.Ordinal);
+        var tokens = explicitFiles.Count > 0 ? explicitFiles : Regex.Matches(text.Replace('\\', '/'), @"[\p{L}\p{N}_.@/-]+")
             .Select(match => match.Value.TrimEnd('.', ':'))
             .Select(token => token.StartsWith("./", StringComparison.Ordinal) ? token[2..] : token).ToHashSet(StringComparer.Ordinal);
-        var inventory = Inventories.GetValue(index.TrackedFiles, static tracked => new ForecastInventory(tracked));
         var cited = tokens.Where(inventory.Files.Contains).Concat(tokens.Where(inventory.UniqueNames.ContainsKey)
             .Select(token => inventory.UniqueNames[token])).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         var files = cited.Concat(cited.SelectMany(file => index.Expansion.GetValueOrDefault(file) ?? []))
@@ -124,6 +128,14 @@ public static class TouchForecast
 
     public static string[] Modules(IEnumerable<string> files, IReadOnlyList<string> hubs) => files
         .Except(hubs, StringComparer.Ordinal).Select(Module).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+
+    public static DispatchForecast ForDecision(TouchForecastV1? forecast) => forecast is null ? DispatchForecast.Unknown
+        : new(forecast.ForecastFiles, forecast.Modules, forecast.Confidence switch
+        {
+            "cited" => DispatchForecastConfidence.High,
+            "module-only" => DispatchForecastConfidence.Low,
+            _ => DispatchForecastConfidence.None,
+        });
 
     public static ForecastAccuracy Accuracy(IEnumerable<string> predicted, IEnumerable<string> actual)
     {

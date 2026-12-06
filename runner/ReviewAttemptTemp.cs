@@ -1,5 +1,4 @@
-using System.Security.Cryptography;
-using System.Text;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
@@ -26,10 +25,9 @@ internal static class ReviewAttemptTemp
     /// <summary>Bytes a Unix socket path may use: <c>sun_path</c> is 108 bytes including the NUL.</summary>
     internal const int UnixSocketPathLimit = 107;
 
-    internal const string DirectoryPrefix = "rv-";
-    internal const string CandidateDirectoryName = "c";
+    internal const string DirectoryPrefix = ReviewTemporaryDirectory.Prefix;
+    internal const string CandidateDirectoryName = ReviewTemporaryDirectory.Candidate;
     internal const string OwnerFileName = ".owner";
-    private const int AttemptDigestLength = 12;
     private const int RoleSegmentLength = 12;
 
     /// <summary>
@@ -39,12 +37,11 @@ internal static class ReviewAttemptTemp
     internal static string DefaultBase()
         => OperatingSystem.IsWindows() ? Path.GetTempPath() : "/tmp";
 
-    internal static string Root(string tempBase, string attemptRoot)
+    // Post-merge uses a separate prefix so its journal owns cleanup across restarts.
+    internal static string Root(string tempBase, string attemptRoot, string prefix = DirectoryPrefix)
     {
         var owner = Path.TrimEndingDirectorySeparator(Path.GetFullPath(attemptRoot));
-        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(owner)))
-            .ToLowerInvariant();
-        return Path.Combine(Path.GetFullPath(tempBase), DirectoryPrefix + digest[..AttemptDigestLength]);
+        return Path.Combine(Path.GetFullPath(tempBase), ReviewTemporaryDirectory.Name(owner, prefix));
     }
 
     internal static string Candidate(string tempRoot)
@@ -164,7 +161,7 @@ internal static class ReviewAttemptTemp
         return removed;
     }
 
-    private static bool OwnedBy(string tempRoot, string attemptRoot)
+    internal static bool OwnedBy(string tempRoot, string attemptRoot)
         => Directory.Exists(tempRoot)
            && (File.GetAttributes(tempRoot) & FileAttributes.ReparsePoint) == 0
            && string.Equals(ReadOwner(tempRoot), Owner(attemptRoot), StringComparison.Ordinal);

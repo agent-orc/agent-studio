@@ -1,3 +1,5 @@
+extern alias Runner;
+
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -722,6 +724,76 @@ public class TaskRunnerPromptTests
 
     // ---- Per-mode prompt framing (planning/research read-only + web hint) ----
 
+    [Theory]
+    [InlineData("claude", "claude-opus-5")]
+    [InlineData("codex", "gpt-5.4-mini")]
+    public void FreshLocalAndRemoteCodingAndStockReviewCarryTheSameChecklist(string cli, string model)
+    {
+        var prompts = Prompts();
+        const string taskBody = "Implement the change.";
+        const string heading = "## Code quality checklist";
+        const string contractHeading = "## Public contract checklist";
+        var task = new TaskInfo { Id = "coding", Key = "AGT-4412", Mode = TaskModes.Coding };
+        var local = prompts.Render(RuntimePromptService.RunnerFreshStart, new Dictionary<string, string?>
+        {
+            ["prompt_text"] = taskBody,
+            ["mode_framing"] = prompts.RenderModeFraming(task.Mode, allowWebAccess: false),
+        });
+        var remote = Runner::AgentRunner.RemoteRunPrompt.Build(taskBody,
+            LeaseEndpoints.BuildModeFraming(task, prompts, dossierMaintenance: null), "/tmp/results");
+        var aspects = new AspectRunnerService(prompts, NullLogger<AspectRunnerService>.Instance);
+        var inputs = new AspectRunInputs("Project", task.Id, "Review", "/tmp", taskBody, "Log", "Diff", "Status");
+        const string aspect = "code-quality";
+        var review = ReviewAspectCachePrompt.ComposeStock(
+            aspects.BuildAspectPrompt(AspectRunnerService.Catalogue[aspect], inputs, model),
+            inputs, cli, aspect, null);
+        const string documentationAspect = "documentation-impact";
+        var documentationReview = ReviewAspectCachePrompt.ComposeStock(
+            aspects.BuildAspectPrompt(AspectRunnerService.Catalogue[documentationAspect], inputs, model),
+            inputs, cli, documentationAspect, null);
+
+        var checklist = prompts.Render("code-quality-checklist.md", new Dictionary<string, string?>()).Trim();
+        Assert.StartsWith(heading, checklist);
+        foreach (var prompt in new[] { local, remote, review })
+        {
+            Assert.Contains(checklist, prompt);
+            Assert.Equal(2, prompt.Split(heading).Length);
+            Assert.DoesNotContain("{{code_quality_checklist}}", prompt);
+        }
+
+        foreach (var prompt in new[] { local, remote })
+        {
+            Assert.Contains("Before delivery, apply the code quality checklist", prompt);
+            Assert.Contains("existing delivery evidence", prompt);
+            Assert.Contains(AgentStudio.Pipeline.GuardFirstGatePlan.GuardFilter, prompt);
+            Assert.Equal(2, prompt.Split(contractHeading).Length);
+            Assert.Contains("For an internal-only refactor, skip the documentation check.", prompt);
+            Assert.Contains("trace the caller and handler in the diff against the exact paragraph", prompt);
+            Assert.Contains("Compare only what changed: parameters and defaults, response fields and values, refusal behavior, and migration", prompt);
+            Assert.Contains("Trace any response value used by a follow-up request", prompt);
+            Assert.Contains("A changed documentation path alone is insufficient evidence.", prompt);
+        }
+
+        var severity = prompts.Render("documentation-impact-severity.md", new Dictionary<string, string?>()).Trim();
+        Assert.Contains("- `pass`", severity);
+        Assert.Contains("- `concerns`", severity);
+        Assert.Contains("- `block`", severity);
+        foreach (var prompt in new[] { local, remote, documentationReview })
+        {
+            Assert.Equal(2, prompt.Split(severity).Length);
+            Assert.DoesNotContain("{{documentation_impact_severity}}", prompt);
+        }
+
+        Assert.Contains("Do not modify any file.", review);
+        Assert.Contains("Do not run shell commands or tools.", review);
+        Assert.Contains("block-without-citation", review);
+        Assert.DoesNotContain("Before delivery, apply the code quality checklist", review);
+        Assert.DoesNotContain(contractHeading, review);
+        Assert.DoesNotContain(severity, review);
+        Assert.DoesNotContain(contractHeading, documentationReview);
+        Assert.Contains("block-without-citation", documentationReview);
+    }
+
     [Fact]
     public void RenderModeFraming_CodingWithoutWeb_ExplainsApprovalModel()
     {
@@ -747,7 +819,11 @@ public class TaskRunnerPromptTests
         Assert.Contains("Playwright spec for a UI change", framing);
         Assert.Contains("task prompt overrides this block", framing);
         Assert.Contains("`ps`", framing);
-        Assert.Contains("grep -E '^\\s+Failed '", framing);
+        Assert.Contains("scripts/agent-check.sh", framing);
+        Assert.Contains("test <class-or-filter> --project <alias>", framing);
+        Assert.Contains("`guards`, and `frontend-lint`", framing);
+        Assert.Contains("follow the project's verification commands with the same scope", framing);
+        Assert.Contains("rg '^\\s+Failed ' <log-path>", framing);
         Assert.Contains("name the test filters and lint commands you ran", framing);
         Assert.DoesNotContain("{{guard_filter}}", framing);
         Assert.InRange(
@@ -765,6 +841,10 @@ public class TaskRunnerPromptTests
         var framing = Prompts().RenderModeFraming(mode, allowWebAccess: true);
 
         Assert.DoesNotContain("Verification scope", framing);
+        Assert.DoesNotContain("scripts/agent-check.sh", framing);
+        Assert.DoesNotContain("## Code quality checklist", framing);
+        Assert.DoesNotContain("## Public contract checklist", framing);
+        Assert.DoesNotContain("{{documentation_impact_severity}}", framing);
         Assert.DoesNotContain(AgentStudio.Pipeline.GuardFirstGatePlan.GuardFilter, framing);
     }
 
@@ -778,6 +858,8 @@ public class TaskRunnerPromptTests
         Assert.NotNull(framing);
         Assert.Contains("## Verification scope", framing);
         Assert.Contains(AgentStudio.Pipeline.GuardFirstGatePlan.GuardFilter, framing);
+        Assert.Contains("scripts/agent-check.sh", framing);
+        Assert.Contains("full log under the run results directory", framing);
         Assert.Contains("commands.lint", framing);
     }
 

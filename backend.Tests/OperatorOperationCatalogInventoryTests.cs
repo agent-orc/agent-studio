@@ -27,10 +27,14 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
     public static TheoryData<string, OperatorTier> Seed => new()
     {
         { OperatorOperationIds.Observe, OperatorTier.T0 },
+        { OperatorOperationIds.RouteRequestPreview, OperatorTier.T0 },
+        { OperatorOperationIds.RouteRequestApply, OperatorTier.T2 },
         { OperatorOperationIds.HostInspect, OperatorTier.T0 },
         { OperatorOperationIds.CardRequeue, OperatorTier.T1 },
         { OperatorOperationIds.CardSteer, OperatorTier.T1 },
         { OperatorOperationIds.CardAttention, OperatorTier.T1 },
+        { OperatorOperationIds.AttentionDismiss, OperatorTier.T1 },
+        { OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1 },
         { OperatorOperationIds.OperatorLogAppend, OperatorTier.T1 },
         { OperatorOperationIds.ServiceRestart, OperatorTier.T1 },
         { OperatorOperationIds.HostDrain, OperatorTier.T1 },
@@ -43,6 +47,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.StageDeploy, OperatorTier.T1 },
         { OperatorOperationIds.ProductionPromote, OperatorTier.T1 },
         { "project.testing.set", OperatorTier.T2 },
+        { OperatorOperationIds.RunnerCapacityTrial, OperatorTier.T2 },
         { OperatorOperationIds.SecretsChange, OperatorTier.T2 },
         { OperatorOperationIds.ExposureChange, OperatorTier.T2 },
         { OperatorOperationIds.DataDelete, OperatorTier.T2 },
@@ -65,6 +70,40 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.PersonaBudgetRebalance, OperatorTier.T1 },
         { OperatorOperationIds.PersonaPause, OperatorTier.T1 },
     };
+
+    [Fact]
+    public void No_elevated_class_names_a_hard_refused_operation_or_route()
+    {
+        Assert.Equal(3, ElevatedActionClasses.All.Select(entry => entry.Id).Distinct().Count());
+        foreach (var actionClass in ElevatedActionClasses.All)
+        foreach (var id in actionClass.Operations)
+        {
+            Assert.NotNull(OperatorOperationCatalog.Find(id));
+            Assert.DoesNotContain(id, OperatorHardRefusals.Operations);
+            var rules = OperatorOperationCatalog.Routes.Where(rule => OperatorOperationCatalog.PossibleOperations(rule).Contains(id));
+            Assert.NotEmpty(rules);
+            Assert.All(rules, rule =>
+            {
+                Assert.DoesNotContain("/api/auth/", rule.Pattern, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("/api/v1/", rule.Pattern, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("secrets", rule.Pattern, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("audit", rule.Pattern, StringComparison.OrdinalIgnoreCase);
+            });
+        }
+        using var factory = Factory(null);
+        foreach (var endpoint in Routes(factory.Services))
+        foreach (var method in endpoint.Metadata.GetMetadata<HttpMethodMetadata>()?.HttpMethods ?? [])
+        {
+            var permission = RoutePermissionCatalog.Resolve(endpoint, method);
+            if (permission is null || !AccessSecurityMiddleware.OperatorDeniedPermission(permission.Permission)) continue;
+            var route = RoutePermissionCatalog.Normalize(endpoint.RoutePattern);
+            var rule = OperatorOperationCatalog.ResolveWrite(method, route);
+            if (rule is null) continue;
+            var operations = OperatorOperationCatalog.PossibleOperations(rule);
+            Assert.DoesNotContain(ElevatedActionClasses.All, actionClass => actionClass.Operations.Any(operations.Contains));
+        }
+        Assert.Equal(OperatorTier.T2, OperatorOperationCatalog.Find(OperatorOperationIds.CatalogueChange)!.Tier);
+    }
 
     [Theory]
     [MemberData(nameof(Seed))]
@@ -179,12 +218,13 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
     }
 
     [Fact]
-    public void Every_t1_operation_except_typed_host_operations_has_a_route()
+    public void Every_t1_operation_has_a_route_or_a_typed_request()
     {
         var routed = OperatorOperationCatalog.Routes.SelectMany(OperatorOperationCatalog.PossibleOperations).ToHashSet(StringComparer.Ordinal);
         var typed = OperatorOperationCatalog.TypedOperations.Values.ToHashSet(StringComparer.Ordinal);
+        var familyRequests = OperatorFamilyCatalog.Families.Select(family => family.OperationId).ToHashSet(StringComparer.Ordinal);
         foreach (var operation in OperatorOperationCatalog.Operations.Where(operation => operation.Tier == OperatorTier.T1))
-            Assert.True(routed.Contains(operation.Id) || typed.Contains(operation.Id), $"T1 '{operation.Id}' has no route or typed operation.");
+            Assert.True(routed.Contains(operation.Id) || typed.Contains(operation.Id) || familyRequests.Contains(operation.Id), $"T1 '{operation.Id}' has no route or typed operation.");
     }
 
     /// <summary>

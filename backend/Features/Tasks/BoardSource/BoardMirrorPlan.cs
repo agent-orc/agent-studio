@@ -7,16 +7,16 @@ namespace AgentStudio.Tasks;
 /// the upper-cased task key, falling back to the folder id as the legacy
 /// importer does.
 /// </summary>
-public sealed record BoardCardCore(string Project, string TaskKey, string Title, string State, long Rank)
+public sealed record BoardCardCore(string Project, string TaskKey, string Title, string State, long Rank, string? Summary = null)
 {
     public static BoardCardCore From(TaskInfo task)
     {
         var key = (string.IsNullOrWhiteSpace(task.Key) ? task.Id : task.Key).Trim().ToUpperInvariant();
         var title = string.IsNullOrWhiteSpace(task.Title) ? key : task.Title.Trim();
-        return new BoardCardCore(task.ProjectName, key, title, task.State, task.Order);
+        return new BoardCardCore(task.ProjectName, key, title, task.State, task.Order, task.Summary);
     }
 
-    public BoardWorkspaceCard ToWorkspaceCard() => new(TaskKey, Title, State, Rank);
+    public BoardWorkspaceCard ToWorkspaceCard() => new(TaskKey, Title, State, Rank, Summary);
 
     /// <summary>Project name to task key to card core, over every lane including the archive.</summary>
     public static IReadOnlyDictionary<string, IReadOnlyDictionary<string, BoardCardCore>> Group(IEnumerable<TaskInfo> tasks)

@@ -13,7 +13,8 @@ public sealed record BoardCardDto(
     long Rank,
     long Version,
     string? ArchiveState,
-    DateTime UpdatedAt);
+    DateTime UpdatedAt,
+    string? Summary = null);
 
 public sealed record BoardLaneDto(string State, int Count, IReadOnlyList<BoardCardDto> Cards);
 
@@ -60,7 +61,7 @@ public sealed record BoardChangeFeedResponse(
     IReadOnlyList<BoardChangeDto> Changes);
 
 /// <summary>Card core of one workspace task as the monolith's task index publishes it.</summary>
-public sealed record BoardWorkspaceCard(string TaskKey, string Title, string State, long Rank);
+public sealed record BoardWorkspaceCard(string TaskKey, string Title, string State, long Rank, string? Summary = null);
 
 /// <summary>
 /// Shadow import of workspace card core into the Task Server while the

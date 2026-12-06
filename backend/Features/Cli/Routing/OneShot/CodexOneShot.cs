@@ -18,19 +18,21 @@ public sealed class CodexOneShot : ICliOneShot
     private readonly ICliUsageParser _usageParser;
     private readonly ICliModelRegistry _modelRegistry;
     private readonly AdHocUsageRecorder? _usage;
+    private readonly ModelInvocationPublisher? _modelCalls;
 
     public CodexOneShot(
         IConfiguration configuration,
         ILogger<CodexOneShot> logger,
         CliUsageParserRegistry parsers,
         ICliModelRegistry modelRegistry,
-        AdHocUsageRecorder? usage = null)
+        AdHocUsageRecorder? usage = null, ModelInvocationPublisher? modelCalls = null)
     {
         _configuration = configuration;
         _logger = logger;
         _usageParser = parsers.Get(CliTypes.Codex) ?? new CodexUsageParser();
         _modelRegistry = modelRegistry;
         _usage = usage;
+        _modelCalls = modelCalls;
     }
 
     public string CliType => CliTypes.Codex;
@@ -48,6 +50,7 @@ public sealed class CodexOneShot : ICliOneShot
 
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeoutCts.CancelAfter(timeout);
+        using var capture = _modelCalls?.Start(request, request.Prompt, CliTypes.Codex);
         Process? process = null;
         string? imageDirectory = null;
         try
@@ -58,12 +61,14 @@ public sealed class CodexOneShot : ICliOneShot
             if (process == null)
                 return Record(request, CliOneShotResult.SpawnFailure("Process.Start returned null", requestedAt, DateTime.UtcNow));
 
+            capture?.Started();
+            var stdoutTask = capture is null ? process.StandardOutput.ReadToEndAsync(timeoutCts.Token)
+                : capture.ReadOutputAsync(process.StandardOutput, timeoutCts.Token);
+            var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
             await process.StandardInput.WriteAsync(request.Prompt.AsMemory(), timeoutCts.Token).ConfigureAwait(false);
             await process.StandardInput.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
             process.StandardInput.Close();
 
-            var stdoutTask = process.StandardOutput.ReadToEndAsync(timeoutCts.Token);
-            var stderrTask = process.StandardError.ReadToEndAsync(timeoutCts.Token);
             await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
             var stdout = await stdoutTask.ConfigureAwait(false);
             var stderr = await stderrTask.ConfigureAwait(false);
@@ -82,10 +87,12 @@ public sealed class CodexOneShot : ICliOneShot
                     request.Source, request.JobId, request.Model, result.Duration.TotalMilliseconds,
                     result.Usage?.InputTokens ?? 0, result.Usage?.OutputTokens ?? 0);
             }
+            capture?.Finish(result.Ok ? "completed" : "failed");
             return Record(request, result);
         }
         catch (OperationCanceledException)
         {
+            capture?.Finish(ct.IsCancellationRequested ? "cancelled" : "failed");
             var reason = !ct.IsCancellationRequested && timeoutCts.IsCancellationRequested
                 ? $"timeout after {timeout.TotalSeconds:F0}s"
                 : "cancelled";
@@ -95,6 +102,7 @@ public sealed class CodexOneShot : ICliOneShot
         }
         catch (Exception ex)
         {
+            capture?.Finish("failed");
             _logger.LogError(ex,
                 "codex_one_shot_crashed source={Source} job={JobId} model={Model} exceptionType={ExceptionType}",
                 request.Source, request.JobId, request.Model, ex.GetType().Name);

@@ -572,6 +572,7 @@ public sealed class PipelineExecutionLog
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
                 FileShare.ReadWrite | FileShare.Delete);
+            AgentStudio.Git.GitProcessTelemetry.RecordFileRead();
             return JsonSerializer.Deserialize<PipelineExecutionRecord>(stream, ReadOpts);
         }
         catch (Exception ex)

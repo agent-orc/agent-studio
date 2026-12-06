@@ -7,12 +7,15 @@ public sealed class ReviewLibraryStepPolicyTests
 {
     private const string SubjectSha = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
-    [Fact]
-    public void Provider_switch_keeps_the_authored_digest_and_requires_the_selected_provider()
+    [Theory]
+    [InlineData(null)]
+    [InlineData(true)]
+    public void Provider_switch_keeps_the_authored_digest_and_requires_the_selected_provider(bool? checkoutReads)
     {
         var original = ReviewLibraryStepPolicy.Seal(new ReviewPlanDto(
             [new ReviewCommandDto("aspect-code-quality", "code-quality", "claude", [],
-                ExecutionKind: ReviewCommandKinds.AgentAspect, CliType: "claude", Model: "fixture-claude", ThinkingLevel: "high")],
+                ExecutionKind: ReviewCommandKinds.AgentAspect, CliType: "claude", Model: "fixture-claude", ThinkingLevel: "high",
+                RequiresCheckoutReads: checkoutReads)],
             ["code-quality"], LibraryVersion: 1), SubjectSha);
         var selected = new SelectionResult { Outcome = SelectionOutcome.Fallback,
             Primary = new("claude", "fixture-claude", "high"), Route = new("codex", "fixture-codex", "medium"),
@@ -27,8 +30,27 @@ public sealed class ReviewLibraryStepPolicyTests
         Assert.DoesNotContain(CapabilityProtocol.ProviderAuthentication("claude"), execution);
         Assert.Contains(CapabilityProtocol.ProviderAuthentication("codex"), execution);
         Assert.True(ReviewLibraryStepPolicy.Supports(switched, execution));
-        execution.Remove(CapabilityProtocol.ProviderAuthentication("codex"));
-        Assert.False(ReviewLibraryStepPolicy.Supports(switched, execution));
+        Assert.Equal(checkoutReads == true, execution.Remove(ReviewCapabilities.CodexCheckoutRead));
+        Assert.Equal(checkoutReads != true, ReviewLibraryStepPolicy.Supports(switched, execution));
+    }
+
+    [Theory]
+    [InlineData("visual-review", "codex", true)]
+    [InlineData("concept-fit", "codex", true)]
+    [InlineData("visual-review", "claude", false)]
+    [InlineData("code-quality", "codex", false)]
+    public void Aspects_that_open_checkout_files_on_Codex_require_the_sandbox_proof(
+        string aspect, string provider, bool needsProof)
+    {
+        // AGT-4652: visual review opens the delivered screenshots with the
+        // image tool. Without the proof it routed to Codex and every attempt
+        // on a host without a working sandbox ended as ReviewInfra.
+        var command = new ReviewCommandDto("aspect-" + aspect, aspect, provider, [],
+            ExecutionKind: ReviewCommandKinds.AgentAspect, CliType: provider);
+        Assert.Equal(needsProof, ReviewCheckoutReadPolicy.NeedsSandbox(command, provider));
+        Assert.Equal(!needsProof, ReviewCheckoutReadPolicy.Allows(command, provider, new HashSet<string>()));
+        Assert.True(ReviewCheckoutReadPolicy.Allows(command, provider,
+            new HashSet<string> { ReviewCapabilities.CodexCheckoutRead }));
     }
 
     [Fact]

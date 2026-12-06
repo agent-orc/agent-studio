@@ -35,8 +35,8 @@ public sealed class DriftPostStepRunner
 {
     /// <summary>Model used when neither the step nor the project sets one.</summary>
     public const string DefaultCli = CliTypes.Codex;
-    public static string DefaultModel => ModelFamilyResolver.Resolve(ModelFamilies.GptMini);
-    public const string DefaultThinkingLevel = "high";
+    public const string DefaultModel = PipelineStepModelDefaults.QualityModel;
+    public const string DefaultThinkingLevel = PipelineStepModelDefaults.QualityThinkingLevel;
 
     private static readonly TimeSpan PerDimensionTimeout = TimeSpan.FromMinutes(5);
 
@@ -64,8 +64,8 @@ public sealed class DriftPostStepRunner
     /// usage is recorded centrally. Tests substitute a deterministic stub so
     /// the dispatch / gating / telemetry can be asserted without a subprocess.
     /// </summary>
-    public Func<string, string, string, string?, string?, TimeSpan, CancellationToken, Task<DriftCliResult>> CliRunner { get; set; }
-        = (_, _, _, _, _, _, _) => Task.FromResult(new DriftCliResult(false, string.Empty, null));
+    public Func<string, string, string, string?, string?, string?, TimeSpan, CancellationToken, Task<DriftCliResult>> CliRunner { get; set; }
+        = (_, _, _, _, _, _, _, _) => Task.FromResult(new DriftCliResult(false, string.Empty, null));
     private Func<string, string, string, string?, string?, string?, string?, string?, TimeSpan, CancellationToken, Task<DriftCliResult>>? _thinkingAwareCliRunner;
 
     public DriftPostStepRunner(
@@ -202,15 +202,15 @@ public sealed class DriftPostStepRunner
             var pipelineRecord = EnsureRunRecord(jobFolderPath, project, jobId);
             using var pipelineAttempt = _pipelineLog.EnterAttempt(jobFolderPath, pipelineRecord.Attempt);
             var cliType = PipelineStepConfigResolver.ResolveCliType(settings, step) ?? DefaultCli;
-            var modelResolution = PipelineStepConfigResolver.ResolveModelWithSource(settings, step, DefaultModel);
-            var model = modelResolution.Model;
-            var thinkingLevel = PipelineStepConfigResolver.ResolveThinkingLevel(
+            var modelResolution = PipelineStepModelDefaults.Resolve(settings, step);
+            var model = modelResolution?.Model;
+            var thinkingLevel = model is null ? null : PipelineStepConfigResolver.ResolveThinkingLevel(
                 settings, step, cliType, model, DefaultThinkingLevel);
             try
             {
                 var promptOverride = PipelineStepConfigResolver.ResolvePrompt(settings, step);
                 await RunDimensionAsync(step, cliType, model, thinkingLevel, promptOverride, project, jobId, jobFolderPath, projectRoot, repoRoot, workspace!, ct,
-                        modelResolution.Source)
+                        modelResolution?.Source)
                     .ConfigureAwait(false);
             }
             catch (Exception ex)
@@ -224,7 +224,7 @@ public sealed class DriftPostStepRunner
     private async Task RunDimensionAsync(
         PipelineStep step,
         string cliType,
-        string model,
+        string? model,
         string? thinkingLevel,
         string? promptOverride,
         string project,
@@ -254,6 +254,7 @@ public sealed class DriftPostStepRunner
             return;
         }
 
+        if (model is null) return;
         var (prompt, persist) = BuildDimension(
             step.Id,
             project,
@@ -290,10 +291,13 @@ public sealed class DriftPostStepRunner
                 null, directSelection.Admission.Reason);
             return;
         }
+        var effectiveCli = directSelection?.Admission.CliType ?? directRoute?.CliType ?? cliType;
+        var effectiveModel = directSelection?.Admission.Model ?? directRoute?.Model ?? model;
+        var effectiveThinking = directSelection is not null ? directSelection.Admission.ThinkingLevel
+            : directRoute is not null ? directRoute.ThinkingLevel : thinkingLevel;
         var cli = _thinkingAwareCliRunner is null
-            ? await CliRunner(directSelection?.Admission.CliType ?? directRoute?.CliType ?? cliType,
-                directSelection?.Admission.Model ?? directRoute?.Model ?? model,
-                prompt, project, jobId, PerDimensionTimeout, ct).ConfigureAwait(false)
+            ? await CliRunner(effectiveCli, effectiveModel, prompt, project, jobId, effectiveThinking, PerDimensionTimeout, ct)
+                .ConfigureAwait(false)
             : await _thinkingAwareCliRunner(
                 cliType,
                 model,
@@ -316,17 +320,17 @@ public sealed class DriftPostStepRunner
         var usage = cli.Usage;
         var endedAt = DateTime.UtcNow;
         RecordStep(
-            jobFolderPath, step.Id, usage?.Model ?? model,
+            jobFolderPath, step.Id, usage?.Model ?? effectiveModel,
             cli.Ok ? PipelineStepStatus.Passed : PipelineStepStatus.Failed,
             usage, cli.Ok ? null : "drift-cli-failed", startedAt, endedAt,
-            thinkingLevel: usage?.ThinkingLevel ?? thinkingLevel, modelSource: modelSource);
-        RegisterGenerated(jobFolderPath, step.Id, usage?.Model ?? model, usage, cliType, startedAt, endedAt, reportId);
+            thinkingLevel: usage?.ThinkingLevel ?? effectiveThinking, modelSource: modelSource);
+        RegisterGenerated(jobFolderPath, step.Id, usage?.Model ?? effectiveModel, usage, effectiveCli, startedAt, endedAt, reportId);
     }
 
     private void RegisterGenerated(
         string jobFolderPath,
         string stepId,
-        string model,
+        string? model,
         OrchestratorTokenUsage? usage,
         string? cli,
         DateTime startedAt,
@@ -461,7 +465,7 @@ public sealed class DriftPostStepRunner
     private void RecordStep(
         string jobFolderPath,
         string stepId,
-        string model,
+        string? model,
         PipelineStepStatus status,
         OrchestratorTokenUsage? usage,
         string? reason,

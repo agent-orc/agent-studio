@@ -1,17 +1,18 @@
-using System.Net.Http.Headers;
+using System.Net;
 using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Microsoft.Extensions.Options;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.TaskServer;
 
 /// <summary>Cached installation routing authority. Claim transactions never await network I/O.</summary>
-public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions<TaskServerOptions> options,
+public sealed class HttpModelRouteAdmission(TaskServerModelRoutingClient routingClient,
     TimeProvider? timeProvider = null) : IModelRouteAdmission
 {
+    private const string CredentialError =
+        "Studio rejected the Task Server service identity. Check the existing installation credentials.";
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly object _sync = new();
     private readonly SemaphoreSlim _refreshGate = new(1);
@@ -34,7 +35,12 @@ public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions
         var key = Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(request)));
         lock (_sync)
         {
-            if (_cache.TryGetValue(key, out var cached) && _time.GetUtcNow() - cached.At < Freshness)
+            var now = _time.GetUtcNow();
+            var cachedAccountExpired = false;
+            if (_cache.TryGetValue(key, out var cached) && cached.Result.ShouldLaunch
+                && cached.Result.AccountQuota is { ValidUntil: { } deadline })
+                cachedAccountExpired = deadline <= now.UtcDateTime;
+            if (cached.Result is not null && now - cached.At < Freshness && !cachedAccountExpired)
                 return Task.FromResult(cached.Result);
             if (!_pending.ContainsKey(key) && _pending.Count < 32)
             {
@@ -64,6 +70,9 @@ public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions
                     }
                 });
             }
+            if (cachedAccountExpired)
+                return Task.FromResult(Wait(request, "Waiting for a fresh quota reading for the bound account.",
+                    SelectionRules.AccountQuota, cached.Result!.Primary));
         }
         return Task.FromResult(Wait(request, "Model routing read pending; claim waits for fresh installation routing."));
     }
@@ -73,34 +82,60 @@ public sealed class HttpModelRouteAdmission(IHttpClientFactory clients, IOptions
         lock (_sync) return Task.WhenAll(_pending.Values.ToArray());
     }
 
+    internal async Task<bool> VerifyCredentialAsync(CancellationToken ct)
+    {
+        try
+        {
+            using var response = await routingClient.SendAsync(nameof(HttpModelRouteAdmission), HttpMethod.Get,
+                ModelRouteAuthorityPaths.Plan, null, ct);
+            return response.StatusCode == HttpStatusCode.NoContent;
+        }
+        catch (HttpRequestException)
+        {
+            return false;
+        }
+        catch (Exception exception) when (exception is OperationCanceledException or IOException
+            or UnauthorizedAccessException or InvalidOperationException)
+        {
+            return false;
+        }
+    }
+
     private async Task<SelectionResult> ReadAuthorityAsync(ModelRouteAdmissionRequest request)
     {
         try
         {
-            using var message = new HttpRequestMessage(HttpMethod.Post,
-                options.Value.QuotaAdmissionBaseUrl!.TrimEnd('/') + "/api/model-selection/plan")
-            {
-                Content = JsonContent.Create(request),
-            };
-            var token = options.Value.ModelSelectionBearerToken;
-            if (!string.IsNullOrWhiteSpace(token)) message.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
-            using var response = await clients.CreateClient(nameof(HttpModelRouteAdmission)).SendAsync(message);
+            using var response = await routingClient.SendAsync(nameof(HttpModelRouteAdmission), HttpMethod.Post,
+                ModelRouteAuthorityPaths.Plan, () => JsonContent.Create(request), CancellationToken.None);
+            if (response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
+                return Wait(request, CredentialError);
             response.EnsureSuccessStatusCode();
-            return await response.Content.ReadFromJsonAsync<SelectionResult>(Json)
+            var result = await response.Content.ReadFromJsonAsync<SelectionResult>(Json)
                 ?? throw new InvalidDataException("Model routing authority returned an empty result.");
+            if (result.ShouldLaunch && request.Request.AccountBindings is { } bindings
+                && HostQuotaCoordinator.SupportsProvider(result.Route.CliType)
+                && (result.AccountQuota is not { Binding: { } binding, ObservedAt: { } observedAt, ValidUntil: { } validUntil }
+                    || binding.Provider != result.Route.CliType || !bindings.Contains(binding)
+                    || validUntil <= observedAt
+                    || !HostQuotaCoordinator.IsFreshForAdmission(observedAt, null, _time.GetUtcNow().UtcDateTime, validUntil - observedAt)))
+                return Wait(request, "Waiting for a fresh quota receipt for the bound account.",
+                    SelectionRules.AccountQuota, result.Primary);
+            return result;
         }
         catch (Exception exception) when (exception is HttpRequestException or TaskCanceledException
-            or InvalidDataException or JsonException or ObjectDisposedException or ArgumentException)
+            or InvalidDataException or IOException or UnauthorizedAccessException or JsonException
+            or InvalidOperationException or ArgumentException)
         {
             return Wait(request, "Model routing authority unavailable; claim waits for a successful routing read.");
         }
     }
 
-    private static SelectionResult Wait(ModelRouteAdmissionRequest request, string reason)
+    private static SelectionResult Wait(ModelRouteAdmissionRequest request, string reason,
+        string rule = SelectionRules.Capacity, SelectionRoute? primary = null)
     {
         var pins = request.Request.Pins;
-        var route = new SelectionRoute(pins.CliType ?? "claude", pins.Model, pins.ThinkingLevel);
+        var route = primary ?? new SelectionRoute(pins.CliType ?? "claude", pins.Model, pins.ThinkingLevel);
         return new() { Outcome = SelectionOutcome.Wait, Primary = route, Route = route,
-            Rule = SelectionRules.Capacity, Reason = reason };
+            Rule = rule, Reason = reason };
     }
 }

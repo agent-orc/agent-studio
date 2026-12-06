@@ -1,16 +1,17 @@
+import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { DatePipe } from '@angular/common';
-import { HttpErrorResponse } from '@angular/common/http';
+import { stepUpErrorCode, stepUpMessage } from '../../../../services/step-up-error';
 import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, input, signal } from '@angular/core';
 import { DomSanitizer } from '@angular/platform-browser';
 import { firstValueFrom } from 'rxjs';
 import { AuthService, type AuthSessionSummary } from '../../../../services/auth.service';
-import { createPasskey, getPasskey } from '../../../../services/webauthn';
+import { createPasskey } from '../../../../services/webauthn';
 import { totpProvisioningUri, totpQrDataUrl } from '../../../../services/totp-provisioning';
 
 @Component({
   selector: 'app-session-manager',
   standalone: true,
-  imports: [DatePipe],
+  imports: [OwnerStepUpComponent, DatePipe],
   templateUrl: './session-manager.component.html',
   styleUrl: './session-manager.component.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -33,8 +34,7 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
   readonly recoveryCodes = signal<string[]>([]);
   readonly factorNotice = signal('');
   readonly notice = signal(false);
-  readonly stepUpCode = signal('');
-  readonly enrollmentStepUpCode = signal('');
+  readonly verifying = signal(false);
   readonly pendingEnrollment = signal<'totp' | 'passkey' | null>(null);
   readonly enrollmentAuthorized = signal(false);
   readonly pendingRevocation = signal<{ id?: string } | null>(null);
@@ -91,9 +91,8 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
       if (id) await firstValueFrom(this.auth.revokeSession(id, this.userId()));
       else await firstValueFrom(this.auth.revokeOtherSessions(this.userId()));
       this.pendingRevocation.set(null);
-      this.stepUpCode.set('');
       await this.load();
-    } catch { this.error.set('Sessions could not be revoked. Verify again and retry.'); }
+    } catch (failure) { this.error.set(stepUpMessage(failure, 'Sessions could not be revoked. Verify again and retry.')); }
     finally { this.busy.set(false); }
   }
 
@@ -102,19 +101,9 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
     await this.performRevocation();
   }
 
-  async confirmStepUp(usePasskey = false): Promise<void> {
+  async confirmStepUp(): Promise<void> {
     const action = this.pendingRevocation();
-    if (!action) return;
-    this.busy.set(true);
-    this.error.set('');
-    try {
-      if (usePasskey) {
-        const options = await firstValueFrom(this.auth.passkeyStepUpOptions());
-        await firstValueFrom(this.auth.stepUp(undefined, await getPasskey(options)));
-      } else await firstValueFrom(this.auth.stepUp(this.stepUpCode()));
-      await this.performRevocation(action.id);
-    } catch { this.error.set('Second factor could not be verified.'); }
-    finally { this.busy.set(false); }
+    if (action) await this.performRevocation(action.id);
   }
 
   sessionId(session: AuthSessionSummary): string { return session.id ?? session.sessionId ?? ''; }
@@ -129,25 +118,13 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
     else await this.addPasskey();
   }
 
-  async confirmEnrollmentStepUp(usePasskey = false): Promise<void> {
+  async confirmEnrollmentStepUp(): Promise<void> {
     const kind = this.pendingEnrollment();
     if (!kind) return;
-    this.busy.set(true);
-    this.error.set('');
-    try {
-      if (usePasskey) {
-        const options = await firstValueFrom(this.auth.passkeyStepUpOptions());
-        await firstValueFrom(this.auth.stepUp(undefined, await getPasskey(options)));
-      } else await firstValueFrom(this.auth.stepUp(this.enrollmentStepUpCode()));
-      this.enrollmentAuthorized.set(true);
-      this.pendingEnrollment.set(null);
-      this.enrollmentStepUpCode.set('');
-    } catch { this.error.set('Current factor could not be verified.'); }
-    finally { this.busy.set(false); }
-    if (this.enrollmentAuthorized()) {
-      if (kind === 'totp') await this.beginTotp();
-      else await this.addPasskey();
-    }
+    this.enrollmentAuthorized.set(true);
+    this.pendingEnrollment.set(null);
+    if (kind === 'totp') await this.beginTotp();
+    else await this.addPasskey();
   }
 
   async beginTotp(): Promise<void> {
@@ -208,6 +185,6 @@ export class SessionManagerComponent implements OnInit, OnDestroy {
   }
 
   private stepUpExpired(error: unknown): boolean {
-    return error instanceof HttpErrorResponse && error.status === 403 && error.error?.error === 'step-up-required';
+    return stepUpErrorCode(error) === 'step-up-required';
   }
 }

@@ -3,6 +3,7 @@ import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-mark
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { RemoteHostDetailSummaryComponent } from '../remote-host-detail-summary/remote-host-detail-summary';
 import {
+  credentialAccountNoticeLabel,
   credentialDocHref,
   credentialDueLabel,
   credentialDueTone,
@@ -10,7 +11,7 @@ import {
   credentialEvidenceQualityLabel,
   credentialKindLabel,
   credentialLastVerifiedLabel,
-  credentialRowsForHost,
+  credentialHostAliases,
   credentialScopeLabel,
   credentialServiceLabel,
   credentialSourceLabel,
@@ -61,7 +62,12 @@ export class HostCredentialsComponent {
 
   readonly expanded = signal(false);
   readonly unavailable = computed(() => this.credentials.state() === 'unavailable');
-  readonly rows = computed(() => credentialRowsForHost(this.credentials.view(), this.host()));
+  private readonly hostAliases = computed(() => credentialHostAliases(this.host()));
+  readonly rows = computed(() => this.credentials.view()?.rows
+    .filter(row => this.hostAliases().has(row.hostId.toLowerCase())) ?? []);
+  readonly accountNotices = computed(() => this.credentials.view()?.accountNotices
+    ?.filter(notice => this.hostAliases().has(notice.hostId.toLowerCase()))
+    .map(notice => ({ ...notice, label: credentialAccountNoticeLabel(notice) })) ?? []);
   readonly summary = computed(() => credentialSummary(this.rows(), this.credentials.state()));
   private readonly openRows = signal<ReadonlySet<string>>(new Set());
   readonly presented = computed(() => this.rows().map(row => ({

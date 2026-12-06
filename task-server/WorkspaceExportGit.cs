@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 
 namespace AgentStudio.TaskServer;
 
@@ -6,7 +7,9 @@ public sealed record WorkspaceExportGitResult(int Code, string Output, string Er
 
 public sealed record WorkspaceExportCommit(bool Committed, string? Sha, string? Error);
 
-public sealed record WorkspaceExportPush(bool Attempted, bool Succeeded, int? AheadCommits, string? Error);
+public sealed record WorkspaceExportPush(bool Attempted, bool Succeeded, int? AheadCommits, string? Error,
+    int? CommitsToPublish = null, bool Updated = false, GitHubOperationTarget? Fetch = null,
+    IReadOnlyList<GitHubOperationTarget>? Targets = null, bool TimedOut = false);
 
 /// <summary>
 /// Git steps of the workspace export: stage only export-owned paths
@@ -49,14 +52,35 @@ public sealed class WorkspaceExportGit(
     }
 
     /// <summary>Counts commits ahead of <c>origin/&lt;branch&gt;</c>, then pushes HEAD to it.</summary>
-    public async Task<WorkspaceExportPush> PushAsync(string root, string branch, TimeSpan timeout, CancellationToken ct)
+    /// <remarks>
+    /// <paramref name="beforePush"/> receives the configured push destination, the fetch source and the
+    /// backlog before <c>git push</c> runs, so a caller can persist evidence the remote may acknowledge.
+    /// </remarks>
+    public async Task<WorkspaceExportPush> PushAsync(string root, string branch, TimeSpan timeout, CancellationToken ct,
+        Func<GitHubOperationTarget?, GitHubOperationTarget?, int, Task>? beforePush = null)
     {
         var ahead = await AheadAsync(root, branch, ct);
         if (ahead == 0) return new WorkspaceExportPush(false, true, 0, null);
-        var push = await _run(root, ["push", "origin", $"HEAD:refs/heads/{branch}"], timeout, ct);
-        if (push.Code == 0) return new WorkspaceExportPush(true, true, 0, null);
-        var error = push.TimedOut ? $"git push timed out after {timeout.TotalSeconds:0} s" : "git push: " + push.Error;
-        return new WorkspaceExportPush(true, false, ahead, error);
+        GitHubOperationTarget? fetch = null;
+        if (ahead > 0)
+        {
+            var remote = await _run(root, ["remote", "get-url", "origin"], LocalTimeout, ct);
+            if (remote.Code == 0) fetch = GitHubOperationTarget.FromGitRemote(remote.Output);
+        }
+        if (beforePush is not null && ahead > 0)
+        {
+            var pushUrl = await _run(root, ["remote", "get-url", "--push", "origin"], LocalTimeout, ct);
+            await beforePush(pushUrl.Code == 0 ? GitHubOperationTarget.FromGitRemote(pushUrl.Output) : null, fetch, ahead.Value);
+        }
+        var destination = $"refs/heads/{branch}";
+        var push = await _run(root, ["push", "--porcelain", "origin", $"HEAD:{destination}"], timeout, ct);
+        if (push.Code == 0)
+        {
+            var updated = GitHubPushPorcelain.TryFindUpdate(push.Output, destination, [' ', '*'], out var targets);
+            return new WorkspaceExportPush(true, true, 0, null, ahead, updated, fetch, targets);
+        }
+        var error = push.TimedOut ? $"git push timed out after {timeout.TotalSeconds:0} s" : $"git push exited {push.Code}.";
+        return new WorkspaceExportPush(true, false, ahead, error, TimedOut: push.TimedOut);
     }
 
     /// <summary>Commits the remote does not have yet; every commit of HEAD before the first push.</summary>

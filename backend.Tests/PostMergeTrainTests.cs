@@ -108,6 +108,110 @@ public sealed class PostMergeTrainTests : IDisposable
             Assert.Equal(TestExecutionLevels.CompileOnly, request.RequiredTestLevel));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task BackendPilotFencesTrainPublication(bool enabled, bool missingResult)
+    {
+        var fixture = CreateFixture(enableBackendPilot: enabled);
+        fixture.Deliver("AGT-9201", "src/ordinary.txt");
+        fixture.Deliver("AGT-9202", "backend/Scanner.cs");
+        var plan = await fixture.Runner.PlanPostMergeTrainAsync("Fixture", fixture.Repo, "develop",
+            [new("AGT-9201", fixture.JobFolder("AGT-9201"), null), new("AGT-9202", fixture.JobFolder("AGT-9202"), null)],
+            CancellationToken.None);
+        Assert.NotNull(plan);
+        Assert.Equal(enabled, Assert.Single(fixture.Gate.Requests).CaptureBackendGuardBuild);
+
+        var unaffected = await fixture.Runner.RunAsync("Fixture", "AGT-9201", fixture.JobFolder("AGT-9201"),
+            fixture.Repo, "develop", CancellationToken.None);
+        Assert.True(unaffected.GateVerdictReused);
+        Assert.Single(fixture.Gate.Requests);
+        var anchor = fixture.Tip(GitService.IntegrationLaneRef("develop"));
+
+        fixture.Gate.OmitBackendGuardResult = missingResult;
+        var affectedFolder = fixture.JobFolder("AGT-9202");
+        var affected = await fixture.Runner.RunAsync("Fixture", "AGT-9202", affectedFolder,
+            fixture.Repo, "develop", CancellationToken.None);
+
+        if (!enabled)
+        {
+            Assert.True(affected.GateVerdictReused);
+            Assert.Single(fixture.Gate.Requests);
+            return;
+        }
+
+        var request = Assert.Single(fixture.Gate.Requests.Skip(1));
+        Assert.True(request.UseBackendGuardBuild);
+        Assert.Equal(plan.Entries[1].MergedTreeSha, request.BackendGuardTree);
+        var receipt = IntegrationGateReceipts.ReadExact(affectedFolder, IntegrationGateJournal.PreDevelopBuildGateStep,
+            request.ExpectedSha!);
+        Assert.NotNull(receipt);
+        if (missingResult)
+        {
+            Assert.Equal(MergeIntoIntegrationOutcome.GateEnvironmentFailure, affected.Outcome);
+            Assert.Equal(anchor, fixture.Tip(GitService.IntegrationLaneRef("develop")));
+            Assert.Equal(BuildTestGateVerdict.Fail, receipt!.Verdict);
+        }
+        else
+        {
+            Assert.Equal(MergeIntoIntegrationOutcome.Merged, affected.Outcome);
+            Assert.Equal(request.ExpectedSha, affected.MergedSha);
+            Assert.True(IntegrationBackendGuardCheck.HasProof(receipt!, request.BackendGuardTree!, "fixture-toolchain"));
+            Assert.Equal(PostMergeWindowSuites.Affected, PostMergeWindowCoverage.Read(affectedFolder)!.WindowSuites);
+        }
+    }
+
+    [Fact]
+    public async Task UnknownPublicationPathsRefuseTrainCompileReuseAndRollBack()
+    {
+        var fixture = CreateFixture(enableBackendPilot: true);
+        const string job = "AGT-9301";
+        const string nextJob = "AGT-9302";
+        fixture.Deliver(job, "backend/Scanner.cs");
+        fixture.Deliver(nextJob, "src/ordinary.txt");
+        var folder = fixture.JobFolder(job);
+        var plan = await fixture.Runner.PlanPostMergeTrainAsync("Fixture", fixture.Repo, "develop",
+            [new(job, folder, null), new(nextJob, fixture.JobFolder(nextJob), null)], CancellationToken.None);
+        Assert.NotNull(plan);
+        Assert.Equal(PostMergeTrainStatuses.Covered, plan.Entries[0].Status);
+        var anchor = fixture.Tip("develop");
+        fixture.Runner.ReadPublicationPaths = (_, _, _) => null;
+
+        var outcome = await fixture.Runner.RunAsync("Fixture", job, folder, fixture.Repo,
+            "develop", CancellationToken.None);
+
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, outcome.Outcome);
+        Assert.Contains("changed-file set", outcome.Error);
+        Assert.Equal(anchor, fixture.Tip(GitService.IntegrationLaneRef("develop")));
+        Assert.Null(IntegrationGateJournal.Read(folder));
+        Assert.Single(fixture.Gate.Requests);
+    }
+
+    [Fact]
+    public async Task UnknownPublicationPathsRefuseCompileReceiptForContainedUnpublishedDelivery()
+    {
+        var fixture = CreateFixture(enableBackendPilot: true);
+        const string job = "AGT-9303";
+        fixture.Deliver(job, "backend/Scanner.cs");
+        var folder = fixture.JobFolder(job);
+        var candidate = fixture.Tip($"task/{job}");
+        var lane = GitService.IntegrationLaneRef("develop");
+        Git(fixture.Repo, "update-ref", lane, candidate);
+        IntegrationGateReceipts.Record(folder, IntegrationGateJournal.PreDevelopBuildGateStep,
+            new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 10, "", "compile passed", true, false)
+            { ExpectedSha = candidate, TestedSha = candidate });
+        fixture.Runner.ReadPublicationPaths = (_, _, _) => null;
+
+        var outcome = await fixture.Runner.RunAsync("Fixture", job, folder, fixture.Repo,
+            "develop", CancellationToken.None);
+
+        Assert.Equal(MergeIntoIntegrationOutcome.GateFailed, outcome.Outcome);
+        Assert.Contains("changed-file set", outcome.Error);
+        Assert.Equal(candidate, fixture.Tip(lane));
+        Assert.Empty(fixture.Gate.Requests);
+    }
+
     [Fact]
     public async Task ARedCombinedCompileFindsTheCardByAddingThemOneAtATime()
     {
@@ -120,7 +224,7 @@ public sealed class PostMergeTrainTests : IDisposable
             (sha, ids) =>
             {
                 compiled.Add(ids);
-                return Task.FromResult(ids.Contains("C") ? (false, "CS0103 in C") : (true, "build passed"));
+                return Task.FromResult(ids.Contains("C") ? (false, "CS0103 in C", false) : (true, "build passed", false));
             },
             Now);
 
@@ -148,13 +252,63 @@ public sealed class PostMergeTrainTests : IDisposable
             (tip, member) => member.JobId == "B"
                 ? (null, null, true, "conflict")
                 : ($"{tip}+{member.JobId}", $"tree:{tip}+{member.JobId}", false, null),
-            (_, _) => Task.FromResult((true, "ok")),
+            (_, _) => Task.FromResult((true, "ok", false)),
             Now);
 
         Assert.Single(plan.Compiles);
         Assert.Equal(["A", "C"], plan.Compiles[0].JobIds);
         Assert.Equal(PostMergeTrainStatuses.Conflict, plan.Entries[1].Status);
         Assert.Equal("tree:base+A+C", plan.Entries[2].MergedTreeSha);
+    }
+
+    [Fact]
+    public async Task AStalledCombinedCompileMarksNoCardRedAndRunsNoSearch()
+    {
+        var members = new[] { "A", "B", "C" }
+            .Select(id => new PostMergeTrainMember(id, "/jobs/" + id, new string('a', 40))).ToArray();
+        var compiled = 0;
+        var plan = await PostMergeTrainSearch.RunAsync("train-3", "base", members,
+            (tip, member) => ($"{tip}+{member.JobId}", $"tree:{tip}+{member.JobId}", false, null),
+            (_, _) =>
+            {
+                compiled++;
+                return Task.FromResult((false, "stage-stalled: `bash scripts/npm-frontend.sh run build` made no progress", true));
+            },
+            Now);
+
+        Assert.Equal(1, compiled);
+        Assert.True(Assert.Single(plan.Compiles).EnvironmentFailure);
+        Assert.All(plan.Entries, entry =>
+        {
+            Assert.Equal(PostMergeTrainStatuses.EnvironmentFailure, entry.Status);
+            Assert.Null(entry.CompiledSha);
+            Assert.Contains("stage-stalled", entry.Reason);
+        });
+        Assert.DoesNotContain(plan.Entries, entry => entry.Status == PostMergeTrainStatuses.CompileRed);
+    }
+
+    [Fact]
+    public async Task AnEnvironmentFailureDuringTheSearchStopsItWithoutBlamingTheCard()
+    {
+        var members = new[] { "A", "B", "C", "D" }
+            .Select(id => new PostMergeTrainMember(id, "/jobs/" + id, new string('a', 40))).ToArray();
+        var compiled = new List<string>();
+        var plan = await PostMergeTrainSearch.RunAsync("train-4", "base", members,
+            (tip, member) => ($"{tip}+{member.JobId}", $"tree:{tip}+{member.JobId}", false, null),
+            (_, ids) =>
+            {
+                compiled.Add(string.Join(",", ids));
+                return Task.FromResult(ids.Count == 4 ? (false, "CS0103 somewhere", false)
+                    : ids.Contains("B") ? (false, "stage-stalled: `dotnet build` made no progress", true)
+                    : (true, "build passed", false));
+            },
+            Now);
+
+        Assert.Equal(["A,B,C,D", "A", "A,B"], compiled);
+        Assert.Equal(
+            [PostMergeTrainStatuses.Covered, PostMergeTrainStatuses.EnvironmentFailure,
+             PostMergeTrainStatuses.EnvironmentFailure, PostMergeTrainStatuses.EnvironmentFailure],
+            plan.Entries.Select(entry => entry.Status).ToArray());
     }
 
     [Theory]
@@ -177,7 +331,7 @@ public sealed class PostMergeTrainTests : IDisposable
         Assert.Equal(strategy != TestingStrategies.Fast, PostMergeIntegrationPolicy.NeedsPathEvidence(strategy));
     }
 
-    private Fixture CreateFixture()
+    private Fixture CreateFixture(bool enableBackendPilot = false)
     {
         var repo = Path.Combine(_root, "repo");
         Directory.CreateDirectory(repo);
@@ -186,18 +340,22 @@ public sealed class PostMergeTrainTests : IDisposable
         Git(repo, "config", "user.name", "test");
         Git(repo, "config", "maintenance.auto", "false");
         File.WriteAllText(Path.Combine(repo, "README.md"), "seed");
+        Directory.CreateDirectory(Path.Combine(repo, "backend.Tests"));
+        File.WriteAllText(Path.Combine(repo, "backend.Tests", "OrchestratorApi.Tests.csproj"), "<Project />");
         Git(repo, "add", "-A");
         Git(repo, "commit", "-qm", "seed");
         Git(repo, "checkout", "-qb", "develop");
 
-        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        var values = new Dictionary<string, string?>
         {
             ["WatchPaths:0:Name"] = "Fixture",
             ["WatchPaths:0:RootPath"] = repo,
             ["WatchPaths:0:RepositoryPath"] = repo,
             ["WatchPaths:0:Path"] = Path.Combine(repo, ".orchestrator", "jobs"),
             ["TaskRepository"] = Path.Combine(_root, "store"),
-        }).Build();
+        };
+        if (enableBackendPilot) values[IntegrationBackendGuardCheck.ConfigKey] = "true";
+        var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
@@ -212,7 +370,8 @@ public sealed class PostMergeTrainTests : IDisposable
         var mode = new PostMergeModeService(projects, runs);
         var gate = new RecordingGate();
         var runner = new MergeIntoDevelopRunner(git, log, NullLogger<MergeIntoDevelopRunner>.Instance,
-            projectSettings: settings, preDevelopBuildGate: new PreDevelopBuildGate(gate), postMergeMode: mode);
+            projectSettings: settings, preDevelopBuildGate: new PreDevelopBuildGate(gate), postMergeMode: mode,
+            configuration: config);
         return new Fixture(repo, Path.Combine(_root, "jobs"), log, runner, gate, runs, project.Id);
     }
 
@@ -267,6 +426,7 @@ public sealed class PostMergeTrainTests : IDisposable
     private sealed class RecordingGate : IBuildTestGateRunner
     {
         public List<BuildTestGateRequest> Requests { get; } = [];
+        public bool OmitBackendGuardResult { get; set; }
 
         public Task<BuildTestGateResult> RunAsync(BuildTestGateRequest request, IReadOnlyList<string>? changedFiles,
             BuildProfile? profile, PostStepMode mode, TimeSpan timeout, CancellationToken ct)
@@ -277,6 +437,12 @@ public sealed class PostMergeTrainTests : IDisposable
             {
                 ExpectedSha = request.ExpectedSha,
                 TestedSha = request.ExpectedSha,
+                ToolchainIdentity = "fixture-toolchain",
+                BackendGuards = request.BackendGuardTree is { } tree && !OmitBackendGuardResult
+                    ? new(tree, IntegrationBackendGuardCheck.Filter, "fixture-toolchain", "train", 5,
+                        new GateTestCounts(11, 11, 0, 0),
+                        [typeof(CliInvocationCentralizationGuardTests).FullName!, typeof(WikiPathCentralizationGuardTests).FullName!],
+                        [], true) : null,
             });
         }
     }

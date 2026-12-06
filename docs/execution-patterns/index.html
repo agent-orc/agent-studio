@@ -1,0 +1,546 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Execution patterns for Agent Studio</title>
+  <style data-article-template="v2">
+    :root {
+      color-scheme: light;
+      --article-paper: #fcfcfb;
+      --article-surface: #f2f1ee;
+      --article-surface-strong: #e9e8e3;
+      --article-ink: #151515;
+      --article-muted: #5f5e59;
+      --article-faint: #696762;
+      --article-line: #d8d6cf;
+      --article-link: #1f67b2;
+      --article-link-soft: #eaf1fb;
+      --article-good: #18753a;
+      --article-good-soft: #eaf4ea;
+      --article-warn: #8b6100;
+      --article-warn-soft: #f8f0dd;
+      --article-bad: #b72f2f;
+      --article-bad-soft: #fbecec;
+      --article-serif: Georgia, "Times New Roman", serif;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --article-paper: #1a1a19;
+        --article-surface: #232322;
+        --article-surface-strong: #2c2c2a;
+        --article-ink: #f7f7f4;
+        --article-muted: #c3c2b7;
+        --article-faint: #9d9c94;
+        --article-line: #3d3d3a;
+        --article-link: #78aef0;
+        --article-link-soft: #1e2a3a;
+        --article-good: #67b867;
+        --article-good-soft: #1f2f1f;
+        --article-warn: #d9a63f;
+        --article-warn-soft: #33301e;
+        --article-bad: #e66767;
+        --article-bad-soft: #382222;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 17px/1.75 var(--article-serif);
+      text-rendering: optimizeLegibility;
+    }
+    main,
+    .article {
+      width: min(70ch, calc(100% - 48px));
+      margin: 0 auto;
+      padding: 0 0 80px;
+    }
+    header.page {
+      margin-bottom: 12px;
+      padding: 48px 0 28px;
+      border-bottom: 1px solid var(--article-line);
+    }
+    h1,
+    h2,
+    h3,
+    h4,
+    .kicker,
+    .meta,
+    .number,
+    nav,
+    table,
+    figcaption,
+    .box,
+    .callout,
+    .evidence-figure,
+    .variant-grid,
+    .evidence-list {
+      font-family: var(--article-sans);
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2.2rem, 6vw, 3.4rem);
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+    }
+    h2 {
+      margin: 56px 0 10px;
+      font-size: 1.55rem;
+      line-height: 1.25;
+    }
+    h3 { margin: 34px 0 8px; font-size: 1.08rem; line-height: 1.35; }
+    h4 { margin: 0 0 8px; font-size: 0.94rem; }
+    p { margin: 0 0 18px; }
+    p:last-child { margin-bottom: 0; }
+    .kicker,
+    .number {
+      margin: 0 0 12px;
+      color: var(--article-faint);
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      line-height: 1;
+      text-transform: uppercase;
+    }
+    .lede { margin: 0; color: var(--article-muted); font-size: 1.18rem; line-height: 1.6; }
+    .meta { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 20px; color: var(--article-faint); font-size: 0.78rem; }
+    .meta b { color: var(--article-muted); font-weight: 650; }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    a:focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 2px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.84em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 24px 0;
+      padding: 16px 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+    ul,
+    ol { margin: 0 0 18px; padding-left: 24px; }
+    li + li { margin-top: 6px; }
+    table { width: 100%; margin: 24px 0; border-collapse: collapse; font-size: 0.88rem; line-height: 1.5; }
+    th,
+    td { padding: 10px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    th { color: var(--article-faint); font-size: 0.74rem; letter-spacing: 0.06em; text-transform: uppercase; }
+    .box,
+    .callout {
+      margin: 24px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+      font-size: 0.92rem;
+      line-height: 1.65;
+    }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 30%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 30%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 30%, var(--article-line)); background: var(--article-bad-soft); }
+    figure { margin: 30px 0; }
+    figure > img,
+    figure > svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.8rem; line-height: 1.5; }
+    .evidence-figure { margin-top: 38px; margin-bottom: 38px; }
+    .evidence-captures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+      gap: 12px;
+    }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      line-height: 1.35;
+    }
+    .capture-theme {
+      top: 10px;
+      left: 10px;
+      padding: 3px 8px;
+      text-transform: uppercase;
+    }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+      letter-spacing: 0;
+      text-transform: none;
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.84rem; }
+    .figure-as-of {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 14px;
+      margin-top: 6px;
+      color: var(--article-faint);
+      font-size: 0.72rem;
+    }
+    .breakout,
+    .media-breakout {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+    }
+    .variant-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 24px 0; }
+    .variant {
+      min-width: 0;
+      padding: 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    [data-document-pattern="ui"] .mockup { width: min(1120px, calc(100vw - 48px)); margin-left: 50%; transform: translateX(-50%); }
+    .evidence-list { display: grid; gap: 10px; margin: 24px 0; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 9px;
+      background: var(--article-surface);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    .evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.88rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.78rem; line-height: 1.45; }
+    .dim { color: var(--article-muted); }
+
+    @media (max-width: 760px) {
+      main,
+      .article { width: min(100% - 28px, 70ch); padding-bottom: 52px; }
+      header.page { padding-top: 32px; }
+      .breakout,
+      .media-breakout,
+      [data-document-pattern="ui"] .variant-grid,
+      [data-document-pattern="ui"] .mockup { width: calc(100vw - 20px); }
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures { grid-template-columns: 1fr; }
+      table { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    nav { margin: 18px 0; font-size: 0.88rem; }
+    .table-scroll { overflow-x: auto; }
+    .table-scroll table { display: table; min-width: 610px; margin: 16px 0; }
+    .table-scroll th[scope="row"] {
+      min-width: 95px;
+      color: var(--article-ink);
+      font-size: inherit;
+      letter-spacing: normal;
+      text-transform: none;
+    }
+    .flow { font-family: var(--article-sans); }
+    .flow rect { fill: var(--article-surface); stroke: var(--article-line); }
+    .flow rect.svg-accent { fill: var(--article-link-soft); }
+    .flow text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .flow .svg-note,
+    .flow .svg-divider { fill: var(--article-muted); font-size: 12px; font-weight: 450; }
+    .flow .svg-label,
+    .flow .svg-divider { fill: var(--article-muted); font-size: 12px; font-weight: 650; }
+    .flow .svg-rule { stroke: var(--article-line); stroke-dasharray: 4 3; }
+    fieldset.decision { min-inline-size: 0; }
+    .decision legend { padding: 0 6px; font-weight: 700; }
+    .decision label { display: block; width: fit-content; margin-bottom: 5px; }
+    .decision input { accent-color: var(--article-link); }
+    .decision .consequence { margin-top: 12px; }
+  </style>
+</head>
+<body>
+<main class="article">
+  <header class="page">
+    <h1>Execution patterns for Agent Studio</h1>
+    <p class="lede">Keep Single as the default. Measure whether one cross-family critique and one revision before delivery can prevent an expensive follow-up round. Test escalation after repeated failures as a separate experiment.</p>
+    <div class="meta"><span><b>Source card</b> AGT-4723</span><span><b>Evidence date</b> 6 December 2026</span></div>
+  </header>
+  <nav aria-label="Contents">
+    <p><a href="#alternatives">Alternatives</a> · <a href="#recommendation">Recommendation</a> · <a href="#evidence">Evidence</a> · <a href="#open-decisions">Open decisions</a></p>
+  </nav>
+
+  <section id="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <h3>Pattern mapping</h3>
+    <p>Fusion chooses an execution pattern per prompt, including follow-up prompts within a session. The user selects an effort level. Standard is available on all plans and uses one model per task. High and Max require eligible paid plans. The current docs also list Fast for VS Code inline chat, which the user cannot select. GitHub describes a lightweight selector using reasoning, code generation, debugging and tool-use signals. The economy dial is Studio’s closest analogue to the effort choice. <a href="#source-d">GitHub Docs [D]</a> · <a href="../economy-dial/index.html">Economy dial, AGT-W3462</a></p>
+
+    <div class="breakout table-scroll" tabindex="0" role="region" aria-label="Fusion and Agent Studio pattern mapping">
+      <table>
+        <thead><tr><th scope="col">Fusion pattern</th><th scope="col">Agent Studio equivalent today</th><th scope="col">Gap</th><th scope="col">Cost driver</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Single</th><td>One selected CLI, model and reasoning level for the coding leg of a round. Central selection and quota fallback govern eligible providers. The decided economy dial describes five positions from Frugal to Strong and a task-kind matrix. The complexity routing Dossier proposes analysis and plan estimates.</td><td>Studio selects for a card and round. Fusion selects for a prompt. Studio keeps review and gates for ordinary code deliveries.</td><td>Implementation calls, cache reads and misses, and downstream review, gate and rework.</td></tr>
+          <tr><th scope="row">Cascade</th><td>Blocking findings can schedule a follow-up round. A red gate attributable to the delivery can lead to a fix. Ordinary rework generally stays on the same pair, and an operator can switch it.</td><td>Fusion’s judge acts inside the request before the result is returned. Its criteria and how the stronger leg uses the draft are undocumented. Studio’s review and gate act on a delivery. Repeated equivalent failures have no dedicated model escalation mechanism in the reviewed paths.</td><td>Repeated rounds, review and gate queueing, and possible cold context on a new model. A successful escalation could avoid later repeats.</td></tr>
+          <tr><th scope="row">Critique</th><td>Review hosts already run parallel read-only aspects after delivery. A blocking finding can start a full new coding round, subject to follow-up admission and card budgets.</td><td>Fusion holds the draft and the original author revises from combined feedback. HydraFusion’s preview made one revision with one critic. Studio can move a single advisory critique before delivery and bound the author’s response to one revision.</td><td>Critic input and output, one revision, and an extra serial wait. Savings depend on avoiding later rounds and retaining the author’s cache.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="dim">Mapping sources. <a href="#github-evidence">GitHub evidence</a> · <a href="#studio-evidence">Studio evidence</a> · <a href="../model-selection-and-fallback/index.html">Central model selection, AGT-W3457</a> · <a href="../model-routing-by-complexity/index.html">Complexity routing, AGT-W56</a> · <a href="../review-gate-packages/index.html">Review and gate packages, AGT-W3455</a></p>
+
+    <figure>
+      <svg viewBox="0 0 400 299" role="img" aria-labelledby="map-title map-desc" class="flow">
+        <title id="map-title">Three execution patterns on the card pipeline</title>
+        <desc id="map-desc">All paths start from a card and proceed through delivery, Studio review and gate. Single goes directly from coding to delivery. The proposed card-level Cascade escalates only across rounds after a repeated delivery failure. The proposed Critique adds one critic and author revision before delivery.</desc>
+        <text class="svg-label" x="30" y="24">Card claim and model selection</text>
+        <rect x="18" y="35" width="364" height="57" rx="8"/>
+        <text x="30" y="57">Single</text>
+        <text class="svg-note" x="30" y="78">Code → deliver → review and gate</text>
+        <rect x="18" y="101" width="364" height="77" rx="8"/>
+        <text x="30" y="123">Cascade · proposed</text>
+        <text class="svg-note" x="30" y="145">Code → deliver → review and gate</text>
+        <text class="svg-note" x="30" y="164">Repeated failure → stronger round → deliver again</text>
+        <rect class="svg-accent" x="18" y="187" width="364" height="77" rx="8"/>
+        <text x="30" y="209">Critique · proposed</text>
+        <text class="svg-note" x="30" y="231">Code → critique → same author revises once</text>
+        <text class="svg-note" x="30" y="250">Deliver → review and gate</text>
+        <text class="svg-label" x="30" y="284">Acceptance after normal controls</text>
+      </svg>
+      <figcaption>Studio’s delivery boundary stays in all three paths. The Cascade option uses existing delivery decisions as its signal. The Critique option adds one step before delivery.</figcaption>
+    </figure>
+
+    <h3>Delivery boundary</h3>
+    <p>Fusion exposes step and model progress and releases one final response. Its docs say that edits from discarded drafts can persist. The preview blog separately says cancelled or invalid workflows apply no patch. In Studio, keep the candidate and any checkpoint in the isolated task worktree. Release only the selected SHA through the platform’s delivery path and verify that SHA through normal review and gates. A gate only checks the submitted candidate. Keep discarded or indeterminate edits outside that candidate by construction. Fresh restarts use a clean worktree at the recorded base and leave the rejected SHA available as evidence. Fusion starts no subagents. A Studio critic can be a single platform-owned, tool-less call under the same run authority. <a href="#source-d">[D]</a> · <a href="#source-b">GitHub Blog [B]</a> · <a href="../system/domains/pipeline.md">Pipeline domain</a></p>
+
+    <h3>Cost, time and load</h3>
+    <p>Compare the four options against Single with the ordinary author self-check and existing review and gate rules. The 27–28 November sample is a historical exposure estimate. The 87.1× ratio compares observed token volumes for 54 finding and concern rounds with their triggering reviews. Current and future dollar costs depend on the share of cached input, model rates and new traffic. <a href="#studio-evidence">AGT-4375, AGT-4384, AGT-4661 and AGT-4688</a></p>
+    <div class="breakout table-scroll" tabindex="0" role="region" aria-label="Execution pattern tradeoffs">
+      <table>
+        <thead><tr><th scope="col">Option</th><th scope="col">Expected cost per accepted card</th><th scope="col">Wall time</th><th scope="col">Review and gate load</th><th scope="col">Risk</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">A. Policy only</th><td>Same call cost at the Single default. A pattern column creates no savings by itself. A declared compound option inherits the costs of its executor.</td><td>One policy lookup at claim. Duration follows the declared pattern.</td><td>Same at the Single default. Existing review and gate apply to every pattern.</td><td>A stale or overly broad declaration can pay for extra work on simple cards. A row is usable after the platform supports that pattern.</td></tr>
+          <tr><th scope="row">B. In-session critique</th><td>Every eligible candidate pays for a short cross-family critique and up to one revision. AGT-4384 estimates 448.1M gross tokens across 28 potentially avoidable starts with a strong author self-check. Call and revision costs must fit under the measured value of the rounds actually avoided.</td><td>One serial call and up to one warm revision before delivery. Avoiding a full round also saves its queue time.</td><td>Same initial review and gate. Fewer repeat checks if the first delivery improves. Budget the critic on the coding path.</td><td>False advice can induce unnecessary changes. A tool-less call misses context outside the packet. Blind adjudication and ordinary gates check the result.</td></tr>
+          <tr><th scope="row">C. Card-level Cascade</th><td>Start at the cheapest eligible rung. Pay for a stronger round after the second equivalent failure. Compare against same-model rework from that point. AGT-4384 recorded one exact repeat in its sample, so the eligible share and savings are unknown.</td><td>Fast when the initial rung passes. The triggering path already carries two failures and a third coding round. Repair avoids rebuilding correct portions of the delivery.</td><td>Review and gate every delivery as usual. Eligible escalation can save later repeated checks. A low initial rung can add blocks and gates.</td><td>Wrong matching or a flaky gate can consume a scarce strong slot and produce no fix. Clean restart can drop good work. Apply existing floors and a one-escalation cap.</td></tr>
+          <tr><th scope="row">D. Copilot CLI with Fusion</th><td>Sum AI credits for all internal legs and add Studio review and rework. Treat per-card economics as unknown until provider usage reconciles to the ledger. GitHub benchmark savings and the temporary Fusion discount are excluded from the planning baseline.</td><td>Extra internal legs can delay first delivery. End-to-end time with the runner is unmeasured.</td><td>Every candidate still enters Studio review and gates. Any reduction in repeats needs a paired trial.</td><td>Availability, model movement, credential scope, draft edit carryover and possibly opaque per-leg attribution. Fusion supplies no subagents.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>For B, the break-even rule at equal acceptance is simple. The mean added critic, revision and retry spend per enrolled card must be below the reduction in downstream coding and review spend per enrolled card. Use the accepted-card denominator for the decision, since a pattern can lower spend by leaving more cards unfinished. AGT-4688’s estimated two-stage review cost rose from $0.256 to $0.278 per review, while its modelled cost including rework rose from $0.98 to $1.56–$1.81 per card. The rework made the larger difference. <a href="#studio-evidence">AGT-4688</a></p>
+
+    <h3>Copilot CLI terms and runner fit</h3>
+    <p>GitHub documents non-interactive CLI invocation from scripts, CI/CD and headless servers. Its auth guide documents a fine-grained personal access token with the account-level Copilot Requests permission. Use only a licensed, individually authorized identity for that path. GitHub’s Terms of Service restrict sharing a personal login and sharing API tokens to exceed limits. The additional product terms point direct-purchase Business and Enterprise customers to the Generative AI Services Terms and their underlying agreement, Microsoft purchases to Microsoft Product Terms, and other users to the Terms of Service and its AI section. The direct-purchase terms apply acceptable-use and data requirements and direct optional preview use to pre-release terms. Settle the actual subscription, procurement terms, organization model policy, allowed code scope and identity before an internal pilot. The documented automation route supports that scoped use. A shared Studio seat across users or a provider offered to customers needs its own contractual basis. <a href="https://docs.github.com/en/copilot/how-tos/copilot-cli/automate-copilot-cli/run-cli-programmatically">Programmatic CLI</a> · <a href="https://docs.github.com/en/copilot/how-tos/copilot-cli/set-up-copilot-cli/authenticate-copilot-cli">CLI authentication</a> · <a href="https://docs.github.com/en/site-policy/github-terms/github-terms-of-service">Terms of Service</a> · <a href="https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features#github-copilot">Product terms</a> · <a href="https://github.com/customer-terms/github-generative-ai-services-terms">Generative AI Services Terms</a></p>
+    <p>GitHub also documents an organization-installed GitHub App token path in public preview and a distinct GitHub Actions token path. Check preview terms and confirm whether the pinned CLI accepts the app token and exposes Fusion with it before relying on that path. Keep Actions token use inside its documented workflow. Each Fusion leg uses its model’s standard rate, with token usage converted to AI credits. GitHub documents one AI credit as $0.01 for usage billing, with plan allowances and spend controls. High and Max can use more credits. Usage reports group costs by dimensions such as model and user or app, so confirm actual call-level linkage before using those reports as per-card evidence. Record any aggregate-only receipt as such, with unresolved leg costs marked unknown. <a href="https://docs.github.com/en/copilot/how-tos/administer-copilot/manage-for-organization/manage-app-copilot-access">App access and billing</a> · <a href="https://docs.github.com/en/copilot/concepts/agent-capabilities/agent-powered-workflows-and-operations/copilot-cli-in-github-actions">Copilot CLI in Actions</a> · <a href="https://docs.github.com/en/copilot/concepts/billing-and-usage/organizations-and-enterprises/billing">AI credits</a> · <a href="https://docs.github.com/en/rest/billing/usage">Billing reports</a> · <a href="#source-d">[D]</a></p>
+    <p>Studio’s detached runner currently admits Claude and Codex. A Copilot provider would need a version-pinned worker adapter, model and effort capability discovery, a supported headless credential and quota probe, a verified programmatic Fusion selector, JSONL progress and terminal result parsing, usage and session correlation, bounded timeout, cancellation and restart behavior, and control of the task worktree and tools. Disable CLI fleet delegation and leave git and delivery with Studio. Test a deliberately cancelled and a discarded-draft run against the same delivery fence. The public programmatic reference documents model selection and JSONL but gives no Fusion effort selector or guarantee of ledger-quality per-leg events. This leaves D at a feasibility review for one internal coding class. <a href="https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-programmatic-reference">Programmatic reference</a> · <a href="https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model">CLI model choice</a> · <a href="../../runner/Program.cs">Runner entry point</a></p>
+  </section>
+
+  <section id="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent">
+      <h3>Single default, Critique pilot</h3>
+      <p>Adopt A as the policy mechanism and trial B first for one existing substantial coding task kind with recurring code-quality rework. Use the same author self-check in both arms. Leave C in replay until recurrence and repair evidence justify another trial. Keep D at contract and adapter feasibility.</p>
+    </div>
+
+    <h3>Critique placement</h3>
+    <figure>
+      <svg viewBox="0 0 400 279" role="img" aria-labelledby="critique-title critique-desc" class="flow">
+        <title id="critique-title">Critique before delivery and review after delivery</title>
+        <desc id="critique-desc">Today the author delivers first, review aspects and gate check the delivery, and a block can start a separate coding round. The proposed path sends an unpublished snapshot to one critic and returns advisory feedback for a single author revision in the original session. Studio then performs the existing review and gate.</desc>
+        <text class="svg-label" x="30" y="24">Today</text>
+        <rect x="18" y="35" width="172" height="73" rx="8"/>
+        <text x="30" y="60">Author codes</text>
+        <rect x="210" y="35" width="172" height="73" rx="8"/>
+        <text x="222" y="60">Review and gate</text>
+        <text class="svg-note" x="222" y="84">A block can start a new round</text>
+        <text class="svg-divider" x="200" y="124" text-anchor="middle">Delivery boundary</text>
+        <text class="svg-label" x="30" y="155">Proposed</text>
+        <rect class="svg-accent" x="18" y="166" width="172" height="98" rx="8"/>
+        <text x="30" y="191">Author codes</text>
+        <text class="svg-note" x="30" y="215">One critic reads the diff</text>
+        <text class="svg-note" x="30" y="239">Same session revises once</text>
+        <rect x="210" y="166" width="172" height="98" rx="8"/>
+        <text x="222" y="191">Review and gate</text>
+        <text class="svg-note" x="222" y="215">Parallel review aspects</text>
+        <text class="svg-note" x="222" y="239">Existing follow-up policy</text>
+        <path class="svg-rule" d="M200 35v74m0 57v98"/>
+      </svg>
+      <figcaption>The advisory critic reads an unpublished snapshot. Review hosts and gates receive the selected delivery after the author’s optional revision.</figcaption>
+    </figure>
+    <p>At the candidate-ready boundary, the runner checkpoints the author’s draft and sends a size-bounded diff plus the card snapshot to one eligible, inexpensive model from a different family. The tool-less isolated critic returns brief findings with diff citations. The same implementing session assesses them, makes at most one revision turn with a fresh verification receipt, and returns the final candidate. Confirm session identity and cache reads in a live probe before a pilot. Keep a draft checkpoint and the final candidate distinct. If the critic times out, is unavailable or has no usable advice, continue with the verified draft and record the reason. If revision fails, the platform may select the fenced and verified checkpoint with a matching receipt, or hold the card if that cannot be established. Resume from a durable stage receipt on interruption so duplicate settlements cannot publish twice or schedule more revisions. Scope all legs to the card budget. <a href="../run-budget-per-card/index.html">Run budget per card, AGT-W68</a> · <a href="../model-call-ledger/index.html">Model call ledger, AGT-W3474</a></p>
+
+    <h3>Escalation trigger</h3>
+    <p>For C, use two consecutive delivery failures in the same class and with the same stable identity within a card. For review, use an aspect and normalized, evidenced finding identity. For gates, use a stage and deterministic failure signature attributable to the delivery. Keep quota, infrastructure, flaky tests, base changes and uncertain matches on their existing paths. On the next admitted round, escalate only once to the next eligible pair from the central model policy, preferring a family change when an eligible stronger pair supports it. Keep floors, pins, quota, cancellation and the run budget authoritative. If no eligible escalation exists or it fails, leave a typed outcome for existing budget and operator handling. Use the delivery SHA for repair when it is reproducible and usable. For a contaminated or invalid patch with a sound base, compare a clean restart from that recorded base. If the base itself is invalid, take the existing base recovery path. Preserve the prior delivery and findings for audit. <a href="../model-selection-and-fallback/index.html">Model selection, AGT-W3457</a> · <a href="../system/contracts/orchestration-decisions.md">Decision boundary</a></p>
+
+    <h3>Policy ownership</h3>
+    <p>The Owner grants the Steering persona a scoped execution-policy area for the named project. Steering owns the project-data pattern column in the economy dial matrix by task kind. A Dispatcher strategy continues to order and admit work. Token Economy owns the measurement definitions, eligible pair evidence and the model/level pair table in the AGT-W56 proposal. Assign pattern choices to Steering, pair calibration to Token Economy, and final approval to the existing Owner workflow. <a href="../global-personas/index.html">Global personas, AGT-W3473</a> · <a href="../dispatcher-personas/index.html">Dispatcher personas, AGT-W3464</a> · <a href="../model-routing-by-complexity/index.html">Complexity routing, AGT-W56</a></p>
+    <p>The platform resolves the declared pattern at claim and records the policy revision, task kind, pattern, selected pair and typed reason. An absent declaration resolves to Single. Validate declarations against available mechanisms before use. Protect in-flight cards with a pinned policy revision. A Fusion-style per-request router adds another selection decision and is unnecessary for the pilot. If a later trial warrants one, the platform may resolve choices permitted by the same versioned project policy and ledger that choice. <a href="../economy-dial/index.html">Economy dial, AGT-W3462</a> · <a href="../system/domains/model-routing-policy.md">Model routing policy</a></p>
+    <p>Steering proposes a reviewed card with the hypothesis, one eligible task kind, baseline, cohort, budget and revert target. Deliver and deploy the platform reader and inactive machinery first, following the owner’s AGT-4714 sequencing rule. A separate data card then proposes the row and its bounded trial settings through normal review, gates and integration. Token Economy reads the ledger and publishes the matched outcome. On a stop condition, stop enrolling, restore the previous policy revision through a revert card and settle in-flight work under the pinned policy and ordinary cancellation rules. <a href="../global-personas/index.html#steering">Steering mandate, AGT-4710</a></p>
+  </section>
+
+  <section id="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <h3 id="github-evidence">GitHub evidence</h3>
+    <ul>
+      <li id="source-d"><strong>[D] Product docs.</strong> GitHub lists general availability in VS Code, Visual Studio, Copilot CLI, the Copilot app, JetBrains IDEs, GitHub.com and Mobile. The docs describe several independent critics in parallel, aggregated feedback and a revision by the original model. They use the name Copilot Fusion throughout. The reported context limit is the smallest among participating models. GitHub keeps the main model where possible for cache reuse. Paid users have a 30% model-cost discount through 31 December 2026. Each model otherwise contributes its standard charge, with no separate Fusion fee. Re-read 6 December 2026. <a href="https://docs.github.com/en/copilot/concepts/models/copilot-fusion">About GitHub Copilot Fusion</a></li>
+      <li id="source-b"><strong>[B] Research preview, 4 September 2026.</strong> GitHub describes HydraFusion in the Copilot CLI experimental preview as choosing the simplest workflow expected to meet the task’s needs. Its Critique used one independent, cross-family, tool-less critic, followed by one author revision. Cascade used a quality gate before escalation. Beam search tuned routing across the evaluation sets. GitHub recommends first-turn, single-prompt work for the preview and calls out strong multi-turn performance as future work. <a href="https://github.blog/ai-and-ml/github-copilot/project-hydrafusion-frontier-quality-via-multi-model-orchestration/">Project HydraFusion</a></li>
+      <li id="source-c"><strong>[C] Changelog, 30 September 2026.</strong> GitHub extended the HydraFusion research preview to VS Code 1.140+ and the Copilot app for Pro, Pro+, Business and Enterprise. It still describes a single critic. [D] describes general availability and multiple critics, and omits the HydraFusion name. Treat these as dated records of different published behavior. The sources leave the transition in implementation unspecified. <a href="https://github.blog/changelog/2026-09-30-hydrafusion-in-vs-code-and-the-github-copilot-app/">HydraFusion in VS Code and the GitHub Copilot app</a></li>
+    </ul>
+    <div class="table-scroll" tabindex="0" role="region" aria-label="GitHub research benchmark estimates">
+      <table>
+        <thead><tr><th scope="col">Offline benchmark</th><th scope="col">HydraFusion</th><th scope="col">Claude Opus 5</th><th scope="col">Difference</th><th scope="col">Estimated cost reduction</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">TerminalBench 2.1</th><td>84.7%</td><td>79.8%</td><td>+4.9 points</td><td>67%</td></tr>
+          <tr><th scope="row">DeepSWE</th><td>62.6%</td><td>64.1%</td><td>−1.5 points</td><td>36%</td></tr>
+          <tr><th scope="row">CheckpointBench (internal)</th><td>77.5%</td><td>77.6%</td><td>−0.1 points</td><td>65%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>GitHub evaluated all models at medium reasoning and counted all legs, retries and fallbacks in estimated workflow cost. GitHub limits the result to the tested benchmark revisions, configuration, model pool and pricing, and calls TerminalBench relatively saturated. CheckpointBench is based on real Copilot sessions. <a href="#source-b">GitHub’s benchmark report [B]</a></p>
+    <p>Sébastien Dubois reports a 28 October Universe launch combining auto selection with HydraFusion. His assessment is roughly comparable quality for about one-third to two-thirds lower cost, with tuning on the reported benchmarks, limited room on TerminalBench, author attribution that takes investigation, and billing across every leg. InfoQ’s 13 September coverage summarizes the preview without a separate evaluation. <a href="https://www.dsebastien.net/github-copilot-fusion/">Dubois, 4 November, updated 27 November</a> · <a href="https://www.infoq.com/news/2026/09/github-hydrafusion/">InfoQ coverage</a></p>
+
+    <h3 id="studio-evidence">Studio evidence</h3>
+    <p>Repository evidence is from <code>origin/develop</code> at <code>79fb2bfb41</code> on 6 December 2026. Deployment settings and retained research use their own provenance below. <a href="../../backend/Features/Cli/Selection/ModelSelectionService.cs">Central model selection</a> · <a href="../../backend/Features/Cli/Quota/">Quota</a> · <a href="../../orchestration-decisions/ReviewFollowUpPolicy.cs">Review follow-up rule</a> · <a href="../../runner/ReviewAspectFanOut.cs">Review fan-out</a> · <a href="../system/domains/pipeline.md">Delivery and gates</a></p>
+    <ul>
+      <li><strong>AGT-4375, observed usage.</strong> The 27–28 November results report 737.4M observed tokens in 45 starts after blocking review findings, 27.9% of 2.64B observed coding tokens. Across the 54 linked blocking and concern rounds, the follow-up token volume was 87.1× the triggering review volume. Tokens include cached input and output and have different rates. Sources <code>report.html</code>, <code>measurements.json</code> and <code>calls.csv</code> on AGT-4375.</li>
+      <li><strong>AGT-4384, observed starts and retrospective opportunity.</strong> Code quality was implicated in 41 of the 45 starts, with 704.1M observed tokens. The stronger self-check scenario flags 28 starts and 448.1M tokens, 60.8% of the 45 starts’ observed token volume. The estimate measures gross avoidable exposure under the study’s assumptions. Some work would move into the original round. The study also found one exact repeated finding. Sources <code>report.html</code>, <code>findings.psv</code> and <code>evidence.json</code> on AGT-4384.</li>
+      <li><strong>AGT-4661, blind review replay.</strong> Of 30 diffs, 8 had real blockers. Sol medium caught 4 of 8 and falsely blocked 16 of 22 clean subjects. Sol high caught 6 of 8 and falsely blocked 18 of 22. Opus 5.5 medium caught 3 of 8 and falsely blocked 1 of 22. The Opus arm was run as a read-only subagent and its cost was estimated separately from production. Sources <code>data/metrics.json</code> and <code>status.md</code> on AGT-4661.</li>
+      <li><strong>AGT-4688, two-stage replay.</strong> A Sol high finder and an Opus 5.5 medium verifier caught 4 of 8 in each of two runs. False blocks were 8 of 22 and 6 of 22. The targets were at least 5 catches and at most 3 false blocks in each run. Its recommendation was to keep the two-stage gate off. The owner reports it remains off. Sources <code>data/scored.json</code>, <code>data/cost-twostage.json</code> and <code>status.md</code> on AGT-4688.</li>
+      <li><strong>Active configuration, operator-reported.</strong> Coding is mostly Codex gpt-6.2-sol. The blocking code-quality review uses claude-opus-5-5 medium, with other aspects on Codex. The project set <code>maxConcernRounds</code> to 0 on 28 November. The repository confirms that zero shuts off concern-only rounds and that blocking findings have a separate path. The live setting and fleet mix are operator-reported. <a href="../../orchestration-decisions/ReviewFollowUpPolicy.cs">ReviewFollowUpPolicy</a> · <a href="../system/domains/review.md">Review domain</a></li>
+      <li><strong>Policy precedents.</strong> <code>79fb2bfb41</code> records acceptance of AGT-4710, which added the Steering proposal to the Global Personas Dossier. The ledger’s descriptor is decided and defines per-call purpose, attribution and cost. Verify end-to-end coverage before any experiment. The platform-before-project-data lesson for AGT-4714 is operator-reported. <a href="../global-personas/index.html#steering">Steering persona</a> · <a href="../model-call-ledger/index.html">Model call ledger</a></li>
+      <li><strong>Pattern catalogue.</strong> Escalation Cascade (P-34) is present on the catalogue’s public main branch at <code>7938db81</code>. AIP-22 adds Fusion evidence there and introduces Draft, Critique, Revise (P-59), visible in the sibling commit <code>dffc31e1</code>. At the source check, those changes were in the sibling delivery and P-59 was absent from public main. Add its pattern page link after integration through the navigation slice. The P-34 route and record were verified in source. The public domain did not resolve during this check. <a href="https://ai-patterns.dev/patterns/escalation-cascade">P-34 Escalation Cascade</a> · <a href="https://github.com/RobertMischke/ai-patterns.dev/blob/7938db811273195e5ab39ffeb0ee4edf911d9601/data/patterns/escalation-cascade/pattern.json">P-34 source record</a></li>
+    </ul>
+
+    <h3 id="measurement">Measurement and activation</h3>
+    <p>Token Economy freezes the rubric, policy revision, author/critic/reviewer versions, base and candidate SHAs, input budgets, timeouts, rates, endpoints and sampling window before running either arm. Use blind adjudicators and remove later status, review findings and fix prompts from the replay inputs, as AGT-4661 did after its first prompt leak. Keep results out of production routing during replay and shadow. <a href="../model-call-ledger/index.html">Model call ledger</a> · <a href="../model-routing-by-complexity/index.html">Token Economy evidence authority</a></p>
+    <ol>
+      <li><strong>Calibration.</strong> Replay AGT-4661’s 30 immutable diffs and judged claims twice, with 8 blocker and 22 clean subjects per run. Use the same author self-check in the control and B, and run ordinary review and verification for both outputs. Score a blocker as caught when the candidate fixes the judged defect and verification confirms it, or when ordinary review identifies the still-present defect before acceptance. Score a false block when the pipeline blocks a clean subject without a substantiated blocking defect. Count newly introduced defects separately. Record raw critic findings and needless revisions so advisory errors remain visible. In each repeat require at least 5 of 8 caught, at most 3 of 22 false blocks, zero missed blockers the paired control caught, and zero newly introduced blockers. Use the stored diffs for diagnostic replay. Test cache behavior on live sessions.</li>
+      <li><strong>Held-out comparison.</strong> Take the next 30 eligible first deliveries for the chosen coding kind after the protocol is frozen, in arrival order, excluding the calibration set. Mirror each in an isolated replay from the same base with matched author settings, tool permissions and gates. Compare Single with B using paired end-to-end trials. Follow each arm through existing review, gate and rework under the same cap and terminal window, including abandoned or timed-out subjects. Keep held-out results frozen until both arms settle. Record the split by task kind, failure class and provider. Use the held-out cohort’s spend and timing, since the calibration set deliberately enriches for blockers.</li>
+      <li><strong>Cost and wall time.</strong> Sum each arm’s priced calls across all enrolled subjects, including failed, cancelled and nonaccepted cards, and divide by its number of accepted cards. Treat an arm with zero acceptances as failing. Count author, critic, revision, review, escalation, retry and fallback once per invocation using ledger IDs. Keep cached input, uncached input, output, usage basis and price date; count gate CPU and review/gate attempts separately. Measure elapsed claim to first delivery and claim to acceptance or terminal cutoff, including queues. Report p50 and p90, sample counts, paired uncertainty, acceptance rate, blocker misses, false blocks, cache-hit input, repeat rounds, review invocations and gate attempts per accepted card. Use terminal timing for all enrolled cards and show accepted-card timing separately.</li>
+      <li><strong>Promotion and rollback.</strong> Require complete per-leg usage and timing, at least 10% lower model cost per accepted card, at least the control’s acceptance rate, no additional escaped or newly introduced blockers, and false blocks, review calls and gate attempts per accepted card no higher than control. Require median claim-to-acceptance no worse and p90 at most 10% higher. Check first-delivery percentiles for added latency and require evidence of cache reuse. These are proposed decision bars. If met, run a separate reversible live canary with one kind, at most 30 treatment cards and a concurrent control for up to two weeks. Stop enrollment immediately for an escaped or introduced blocker, untracked spend, budget breach or invalid delivery. Revert if the completed canary misses any bar or lacks 30 treatment cards by cutoff. Publish the outcome before expanding.</li>
+      <li><strong>Cascade and Copilot sequence.</strong> For C, mine the last 90 days of immutable delivery, finding and gate receipts for consecutive same-signature failures. Freeze the first 20 eligible cards in chronological order and replay the third round against same-pair repair. Compare stronger-model repair of the failed SHA with a clean restart from base where valid, using the same evidence and budgets. Include the two original rounds in each arm’s card totals and estimate project-level impact using the observed eligibility rate. Replay the trigger on all scanned receipts, including flaky and infrastructure failures as negative controls. Require 20 usable cases, zero inappropriate escalations and the same cost, wall time, quality and downstream-load bars. Until then keep C in replay. For D, confirm terms, entitlements, the exact selector and auditable spend first. Use the same held-out comparison protocol and bars only after those prerequisites are met.</li>
+    </ol>
+  </section>
+
+  <section id="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+
+    <fieldset class="box decision" id="ep-policy" data-decision-id="ep-policy" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="steering-matrix" data-decision-label="Pattern ownership">
+      <legend data-decision-question>Who owns the pattern declaration?</legend>
+      <label data-option-id="steering-matrix" data-option-label="Steering-owned task-kind matrix"><input type="radio" name="ep-policy" value="steering-matrix"> Steering-owned task-kind matrix</label>
+      <label data-option-id="dispatcher-policy" data-option-label="Dispatcher strategy owns the declaration"><input type="radio" name="ep-policy" value="dispatcher-policy"> Dispatcher strategy owns the declaration</label>
+      <p class="consequence" data-recommendation-reason>Recommend the Steering-owned matrix. It gives the Owner a scoped, versioned data change to approve or revert, with Token Economy supplying calibration.</p>
+    </fieldset>
+
+    <fieldset class="box decision" id="ep-critique" data-decision-id="ep-critique" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="one-before" data-decision-label="Critique placement">
+      <legend data-decision-question>Which critique experiment runs first?</legend>
+      <label data-option-id="one-before" data-option-label="One critic before delivery"><input type="radio" name="ep-critique" value="one-before"> One critic before delivery</label>
+      <label data-option-id="self-check-only" data-option-label="Single with author self-check"><input type="radio" name="ep-critique" value="self-check-only"> Single with author self-check</label>
+      <p class="consequence" data-recommendation-reason>Recommend one advisory cross-family critique and one author revision, with the self-check in both arms. This measures the critic’s contribution to avoiding full rework.</p>
+    </fieldset>
+
+    <fieldset class="box decision" id="ep-cascade" data-decision-id="ep-cascade" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="repair-first" data-decision-label="Cascade trigger and restart">
+      <legend data-decision-question>Which Cascade rule should be replayed?</legend>
+      <label data-option-id="repair-first" data-option-label="Second equivalent failure, repair first"><input type="radio" name="ep-cascade" value="repair-first"> Second equivalent failure, repair first</label>
+      <label data-option-id="fresh-first" data-option-label="Second equivalent failure, restart from base"><input type="radio" name="ep-cascade" value="fresh-first"> Second equivalent failure, restart from base</label>
+      <p class="consequence" data-recommendation-reason>Recommend one escalation with repair of a usable delivery. Clean restart is reserved for an invalid patch on a sound base. The replay compares both approaches.</p>
+    </fieldset>
+
+    <fieldset class="box decision" id="ep-evidence" data-decision-id="ep-evidence" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="replay-and-canary" data-decision-label="Activation evidence">
+      <legend data-decision-question>What evidence admits a project trial?</legend>
+      <label data-option-id="replay-and-canary" data-option-label="Blind replay, held-out comparison and bounded canary"><input type="radio" name="ep-evidence" value="replay-and-canary"> Blind replay, held-out comparison and bounded canary</label>
+      <label data-option-id="replay-only" data-option-label="Replay and shadow only"><input type="radio" name="ep-evidence" value="replay-only"> Replay and shadow only</label>
+      <p class="consequence" data-recommendation-reason>Recommend the staged path and apply every stated bar before widening use. Keep the existing policy if the trial cannot demonstrate quality and cost together.</p>
+    </fieldset>
+
+    <fieldset class="box decision" id="ep-copilot" data-decision-id="ep-copilot" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="feasibility" data-decision-label="Copilot scope">
+      <legend data-decision-question>What scope is appropriate for Copilot CLI?</legend>
+      <label data-option-id="feasibility" data-option-label="Documented internal-use feasibility"><input type="radio" name="ep-copilot" value="feasibility"> Documented internal-use feasibility</label>
+      <label data-option-id="defer-provider" data-option-label="Defer Copilot provider work"><input type="radio" name="ep-copilot" value="defer-provider"> Defer Copilot provider work</label>
+      <p class="consequence" data-recommendation-reason>Recommend feasibility for one internal coding class. The contract, pinned CLI and ledger requirements decide whether an adapter trial is possible.</p>
+    </fieldset>
+
+    <h3>Implementation slices</h3>
+    <ol>
+      <li><strong>Pattern policy and call ledger.</strong> Deliver the platform contract and default Single behavior.</li>
+      <li><strong>Advisory critique before delivery.</strong> Depends on the platform contract.</li>
+      <li><strong>Critique replay and held-out comparison.</strong> Depends on the critique mechanism.</li>
+      <li><strong>Platform deployment receipt.</strong> Depends on the contract, critique mechanism and comparison.</li>
+      <li><strong>Project-data Critique canary.</strong> Depends on the deployment receipt. Activate only with passing evidence.</li>
+      <li><strong>Repeated-failure Cascade replay.</strong> Depends on the platform contract. Replay only.</li>
+      <li><strong>Copilot headless feasibility.</strong> Depends on the ledger contract for attribution.</li>
+      <li><strong>Dossier navigation.</strong> Independent follow-on for the North star, documentation index, three forward links and the pattern catalogue link once integrated.</li>
+    </ol>
+    <p>The descriptor carries the promotion prompts and enforced dependencies. <a href="workbench.json">Implementation tasks</a></p>
+  </section>
+</main>
+</body>
+</html>

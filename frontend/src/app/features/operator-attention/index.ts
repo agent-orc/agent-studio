@@ -16,3 +16,5 @@ export type {
   OperatorAttentionItem,
   OperatorAttentionResponse,
 } from './models/operator-attention.model';
+export { DecisionDeskComponent } from './decision-desk/decision-desk';
+export type { DecisionTaskLink } from './decision-desk/decision-detail';

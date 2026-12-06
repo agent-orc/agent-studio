@@ -16,12 +16,32 @@
 # Install as /usr/local/sbin/agent-work-launcher, owner root:root, mode 0755,
 # with /etc/agent-host/work-container-launcher.env (see the example next to
 # this file). scripts/harden-agent-runner-host.sh --apply installs both.
+# Release admission is independent of the worker's mutable image manifest.
+# Install /etc/agent-host/work-container-release.json as root:root 0644 with
+# root-owned, non-writable ancestors. It uses RoleImageManifest schema 1:
+# {"schemaVersion":1,"roles":{"coding":{"current":"registry/image@sha256:<digest>"}},
+#  "sources":["/srv/approved/project.git"]}
+# Only current role images are admitted, including pull and inspect. Sources
+# are exact immutable root-owned bare repositories; links, special files and
+# nested mounts are refused. The launcher copies descriptor-validated inodes
+# into /var/lib/agent-work-launcher/sources/<attempt>/source.git before create.
+# The daemon binds that private snapshot, retained until successful removal,
+# so later source replacement cannot change what start mounts. Preparation
+# accepts daemon volumes only. The runtime is resolved from this wrapper's
+# fixed system PATH through validated directory and file descriptors. System
+# aliases are followed through pinned links; execution uses the open binary
+# descriptor for the whole request, including volume and mount probes. Promote
+# this file through the root release process, never from the service account.
+# Missing/invalid state refuses image admission; cleanup remains available.
+# After deployment, --probe <attempt-name> prints the daemon's effective mounts.
+# Launch admission inspects these mounts before preparation or execution starts.
 set -euo pipefail
 export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
 readonly config="/etc/agent-host/work-container-launcher.env"
 readonly product_root="/opt/agent-host"
 readonly binary="$product_root/current/agent-host"
+readonly deploy_helper="/usr/local/sbin/agent-runner-deploy"
 
 die() {
   printf 'agent-work-launcher: %s\n' "$*" >&2
@@ -38,10 +58,26 @@ root_owned() {
 }
 
 (( EUID == 0 )) || die "runs as root from agent-work-launcher.socket; the service user has no runtime access"
+# Validate the verifier's complete installation path before executing it.
+path="$deploy_helper"
+while [[ "$path" != / ]]; do
+  [[ ! -L "$path" ]] && root_owned "$path" \
+    || die "untrusted release verifier path: $path"
+  path="$(dirname -- "$path")"
+done
 resolved="$(readlink -f -- "$binary")" || die "agent-host is not installed: $binary"
-for path in "$config" "$product_root" "$product_root/releases" "$(dirname -- "$resolved")" "$resolved"; do
+for path in "$config" "$product_root" "$product_root/releases" "$(dirname -- "$resolved")" "$resolved" "$deploy_helper"; do
   root_owned "$path" || die "$path must exist, be owned by root and not be writable by group or others"
 done
+
+# Root ownership of a copied upload does not authenticate its publisher. Check
+# the entire resolved release against the independent root-managed approval on
+# every call, including cleanup and probes, before executing any release code.
+release_root="$(dirname -- "$resolved")"
+[[ "$resolved" == "$release_root/agent-host" ]] || die "invalid agent-host release path"
+"$deploy_helper" --verify-release "$release_root" \
+  || die "agent-host release provenance is not approved"
+cd -- "$release_root"
 
 runtime="docker"
 zone_state="/var/lib/agent-studio/zone-policy/applied.json"
@@ -61,4 +97,8 @@ done < "$config"
 environment=(PATH="$PATH" HOME=/root DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
   RUNNER_WORK_CONTAINER_RUNTIME="$runtime" RUNNER_ZONE_POLICY_STATE="$zone_state")
 [[ -z "$dotnet_root" ]] || environment+=(DOTNET_ROOT="$dotnet_root" DOTNET_ROOT_X64="$dotnet_root")
+if [[ "${1:-}" == --probe ]]; then
+  (( $# == 2 )) || die "usage: agent-work-launcher --probe <attempt-name>"
+  set -- inspect --format '{{json .Mounts}}' "$2"
+fi
 exec env -i "${environment[@]}" "$resolved" work-container launch "$@"

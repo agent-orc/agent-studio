@@ -1,4 +1,5 @@
 using AgentStudio.Git;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Pipeline;
 
@@ -13,7 +14,9 @@ public static class IntegrationContinuationPrompt
         "Build, run the test classes that cover the change plus new or changed tests, "
         + "run the guard tests on every .NET test project (filter \"" + GuardFirstGatePlan.GuardFilter + "\") "
         + "and the project's lint commands, "
-        + "and leave whole test projects to the gates. ";
+        + "and leave whole test projects to the gates. "
+        + "Use the worktree's `scripts/agent-check.sh` for supported checks when available. "
+        + "Search its finished log if the summary leaves a failure unresolved. ";
 
     /// <summary>
     /// Keyed to the build-test gate's own output (<c>gateEvidence</c>, or the
@@ -42,7 +45,8 @@ public static class IntegrationContinuationPrompt
         string? evidenceRef = null,
         string? gateEvidence = null,
         bool runnerMergesIntegration = false,
-        IReadOnlyList<string>? involvedCards = null)
+        IReadOnlyList<string>? involvedCards = null,
+        bool focusConflictResolution = false)
     {
         var stages = conflict?.Stages.Count > 0
             ? string.Join("; ", conflict.Stages.Select(item =>
@@ -62,15 +66,20 @@ public static class IntegrationContinuationPrompt
         var taskDirection = isReview
             ? "Resolve the recorded review findings on this same task. " + VerificationScope
               + "Then publish the corrected delivery. "
-            : isConflict && runnerMergesIntegration
-                ? "Continue on the existing delivery branch. Do not merge develop yourself; the runner merges current develop at the start of the round. "
-                  + "Resolve the conflicts and keep both sides, including the changes on the integration branch. "
-                  + "Retain a one-to-one delivery commit mapping: do not squash, split, drop, or combine delivery commits. "
-                  + VerificationScope + "Then publish a new delivery. "
             : isConflict
-                ? $"Continue on the existing delivery branch, merging the latest integration branch by merging 'origin/{integrationBranch}' into it when needed. "
+                ? $"Continue on the pinned delivery branch {deliveryRef ?? "of this task"}. "
+                  + $"The runner fetches {integrationBranch} and brings 'origin/{integrationBranch}' in with a merge commit only during platform preparation; never rebase. "
+                  + "Read the platform preparation record at the path returned by "
+                  + "`git rev-parse --git-path agent-studio-integration-preparation.json`. "
+                  + "It records the actual delivery SHA, target SHA, checkout HEAD, unresolved files and exact instructions. "
+                  + "For Conflicted, the platform left an active merge: resolve the listed files and keep both sides, including integration changes. "
+                  + "For Merged or AlreadyContainsTarget, the checkout contains the recorded target. "
+                  + "An Aborted or AbortFailed preparation is not a valid handoff; retain the evidence and report the preparation failure. "
+                  + "Do not run Git mutations (merge, abort, reset, add, commit, rebase, push or branch changes). "
+                  + "The platform stages and commits your file edits and publishes the delivery. "
                   + "Retain a one-to-one delivery commit mapping: do not squash, split, drop, or combine delivery commits. "
-                  + VerificationScope + "Then publish a new delivery. "
+                  + (focusConflictResolution ? MechanicalRoundDelta.ConflictVerification + " " : VerificationScope)
+                  + "Then finish the delivery report. "
                 : "Resolve the recorded failure on this same task. " + VerificationScope
                   + "Then publish the corrected delivery. ";
         return "## CONTINUATION\n\n"

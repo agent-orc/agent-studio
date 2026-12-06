@@ -8,7 +8,7 @@ import { formatRunningLabel, StatusBarComponent } from './status-bar';
 import { TaskService } from '../../../../services/task.service';
 import type { TaskInfo } from '../../../../models/task.model';
 import { RemoteHostsService, type RemoteHost } from '../../../remote-hosts';
-import { UsageCockpitService } from '../../../usage-cockpit';
+import { UsageCockpitService, type UsageCli } from '../../../usage-cockpit';
 
 describe('formatRunningLabel', () => {
   it.each([
@@ -286,20 +286,19 @@ describe('StatusBarComponent review entry', () => {
 });
 
 describe('StatusBarComponent usage chip name (AGT-3835)', () => {
-  it('starts each CLI chip name with its visible text', async () => {
-    const snapshot = signal<unknown>({
-      timeZone: 'Asia/Tokyo', runs: [], cost: null,
-      clis: [{
-        cliId: 'claude', primary: true, plan: 'Max', source: '/status',
-        windows: [
-          { id: 'claude/weekly', label: 'Weekly', usedPct: 35, resetAtUtc: null, resetLabel: null, suspiciousReason: null },
-          { id: 'claude/5-hour', label: '5-hour', usedPct: 24, resetAtUtc: null, resetLabel: null, suspiciousReason: null },
-        ],
-        fetchedAt: new Date().toISOString(), ttlSeconds: 600,
-        suspicious: false, suspiciousReason: null, probeFailedAt: null, limited: false, limitedReason: null,
-        availability: { status: 'complete', observedAt: new Date().toISOString(), ttlSeconds: 600 },
-      }],
-    });
+  it('starts each CLI chip name with distinct weekly labels and their own resets', async () => {
+    const cli: UsageCli = {
+      cliId: 'claude', primary: true, plan: 'Max', source: '/status',
+      windows: [
+        { id: 'claude/weekly-sonnet', label: 'Weekly (Sonnet)', usedPct: 60, resetAtUtc: null, resetLabel: 'Friday 14:00 UTC', suspiciousReason: null },
+        { id: 'claude/weekly-all', label: 'Weekly (all models)', usedPct: 7, resetAtUtc: null, resetLabel: null, suspiciousReason: null },
+        { id: 'claude/5-hour', label: '5-hour', usedPct: 24, resetAtUtc: null, resetLabel: null, suspiciousReason: null },
+      ],
+      fetchedAt: new Date().toISOString(), ttlSeconds: 600,
+      suspicious: false, suspiciousReason: null, probeFailedAt: null, limited: false, limitedReason: null,
+      availability: { status: 'complete', observedAt: new Date().toISOString(), ttlSeconds: 600 },
+    };
+    const snapshot = signal({ timeZone: 'Asia/Tokyo', runs: [], cost: null, clis: [cli] });
     await TestBed.configureTestingModule({
       imports: [StatusBarComponent],
       providers: [
@@ -310,21 +309,21 @@ describe('StatusBarComponent usage chip name (AGT-3835)', () => {
     const fixture = TestBed.createComponent(StatusBarComponent);
     fixture.detectChanges();
 
-    const chip = (fixture.nativeElement as HTMLElement).querySelector<HTMLButtonElement>('[data-testid="footer-usage-claude"]')!;
+    const chip = (fixture.nativeElement as HTMLElement).querySelector<HTMLAnchorElement>('[data-testid="footer-usage-claude"]')!;
     const visible = chip.textContent!.replace(/\s+/g, ' ').trim();
-    expect(visible).toBe('Claude WK 35% reset unknown Session 24% reset unknown');
-    expect(chip.getAttribute('aria-label')!.startsWith(`${visible}, Claude, weekly 35 percent used`)).toBe(true);
-    const current = snapshot() as { clis: { windows: { resetAtUtc: string | null }[] }[] };
-    current.clis[0].windows[0].resetAtUtc = new Date(Date.now() + 23 * 3_600_000).toISOString();
-    snapshot.set({ ...current, clis: [current.clis[0], { ...current.clis[0], subscriptionKey: 'second',
-      probeFailedAt: new Date().toISOString() }] });
+    expect(visible).toBe('Claude Weekly (Sonnet) 60% resets Friday 14:00 UTC WK 7% reset unknown Session 24% reset unknown');
+    expect(chip.getAttribute('aria-label')!.startsWith(`${visible}, Claude, weekly 7 percent used`)).toBe(true);
+    const [sonnet, weekly, session] = cli.windows;
+    snapshot.set({ ...snapshot(), clis: [
+      { ...cli, windows: [sonnet, { ...weekly, resetAtUtc: new Date(Date.now() + 23 * 3_600_000).toISOString() }, session] },
+      { ...cli, windows: [sonnet], subscriptionKey: 'second', probeFailedAt: new Date().toISOString() },
+    ] });
     fixture.detectChanges();
     const entries = (fixture.nativeElement as HTMLElement).querySelectorAll('[data-testid="footer-usage-claude"]');
     expect(entries.length).toBe(2);
-    for (const entry of entries) {
-      expect(entry.textContent).toContain('in 23 h');
-      expect(entry.textContent).toContain(Intl.DateTimeFormat().resolvedOptions().timeZone);
-    }
+    expect(entries[0].textContent).toContain('in 23 h');
+    expect(entries[0].textContent).toContain(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(entries[1].textContent).toContain('Weekly (Sonnet) 60% resets Friday 14:00 UTC');
     expect(entries[1].textContent).toContain('Probe failed');
     expect(entries[1].textContent).toContain('old');
   });

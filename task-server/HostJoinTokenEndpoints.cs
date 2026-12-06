@@ -5,8 +5,10 @@ using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.TaskServer;
 
-public sealed record CreateHostJoinTokenRequest(string ServerUrl, string RunnerName, string Role);
-public sealed record IssuedHostJoinToken(string JoinToken, string RunnerId, DateTime ExpiresAt);
+public sealed record CreateHostJoinTokenRequest(string ServerUrl, string RunnerName, string Role,
+    CodingRoleAttachmentTarget? Attachment = null);
+public sealed record IssuedHostJoinToken(string JoinToken, string RunnerId, DateTime ExpiresAt,
+    string? EnrolmentId = null);
 
 /// <summary>Encodes a single-use enrolment code, never a management credential.</summary>
 public static class HostJoinTokenEncoder
@@ -24,6 +26,10 @@ public static class HostJoinTokenEncoder
             enrolmentCode = enrolment.EnrolmentCode,
             installationId = enrolment.InstallationId,
             runnerId = enrolment.RunnerId,
+            expiresAtUtc = enrolment.ExpiresAt,
+            hostId = enrolment.HostId,
+            enrolmentId = enrolment.Attachment is null ? null : enrolment.EnrolmentId,
+            attachment = enrolment.Attachment,
         });
         const string prefix = "aosj2";
         var body = Convert.ToBase64String(json).TrimEnd('=').Replace('+', '-').Replace('/', '_');
@@ -39,22 +45,31 @@ public static class HostJoinTokenEndpoints
     {
         app.MapPost("/api/v1/management/host-join-tokens", async (
             HttpContext context, CreateHostJoinTokenRequest request, TaskServerStore store,
-            TimeProvider clock, CancellationToken ct) =>
+            TaskServerBootstrapOptions bootstrap, TimeProvider clock, CancellationToken ct) =>
         {
             context.Response.Headers.CacheControl = "no-store";
             if (!Valid(request)) return Results.BadRequest(new { error = "invalid-host-join-request" });
-            var runnerId = request.Role == "review" ? request.RunnerName + "-review" : request.RunnerName;
             try
             {
+                if (request.Role == RunnerCredentialRoles.Gate
+                    && await StudioRoleGate.ResolveAsync(context, store, bootstrap, ct) != StudioUserRoles.Owner)
+                    return TaskServerEndpoints.MapError(new StudioAuthorizationException(
+                        "owner-role-required", "An installation owner must issue a gate join token."));
+                var runnerId = request.Role == RunnerCredentialRoles.Coding && request.Attachment is null
+                    ? request.RunnerName
+                    : $"{request.RunnerName}-{request.Role}";
                 var enrolment = await store.CreateEnrolmentAsync(
                     new CreateEnrolmentRequest("runner:" + runnerId,
-                        TaskServerPrincipalKinds.Runner, runnerId, RepositoryWrite: request.Role == "coding",
-                        Role: request.Role),
-                    TaskServerEndpoints.Actor(context), ct);
+                        TaskServerPrincipalKinds.Runner, runnerId,
+                        RepositoryWrite: request.Role == RunnerCredentialRoles.Coding && request.Attachment is null,
+                        Role: request.Role, HostId: request.Role == RunnerCredentialRoles.Coding ? request.RunnerName : null,
+                        Attachment: request.Attachment),
+                    TaskServerEndpoints.Actor(context), ct, StudioEndpoints.StudioSessionToken(context));
                 return Results.Json(new IssuedHostJoinToken(
                     HostJoinTokenEncoder.Encode(enrolment, request.ServerUrl,
                         TaskServerBuildIdentity.Current.Release, clock.GetUtcNow().UtcDateTime),
-                    runnerId, enrolment.ExpiresAt), statusCode: StatusCodes.Status201Created);
+                    runnerId, enrolment.ExpiresAt, enrolment.Attachment is null ? null : enrolment.EnrolmentId),
+                    statusCode: StatusCodes.Status201Created);
             }
             catch (Exception exception)
             {
@@ -65,7 +80,8 @@ public static class HostJoinTokenEndpoints
     }
 
     private static bool Valid(CreateHostJoinTokenRequest request)
-        => request.Role is "coding" or "review"
+        => RunnerCredentialRoles.IsValid(request.Role)
+            && (request.Attachment is null || request.Role == RunnerCredentialRoles.Coding)
             && request.RunnerName is { Length: > 0 and <= 80 }
             && request.RunnerName.All(ch => char.IsAsciiLetterOrDigit(ch) || ch is '-' or '_')
             && Uri.TryCreate(request.ServerUrl, UriKind.Absolute, out var uri)

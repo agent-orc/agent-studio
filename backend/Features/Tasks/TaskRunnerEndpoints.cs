@@ -198,7 +198,20 @@ public static class TaskRunnerEndpoints
                 var caller = context.User.Identity?.Name
                     ?? context.Request.Headers["X-Client-Id"].FirstOrDefault()
                     ?? "local-default";
-                var resp = await runner.ContinueJobAsync(jobId, req.Prompt, watchPath, req.Model, req.CliType, req.ThinkingLevel, mode, req.ModeOverride, author: TimelineActors.Human(caller), ct: ct, reason: req.Reason, triggeredBy: caller, baseRef: req.BaseRef);
+                // Claims and completion must see the saved intent and Ready move together.
+                var queue = prior is not null && runner.QueuesFollowUp(prior);
+                if (queue) await LeaseEndpoints.ClaimGate.WaitAsync(ct);
+                ContinueJobResponse resp;
+                try
+                {
+                    resp = await runner.ContinueJobAsync(jobId, req.Prompt, watchPath, req.Model, req.CliType,
+                        req.ThinkingLevel, mode, req.ModeOverride, author: TimelineActors.Human(caller), ct: ct,
+                        reason: req.Reason, triggeredBy: caller, baseRef: req.BaseRef);
+                }
+                finally
+                {
+                    if (queue) LeaseEndpoints.ClaimGate.Release();
+                }
                 if (prior is not null && scanner.FindJob(jobId, watchPath) is { } current)
                     await orchestration.SupersedeRunsAsync(prior.ProjectName, prior.Id,
                         openDecisions, current.State, "operator-continue", ct);
@@ -602,7 +615,7 @@ public static class TaskRunnerEndpoints
 
             // Fire-and-forget — the frontend polls summaryState until it flips
             // out of "generating", same path the post-run summary uses.
-            _ = summaries.GenerateAsync(info);
+            _ = summaries.GenerateAsync(info, runOutcome: null, force: true);
             return Results.Accepted();
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Review);
 

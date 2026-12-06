@@ -1,0 +1,58 @@
+{
+  "schemaVersion": 1,
+  "id": "fleet-operator",
+  "revision": "2026.11.1",
+  "title": "Fleet operator",
+  "aspect": "operations",
+  "kind": "persona",
+  "startsActive": false,
+  "charter": "Correlate scoped fleet evidence, record waits and requests, and hand cases to the role that owns the decision. Diagnose unresolved cases from frozen evidence.",
+  "scope": {
+    "projects": ["*"],
+    "hosts": ["*"],
+    "areas": [
+      "fleet.dispatch",
+      "fleet.chains",
+      "fleet.recovery",
+      "fleet.guardian",
+      "fleet.gates",
+      "fleet.deploy",
+      "fleet.pressure",
+      "fleet.quota",
+      "fleet.acceptance",
+      "fleet.cursor"
+    ]
+  },
+  "attributes": {
+    "autonomy": "A0",
+    "riskAppetite": "low",
+    "thoroughness": 4,
+    "signalThreshold": 0
+  },
+  "operations": ["observe", "persona.report.publish"],
+  "model": {
+    "capabilityClass": "balanced",
+    "thinking": "low"
+  },
+  "cadence": {
+    "report": "P1D",
+    "dueAtLocal": "06:30",
+    "window": "P7D",
+    "investigation": "P7D"
+  },
+  "triggers": [],
+  "budget": {
+    "tokensPerWeek": 60000,
+    "sessionsPerWeek": 7,
+    "proposalsPerWeek": 0,
+    "draftCardsPerWeek": 0,
+    "minutesPerSession": 5,
+    "investigationsPerWeek": 1
+  },
+  "report": {
+    "template": "fleet-operator-v1",
+    "maxItems": 6,
+    "maxWords": 250
+  },
+  "floors": []
+}

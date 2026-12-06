@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Setup;
 
@@ -13,7 +14,10 @@ internal sealed record JoinPayload(
     string? InstallationId = null,
     string? RunnerId = null,
     DateTime? ExpiresAtUtc = null,
-    string? EnrolmentCode = null);
+    string? EnrolmentCode = null,
+    string? HostId = null,
+    string? EnrolmentId = null,
+    CodingRoleAttachmentTarget? Attachment = null);
 
 internal static class JoinTokenCodec
 {
@@ -67,6 +71,11 @@ internal static class JoinTokenCodec
     {
         if (payload.SchemaVersion is not (1 or 2))
             throw new ArgumentException("Join token schema is not supported.");
+        if (payload.Attachment is not null &&
+            (payload.SchemaVersion != 2 || payload.HostId is null || payload.RunnerId != $"{payload.HostId}-coding"
+             || payload.EnrolmentId is not { Length: 20 } id || !id.StartsWith("enl_", StringComparison.Ordinal)
+             || !id[4..].All(char.IsAsciiHexDigit) || payload.Attachment.MachineFingerprint is not { Length: 64 }))
+            throw new ArgumentException("Coding attachment token lacks its host or enrolment operation.");
         if (payload.SchemaVersion == 1 && (string.IsNullOrWhiteSpace(payload.Credential) || payload.Credential.Length < 32))
             throw new ArgumentException("Join token credential is invalid.");
         if (payload.SchemaVersion == 2 &&

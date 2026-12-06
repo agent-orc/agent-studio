@@ -44,7 +44,7 @@
           </app-page-section>
 
           <app-page-section anchor="access-runners" title="Runners"
-                            purpose="Runners and the engine enroll with a one-time code and keep their own credentials and Runner scopes.">
+                            purpose="Approve requests started on a host, or issue a one-time code for manual enrollment.">
             <button sectionAction type="button" class="btn btn--primary" data-testid="access-enrollment-open" (click)="selection.create('enrollment')">New enrollment code</button>
             <app-access-runners />
           </app-page-section>
@@ -67,10 +67,10 @@
               @defer (on immediate) { <app-access-operator-agents /> }
             </app-page-section>
 
-            @if (approvals.state() !== 'denied') {
+            @if (showApprovals()) {
               <app-page-section anchor="access-approvals" title="Approval requests"
-                                purpose="High-risk (T2) requests of operator sessions wait here for you. An approval covers one exact request, is used once, and lapses after 15 minutes.">
-                @defer (on immediate) { <app-access-operator-approvals /> }
+                                purpose="Operator sessions ask for your approval here. Typed batches lapse after 30 minutes; single requests after 15 minutes. Each confirmation is used once.">
+                @defer (on immediate) { <app-access-operator-approvals /><app-operator-batch-sheet /> }
               </app-page-section>
             }
 

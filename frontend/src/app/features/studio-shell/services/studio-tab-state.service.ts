@@ -450,8 +450,18 @@ export class StudioTabStateService {
         return { kind: 'board', projectName: tab.projectName };
       case 'feed':
         return { kind: 'feed' };
+      case 'decision-desk':
+        return { kind: 'decision-desk' };
       case 'magazine':
-        return { kind: 'magazine', scope: tab.scope, label: tab.label };
+        return {
+          kind: 'magazine',
+          scope: tab.scope,
+          ...(tab.label ? { label: tab.label } : {}),
+          ...(tab.slug ? { slug: tab.slug } : {}),
+          ...(tab.slug && tab.revision !== undefined ? { revision: tab.revision } : {}),
+          ...(tab.slug && tab.fromIssue?.workspaceId && tab.fromIssue.issueId ? { fromIssue: tab.fromIssue } : {}),
+          ...(tab.slug && tab.scope.startsWith('project:') && tab.fromProjectHub === true ? { fromProjectHub: true } : {}),
+        };
       case 'task': {
         const scope = normalizeTaskTabScope(tab.scope);
         return { kind: 'task', taskKey: tab.taskKey, ...(scope ? { scope } : {}) };
@@ -493,7 +503,9 @@ export class StudioTabStateService {
       case 'deployment-dashboard':
         return { kind: 'deployment-dashboard' };
       case 'team':
-        return { kind: 'team', personaId: tab.personaId };
+        return { kind: 'team', personaId: tab.personaId,
+          ...(tab.workspaceId ? { workspaceId: tab.workspaceId } : {}),
+          ...(tab.workspaceId && tab.personaId === 'magazine' && tab.issueId ? { issueId: tab.issueId } : {}) };
       case 'structure':
         return { kind: 'structure', ...(tab.projectName ? { projectName: tab.projectName } : {}) };
       case 'welcome':

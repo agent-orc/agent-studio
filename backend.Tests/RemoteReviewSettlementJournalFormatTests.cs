@@ -333,7 +333,33 @@ public sealed class RemoteReviewSettlementJournalFormatTests : IDisposable
         Assert.Equal(ReleaseAttempt, entries[0].Details!["reviewAttemptId"]);
     }
 
-    private (TaskInfo Task, AttemptAuthorityService Authority, string AttemptId) SettledReview()
+    [Fact]
+    public void Original_review_range_belongs_to_the_current_subject_and_source_run()
+    {
+        var reviewedBase = new string('b', 40);
+        var tip = new string('c', 40);
+        var (task, authority, attemptId) = SettledReview(reviewedBase, tip);
+        var projection = authority.GetTaskProjection(task.TaskKey);
+        var original = projection.CurrentReviewAttempt!;
+        var run = projection.CurrentRunAttempt!;
+        var handoff = run.ResultEnvelope!;
+        var subject = new Contract.ReviewSubjectDto(original.Subject.SubjectId, task.Id, run.AttemptId,
+            run.RepositoryId, null, handoff.ResultSha, handoff.ImmutableRemoteRef, null, null, null,
+            original.Subject.ReviewPolicyHash, new([], [], IntegrationRef: "main"), original.CreatedAt);
+        Assert.Equal(new Contract.ReviewDeliveryRange(reviewedBase, attemptId, tip),
+            V1ReviewPlaneEndpoints.ReviewedDeliveryRange(subject, task, projection));
+
+        var otherTarget = subject with { Plan = subject.Plan with { IntegrationRef = "other" } };
+        Assert.Equal(new Contract.ReviewDeliveryRange(handoff.BaseSha),
+            V1ReviewPlaneEndpoints.ReviewedDeliveryRange(otherTarget, task, projection));
+        Assert.Null(V1ReviewPlaneEndpoints.ReviewedDeliveryRange(
+            subject with { SubjectId = "superseded" }, task, projection));
+        Assert.True(authority.AcquireRun(task.TaskKey, run.RepositoryId, null, "coder", "host", 60, "next").Accepted);
+        Assert.Null(V1ReviewPlaneEndpoints.ReviewedDeliveryRange(subject, task, authority.GetTaskProjection(task.TaskKey)));
+    }
+
+    private (TaskInfo Task, AttemptAuthorityService Authority, string AttemptId) SettledReview(
+        string? reviewedBase = null, string? tip = null)
     {
         const string taskKey = "AGT-3467-FIXTURE";
         const string sha = "0123456789abcdef0123456789abcdef01234567";
@@ -354,7 +380,7 @@ public sealed class RemoteReviewSettlementJournalFormatTests : IDisposable
         }).Accepted);
         var created = authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
             taskKey, "PROJ-FIXTURE", sha, run.AttemptId, brief, AttemptAuthorityService.Hash("policy"), [],
-            "create-review"));
+            "create-review", ResultRef: "refs/heads/agt-3467-fixture"));
         Assert.True(created.Accepted, created.Message);
         var review = authority.ClaimReview(created.AttemptId, "fixture-reviewer", "fixture-host", 60,
             "claim-review").ReviewAttempt!;
@@ -362,7 +388,7 @@ public sealed class RemoteReviewSettlementJournalFormatTests : IDisposable
             "fixture-reviewer", "fixture-instance", review.Lease!.LeaseId, review.LastFence,
             "settle-review", "Pass", null, "Content fits the brief.",
             new Contract.ReviewWorkspaceProofDto("PROJ-FIXTURE", sha, sha, "fixture-tree", false, false,
-                "fixture-workspace", "fixture-namespace"),
+                "fixture-workspace", "fixture-namespace", "main", reviewedBase, tip),
             new Contract.ReviewEnvironmentDto("fixture-host", "fixture-reviewer", "fixture-instance",
                 "fixture-os", "fixture-arch", "fixture-runtime",
                 new Dictionary<string, string>(), new Dictionary<string, string>()),

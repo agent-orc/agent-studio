@@ -1,0 +1,44 @@
+p { margin: 0; }
+fieldset, .brief {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-inline-size: 0;
+}
+.dates {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--studio-spacing-3);
+}
+.dates label {
+  display: grid;
+  gap: var(--studio-spacing-1);
+  min-inline-size: 0;
+}
+select, input {
+  box-sizing: border-box;
+  width: 100%;
+  min-inline-size: 0;
+  min-block-size: 44px;
+  padding: var(--studio-spacing-2);
+  border: 1px solid var(--studio-border-strong);
+  border-radius: var(--studio-radius-sm);
+  background: var(--studio-bg-hover);
+  color: var(--studio-fg);
+  font: inherit;
+}
+.brief, form [role="alert"] { margin-block-start: var(--studio-spacing-4); }
+.brief {
+  padding-block-start: var(--studio-spacing-3);
+  border-block-start: 1px solid var(--studio-border);
+  color: var(--studio-fg-muted);
+}
+.brief strong {
+  display: block;
+  color: var(--studio-fg);
+}
+a { color: var(--studio-accent); }
+[role="alert"] { color: var(--studio-error); }
+.btn { min-block-size: 44px; }

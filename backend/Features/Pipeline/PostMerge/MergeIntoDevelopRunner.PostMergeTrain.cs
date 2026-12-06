@@ -79,6 +79,8 @@ public sealed partial class MergeIntoDevelopRunner
                     _git.PinPostMergeTrain(developerRoot, branch, sha);
                     var (timeout, timeoutSource) = ResolveGateTimeout(project, _preDevelopTimeout);
                     var changed = _git.ChangedPathsAgainstMergeBase(developerRoot, baseSha, sha) ?? [];
+                    var captureBuild = IntegrationBackendGuardCheck.IsEnabled(_configuration)
+                        && IntegrationBackendGuardCheck.AppliesTo(developerRoot, changed);
                     var gate = await compileGate.RunAsync(
                         new BuildTestGateRequest(developerRoot, sha, "merge-into-develop-train-compile")
                         {
@@ -89,6 +91,8 @@ public sealed partial class MergeIntoDevelopRunner
                             SubjectRef = branch,
                             TimeoutBudgetSource = timeoutSource,
                             InfrastructureTimeout = ResolveGateInfrastructureTimeout(),
+                            CaptureBackendGuardBuild = captureBuild,
+                            DisableVerdictCache = captureBuild,
                         },
                         changed,
                         profile,
@@ -99,7 +103,8 @@ public sealed partial class MergeIntoDevelopRunner
                     _logger.LogInformation(
                         "post-merge-train compile project={Project} train={TrainId} sha={Sha} members={Members} verdict={Verdict} reason={Reason}",
                         project, trainId, sha, string.Join(",", jobIds), gate.Verdict, gate.Reason);
-                    return (PreDevelopBuildGate.IsGreen(gate), gate.Reason);
+                    return (PreDevelopBuildGate.IsGreen(gate), gate.Reason,
+                        gate.FailureKind == BuildTestGateFailureKind.Environment);
                 },
                 startedAt).ConfigureAwait(false);
             foreach (var entry in plan.Entries)
@@ -125,6 +130,12 @@ public sealed partial class MergeIntoDevelopRunner
         try
         {
             var delivery = DeliveryRefResolver.Resolve(item.JobId, item.JobFolderPath);
+            if (_taskMutations is not null
+                && (item.ReviewedResultSha is not null || ReviewSubjectStore.Read(item.JobFolderPath) is not null)
+                && (TaskMutationService.ReadPersistedCommitChain(item.JobFolderPath) is not { Count: > 0 } chain
+                    || chain.Any(commit => commit.RecoveredAttribution
+                        && SameAttributionValue(commit.ResultSha, delivery.ExpectedResultSha))))
+                return null;
             var sha = item.ReviewedResultSha ?? delivery.ExpectedResultSha
                 ?? _git.GetBranchTip(developerRoot, delivery.Ref);
             if (!ReviewSubjectStore.IsValidResultSha(sha)) return null;

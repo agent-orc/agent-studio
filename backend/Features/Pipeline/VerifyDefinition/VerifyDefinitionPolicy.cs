@@ -76,6 +76,7 @@ public static class VerifyDefinitionPolicy
     public static VerifyDefinitionState Classify(VerifyPlan plan)
     {
         ArgumentNullException.ThrowIfNull(plan);
+        if (plan.StageIssues.Count > 0) return VerifyDefinitionState.Missing;
         if (!plan.IsEmpty) return VerifyDefinitionState.Derived;
         return string.Equals(plan.Source, VerifyPlan.SourceProjectDefinition, StringComparison.Ordinal)
             ? VerifyDefinitionState.DeclaredEmpty
@@ -116,6 +117,9 @@ public static class VerifyDefinitionPolicy
 
     /// <summary>Reads the repository and reports whether its verify commands are defined.</summary>
     public static VerifyDefinitionReport Inspect(string? repositoryPath, BuildProfile? profile)
+        => Inspect(repositoryPath, profile, null);
+
+    internal static VerifyDefinitionReport Inspect(string? repositoryPath, BuildProfile? profile, VerifyPlan? resolved)
     {
         var root = repositoryPath ?? string.Empty;
         if (string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
@@ -123,13 +127,14 @@ public static class VerifyDefinitionPolicy
                 VerifyDefinitionState.CheckoutMissing,
                 VerifyPlan.SourceNone,
                 "The repository checkout is missing. In Project basics, create the server checkout for a project with a repository URL, or set the repository checkout path of an existing clone, then check the build and test commands.");
-        var plan = VerifyCommandPlanner.Plan(root, profile);
+        var plan = resolved ?? VerifyCommandPlanner.Plan(root, profile);
         var state = Classify(plan);
         if (state != VerifyDefinitionState.Missing) return new VerifyDefinitionReport(state, plan.Source);
         var definition = string.IsNullOrWhiteSpace(root) || !Directory.Exists(root)
             ? null
             : ProjectDefinitionReader.ReadWorkspace(root);
-        var invalid = definition?.Issues.FirstOrDefault(issue => issue.Code != "definition-missing");
+        var invalid = plan.StageIssues.FirstOrDefault()
+            ?? definition?.Issues.FirstOrDefault(issue => issue.Code != "definition-missing");
         var example = ExampleFor(root);
         return new VerifyDefinitionReport(state, plan.Source, Message(example, invalid), example);
     }

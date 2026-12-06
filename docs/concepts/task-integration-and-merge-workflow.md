@@ -64,6 +64,8 @@ Local worktree runs and fenced Remote deliveries now share the same policy: a gr
 - Ordering: the coordinator admits one merge at a time per project. If several eligible Fence refs are waiting, it selects them by `review-subject.json.completedAtUtc`, with enqueue sequence as the stable tie-breaker. Replays of the same immutable delivery share its in-flight or recently completed integration task, so a runner HTTP timeout cannot append the same merge and build gate repeatedly. The short completed-result window is process-local; a restart can still re-drive durable accepted work. `MergeIntoDevelopRunner` supplies the existing mutation boundary and serialization.
 - Acceptance retry trigger: accepting a task that is not already integrated starts a transaction inside `5-human-review`. `TaskTransitionService.MoveAsync` resolves the target through `GitService.ResolveIntegrationBranch`, resets the merge step to a fresh pending attempt, sets phase `integrating`, stamps the internal `integrationpending` recovery marker, writes `integration_started` to `timeline.jsonl`, and refreshes `origin/<integration-branch>` before its already-integrated check. The resolver keeps an existing configured local or remote branch, but replaces a missing legacy `develop` candidate with the repository default from `origin/HEAD`. The check consumes the refreshed remote-tracking ancestry, so an immediate or out-of-band integration completes without enqueueing another merge or build gate. Otherwise the request enqueues `AcceptedIntegrationQueue`; it does not wait for merge or build, and the card does not enter Completed while integration is pending.
 - Delivery ref: `DeliveryRefResolver` reads card truth in this order: immutable result ref from `review-subject.json`, an attributed `commits[].branch`, `runner/<executor>/<task-key>` from the fenced review subject, then the legacy `task/<slug>` fallback. The merge path does not reconstruct a remote delivery from the folder slug. Remote refs are fetched and fenced to the reviewed result SHA before merge.
+- Reviewed attribution (AGT-4540): before opening a merge worktree or gate, a fenced delivery with a missing commit chain must match its settled run envelope, current terminal review, registered repository and fetched source ref. The platform restores the exact pickup-base range to the existing commit chain under the review fence. Missing facts appear as `reviewed-attribution-pending` with the reason on the card.
+- Linked repair publication: a card that explicitly `supersedes` the original can satisfy its current review when the original and repair have identical path, object and mode changes and the repair's first-parent publication has an existing green receipt on that exact tree. The original stores the repair's publication and gate evidence in its integration records, scoped to its run and target branch. Acceptance reuses that proof while the branch still carries the publication. Incomplete evidence leaves the original pending.
 - Execution: both the immediate coordinator and `AcceptedIntegrationWorker` call `MergeIntoDevelopRunner.Run` (`backend/Features/Pipeline/MergeIntoDevelopRunner.cs`). Every git mutation of that run happens in the Studio-owned integration worktree, derived from the repository path and reset per integration, never in the registered developer checkout ([operations/git/integration-worktree.md](../operations/git/integration-worktree.md), AGT-2832). Immediately before any merge or release gate, the runner fetches the configured integration branch and brings the integration lane up to `origin/<branch>`. It keeps gated merges on the lane whose push is still pending and reports a lane that diverged from origin without overwriting either tip. Cleanup removes both the temporary directory and its Git worktree registration before the target repository is mutated.
 
 The integration stages run in this fixed order:
@@ -71,10 +73,70 @@ The integration stages run in this fixed order:
 | Stage | Strategy | Failure evidence |
 |---|---|---|
 | Direct merge | `git merge --no-ff` preserves the reviewed delivery objects. | Number and names of conflicted files. |
-| Mechanical merge | A three-way `ort`/`rerere` merge retries known mechanical resolutions without rewriting delivery history. | Number and names of files still conflicted. |
+| Mechanical merge | A three-way `ort`/`rerere` merge retries known resolutions, then unions pure additions inside registered append-only sections without rewriting delivery history. | Number and names of files still conflicted. |
 | Rebase fallback | An isolated `rebase --rebase-merges` runs with `rerere` and autostash disabled. It is accepted only with an unambiguous one-to-one old/new commit mapping. | Stopped commit and position, such as 2 of 3, plus conflicted files. |
 
 Card reports use the task job's `results/` folder. Repositories opt in to legacy report handling with `.agent-studio/legacy-status-reports`; Agent Studio does so. Only in opted-in repositories, `DeliveryReportPathPolicy` excludes repository-root `status.md` and `results/status.md` from new platform commits. A direct merge keeps the integration version of a report path only when that path conflicts. A batch candidate also keeps its current report version when those are the only conflicts. The delivery's report is preserved as one bounded Markdown artifact per report path: integration reuses the runner artifact when present, removes stale backend snapshots, and otherwise replaces a fixed-name task artifact with the final 16 KiB. The reviewed delivery SHA remains a merge parent. Any conflict in another path follows the ordinary conflict path.
+
+### Append-only documentation and registry contention
+
+The individual mechanical stage reads one JSON registration per feature under
+`.agent-studio/append-only-registries/`. Each names a repository `path`,
+`startMarker` and `endMarker`. Add a complete paragraph, section or case row
+between the existing markers. The resolver keeps the integration block before
+the delivery block only when every conflict hunk has an empty merge-base block.
+Conflicts outside the bounds, missing or conflicting markers, replacements,
+deletions, binary files and unregistered files retain ordinary recovery. It
+validates every file before writing any resolution. Both original delivery
+parents survive, and the existing integration gate still verifies the result.
+Batch integration retains its existing general add/add resolver.
+
+Measure contention with the standard-library script:
+
+```sh
+python3 scripts/registry-hotspots.py --ref develop \
+  --from 2026-11-24T00:00:00+01:00 --to 2026-11-27T00:00:00+01:00 \
+  --project 'Agent Taskboard' --output "$JOB_RESULTS_DIR"
+```
+
+Date-only inputs use UTC. Explicit offsets select local calendar dates.
+`--conflicts` accepts the local-state integration-conflicts directory or an
+export of the project's integration-conflicts API response. Filter by the exact
+project name and target. Without matching records, the script replays surviving
+develop-sync merges on all refs and labels those recovered conflicts separately.
+This fallback cannot reconstruct failed attempts that left no Git objects or
+prove a historical conflict rate. Touch counts use first-parent integration
+diffs and distinct owning cards, including net-change attribution.
+If a net-change receipt references an unavailable source commit and has no
+explicit card attribution, the report lists its SHA in
+`unattributedIntegrations` and continues measuring the available history.
+These receipts do not contribute to distinct-card counts.
+
+`RegistryHotspotGuardTests` runs `python3 scripts/registry-hotspots.py --guard`.
+The guard counts distinct cards per UTC calendar week within the seven days
+ending at the checked revision. Candidates include document tables and section
+collections, TSV inventories, registration calls, policy type lists and
+transition adapters.
+
+In Studio review (`AGENT_REVIEW_NAMESPACE`), the guard compares the card with
+its merge base on the integration target. It uses local or remote-tracking
+target refs and the review runner's integration fetch. A merge on the card
+keeps its net changes in scope. The `Agent-Studio-Task` trailer identifies
+repeat work on the same card. A result without that trailer counts as one
+pending card. If the target is unavailable, fetch it with
+`git fetch origin develop` (substitute the configured target when needed)
+and rerun the review. The guard exits 1 when the card touches
+an unhandled candidate with more than eight distinct cards in the card's week.
+Record the file's strategy, line count and byte count in
+`scripts/registry-hotspots.json`. A `measured-backlog` row describes a planned
+split or generator. The `bounded-union` and `existing-generator` rows describe
+implemented handling.
+
+On integration, new hotspots print warnings and card drafts and the guard
+exits 0. The JSON report also includes the warnings and drafts. This covers
+two cards that each passed review as the eighth contributor. An unrelated
+review also reports the hotspot as a warning. Use `--guard review` or
+`--guard integration` to select the mode explicitly.
 
 If all three stages fail, the merge step persists one structured conflict report with every stage outcome, the capped file list and total count, the integration tip, and the delivery SHA. The card renders that record in three lines beginning `Merge into develop conflicted (direct merge, mechanical merge and rebase fallback all failed)`. Raw Git hint text is never card copy.
 
@@ -132,6 +194,26 @@ If all three stages fail, the merge step persists one structured conflict report
 - Who publishes `develop`, and when the developer checkout moves (AGT-2996): only the integration push worker publishes `develop`. Merge, build gate, and rollback run on the Studio-owned integration lane `refs/agent-studio/integration/<branch>`, never on the local branch the developer checkout shares with the integration worktree. The worker pushes the exact gate-approved SHA from that lane (`merge-into-develop push enqueued ... approved=<sha>`, then `status=pushed`), and only then fast-forwards the developer checkout's local `develop` to the pushed SHA. A failing gate therefore leaves the checkout's `develop` on the pre-merge tip, and a push from the checkout during the gate window has nothing un-gated to publish. If someone committed on the checkout's `develop` so that it is ahead of `origin/develop`, the worker logs a warning with both SHAs and leaves the branch alone. Details and the lane recovery step: [When the developer checkout moves](../operations/git/integration-worktree.md#when-the-developer-checkout-moves).
 - If the push succeeded but the checkout release failed, the push step remains passed with a warning and a `git -C <checkout> merge --ff-only origin/develop` recovery command; publication is not rolled back.
 - Shutdown drain: once the accepted worker enters merge + build gate + possible rollback, it ignores host cancellation until that consistency boundary reaches a terminal result. `/healthz/drain` returns `gate-busy` during that window. The external stable restart watcher waits up to `ATP_GATE_DRAIN_TIMEOUT_SECONDS` before it invokes the hard update/restart path.
+
+### Git command timeouts (AGT-4624)
+
+During per-delivery integration, the direct merge and net-change replay retry
+timed-out Git commands in place. The card stays in its current lane until the
+integration settles. After a timed-out merge, Studio checks the exact resulting
+HEAD and restores the integration worktree before retrying an incomplete merge.
+
+Set `GitNetwork:IntegrationCommandTimeoutSeconds` for the installation
+(`GitNetwork__IntegrationCommandTimeoutSeconds` in the environment). The initial
+limit defaults to 30 seconds and is bounded to 1–900 seconds. The merge,
+net-change replay and their history checks get up to three attempts at one,
+two and four times that limit, with backoffs of one and two seconds. A fetch
+gets one retry after one second at `GitNetwork:IntegrationFetchCatchUpTimeoutSeconds`
+(default 300 seconds) or twice the initial limit, whichever is longer.
+
+When those retries run out, the integration failure records the command,
+elapsed time, attempt count and one-minute host load average. **Retry
+integration** on the parked delivery posts to `POST /api/tasks/{id}/integration/retry`
+and reuses the same delivery SHA and passed review.
 
 ### Gate environment retry (AGT-2824)
 

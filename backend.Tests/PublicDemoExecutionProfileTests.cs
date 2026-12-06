@@ -5,7 +5,6 @@ using System.Text.RegularExpressions;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Metadata;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -58,25 +57,20 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
     }
 
     [Fact]
-    public async Task Unknown_security_profile_refuses_server_startup()
+    public void Unknown_security_profile_refuses_server_startup()
     {
         using var probe = new UnobservedTaskExceptionProbe();
-        var factory = BuildFactory(new Dictionary<string, string?>
-        {
-            ["Security:Profile"] = "public-demo-typo",
-        });
+        // The executable entry point observes Main's task directly. A failed
+        // WebApplicationFactory boot also faults its private host-start tasks.
+        var start = typeof(Program).Assembly.EntryPoint!.CreateDelegate<Action<string[]>>();
+        var error = Assert.Throws<InvalidOperationException>(() => start([
+            "--environment=Test", $"--TaskRepository={_workspace}", "--Security:Profile=public-demo-typo",
+            // If validation ever accepts the typo, prevent the test from serving requests.
+            "--urls=invalid",
+        ]));
 
-        var error = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
-        await factory.DisposeAsync();
-
-        Assert.Contains("Unsupported Security:Profile", error.ToString(), StringComparison.Ordinal);
-        // AGT-3755: WebApplicationFactory keeps the entry point's exception in
-        // a task it never reads. Finalize that task here, while this test owns
-        // it, so it does not surface on a later test's finalizer pass; any
-        // other leaked failure of this boot still fails the test.
-        probe.AssertNoLeak("public-demo-typo", leaked =>
-            leaked.InnerException is InvalidOperationException startup
-            && startup.Message.Contains("Unsupported Security:Profile", StringComparison.Ordinal));
+        Assert.Contains("Unsupported Security:Profile", error.Message, StringComparison.Ordinal);
+        probe.AssertNoLeak("public-demo-typo");
     }
 
     [Fact]
@@ -247,7 +241,14 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // H5 of the playthrough adds the deploy host's container supervision: the
         // container target read on Claim and the observed Docker state on PostStep.
         // Like the run-target routes they serve host work, so public demo denies both.
-        Assert.Equal(171, routes.Count);
+        // AGT-4306 adds Decision Desk accept and accept-with-reason on Start,
+        // and send-back on Continue.
+        // Commissioning a Ready research card also crosses Start admission.
+        // AGT-4499 adds replanning of a queued review attempt on Review.
+        // AGT-4308 adds two accept-and-move-gap actions on Start.
+        // AGT-4298 adds the failure recovery observation on PostStep.
+        // AGT-4440 adds the runner model invocation relay on Continue.
+        Assert.Equal(180, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -262,6 +263,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         foreach (var (routePath, path) in new[]
         {
             ("/api/tasks/{jobId}/content-review", ExecutionAdmissionPath.Review),
+            ("/api/projects/{project}/review-capability-blockers/{attemptId}/replan", ExecutionAdmissionPath.Review),
             ("/api/tasks/{jobId}/human-review/accept", ExecutionAdmissionPath.Start),
             ("/api/tasks/{jobId}/human-review/send-back", ExecutionAdmissionPath.Continue),
         })
@@ -317,6 +319,12 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/tasks/{jobId}/older-brief-delivery/decision", ExecutionAdmissionPath.Continue),
             ("/api/tasks/{jobId}/review-results", ExecutionAdmissionPath.PostStep),
             ("/api/tasks/{jobId}/review/retry", ExecutionAdmissionPath.Continue),
+            ("/api/operator/attention/{project}/cards/{jobId}/accept", ExecutionAdmissionPath.Start),
+            ("/api/operator/attention/{project}/cards/{jobId}/accept-with-reason", ExecutionAdmissionPath.Start),
+            ("/api/operator/attention/{project}/cards/{jobId}/accept-and-move-gap", ExecutionAdmissionPath.Start),
+            ("/api/operator/attention/{project}/cards/{jobId}/accept-and-move-gap-with-override", ExecutionAdmissionPath.Start),
+            ("/api/operator/attention/{project}/cards/{jobId}/send-back", ExecutionAdmissionPath.Continue),
+            ("/api/projects/{project}/operator-recovery/observe", ExecutionAdmissionPath.PostStep),
             ("/api/orchestration/decision-receipts/{receiptId}/operator-intent", ExecutionAdmissionPath.Continue),
             ("/api/tasks/{jobId}/preview-feedback", ExecutionAdmissionPath.Continue),
             ("/api/workspaces/{workspaceId}/decision-rules/versions", ExecutionAdmissionPath.Continue),
@@ -324,6 +332,8 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/workspaces/{workspaceId}/decision-rules/versions/{versionId}/rollback", ExecutionAdmissionPath.Continue),
             ("/api/v1/orchestration/host-decisions", ExecutionAdmissionPath.Start),
             ("/api/v1/orchestration/decision-jobs", ExecutionAdmissionPath.Start),
+            ("/api/workspaces/{id}/personas/{personaId}/research-card", ExecutionAdmissionPath.Start),
+            ("/api/runner/model-calls/invocations", ExecutionAdmissionPath.Continue),
             ("/api/runner/personas/claim", ExecutionAdmissionPath.Claim),
             ("/api/runner/personas/complete", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
@@ -377,12 +387,12 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             new Dictionary<ExecutionAdmissionPath, int>
             {
                 [ExecutionAdmissionPath.Claim] = 15,
-                [ExecutionAdmissionPath.Start] = 40,
-                [ExecutionAdmissionPath.Continue] = 39,
-                [ExecutionAdmissionPath.Review] = 10,
+                [ExecutionAdmissionPath.Start] = 45,
+                [ExecutionAdmissionPath.Continue] = 41,
+                [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 9,
                 [ExecutionAdmissionPath.Preview] = 33,
-                [ExecutionAdmissionPath.PostStep] = 25,
+                [ExecutionAdmissionPath.PostStep] = 26,
             },
             routes.GroupBy(route => route.Metadata.GetMetadata<ExecutionRouteMetadata>()!.Path)
                 .ToDictionary(group => group.Key, group => group.Count()));
@@ -419,10 +429,6 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             }
         }
     }
-
-    private WebApplicationFactory<Program> BuildFactory(
-        IReadOnlyDictionary<string, string?>? overrides = null)
-        => PublicDemoHostFixture.CreateFactory(_workspace, overrides);
 
     private static IReadOnlyList<RouteEndpoint> ExecutionRoutes(IServiceProvider services) =>
         services.GetServices<EndpointDataSource>()

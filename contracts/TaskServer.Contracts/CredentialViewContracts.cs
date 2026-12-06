@@ -109,4 +109,8 @@ public sealed record CredentialViewRowDto(
 public sealed record CredentialViewDto(
     string Role,
     DateTime GeneratedAt,
-    IReadOnlyList<CredentialViewRowDto> Rows);
+    IReadOnlyList<CredentialViewRowDto> Rows,
+    IReadOnlyList<CredentialAccountNoticeDto>? AccountNotices = null);
+
+/// <summary>Account routing evidence for a runner role, without identifiers for the provider account.</summary>
+public sealed record CredentialAccountNoticeDto(string HostId, string RunnerId, string Provider, string Status);

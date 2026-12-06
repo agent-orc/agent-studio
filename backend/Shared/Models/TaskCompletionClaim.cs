@@ -129,6 +129,9 @@ public sealed record TaskCompletionClaim
     /// <summary>Dossier or workbench key for a code-free deliverable.</summary>
     public string? DeliverableKey { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? OperationId { get; init; }
+
     [JsonPropertyName("recordedAt")]
     public DateTime RecordedAtUtc { get; init; }
 }

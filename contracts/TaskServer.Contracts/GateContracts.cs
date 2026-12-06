@@ -147,7 +147,10 @@ public sealed record GateSubject(
     string? Kind = null,
     [property: System.Text.Json.Serialization.JsonIgnore(
         Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    GateBundleLocator? Bundle = null);
+    GateBundleLocator? Bundle = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(
+        Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? ProjectId = null);
 
 public sealed record CreateGateSubjectRequest(
     string TaskId,
@@ -170,7 +173,10 @@ public sealed record CreateGateSubjectRequest(
     string? BaseSha = null,
     IReadOnlyList<string>? MemberRunIds = null,
     string? Kind = null,
-    GateBundleLocator? Bundle = null);
+    GateBundleLocator? Bundle = null,
+    // Canonical Task Server project identity. Omit to derive it from the source
+    // task (run gates) or registered repository (verification gates).
+    string? ProjectId = null);
 
 public sealed record GateAttempt(
     string AttemptId,
@@ -201,21 +207,26 @@ public sealed record GateLease(
     string ResourceNamespace,
     int PortBase,
     int GrantHalfCores = 0,
-    long AllocationVersion = 0);
+    long AllocationVersion = 0,
+    PhysicalHostGrant? PhysicalGrant = null);
 
 public sealed record GateClaimRequest(
     string ExecutorId,
     string InstanceId,
     int AvailableGateSlots = 1,
     int RequestedTtlSeconds = 120,
-    bool ExcludePostMerge = false);
+    bool ExcludePostMerge = false,
+    long? RuntimeCapacityAppliedVersion = null,
+    bool PhysicalLaunchReady = false);
 
 public sealed record GateClaimResponse(
     string Status,
     GateSubject? Subject = null,
     GateAttempt? Attempt = null,
     GateLease? Lease = null,
-    string? Message = null);
+    string? Message = null,
+    string? AdmissionReason = null,
+    RuntimeCapacitySettingsDto? RuntimeCapacity = null);
 
 public sealed record GateAuthority(
     string ExecutorId,

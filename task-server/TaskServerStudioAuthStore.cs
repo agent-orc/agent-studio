@@ -42,7 +42,7 @@ public sealed partial class TaskServerStore
         return new StudioAuthStatusDto(
             bootstrapRequired,
             session is not null,
-            session is null ? null : ToStudioAuthUserDto(session.Value.User),
+            session is null ? null : await SessionUserAsync(connection, null, session.Value.User, ct),
             bootstrapCodeRequired,
             session?.EnrollmentOnly == true);
     }
@@ -161,10 +161,8 @@ public sealed partial class TaskServerStore
                 if (user is null || user.Disabled || !passwordMatches)
                     throw new StudioAuthenticationException(
                         "invalid-credentials", "The username or password is incorrect.");
-                var needsEnrollment = (user.Role is StudioUserRoles.Owner or StudioUserRoles.Operator)
-                    && Convert.ToInt64(await ScalarAsync(connection,
-                        "SELECT count(*) FROM studio_factors WHERE user_id = $user AND (totp_secret IS NOT NULL OR passkeys_json != '[]');",
-                        ct, transaction, ("$user", user.Id))) == 0;
+                var sessionUser = await SessionUserAsync(connection, transaction, user, ct);
+                var needsEnrollment = (user.Role is StudioUserRoles.Owner or StudioUserRoles.Operator) && !sessionUser.HasFactor;
                 if ((user.Role is StudioUserRoles.Owner or StudioUserRoles.Operator) && !needsEnrollment)
                 {
                     if (passkey is not null)
@@ -176,7 +174,7 @@ public sealed partial class TaskServerStore
                     enrollmentOnly: needsEnrollment, device: device, address: client);
                 await AuditAsync(connection, transaction, user.Id, "studio-user.logged-in", "studio-user", user.Id, "{}", ct);
                 result = new StudioAuthSessionDto(token, csrf,
-                    new StudioAuthStatusDto(false, true, ToStudioAuthUserDto(user), SecondFactorEnrollmentRequired: needsEnrollment));
+                    new StudioAuthStatusDto(false, true, sessionUser, SecondFactorEnrollmentRequired: needsEnrollment));
             }, ct);
         }
         catch (StudioAuthenticationException ex) when (ex.Code is "invalid-credentials" or "invalid-second-factor" or "invalid-passkey")
@@ -264,7 +262,7 @@ public sealed partial class TaskServerStore
                 """, ct, transaction, ("$hash", HashStudioPassword(newPassword)), ("$now", now), ("$id", session.Value.User.Id));
             await AuditAsync(connection, transaction, session.Value.User.Id, "studio-user.password-changed",
                 "studio-user", session.Value.User.Id, "{}", ct);
-            result = ToStudioAuthUserDto(session.Value.User with { MustChangePassword = false, UpdatedAt = Parse(now) });
+            result = await SessionUserAsync(connection, transaction, session.Value.User with { MustChangePassword = false }, ct);
         }, ct);
         return result!;
     }
@@ -322,6 +320,20 @@ public sealed partial class TaskServerStore
             reader.GetInt64(offset + 7) != 0,
             Parse(reader.GetString(offset + 8)),
             Parse(reader.GetString(offset + 9)));
+
+    private static async Task<StudioAuthUserDto> SessionUserAsync(SqliteConnection connection,
+        SqliteTransaction? transaction, StudioUserRow user, CancellationToken ct)
+    {
+        await using var command = Command(connection, """
+            SELECT totp_secret IS NOT NULL, json_array_length(passkeys_json) > 0
+              FROM studio_factors WHERE user_id = $user;
+            """, transaction, ("$user", user.Id));
+        await using var reader = await command.ExecuteReaderAsync(ct);
+        var dto = ToStudioAuthUserDto(user);
+        if (!await reader.ReadAsync(ct)) return dto;
+        var hasPasskey = reader.GetBoolean(1);
+        return dto with { HasPasskey = hasPasskey, HasFactor = hasPasskey || reader.GetBoolean(0) };
+    }
 
     private static StudioAuthUserDto ToStudioAuthUserDto(StudioUserRow row)
         => new(row.Id, row.Username, row.DisplayName, row.Role, row.ProjectIds, row.Disabled, row.MustChangePassword);

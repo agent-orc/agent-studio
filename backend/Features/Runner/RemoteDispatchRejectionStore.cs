@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Text.Json;
 
 namespace AgentStudio.Runner;
@@ -29,7 +30,9 @@ public sealed class RemoteDispatchRejectionStore
         string code,
         string? reason,
         DateTime? rejectedAtUtc = null,
-        string? capability = null)
+        string? capability = null,
+        string? quotaCliType = null,
+        string? quotaWindow = null)
     {
         var next = new RemoteDispatchRejection
         {
@@ -39,6 +42,8 @@ public sealed class RemoteDispatchRejectionStore
             Reason = Normalize(reason, 1000, "Remote dispatch was rejected without a diagnostic."),
             RejectedAtUtc = (rejectedAtUtc ?? DateTime.UtcNow).ToUniversalTime(),
             Capability = string.IsNullOrWhiteSpace(capability) ? null : Normalize(capability, 200, capability.Trim()),
+            QuotaCliType = string.IsNullOrWhiteSpace(quotaCliType) ? null : Normalize(quotaCliType, 50, quotaCliType.Trim()),
+            QuotaWindow = string.IsNullOrWhiteSpace(quotaWindow) ? null : Normalize(quotaWindow, 50, quotaWindow.Trim()),
         };
         var previous = Read(task.FolderPath);
         if (previous is not null
@@ -47,7 +52,9 @@ public sealed class RemoteDispatchRejectionStore
             && string.Equals(previous.RunnerId, next.RunnerId, StringComparison.Ordinal)
             && string.Equals(previous.RunnerName, next.RunnerName, StringComparison.Ordinal)
             && string.Equals(previous.Reason, next.Reason, StringComparison.Ordinal)
-            && string.Equals(previous.Capability, next.Capability, StringComparison.Ordinal))
+            && string.Equals(previous.Capability, next.Capability, StringComparison.Ordinal)
+            && string.Equals(previous.QuotaCliType, next.QuotaCliType, StringComparison.Ordinal)
+            && string.Equals(previous.QuotaWindow, next.QuotaWindow, StringComparison.Ordinal))
             return previous;
 
         EnsureLaneEntryAnchor(task);
@@ -62,6 +69,32 @@ public sealed class RemoteDispatchRejectionStore
             next.Code,
             next.Reason);
         return next;
+    }
+
+    internal void RefreshModelWaits(IReadOnlyList<TaskInfo> tasks, string runnerId, string instanceId,
+        V1ReviewExecutorRegistry registry)
+    {
+        foreach (var task in tasks)
+        {
+            var rejection = task.RemoteDispatchRejection;
+            if (task.State != TaskStates.Ready || rejection?.RunnerId != runnerId
+                || rejection.Code is not ("host-model-unavailable" or "host-capability-missing")
+                || rejection.Capability?.Split(':', 3) is not ["model-acceptance", var provider, var model])
+                continue;
+            var admission = registry.ModelAdmission(runnerId, instanceId, provider, model);
+            var recovered = admission is ModelAcceptanceAdmission.Accepted or ModelAcceptanceAdmission.Legacy;
+            var reason = ModelAcceptanceAdmissionPolicy.Refusal(rejection.RunnerName, rejection.Capability, admission);
+            if (!recovered && reason == rejection.Reason) continue;
+            lock (TaskJsonFile.SyncRoot(task.FolderPath))
+            {
+                if (Read(task.FolderPath) != rejection) continue;
+                if (recovered)
+                    Clear(task);
+                else
+                    Record(task, runnerId, rejection.RunnerName, admission == ModelAcceptanceAdmission.Unavailable
+                        ? "host-model-unavailable" : "host-capability-missing", reason, capability: rejection.Capability);
+            }
+        }
     }
 
     public void Clear(TaskInfo task)

@@ -12,6 +12,7 @@ namespace AgentStudio.Operator;
 public sealed class OperatorDecisionPublisher : BackgroundService
 {
     private readonly OperatorDecisionLog _log;
+    private readonly OperatorAttentionDismissals? _dismissals;
     private readonly IReadOnlyList<IOperatorDecisionFactSource> _sources;
     private readonly OperatorDecisionOptions _options;
     private readonly TimeProvider _clock;
@@ -21,15 +22,13 @@ public sealed class OperatorDecisionPublisher : BackgroundService
     private TaskCompletionSource _wake = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IReadOnlySet<string>? _published;
     private volatile FactSnapshot? _current;
-    private long _intervalWaits;
-
-    /// <summary>How often the loop started waiting for its interval; its timer exists once this is counted.</summary>
-    internal long IntervalWaits => Interlocked.Read(ref _intervalWaits);
 
     public OperatorDecisionPublisher(OperatorDecisionLog log, IEnumerable<IOperatorDecisionFactSource> sources,
-        OperatorDecisionOptions options, TimeProvider clock, ILogger<OperatorDecisionPublisher> logger)
+        OperatorDecisionOptions options, TimeProvider clock, ILogger<OperatorDecisionPublisher> logger,
+        OperatorAttentionDismissals? dismissals = null)
     {
         _log = log;
+        _dismissals = dismissals;
         _sources = sources.ToArray();
         _options = options;
         _clock = clock;
@@ -49,6 +48,9 @@ public sealed class OperatorDecisionPublisher : BackgroundService
     /// run. A type whose source fails keeps the facts of the previous read.
     /// </summary>
     public async Task<IReadOnlyList<OperatorDecisionFact>> CurrentFactsAsync(CancellationToken ct = default)
+        => (await ReadFactsAsync(ct)).Facts;
+
+    internal async Task<FactSnapshot> ReadFactsAsync(CancellationToken ct)
     {
         if (Fresh() is { } cached) return cached;
         await _sweep.WaitAsync(ct).ConfigureAwait(false);
@@ -56,7 +58,7 @@ public sealed class OperatorDecisionPublisher : BackgroundService
         {
             if (Fresh() is { } fresh) return fresh;
             Collect(_clock.GetUtcNow().UtcDateTime);
-            return _current!.Facts;
+            return _current!;
         }
         finally
         {
@@ -84,9 +86,9 @@ public sealed class OperatorDecisionPublisher : BackgroundService
         }
     }
 
-    private IReadOnlyList<OperatorDecisionFact>? Fresh()
+    private FactSnapshot? Fresh()
         => _current is { } current && _clock.GetUtcNow().UtcDateTime - current.ReadAtUtc < _options.SweepInterval
-            ? current.Facts : null;
+            ? current : null;
 
     /// <summary>Reads every source once; the caller holds the sweep lock.</summary>
     private (IReadOnlyList<OperatorDecisionFact> Facts, IReadOnlySet<string> Observed) Collect(DateTime now)
@@ -116,11 +118,13 @@ public sealed class OperatorDecisionPublisher : BackgroundService
         var current = facts.Where(fact => !failed.Contains(fact.Type))
             .Concat(_current?.Facts.Where(fact => failed.Contains(fact.Type)) ?? [])
             .ToArray();
-        _current = new FactSnapshot(now, current);
+        _dismissals?.Observe(current, observed);
+        _current = new FactSnapshot(now, current, observed);
         return (facts, observed);
     }
 
-    private sealed record FactSnapshot(DateTime ReadAtUtc, IReadOnlyList<OperatorDecisionFact> Facts);
+    internal sealed record FactSnapshot(DateTime ReadAtUtc, IReadOnlyList<OperatorDecisionFact> Facts,
+        IReadOnlySet<string> ObservedTypes);
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -145,7 +149,6 @@ public sealed class OperatorDecisionPublisher : BackgroundService
             Task wake;
             lock (_wakeGate) wake = _wake.Task;
             var interval = Task.Delay(_options.SweepInterval, _clock, stoppingToken);
-            Interlocked.Increment(ref _intervalWaits);
             await Task.WhenAny(wake, interval).ConfigureAwait(false);
         }
     }

@@ -66,7 +66,7 @@ record "readyz" "reachable"
 
 principal_id="runner:${suffix}"
 principal_response="$(api -X POST "$base_url/api/v1/management/principals" \
-    -d "{\"principalId\":\"$principal_id\",\"kind\":\"runner\",\"runnerId\":\"$suffix\"}")" \
+    -d "{\"principalId\":\"$principal_id\",\"kind\":\"runner\",\"runnerId\":\"$suffix\",\"scopes\":[\"tasks:read\"]}")" \
     || fail "principal bootstrap failed"
 echo "$principal_response" | jq -e '.credential' >/dev/null || fail "principal response had no credential"
 record "bootstrap-principals" "issued credential for $principal_id"

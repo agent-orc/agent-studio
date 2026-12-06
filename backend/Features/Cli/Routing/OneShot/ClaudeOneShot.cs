@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
@@ -52,19 +53,21 @@ public sealed class ClaudeOneShot : ICliOneShot
     private readonly ICliUsageParser _claudeUsage;
     private readonly ICliModelRegistry _modelRegistry;
     private readonly AdHocUsageRecorder? _usage;
+    private readonly ModelInvocationPublisher? _modelCalls;
 
     public ClaudeOneShot(
         IConfiguration configuration,
         ILogger<ClaudeOneShot> logger,
         CliUsageParserRegistry parsers,
         ICliModelRegistry modelRegistry,
-        AdHocUsageRecorder? usage = null)
+        AdHocUsageRecorder? usage = null, ModelInvocationPublisher? modelCalls = null)
     {
         _configuration = configuration;
         _logger = logger;
         _claudeUsage = parsers.Get("claude") ?? new ClaudeUsageParser();
         _modelRegistry = modelRegistry;
         _usage = usage;
+        _modelCalls = modelCalls;
     }
 
     public string CliType => "claude";
@@ -100,11 +103,12 @@ public sealed class ClaudeOneShot : ICliOneShot
             // result and its callers apply their own fallback policy.
         }
 
-        using var workspace = networked ? new HostOneShotIsolation.Workspace() : null;
+        var isolated = networked || request.ClaudeMaxOutputTokens != null;
+        using var workspace = isolated ? new HostOneShotIsolation.Workspace() : null;
         var psi = new ProcessStartInfo
         {
             FileName = executable,
-            WorkingDirectory = networked ? workspace!.Path : request.WorkingDirectory ?? Directory.GetCurrentDirectory(),
+            WorkingDirectory = request.WorkingDirectory ?? Directory.GetCurrentDirectory(),
             RedirectStandardInput = true,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
@@ -114,11 +118,13 @@ public sealed class ClaudeOneShot : ICliOneShot
             StandardOutputEncoding = Encoding.UTF8,
             StandardErrorEncoding = Encoding.UTF8,
         };
+        if (workspace != null) psi.WorkingDirectory = workspace.Path;
         psi.Environment["LC_ALL"] = "C.UTF-8";
         psi.Environment["LANG"] = "C.UTF-8";
         HostOneShotIsolation.AddClaudeArguments(psi.ArgumentList, request.Model, request.ExtraArgs,
-            networked: networked);
+            networked: isolated);
         AddThinkingArguments(psi.ArgumentList, request.Model, request.ThinkingLevel);
+        ClaudeOneShotLimits.Apply(psi.Environment, psi.ArgumentList, request.ClaudeMaxOutputTokens);
         var multimodal = request.InlineImages is { Count: > 0 };
         if (multimodal)
         {
@@ -136,6 +142,8 @@ public sealed class ClaudeOneShot : ICliOneShot
         timeoutCts.CancelAfter(timeout);
         var effectiveCt = timeoutCts.Token;
 
+        var renderedPrompt = HostOneShotIsolation.PreparePrompt(request.Prompt, isolated);
+        using var capture = _modelCalls?.Start(request, renderedPrompt, CliTypes.Claude);
         Process? p = null;
         try
         {
@@ -148,6 +156,10 @@ public sealed class ClaudeOneShot : ICliOneShot
                 return fail;
             }
 
+            capture?.Started();
+            var stdoutTask = capture is null ? p.StandardOutput.ReadToEndAsync(effectiveCt)
+                : capture.ReadOutputAsync(p.StandardOutput, effectiveCt, document: true);
+            var stderrTask = p.StandardError.ReadToEndAsync(effectiveCt);
             // stdin-piped prompt. See class-level remarks for the why.
             // Multimodal path emits a single NDJSON line wrapping the
             // prompt + image content blocks in the stream-json envelope
@@ -158,14 +170,13 @@ public sealed class ClaudeOneShot : ICliOneShot
             {
                 if (multimodal)
                 {
-                    var envelope = BuildStreamJsonUserMessage(
-                        HostOneShotIsolation.PreparePrompt(request.Prompt, networked), request.InlineImages!);
+                    var envelope = BuildStreamJsonUserMessage(renderedPrompt, request.InlineImages!);
                     await p.StandardInput.WriteAsync(envelope.AsMemory(), effectiveCt).ConfigureAwait(false);
                 }
                 else
                 {
                     await p.StandardInput.WriteAsync(
-                        HostOneShotIsolation.PreparePrompt(request.Prompt, networked).AsMemory(), effectiveCt)
+                        renderedPrompt.AsMemory(), effectiveCt)
                         .ConfigureAwait(false);
                 }
                 await p.StandardInput.FlushAsync(effectiveCt).ConfigureAwait(false);
@@ -175,25 +186,25 @@ public sealed class ClaudeOneShot : ICliOneShot
                 try { p.StandardInput.Close(); } catch (Exception __ex) { SilentCatch.Note(__ex, "ClaudeOneShot: idempotent"); /* idempotent */ }
             }
 
-            var stdoutTask = p.StandardOutput.ReadToEndAsync(effectiveCt);
-            var stderrTask = p.StandardError.ReadToEndAsync(effectiveCt);
             await p.WaitForExitAsync(effectiveCt).ConfigureAwait(false);
             var stdout = await stdoutTask.ConfigureAwait(false);
             var stderr = await stderrTask.ConfigureAwait(false);
             var completedAtOk = DateTime.UtcNow;
 
-            var result = BuildResult(p.ExitCode, stdout, stderr, requestedAt, completedAtOk, request.Model);
+            var result = BuildResult(p.ExitCode, stdout, stderr, requestedAt, completedAtOk, request.Model, request.ClaudeMaxOutputTokens != null);
             if (!result.Ok && !string.IsNullOrWhiteSpace(stderr))
             {
                 _logger.LogWarning(
                     "Claude one-shot non-zero exit {ExitCode} ({Source}, job={Job}): {Stderr}",
                     p.ExitCode, request.Source ?? "(none)", request.JobId ?? "(none)", stderr.Trim());
             }
+            capture?.Finish(result.Ok ? "completed" : "failed");
             RecordIfRequested(request, result);
             return result;
         }
         catch (OperationCanceledException)
         {
+            capture?.Finish(ct.IsCancellationRequested ? "cancelled" : "failed");
             var completedAt = DateTime.UtcNow;
             var reason = !ct.IsCancellationRequested && timeoutCts.IsCancellationRequested
                 ? $"timeout after {timeout.TotalSeconds:F0}s"
@@ -208,6 +219,7 @@ public sealed class ClaudeOneShot : ICliOneShot
         }
         catch (Exception ex)
         {
+            capture?.Finish("failed");
             var completedAt = DateTime.UtcNow;
             // ExceptionType is named explicitly because the bare message
             // ("The pipe is being closed.", "Cannot access a closed pipe.")
@@ -228,7 +240,7 @@ public sealed class ClaudeOneShot : ICliOneShot
         }
     }
 
-    private CliOneShotResult BuildResult(int exitCode, string stdout, string stderr, DateTime requestedAt, DateTime completedAt, string fallbackModel)
+    private CliOneShotResult BuildResult(int exitCode, string stdout, string stderr, DateTime requestedAt, DateTime completedAt, string fallbackModel, bool boundedOutput)
     {
         var totalMs = (long)(completedAt - requestedAt).TotalMilliseconds;
         var latency = new AgentMessageLatency(
@@ -246,12 +258,17 @@ public sealed class ClaudeOneShot : ICliOneShot
 
         // Rich usage with context-window snapshot (new bus dimension).
         ParsedTurnUsage? rich = null;
+        string? limitError = null;
         if (!string.IsNullOrWhiteSpace(stdout) && stdout.TrimStart().StartsWith('{'))
         {
             try
             {
                 using var doc = JsonDocument.Parse(stdout);
-                if (_claudeUsage.TryParse(doc.RootElement, fallbackModel, _modelRegistry, out var parsed))
+                var root = doc.RootElement;
+                if (boundedOutput) limitError = ClaudeOneShotLimits.GetLimitError(root);
+                if (usage != null && root.ValueKind == JsonValueKind.Object && root.TryGetProperty("usage", out var counters))
+                    usage = usage with { ReasoningTokens = ClaudeOneShotLimits.ReadReasoningTokens(counters) };
+                if (_claudeUsage.TryParse(root, fallbackModel, _modelRegistry, out var parsed))
                 {
                     rich = parsed;
                 }
@@ -265,10 +282,10 @@ public sealed class ClaudeOneShot : ICliOneShot
             }
         }
 
-        var ok = exitCode == 0;
+        var ok = exitCode == 0 && limitError == null;
         return new CliOneShotResult(
             Ok: ok,
-            ExitCode: exitCode,
+            ExitCode: limitError != null && exitCode == 0 ? -1 : exitCode,
             Stdout: stdout ?? string.Empty,
             Stderr: stderr ?? string.Empty,
             Duration: completedAt - requestedAt,
@@ -276,7 +293,7 @@ public sealed class ClaudeOneShot : ICliOneShot
             Usage: usage,
             RichUsage: rich,
             Latency: latency,
-            Error: ok ? null : $"exitCode={exitCode}{(string.IsNullOrWhiteSpace(stderr) ? "" : $"; stderr={stderr.Trim()}")}");
+            Error: limitError ?? (ok ? null : $"exitCode={exitCode}{(string.IsNullOrWhiteSpace(stderr) ? "" : $"; stderr={stderr.Trim()}")}"));
     }
 
     private void RecordIfRequested(CliOneShotRequest request, CliOneShotResult result)

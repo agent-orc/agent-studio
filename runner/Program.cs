@@ -1,6 +1,10 @@
+using AgentStudio.CliHosting.RuntimeAssets;
 using AgentRunner;
 using AgentStudio.CliHosting;
 using System.Runtime.InteropServices;
+
+if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAssetProbeExit))
+    return runtimeAssetProbeExit;
 
 if (WindowsProviderBridge.IsBridgeProcess(Environment.ProcessPath, out var bridgeProvider))
     return await WindowsProviderBridge.RunAsync(bridgeProvider, args);
@@ -12,6 +16,14 @@ if (WindowsProviderBridge.IsBridgeProcess(Environment.ProcessPath, out var bridg
 if (args is ["--version"])
 {
     Console.WriteLine($"agent-host {RunnerReleaseIdentity.Current}");
+    return 0;
+}
+
+// The help argument makes an older binary exit safely if a unit is rolled
+// back before its stop hook is removed.
+if (args is ["model-probe-cleanup", "--help"])
+{
+    ModelAcceptanceProbeProcess.SweepAbandoned(null, Console.Error.WriteLine);
     return 0;
 }
 
@@ -27,6 +39,13 @@ if (args is ["host-agent", ..])
         });
     return await HostAgentSupervisor.ExecuteAsync(args[1..],
         message => Console.Error.WriteLine($"[host-agent] {message}"), hostStop.Token);
+}
+
+if (args is ["--request-enrollment", .. var enrollmentOptions])
+{
+    using var stop = new CancellationTokenSource();
+    Console.CancelKeyPress += (_, eventArgs) => { eventArgs.Cancel = true; stop.Cancel(); };
+    return await RunnerEnrollmentCommand.RequestAsync(enrollmentOptions, Console.Out, Console.Error, stop.Token);
 }
 
 if (args is ["--enroll", var installationUrl, var enrollmentCode])
@@ -202,28 +221,26 @@ void Log(string message) => Console.Error.WriteLine($"[{DateTime.UtcNow:HH:mm:ss
 // (AGT-2823). Each provider gets its own stable, linked-credential clean-context
 // home - identical isolation to a task's clean home, just keyed by a fixed
 // identity instead of a task id - so the OAuth refresh still writes through
-// but no project transcript or history ever lands in it. A credential
-// generation change re-acquires the home so a later login is linked (AGT-3216).
+// but no project transcript or history ever lands in it. Each invocation holds
+// the sweep lock until the probe finishes and links credentials from a later
+// first login (AGT-3216).
 var authProbeContexts = new ProviderAuthProbeContexts(
-    provider => TaskCleanContextStore.Acquire(provider, ProviderAuthProbe.CleanContextIdentity),
-    provider => ProviderCredentialMonitor.Inspect(provider).CredentialGeneration,
+    provider => TaskCleanContextStore.Acquire(provider, ProviderAuthProbe.CleanContextIdentity, runnerManaged: true),
     Log);
 using var client = new TaskServerClient(options);
 
-TaskCleanContextLease? AuthProbeContext(string provider) => authProbeContexts.Get(provider);
-
 ProviderAuthProbe.Shared.UseLauncher(
-    (fileName, arguments, ct) =>
+    async (fileName, arguments, ct) =>
     {
         var invocation = ProviderAuthProbe.LowPriorityInvocation(fileName, arguments);
         var provider = RunnerCapabilityProbe.Provider(fileName);
-        var context = AuthProbeContext(provider);
+        using var context = authProbeContexts.Acquire(provider);
         var environment = context?.Environment.ToDictionary(kv => kv.Key, kv => (string?)kv.Value)
             ?? new Dictionary<string, string?>();
         // A device sign-in probes its unverified Claude token in this child only (AGT-3225).
         if (ProviderAuthEnvironment.TryGetForCli(provider, out var authName, out var authValue))
             environment[authName] = authValue;
-        return ProcessRunner.RunAsync(
+        return await ProcessRunner.RunAsync(
             invocation.FileName,
             invocation.Arguments,
             workingDirectory: context?.HomePath,
@@ -240,7 +257,7 @@ ProviderAuthProbe.Shared.UseRealRequest(
     async (fileName, statusArguments, ct) =>
     {
         var provider = RunnerCapabilityProbe.Provider(fileName);
-        var context = AuthProbeContext(provider);
+        using var context = authProbeContexts.Acquire(provider);
         if (context is null)
             return new ProcessResult(1, "", "probe isolation unavailable");
         var selection = CliSelection.Resolve(options, new RunSpecDto(CliType: provider));
@@ -259,9 +276,8 @@ ProviderAuthProbe.Shared.UseRealRequest(
                 Directory.CreateDirectory(worker);
                 if (!Directory.Exists(Path.Combine(workspace, ".git")))
                 {
-                    var init = await ProcessRunner.RunAsync("git", ["init", "-q"],
-                        workingDirectory: workspace, ct: deadline);
-                    if (init.ExitCode != 0)
+                    var init = await ProcessRunner.InitializeGitRepositoryAsync(workspace, deadline);
+                    if (!init.Success)
                         return (new ProcessResult(1, "", "probe workspace unavailable"), false, false);
                 }
                 // The probe deadline stops the CLI, so the host-local lock is
@@ -303,39 +319,11 @@ string? ModelProbeCredentialGeneration(string provider)
            ?? environmentCredentialGeneration;
 }
 RunnerModelAcceptanceProbe.Shared.Configure(
-    async (provider, model, ct) =>
-    {
-        var context = AuthProbeContext(provider);
-        if (context is null) return new ProcessResult(1, "", "probe isolation unavailable");
-        var selection = CliSelection.Resolve(options, new RunSpecDto(CliType: provider, Model: model));
-        var root = Path.Combine(context.HomePath, ".model-acceptance-probe");
-        return await ProviderRealRequestHostFlight.RunAsync(
-            Path.Combine(context.HomePath, ".provider-real-probe.lock"),
-            async deadline =>
-            {
-                var workspace = Path.Combine(root, "workspace");
-                var worker = Path.Combine(root, model, "worker");
-                Directory.CreateDirectory(workspace);
-                Directory.CreateDirectory(worker);
-                if (!Directory.Exists(Path.Combine(workspace, ".git")))
-                {
-                    var init = await ProcessRunner.RunAsync("git", ["init", "-q"],
-                        workingDirectory: workspace, ct: deadline);
-                    if (init.ExitCode != 0)
-                        return (new ProcessResult(1, "", "probe workspace unavailable"), false, false);
-                }
-                return await CarWorkerExecution.RunAsync(
-                    new DetachedJobSpec(
-                        selection.FileName, [], workspace, "Reply OK.", worker, 35,
-                        selection.CliType, model, selection.ThinkingLevel,
-                        CodingAgentRunner.Model.CliPermissionModes.ReadOnly,
-                        CodingAgentRunner.Model.CliContextModes.Clean,
-                        RunId: ProviderAuthProbe.CleanContextIdentity,
-                        CleanContextKey: ProviderAuthProbe.CleanContextIdentity),
-                    worker, (_, _) => { }, stopToken: deadline);
-            }, ct);
-    },
-    ModelProbeCredentialGeneration);
+    (provider, model, ct) => ModelAcceptanceProbeProcess.RunAsync(options, authProbeContexts, provider, model, ct),
+    ModelProbeCredentialGeneration,
+    quotaRefused: (provider, result, retry) => ProviderAuthProbe.Shared.RecordProcessResult(
+        provider == "codex" ? options.CodexCliBin : options.ClaudeCliBin, result, usageRetry: retry),
+    timeout: TimeSpan.FromSeconds(options.ModelAcceptanceProbeTimeoutSeconds));
 
 if (help)
 {
@@ -411,7 +399,7 @@ try
     // A host supervisor can restart after a crash while its prior child is
     // still alive. The role-local lock keeps the replacement from registering
     // or reattaching until that exact executor process has exited.
-    using var hostAdapterLock = options.HostAdapter && daemonMode && options.Role is "coding" or "review" or "post"
+    using var hostAdapterLock = options.HostAdapter && daemonMode && options.Role is "coding" or "review" or "post" or "gate"
         ? AcquireHostAdapterLock(options)
         : null;
     // IP-1: a run target talks to Studio's deploy routes only, never to Task
@@ -433,6 +421,8 @@ try
         Log("run-target daemon stopped");
         return 0;
     }
+    if (daemonMode && options.Role is ("coding" or "review"))
+        ModelAcceptanceProbeProcess.SweepAbandoned(options.Role, Log);
     await client.EnsureCompatibleAsync(shutdown.Token);
     // The host polls for device-login commands independently of task slots.
     // Only coding and review service identities own provider CLI homes.
@@ -481,7 +471,13 @@ try
         await new PostWorkDaemon(new TaskServerPostWorkAuthority(client, options.Hostname), postExecutor,
                 options.RunnerId, () => client.RunnerInstanceId, options.StateDir, postOptions.LeaseSeconds,
                 TimeSpan.FromSeconds(Math.Max(1, options.PollSeconds)), Log)
-            .RunAsync(shutdown.Token);
+            {
+                HoldPhysicalLaunch = client.HoldPhysicalLaunch,
+                AuthorCheckWorker = OperatingSystem.IsLinux()
+                    ? new AuthorCheckWorker(client, postOptions, AuthorCheckWorker.Configured
+                        ? Environment.GetEnvironmentVariable("RUNNER_AUTHOR_CHECK_BASE") : null)
+                    : null,
+            }.RunAsync(shutdown.Token);
         Log("post-work daemon stopped");
         return 0;
     }
@@ -555,6 +551,7 @@ static void PrintUsage()
           agent-host <TASK-KEY> [options]
           agent-host --task <TASK-KEY> [options]
           agent-host --poll [options]
+          agent-host --request-enrollment <installation-url> --name <name> --purpose coding|review|deploy [--project <id>]...
           agent-host --enroll <installation-url> <one-time-code>
           agent-host --health-check [--server <url>]
           agent-host --drain --role review [--drain-timeout-seconds <n>]
@@ -616,6 +613,9 @@ static void PrintUsage()
           --worker-envelope 0     Start detached workers without a per-worker
                                   cgroup                  (RUNNER_WORKER_ENVELOPE)
           --poll-seconds <n>      Empty-queue poll delay       (RUNNER_POLL_SECONDS, default 5)
+          --work-container-git-read-task <TASK-KEY>
+                                  Run the Git-read checkout canary for this coding claim
+                                                               (RUNNER_WORK_CONTAINER_GIT_READ_TASK)
           --server-request-timeout-seconds <n>
                                   Per-request Task Server cap  (RUNNER_SERVER_REQUEST_TIMEOUT_SECONDS, default 60)
           --idle-watchdog-minutes <n>

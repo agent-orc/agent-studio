@@ -119,7 +119,7 @@ public sealed class DriftPostStepRunnerTests : IDisposable
         var runner = BuildRunner(driftStore, pipelineLog);
 
         var cliCalls = 0;
-        runner.CliRunner = (_, _, _, _, _, _, _) =>
+        runner.CliRunner = (_, _, _, _, _, _, _, _) =>
         {
             Interlocked.Increment(ref cliCalls);
             return Task.FromResult(new DriftCliResult(true, string.Empty, null));
@@ -147,6 +147,7 @@ public sealed class DriftPostStepRunnerTests : IDisposable
 
         string? capturedCli = null;
         string? capturedModel = null;
+        string? capturedEffort = null;
         var usage = new OrchestratorTokenUsage
         {
             Model = ModelIds.Gpt55,
@@ -154,10 +155,11 @@ public sealed class DriftPostStepRunnerTests : IDisposable
             OutputTokens = 567,
             CacheReadTokens = 89,
         };
-        runner.CliRunner = (cliType, model, _, _, _, _, _) =>
+        runner.CliRunner = (cliType, model, _, _, _, effort, _, _) =>
         {
             capturedCli = cliType;
             capturedModel = model;
+            capturedEffort = effort;
             // A short non-JSON narrative parses as Unstructured, which the
             // drift services still turn into a schema-valid evidence-only report.
             return Task.FromResult(new DriftCliResult(true, "No material drift observed.", usage));
@@ -170,6 +172,7 @@ public sealed class DriftPostStepRunnerTests : IDisposable
         //    configured Codex/OpenAI pair).
         Assert.Equal(CliTypes.Codex, capturedCli);
         Assert.Equal(ModelIds.Gpt55, capturedModel);
+        Assert.Equal("medium", capturedEffort);
 
         // 2. The report landed in the existing store with the Scheduled trigger
         //    (no manual button).
@@ -202,6 +205,7 @@ public sealed class DriftPostStepRunnerTests : IDisposable
             PrimaryModel = ModelIds.Gpt55,
             FallbackCliType = CliTypes.Claude,
             FallbackModel = ModelIds.ClaudeOpus5,
+            FallbackThinkingLevel = "high",
         });
         var cache = new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance);
         cache.Write([new QuotaSnapshot
@@ -221,10 +225,12 @@ public sealed class DriftPostStepRunnerTests : IDisposable
             fallback, caps, quota);
         string? selectedCli = null;
         string? selectedModel = null;
-        runner.CliRunner = (cli, model, _, _, _, _, _) =>
+        string? selectedEffort = null;
+        runner.CliRunner = (cli, model, _, _, _, effort, _, _) =>
         {
             selectedCli = cli;
             selectedModel = model;
+            selectedEffort = effort;
             return Task.FromResult(new DriftCliResult(true, "No material drift observed.", null));
         };
 
@@ -233,6 +239,7 @@ public sealed class DriftPostStepRunnerTests : IDisposable
 
         Assert.Equal(CliTypes.Claude, selectedCli);
         Assert.Equal(ModelIds.ClaudeOpus5, selectedModel);
+        Assert.Equal("high", selectedEffort);
     }
 
     // ------------------------------------------------------------------

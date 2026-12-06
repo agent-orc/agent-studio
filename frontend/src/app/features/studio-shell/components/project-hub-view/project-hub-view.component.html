@@ -46,6 +46,7 @@
   @if (activeRail() === 'magazine') {
     @if (projectId(); as id) {
       <app-magazine-view [scope]="'project:' + id" [label]="projectName()"
+        [fromProjectHub]="true"
         [projects]="[{ scope: 'project:' + id, label: projectName() }]" />
     }
   }

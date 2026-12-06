@@ -13,8 +13,11 @@ namespace TaskServer.Tests;
 public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture) : IClassFixture<InitializedStoreFixture>
 {
     private readonly InitializedStoreFixture _fixture = fixture;
-    [Fact]
-    public async Task Capacity_on_one_host_switches_to_sibling_then_cross_provider_equivalent()
+    [Theory]
+    [InlineData(false, "claude-sonnet-5")]
+    [InlineData(true, ClaudeCliRelease.Sonnet55)]
+    public async Task Capacity_on_one_host_switches_to_sibling_then_cross_provider_equivalent(
+        bool acceptsSonnet55, string expectedEquivalent)
     {
         using var temp = _fixture.CreateDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 2, 15, 37, 0, TimeSpan.Zero));
@@ -27,6 +30,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             new SetTaskModelRequest("gpt-6-sol", 1), "operator", default);
         await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
         await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, clock.GetUtcNow().UtcDateTime);
+        if (acceptsSonnet55) await AcceptSonnet55Async(store, clock.GetUtcNow().UtcDateTime);
 
         async Task CompleteCapacityAsync(ClaimResponse claim, string model, int round)
         {
@@ -51,16 +55,19 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         await CompleteCapacityAsync(first, "gpt-6-sol", 0);
         var sibling = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("claimed", sibling.Status);
-        Assert.Equal("gpt-5.6-sol", sibling.ModelFallback?.To);
-        await CompleteCapacityAsync(sibling, "gpt-5.6-sol", 1);
+        Assert.Equal(CodexRoutingPolicy.StandardModel, sibling.ModelFallback?.To);
+        await CompleteCapacityAsync(sibling, CodexRoutingPolicy.StandardModel, 1);
         var equivalent = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("claimed", equivalent.Status);
         Assert.Equal("claude", equivalent.ModelFallback?.CliType);
-        Assert.Equal("claude-sonnet-5", equivalent.ModelFallback?.To);
+        Assert.Equal(expectedEquivalent, equivalent.ModelFallback?.To);
     }
 
-    [Fact]
-    public async Task Unauthorized_provider_switches_only_claims_on_that_host()
+    [Theory]
+    [InlineData(false, "claude-sonnet-5")]
+    [InlineData(true, ClaudeCliRelease.Sonnet55)]
+    public async Task Unauthorized_provider_switches_only_claims_on_that_host(
+        bool acceptsSonnet55, string expectedEquivalent)
     {
         using var temp = _fixture.CreateDirectory();
         var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 2, 16, 0, 0, TimeSpan.Zero));
@@ -83,8 +90,9 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, clock.GetUtcNow().UtcDateTime,
             "runner-b", "instance-b");
         var providerKey = CapabilityProtocol.ProviderAuthentication("codex");
+        if (acceptsSonnet55) await AcceptSonnet55Async(store, clock.GetUtcNow().UtcDateTime);
         await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
-            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 900, 2,
+            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 900, 3,
             [new AdvertisedCapabilityDto(providerKey, "provider-auth", "ready", Signal: "ok")]),
             "runner-a", default);
         await store.ReportCapabilityFailureAsync(new CapabilityFailureRequest(
@@ -100,7 +108,61 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             "test", default);
         Assert.Equal("claimed", affectedHost.Status);
         Assert.Equal("claude", affectedHost.ModelFallback?.CliType);
-        Assert.Equal("claude-sonnet-5", affectedHost.ModelFallback?.To);
+        Assert.Equal(expectedEquivalent, affectedHost.ModelFallback?.To);
+    }
+
+    private static Task AcceptSonnet55Async(TaskServerStore store, DateTime now)
+        => store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion, now, 900, 2,
+            [
+                new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: "2.1.293"),
+                new(CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Sonnet55),
+                    "model-acceptance", "ready", CredentialGeneration: "login-1",
+                    CredentialObservedAt: now, ProbeSequence: 2),
+            ]), "runner-a", default);
+
+    [Fact]
+    public async Task Haiku55_low_capacity_falls_back_to_accepted_Haiku45_at_low_effort()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch.AddDays(1));
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.SetTaskCliTypeAsync(project.ProjectId, task.TaskId,
+            new SetTaskCliTypeRequest("claude", 0), "operator", default);
+        await store.SetTaskModelAsync(project.ProjectId, task.TaskId,
+            new SetTaskModelRequest(ClaudeCliRelease.Haiku55, 1), "operator", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var now = clock.GetUtcNow().UtcDateTime;
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion, now, 900, 1,
+            [
+                new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: "2.1.293"),
+                .. new[] { ClaudeCliRelease.Haiku55, "claude-haiku-4-5" }.Select(model =>
+                    new AdvertisedCapabilityDto(CapabilityProtocol.ModelAcceptance("claude", model),
+                        "model-acceptance", "ready", CredentialGeneration: "login-1",
+                        CredentialObservedAt: now, ProbeSequence: 1)),
+            ]), "runner-a", default);
+
+        var request = new ClaimRequest("runner-a", "instance-a");
+        var first = await store.ClaimAsync(request, "test", default);
+        Assert.Equal("claimed", first.Status);
+        var outcome = ExecutionOutcomeAdapter.Classify(new ExecutionRawFacts(first.Run!.RunId,
+            ExecutionAttemptKind.Coding, StdErr: "Selected model is at capacity. Please try a different model.",
+            ExitCode: 1, EffectiveCliType: "claude", EffectiveModel: ClaudeCliRelease.Haiku55,
+            EffectiveThinkingLevel: "low", ModelCapacityRetryAttempts: ExecutionOutcomeAdapter.MaxModelCapacityRetryAttempts));
+        Assert.Equal(ExecutionOutcomeKind.TransientModelCapacity, outcome.Outcome);
+        await store.CompleteRunAsync(first.Run.RunId, new CompleteRunRequest(
+            "runner-a", "instance-a", first.Lease!.LeaseId, first.Lease.Fence, outcome.Outcome.ToString(),
+            IdempotencyKey: "haiku-capacity", Sequence: 1, OutcomeDecision: outcome,
+            SalvageBranch: "refs/heads/agent-studio/salvage/haiku-capacity",
+            SalvageCommitSha: new string('a', 40)), "test", default);
+
+        var fallback = await store.ClaimAsync(request, "test", default);
+        Assert.Equal("claimed", fallback.Status);
+        Assert.Equal("claude-haiku-4-5", fallback.ModelFallback?.To);
+        Assert.Equal("low", fallback.ModelFallback?.ThinkingLevel);
     }
 
     [Fact]
@@ -518,30 +580,31 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
     }
 
     [Theory]
-    [InlineData("low")]
-    [InlineData("medium")]
-    [InlineData("high")]
-    [InlineData("xhigh")]
-    [InlineData("max")]
-    public async Task Fable52Continuation_KeepsExplicitModelAndEffort(string level)
+    [InlineData("claude-fable-5-2", "low")]
+    [InlineData("claude-fable-5-2", "medium")]
+    [InlineData("claude-fable-5-2", "high")]
+    [InlineData("claude-fable-5-2", "xhigh")]
+    [InlineData("claude-fable-5-2", "max")]
+    [InlineData(ClaudeCliRelease.Haiku55, "low")]
+    public async Task ClaudeContinuation_KeepsExplicitModelAndEffort(string model, string level)
     {
         using var temp = new TempDirectory();
         var store = Store(temp.Path);
         await store.InitializeAsync();
         var (_, project, task) = await SeedReadyTaskAsync(store);
         var receipt = await store.SubmitContinuationIntentAsync(project.ProjectId, task.TaskId,
-            new ContinuationIntentRequest(1, "fable-continue", task.Version,
-                "Continue the deployment view", "claude-fable-5-2", "claude", level, "continue", "operator"),
+            new ContinuationIntentRequest(1, "claude-continue", task.Version,
+                "Continue the deployment view", model, "claude", level, "continue", "operator"),
             "operator", default);
-        var intent = await store.GetContinuationIntentAsync(project.ProjectId, task.TaskId, "fable-continue", default);
+        var intent = await store.GetContinuationIntentAsync(project.ProjectId, task.TaskId, "claude-continue", default);
         Assert.NotNull(intent);
         Assert.True(receipt.ExplicitSelection);
-        Assert.Equal("claude-fable-5-2", intent.Model);
+        Assert.Equal(model, intent.Model);
         Assert.Equal("claude", intent.CliType);
         Assert.Equal(level, intent.ThinkingLevel);
         var restarted = Store(temp.Path);
         await restarted.InitializeAsync();
-        var durable = await restarted.GetContinuationIntentAsync(project.ProjectId, task.TaskId, "fable-continue", default);
+        var durable = await restarted.GetContinuationIntentAsync(project.ProjectId, task.TaskId, "claude-continue", default);
         Assert.Equal(intent, durable);
     }
 
@@ -882,19 +945,30 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var current = await store.GetTaskAsync(project.ProjectId, task.TaskKey, default);
         var delta = new MechanicalRoundDelta(new string('b', 40),
             "refs/heads/result", new string('a', 40), ["src/Feature.cs"],
-            "Resolve the conflict.", "Run focused tests.");
+            "Resolve the conflict.", "Run focused tests.", ParentRunId: run.RunId);
         await store.UpdateTaskAsync(project.ProjectId, task.TaskKey,
             new UpdateTaskRequest(null, null, "2-ready", current!.Version, delta), "test", default);
 
         var restarted = Store(temp.Path);
         await restarted.InitializeAsync();
-        var next = await restarted.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        const string principal = "runner:runner-a";
+        var next = await restarted.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default, principal);
         Assert.Equal("session-1", next.PreviousSession?.CapturedSessionId);
         Assert.Equal(120, next.PreviousSession?.TotalTokens);
         Assert.Equal(delta.DeliverySha, next.MechanicalDelta?.DeliverySha);
         Assert.Equal(delta.ConflictPaths, next.MechanicalDelta?.ConflictPaths);
         Assert.Equal("pending-mechanical-continuation", next.MechanicalFreshRoute?.Reason);
-        Assert.Equal("gpt-5.6-terra", next.MechanicalFreshRoute?.Model);
+        Assert.Equal(CodexRoutingPolicy.StandardModel, next.MechanicalFreshRoute?.Model);
+        var launch = new CodexCallLaunch(new string('f', 64), project.ProjectId, next.Run!.RunId,
+            next.Lease!.LeaseId, next.Lease.InstanceId, "host-a", next.Lease.Fence,
+            new DateTimeOffset(next.Lease.AcquiredAt).ToUnixTimeMilliseconds(), null, null, ConflictResolution: true);
+        var authority = await restarted.AuthorizeCodexCaptureAsync(new(principal, TaskServerPrincipalKinds.Runner,
+            new HashSet<string> { TaskServerScopes.RunsClaim }, "runner-a"), launch, default);
+        var cause = Assert.IsType<ModelCallProvenance>(authority.Provenance);
+        Assert.Equal(ModelCallCause.MergeConflict, cause.Trigger.Cause);
+        Assert.Equal(run.RunId, cause.Trigger.ParentRunId);
+        Assert.Equal(delta.DeliverySha, cause.DeliverySha);
+
         await restarted.CompleteRunAsync(next.Run!.RunId, new CompleteRunRequest(
             "runner-a", "instance-a", next.Lease!.LeaseId, next.Lease.Fence,
             ExecutionOutcomeKind.LaunchFailure.ToString(),
@@ -965,7 +1039,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var fresh = await restarted.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Null(fresh.MechanicalDelta);
         Assert.Equal("semantic-conflict", fresh.MechanicalFreshRoute?.Reason);
-        Assert.Equal("gpt-6-sol", fresh.MechanicalFreshRoute?.Model);
+        Assert.Equal(CodexRoutingPolicy.StandardModel, fresh.MechanicalFreshRoute?.Model);
         Assert.Equal("medium", fresh.MechanicalFreshRoute?.ThinkingLevel);
         Assert.Equal("semantic-conflict", fresh.PreviousSession?.FallbackReason);
         Assert.Equal("refs/heads/result", fresh.ContinuationBaseRef);
@@ -991,7 +1065,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
 
     [Theory]
     [InlineData("Resolve a public protocol conflict.", "medium")]
-    [InlineData("Resolve a security boundary conflict.", "xhigh")]
+    [InlineData("Resolve a security boundary conflict.", "high")]
     public async Task Mechanical_claim_respects_the_task_text_correctness_floor(
         string body, string expectedThinking)
     {
@@ -1008,7 +1082,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, task.CreatedAt);
 
         var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
-        Assert.Equal("gpt-6-sol", claim.MechanicalFreshRoute?.Model);
+        Assert.Equal(CodexRoutingPolicy.StandardModel, claim.MechanicalFreshRoute?.Model);
         Assert.Equal(expectedThinking, claim.MechanicalFreshRoute?.ThinkingLevel);
     }
 
@@ -2414,6 +2488,37 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
     }
 
     [Fact]
+    public async Task Result_push_events_bind_to_the_fenced_run_and_replay_through_project_cursor()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        var run = claim.Run!;
+        var lease = claim.Lease!;
+        var receipt = new ResultPushReceipt(run.RunId, "git.test/org/repo", "git.test/org/repo",
+            "refs/heads/runner/card", new string('a', 40), new DateTime(2026, 11, 29, 19, 27, 12, DateTimeKind.Utc),
+            ResultPushCustody.LocalWorktreeRetained, ResultPushRefusal.RemoteRejected, 1);
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var request = new EventIngestRequest("event-push", ResultPushReceipt.EventKind,
+            JsonSerializer.Serialize(receipt, json), "push-receipt", lease.Fence,
+            receipt.AtUtc, "runner-a", "instance-a", lease.LeaseId, 1);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => store.IngestEventAsync(run.RunId,
+            request with { PayloadJson = JsonSerializer.Serialize(receipt with { AttemptId = "other" }, json) },
+            "runner-a", default));
+        var created = await store.IngestEventAsync(run.RunId, request, "runner-a", default);
+        var replay = await store.IngestEventAsync(run.RunId, request, "runner-a", default);
+        Assert.Equal(created.Cursor, replay.Cursor);
+        var entry = Assert.Single(await store.ListProjectResultPushEventsAsync(project.ProjectId, 0, default));
+        Assert.Equal(new ProjectResultPushEvent(created.Cursor, task.TaskKey, receipt), entry);
+        Assert.Empty(await store.ListProjectResultPushEventsAsync(project.Name, entry.Cursor, default));
+        Assert.Empty(await store.ListProjectResultPushEventsAsync("other-project", 0, default));
+    }
+
+    [Fact]
     public async Task Idempotency_keys_replay_the_same_ingest_and_reject_cross_run_aliases()
     {
         using var temp = _fixture.CreateDirectory();
@@ -2641,7 +2746,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var continuation = await store.ClaimAsync(
             new ClaimRequest("runner-a", "instance-a"), "test", default);
         Assert.Equal("gpt-6-astra", continuation.ModelFallback!.From);
-        Assert.Equal("gpt-5.6-sol", continuation.ModelFallback.To);
+        Assert.Equal(CodexRoutingPolicy.StandardModel, continuation.ModelFallback.To);
         Assert.Equal("high", continuation.ModelFallback.ThinkingLevel);
         Assert.False(continuation.ModelFallback.CardPinned);
         Assert.Equal(salvageRef, continuation.ContinuationBaseRef);
@@ -2661,7 +2766,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var (_, project, task) = await SeedReadyTaskAsync(store);
         await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
         var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
-        var decision = ProviderRefusalDecision(claim.Run!.RunId, "gpt-5.5");
+        var decision = ProviderRefusalDecision(claim.Run!.RunId, CodexRoutingPolicy.StandardModel);
 
         await store.CompleteRunAsync(
             claim.Run.RunId,
@@ -2829,6 +2934,44 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Equal(task.TaskId, claim.Task?.TaskId);
     }
 
+    [Theory]
+    [InlineData("2.1.292", "ready", "empty")]
+    [InlineData(null, "ready", "empty")]
+    [InlineData("2.1.293", "unavailable", "empty")]
+    [InlineData("2.1.293", null, "empty")]
+    [InlineData("2.1.293", "ready", "claimed")]
+    public async Task Haiku55_claim_requires_both_the_cli_floor_and_host_acceptance(
+        string? version, string? status, string expected)
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(DateTimeOffset.UnixEpoch.AddDays(1));
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.SetTaskCliTypeAsync(project.ProjectId, task.TaskId,
+            new SetTaskCliTypeRequest("claude", 0), "operator", default);
+        await store.SetTaskModelAsync(project.ProjectId, task.TaskId,
+            new SetTaskModelRequest(ClaudeCliRelease.Haiku55, 1), "operator", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var key = CapabilityProtocol.ModelAcceptance("claude", ClaudeCliRelease.Haiku55);
+        List<AdvertisedCapabilityDto> capabilities =
+            [new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: version)];
+        if (status is not null)
+            capabilities.Add(new(key, "model-acceptance", status, CredentialGeneration: "login-1",
+                CredentialObservedAt: clock.GetUtcNow().UtcDateTime, ProbeSequence: 1));
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", 2, clock.GetUtcNow().UtcDateTime, 180, 1, capabilities),
+            "runner-a", default);
+        var snapshot = Assert.Single(await store.ListRunnerCapabilitySnapshotsAsync(default));
+        var evidence = snapshot.Capabilities.FirstOrDefault(item => item.Key == key);
+        Assert.Equal(status is null ? null : expected == "claimed" ? "ready" : "unavailable",
+            evidence?.AdvertisedStatus);
+
+        var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        Assert.Equal(expected, claim.Status);
+        if (version != "2.1.293") Assert.Contains("2.1.293", claim.Message);
+    }
+
     [Fact]
     public async Task Unknown_model_waits_during_grace_then_names_host_capability()
     {
@@ -2962,8 +3105,15 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         await store.SetTaskCliTypeAsync(project.ProjectId, task.TaskId,
             new SetTaskCliTypeRequest("codex", 0), "operator", default);
         await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
+            "runner-a", "instance-a", CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 180, 1,
+            [
+                new(CapabilityProtocol.CliExecution("codex"), "cli-execution"),
+                new(CapabilityProtocol.ProviderAuthentication("codex"), "provider-auth"),
+            ]), "runner-a", default);
 
         var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        Assert.Equal("claimed", claim.Status);
         await CompleteWithModelRefusalAsync(store, claim, "same-provider-refusal");
 
         Assert.Equal("2-ready", (await store.GetTaskAsync(project.ProjectId, task.TaskKey, default))!.State);
@@ -3110,7 +3260,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
         await store.RegisterRunnerAsync("runner-b", Runner("instance-b") with { HostId = "host-b" }, "test", default);
         await AdvertiseModelsAsync(store, clock, 1, 1,
-            ("codex", "gpt-6-astra", "ready"), ("codex", "gpt-5.6-sol", "ready"));
+            ("codex", "gpt-6-astra", "ready"), ("codex", CodexRoutingPolicy.StandardModel, "ready"));
         await store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest(
             "runner-b", "instance-b", 2, clock.GetUtcNow().UtcDateTime, 180, 1,
             [new AdvertisedCapabilityDto(
@@ -3135,7 +3285,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
 
         Assert.Equal("claimed", claim.Status);
-        Assert.Equal("gpt-5.6-sol", claim.ModelFallback?.To);
+        Assert.Equal(CodexRoutingPolicy.StandardModel, claim.ModelFallback?.To);
     }
 
     [Fact]
@@ -3457,6 +3607,9 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         // to reactivate the process-unknown lease.
         var restarted = Store(temp.Path);
         await restarted.InitializeAsync();
+        var refused = await Assert.ThrowsAsync<TaskServerConflictException>(() => restarted.ResolveUnknownAttemptAsync(
+            run.RunId, new ResolveUnknownAttemptRequest("Worker exited before completion reply."), "operator", default));
+        Assert.Equal("completion-pending", refused.Code);
         var completion = new CompleteRunRequest(
             lease.RunnerId,
             lease.InstanceId,
@@ -3632,9 +3785,10 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
             acknowledgement.RetainUntil);
 
         clock.Advance(TimeSpan.FromDays(10));
-        await store.ReleaseLeaseAsync(claim.Run.RunId,
-            new LeaseReleaseRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
-                claim.Lease.Fence, "completed"), "runner-a", default);
+        await store.CompleteRunAsync(claim.Run.RunId,
+            new CompleteRunRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
+                claim.Lease.Fence, "success", ResultEnvelopeDigest: acknowledgement.EnvelopeDigest,
+                IdempotencyKey: "retention-completion", Sequence: 2), "runner-a", default);
         var current = await store.GetTaskAsync(
             project.ProjectId,
             task.TaskKey,
@@ -3656,6 +3810,73 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Equal(
             clock.GetUtcNow().AddDays(30).UtcDateTime,
             retained!.RetainUntil);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Restart_reconciliation_preserves_a_worker_until_exact_adoption(bool queuedBeforeUpgrade)
+    {
+        using var temp = _fixture.CreateDirectory();
+        var clock = new ManualTimeProvider(
+            new DateTimeOffset(2026, 11, 28, 10, 0, 0, TimeSpan.Zero));
+        var first = Store(temp.Path, clock);
+        await first.InitializeAsync();
+        var (_, _, task) = await SeedReadyTaskAsync(first);
+        await first.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var claim = await first.ClaimAsync(
+            new ClaimRequest("runner-a", "instance-a", RequestedTtlSeconds: 300), "runner-a", default);
+        var lease = claim.Lease!;
+        var process = new RunnerProcessInfo(
+            lease.RunId, task.TaskKey, 4242, "/worktrees/TS-1", clock.GetUtcNow().UtcDateTime);
+        var renewal = new LeaseRenewRequest("runner-a", "instance-a", lease.LeaseId, lease.Fence);
+        clock.Advance(TimeSpan.FromSeconds(121));
+        await first.RenewLeaseAsync(lease.RunId, renewal with
+        {
+            Inventory = new RunnerProcessInventory(clock.GetUtcNow().UtcDateTime, [process]),
+        }, "runner-a", default);
+
+        var restarted = Store(temp.Path, clock);
+        await restarted.InitializeAsync();
+        clock.Advance(TimeSpan.FromSeconds(31));
+        await restarted.ReconcileInvariantsAsync(default);
+        var pendingBeforeAdoption = (await restarted.GetInvariantRegistryAsync(default)).PendingRunnerActions;
+
+        if (queuedBeforeUpgrade)
+        {
+            // Model an action persisted by the older reconciler during the restart window.
+            await using var database = new SqliteConnection($"Data Source={restarted.DatabasePath}");
+            await database.OpenAsync();
+            await using var insert = database.CreateCommand();
+            insert.CommandText = """
+                INSERT INTO runner_reconciliation_actions(
+                    action_id, runner_id, instance_id, category, action, detail, pid, run_id, task_key, created_at)
+                VALUES ('previously-queued', 'runner-a', 'instance-a', 'run-inventory', 'terminate-process',
+                        'Orphan action queued before upgrade', $pid, $run, $task, $at);
+                """;
+            insert.Parameters.AddWithValue("$pid", process.Pid);
+            insert.Parameters.AddWithValue("$run", lease.RunId);
+            insert.Parameters.AddWithValue("$task", task.TaskKey);
+            insert.Parameters.AddWithValue("$at", clock.GetUtcNow().UtcDateTime.ToString("O"));
+            await insert.ExecuteNonQueryAsync();
+        }
+
+        var registration = await restarted.RegisterRunnerAsync("runner-a", Runner("instance-a") with
+        {
+            ActiveAttempts =
+            [
+                new RunnerActiveAttempt(
+                    RunnerAttemptKinds.Coding, lease.RunId, task.TaskKey, lease.LeaseId, lease.Fence,
+                    LeaseInstanceId: lease.InstanceId),
+            ],
+        }, "runner-a", default);
+        Assert.Equal("adopted", Assert.Single(registration.AttemptAdoptions!).Status);
+        var pendingAfterAdoption = (await restarted.GetInvariantRegistryAsync(default)).PendingRunnerActions;
+
+        var renewed = await restarted.RenewLeaseAsync(lease.RunId, renewal, "runner-a", default);
+        Assert.Empty(renewed.ReconciliationActions!);
+        Assert.Equal(0, pendingBeforeAdoption);
+        Assert.Equal(0, pendingAfterAdoption);
     }
 
     [Fact]
@@ -3711,6 +3932,27 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Contains(
             registry.RecentViolations,
             record => record.Action == "invariant.orphan-process");
+
+        var retry = await store.ClaimAsync(
+            new ClaimRequest("runner-a", "instance-a", AvailableSlots: 0), "runner-a", default);
+        Assert.Equal(action, Assert.Single(retry.ReconciliationActions!));
+        await store.RegisterRunnerAsync("runner-b", Runner("instance-b"), "test", default);
+        var otherRunner = await store.ClaimAsync(
+            new ClaimRequest("runner-b", "instance-b", AvailableSlots: 0), "runner-b", default);
+        Assert.Empty(otherRunner.ReconciliationActions!);
+
+        clock.Advance(TimeSpan.FromSeconds(2));
+        var replacement = new RunnerProcessInfo(
+            "run-without-lease", "TS-404", 4242, "/worktrees/TS-404", started.AddSeconds(1));
+        var refreshed = new ClaimRequest("runner-a", "instance-a", AvailableSlots: 0,
+            Inventory: new RunnerProcessInventory(clock.GetUtcNow().UtcDateTime, [replacement]));
+        var reusedPid = await store.ClaimAsync(refreshed, "runner-a", default);
+        Assert.Empty(reusedPid.ReconciliationActions!);
+        Assert.Equal(0, (await store.GetInvariantRegistryAsync(default)).PendingRunnerActions);
+
+        Assert.Equal(1, await store.ReconcileInvariantsAsync(default));
+        var newAction = Assert.Single((await store.ClaimAsync(refreshed, "runner-a", default)).ReconciliationActions!);
+        Assert.NotEqual(action.ActionId, newAction.ActionId);
     }
 
     [Fact]

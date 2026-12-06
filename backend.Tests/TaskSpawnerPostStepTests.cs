@@ -148,12 +148,12 @@ public class TaskSpawnerPostStepTests : IDisposable
     // ---- best-available model default ----------------------------------
 
     [Fact]
-    public void ModelSelector_DefaultsToLiveCodexFlagship_AtTopEffort()
+    public void ModelSelector_DefaultsToSolAtMedium()
     {
         var (model, cli, thinking) = TaskSpawnerModelSelector.Resolve(null, null, null);
-        Assert.Equal(ModelMetadataRegistry.DefaultForCli(CliTypes.Codex), model);
+        Assert.Equal(ModelIds.Gpt62Sol, model);
         Assert.Equal(CliTypes.Codex, cli);
-        Assert.Equal(ModelMetadataRegistry.DefaultThinkingLevelForCli(cli, model), thinking);
+        Assert.Equal("medium", thinking);
 
         var overridden = TaskSpawnerModelSelector.Resolve("claude-opus-4-7", "claude", "high");
         Assert.Equal(("claude-opus-4-7", "claude", "high"), overridden);
@@ -182,6 +182,9 @@ public class TaskSpawnerPostStepTests : IDisposable
         Assert.NotNull(spawned);
         Assert.Equal("web", spawned!.ProjectName);
         Assert.Equal(TaskStates.Backlog, spawned.State);
+        Assert.Equal(CliTypes.Codex, spawned.CliType);
+        Assert.Equal(ModelIds.Gpt62Sol, spawned.Model);
+        Assert.Equal("medium", spawned.ThinkingLevel);
         var jobJson = Path.Combine(spawned.FolderPath, "task.json");
         Assert.True(File.Exists(jobJson));
         Assert.Contains($"{Path.DirectorySeparatorChar}tasks{Path.DirectorySeparatorChar}", spawned.FolderPath);

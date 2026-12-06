@@ -106,6 +106,7 @@ public record ContinueJobQueuedInfo
 /// </summary>
 public record PendingIntent
 {
+    public string? IntentId { get; init; }
     public int Version { get; init; } = 1;
     /// <summary>The queued follow-up explicitly keeps an already running attempt alive.</summary>
     public string RunIntent { get; init; } = "steer";
@@ -167,7 +168,7 @@ public static class ContinueModes
 /// <summary>Canonical model id constants. Call sites should reference these instead of repeated literals.</summary>
 public static class ModelIds
 {
-    public const string ClaudeOpus55 = "claude-opus-5-5";
+    public const string ClaudeOpus55 = ClaudeCliRelease.Opus55;
     public const string ClaudeOpus5 = "claude-opus-5";
     public const string ClaudeFable52 = "claude-fable-5-2";
     public const string ClaudeFable51 = "claude-fable-5-1";
@@ -176,10 +177,10 @@ public static class ModelIds
     public const string ClaudeOpus46 = "claude-opus-4-6";
     public const string ClaudeOpus45 = "claude-opus-4-5";
     public const string ClaudeSonnet5 = "claude-sonnet-5";
-    public const string ClaudeSonnet55 = "claude-sonnet-5-5";
+    public const string ClaudeSonnet55 = ClaudeCliRelease.Sonnet55;
     public const string ClaudeSonnet46 = "claude-sonnet-4-6";
     public const string ClaudeSonnet45 = "claude-sonnet-4-5";
-    public const string ClaudeHaiku55 = "claude-haiku-5-5";
+    public const string ClaudeHaiku55 = ClaudeCliRelease.Haiku55;
     public const string ClaudeHaiku45 = "claude-haiku-4-5";
     /// <summary>Current default Codex/OpenAI model. codex-cli 0.143 on a
     /// ChatGPT account rejects the older <c>gpt-5-codex</c> with a 400
@@ -255,26 +256,20 @@ public static class ModelFamilies
 /// a member that catalogue actually reported is returned.</item>
 /// <item>Static registry fallback: the family's members in declared order
 /// (already newest-first) filtered to <c>Available &amp;&amp; !Deprecated</c>. Used
-/// when discovery has not run yet (process just started) or reported nothing
-/// useful for the family.</item>
+/// when discovery has not run yet (process just started) or no eligible member is known.</item>
 /// </list>
-/// Gpt-flagship is a thin alias over the already-live <see cref="ModelMetadataRegistry.DefaultForCli"/>
-/// Codex detection layer, so it stays in lockstep with the existing gpt-5.6
-/// mechanism instead of duplicating it. The compatibility family id
-/// <c>gpt-mini</c> now resolves to Luna, which replaced retired GPT-5.4 Mini.
+/// The Codex flagship and legacy support-family IDs both resolve to Studio's standard route.
 /// </summary>
 public static class ModelFamilyResolver
 {
-    /// <summary>Family members in declared (newest-first) order. Claude entries are
-    /// registry ids; the compatibility gpt-mini family resolves to Luna.</summary>
+    /// <summary>Claude family members in declared newest-first order.</summary>
     private static readonly IReadOnlyDictionary<string, string[]> StaticMembers =
         new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase)
         {
-            [ModelFamilies.ClaudeHaiku] = [ModelIds.ClaudeHaiku45],
-            [ModelFamilies.ClaudeSonnet] = [ModelIds.ClaudeSonnet5, ModelIds.ClaudeSonnet46, ModelIds.ClaudeSonnet45],
+            [ModelFamilies.ClaudeHaiku] = [ModelIds.ClaudeHaiku55, ModelIds.ClaudeHaiku45],
+            [ModelFamilies.ClaudeSonnet] = [ModelIds.ClaudeSonnet55, ModelIds.ClaudeSonnet5, ModelIds.ClaudeSonnet46, ModelIds.ClaudeSonnet45],
             [ModelFamilies.ClaudeOpus] =
-                [ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus48, ModelIds.ClaudeOpus47, ModelIds.ClaudeOpus46, ModelIds.ClaudeOpus45],
-            [ModelFamilies.GptMini] = [ModelIds.Gpt56Luna],
+                [ModelIds.ClaudeOpus55, ModelIds.ClaudeOpus5, ModelIds.ClaudeOpus48, ModelIds.ClaudeOpus47, ModelIds.ClaudeOpus46, ModelIds.ClaudeOpus45],
         };
 
     private static readonly IReadOnlyDictionary<string, string> VendorForFamily =
@@ -283,7 +278,6 @@ public static class ModelFamilyResolver
             [ModelFamilies.ClaudeHaiku] = "anthropic",
             [ModelFamilies.ClaudeSonnet] = "anthropic",
             [ModelFamilies.ClaudeOpus] = "anthropic",
-            [ModelFamilies.GptMini] = "openai",
         };
 
     /// <summary>Resolve the newest available model id for <paramref name="family"/>
@@ -293,8 +287,9 @@ public static class ModelFamilyResolver
     /// caller never has to null-check a runtime default.</summary>
     public static string Resolve(string family)
     {
-        if (string.Equals(family, ModelFamilies.GptFlagship, StringComparison.OrdinalIgnoreCase))
-            return ModelMetadataRegistry.DefaultForCli(CliTypes.Codex) ?? ModelIds.Gpt55;
+        if (string.Equals(family, ModelFamilies.GptFlagship, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(family, ModelFamilies.GptMini, StringComparison.OrdinalIgnoreCase))
+            return CodexRoutingPolicy.StandardModel;
 
         if (!StaticMembers.TryGetValue(family, out var members) || members.Length == 0)
             throw new ArgumentException($"Unknown model family '{family}'.", nameof(family));
@@ -335,16 +330,16 @@ public sealed record ModelMetadata(
 /// </summary>
 public static class ModelMetadataRegistry
 {
-    private static readonly string[] Gpt62ThinkingLevels = ["low", "medium", "high", "xhigh", "max", "ultra"];
+    private static readonly string[] Gpt62ThinkingLevels = [.. CodexRoutingPolicy.ThinkingLevels];
 
     private static readonly ModelMetadata[] Entries =
     [
-        // Studio defaults Opus 5.5 to high like Opus 5; the provider default is medium.
-        Claude(ModelIds.ClaudeOpus55, "Claude Opus 5.5", context: 1_000_000,
+        // Current Claude Code effort defaults for the 5.5 family.
+        Claude(ModelIds.ClaudeOpus55, "Claude Opus 5.5", isDefault: true, context: 1_000_000,
             aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus55),
             thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
-            defaultThinkingLevel: "high", minimumCliVersion: "2.1.281") with { Available = false },
-        Claude(ModelIds.ClaudeOpus5, "Claude Opus 5", isDefault: true, context: 1_000_000,
+            defaultThinkingLevel: "medium", minimumCliVersion: ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeOpus55)),
+        Claude(ModelIds.ClaudeOpus5, "Claude Opus 5", context: 1_000_000,
             aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus5),
             thinkingLevels: ["low", "medium", "high", "xhigh", "max"], defaultThinkingLevel: "high"),
         Claude(ModelIds.ClaudeFable52, "Claude Fable 5.2", context: 1_000_000,
@@ -358,7 +353,7 @@ public static class ModelMetadataRegistry
         Claude(ModelIds.ClaudeSonnet55, "Claude Sonnet 5.5", context: 1_000_000,
             aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeSonnet55),
             thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
-            defaultThinkingLevel: "medium", minimumCliVersion: "2.1.284") with { Available = false },
+            defaultThinkingLevel: "medium", minimumCliVersion: ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeSonnet55)),
         Claude(ModelIds.ClaudeOpus48, "Claude Opus 4.8", context: 200_000, aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus48)),
         Claude(ModelIds.ClaudeOpus47, "Claude Opus 4.7", context: 200_000, aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus47)),
         Claude(ModelIds.ClaudeOpus46, "Claude Opus 4.6", context: 200_000, aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeOpus46)),
@@ -368,14 +363,10 @@ public static class ModelMetadataRegistry
         Claude(ModelIds.ClaudeHaiku55, "Claude Haiku 5.5", context: 1_000_000,
             aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeHaiku55),
             thinkingLevels: ["low", "medium", "high", "xhigh", "max"],
-            defaultThinkingLevel: "medium", minimumCliVersion: "2.1.293"),
+            defaultThinkingLevel: "medium", minimumCliVersion: ClaudeCliRelease.MinimumVersionForModel(ModelIds.ClaudeHaiku55)),
         Claude(ModelIds.ClaudeHaiku45, "Claude Haiku 4.5", context: 200_000,
             aliases: ExecutionModelIdentity.AliasesFor(ModelIds.ClaudeHaiku45)),
-        // gpt-5.5 is the current Codex/OpenAI default. codex-cli 0.143 on a
-        // ChatGPT account rejects gpt-5-codex with a 400 invalid_request, so
-        // the default must be the account-valid model (AGT-1941). Pricing is
-        // supplied only by TokenEconomy; Studio stores no independent rate.
-        new(ModelIds.Gpt55, "GPT-5.5", "openai", IsDefault: true, Deprecated: false, Available: true,
+        new(ModelIds.Gpt55, "GPT-5.5", "openai", IsDefault: false, Deprecated: false, Available: true,
             ContextWindow: 400_000),
         // gpt-6-astra is onboarded as a known model so the picker can show it
         // disabled-with-a-reason on a codex-cli that does not offer it yet
@@ -398,7 +389,7 @@ public static class ModelMetadataRegistry
         // none effort. Context is the Codex default window (Sol 500K, Astra
         // 272K; both support 1M via model_context_window). Live discovery
         // remains the availability gate.
-        new(ModelIds.Gpt62Sol, "GPT-6.2 Sol", "openai", IsDefault: false, Deprecated: false, Available: false,
+        new(ModelIds.Gpt62Sol, "GPT-6.2 Sol", "openai", IsDefault: true, Deprecated: false, Available: false,
             ContextWindow: 500_000, ThinkingLevels: Gpt62ThinkingLevels,
             DefaultThinkingLevel: "low", MinimumCliVersion: CodexCliRelease.Gpt62MinimumVersion),
         new(ModelIds.Gpt62Astra, "GPT-6.2 Astra", "openai", IsDefault: false, Deprecated: false, Available: false,
@@ -447,17 +438,11 @@ public static class ModelMetadataRegistry
     private static readonly IReadOnlyDictionary<string, ModelMetadata> ByLabel = Entries
         .ToDictionary(e => e.Label, e => e, StringComparer.OrdinalIgnoreCase);
 
-    // Detection-driven Codex default id, published by CodexModelDiscovery after
-    // a live catalog fetch (house rule: derive from the installed CLI, do not
-    // hardcode a catalog - AGT-2025). Volatile because it is read on request
-    // threads and written from the discovery gate. Null => CLI not yet probed,
-    // unavailable, or no gpt-5.6 detected => the static gpt-5.5 baseline holds.
+    // Local CLI catalogue evidence is independent of the Studio default route.
     private static volatile string? _detectedCodexDefaultId;
 
     /// <summary>
-    /// Publish the Codex default model derived from the installed CLI. Pass null
-    /// to clear (CLI unavailable / no gpt-5.6 detected) so
-    /// <see cref="DefaultForCli"/> falls back to the static gpt-5.5 baseline.
+    /// Publish whether the local Codex CLI has advertised the Studio default.
     /// </summary>
     public static void SetDetectedCodexDefault(string? modelId)
         => _detectedCodexDefaultId = string.IsNullOrWhiteSpace(modelId) ? null : modelId.Trim();
@@ -490,7 +475,7 @@ public static class ModelMetadataRegistry
     /// only when that decision is made.
     /// </summary>
     private static readonly HashSet<string> LiveDiscoveredLadderModelIds =
-        new(StringComparer.OrdinalIgnoreCase) { ModelIds.Gpt6Astra, ModelIds.Gpt6Sol, ModelIds.Gpt61Sol, ModelIds.Gpt62Sol, ModelIds.Gpt62Astra, ModelIds.Gpt6Luna };
+        new(StringComparer.OrdinalIgnoreCase) { ModelIds.Gpt6Astra, ModelIds.Gpt6Sol, ModelIds.Gpt61Sol, ModelIds.Gpt6Luna };
 
     /// <summary>Whether <paramref name="model"/> is onboarded to take its reasoning
     /// ladder/default from live CLI discovery rather than the static table.</summary>
@@ -569,13 +554,10 @@ public static class ModelMetadataRegistry
 
     public static string? DefaultForCli(string? cliType)
     {
-        // Codex follows the installed CLI: discovery publishes gpt-6-sol when
-        // offered, else gpt-5.6-sol (AGT-2903), and that becomes the product
-        // default everywhere Gpt55 was drawn (task creation, cli-type switch,
-        // client-default materialization). Null => static gpt-5.5 baseline.
-        if (CliTypes.IsValid(cliType) && CliTypes.Normalize(cliType) == CliTypes.Codex
-            && _detectedCodexDefaultId is { Length: > 0 } detected)
-            return detected;
+        if (CliTypes.IsValid(cliType) && CliTypes.Normalize(cliType) == CliTypes.Codex)
+            return CodexRoutingPolicy.StandardModel;
+        if (CliTypes.IsValid(cliType) && CliTypes.Normalize(cliType) == CliTypes.Claude)
+            return ModelFamilyResolver.Resolve(ModelFamilies.ClaudeOpus);
 
         var vendor = VendorForCli(cliType);
         if (vendor == null) return null;
@@ -590,6 +572,9 @@ public static class ModelMetadataRegistry
     /// </summary>
     public static string? DefaultThinkingLevelForCli(string? cliType, string? model)
     {
+        if (VendorForCli(cliType) == "openai" && CodexRoutingPolicy.IsGpt62(NormalizeId(model)))
+            return CodexRoutingPolicy.StandardThinkingLevel;
+
         // The explicit allowlist keeps already-shipped static ladders from
         // changing. GPT-6.1 Sol has a registry fallback so migration proposals
         // can explain max/ultra pins before live discovery has run.
@@ -639,7 +624,7 @@ public static class ModelMetadataRegistry
         var canonical = trimmed is null ? null : NormalizeId(trimmed);
         // Preserve historic alias storage for existing models. New generation
         // spellings must become the exact ids accepted by their CLIs.
-        var normalized = canonical is ModelIds.ClaudeOpus55 or ModelIds.ClaudeSonnet55 or ModelIds.ClaudeHaiku55 or ModelIds.Gpt6Sol or ModelIds.Gpt61Sol or ModelIds.Gpt6Luna
+        var normalized = canonical is ModelIds.ClaudeOpus55 or ModelIds.ClaudeSonnet55 or ModelIds.ClaudeHaiku55 or ModelIds.Gpt6Sol or ModelIds.Gpt61Sol or ModelIds.Gpt6Luna or ModelIds.Gpt62Sol or ModelIds.Gpt62Astra
             ? canonical
             : trimmed;
         if (string.IsNullOrWhiteSpace(cliType)) return normalized;
@@ -836,6 +821,9 @@ public static class ModelMetadataRegistry
     /// </summary>
     public static string? NormalizeThinkingLevel(string? cliType, string? model, string? requested)
     {
+        if (VendorForCli(cliType) == "openai" && CodexRoutingPolicy.IsGpt62(NormalizeId(model)))
+            return CodexRoutingPolicy.ResolveThinkingLevel(requested, CodexRoutingPolicy.ProviderDefaultThinkingLevel);
+
         var levels = ThinkingLevelsFor(cliType, model);
         if (levels.Count == 0) return null;
 

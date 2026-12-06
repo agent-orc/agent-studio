@@ -52,6 +52,8 @@ public sealed record CliOneShotRequest(
 {
     /// <summary>Consumer policy key when the step id is more specific than the selection class.</summary>
     public string? SelectionConsumer { get; init; }
+    /// <summary>Use the caller's route as the primary for this workload.</summary>
+    public bool IsExplicitPin { get; init; }
     public string? PipelineType { get; init; }
     /// <summary>Optional thinking/reasoning level for CLIs and models that
     /// support one. Unsupported combinations are normalized away by the
@@ -66,12 +68,20 @@ public sealed record CliOneShotRequest(
     /// Defaults to two minutes when null.</summary>
     public TimeSpan? Timeout { get; init; }
 
+    public int? ClaudeMaxOutputTokens { get; init; }
+
     /// <summary>Tag for <see cref="AdHoc.AdHocUsageRecorder"/> so the
     /// per-source usage chart can attribute spend.</summary>
     public string? Source { get; init; }
 
     /// <summary>Project slug for usage attribution. Optional.</summary>
     public string? Project { get; init; }
+
+    public string? WorkspaceId { get; init; }
+    public string? CreationCorrelationId { get; init; }
+    public string? ActorId { get; init; }
+    public string? CardClass { get; init; }
+    public string? CardMode { get; init; }
 
     /// <summary>Job slug for usage attribution. Optional.</summary>
     public string? JobId { get; init; }
@@ -170,6 +180,9 @@ public sealed record CliOneShotResult(
     /// <summary>True when admission intentionally did not launch a provider.</summary>
     public bool QuotaDeferred { get; init; }
 
+    /// <summary>True when the transport cannot place the job on a compatible host.</summary>
+    public bool HostWaiting { get; init; }
+
     /// <summary>Convenience: zero-token empty failure used when a child
     /// could not be started at all.</summary>
     public static CliOneShotResult SpawnFailure(string error, DateTime requestedAt, DateTime completedAt) => new(
@@ -238,18 +251,31 @@ public sealed class CliOneShotRegistry
         return impl;
     }
 
-    private async Task<CliOneShotResult> DispatchAsync(
+    /// <summary>Check the same routes as dispatch without emitting a selection or reserving capacity.</summary>
+    internal QuotaAdmissionPlan? PreviewAdmission(CliOneShotRequest request)
+    {
+        var source = request.StepId ?? request.Source ?? "one-shot";
+        return _byCli.ContainsKey(request.CliType)
+            ? _selection?.Select(DispatchSelectionCall(request, source) with { Preview = true }).Admission
+            : null;
+    }
+
+    private ModelSelectionCall DispatchSelectionCall(CliOneShotRequest request, string source)
+        => SelectionCallFor(request, source) with { HostAcceptsFallback = (cli, _) => _byCli.ContainsKey(cli) };
+
+    internal async Task<CliOneShotResult> DispatchAsync(
         CliOneShotRequest request,
-        CancellationToken ct)
+        CancellationToken ct,
+        Action<CliOneShotRequest>? beforeLaunch = null)
     {
         if (_selection is null)
+        {
+            beforeLaunch?.Invoke(request);
             return await _byCli[request.CliType].RunAsync(request, ct).ConfigureAwait(false);
+        }
 
         var source = request.StepId ?? request.Source ?? "one-shot";
-        var plan = _selection.Select(SelectionCallFor(request, source) with
-        {
-            HostAcceptsFallback = (cli, _) => _byCli.ContainsKey(cli),
-        }).Admission;
+        var plan = _selection.Select(DispatchSelectionCall(request, source)).Admission;
         var task = TaskFrom(request);
         if (task is not null)
             _quotaRecorder?.EmitAdmissionDecision(task, plan, source);
@@ -298,6 +324,7 @@ public sealed class CliOneShotRegistry
                 : null,
         };
 
+        beforeLaunch?.Invoke(effective);
         var transientTaskMarker = false;
         if (task is not null)
         {
@@ -337,7 +364,8 @@ public sealed class CliOneShotRegistry
         try
         {
             var result = await implementation.RunAsync(effective, ct).ConfigureAwait(false);
-            _selection.RecordExecution(plan.SelectionEventId, effective.CliType, !result.Ok && result.ExitCode != 0);
+            if (!result.QuotaDeferred && !result.HostWaiting)
+                _selection.RecordExecution(plan.SelectionEventId, effective.CliType, !result.Ok && result.ExitCode != 0);
             return result with
             {
                 QuotaAdmission = plan,
@@ -385,6 +413,7 @@ public sealed class CliOneShotRegistry
                 Project = request.Project,
                 StepId = request.StepId,
                 TaskKey = request.JobId,
+                IsExplicitPin = request.IsExplicitPin,
                 Pins = new SelectionPins(request.CliType, request.Model, request.ThinkingLevel),
                 Required = new SelectionRequirements(SameClassOnly: SelectionConsumers.IsReview(consumer)),
             },

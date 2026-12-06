@@ -1,6 +1,10 @@
+using AgentStudio.CliHosting;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
@@ -12,7 +16,8 @@ public sealed record HostAgentConfiguration(
     string StateDirectory,
     HostAgentRoleConfiguration Coding,
     HostAgentRoleConfiguration Review,
-    HostAgentRoleConfiguration? Post = null);
+    HostAgentRoleConfiguration? Post = null,
+    HostAgentRoleConfiguration? Gate = null);
 public sealed record HostAgentRoleState(
     bool Enabled,
     string RunnerId,
@@ -28,40 +33,61 @@ public sealed record HostAttemptInventoryEntry(
     long Fence,
     long AuthorityEpoch,
     string Phase,
-    int? ProcessId);
-public sealed record HostAttemptInventory(DateTime ObservedAtUtc, IReadOnlyList<HostAttemptInventoryEntry> Attempts);
+    int? ProcessId,
+    PhysicalHostGrant? PhysicalGrant = null,
+    PhysicalCgroupObservation? EffectiveLimits = null,
+    bool ProcessUnknown = false);
+public sealed record HostAttemptInventory(DateTime ObservedAtUtc, IReadOnlyList<HostAttemptInventoryEntry> Attempts)
+{
+    public IReadOnlyList<HostReservationTotals> Reservations => Attempts
+        .Select(attempt => attempt.PhysicalGrant).OfType<PhysicalHostGrant>()
+        .GroupBy(grant => grant.HostId, StringComparer.Ordinal)
+        .Select(host => new HostReservationTotals(host.Key, host.Sum(grant => (long)grant.HalfCores),
+            host.Sum(grant => grant.Limits?.MemoryBytes ?? 0),
+            host.Sum(grant => (long)(grant.Limits?.TasksMax ?? 0)))).ToArray();
+}
+
+public sealed record HostReservationTotals(string PhysicalHostId, long HalfCores, long MemoryBytes, long TasksMax);
 
 /// <summary>
-/// One OS-supervised host service owns the coding and review adapters and,
-/// when configured, the DP-S8 post adapter. Each
+/// One OS-supervised host service owns the coding and review adapters and
+/// the optional post and gate adapters. Each
 /// adapter runs in a child process to preserve its own CLI home and existing
 /// Task Server registration, renewal, report, and crash recovery semantics.
+/// The coding adapter publishes placement for the shared registration host ID.
 /// The host inventory is a projection of those durable role records, never a
 /// second lease store.
 /// </summary>
 public static class HostAgentSupervisor
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true };
-    private static readonly string[] BaseRoles = ["coding", "review"];
-
-    private static string[] RolesOf(HostAgentConfiguration config)
-        => config.Post is null ? BaseRoles : [.. BaseRoles, "post"];
+    private static IEnumerable<string> RolesOf(HostAgentConfiguration config)
+    {
+        yield return "coding";
+        yield return "review";
+        if (config.Post is not null) yield return "post";
+        if (config.Gate is not null) yield return "gate";
+    }
     [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
     private static extern int SendUnixSignal(int pid, int signal);
+    [DllImport("libc", EntryPoint = "readlink", SetLastError = true)]
+    private static extern nint ReadUnixLink(string path, byte[] buffer, nuint size);
 
     public static async Task<int> ExecuteAsync(string[] args, Action<string> log, CancellationToken ct)
     {
-        if (args.Length < 2 || args[0] is not ("run" or "migrate-role" or "drain-role" or "enable-role" or "rollback-role" or "inventory"))
-            throw new ArgumentException("Usage: agent-host host-agent <run|migrate-role|drain-role|enable-role|rollback-role|inventory> <config.json> [coding|review|post]");
+        if (args.Length < 2 || args[0] is not ("run" or "migrate-role" or "drain-role" or "enable-role" or "prepare-role" or "rollback-role" or "inventory"))
+            throw new ArgumentException("Usage: agent-host host-agent <run|migrate-role|drain-role|enable-role|prepare-role|rollback-role|inventory> <config.json> [coding|review|post|gate]");
         var operation = args[0];
         var config = JsonSerializer.Deserialize<HostAgentConfiguration>(File.ReadAllText(args[1]), Json)
                      ?? throw new InvalidDataException("Host agent configuration is empty.");
         var role = args.Length > 2 ? args[2] : null;
-        var roles = RolesOf(config);
+        var roles = RolesOf(config).ToArray();
         if (operation is not ("run" or "inventory") && !roles.Contains(role, StringComparer.Ordinal))
-            throw new ArgumentException("A configured coding, review or post role is required.");
+            throw new ArgumentException("A configured coding, review, post or gate role is required.");
         Directory.CreateDirectory(config.StateDirectory);
         var options = roles.ToDictionary(item => item, item => ParseRole(config, item), StringComparer.Ordinal);
+        if (options.TryGetValue("gate", out var gate))
+            ValidateGateIsolation(config, options, gate);
         if (options.TryGetValue("post", out var post)
             && (options.Values.Count(item => item.RunnerId == post.RunnerId) > 1
                 || options.Values.Count(item => Path.GetFullPath(item.StateDir) == Path.GetFullPath(post.StateDir)) > 1
@@ -86,6 +112,10 @@ public static class HostAgentSupervisor
             Path.Combine(config.StateDirectory, $"{role}.control.lock"),
             FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
         var chosen = options[role!];
+        if (operation == "prepare-role")
+            return PrepareRole(config, role!, chosen, log);
+        if (operation == "migrate-role" && role == "gate")
+            throw new ArgumentException("Use enable-role to start a newly enrolled gate adapter.");
         if (operation == "migrate-role" && role == "post")
             return EnablePostRole(config, chosen, log);
         if (operation == "migrate-role")
@@ -96,12 +126,137 @@ public static class HostAgentSupervisor
             if (drained != 0 || operation == "drain-role") return drained;
             // Only after the host adapter is gone may the legacy service claim again.
             if (role == "review") ReviewDrainGuard.ClearDrainState(chosen.StateDir);
-            else if (role == "post") HostRoleDrainControl.Clear(chosen.StateDir, role);
+            else if (role is "post" or "gate") HostRoleDrainControl.Clear(chosen.StateDir, role);
             else CodingDrainGuard.Clear(chosen.StateDir);
-            log($"role={role} rollback ready; start the old role service explicitly");
+            log(role == "gate"
+                ? "role=gate rollback ready"
+                : $"role={role} rollback ready; start the old role service explicitly");
             return 0;
         }
         return EnableRole(config, role!, chosen, log);
+    }
+
+    private static void ValidateGateIsolation(HostAgentConfiguration config,
+        IReadOnlyDictionary<string, RunnerOptions> options, RunnerOptions gate)
+    {
+        var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var useUnixIdentity = OperatingSystem.IsLinux() || OperatingSystem.IsMacOS();
+        var gateState = useUnixIdentity ? null : ResolveStateDirectory(gate.StateDir);
+        var gateIdentity = useUnixIdentity ? ReadUnixStateDirectoryIdentity(gate.StateDir) : default;
+        bool SharesGateState(string path)
+        {
+            if (!useUnixIdentity) return pathComparer.Equals(gateState, ResolveStateDirectory(path));
+
+            var otherIdentity = ReadUnixStateDirectoryIdentity(path);
+            if (gateIdentity.Directory != otherIdentity.Directory) return false;
+
+            return string.Equals(gateIdentity.Suffix, otherIdentity.Suffix, StringComparison.Ordinal)
+                || (OperatingSystem.IsMacOS()
+                    && string.Equals(gateIdentity.Suffix, otherIdentity.Suffix, StringComparison.OrdinalIgnoreCase)
+                    && !MacFileMetadata.HasCaseSensitiveNames(gateIdentity.ExistingPath!));
+        }
+
+        if (SharesGateState(config.StateDirectory)
+            || options.Any(item => item.Key != "gate" && (item.Value.RunnerId == gate.RunnerId
+                || SharesGateState(item.Value.StateDir)))
+            || !string.Equals(gate.Hostname, options["coding"].Hostname, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(gate.ServerUrl, options["coding"].ServerUrl, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("The gate adapter needs its own runner identity and state directory on the same host and Task Server.");
+    }
+
+    private static ((uint Device, uint DeviceMinor, ulong Inode) Directory, string ExistingPath, string Suffix)
+        ReadUnixStateDirectoryIdentity(string path)
+    {
+        const int noEntry = 2; // ENOENT
+        var missing = new Stack<string>();
+        // Match the managed file operations on the configured path. From here on,
+        // only the kernel may interpret traversal components in symlink targets.
+        var candidate = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        byte[]? linkBuffer = null;
+        var links = 0;
+        while (true)
+        {
+            var error = ReadUnixDirectoryMetadata(candidate, out var identity);
+            if (error == 0) return (identity, candidate, string.Join('/', missing));
+            if (error != noEntry)
+                throw new IOException($"Could not inspect state directory '{path}'.", new Win32Exception(error));
+
+            var separator = candidate.LastIndexOf('/');
+            var component = candidate[(separator + 1)..];
+            if (component is "" or "." or "..")
+                throw new IOException($"Could not inspect state directory '{path}'.", new Win32Exception(error));
+
+            // ENOENT can also mean the final component is a dangling symlink.
+            // Read its literal target so a later lookup still traverses every
+            // intermediate symlink before interpreting a parent component.
+            linkBuffer ??= new byte[4096];
+            var length = ReadUnixLink(candidate, linkBuffer, (nuint)linkBuffer.Length);
+            if (length > 0)
+            {
+                if (++links > 40 || length >= linkBuffer.Length)
+                    throw new IOException($"Could not resolve symbolic links in state directory '{path}'.");
+                var target = new UTF8Encoding(false, true).GetString(linkBuffer, 0, (int)length);
+                candidate = (target.StartsWith('/') ? target : candidate[..(separator + 1)] + target).TrimEnd('/');
+                if (candidate.Length == 0) candidate = "/";
+                continue;
+            }
+
+            error = Marshal.GetLastPInvokeError();
+            if (error != noEntry)
+                throw new IOException($"Could not inspect state directory '{path}'.", new Win32Exception(error));
+            // New state directories share an identity if the same path would be
+            // created under two names for an existing ancestor.
+            missing.Push(component);
+            var parent = candidate[..separator].TrimEnd('/');
+            candidate = parent.Length == 0 ? "/" : parent;
+        }
+    }
+
+    private static int ReadUnixDirectoryMetadata(string path, out (uint Device, uint DeviceMinor, ulong Inode) identity)
+    {
+        identity = default;
+        if (OperatingSystem.IsMacOS())
+        {
+            if (MacFileMetadata.Read(path, out var attributes) != 0) return Marshal.GetLastPInvokeError();
+            if (!attributes.IsDirectory)
+                throw new IOException($"Could not establish the identity of state directory '{path}'.");
+            identity = (attributes.Device, 0, attributes.FileId);
+            return 0;
+        }
+
+        const int currentDirectory = -100; // AT_FDCWD
+        const uint inodeAndType = 0x101; // STATX_INO | STATX_TYPE
+        if (LinuxFileMetadata.Read(currentDirectory, path, 0, inodeAndType, out var metadata) != 0)
+            return Marshal.GetLastPInvokeError();
+        if ((metadata.Mask & inodeAndType) != inodeAndType || (metadata.Mode & 0xf000) != 0x4000)
+            throw new IOException($"Could not establish the identity of state directory '{path}'.");
+        // Bind mounts share a device and inode even when their mount IDs differ.
+        identity = (metadata.DeviceMajor, metadata.DeviceMinor, metadata.Inode);
+        return 0;
+    }
+
+    private static string ResolveStateDirectory(string path, int linksRemaining = 40)
+    {
+        var fullPath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+        var parent = Path.GetDirectoryName(fullPath);
+        if (parent is null) return fullPath;
+
+        // Resolve the parent first so aliases compare equal even before the state directory exists.
+        var candidate = Path.Combine(ResolveStateDirectory(parent, linksRemaining), Path.GetFileName(fullPath));
+        FileSystemInfo? target;
+        try
+        {
+            target = Directory.ResolveLinkTarget(candidate, returnFinalTarget: false);
+        }
+        catch (IOException ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return candidate;
+        }
+
+        if (target is null) return candidate;
+        if (linksRemaining == 0)
+            throw new IOException($"Too many symbolic links in state directory '{path}'.");
+        return ResolveStateDirectory(target.FullName, linksRemaining - 1);
     }
 
     private static RunnerOptions ParseRole(HostAgentConfiguration config, string role)
@@ -119,7 +274,9 @@ public static class HostAgentSupervisor
         {
             "coding" => config.Coding,
             "review" => config.Review,
-            _ => config.Post ?? throw new InvalidOperationException("The post role is not configured."),
+            "post" when config.Post is not null => config.Post,
+            "gate" when config.Gate is not null => config.Gate,
+            _ => throw new InvalidOperationException($"The {role} role is not configured."),
         };
         if (!Path.IsPathFullyQualified(roleConfig.HomeDirectory))
             throw new InvalidDataException($"{role} home directory must be absolute.");
@@ -167,13 +324,17 @@ public static class HostAgentSupervisor
             while (!ct.IsCancellationRequested)
             {
                 var state = ReadState(config);
-                foreach (var role in RolesOf(config))
+                foreach (var role in options.Keys)
                 {
                     var enabled = state.Roles.GetValueOrDefault(role);
                     if (enabled is null || !enabled.Enabled) continue;
                     ValidateRoleState(role, enabled, options[role]);
-                    if (HostRoleDrainControl.ReadRequest(options[role].StateDir, role) is not null
-                        || releaseHeld.Contains(role)
+                    if (HostRoleDrainControl.ReadRequest(options[role].StateDir, role) is { Standby: false } drain
+                        && HostRoleDrainControl.ReadAcknowledgement(options[role].StateDir, role)
+                            is { ActiveSlots: 0 } ack && ack.Id == drain.Id
+                        && CaptureRoleInventory(role, options[role]).Count == 0)
+                        continue;
+                    if (releaseHeld.Contains(role)
                         || retryAfter.GetValueOrDefault(role) > DateTime.UtcNow)
                         continue;
                     if (children.TryGetValue(role, out var existing) && !existing.HasExited) continue;
@@ -214,6 +375,12 @@ public static class HostAgentSupervisor
                         else _ = SendUnixSignal(child.Id, 15);
                     }
                     catch (InvalidOperationException) { }
+                }
+            }
+            foreach (var (role, child) in children)
+            {
+                if (!child.HasExited)
+                {
                     try { await child.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30)); }
                     catch (TimeoutException)
                     {
@@ -306,14 +473,45 @@ public static class HostAgentSupervisor
         return 3;
     }
 
+    private static int PrepareRole(HostAgentConfiguration config, string role, RunnerOptions options, Action<string> log)
+    {
+        if (HostRoleDrainControl.ReadRequest(options.StateDir, role) is not { Standby: true })
+            throw new InvalidOperationException($"{role} requires a standby barrier before preparation.");
+        if (CaptureRoleInventory(role, options).Count != 0)
+            throw new InvalidOperationException($"{role} still has persisted attempts; reconcile before preparation.");
+
+        var state = ReadState(config);
+        if (!state.Roles.TryGetValue(role, out var existing))
+        {
+            if (LegacyAcknowledgement(role, options.StateDir).Id is not null
+                || role == "coding" && CodingDrainGuard.ReadRequest(options.StateDir) is not null
+                || role == "review" && ReviewDrainGuard.ReadDrainRequest(options.StateDir) is not null)
+                throw new InvalidOperationException($"{role} legacy state requires migration before preparation.");
+            existing = new HostAgentRoleState(false, options.RunnerId, options.StateDir, null, null, DateTime.UtcNow);
+        }
+        ValidateRoleState(role, existing, options);
+        if (!existing.Enabled)
+            UpdateState(config, current => current.Roles[role] = existing with { Enabled = true, ChangedAtUtc = DateTime.UtcNow });
+        log($"role={role} prepared behind standby admission");
+        return 0;
+    }
+
     private static int EnableRole(HostAgentConfiguration config, string role, RunnerOptions options, Action<string> log)
     {
         var state = ReadState(config);
-        if (!state.Roles.TryGetValue(role, out var disabled))
+        if (!state.Roles.TryGetValue(role, out var disabled) && role != "gate")
             throw new InvalidOperationException($"{role} has not completed old-daemon migration.");
+        disabled ??= new HostAgentRoleState(false, options.RunnerId, options.StateDir, null, null, DateTime.UtcNow);
         ValidateRoleState(role, disabled, options);
+        if (role == "gate" && disabled.Enabled)
+        {
+            if (HostRoleDrainControl.ReadRequest(options.StateDir, role) is not null)
+                throw new InvalidOperationException("Finish the gate drain before enabling the adapter again.");
+            return 0;
+        }
         if (CaptureRoleInventory(role, options).Count != 0)
             throw new InvalidOperationException($"{role} still has persisted attempts; reconcile before enabling.");
+        if (role == "gate") Directory.CreateDirectory(options.StateDir);
         HostRoleDrainControl.Clear(options.StateDir, role);
         UpdateState(config, current => current.Roles[role] = disabled with
         {
@@ -340,7 +538,7 @@ public static class HostAgentSupervisor
 
     private static (string? Id, int? Pid, int Active) LegacyAcknowledgement(string role, string stateDir)
     {
-        if (role == "post") return (null, null, 0);
+        if (role is "post" or "gate") return (null, null, 0);
         if (role == "review")
         {
             var ack = ReviewDrainGuard.ReadDrainAcknowledgement(stateDir);
@@ -362,30 +560,42 @@ public static class HostAgentSupervisor
 
     private static IReadOnlyList<HostAttemptInventoryEntry> CaptureRoleInventory(string role, RunnerOptions options)
     {
+        if (role == "gate")
+            return RemoteGateDaemon.ClaimPaths(options.StateDir)
+                .Select(RemoteGateDaemon.ReadPersistedClaim).OfType<GateClaimResponse>()
+                .Select(claim => new HostAttemptInventoryEntry(role, claim.Attempt!.AttemptId,
+                    claim.Lease!.LeaseId, claim.Lease.Fence, claim.Lease.AuthorityEpoch, claim.Attempt.State, null,
+                    claim.Lease.PhysicalGrant, WorkerCgroup.ObservePhysicalFor(
+                        RemoteGateDaemon.PhysicalWorkerDirectory(options.StateDir, claim.Lease)), ProcessUnknown: true))
+                .ToArray();
         if (role == "post")
             return PostWorkDaemon.ReadPersistedClaim(options.StateDir) is { } post
                 ? [new HostAttemptInventoryEntry(role, post.AttemptId, post.LeaseId, post.Fence,
-                    post.AuthorityEpoch, "claimed", null)]
+                    post.AuthorityEpoch, "claimed", null, post.PhysicalGrant, ProcessUnknown: true)]
                 : [];
         if (role == "coding")
         {
             var slots = new RunnerStateStore(options.StateDir).LoadAll()
                 .Select(slot => new HostAttemptInventoryEntry(role, slot.AttemptId,
                     slot.Lease.LeaseId, slot.Lease.FencingToken, slot.Lease.AuthorityEpoch,
-                    slot.Phase, slot.ProcessId)).ToArray();
+                    slot.Phase, slot.ProcessId, slot.PhysicalGrant,
+                    WorkerCgroup.ObservePhysicalFor(slot.WorkerDirectory),
+                    ProcessUnknown: !DurableAgentProcess.VerifyLive(slot, out _))).ToArray();
             var activeIds = slots.Select(slot => slot.AttemptId).ToHashSet(StringComparer.Ordinal);
             var accepted = new HostOrchestratorJournal(
                     Path.Combine(options.StateDir, "host-orchestrator.json"))
                 .RecoverAcceptedWork()
                 .Where(work => !activeIds.Contains(work.Run.RunId))
                 .Select(work => new HostAttemptInventoryEntry(role, work.Run.RunId,
-                    work.Lease.LeaseId, work.Lease.Fence, 0, "accepted-permit", null));
+                    work.Lease.LeaseId, work.Lease.Fence, 0, "accepted-permit", null, work.PhysicalGrant, ProcessUnknown: true));
             return slots.Concat(accepted).ToArray();
         }
         return new ReviewStateStore(options.StateDir).LoadAll()
             .Select(slot => new HostAttemptInventoryEntry(role, slot.AttemptId,
                 slot.Claim.Lease!.LeaseId, slot.Claim.Lease.Fence, slot.Claim.Lease.AuthorityEpoch,
-                slot.Phase, slot.ProcessId)).ToArray();
+                slot.Phase, slot.ProcessId, slot.Claim.PhysicalGrant,
+                WorkerCgroup.ObservePhysicalFor(slot.WorkerDirectory),
+                ProcessUnknown: !DurableReviewProcess.VerifyLive(slot, out _))).ToArray();
     }
 
     private static void ValidateRoleState(string role, HostAgentRoleState state, RunnerOptions options)

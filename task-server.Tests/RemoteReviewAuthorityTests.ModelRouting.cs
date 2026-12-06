@@ -21,20 +21,25 @@ public sealed partial class RemoteReviewAuthorityTests
         var aspects = new[] { "requirement-fit", "code-quality", "documentation-impact", "tests-and-evidence", "code-review-grade" };
         var plan = ReviewLibraryStepPolicy.Seal(new ReviewPlanDto(aspects.Select(aspect => new ReviewCommandDto(
             "aspect-" + aspect, aspect, preferred, [], ExecutionKind: ReviewCommandKinds.AgentAspect,
-            Prompt: "Review the immutable delivery.", CliType: preferred, Model: "fixture-" + preferred, ThinkingLevel: "high")).ToArray(),
+            Prompt: "Review the immutable delivery.", CliType: preferred, Model: "fixture-" + preferred, ThinkingLevel: "high",
+            RequiresCheckoutReads: true)).ToArray(),
             aspects, IntegrationRef: "refs/heads/develop", LibraryVersion: 1), ResultSha);
         await SeedReviewSubjectAsync(seed, plan: plan);
         await RegisterReviewerAsync(seed, "review-a", "instance-a", "host-a");
         await seed.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest("review-a", "instance-a",
             CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 900, 1,
             [new(CapabilityProtocol.CliExecution("claude"), "cli-execution", "ready"),
-             new(CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth", "ready")]), "review-a", default);
+             new(CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth", "ready"),
+             new(CapabilityProtocol.ProviderAuthentication("codex"), "provider-auth", "ready"),
+             new(ReviewCapabilities.CodexCheckoutRead, "review", preferred == "codex" ? "unavailable" : "ready")]), "review-a", default);
         var routing = new RoutingAuthority(bothExhausted);
         var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock,
             new ApplicationResultFinalizationSummaryGenerator(), null, null, modelRouteAdmission: routing);
         await store.InitializeAsync();
         var claim = await store.ClaimReviewAsync(new ReviewClaimRequest("review-a", "instance-a"), "review-a", default);
         Assert.NotEmpty(routing.Requests);
+        if (preferred == "codex")
+            Assert.All(routing.Requests, request => Assert.Contains("codex", request.UnavailableProviders));
         if (bothExhausted)
         {
             Assert.Equal("empty", claim.Status);

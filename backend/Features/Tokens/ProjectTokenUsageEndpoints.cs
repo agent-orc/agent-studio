@@ -24,6 +24,19 @@ public static class ProjectTokenUsageEndpoints
 {
     public static void MapProjectTokenUsageEndpoints(this WebApplication app)
     {
+        app.MapGet("/api/projects/{projectName}/token-usage/integration-conflict-rounds", (
+            string projectName, DateOnly? day, TaskScannerService scanner, TimelineLog timeline, TimeProvider clock) =>
+        {
+            var entry = scanner.GetWatchPaths().FirstOrDefault(e =>
+                string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
+            if (entry is null)
+                return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
+            var utcDay = day ?? DateOnly.FromDateTime(clock.GetUtcNow().UtcDateTime);
+            var cards = scanner.ScanAutomationJobsWithArchive(entry.Path);
+            return Results.Ok(IntegrationConflictRoundCounts.Read(utcDay,
+                cards.Select(card => timeline.ReadAll(card.FolderPath))));
+        });
+
         app.MapGet("/api/projects/{projectName}/token-usage/summary", async (
             string projectName,
             TaskScannerService scanner,

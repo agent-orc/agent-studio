@@ -16,7 +16,7 @@ import type { StatusTone } from '@studio/ui/components/status-indicator/status-i
 
 /** Where a host sits relative to the operator. */
 export type HostRole = 'local' | 'remote';
-export type RunnerServiceRole = 'local' | 'coding' | 'review' | 'runner' | 'deploy';
+export type RunnerServiceRole = 'local' | 'coding' | 'review' | 'integration' | 'runner' | 'deploy';
 
 /**
  * Heartbeat-derived liveness. Ordered loosely from healthiest to gone:
@@ -297,6 +297,13 @@ export interface ReviewPlaneBudget {
   alarmSuggestion?: string | null;
 }
 
+/** Task Server admission evidence for a pinned coding CLI's default model. */
+export interface PinnedCodingProviderReadiness {
+  provider: string;
+  readyUntil: string | null;
+  refusal: string | null;
+}
+
 /** Wire shape returned by GET /api/v1/management/remote-hosts. */
 export interface TaskServerRunnerCapabilitySnapshot {
   runnerId: string;
@@ -310,6 +317,7 @@ export interface TaskServerRunnerCapabilitySnapshot {
   lastSeenAt: string;
   hostAdmission: RemoteHostAdmission;
   capabilities: RemoteHostCapabilityHealth[];
+  pinnedCodingProviders?: readonly PinnedCodingProviderReadiness[] | null;
   telemetry?: TaskServerTelemetrySnapshot | null;
   runtimeCapacity?: NonNullable<RemoteHost['runtimeCapacity']>;
   effectiveMaxParallelism?: number | null;
@@ -328,6 +336,7 @@ export interface TaskServerRunnerCapabilitySnapshot {
   release?: HostReleaseIdentity | null;
   /** AGT-3840: keys claims withhold from this role, with the probe detail. */
   heldCapabilities?: readonly HeldCapability[] | null;
+  providerAuthorizationVetoes?: readonly string[] | null;
 }
 
 /**
@@ -495,8 +504,10 @@ export interface RemoteHost {
   availableSlots?: number;
   retireRequestedAt?: string | null;
   capabilityHealth?: readonly RemoteHostCapabilityHealth[];
+  pinnedCodingProviders?: readonly PinnedCodingProviderReadiness[];
   /** AGT-3840: held or indeterminate capabilities of this role. */
   heldCapabilities?: readonly HeldCapability[];
+  providerAuthorizationVetoes?: readonly string[];
   hostAdmission?: RemoteHostAdmission | null;
   /** Task Server host key and its centrally managed runtime slot policy. */
   capacityHostId?: string | null;
@@ -611,6 +622,7 @@ export function runnerServiceRoleLabel(role: RunnerServiceRole | null | undefine
     case 'local': return 'Local';
     case 'coding': return 'Coding';
     case 'review': return 'Review';
+    case 'integration': return 'Integration';
     case 'runner':
     default: return 'Runner';
   }

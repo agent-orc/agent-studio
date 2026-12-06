@@ -512,7 +512,7 @@ export class TaskSelectionService {
     return {
       ...base, id: core.id, taskKey: core.taskKey, key: core.key,
       watchPath: core.watchPath, folderPath: core.folderPath,
-      title: core.title, projectName: core.projectName, state: core.lane,
+      title: core.title, summary: core.summary ?? null, projectName: core.projectName, state: core.lane,
       archiveState: core.archiveState, enteredLaneAt: core.enteredLaneAt,
       order: core.order, mode: core.mode as TaskInfo['mode'],
       kind: core.kind as TaskInfo['kind'], released: core.released,

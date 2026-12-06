@@ -5,6 +5,21 @@ namespace AgentRunner.Tests;
 
 public sealed class RemoteCompletionProtocolTests
 {
+    [Theory]
+    [InlineData("Implement the change.", "Card context.")]
+    [InlineData("## Summary\n\nAuthored context.\n\n## Goal\nImplement the change.", "Authored context.")]
+    public void Launch_starts_with_one_summary(string brief, string expected)
+    {
+        var selected = RemoteRunPrompt.ApplyClaimedFollowUp(brief, FollowUp("Verify the change.", "summary-claim"));
+        var launch = RemoteRunPrompt.Build(selected.Prompt, "Mode rules.", summary: "Card context.");
+
+        Assert.StartsWith($"## Summary\n\n{expected}", launch);
+        Assert.Equal(1, CountOccurrences(launch, "## Summary\n"));
+        Assert.Contains("Implement the change.", launch);
+        Assert.Contains("Verify the change.", launch);
+        Assert.Contains(RemoteRunPrompt.CompletionProtocol, launch);
+    }
+
     [Fact]
     public void Claimed_follow_up_is_delivered_when_its_text_is_already_a_prompt_substring()
     {

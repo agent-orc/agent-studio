@@ -140,6 +140,7 @@
       <h2>Delivery contract</h2>
       <ol>
         <li>Write exactly one primary document at <code>results/report.html</code>.</li>
+        <li>Write a short delivery summary at <code>results/status.md</code> and link the artifacts that answer the brief. A missing or unreadable summary appears as a warning on the delivery transition.</li>
         <li>Use the operations-document house style: self-contained HTML, inline CSS, light and dark themes, no external runtime dependency, and a problem/solution-first structure.</li>
         <li>Sources, raw data, and detailed analyses may be separate companion files. Link every companion from the primary report. Do not present loose siblings as the result.</li>
         <li>If the task also publishes to the Wiki, the Wiki HTML is the publication form of the same primary report. The managed delivery flow owns publication.</li>
@@ -180,10 +181,10 @@
 
     <section class="panel" id="prompt-block">
       <h2>Copy-paste block for Research prompts</h2>
-      <p>The runtime injects this block through the same mode-framing mechanism as the other context blocks. Prompt authors can also paste it into a card when the deliverable must be explicit before execution.</p>
+      <p>The runtime adds research mode framing to the run prompt. Prompt authors can paste the full delivery checklist below into a card.</p>
       <pre><code>Research: This is a research run. Keep the task prompt and primary report visibly headed `Research:`.
 
-Deliver exactly one primary document at `results/report.html`. Make it a self-contained HTML document in the operations-document house style, with inline CSS, light and dark themes, no external runtime dependencies, and a problem/solution-first structure. Supporting sources, raw data, and detailed analyses may be separate files under `results/`, but link every supporting document from the primary report. Do not leave an unstructured sibling list as the result. If the task names a Wiki destination, use the same HTML as the publication source; the managed delivery process owns publication. The card Result tab must present `report.html` as the primary result.</code></pre>
+Deliver exactly one primary document at `results/report.html`. Make it a self-contained HTML document in the operations-document house style, with inline CSS, light and dark themes, no external runtime dependencies, and a problem/solution-first structure. Supporting sources, raw data, and detailed analyses may be separate files under `results/`, but link every supporting document from the primary report. Write a short delivery summary at `results/status.md` and link the artifacts that answer the brief. If the task names a Wiki destination, use the same HTML as the publication source. The managed delivery process owns publication. The card Result tab must present `report.html` as the primary result.</code></pre>
     </section>
 
     <section class="grid" id="proof">

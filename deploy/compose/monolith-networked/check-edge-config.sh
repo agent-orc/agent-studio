@@ -138,7 +138,8 @@ if ! grep -Fq 'Security__TrustedProxyAddresses: 172.30.83.3,172.30.83.2' "$stack
   || ! grep -Fq 'reverse_proxy api:5031' "$stack_dir/Caddyfile.frontend" \
   || ! grep -Fq 'client_ip_headers CF-Connecting-IP' "$stack_dir/Caddyfile.public" \
   || grep -Fq 'client_ip_headers X-Forwarded-For' "$stack_dir/Caddyfile.public" \
-  || ! grep -Fq 'header_up X-Forwarded-For {client_ip}' "$stack_dir/Caddyfile.public"; then
+  || ! grep -Fq 'vars @cloudflare studio_client_ip {client_ip}' "$stack_dir/Caddyfile.public" \
+  || ! grep -Fq 'header_up X-Forwarded-For {http.vars.studio_client_ip}' "$stack_dir/Caddyfile.public"; then
   echo 'The edge, frontend, and API proxy chain do not match' >&2
   exit 1
 fi

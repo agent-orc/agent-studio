@@ -35,7 +35,8 @@ internal static class ProjectWikiSourceResolver
         TaskScannerService scanner,
         ProjectRegistry registry,
         GitService? git,
-        WikiPublicationService? publication = null)
+        WikiPublicationService? publication = null,
+        bool materializeSnapshot = true)
     {
         var project = ResolveProject(projectName, scanner, registry);
         var checkout = ProjectRepoResolver.ResolveForProject(projectName, scanner, registry);
@@ -80,6 +81,8 @@ internal static class ProjectWikiSourceResolver
                 false,
                 null));
         }
+
+        if (!materializeSnapshot) return null;
 
         if (git == null)
         {

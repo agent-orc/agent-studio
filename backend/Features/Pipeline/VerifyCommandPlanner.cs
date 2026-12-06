@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Security.Cryptography;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
@@ -50,6 +51,10 @@ public sealed record VerifyCommand(
     string WorkingSubdir,
     string Command)
 {
+    /// <summary>The resource declaration bound to this command, when supplied.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public ProjectExecutionStage? Stage { get; init; }
+
     /// <summary>Shell used to execute the command.</summary>
     public VerifyCommandShell Shell { get; init; } = VerifyCommandShell.Platform;
 
@@ -65,6 +70,8 @@ public sealed record VerifyCommand(
 
     /// <summary>Human-readable selection provenance persisted with the gate.</summary>
     public string? SelectionReason { get; init; }
+
+    public ReviewTestSelectionDto? RequiredTests { get; init; }
 }
 
 /// <summary>The derived verify plan plus where it came from (for logs / the verdict).</summary>
@@ -83,6 +90,29 @@ public sealed record VerifyPlan(IReadOnlyList<VerifyCommand> Commands, string So
     public const string SourceNone = "none";
 
     public bool IsEmpty => Commands.Count == 0;
+    public string? Revision { get; init; }
+    public IReadOnlyList<ProjectDefinitionIssue> StageIssues { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyDictionary<string, string> Environment { get; init; } = TestEnvelope.EmptyEnvironment;
+    public string? Prepare { get; init; }
+    internal ProjectExecutionDefinition? Definition { get; init; }
+    internal bool HasStageDeclarations => Commands.Any(command => command.Stage is not null);
+
+    internal string? MeasurementRevision(ProjectExecutionStage stage)
+    {
+        if (stage.Resources?.MeasuredFloorBytes is null) return null;
+        var group = stage.Resources.MeasurementGroup;
+        var members = group is null ? [stage] : Commands.Select(command => command.Stage)
+            .OfType<ProjectExecutionStage>().Where(candidate => candidate.Resources?.MeasurementGroup == group)
+            .OrderBy(candidate => candidate.Id, StringComparer.Ordinal).ToArray();
+        var declaration = JsonSerializer.SerializeToUtf8Bytes(members.Select(member => new
+        {
+            Stage = member with { Environment = TestEnvelope.EmptyEnvironment },
+            Environment = ProjectExecutionStagePolicy.MergeEnvironment(Environment, member)
+                .OrderBy(pair => pair.Key, StringComparer.Ordinal),
+        }));
+        return Convert.ToHexStringLower(SHA256.HashData(declaration));
+    }
 }
 
 /// <summary>
@@ -90,8 +120,8 @@ public sealed record VerifyPlan(IReadOnlyList<VerifyCommand> Commands, string So
 /// instead of hardcoding a Studio-specific command. Convention over settings
 /// (the house rule):
 /// <list type="number">
-///   <item>An explicit <see cref="BuildProfile"/> with build/test commands is the
-///     override and wins outright.</item>
+///   <item>A valid repository definition supplies the command and stage declarations.</item>
+///   <item>Otherwise an explicit <see cref="BuildProfile"/> can supply build and test commands.</item>
 ///   <item>Otherwise the commands are auto-discovered from the repo layout: a
 ///     <c>.sln</c>/<c>.slnx</c>/<c>.csproj</c> at the repo root yields bare
 ///     <c>dotnet build</c> + <c>dotnet test</c> (auto-discovery, no hardcoded
@@ -210,13 +240,43 @@ public static class VerifyCommandPlanner
 
     /// <summary>
     /// Derives the ordered verify plan for <paramref name="repositoryPath"/>. An
-    /// explicit <paramref name="profile"/> with build/test commands overrides the
-    /// auto-discovery entirely.
+    /// explicit <paramref name="profile"/> with build/test commands takes
+    /// precedence over discovery when there is no valid repository definition.
     /// </summary>
     public static VerifyPlan Plan(string repositoryPath, BuildProfile? profile)
+        => Plan(repositoryPath, profile, ProjectDefinitionReader.ReadWorkspace(repositoryPath));
+
+    internal static VerifyPlan PlanAtRevision(string repositoryPath, BuildProfile? profile, string revision)
     {
-        var repositoryDefinition = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
-        if (repositoryDefinition.IsValid && repositoryDefinition.Definition is { } definition)
+        const string definitionPath = ProjectPreparationPaths.Definition;
+        var files = AgentStudio.Git.GitService.ReadTextFilesAtRevision(repositoryPath, revision, [definitionPath]);
+        if (files.Failure is { } failure)
+            return new VerifyPlan([], VerifyPlan.SourceNone)
+            {
+                Revision = revision,
+                StageIssues = [new(definitionPath, "stage-definition-unreadable", failure)],
+            };
+        var definition = files.Files.GetValueOrDefault(definitionPath) is { } yaml
+            ? ProjectDefinitionReader.ParseForRuntime(yaml, path => TrackedRepositoryFiles.RunGit(
+                repositoryPath, ["cat-file", "-e", $"{revision}:{path}"], out _))
+            : null;
+        return Plan(repositoryPath, profile, definition) with { Revision = revision };
+    }
+
+    internal static string? ReadRevision(string repositoryPath)
+        => Directory.Exists(repositoryPath) && TrackedRepositoryFiles.RunGit(repositoryPath,
+            ["rev-parse", "--verify", "HEAD"], out var revision) && RemoteBuildTestGateRunner.ValidSha(revision.Trim())
+            ? revision.Trim() : null;
+
+    internal static VerifyPlan Plan(string repositoryPath, BuildProfile? profile,
+        ProjectDefinitionReadResult? repositoryDefinition)
+    {
+        var stageIssues = repositoryDefinition?.Issues.Where(issue =>
+            issue.Path == "stages" || issue.Path.StartsWith("stages[", StringComparison.Ordinal)
+            || repositoryDefinition.Parsed?.Stages.Count > 0).ToArray() ?? [];
+        if (stageIssues.Length > 0)
+            return new VerifyPlan([], VerifyPlan.SourceProjectDefinition) { StageIssues = stageIssues };
+        if (repositoryDefinition is { IsValid: true, Definition: { } definition })
         {
             var commands = new List<VerifyCommand>();
             commands.AddRange(definition.Commands.Build.Select(command =>
@@ -234,18 +294,32 @@ public static class VerifyCommandPlanner
                 {
                     Shell = VerifyCommandShell.Bash,
                 }));
-            return new VerifyPlan(commands, VerifyPlan.SourceProjectDefinition);
+            return new VerifyPlan(BindStages(commands, definition.Stages), VerifyPlan.SourceProjectDefinition)
+            {
+                Environment = definition.Environment,
+                Prepare = definition.Commands.Prepare,
+                Definition = definition,
+            };
         }
+
+        var stages = profile?.Stages ?? [];
+        var profileIssues = ProjectExecutionStagePolicy.Validate(stages,
+            new ProjectCommandSet(profile?.InstallCmd ?? "", profile?.BuildCmds ?? [], profile?.TestCmds ?? [], []));
+        if (profileIssues.Count > 0)
+            return new VerifyPlan([], VerifyPlan.SourceBuildProfile) { StageIssues = profileIssues };
 
         var fromProfile = FromProfile(profile);
         if (fromProfile.Count > 0)
-            return new VerifyPlan(fromProfile, VerifyPlan.SourceBuildProfile);
+            return new VerifyPlan(BindStages(fromProfile, stages), VerifyPlan.SourceBuildProfile)
+            {
+                Prepare = profile?.InstallCmd?.Trim(),
+            };
 
         var derived = AutoDiscover(repositoryPath);
         if (derived.Count > 0)
             return new VerifyPlan(derived, VerifyPlan.SourceAutoDiscovery);
 
-        return new VerifyPlan(Array.Empty<VerifyCommand>(), VerifyPlan.SourceNone);
+        return new VerifyPlan(Array.Empty<VerifyCommand>(), VerifyPlan.SourceNone) { Prepare = profile?.InstallCmd?.Trim() };
     }
 
     /// <summary>
@@ -282,6 +356,22 @@ public static class VerifyCommandPlanner
     /// verbatim, in declared order. Empty when the profile declares neither (a
     /// profile with only install/lockfile metadata falls through to discovery).
     /// </summary>
+    private static IReadOnlyList<VerifyCommand> BindStages(IReadOnlyList<VerifyCommand> commands,
+        IReadOnlyList<ProjectExecutionStage> stages)
+    {
+        if (stages.Count == 0) return commands;
+        var byCommand = stages.ToDictionary(stage => (stage.Kind, stage.Command.Trim()));
+        return commands.Select(command => command with
+        {
+            Stage = byCommand.GetValueOrDefault((command.Kind switch
+            {
+                VerifyCommandKind.Build => ProjectStageKind.Build,
+                VerifyCommandKind.Test => ProjectStageKind.Test,
+                _ => ProjectStageKind.Lint,
+            }, command.Command.Trim())),
+        }).ToArray();
+    }
+
     private static IReadOnlyList<VerifyCommand> FromProfile(BuildProfile? profile)
     {
         var cmds = new List<VerifyCommand>();
@@ -515,7 +605,7 @@ internal static class TrackedRepositoryFiles
         return false;
     }
 
-    private static bool RunGit(
+    internal static bool RunGit(
         string repositoryPath,
         IReadOnlyList<string> arguments,
         out string output)

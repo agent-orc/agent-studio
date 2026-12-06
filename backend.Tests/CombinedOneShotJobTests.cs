@@ -1,5 +1,6 @@
 using System.Net.Http.Json;
 using AgentStudio.Cli;
+using AgentStudio.Host;
 using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.AspNetCore.Builder;
@@ -9,6 +10,7 @@ using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -18,11 +20,14 @@ public sealed class CombinedOneShotJobTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "combined-one-shot-" + Guid.NewGuid().ToString("N"));
 
-    [Fact]
-    public async Task Combined_routes_wait_then_complete_a_capability_gated_job()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Combined_routes_wait_then_complete_a_capability_gated_job(bool relay)
     {
         Directory.CreateDirectory(_root);
         var clock = new FakeTimeProvider(new DateTimeOffset(2026, 11, 14, 12, 0, 0, TimeSpan.Zero));
+        using var ledgerEndpoint = new LedgerEndpoint();
         using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
         {
             builder.UseEnvironment("Test");
@@ -31,6 +36,12 @@ public sealed class CombinedOneShotJobTests : IDisposable
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(clock);
                 services.AddSingleton<IStartupFilter>(new RunnerPrincipalStartupFilter("runner-a"));
+                services.AddHttpClient(TaskServerPlaneProxy.ModelCallLedgerClientName)
+                    .ConfigurePrimaryHttpMessageHandler(() => ledgerEndpoint);
+                services.RemoveAll<ModelInvocationPublisher>();
+                services.AddSingleton(sp => new ModelInvocationPublisher(sp.GetRequiredService<IConfiguration>(),
+                    sp.GetRequiredService<IHttpClientFactory>(), sp.GetRequiredService<ProjectRegistry>(),
+                    sp.GetRequiredService<WorkspaceRegistry>(), NullLogger<ModelInvocationPublisher>.Instance, _root, clock));
             });
             builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
                 new Dictionary<string, string?>
@@ -39,11 +50,13 @@ public sealed class CombinedOneShotJobTests : IDisposable
                     ["Security:Profile"] = "local",
                     ["ReviewDecisionOrchestrator:Enabled"] = "false",
                     ["TaskServer:BaseUrl"] = string.Empty,
+                    ["InstallationPersonas:ModelCallLedgerUrl"] = relay ? "http://task-server" : string.Empty,
                 }));
         });
         using var http = factory.CreateClient();
         http.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
-        var request = new OneShotJobRequest("codex", "gpt-6-sol", "Review the report.", "medium", 30, 128);
+        var request = new OneShotJobRequest("codex", "gpt-6-sol", "Review the report.", "medium", 30, 128,
+            Ledger: new OneShotLedgerContext("summary", null, null, null, "summary-v1", null));
         var waiting = await PostJobAsync(http, request);
         Assert.Equal("waiting", waiting.Status);
         Assert.Equal("waiting for a host with model-acceptance:codex:gpt-6-sol", waiting.Error);
@@ -76,12 +89,31 @@ public sealed class CombinedOneShotJobTests : IDisposable
             new OneShotJobClaimRequest("runner-b", "instance-a"));
         Assert.Equal(System.Net.HttpStatusCode.Forbidden, wrongRunner.StatusCode);
         Assert.Contains("runner-identity-mismatch", await wrongRunner.Content.ReadAsStringAsync());
-        var claim = await http.PostAsJsonAsync("/api/v1/one-shot-jobs/claim",
+        using var claim = await http.PostAsJsonAsync("/api/v1/one-shot-jobs/claim",
             new OneShotJobClaimRequest("runner-a", "instance-a"));
         claim.EnsureSuccessStatusCode();
         var work = await claim.Content.ReadFromJsonAsync<OneShotJobWork>();
         Assert.NotNull(work);
         Assert.Equal("Review the report.", work.Request.Prompt);
+        Assert.Null(work.Request.Ledger);
+        Assert.Equal(!relay, work.CaptureUsage);
+        if (relay)
+        {
+            Assert.NotNull(work.UsageGrant);
+            var receipt = new OneShotTurnCoverage(1, 1, 0, null, 2, null, request.Model);
+            using var delivered = await http.PostAsJsonAsync("/api/runner/model-calls/invocations",
+                new ClaimedModelInvocation(work.UsageGrant,
+                    new(clock.GetUtcNow().ToUnixTimeMilliseconds(), "completed", true, receipt, [])));
+            delivered.EnsureSuccessStatusCode();
+            Assert.Equal("committed", (await delivered.Content.ReadFromJsonAsync<OneShotLedgerAck>())?.Disposition);
+            var invocation = Assert.IsType<ModelInvocationDelivery>(ledgerEndpoint.Delivery);
+            Assert.Equal(("local-one-shot", work.JobId, "summary-v1"),
+                (invocation.Context.Kind, invocation.Context.Correlation, invocation.Context.ManifestId));
+            Assert.Equal(receipt, invocation.Usage.Receipt);
+            Assert.Empty(invocation.Usage.Responses);
+            Assert.DoesNotContain(work.Request.Prompt, ledgerEndpoint.Body);
+        }
+        else Assert.Null(work.UsageGrant);
         var wrongInstance = await http.PostAsJsonAsync("/api/v1/one-shot-jobs/complete",
             new OneShotJobCompletion("runner-a", "instance-b", work.JobId, work.ClaimToken,
                 true, "wrong", null, null));
@@ -117,12 +149,27 @@ public sealed class CombinedOneShotJobTests : IDisposable
             app.Use(async (context, nextMiddleware) =>
             {
                 if (context.Request.Path.StartsWithSegments("/api/v1/one-shot-jobs/claim")
-                    || context.Request.Path.StartsWithSegments("/api/v1/one-shot-jobs/complete"))
+                    || context.Request.Path.StartsWithSegments("/api/v1/one-shot-jobs/complete")
+                    || context.Request.Path.StartsWithSegments("/api/runner/model-calls/invocations"))
                     context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] = new RunnerPrincipal(
                         runnerId, runnerId, "fixture-credential", new HashSet<string>());
                 await nextMiddleware();
             });
             next(app);
         };
+    }
+
+    private sealed class LedgerEndpoint : HttpMessageHandler
+    {
+        public ModelInvocationDelivery? Delivery { get; private set; }
+        public string Body { get; private set; } = string.Empty;
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Assert.Equal("/api/v1/model-calls/invocations", request.RequestUri?.AbsolutePath);
+            Body = await request.Content!.ReadAsStringAsync(ct);
+            Delivery = await request.Content.ReadFromJsonAsync<ModelInvocationDelivery>(ct);
+            return new(System.Net.HttpStatusCode.OK) { Content = JsonContent.Create(new OneShotLedgerAck("committed")) };
+        }
     }
 }

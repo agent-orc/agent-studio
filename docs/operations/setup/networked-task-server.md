@@ -119,32 +119,38 @@ and session storage contain no password, session token, or Runner bearer.
 
 ## Enroll a Runner
 
-As an owner, create the code in Settings > Access, or call
-`POST /api/auth/runner-enrollments` from an authenticated same-origin
-administration client with its CSRF header. Choose only the scopes the daemon
-needs. The default set is:
+For request and response schemas, see the
+[host enrollment API](../../system/contracts/host-enrollment-api.md).
 
-```text
-runner.claim runner.lease runner.logs runner.events runner.artifacts runner.completion
-```
-
-Name the projects the runner may work on in `projects` (project ids or names;
-`*` for all). A runner enrolled without a project claims, reads and reviews
-nothing and receives no repository token. The enrolled credential expires 30
-days after enrollment unless `credentialExpiresAt` names another end
-(`Security:RunnerCredentialLifetimeDays` changes the default). Change a
-runner's projects later with `PUT /api/auth/runners/{id}/projects` or
-**Edit projects** in Settings > Access. A runner enrolled before project
-binding keeps all projects, and its credentials keep no expiry, until you
-choose its projects and rotate; Settings > Access shows both notices. See
-[Runner credential binding](../security/overview.md#runner-credential-binding-sm-9).
-
-Transfer the returned `enr.*` code over the SSH administration channel. On each
-Runner, Review, or Gate host, run the enrollment command as that service user:
+Start enrollment on the host using the account that will run the service. Set
+`--purpose` to `coding`, `review`, or `deploy` and repeat `--project` for
+each requested project ID:
 
 ```bash
-sudo -u agent-runner -H /opt/agent-host/current/agent-host --enroll https://tasks.example.com 'enr.<one-time-code>'
+sudo -u agent-runner -H /opt/agent-host/current/agent-host \
+  --request-enrollment https://tasks.example.com --name build-02 \
+  --purpose coding --project PROJ-001
 ```
+
+Leave the command waiting. The Owner opens **Needs you > Host enrollment** or
+**Settings > Access > Runners > Host enrollment requests**, compares the
+request code with the host display, and checks the purpose, reported machine
+facts, and projects. The Owner can deselect projects before approving with a
+passkey or authenticator. A recovery code can also verify the approval.
+Requests expire 15 minutes after they start. A rejected, expired, or used
+request cannot issue a credential. The short comparison code identifies the
+request. The host keeps the credential and enrollment proof in its own channel.
+
+| Purpose | Credential scope |
+|---|---|
+| Coding | Standard runner scopes and `repository.write` |
+| Review | Standard runner scopes and `repository.read` |
+| Deploy | `runner.deploy` |
+
+A request with no approved projects binds the service to none. The connected
+GitHub App supplies short-lived repository tokens for approved coding and
+review projects automatically. For deploy setup, **Execution Hosts > Add host
+> Run host (deploy)** prepares a command with the requested projects.
 
 The command validates HTTPS with the host system trust store, then writes a
 private `~/.config/agent-host/runner.token` and `installation.env` (mode 0600,
@@ -159,9 +165,126 @@ Set `RUNNER_ENROLLMENT_CONFIG_DIR` to an absolute path before enrollment when
 the service uses a different private configuration directory; both files are
 written there.
 
-For an existing host, stop only its daemon, have the owner issue a code for its
-existing display name and required scopes, enroll on that host, switch
-`RUNNER_SERVER_URL` to the installation's HTTPS origin, and restart. Verify
+### Enroll with a one-time code
+
+For an older host binary, the Owner can still use
+**Settings > Access > Runners > New enrollment code**. Choose the service
+purpose and project binding before creating the code. Keep the code in the
+Owner's protected administration channel and run:
+
+```bash
+sudo -u agent-runner -H /opt/agent-host/current/agent-host \
+  --enroll https://tasks.example.com '<one-time-code>'
+```
+
+The compatibility endpoint is `POST /api/auth/runner-enrollments` in a
+signed-in Owner session with CSRF protection. Omitting `scopes` requests
+`runner.claim runner.lease runner.logs runner.events runner.artifacts runner.completion`.
+`projects` accepts project IDs or names and `*` for all. The credential
+expires in 30 days by default (`Security:RunnerCredentialLifetimeDays`);
+a manual code can specify `credentialExpiresAt`. Use **Edit projects** in
+Access to change an existing runner's binding. For credentials issued before
+binding and expiration were introduced, Access shows the existing grants and
+expiry. See [Runner credential binding](../security/overview.md#runner-credential-binding-sm-9).
+
+### Issue a credential manually
+
+For an already enrolled runner, open its details in **Access > Runners**
+and choose **New credential**. Select **Read and push to repositories** for
+coding or **Read repositories** for review. Copy the credential while it is
+shown, replace the contents of the service's `RUNNER_AUTH_TOKEN_FILE` with it,
+and keep the file readable only by the service account. If the service uses
+`RUNNER_AUTH_TOKEN` directly, move to an owner-only credential file and set
+only `RUNNER_AUTH_TOKEN_FILE`. Restart that service and check its readiness
+in **Execution Hosts**. Its runner ID and project bindings stay the same.
+Manual issuance leaves the previous credential active until it expires or an
+Owner revokes it through `DELETE /api/auth/runners/{id}/credentials/{credentialId}`
+using the credential ID shown in the detail.
+
+For API clients, see the [networked monolith repository credential errors](github-app.md#networked-monolith-api-errors)
+for the distinction between a credential that fails runner authentication and
+a runner credential that needs a repository grant.
+
+### Automatic credential renewal
+
+The networked Studio deployment uses the Studio access store for roles enrolled
+through Settings > Access and `/api/auth/runner-enroll`. A standalone Task Server
+uses its own principal store and management rotation workflow.
+
+Automatic renewal is on by default for expiring Studio runner credentials.
+Keep `RUNNER_AUTH_TOKEN_FILE` in a private directory where the role's service
+user can create and atomically replace files. Give each role its own file.
+For a container, mount that directory read-write so the replacement survives a
+restart. Keep the HTTPS origin and enrolled runner ID already in the role's
+environment.
+
+Studio opens renewal for the final third of the credential's lifetime, so a
+30-day credential becomes eligible after 20 days. The host stages a private
+successor in the credential directory and sends its verifier to Studio using
+the current credential. After Studio registers it, the host atomically replaces
+the live file. Its next request proves the successor and ends the predecessor.
+The successor keeps the same runner ID, scopes and project binding and starts a
+new lifetime at proof. The overlap ends at proof or at the predecessor's
+original expiry, whichever comes first. A restart before proof resumes the
+same staged successor. A role that misses the expiry needs another enrollment
+code.
+
+In Settings > Access, open an enrolled role and use **Turn automatic renewal
+off** to keep manual rotation for that role. The same setting is available
+through the [per-runner renewal API](#per-runner-renewal-api). To disable new
+renewals for the installation, set
+`Security__RunnerCredentialRenewalEnabled=false` on the Studio API. With the
+networked Compose deployment, set
+`STUDIO_RUNNER_CREDENTIAL_RENEWAL_ENABLED=false` in the deployment environment
+and apply it with the usual server rollout. A successor already registered can
+finish proving. Revoke the role to end it and every credential in its chain
+immediately.
+
+The runner detail and Settings > Credentials show the current expiry, the
+last proved renewal and the next renewal window. They also show when a renewal
+started failing and why. Studio records a refusal if it receives a renewal
+request from a superseded credential, and shows the latest refusal on both
+surfaces. Healthy automatic renewal suppresses expiry reminders. For an
+unreachable host, Studio reports a missing proof after a grace period of one
+tenth of the renewal window, capped at 15 minutes.
+
+For roles already enrolled, deploy Studio first and update the host agents
+before their current credentials expire. A live, expiring credential in a
+writable file adopts renewal without a new code or token exchange by the
+owner. A pre-expiry-policy credential with no end date still needs a one-time
+manual rotation to adopt the finite lifetime.
+
+#### Per-runner renewal API
+
+Send `PUT /api/auth/runners/{id}/renewal` from an authenticated same-origin
+client using the Studio Owner session cookie and its matching `X-CSRF-Token`
+header. Use the runner identity `id` from `GET /api/auth/runners`.
+
+```http
+PUT /api/auth/runners/{id}/renewal
+Content-Type: application/json
+
+{"enabled": false}
+```
+
+Use `false` to turn automatic renewal off for the role and `true` to turn it
+back on. The API returns `200 OK` with the updated runner record in the same
+shape as an entry in `GET /api/auth/runners`. `renewal.runnerEnabled` is the
+saved per-runner setting, `renewal.installationEnabled` is the installation
+setting, and `renewal.enabled` is the effective setting for the current
+credential. If the installation switch is off, saving `true` for a role
+leaves its effective setting off.
+
+A missing or null `enabled` returns `400` with `renewal-policy-required`.
+Unknown, revoked, retired, or non-runner IDs return `404` with
+`runner-not-found`.
+
+### Migrate a host from the local profile
+
+To migrate a host from the local profile, stop only its daemon and have the
+owner issue a code for its existing display name. Choose the role and repository
+access described above, enroll on that host, switch `RUNNER_SERVER_URL` to the
+installation's HTTPS origin, and restart. Verify
 `GET /api/auth/runner` and a claim or idle claim response with the new bearer,
 then remove the reverse SSH tunnel and its keeper. Repeat separately for every
 Review and Gate service identity. The tunnel is supported only by the `local`

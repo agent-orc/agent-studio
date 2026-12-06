@@ -1,3 +1,5 @@
+extern alias EngineAssembly;
+
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
@@ -19,6 +21,7 @@ using Microsoft.Extensions.Time.Testing;
 using AgentStudio.TestSupport;
 using AgentStudio.Watcher;
 using Contract = AgentStudio.TaskServer.Contracts;
+using EngineOperatorLoop = EngineAssembly::AgentStudio.OrchestratorEngine.AiOperatorDecisionLoop;
 
 using Xunit;
 
@@ -264,7 +267,8 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             IntegrationAgentRoundService.AttributionAmbiguousReason,
             queued.PendingIntent?.SavedReason);
         Assert.Contains("direct merge", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("runner merges current develop", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("agent-studio-integration-preparation.json", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
+        Assert.Contains("git diff --check", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
         Assert.Contains("shared.txt", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
         Assert.Contains("one-to-one", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
         var recoveryRound = Assert.Single(
@@ -303,7 +307,8 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         var queued = deps.Scanner.FindJob(Slug, _watchPath)!;
         Assert.Equal(TaskStates.Ready, queued.State);
         Assert.Equal(ContinueModes.Steer, queued.PendingIntent?.Mode);
-        Assert.Contains("runner merges current develop", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("agent-studio-integration-preparation.json", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
+        Assert.Contains("git diff --check", queued.PendingIntent?.Prompt, StringComparison.Ordinal);
         Assert.Contains("one-to-one", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("do not squash, split, drop, or combine", queued.PendingIntent?.Prompt, StringComparison.OrdinalIgnoreCase);
         var queuedLedger = deps.Timeline.ReadAll(queued.FolderPath);
@@ -1031,8 +1036,12 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             && entry.Summary.Contains("ReviewInfra/ToolUnavailable"));
     }
 
-    [Fact]
-    public async Task Stranding_park_receipt_can_be_undone_and_review_retried_for_unchanged_delivery()
+    [Theory]
+    [InlineData("manual")]
+    [InlineData("monolith")]
+    [InlineData("engine")]
+    [InlineData("engine-with-new-hold")]
+    public async Task Stranding_park_receipt_can_recover_the_unchanged_delivery(string route)
     {
         var clock = VerificationFixtureAtUtc;
         var deliverySha = PublishDelivery("stranded-review-retry.txt", "delivered work\n");
@@ -1089,6 +1098,79 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         Assert.True(first.Undoable);
         Assert.Contains("Last run completed at", parked.ParkedBlocker?.Reason);
         Assert.Contains("Last review ended as ReviewFailed", parked.ParkedBlocker?.Reason);
+
+        if (route != "manual")
+        {
+            var engine = route.StartsWith("engine", StringComparison.Ordinal);
+            if (engine) deps.Configuration["Orchestration:Transitions:OperatorDecision"] = "Engine";
+            var services = new ServiceCollection();
+            ParkedCardRecallSweep sweep = null!;
+            services.AddSingleton<IAiOperatorEffect>(_ => sweep);
+            using var provider = services.BuildServiceProvider();
+            var applier = new MonolithOrchestrationApplier(deps.Scanner, deps.Transitions, deps.Mutations,
+                deps.Timeline, deps.Authority, lifecycle, escalation, null!, null!, null!, deps.Settings,
+                null!, null!, null!, watchdogTime, deps.Configuration, provider, log);
+            var decisionsPath = Path.Combine(_tempDir, "recall-occurrences");
+            var store = new MonolithOrchestrationStore(decisionsPath, watchdogTime, applier);
+            sweep = new ParkedCardRecallSweep(deps.Scanner, new ParkedBlockerProbe(attempts: deps.Authority),
+                NullLogger<ParkedCardRecallSweep>.Instance, deps.Timeline, clock: watchdogTime,
+                reviewRetry: watchdog, attempts: deps.Authority, interventions: records,
+                decisions: new AiOperatorDecisionGateway(deps.Configuration, store));
+            Assert.True(Assert.Single(sweep.Sweep()).IsRecallable);
+            Assert.Equal(TaskStates.Escalated, deps.Scanner.FindJob(Slug, _watchPath)!.State);
+
+            await sweep.RunOnceAsync();
+            if (engine)
+            {
+                await sweep.RunOnceAsync();
+                Assert.Equal(TaskStates.Escalated, deps.Scanner.FindJob(Slug, _watchPath)!.State);
+                Assert.Equal(claimed.AttemptId, deps.Authority.GetTaskProjection(TaskKey).CurrentReviewAttempt?.AttemptId);
+                Assert.True(Assert.Single(records.All()).Undoable);
+
+                // A restarted authority can apply the persisted decision.
+                var restarted = new MonolithOrchestrationStore(decisionsPath, watchdogTime, applier);
+                var pending = Assert.Single(restarted.List(Project, null));
+                Assert.Equal("pending", pending.Status);
+                var claim = restarted.Claim(new Contract.OrchestrationClaimRequest("engine_test", "instance",
+                    [Contract.OrchestrationStage.OperatorDecision]));
+                Assert.Equal(pending.RunId, claim.Run?.RunId);
+                var decision = await new EngineOperatorLoop().ExecuteAsync(claim.Run!, default);
+                Assert.Equal("Act:return-to-auto-review", AiOperatorDecisionGateway.ReadDecision(decision.OutputJson).ReceiptAction);
+
+                if (route == "engine-with-new-hold")
+                {
+                    var marker = ParkedBlockerMarker.TryRead(parked.FolderPath)!;
+                    ParkedBlockerMarker.Write(parked.FolderPath, marker with { NeedsInputFile = "needs-input.md" });
+                }
+
+                var completion = new Contract.CompleteOrchestrationStageRequest("engine_test", "instance",
+                    claim.Lease!.LeaseId, claim.Lease.Fence, Contract.OrchestrationStage.OperatorDecision,
+                    decision.Action, decision.OutputJson, "complete-recall");
+                var completed = await restarted.CompleteAsync(pending.RunId, completion, default);
+                if (route == "engine-with-new-hold")
+                {
+                    Assert.Equal("cancelled", completed.Status);
+                    Assert.Equal(TaskStates.Escalated, deps.Scanner.FindJob(Slug, _watchPath)!.State);
+                    Assert.Equal(claimed.AttemptId, deps.Authority.GetTaskProjection(TaskKey).CurrentReviewAttempt?.AttemptId);
+                    Assert.True(Assert.Single(records.All()).Undoable);
+                    return;
+                }
+                Assert.Equal("completed", completed.Status);
+                Assert.Equal(completed, await restarted.CompleteAsync(pending.RunId, completion, default));
+            }
+
+            var resumed = deps.Authority.GetTaskProjection(TaskKey);
+            Assert.Equal(TaskStates.AutoReview, deps.Scanner.FindJob(Slug, _watchPath)!.State);
+            Assert.Equal(run.AttemptId, resumed.CurrentRunAttempt?.AttemptId);
+            Assert.NotEqual(claimed.AttemptId, resumed.CurrentReviewAttempt?.AttemptId);
+            Assert.Equal(AttemptLifecycleState.Pending, resumed.CurrentReviewAttempt?.State);
+
+            await sweep.RunOnceAsync();
+            Assert.Equal(resumed.CurrentReviewAttempt?.AttemptId,
+                deps.Authority.GetTaskProjection(TaskKey).CurrentReviewAttempt?.AttemptId);
+            Assert.False(Assert.Single(records.All()).Undoable);
+            return;
+        }
 
         var undone = await watchdog.UndoParkAsync(first.Id, "operator");
         Assert.True(undone.Undone, undone.Message);
@@ -3568,7 +3650,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
 
         var refused = await deps.Transitions.MoveAsync(Slug, TaskStates.Completed, _watchPath);
         Assert.Equal(MoveJobStatus.IntegrationFailed, refused.Status);
-        Assert.Contains("the integration verification check expected integrated-verified gate evidence", refused.Message);
+        Assert.Contains("An owner can record a verification", refused.Message);
         var overridden = await deps.Transitions.MoveAsync(
             Slug,
             TaskStates.Completed,
@@ -3716,10 +3798,11 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
     }
 
     [Theory]
+    [InlineData(false, false)]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, true)]
-    public async Task Acceptance_AncestorGate_RequiresEveryLaterPublicationToHaveItsOwnGate(
+    public async Task Acceptance_OwnGateSurvivesLaterPublications(
         bool gateFirstPublication, bool gateSecondPublication)
     {
         var deliverySha = PublishDelivery("ancestor-delivery.txt", "verified delivery\n");
@@ -3748,25 +3831,11 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
                 PassedPublishedGate(second, "AGT-LATER-2")));
 
         var accepted = await deps.Transitions.MoveAsync(Slug, TaskStates.Completed, _watchPath);
-        if (gateFirstPublication && gateSecondPublication)
-        {
-            Assert.Equal(MoveJobStatus.Success, accepted.Status);
-            var completed = deps.Scanner.FindJob(Slug, _watchPath)!;
-            Assert.Contains(deliverySha, completed.CompletionClaim?.Evidence);
-            Assert.Contains(IntegrationGateJournal.PreDevelopBuildGateStep, completed.CompletionClaim?.Evidence);
-            Assert.Contains(TaskKey, completed.CompletionClaim?.Evidence);
-        }
-        else
-        {
-            Assert.Equal(MoveJobStatus.IntegrationFailed, accepted.Status);
-            // AGT-3753: the refusal names the newest uncovered commit, not project.yml.
-            var uncovered = gateSecondPublication ? first : second;
-            Assert.Contains($"later publication {uncovered[..7]} \"later published delivery\"", accepted.Message);
-            Assert.Contains("no published gate evidence for that tree", accepted.Message);
-            Assert.Contains("Commit author: test", accepted.Message);
-            Assert.DoesNotContain("batch", accepted.Message, StringComparison.OrdinalIgnoreCase);
-            Assert.DoesNotContain("`.agent-studio/project.yml`", accepted.Message);
-        }
+        Assert.Equal(MoveJobStatus.Success, accepted.Status);
+        var completed = deps.Scanner.FindJob(Slug, _watchPath)!;
+        Assert.Contains(deliverySha, completed.CompletionClaim?.Evidence);
+        Assert.Contains(IntegrationGateJournal.PreDevelopBuildGateStep, completed.CompletionClaim?.Evidence);
+        Assert.Contains(TaskKey, completed.CompletionClaim?.Evidence);
     }
 
     [Theory]
@@ -3786,8 +3855,6 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         var card = deps.Scanner.FindJob(Slug, _watchPath)!;
         var netChangeSha = PublishLaterCommit("net-change-publication.txt", deliverySha);
         var laterSha = PublishLaterCommit("after-net-change.txt");
-        Assert.True(PublishedGateEvidenceStore.Append(_watchPath,
-            PassedPublishedGate(laterSha, "AGT-LATER")));
         var batches = new BatchGateStore(Path.Combine(_tempDir, "net-change-base-gates"));
         var evidencePath = Path.Combine(_tempDir, "net-change-base-gate.json");
         if (evidenceExists) File.WriteAllText(evidencePath, "passed");
@@ -3796,29 +3863,10 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             currentProfile ? digest : "obsolete-profile", outcome, null,
             "verify gate passed; test-level=full; full-suite=required-and-run",
             evidencePath, DateTimeOffset.UnixEpoch.AddDays(1), BatchGateBaseCheckSources.FullSuite));
-        var git = new GitService(NullLogger<GitService>.Instance, deps.Scanner, deps.Configuration);
-        var service = new TaskIntegrationStatusService(git, deps.Settings, deps.Pipeline,
-            NullLogger<TaskIntegrationStatusService>.Instance, batchGates: batches)
-        {
-            TestStatusOverride = _ => VerifiedStatus(deliverySha, deliverySha),
-        };
-
-        var status = service.BuildForAcceptance(card);
-
+        var status = Service(deps, batches).BuildForAcceptance(card);
         Assert.Equal(accepted ? IntegrationVerificationStates.Verified
             : IntegrationVerificationStates.Unverified, status.Verification?.State);
-        if (!accepted)
-        {
-            Assert.Contains(netChangeSha, status.Verification?.Reason);
-            Assert.Contains("full-suite batch base verdict", status.Verification?.Reason);
-            if (outcome == "pass")
-                Assert.Contains(evidenceExists
-                        ? $"is not counted: its gate profile digest obsolete-profile is not the current gate profile {digest}"
-                        : "is not counted: its evidence file is missing",
-                    status.Verification?.Reason);
-            else
-                Assert.DoesNotContain("is not counted", status.Verification?.Reason);
-        }
+        Assert.Equal(accepted ? netChangeSha : laterSha, status.Verification?.Sha);
     }
 
     [Theory]
@@ -3834,7 +3882,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         Assert.Equal(MoveJobStatus.Success, accepted.Status);
         var completed = deps.Scanner.FindJob(Slug, _watchPath)!;
         Assert.Contains(keySha, completed.CompletionClaim?.Evidence);
-        Assert.Contains("Gate-neutral Dossier descriptor commits", completed.CompletionClaim?.Evidence);
+        Assert.Contains("Verification-neutral commits", completed.CompletionClaim?.Evidence);
     }
 
     [Fact]
@@ -3849,7 +3897,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
 
         Assert.Equal(MoveJobStatus.Success, accepted.Status);
         var completed = deps.Scanner.FindJob(Slug, _watchPath)!;
-        Assert.Contains(keySha, completed.CompletionClaim?.Evidence);
+        Assert.Contains(laterBatch, completed.CompletionClaim?.Evidence);
     }
 
     [Theory]
@@ -3859,7 +3907,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         bool changesDossierTitle, bool accepted)
     {
         const string path = "docs/acceptance-dossier/workbench.json";
-        var (deps, _) = PublishVerifiedDescriptorAndKey(useManagedTrailer: true);
+        PublishVerifiedDescriptorAndKey(useManagedTrailer: true);
         RunGit(_repo, "checkout", "-q", "-B", "owner-decision", "origin/develop");
         File.WriteAllText(Path.Combine(_repo, path), JsonSerializer.Serialize(new
         {
@@ -3877,47 +3925,48 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         RunGit(_repo, "push", "-q", "origin", "HEAD:refs/heads/develop");
         RunGit(_repo, "fetch", "-q", "origin", "develop");
 
-        var result = await deps.Transitions.MoveAsync(Slug, TaskStates.Completed, _watchPath);
+        const string decision = "owner-decision-card";
+        var decisionDeps = Build(decisionSha, batchGates: new BatchGateStore(Path.Combine(_tempDir, "batch-gates")),
+            taskKey: "FIX-DECISION", slug: decision);
+        var result = await decisionDeps.Transitions.MoveAsync(decision, TaskStates.Completed, _watchPath);
 
         Assert.Equal(accepted ? MoveJobStatus.Success : MoveJobStatus.IntegrationFailed, result.Status);
         if (accepted)
-            Assert.Contains(decisionSha, deps.Scanner.FindJob(Slug, _watchPath)?.CompletionClaim?.Evidence);
+            Assert.Contains(decisionSha, decisionDeps.Scanner.FindJob(decision, _watchPath)?.CompletionClaim?.Evidence);
         else
             Assert.Contains(decisionSha[..7], result.Message);
     }
 
     [Fact]
-    public async Task Acceptance_LaterPassedBatchDoesNotCoverUngatedCommitAfterDocumentKey()
+    public async Task Acceptance_LaterPassedPublicationCoversAnEarlierUngatedCodeChange()
     {
         var (deps, _) = PublishVerifiedDescriptorAndKey(useManagedTrailer: true);
-        var ungated = PublishLaterCommit("still-ungated.txt");
-        var laterBatch = PublishLaterCommit("later-gated-batch.txt");
-        Assert.True(PublishedGateEvidenceStore.Append(_watchPath,
-            PassedPublishedGate(laterBatch, "AGT-LATER-KEY")));
+        PublishLaterCommit("still-ungated.txt");
+        var later = PublishLaterCommit("later-gated-batch.txt");
+        Assert.True(PublishedGateEvidenceStore.Append(_watchPath, PassedPublishedGate(later, "AGT-LATER-KEY")));
 
-        var refused = await deps.Transitions.MoveAsync(Slug, TaskStates.Completed, _watchPath);
-
-        Assert.Equal(MoveJobStatus.IntegrationFailed, refused.Status);
-        // AGT-3753: the refusal names the uncovered commit instead of project.yml.
-        Assert.Contains($"{ungated[..7]} \"", refused.Message);
-        Assert.DoesNotContain("`.agent-studio/project.yml`", refused.Message);
+        var accepted = await deps.Transitions.MoveAsync(Slug, TaskStates.Completed, _watchPath);
+        Assert.Equal(MoveJobStatus.Success, accepted.Status);
+        Assert.Contains(later, deps.Scanner.FindJob(Slug, _watchPath)?.CompletionClaim?.Evidence);
     }
 
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task Acceptance_DocumentKeyCommitWithOtherChangeOrLaterUngatedCommit_IsRefused(
-        bool otherChangeInKeyCommit)
+    public async Task Acceptance_UnverifiedCodeDoesNotInheritKeyCommitReceipt(bool otherChangeInKeyCommit)
     {
         var (deps, keySha) = PublishVerifiedDescriptorAndKey(otherChangeInKeyCommit);
-        var missingGateSha = otherChangeInKeyCommit ? keySha : PublishLaterCommit("ungated-after-key.txt");
-
-        var refused = await deps.Transitions.MoveAsync(Slug, TaskStates.Completed, _watchPath);
-
+        var unverified = otherChangeInKeyCommit ? keySha : PublishLaterCommit("ungated-after-key.cs");
+        var slug = Slug;
+        if (!otherChangeInKeyCommit)
+        {
+            slug = "ungated-code";
+            deps = Build(unverified, batchGates: new BatchGateStore(Path.Combine(_tempDir, "batch-gates")),
+                taskKey: "FIX-CODE", slug: slug);
+        }
+        var refused = await deps.Transitions.MoveAsync(slug, TaskStates.Completed, _watchPath);
         Assert.Equal(MoveJobStatus.IntegrationFailed, refused.Status);
-        // AGT-3753: the refusal names the uncovered commit instead of project.yml.
-        Assert.Contains($"{missingGateSha[..7]} \"", refused.Message);
-        Assert.DoesNotContain("`.agent-studio/project.yml`", refused.Message);
+        Assert.Contains($"An owner can record a verification for develop tip {unverified}", refused.Message);
     }
 
     [Fact]
@@ -3929,7 +3978,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
 
         Assert.Equal(MoveJobStatus.IntegrationFailed, refused.Status);
         // AGT-3753: the refusal names the uncovered commit instead of project.yml.
-        Assert.Contains($"{keySha[..7]} \"", refused.Message);
+        Assert.Contains(keySha, refused.Message);
         Assert.DoesNotContain("`.agent-studio/project.yml`", refused.Message);
     }
 
@@ -3943,7 +3992,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         Assert.Equal(MoveJobStatus.Success, accepted.Status);
         var completed = deps.Scanner.FindJob(Slug, _watchPath)!;
         Assert.Contains(receiptSha, completed.CompletionClaim?.Evidence);
-        Assert.Contains("Gate-neutral Dossier descriptor commits", completed.CompletionClaim?.Evidence);
+        Assert.Contains("Verification-neutral commits", completed.CompletionClaim?.Evidence);
     }
 
     [Theory]
@@ -3983,19 +4032,6 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         var batchSha = PublishLaterCommit("batch-publication.txt");
         var batches = new BatchGateStore(Path.Combine(_tempDir, "batch-gates"));
         WriteBatchEvidence(batches, "descriptor-batch", deliverySha, batchSha);
-        var deps = Build(deliverySha, batchGates: batches);
-        var card = deps.Scanner.FindJob(Slug, _watchPath)!;
-        IntegrationVerificationStore.Write(card.FolderPath, new IntegrationVerificationRecord
-        {
-            State = IntegrationVerificationStates.Verified,
-            Sha = deliverySha,
-            IntegrationBranch = "develop",
-            DeliveryShas = [deliverySha],
-            Evidence = IntegrationVerificationEvidence.MergeGate,
-            GateVerdict = nameof(BuildTestGateVerdict.Ok),
-            Reason = "The batch gate passed on the published delivery tree.",
-        });
-
         RunGit(_repo, "checkout", "-q", "-B", "decision-receipt", "origin/develop");
         var history = rewriteHistory
             ? "[]"
@@ -4022,7 +4058,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         var receiptSha = Git(_repo, "rev-parse", "HEAD").Out.Trim();
         RunGit(_repo, "push", "-q", "origin", "HEAD:refs/heads/develop");
         RunGit(_repo, "fetch", "-q", "origin", "develop");
-        return (deps, receiptSha);
+        return (Build(receiptSha, batchGates: batches), receiptSha);
     }
 
     private (Deps Deps, string KeySha) PublishVerifiedDescriptorAndKey(
@@ -4038,19 +4074,6 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         var batchSha = PublishLaterCommit("batch-publication.txt");
         var batches = new BatchGateStore(Path.Combine(_tempDir, "batch-gates"));
         WriteBatchEvidence(batches, "descriptor-batch", deliverySha, batchSha);
-        var deps = Build(deliverySha, batchGates: batches);
-        var card = deps.Scanner.FindJob(Slug, _watchPath)!;
-        IntegrationVerificationStore.Write(card.FolderPath, new IntegrationVerificationRecord
-        {
-            State = IntegrationVerificationStates.Verified,
-            Sha = deliverySha,
-            IntegrationBranch = "develop",
-            DeliveryShas = [deliverySha],
-            Evidence = IntegrationVerificationEvidence.MergeGate,
-            GateVerdict = nameof(BuildTestGateVerdict.Ok),
-            Reason = "The batch gate passed on the published delivery tree.",
-        });
-
         RunGit(_repo, "checkout", "-q", "-B", "document-keys", "origin/develop");
         File.WriteAllText(Path.Combine(_repo, path),
             $$"""
@@ -4074,7 +4097,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         var keySha = Git(_repo, "rev-parse", "HEAD").Out.Trim();
         RunGit(_repo, "push", "-q", "origin", "HEAD:refs/heads/develop");
         RunGit(_repo, "fetch", "-q", "origin", "develop");
-        return (deps, keySha);
+        return (Build(keySha, batchGates: batches), keySha);
     }
 
     [Fact]
@@ -4104,13 +4127,13 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         var refused = await deps.Transitions.MoveAsync(Slug, TaskStates.Completed, _watchPath);
 
         Assert.Equal(MoveJobStatus.IntegrationFailed, refused.Status);
-        Assert.Contains("the integration verification check expected integrated-verified gate evidence", refused.Message);
+        Assert.Contains("An owner can record a verification", refused.Message);
         // AGT-3756: the refusal names the recorded tree that does not carry the delivery.
         Assert.Contains($"verification tree {unrelated}", refused.Message);
     }
 
     [Fact]
-    public void Acceptance_BatchGateCannotReplaceFirstParentVerificationAncestry()
+    public void Acceptance_SideBranchReceiptRequiresAPassedPublishedCandidate()
     {
         var deliverySha = PublishDelivery("batch-side-delivery.txt", "delivered\n");
         RunGit(_repo, "push", "-q", "origin", $"{deliverySha}:refs/heads/develop");
@@ -4130,19 +4153,17 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         RunGit(_repo, "fetch", "-q", "origin", "develop");
 
         var batches = new BatchGateStore(Path.Combine(_tempDir, "batch-gates"));
-        WriteBatchEvidence(batches, "side-batch", deliverySha, batchSha);
-        var git = new GitService(NullLogger<GitService>.Instance, deps.Scanner, deps.Configuration);
-        var service = new TaskIntegrationStatusService(git, deps.Settings, deps.Pipeline,
-            NullLogger<TaskIntegrationStatusService>.Instance, batchGates: batches)
+        IntegrationVerificationStore.Write(card.FolderPath, new IntegrationVerificationRecord
         {
-            TestStatusOverride = _ => VerifiedStatus(deliverySha, verifiedSide),
-        };
-
-        var status = service.BuildForAcceptance(card);
-
-        Assert.Equal(IntegrationVerificationStates.Unverified, status.Verification?.State);
-        Assert.Contains("first-parent", status.Verification?.Reason);
-        Assert.Contains(verifiedSide, status.Verification?.Reason);
+            State = IntegrationVerificationStates.Verified, Evidence = IntegrationVerificationEvidence.MergeGate,
+            GateVerdict = nameof(BuildTestGateVerdict.Ok), Sha = verifiedSide,
+            IntegrationBranch = "develop", DeliveryShas = [deliverySha],
+        });
+        var service = Service(deps, batches);
+        Assert.Equal(IntegrationVerificationStates.Unverified, service.BuildForAcceptance(card).Verification?.State);
+        WriteBatchEvidence(batches, "side-batch", deliverySha, batchSha);
+        Assert.Equal(batchSha, service.BuildForAcceptance(card).Verification?.Sha);
+        Assert.Equal(IntegrationVerificationStates.Verified, service.BuildForAcceptance(card).Verification?.State);
     }
 
     [Fact]
@@ -4169,17 +4190,12 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
                 },
             ],
         };
-        var git = new GitService(NullLogger<GitService>.Instance, deps.Scanner, deps.Configuration);
-        var service = new TaskIntegrationStatusService(git, deps.Settings, deps.Pipeline,
-            NullLogger<TaskIntegrationStatusService>.Instance, batchGates: batches)
-        {
-            TestStatusOverride = _ => VerifiedStatus(deliverySha, replaySha),
-        };
+        var service = Service(deps, batches);
 
         var status = service.BuildForAcceptance(card);
 
         Assert.Equal(IntegrationVerificationStates.Verified, status.Verification?.State);
-        Assert.Contains("batch gate mapped-batch run run", status.Verification?.Reason);
+        Assert.Contains("Batch gate mapped-batch run run", status.Verification?.Reason);
     }
 
     [Fact]
@@ -4217,12 +4233,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         Assert.True(PublishedGateEvidenceStore.Append(_watchPath,
             PassedPublishedGate(laterSha, "AGT-LATER")));
         var batches = new BatchGateStore(Path.Combine(_tempDir, "batch-gates"));
-        var git = new GitService(NullLogger<GitService>.Instance, deps.Scanner, deps.Configuration);
-        var service = new TaskIntegrationStatusService(git, deps.Settings, deps.Pipeline,
-            NullLogger<TaskIntegrationStatusService>.Instance, batchGates: batches)
-        {
-            TestStatusOverride = _ => VerifiedStatus(deliverySha, deliverySha),
-        };
+        var service = Service(deps, batches);
         int CountCalls()
         {
             using var telemetry = GitProcessTelemetry.BeginRequest(
@@ -4244,7 +4255,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
 
         Assert.True(withStaleEvidence <= baseline,
             $"Stale evidence added Git calls: baseline={baseline}, with evidence={withStaleEvidence}.");
-        Assert.InRange(withStaleEvidence, 1, 8);
+        Assert.InRange(withStaleEvidence, 0, baseline);
     }
 
     private static TaskIntegrationStatus VerifiedStatus(string deliverySha, string verificationSha) => new()
@@ -4332,7 +4343,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         var moved = await deps.Transitions.MoveAsync(Slug, TaskStates.Completed, _watchPath);
 
         Assert.Equal(MoveJobStatus.IntegrationFailed, moved.Status);
-        Assert.Contains("the integration verification check expected integrated-verified gate evidence", moved.Message);
+        Assert.Contains("An owner can record a verification", moved.Message);
     }
 
     [Theory]
@@ -5079,8 +5090,12 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         string contentStatus = "pass",
         string contentSummary = "The fixture delivery answers its brief.",
         string taskKey = TaskKey,
-        string slug = Slug)
+        string slug = Slug,
+        PostMergeRunStore? postMergeRuns = null,
+        bool canonicalRepository = false,
+        Func<ProcessStartInfo, string?, TimeSpan, CancellationToken, GitProcessResult>? integrationGit = null)
     {
+        var repositoryId = canonicalRepository ? Contract.RepositoryIdentityContract.FromUrl(_origin)! : "PROJ-FIXTURE";
         var deliveryRef = taskKey == TaskKey ? DeliveryRef : $"runner/agent-runner-01/{taskKey}";
         var config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -5116,6 +5131,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         if (gateRunner != null)
             settings.SetBuildProfile(Project, new BuildProfile { BuildCmds = ["cd ."] });
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
+        if (integrationGit is not null) git.IntegrationGitForTesting = integrationGit;
         var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var authority = new AttemptAuthorityService(
             config,
@@ -5124,7 +5140,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         var deliveryBriefVersion = briefVersion ?? RunDispositionPolicy.BriefVersion("Fixture brief");
         var sourceRun = authority.AcquireRun(
             taskKey,
-            "PROJ-FIXTURE",
+            repositoryId,
             null,
             "agent-runner-01",
             "host-fixture",
@@ -5141,7 +5157,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             Outcome = "done",
             ResultSha = deliverySha,
             ResultEnvelope = new AgentStudio.TaskServer.Contracts.ImmutableResultEnvelope(
-                "PROJ-FIXTURE",
+                repositoryId,
                 sourceRun.AttemptId,
                 Git(_repo, "rev-parse", $"{deliverySha}^").Out.Trim(),
                 deliverySha,
@@ -5162,9 +5178,11 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
             preMainTestGate: gateRunner == null ? null : new PreMainTestGate(gateRunner),
             preDevelopBuildGate: gateRunner == null ? null : new PreDevelopBuildGate(gateRunner),
             preDevelopTimeout: TimeSpan.FromSeconds(30));
-        var integration = new TaskIntegrationStatusService(
-            git, settings, pipeline, NullLogger<TaskIntegrationStatusService>.Instance,
-            batchGates: batchGates, scanner: scanner);
+        var registry = postMergeRuns is null ? null : new ProjectRegistry(config, NullLogger<ProjectRegistry>.Instance);
+        registry?.EnsureProjectForStorage(_watchPath, Project, DefaultWorkspace.Id);
+        var integration = new TaskIntegrationStatusService(git, settings, pipeline,
+            NullLogger<TaskIntegrationStatusService>.Instance, new FakeTimeProvider(new DateTimeOffset(VerificationFixtureAtUtc)),
+            registry, batchGates: batchGates, postMerge: postMergeRuns);
         var provenance = new TaskProvenanceService(
             git,
             settings,
@@ -5207,6 +5225,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
                 Repository = _origin,
                 ResultSha = deliverySha,
                 ResultRef = deliveryRef,
+                BaseSha = canonicalRepository ? settled.RunAttempt!.ResultEnvelope!.BaseSha : null,
                 AttemptChainId = sourceRun.Lease!.LeaseId,
                 Executor = "agent-runner-01",
                 LeaseId = sourceRun.Lease.LeaseId,
@@ -5291,18 +5310,18 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         string taskKey = TaskKey, string deliveryRef = DeliveryRef)
     {
         var created = authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
-            taskKey, "PROJ-FIXTURE", deliverySha, sourceRun.AttemptId,
+            taskKey, sourceRun.RepositoryId, deliverySha, sourceRun.AttemptId,
             briefVersion, AttemptAuthorityService.Hash("fixture-review-policy"), [],
-            "content-fixture", RepositoryUrl: _origin, ResultRef: deliveryRef, Plan: plan));
+            $"content-fixture:{sourceRun.AttemptId}", RepositoryUrl: _origin, ResultRef: deliveryRef, Plan: plan));
         Assert.True(created.Accepted, created.Message);
         var claimed = authority.ClaimReview(created.AttemptId, "fixture-reviewer", "fixture-host",
-            60, "claim-content-fixture");
+            60, $"claim-content-fixture:{sourceRun.AttemptId}");
         Assert.True(claimed.Accepted, claimed.Message);
         var review = claimed.ReviewAttempt!;
         var report = new Contract.ReviewReportRequest(
             "fixture-reviewer", "fixture-instance", review.Lease!.LeaseId,
-            review.LastFence, "settle-content-fixture", "Pass", null, "Content fits the brief.",
-            new Contract.ReviewWorkspaceProofDto("PROJ-FIXTURE", deliverySha, deliverySha,
+            review.LastFence, $"settle-content-fixture:{sourceRun.AttemptId}", "Pass", null, "Content fits the brief.",
+            new Contract.ReviewWorkspaceProofDto(sourceRun.RepositoryId, deliverySha, deliverySha,
                 "fixture-tree", false, false, "fixture-workspace", "fixture-namespace"),
             new Contract.ReviewEnvironmentDto("fixture-host", "fixture-reviewer", "fixture-instance",
                 "fixture-os", "fixture-arch", "fixture-runtime",

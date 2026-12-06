@@ -39,13 +39,27 @@ EXPECTED_VERSION="$expected" node -e '
 const config = JSON.parse(process.argv[1]);
 const builds = Object.entries(config.services)
   .filter(([, service]) => service.build)
-  .map(([name, service]) => ({ name, version: service.build.args?.VERSION }));
-if (builds.length !== 9) {
-  throw new Error(`expected 9 dev builds, found ${builds.length}`);
+  .sort(([left], [right]) => left.localeCompare(right));
+const expectedBuilds = [
+  "agent-host-distributed-dev",
+  "agent-host-integration-distributed-dev",
+  "agent-host-review-distributed-dev",
+  "bootstrap-dev",
+  "credential-manager-dev",
+  "orchestrator-api-dev",
+  "orchestrator-engine-dev",
+  "studio-bff-dev",
+  "task-server-dev",
+  "web-dev",
+];
+const buildNames = builds.map(([name]) => name);
+if (JSON.stringify(buildNames) !== JSON.stringify(expectedBuilds)) {
+  throw new Error(`expected dev builds ${expectedBuilds.join(", ")}, found ${buildNames.join(", ")}`);
 }
-for (const build of builds) {
-  if (build.version !== process.env.EXPECTED_VERSION) {
-    throw new Error(`${build.name} resolved VERSION=${build.version}`);
+for (const [name, service] of builds) {
+  const version = service.build.args?.VERSION;
+  if (version !== process.env.EXPECTED_VERSION) {
+    throw new Error(`${name} resolved VERSION=${version}`);
   }
 }
 ' "$compose_json"

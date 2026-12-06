@@ -18,12 +18,22 @@ responses. The public demo denies these execution routes.
 
 | Method and path | Request | Response |
 |---|---|---|
-| `POST /api/deploy/jobs/claim` | `{ "hostId": "runner_deploy_1" }` | `200` with one `DeployJob`, or `200` with `null` when no job is claimable. A networked caller with a different enrolled host ID gets `403`. |
+| `POST /api/deploy/jobs/claim` | `{ "hostId": "runner_deploy_1" }`, with optional `jobId` | `200` with one `DeployJob`, or `200` with `null` when no matching job is claimable. A networked caller with a different enrolled host ID gets `403`. |
 | `POST /api/deploy/jobs/{project}/{jobId}/log` | `{ "leaseToken": "...", "step": "deploy[0]:static-site", "message": "..." }` | `200` after appending the line to the deploy run; `409` if validation or the claim fails. |
 | `POST /api/deploy/jobs/{project}/{jobId}/renew` | `{ "leaseToken": "..." }` | `200` after extending a live claim by five minutes; `409` for an expired or fenced token. |
 | `POST /api/deploy/jobs/{project}/{jobId}/report` | `{ "leaseToken": "...", "healthy": true, "evidence": "health-ok", "steps": [{ "name": "deploy[0]:static-site", "succeeded": true }] }` | `200` after closing the job and reconciling the run; `409` for a stale token, invalid step sequence, or a job that is no longer claimed. |
 | `GET /api/deploy/hosts/{hostId}/containers` | No body. The caller's enrolled Runner ID must equal `hostId`. | Last successful container template targets on this host, including deployments made before host observation was added. |
 | `POST /api/deploy/hosts/{hostId}/observed-state` | Bounded per-environment Docker state, restart count, crash events and masked crash output. | `200` with the number of accepted observations. The caller's enrolled Runner ID must equal `hostId`. |
+
+A bound runbook claim requires `runbookCapability: "bound-runbook-v1"` and a
+`hostBinary` with `releaseId` and `moduleVersionId`. The job carries
+`runbookScriptPlan` with `requiredCapability` and ordered `scripts` entries
+containing `name` and lowercase SHA-256. Bound jobs leave the legacy
+`runbookSteps` list empty. The server records the binary on each lease and
+validates the script digests in the current lease's `runbookResults` before
+accepting a report. Preflight refusal can report a single failed step with
+`scriptError` of `runbook-script-missing`, `runbook-script-unreadable` or
+`runbook-script-mismatch`. A mismatch includes the observed `scriptSha256`.
 
 When a poll has no deploy job, the host inspects its listed containers and reads
 the last 20 Docker log lines from stdout and stderr. It masks values found in
@@ -40,18 +50,19 @@ whose inspect output cannot be read is reported as `failed`.
 
 ## Run host identity and liveness
 
-An Owner issues a run host identity from Settings > Access > Runner
-enrollments or Hosts > Add host, both with the identity "Run host (deploy)".
-The enrollment code carries only `runner.deploy` and the projects the Owner
-chooses; the claim route skips jobs of other projects, so a code without a
-project deploys nothing. The page prints the host commands: `agent-host
---enroll` saves the runner id (`runner_...`) in `installation.env`, the second
-command copies it into `/etc/agent-runner/deploy.env` as `RUNNER_HOSTNAME`,
-and `agent-runner-deploy.service` claims with that id as its `hostId`. The
-same id, or the host's unique enrollment name, is the `targetHostId` of every
-environment the host serves. The Task
-Server host join token stays coding and review only: it mints a Task Server
-principal, which these routes do not accept.
+On the run host, start `agent-host --request-enrollment <installation-url>
+--name <name> --purpose deploy` with one `--project <id>` for each project.
+Hosts > Add host > Run host prepares the same command. The Owner compares the
+host's code in Studio Access, can narrow the project list, and approves with
+a second factor. The credential carries only `runner.deploy` and the approved
+projects. The claim route skips jobs outside that list. The host writes its
+runner ID (`runner_...`) to `installation.env`. The prepared script copies it
+to `/etc/agent-runner/deploy.env` as `RUNNER_HOSTNAME`, which
+`agent-runner-deploy.service` sends as its `hostId`. Use that ID or the host's
+unique enrollment name as the environment's `targetHostId`. See
+[Enroll a Runner](../../operations/setup/networked-task-server.md#enroll-a-runner).
+Standalone Task Server join tokens create a different principal for coding
+and review. The deploy API authenticates a Studio run host principal.
 
 A run host sends no claim heartbeat. Its contact is its claims, renewals,
 reports and run-target polls: each one stamps the identity's `lastSeenAt`, a
@@ -105,7 +116,9 @@ release snapshot for that tenant.
 Tenant routing on an edge-hosted declaration is refused until the run target
 supports an isolated tenant target.
 
-One host receives one job at a time. A claim is live for five minutes; the host
+One host receives one job at a time. A claim with `jobId` can lease only that
+job and follows the same host, project, and eligibility checks. Omitting
+`jobId` retains the host's normal queue order. A claim is live for five minutes; the host
 renews it every minute while executing. A `409` renewal means the lease was
 lost and cancels execution. The host retries network errors and other HTTP
 failures for up to four minutes after its last successful renewal. A `404`

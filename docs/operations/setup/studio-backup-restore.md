@@ -60,7 +60,7 @@ Archives created before this change may still hold plaintext TOTP seeds and have
 The API's `BackupHostedService` checks once a minute, five minutes after start:
 
 - **Backup** every 6 hours (`Backup__IntervalHours`, `.env` `STUDIO_BACKUP_INTERVAL_HOURS`). A failed run is retried after 30 minutes.
-- **Retention** after every backup: the newest 12 local archives stay (`Backup__RetentionCount`, `STUDIO_BACKUP_RETENTION`). Retention at the off-host target is configured there, because the host has no right to delete there.
+- **Retention** after every backup: keep the newest 12 local archives by default (`Backup__RetentionCount`, `STUDIO_BACKUP_RETENTION`). If the newest still-present archive with a recorded successful restore verification falls outside that count, keep it as one extra local fallback. Once a newer archive passes verification, the next retention run can remove the former fallback if it falls outside the requested count. Retention at the off-host target is configured there, because the host has no right to delete there.
 - **Off-host copy** of every archive and its `.sha256` file before creation completes when a target is configured. A failed copy is reported as failed and retried after 15 minutes, doubling up to six hours.
 - **Restore verification** of the newest good backup once a day (`Backup__VerifyIntervalHours`), and at once when the last verification failed and a newer backup exists. It checks the archive against the checksum recorded at creation, decrypts it, restores every source into an empty staging host below the backup directory with the real restore code, checks every file against the SHA-256 list in the archive, runs `git fsck --connectivity-only` on restored repositories, and deletes the staging host again.
 
@@ -176,6 +176,8 @@ The panel also shows (AGT-3734):
 - **What the last verification shows**: what a verified run proved and what it did not (see [Schedule, retention and verification](#schedule-retention-and-verification)).
 
 Owners and operators read the same state from `GET /api/v1/management/backups` (`no-store`). Operator agents, whose credentials never reach `/api/v1`, read it from `GET /api/operator/backups` or `studio-op backups`; a caller without installation-wide operate permission does not see the target or the key fingerprints, and host paths in its error text read `<path>`. Off-host errors and warning text in that scoped view contain no target detail. In the UI, **Settings > Task Server** offers **Create backup**, **Verify restore**, **Apply retention**, and **Copy off-host**. Preview an action there, then confirm it to run. Settings > Retention covers task and artifact retention and points to these installation controls; it does not list full backup sets. The management commands of `POST /api/v1/management/commands` run the same engine: `backup-create`, `restore-verify` (optional `backupId`), `backup-retention` (optional `retentionCount`) and `backup-upload`. Each needs `dryRun: false` and `confirmation` equal to the kind for a real run; `backup-create` no longer needs maintenance mode. A `backup-retention` run that keeps fewer archives than `Backup__RetentionCount` needs the Owner role; operators may preview it and may apply the configured count.
+
+The retention preview and confirmed run both use the requested count and report the extra restore-verified fallback by ID when one is kept. Each selected removal deletes the local encrypted archive, its checksum file, and the catalogue record.
 
 Before retiring or moving a host, run `backup-create` and wait until the newest backup shows **Copied** in the Installation backups panel. The command result reports whether that archive was copied, whether its copy failed, or whether no target is configured. If the copy failed, keep the host available and retry with `backup-upload`; a locally created archive is not yet safe from host loss.
 
@@ -338,6 +340,29 @@ If a clone fails, `restore.sh` stops before it writes anything; fix the access a
 On a host with Docker, run `bash scripts/monolith-networked-backup-restore.test.sh` from the repository root. `--plan` prints its machine-readable check inventory without Docker. The drill uses two disposable Git remotes and two isolated Compose stacks. It checks the scheduled and manual backup paths, encrypted off-host archive, fresh-host restore, sign-in, secret use, both checkout identities and task storage. It also snapshots the restored attempt authority journal and batch store before startup, then compares those stores after startup for new claims, review attempts and duplicate subject publications. For a running-team run, set `STUDIO_RUNNING_TEAM_SEED_HOOK` to a shell script that seeds work through the disposable source stack's application API, and set `STUDIO_REQUIRE_RUNNING_WORK=1`. The hook receives the source data root, HTTPS URL and Owner cookie jar as arguments. This mode fails when coding, review, batch or publication records are absent, or active work neither resumes nor settles. With `JOB_RESULTS_DIR` set, the drill writes source and restored browser captures, `backup-restore-work-check.json` and `backup-restore-drill.txt`. The work check's `checked` counts show whether any running work was present. Read `cold-host-recovery.json` as fixture timing, not as a measured full container recovery time.
 
 The owner-facing drill entry is `bash scripts/fresh-host-recovery-drill.sh --live` on a Docker host. It runs the same disposable networked rehearsal and reports the archive fetch, offline restore before stack start, and first sign-in. Without `--live`, it runs the local contract checks and the focused .NET restore fixture only.
+
+### Assurance evidence for the Operations warden
+
+The Owner enables the installation warden with a fresh step-up at
+`POST /api/personas/installation/duties/operations-warden/activate`.
+Its Owner-only security and backup receipt reports the most recent recorded
+upload, local archive verification, verified off-host copy and isolated drill
+separately. The host receipt uses the same activation. The warden publishes
+redacted handoffs through the existing operator notice stream.
+
+Operations can publish a read-only evidence inventory at the path configured
+in `Backup:AssuranceReceipts`. Set `schemaVersion` to 1 and provide a `proofs`
+array. Each proof has a stable `id`, `backupId`, `kind` and UTC
+`verifiedAtUtc`. Use `off-host-copy` with `offHostChecksumVerified: true`
+after checking a retrieved archive against its checksum. Use `isolated-restore`
+with `offHostChecksumVerified`, `isolated`, `dataRecovered` and
+`keysRecovered` all true after verifying both data and escrowed key recovery
+in an isolated environment. Publish the inventory atomically and keep it under
+Operations control. Set `complete` to true only when it covers the verification
+history relevant to the installation's age checks. With an unavailable or
+incomplete inventory, absence of a current verified copy or drill is unknown.
+Upload completion and scheduled local archive verification have separate fields.
+The restore-drill goal uses a 30-day limit at the 09:00 Europe/Berlin cutoff.
 
 ### Host-level decisions
 

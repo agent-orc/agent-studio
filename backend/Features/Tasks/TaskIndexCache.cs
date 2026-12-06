@@ -189,8 +189,10 @@ public sealed class TaskIndexCache
     public long StaleHits;
     public long ExternalInvalidations;
     public long MutationInvalidations;
+    internal TaskIndexWork? Work { get; }
     internal long FullRawScans;
     internal long FolderReloads;
+    internal long FolderStampProbes;
     private long _blockingRefreshWaits;
     private string? _firstBlockingRefreshWaitStack;
 
@@ -223,6 +225,7 @@ public sealed class TaskIndexCache
         _incremental = incremental;
         _beforeRefreshGenerationCapture = beforeRefreshGenerationCapture;
         _logger = logger;
+        if (config.GetValue<bool>("TaskIndexCache:ReaderDiagnostics")) Work = new();
         var ttlSec = int.TryParse(config["TaskIndexCache:SafetyTtlSeconds"], out var v) ? v : 30;
         _safetyTtl = incremental ? TimeSpan.MaxValue : TimeSpan.FromSeconds(Math.Max(1, ttlSec));
         var reconcileSec = int.TryParse(config["TaskIndexCache:ReconciliationSeconds"], out var r) ? r : 900;
@@ -292,6 +295,8 @@ public sealed class TaskIndexCache
         var publication = Current();
         return (publication.Live, publication.Archive);
     }
+
+    internal TaskIndexPublication GetSnapshotPublication() => Current();
 
     /// <summary>Background indexers wait for an in-flight folder refresh so
     /// a task event cannot rejoin Git facts against the previous generation.</summary>
@@ -831,26 +836,32 @@ public sealed class TaskIndexCache
     /// </summary>
     public void PublishRoutingFromFolder(string folder, Func<TaskInfo?> read)
     {
-        long observedVersion;
-        lock (_lock) observedVersion = _coreFolderVersions.GetValueOrDefault(folder);
-        var info = read();
         var published = false;
         try
         {
-            lock (_corePublicationLock)
+            while (true)
             {
-                // A later publication, a watcher marker (often the echo of
-                // this very write) or a refresh prune may have moved the
-                // version while this folder was being read. The durable
-                // write has already landed, so skipping would leave the old
-                // routing in the core fact and the board (AGT-3723). Re-read
-                // under the lock: no older result can replace a newer card.
-                bool moved;
-                lock (_lock) moved = _coreFolderVersions.GetValueOrDefault(folder) != observedVersion;
-                if (moved) info = read();
-                if (info is null) return;
-                PublishRoutingMutation(info);
-                published = true;
+                (long Version, TaskInfo? Fact) observed;
+                lock (_lock) observed = (_coreFolderVersions.GetValueOrDefault(folder),
+                    _coreFactsByFolder.GetValueOrDefault(folder));
+                var info = read();
+                lock (_corePublicationLock)
+                {
+                    // A publication or watcher marker can move while the card is
+                    // being read. Check the fact too, since a refresh prunes
+                    // version markers. Retry outside the lock so a read can repair
+                    // legacy metadata without taking a folder lock inside it.
+                    lock (_lock)
+                    {
+                        if (_coreFolderVersions.GetValueOrDefault(folder) != observed.Version
+                            || !ReferenceEquals(_coreFactsByFolder.GetValueOrDefault(folder), observed.Fact))
+                            continue;
+                    }
+                    if (info is null) return;
+                    PublishRoutingMutation(info);
+                    published = true;
+                    return;
+                }
             }
         }
         finally
@@ -990,17 +1001,38 @@ public sealed class TaskIndexCache
         }
     }
 
-    /// <summary>Read and publish under one ordering lock, including watcher reads.</summary>
-    public void PublishCoreFromFolder(string folder, Func<TaskInfo?> read)
+    internal readonly record struct FolderRead(TaskInfo? Info, Action? Repair = null);
+
+    // Order the read with publication. A legacy repair takes the folder lock,
+    // so run it outside this lock and discard the facts read before it.
+    private void PublishFolderRead(Func<FolderRead> read, Action<TaskInfo?> publish)
+    {
+        Action repair;
+        lock (_corePublicationLock)
+        {
+            var result = read();
+            if (result.Repair is null)
+            {
+                publish(result.Info);
+                return;
+            }
+            repair = result.Repair;
+        }
+
+        repair();
+        lock (_corePublicationLock) publish(read().Info);
+    }
+
+    /// <summary>Publish a current folder read, including watcher reads.</summary>
+    internal void PublishCoreFromFolder(string folder, Func<FolderRead> read)
     {
         TaskInfo? previous;
         lock (_lock) _coreFactsByFolder.TryGetValue(folder, out previous);
         var pending = previous is null ? Array.Empty<string>() : BeginCorePublication(previous);
         try
         {
-            lock (_corePublicationLock)
+            PublishFolderRead(read, info =>
             {
-                var info = read();
                 if (info is null) RemoveCoreByFolder(folder);
                 else PublishCore(info);
                 // A later incremental refresh must read this folder even when
@@ -1010,7 +1042,7 @@ public sealed class TaskIndexCache
                     if (_incremental) _pendingFolderPaths.Add(Path.Combine(folder, "task.json"));
                     if (_refreshCompletion is not null) ++_invalidationGen;
                 }
-            }
+            });
         }
         finally { EndCorePublication(pending); }
     }
@@ -1021,16 +1053,15 @@ public sealed class TaskIndexCache
         return () => EndCorePublication(keys);
     }
 
-    public void MoveCoreFromFolder(string sourceFolder, string targetFolder, Func<TaskInfo?> read)
+    internal void MoveCoreFromFolder(string sourceFolder, string targetFolder, Func<FolderRead> read)
     {
         TaskInfo? source;
         lock (_lock) _coreFactsByFolder.TryGetValue(sourceFolder, out source);
         var pending = source is null ? Array.Empty<string>() : BeginCorePublication(source);
         try
         {
-            lock (_corePublicationLock)
+            PublishFolderRead(read, target =>
             {
-                var target = read();
                 // PublishCore replaces the old folder for this task in one
                 // facts publication. Removing first exposed a brief 404.
                 if (target is not null) PublishCore(target, sourceFolder);
@@ -1039,7 +1070,7 @@ public sealed class TaskIndexCache
                     RemoveCoreByFolder(sourceFolder);
                     RemoveCoreByFolder(targetFolder);
                 }
-            }
+            });
         }
         finally { EndCorePublication(pending); }
     }
@@ -1054,11 +1085,7 @@ public sealed class TaskIndexCache
         foreach (var task in facts.Values)
         {
             var limitedId = TaskCoreRecord.Limit(task.Id, 128);
-            AddIdentity(identities, task, task.Id);
-            if (!SameIdentity(task.Key, task.Id))
-                AddIdentity(identities, task, task.Key);
-            if (!SameIdentity(task.TaskKey, task.Id) && !SameIdentity(task.TaskKey, task.Key))
-                AddIdentity(identities, task, task.TaskKey);
+            AddTaskIdentities(identities, task);
             if (!SameIdentity(limitedId, task.Id) && !SameIdentity(limitedId, task.Key)
                 && !SameIdentity(limitedId, task.TaskKey))
                 AddIdentity(identities, task, limitedId);
@@ -1102,6 +1129,15 @@ public sealed class TaskIndexCache
             _coreReferences = references;
             _coreWriteGeneration++;
         }
+    }
+
+    internal static void AddTaskIdentities(Dictionary<string, List<TaskInfo>> identities, TaskInfo task)
+    {
+        AddIdentity(identities, task, task.Id);
+        if (!SameIdentity(task.Key, task.Id))
+            AddIdentity(identities, task, task.Key);
+        if (!SameIdentity(task.TaskKey, task.Id) && !SameIdentity(task.TaskKey, task.Key))
+            AddIdentity(identities, task, task.TaskKey);
     }
 
     private static void AddIdentity(Dictionary<string, List<TaskInfo>> identities, TaskInfo task, string? identity)
@@ -1444,6 +1480,7 @@ public sealed class TaskIndexCache
 
     private void Refresh(TaskCompletionSource<bool> completion, bool background = false)
     {
+        IDisposable? work = null;
         try
         {
             // Every invalidation during this disk walk advances the generation.
@@ -1461,6 +1498,8 @@ public sealed class TaskIndexCache
                 // be captured atomically. Reading them separately allowed a
                 // mutation between the reads to look both included and racy,
                 // forcing an unnecessary second full scan.
+                work = Work?.Begin(!_hasSnapshot ? "cold-publication"
+                    : !_incremental || _enumerateFolders ? "reconciliation" : "targeted-publication");
                 genBefore = _invalidationGen;
                 mutationGenBefore = _requiredMutationGen;
                 coreWriteGenBefore = _coreWriteGeneration;
@@ -1471,6 +1510,7 @@ public sealed class TaskIndexCache
             var fresh = _incremental ? ScanIndexedFolders() : _scanAllJobsRaw();
             refreshTimer.Stop();
             BatchMoveOperationTelemetry.RecordScannerRefresh(refreshTimer.Elapsed);
+            TaskIndexWork.SnapshotRows(fresh.Count);
             var board = new List<TaskInfo>(fresh.Count);
             var archive = new List<TaskInfo>();
             foreach (var job in fresh)
@@ -1642,10 +1682,12 @@ public sealed class TaskIndexCache
             if (push) SchedulePush();
             try { CoreRescanCompleted?.Invoke(coreScanSequence, completedCoreFacts); }
             catch (Exception ex) { _logger.LogWarning(ex, "task-core-rescan-listener-failed"); }
+            work?.Dispose();
             completion.TrySetResult(true);
         }
         catch (Exception ex)
         {
+            work?.Dispose();
             lock (_lock)
             {
                 if (ReferenceEquals(_refreshCompletion, completion))
@@ -1739,6 +1781,8 @@ public sealed class TaskIndexCache
         }
         foreach (var (folder, source) in candidates)
         {
+            TaskIndexWork.FolderRows(1);
+            Interlocked.Increment(ref FolderStampProbes);
             var stamp = _scanner.CaptureFolderStamp(folder);
             if (stamp is null)
             {
@@ -1793,7 +1837,7 @@ public sealed class TaskIndexCache
         }
     }
 
-    private void QueueReconciliation()
+    internal Task QueueReconciliation()
     {
         lock (_lock)
         {
@@ -1801,6 +1845,7 @@ public sealed class TaskIndexCache
             _invalidationGen++;
             _dirty = true;
             StartBackgroundRefreshLocked();
+            return _refreshCompletion!.Task;
         }
     }
 
@@ -1996,6 +2041,30 @@ public sealed class TaskIndexPublication
     public TaskReferenceIndex AutomationReferences { get; }
 
     public long Generation { get; }
+
+    internal IReadOnlyList<TaskInfo> IdentityCandidates(string identity, bool archived)
+    {
+        // The core alias map can be ahead of this publication and orders
+        // duplicates differently. Preserve the partition's encounter order.
+        if (string.IsNullOrWhiteSpace(identity))
+            return archived ? Archive : Live;
+
+        var aliases = archived
+            ? GetOrAddDerived("archive-identities", 0, static publication => BuildAliases(publication.Archive))
+            : GetOrAddDerived("live-identities", 0, static publication => BuildAliases(publication.Live));
+        return aliases.TryGetValue(identity, out var matches) ? matches : [];
+    }
+
+    private static Dictionary<string, ImmutableArray<TaskInfo>> BuildAliases(ImmutableList<TaskInfo> tasks)
+    {
+        TaskIndexWork.SnapshotRows(tasks.Count);
+        var identities = new Dictionary<string, List<TaskInfo>>(tasks.Count * 2, StringComparer.OrdinalIgnoreCase);
+        foreach (var task in tasks)
+            TaskIndexCache.AddTaskIdentities(identities, task);
+
+        return identities.ToDictionary(pair => pair.Key, pair => pair.Value.ToImmutableArray(),
+            StringComparer.OrdinalIgnoreCase);
+    }
 
     internal T GetOrAddDerived<T>(string name, long version, Func<TaskIndexPublication, T> build)
         where T : class

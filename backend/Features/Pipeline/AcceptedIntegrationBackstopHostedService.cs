@@ -93,7 +93,7 @@ public sealed class AcceptedIntegrationBackstopHostedService : BackgroundService
             try
             {
                 var branch = _settings.Get(job.ProjectName).IntegrationBranch;
-                if (AcceptedIntegrationPublishedDeliveryGuard.HasPublishedCurrentAcceptance(job, branch, _git))
+                if (AcceptedIntegrationPublishedDeliveryGuard.HasPublishedCurrentAcceptance(job, branch, _git, polling: true))
                     continue;
                 if (AcceptedIntegrationPublishedDeliveryGuard.CarriesNetChangePublication(job, branch, _git))
                 {
@@ -102,7 +102,7 @@ public sealed class AcceptedIntegrationBackstopHostedService : BackgroundService
                         job.Id, branch);
                     continue;
                 }
-                var lost = AcceptedIntegrationPublishedDeliveryGuard.LostOperatorAcceptance(job, branch, _git);
+                var lost = AcceptedIntegrationPublishedDeliveryGuard.LostOperatorAcceptance(job, branch, _git, polling: true);
                 if (lost is not null)
                 {
                     ReturnTransactionalAcceptToReview(job, "PublishedContainmentLost", lost, null);

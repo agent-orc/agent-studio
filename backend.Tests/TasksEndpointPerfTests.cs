@@ -771,6 +771,7 @@ internal sealed class FakeTokenAggregator : ITokenAggregator
     public ProjectJobTokenDetail? ProjectJobDetail(string projectName, string watchPath, string jobId) => throw new NotImplementedException();
     public TokenSummary LifetimeSummary(string projectName, string watchPath) => throw new NotImplementedException();
     public TokenSummaryAggregate WorkspaceAggregate(IEnumerable<(string Name, string WatchPath)> projects) => throw new NotImplementedException();
+    public TokenSummaryAggregate RefreshWorkspaceAggregate() => throw new NotImplementedException();
     public TokenSummaryAggregate? CachedWorkspaceAggregate() => throw new NotImplementedException();
     public TokenTimeline WorkspaceTimeline(IEnumerable<(string Name, string WatchPath)> projects, int windowHours, int bucketMinutes, DateTime? nowUtc = null) => throw new NotImplementedException();
     public TokenTimeline WorkspaceTimelineRange(IEnumerable<(string Name, string WatchPath)> projects, DateTime fromUtc, DateTime toUtc, int bucketMinutes, WorkspaceBusUsage? workspaceUsage = null) => throw new NotImplementedException();

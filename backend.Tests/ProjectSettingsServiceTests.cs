@@ -34,6 +34,20 @@ public sealed class ProjectSettingsServiceTests : IDisposable
     }
 
     [Fact]
+    public void Status_command_interval_persists_zero_and_can_be_reset()
+    {
+        var settings = Build();
+        Assert.Null(settings.Get("demo").StatusCommandIntervalSeconds);
+
+        settings.SetStatusCommandInterval("demo", 0);
+        Assert.Equal(0, Build().Get("demo").StatusCommandIntervalSeconds);
+        Assert.Throws<ArgumentOutOfRangeException>(() => settings.SetStatusCommandInterval("demo", -1));
+
+        settings.SetStatusCommandInterval("demo", null);
+        Assert.Null(Build().Get("demo").StatusCommandIntervalSeconds);
+    }
+
+    [Fact]
     public void Clearing_last_step_model_override_prunes_empty_parent_maps()
     {
         var svc = Build();
@@ -373,6 +387,20 @@ public sealed class ProjectSettingsServiceTests : IDisposable
         svc.SetIntegrationBranch("runbook", value);
 
         Assert.Equal(string.Empty, svc.Get("runbook").IntegrationBranch);
+    }
+
+    [Fact]
+    public void StackedIntegrationQueue_OptsInWithDefaultWidthAndPersistsOverrides()
+    {
+        var service = Build();
+        Assert.Null(service.Get("runbook").StackedIntegrationQueue);
+        Assert.Equal(new StackedIntegrationQueueSettings(Enabled: true, Width: 4),
+            service.SetStackedIntegrationQueue("runbook", new(Enabled: true)));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            service.SetStackedIntegrationQueue("runbook", new(Enabled: true, Width: 0)));
+        service.SetStackedIntegrationQueue("runbook", new(Enabled: false, Width: 2));
+        Assert.Equal(new StackedIntegrationQueueSettings(Enabled: false, Width: 2),
+            Build().Get("runbook").StackedIntegrationQueue);
     }
 
     [Fact]

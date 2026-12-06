@@ -2,13 +2,15 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
 using AgentStudio.TaskServer.AttemptCredentials;
+using AgentStudio.TaskServer.Contracts.GitHubApp;
 using Microsoft.Data.Sqlite;
+using Microsoft.Extensions.Logging;
 
 namespace AgentStudio.TaskServer;
 
 public sealed record AttemptCredentialIdentity(string HostId, string Role, string SubjectId,
     string AttemptId, string RunnerId, string InstanceId, string LeaseId, long Fence, long Epoch,
-    string StorageMode = "linux-tmpfs");
+    string StorageMode = "linux-tmpfs", string? RepositorySource = null);
 public sealed record AttemptCredentialCapability(string IssuanceId, string Capability, DateTime ExpiresAtUtc);
 public sealed record AttemptCredentialMaterial(string IssuanceId, string Token, string RepositoryId,
     DateTime ExpiresAtUtc, string StorageMode);
@@ -72,7 +74,16 @@ public sealed partial class TaskServerStore
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct))
             throw new TaskServerConflictException("repository-unregistered", "Claimed task has no registered repository.");
-        return (reader.GetString(0), reader.GetString(1));
+        var repositoryUrl = reader.GetString(1);
+        // Older manual clients omit RepositorySource and still receive only
+        // the registered repository's token. Current clients bind the checkout too.
+        if (identity.RepositorySource is { } source
+            && (GitHubRepositoryName.TryParse(repositoryUrl) is not { } registered
+                || !string.Equals(source, registered.CloneUrl, StringComparison.OrdinalIgnoreCase)
+                || GitHubRepositoryName.TryParse(source)?.CloneUrl != source))
+            throw new TaskServerConflictException("credential-repository-mismatch",
+                "The checkout source must match the claimed project's registered GitHub repository.");
+        return (reader.GetString(0), repositoryUrl);
     }
 
     public async Task<AttemptCredentialCapability> CreateAttemptCredentialCapabilityAsync(
@@ -151,11 +162,11 @@ public sealed partial class TaskServerStore
         {
             if (token.ExpiresAtUtc > UtcNow.AddHours(1))
                 throw new InvalidDataException("Issuer expiry exceeds the one-hour backstop.");
-            await roots.WriteAsync("issued-" + issuanceId, token.Value, ct);
             await InWriteTransactionAsync(async (connection, transaction) =>
             {
-                await ValidateCredentialIdentityAsync(connection, transaction, identity, ct);
-                await ExecuteAsync(connection, """
+                if (await ValidateCredentialIdentityAsync(connection, transaction, identity, ct) != (repositoryId, repositoryUrl))
+                    throw new TaskServerConflictException("credential-repository-mismatch", "The registered repository changed during exchange.");
+                var changed = await ExecuteAsync(connection, """
                     UPDATE attempt_credential_issuances
                        SET issued_at = $now, expires_at = $expires,
                            lease_expiry_at = (SELECT expires_at FROM leases WHERE run_id = $run)
@@ -163,6 +174,9 @@ public sealed partial class TaskServerStore
                     """, ct, transaction, ("$now", Iso(UtcNow)),
                     ("$expires", Iso(token.ExpiresAtUtc)), ("$id", issuanceId),
                     ("$run", identity.AttemptId));
+                if (changed != 1)
+                    throw new TaskServerConflictException("credential-already-closed", "The credential was closed during exchange.");
+                await roots.WriteAsync(IssuedRootName(issuanceId, 0), token.Value, ct);
             }, ct);
         }
         catch
@@ -171,7 +185,7 @@ public sealed partial class TaskServerStore
             try { revoked = await issuer.RevokeAsync(token.Value, CancellationToken.None); }
             catch (Exception) { revoked = false; }
             var rootDeleted = true;
-            try { await roots.DeleteAsync("issued-" + issuanceId, CancellationToken.None); }
+            try { await roots.DeleteAsync(IssuedRootName(issuanceId, 0), CancellationToken.None); }
             catch (Exception) { rootDeleted = false; }
             await InWriteTransactionAsync(async (connection, transaction) =>
                 await ExecuteAsync(connection, """
@@ -180,7 +194,7 @@ public sealed partial class TaskServerStore
                            deletion_status = $deletion
                      WHERE issuance_id = $id;
                     """, CancellationToken.None, transaction, ("$now", Iso(UtcNow)),
-                    ("$status", revoked ? "revoked" : "expiry-backstop"),
+                    ("$status", (revoked ? "revoked" : "expiry-backstop") + (rootDeleted ? "" : RootDeletionPendingSuffix)),
                     ("$deletion", rootDeleted ? "no-host-file" : "root-delete-pending"),
                     ("$id", issuanceId)), CancellationToken.None);
             throw;
@@ -194,11 +208,11 @@ public sealed partial class TaskServerStore
         IAttemptRootSecretStore roots, CancellationToken ct)
     {
         RequireWritable();
-        string? closedStatus = null;
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
             var changed = await ExecuteAsync(connection, """
-                UPDATE attempt_credential_issuances SET revoked_at = $now
+                UPDATE attempt_credential_issuances
+                   SET revoked_at = $now, revocation_status = 'explicit-revocation-pending'
                  WHERE issuance_id = $id AND run_id = $run AND lease_id = $lease
                    AND fence = $fence AND epoch = $epoch AND host_id = $host
                    AND role = $role AND subject_id = $subject AND revoked_at IS NULL;
@@ -210,8 +224,8 @@ public sealed partial class TaskServerStore
             if (changed != 1)
             {
                 // SM-11: the server may have revoked it at completion already.
-                closedStatus = Convert.ToString(await ScalarAsync(connection, """
-                    SELECT revocation_status FROM attempt_credential_issuances
+                var closed = await ScalarAsync(connection, """
+                    SELECT 1 FROM attempt_credential_issuances
                      WHERE issuance_id = $id AND run_id = $run AND lease_id = $lease
                        AND fence = $fence AND epoch = $epoch AND host_id = $host
                        AND role = $role AND subject_id = $subject AND revoked_at IS NOT NULL;
@@ -219,26 +233,82 @@ public sealed partial class TaskServerStore
                     ("$run", identity.AttemptId), ("$lease", identity.LeaseId),
                     ("$fence", identity.Fence), ("$epoch", identity.Epoch),
                     ("$host", identity.HostId), ("$role", identity.Role),
-                    ("$subject", identity.SubjectId)), CultureInfo.InvariantCulture);
-                if (closedStatus is null)
+                    ("$subject", identity.SubjectId));
+                if (closed is null)
                     throw new TaskServerConflictException("credential-already-closed", "Attempt credential is not active for this identity.");
             }
         }, ct);
-        if (closedStatus is not null)
-            return new AttemptCredentialReceipt(issuanceId, closedStatus, "host-receipt-pending", UtcNow);
-        var token = await roots.ReadAsync("issued-" + issuanceId, CancellationToken.None);
-        bool revoked;
-        try { revoked = token is not null && await issuer.RevokeAsync(token, CancellationToken.None); }
-        catch (Exception) { revoked = false; }
-        var status = revoked ? "revoked" : "expiry-backstop";
-        await roots.DeleteAsync("issued-" + issuanceId, CancellationToken.None);
+        return await ResumeAttemptCredentialCleanupAsync(issuanceId, issuer, roots);
+    }
+
+    // Keep issuer outcome durable before deleting the root. Host deletion receipts
+    // use deletion_status independently, so they cannot hide unfinished root cleanup.
+    private const string RootDeletionPendingSuffix = "-root-delete-pending";
+
+    private static string IssuedRootName(string issuanceId, int slot)
+        => slot == 0 ? "issued-" + issuanceId : "issued-" + issuanceId + "-renewal";
+
+    private async Task<AttemptCredentialReceipt> ResumeAttemptCredentialCleanupAsync(
+        string issuanceId, IRepositoryTokenIssuer issuer, IAttemptRootSecretStore roots)
+    {
+        string? status = null, deletion = null;
+        var issued = false;
+        var rootSlot = 0;
         await InWriteTransactionAsync(async (connection, transaction) =>
-            await ExecuteAsync(connection, """
-                UPDATE attempt_credential_issuances
-                   SET revocation_status = $status, deletion_status = 'host-receipt-pending'
-                 WHERE issuance_id = $id;
-                """, CancellationToken.None, transaction, ("$status", status), ("$id", issuanceId)), CancellationToken.None);
-        return new AttemptCredentialReceipt(issuanceId, status, "host-receipt-pending", UtcNow);
+        {
+            await using var command = Command(connection, """
+                SELECT revocation_status, deletion_status, issued_at, root_slot
+                  FROM attempt_credential_issuances WHERE issuance_id = $id AND revoked_at IS NOT NULL;
+                """, transaction, ("$id", issuanceId));
+            await using var reader = await command.ExecuteReaderAsync(CancellationToken.None);
+            if (!await reader.ReadAsync(CancellationToken.None))
+                throw new TaskServerConflictException("credential-already-closed", "Credential revocation intent is missing.");
+            status = reader.IsDBNull(0) ? null : reader.GetString(0);
+            deletion = reader.IsDBNull(1) ? null : reader.GetString(1);
+            issued = !reader.IsDBNull(2);
+            rootSlot = reader.GetInt32(3);
+        }, CancellationToken.None);
+
+        // Null is the legacy explicit-revoke intent, written before phase tracking.
+        if (status is null or "revocation-pending" or "explicit-revocation-pending")
+        {
+            var token = await roots.ReadAsync(IssuedRootName(issuanceId, rootSlot), CancellationToken.None);
+            var retiredToken = await roots.ReadAsync(IssuedRootName(issuanceId, 1 - rootSlot), CancellationToken.None);
+            var revoked = token is not null && await TryRevokeTokenAsync(token, issuer);
+            if (retiredToken is not null && retiredToken != token)
+                await TryRevokeTokenAsync(retiredToken, issuer);
+            var outcome = token is null && !issued ? "not-issued"
+                : revoked ? status == "revocation-pending" ? "revoked-at-completion" : "revoked"
+                : "expiry-backstop";
+            status = outcome + RootDeletionPendingSuffix;
+            await InWriteTransactionAsync(async (connection, transaction) =>
+                await ExecuteAsync(connection, """
+                    UPDATE attempt_credential_issuances SET revocation_status = $status WHERE issuance_id = $id;
+                    """, CancellationToken.None, transaction, ("$status", status), ("$id", issuanceId)), CancellationToken.None);
+        }
+
+        // Also resume root-delete-pending recorded by the existing exchange failure path.
+        if (status!.EndsWith(RootDeletionPendingSuffix, StringComparison.Ordinal) || deletion == "root-delete-pending")
+        {
+            await roots.DeleteAsync(IssuedRootName(issuanceId, rootSlot), CancellationToken.None);
+            await roots.DeleteAsync(IssuedRootName(issuanceId, 1 - rootSlot), CancellationToken.None);
+            if (status.EndsWith(RootDeletionPendingSuffix, StringComparison.Ordinal))
+                status = status[..^RootDeletionPendingSuffix.Length];
+            await InWriteTransactionAsync(async (connection, transaction) =>
+                await ExecuteAsync(connection, """
+                    UPDATE attempt_credential_issuances
+                       SET revocation_status = $status,
+                           deletion_status = CASE WHEN deletion_status = 'root-delete-pending' THEN 'no-host-file'
+                                                  ELSE COALESCE(deletion_status, 'host-receipt-pending') END
+                     WHERE issuance_id = $id;
+                    """, CancellationToken.None, transaction, ("$status", status), ("$id", issuanceId)), CancellationToken.None);
+            // Read the actual host receipt, which may have arrived during external cleanup.
+            await InWriteTransactionAsync(async (connection, transaction) =>
+                deletion = Convert.ToString(await ScalarAsync(connection,
+                    "SELECT deletion_status FROM attempt_credential_issuances WHERE issuance_id = $id;",
+                    CancellationToken.None, transaction, ("$id", issuanceId)), CultureInfo.InvariantCulture), CancellationToken.None);
+        }
+        return new AttemptCredentialReceipt(issuanceId, status, deletion ?? "host-receipt-pending", UtcNow);
     }
 
     public async Task<AttemptCredentialReceipt> RecordAttemptCredentialDeletionAsync(
@@ -286,8 +356,14 @@ public sealed partial class TaskServerStore
                 SELECT i.issuance_id
                   FROM attempt_credential_issuances i
                   LEFT JOIN leases l ON l.run_id = i.run_id AND l.lease_id = i.lease_id
-                 WHERE i.revoked_at IS NULL
-                   AND (l.run_id IS NULL OR l.status NOT IN ('active', 'process-unknown'));
+                 WHERE (i.revoked_at IS NULL
+                        AND (l.run_id IS NULL OR l.status NOT IN ('active', 'process-unknown')))
+                    OR (i.revoked_at IS NOT NULL
+                        AND (i.revocation_status IS NULL
+                             OR i.revocation_status IN ('revocation-pending', 'explicit-revocation-pending')
+                             OR i.revocation_status LIKE '%-root-delete-pending'
+                             OR i.deletion_status = 'root-delete-pending'))
+                 ORDER BY i.rowid;
                 """, transaction))
             await using (var reader = await command.ExecuteReaderAsync(ct))
                 while (await reader.ReadAsync(ct)) finished.Add(reader.GetString(0));
@@ -298,23 +374,18 @@ public sealed partial class TaskServerStore
                      WHERE issuance_id = $id AND revoked_at IS NULL;
                     """, ct, transaction, ("$now", Iso(UtcNow)), ("$id", issuance));
         }, ct);
+        var failures = new List<Exception>();
         foreach (var issuance in finished)
         {
-            var token = await roots.ReadAsync("issued-" + issuance, CancellationToken.None);
-            bool revoked;
-            try { revoked = token is not null && await issuer.RevokeAsync(token, CancellationToken.None); }
-            catch (Exception) { revoked = false; }
-            await roots.DeleteAsync("issued-" + issuance, CancellationToken.None);
-            await InWriteTransactionAsync(async (connection, transaction) =>
-                await ExecuteAsync(connection, """
-                    UPDATE attempt_credential_issuances
-                       SET revocation_status = $status,
-                           deletion_status = COALESCE(deletion_status, 'host-receipt-pending')
-                     WHERE issuance_id = $id;
-                    """, CancellationToken.None, transaction,
-                    ("$status", token is null ? "not-issued" : revoked ? "revoked-at-completion" : "expiry-backstop"),
-                    ("$id", issuance)), CancellationToken.None);
+            try { await ResumeAttemptCredentialCleanupAsync(issuance, issuer, roots); }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                failures.Add(new InvalidOperationException(
+                    $"Attempt credential cleanup remains pending for issuance '{issuance}'.", ex));
+            }
         }
+        if (failures.Count > 0)
+            throw new AggregateException("Attempt credential cleanup remains pending; retrying next sweep.", failures);
         return finished.Count;
     }
 
@@ -346,32 +417,79 @@ public sealed partial class TaskServerStore
                 throw new TaskServerConflictException("lease-not-renewed", "Renew the attempt lease before refreshing the credential.");
         }, ct);
         var token = await issuer.IssueReadAsync(repositoryId, repositoryUrl, ct);
+        string? oldToken = null, displacedToken = null;
+        var nextSlot = 0;
+        var leaseExpiry = "";
         try
         {
             if (token.ExpiresAtUtc > UtcNow.AddHours(1))
                 throw new InvalidDataException("Issuer expiry exceeds the one-hour backstop.");
             await InWriteTransactionAsync(async (connection, transaction) =>
             {
-                await ValidateCredentialIdentityAsync(connection, transaction, identity, ct);
-                var changed = await ExecuteAsync(connection, """
+                if (await ValidateCredentialIdentityAsync(connection, transaction, identity, ct) != (repositoryId, repositoryUrl))
+                    throw new TaskServerConflictException("credential-repository-mismatch", "The registered repository changed during renewal.");
+                leaseExpiry = Iso((await ReadLeaseAsync(connection, transaction, identity.AttemptId, ct))!.ExpiresAt);
+                var selectedSlot = await ScalarAsync(connection, """
                     UPDATE attempt_credential_issuances
-                       SET issued_at = $now, expires_at = $expires, lease_expiry_at = $leaseExpiry
-                     WHERE issuance_id = $id AND revoked_at IS NULL AND lease_expiry_at = $previous;
+                       SET issued_at = $now, expires_at = $expires, lease_expiry_at = $leaseExpiry,
+                           root_slot = 1 - root_slot
+                     WHERE issuance_id = $id AND revoked_at IS NULL AND lease_expiry_at = $previous
+                    RETURNING root_slot;
                     """, ct, transaction, ("$now", Iso(UtcNow)),
-                    ("$expires", Iso(token.ExpiresAtUtc)), ("$leaseExpiry", Iso((await ReadLeaseAsync(connection, transaction, identity.AttemptId, ct))!.ExpiresAt)),
+                    ("$expires", Iso(token.ExpiresAtUtc)), ("$leaseExpiry", leaseExpiry),
                     ("$id", issuanceId), ("$previous", Iso(previousLeaseExpiry)));
-                if (changed != 1)
+                if (selectedSlot is null)
                     throw new TaskServerConflictException("credential-renewal-race", "Another renewal changed this issuance.");
+                nextSlot = Convert.ToInt32(selectedSlot, CultureInfo.InvariantCulture);
+                // Stage in the inactive root. SQLite selects it only on commit, so a rollback
+                // or restart before commit leaves the previous root available for use and cleanup.
+                var nextRoot = IssuedRootName(issuanceId, nextSlot);
+                oldToken = await roots.ReadAsync(IssuedRootName(issuanceId, 1 - nextSlot), ct);
+                displacedToken = await roots.ReadAsync(nextRoot, ct);
+                await roots.WriteAsync(nextRoot, token.Value, ct);
             }, ct);
-            var oldToken = await roots.ReadAsync("issued-" + issuanceId, ct);
-            await roots.WriteAsync("issued-" + issuanceId, token.Value, ct);
-            if (oldToken is not null) await issuer.RevokeAsync(oldToken, ct);
         }
         catch
         {
-            await issuer.RevokeAsync(token.Value, CancellationToken.None);
+            await TryRevokeTokenAsync(token.Value, issuer);
             throw;
         }
+
+        if (displacedToken is not null && displacedToken != oldToken)
+            await TryRevokeTokenAsync(displacedToken, issuer);
+        if (oldToken is not null && await TryRevokeTokenAsync(oldToken, issuer))
+        {
+            try
+            {
+                await InWriteTransactionAsync(async (connection, transaction) =>
+                {
+                    // The next renewal or teardown may already own this slot.
+                    if (await ScalarAsync(connection, """
+                        SELECT 1 FROM attempt_credential_issuances
+                         WHERE issuance_id = $id AND root_slot = $slot AND lease_expiry_at = $leaseExpiry
+                           AND revoked_at IS NULL;
+                        """, CancellationToken.None, transaction, ("$id", issuanceId),
+                        ("$slot", nextSlot), ("$leaseExpiry", leaseExpiry)) is not null)
+                    {
+                        var retiredRoot = IssuedRootName(issuanceId, 1 - nextSlot);
+                        if (await roots.ReadAsync(retiredRoot, CancellationToken.None) == oldToken)
+                            await roots.DeleteAsync(retiredRoot, CancellationToken.None);
+                    }
+                }, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                // The committed token can be delivered. Teardown can retry both root deletions.
+                _logger?.LogWarning("Retired attempt credential root cleanup pending for {IssuanceId}: {ErrorType}",
+                    issuanceId, ex.GetType().Name);
+            }
+        }
         return new AttemptCredentialMaterial(issuanceId, token.Value, repositoryId, token.ExpiresAtUtc, identity.StorageMode);
+    }
+
+    private static async Task<bool> TryRevokeTokenAsync(string token, IRepositoryTokenIssuer issuer)
+    {
+        try { return await issuer.RevokeAsync(token, CancellationToken.None); }
+        catch (Exception) { return false; /* The issuer's one-hour expiry bounds an unavailable revoke. */ }
     }
 }

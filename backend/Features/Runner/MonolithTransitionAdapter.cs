@@ -1,3 +1,4 @@
+using Contract = AgentStudio.TaskServer.Contracts;
 using AgentStudio.TaskServer.Contracts.BatchGate;
 using AgentStudio.Pipeline;
 using AgentStudio.OrchestrationDecisions;
@@ -9,9 +10,61 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static TimeSpan? ReviewLeaseRecoveryDelay(int retriesSpent, int retryBudget,
+        bool previouslyExpired, IReadOnlyList<TimeSpan> retryBackoff)
+        => ReviewLeaseExpiryPolicy.RecoveryDelay(retriesSpent, retryBudget, previouslyExpired, retryBackoff);
+
+    internal static bool IsInstallationAssignment(string creationSource)
+        => AssignmentCardPolicy.IsAssignment(creationSource);
+
+    internal static bool AssignmentAllowsLane(string creationSource, string targetState)
+        => AssignmentCardPolicy.AllowsLane(creationSource, targetState);
+
+    internal static int AssignmentOutputLimit(long tokens, decimal usd, long inputTokens,
+        decimal inputUsd, decimal outputUsdPerMillion, int maximumOutput)
+        => AssignmentCardPolicy.OutputLimit(tokens, usd, inputTokens, inputUsd, outputUsdPerMillion, maximumOutput);
+
+    internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
+        => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
+
+    internal static Contract.ReviewCapabilityBlockerDto DescribeReviewCapabilityBlocker(
+        string attemptId, string taskKey, DateTime since, IReadOnlyList<string> missing)
+        => ReviewCapabilityBlockerPolicy.Describe(attemptId, taskKey, since, missing);
+
+    internal static string ReviewCapabilityBlockerReason(IReadOnlyList<string> missing)
+        => ReviewCapabilityBlockerPolicy.Reason(missing);
+
+    internal static bool AutomaticAcceptancePermits(int autonomyLevel)
+        => AutomaticAcceptancePolicy.Permits(autonomyLevel);
+
+    public static Contract.ReviewReportRequest ReviewMeasurements(
+        Contract.ReviewReportRequest request, Contract.ReviewPlanDto? plan)
+        => ReviewMeasurementPolicy.NormalizeReport(request, plan);
+
+    internal static bool ReviewPlanReaderMayBuild(
+        ReviewPlanReaderHold hold, int readerVersion, string? inputRevision)
+        => ReviewPlanCompatibilityPolicy.MayBuild(hold, readerVersion, inputRevision);
+
     public static bool MayClaimMergeCheck(bool integration, int regularActive, int integrationActive, int regularSlots)
         => MergeCheckAdmissionPolicy.MayClaim(integration, regularActive, integrationActive, regularSlots);
     public static int MergeCheckQueuePriority(bool integration) => MergeCheckAdmissionPolicy.Priority(integration);
+    public static bool PostMergeHostHasCapacity(int occupiedSlots, int slots, double? load, double maxLoad)
+        => PostMergeSchedulingPolicy.CodingHostHasCapacity(occupiedSlots, slots, load, maxLoad);
+    public static bool PostMergeMayClaimWindow(bool grantLive, bool ownsGrant, bool mayRecover, bool mayReplace,
+        bool codingHasCapacity, bool mayObserveAndPlace)
+        => PostMergeSchedulingPolicy.MayClaimWindow(grantLive, ownsGrant, mayRecover, mayReplace,
+            codingHasCapacity, mayObserveAndPlace);
+    public static bool PostMergeCustodyMayWrite(string? owner, long fence, string currentOwner,
+        long currentFence, DateTimeOffset expires, DateTimeOffset now, bool acquiring, bool settling = false)
+        => PostMergeCustodyPolicy.MayWrite(owner, fence, currentOwner, currentFence, expires, now, acquiring, settling);
+    public static bool PostMergeCustodyMayRecover(string owner, long fence, string currentOwner, long currentFence)
+        => PostMergeCustodyPolicy.MayRecover(owner, fence, currentOwner, currentFence);
+    public static bool PostMergeCustodyMayReplace(DateTimeOffset started, string kind,
+        DateTimeOffset? expires, DateTimeOffset now)
+        => PostMergeCustodyPolicy.MayReplace(started, kind, expires, now);
+    public static bool PostMergeCustodyNeedsVerdict(string status) => PostMergeCustodyPolicy.NeedsVerdict(status);
+    public static bool PostMergeCustodyAdvancesWindow(string status, string kind)
+        => PostMergeCustodyPolicy.AdvancesWindow(status, kind);
 
     public static bool PostMergeDeadlineReached(DateTimeOffset? opened, int minutes, DateTimeOffset now)
         => PostMergeSchedulingPolicy.DeadlineReached(opened, minutes, now);
@@ -24,6 +77,14 @@ public static class MonolithTransitionAdapter
         => PostMergeSchedulingPolicy.MayShareGateLane(active, candidate);
     public static int PostMergeQueuePriority(string? kind) => PostMergeSchedulingPolicy.QueuePriority(kind);
 
+    public static MachineBlockerDisposition ResolveIntegrationBlocker(IntegrationResolutionFacts facts)
+        => IntegrationBlockerPolicy.Resolve(facts);
+
+    public static MachineBlockerDisposition ResolveVerificationBlocker(VerificationResolutionFacts facts)
+        => IntegrationBlockerPolicy.Verification(facts);
+
+    public static bool IsVerificationBlocker(string reason) => IntegrationBlockerPolicy.IsVerificationBlocker(reason);
+
     public static bool MayWaitForIntegration(IntegrationBlockerFacts facts)
         => IntegrationBlockerPolicy.MayWait(facts);
 
@@ -34,14 +95,31 @@ public static class MonolithTransitionAdapter
 
     public static IntegrationConflictAction IntegrationConflictRound(string outcome, int used, int maximum)
         => IntegrationConflictPolicy.Round(outcome, used, maximum);
+    public static QueuedConflictPrecheckAction QueuedConflictPrecheck(QueuedConflictPrecheckFacts facts)
+        => IntegrationConflictPolicy.Precheck(facts);
     public static bool IntegrationConflictRetry(bool deliveryChanged, bool targetChanged, bool pathsChanged)
         => IntegrationConflictPolicy.MayRetry(deliveryChanged, targetChanged, pathsChanged);
-    public static bool IntegrationConflictAdmission(string card, string target, DateTimeOffset at,
+    public static IReadOnlyList<string> IntegrationConflictReservationPaths(IReadOnlyList<string> paths,
+        IReadOnlySet<string>? registeredPaths = null)
+        => IntegrationConflictPolicy.ReservationPaths(paths, registeredPaths);
+    public static IEnumerable<IntegrationRecoveryReservation> IntegrationConflictBlockers(string card, string target, DateTimeOffset at, DateTimeOffset now,
         IReadOnlyList<string>? paths, IReadOnlyList<IntegrationRecoveryReservation> reservations)
-        => IntegrationConflictPolicy.MayIntegrate(card, target, at, paths, reservations);
+        => IntegrationConflictPolicy.BlockingReservations(card, target, at, now, paths, reservations);
     public static DateTimeOffset IntegrationConflictOrder(string card, string target, DateTimeOffset at,
         IReadOnlyList<IntegrationRecoveryReservation> reservations)
         => IntegrationConflictPolicy.OrderAt(card, target, at, reservations);
+    public static IntegrationQueuePlacement IntegrationQueuePlace(string card, bool holdsConflictReservation,
+        IntegrationRedDevelopFacts redDevelop)
+        => IntegrationQueuePriorityPolicy.Place(card, holdsConflictReservation, redDevelop);
+    public static int IntegrationQueueRank(IntegrationQueueClass placement, bool redRepairWaiting)
+        => IntegrationQueuePriorityPolicy.Rank(placement, redRepairWaiting);
+
+    internal static ConflictClaimAction ClaimIntegrationConflict(ConflictOwner? owner, ConflictOwner claimant,
+        bool previousAttemptRetired, bool hasPublication, bool usesRecordedResolution)
+        => IntegrationConflictPolicy.Claim(owner, claimant, previousAttemptRetired, hasPublication, usesRecordedResolution);
+
+    internal static bool OwnsIntegrationConflict(ConflictOwner? owner, string cardId, string attemptId, long fence)
+        => IntegrationConflictPolicy.Owns(owner, cardId, attemptId, fence);
 
     public static int DispatchWaveOrder(int requested, int allocated, string? wave)
         => DispatchWavePolicy.InitialOrder(requested, allocated, wave);
@@ -114,6 +192,16 @@ public static class MonolithTransitionAdapter
         => EngineDeliveryIntegrationPolicy.IsPublishedOutcome(integrationOutcome);
 
     public static TransitionDecision Decide(TransitionFacts facts) => TransitionDecisionPolicy.Decide(facts);
+    public static FailureRecoveryAction FailureRecovery(FailureRecoveryFacts facts)
+        => FailureRecoveryPolicy.Decide(facts);
+
+    public static bool ConfirmedRedHandoff(bool red, bool currentReceipt, bool namedTest, bool sameTipFailure,
+        bool provenRegression, bool existingRepair)
+        => RedDevelopRepairPolicy.ConfirmedHandoff(red, currentReceipt, namedTest, sameTipFailure,
+            provenRegression, existingRepair);
+
+    public static string RedRepairDraftLane => RedDevelopRepairPolicy.DraftLane;
+
     public static string RedRepairCreationLane => RedDevelopRepairPolicy.CreationLane;
     public static RedTestModelRung SharedRedRepairRung(RedTestModelRung requested, IEnumerable<RedTestModelRung> active)
         => RedDevelopRepairPolicy.SharedRepairRung(requested, active);
@@ -175,9 +263,7 @@ public static class MonolithTransitionAdapter
         => ReviewFindingMergePolicy.BlockingFingerprints(findings);
     public static IReadOnlyList<string> BlockingReviewFindingKeys(
         IEnumerable<ReviewVerdictDto> verdicts)
-        => BlockingReviewFindingKeys(verdicts.Select(item => new ReviewFollowUpFinding(
-            item.Aspect, item.Status, item.Summary, item.EvidenceChecked,
-            item.Missing, item.Classification)));
+        => BlockingReviewFindingKeys(verdicts.SelectMany(ReviewFollowUpFinding.FromVerdict));
     public static OperatorSweepDecision Sweep(string sweep, OperatorSweepTrigger? trigger, OperatorSweepGuardFacts facts)
         => OperatorSweepPolicy.Decide(sweep, trigger, facts);
 
@@ -204,6 +290,15 @@ public static class MonolithTransitionAdapter
         bool hasSettledResultEnvelope, string? reviewOutcome, ReviewPlanDto? reviewPlan,
         IReadOnlyList<ReviewVerdictDto> verdicts)
         => RemoteDeliveryIntegrationPolicy.Decide(hasSettledResultEnvelope, reviewOutcome, reviewPlan, verdicts);
+
+    public static bool RemoteDeliveryEngineAdmits(TransitionAction? action)
+        => RemoteDeliveryIntegrationPolicy.AdmitsEngineTransition(action?.ToString());
+
+    public static string? RemoteDeliveryReplayRefusal(RemoteDeliveryReplayAdmissionFacts facts)
+        => RemoteDeliveryIntegrationPolicy.ReplayRefusal(facts);
+
+    public static string ExplainRemoteDeliveryReplayRefusal(string code)
+        => RemoteDeliveryIntegrationPolicy.ExplainReplayRefusal(code);
 
     public static ReviewRoundBudgetDecision ReviewRoundBudget(
         ReviewRoundBudgetLedger ledger, string attemptId, IEnumerable<string> blockedAspects,
@@ -486,6 +581,25 @@ public static class MonolithTransitionAdapter
     /// <summary>The AI Operator decision while the <c>OperatorDecision</c> switch selects Monolith.</summary>
     public static AiOperatorDecision Operator(AiOperatorDecisionPayload payload) => AiOperatorDecisionPolicy.Decide(payload);
 
+    internal static string? CapacityTrialPressure(double? load, double? localLimit, string? gate, double stopLimit)
+        => CapacityTrialPolicy.PressureRefusal(load, localLimit, gate, stopLimit);
+
+    internal static string? CapacityTrialStop(CapacityTrialStopFacts facts)
+        => CapacityTrialPolicy.StopReason(facts);
+
+    internal static string CapacityTrialThroughput(CapacityTrialComparison? comparison, string workloadMix,
+        DateTimeOffset started, DateTimeOffset? stopped)
+        => CapacityTrialPolicy.Assess(comparison, workloadMix, started, stopped);
+
+    internal static OperatorAdmissionDecision OperatorAdmission(OperatorAdmissionFacts facts)
+        => OperatorAdmissionPolicy.Decide(facts);
+
+    internal static string? ConfirmExactOperatorChange(OperatorExactChangeFacts facts)
+        => OperatorAdmissionPolicy.ConfirmExactChange(facts);
+
+    internal static OperatorReviewScore OperatorFamilyReview(IReadOnlyList<OperatorReviewCase> cases, DateTimeOffset now)
+        => OperatorAdmissionPolicy.Review(cases, now);
+
     /// <summary>A measured loop boundary, without selecting a terminal action.</summary>
     public static LoopExhaustionSignalV1? LoopSignal(string id, int count, int limit,
         string window, string attempt, IReadOnlyList<string> candidates)
@@ -595,6 +709,9 @@ public static class MonolithTransitionAdapter
     public static string? GateEnvironmentRetryPolicyOperatorReplayRefusal(GateEnvironmentRetryFacts facts)
         => GateEnvironmentRetryPolicy.OperatorReplayRefusal(facts);
 
+    public static bool GateEnvironmentRetryPolicyShouldReplayOomKill(string? terminationSignal, bool alreadyReplayed)
+        => GateEnvironmentRetryPolicy.ShouldReplayOomKill(terminationSignal, alreadyReplayed);
+
     public static string GateEnvironmentRetryPolicyParkedReason(int attempts, string integrationBranch, string? gateReason)
         => GateEnvironmentRetryPolicy.ParkedReason(attempts, integrationBranch, gateReason);
 
@@ -612,6 +729,12 @@ public static class MonolithTransitionAdapter
 
     public static string? ReviewFollowUpPolicyExtractFindingSection(string? reportBody)
         => ReviewFollowUpPolicy.ExtractFindingSection(reportBody);
+
+    public static bool ReviewCheckoutFailedOnHost(string? classification, string? failedHost, string claimingHost)
+        => ReviewCheckoutRetryPolicy.FailedOnHost(classification, failedHost, claimingHost);
+
+    public static bool ReviewCheckoutRetryExcludesHost(DateTime? lastFailureOnHostAt, DateTime? checkoutReadProbeIssuedAt)
+        => ReviewCheckoutRetryPolicy.ExcludesHost(lastFailureOnHostAt, checkoutReadProbeIssuedAt);
 
     public static ReviewInfrastructureRepeatDiagnosis? ReviewInfrastructureRepeatPolicyDiagnose(IReadOnlyList<ReviewInfrastructureAttemptFact> chainOldestFirst, string? plannedIntegrationRef)
         => ReviewInfrastructureRepeatPolicy.Diagnose(chainOldestFirst, plannedIntegrationRef);

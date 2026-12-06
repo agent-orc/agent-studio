@@ -105,12 +105,18 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
             factory.Services.GetRequiredService<AttemptAuthorityService>().GetRun(attempt.AttemptId)!.State);
     }
 
-    [Fact]
-    public async Task Edited_prompt_offers_completion_and_decision_endpoint_discards_it()
+    [Theory]
+    [InlineData("accept", TaskStates.AutoReview, false)]
+    [InlineData("starting-point", TaskStates.Ready, false)]
+    [InlineData("discard", TaskStates.Ready, false)]
+    [InlineData("discard", TaskStates.Escalated, true)]
+    public async Task Edited_prompt_offers_current_completed_delivery_for_decision(
+        string choice, string targetLane, bool replaceCurrentAttempt)
     {
         await using var factory = BuildFactory();
         using var client = Client(factory);
-        var (taskKey, attempt) = Claim(factory, "AGT-OLDER-BRIEF");
+        var (taskKey, attempt) = Claim(factory, "AGT-OLDER-BRIEF", referenceKey: "AGT-4429");
+        Assert.NotEqual(taskKey, Current(factory, "AGT-OLDER-BRIEF").TaskKey);
         var original = attempt.BriefVersion;
         var promptEdit = await client.PutAsJsonAsync(
             $"/api/tasks/AGT-OLDER-BRIEF/files/prompt.md?watchPath={Uri.EscapeDataString(WatchPath)}",
@@ -133,13 +139,55 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
             await completion.Content.ReadAsStringAsync());
         var parked = Current(factory, "AGT-OLDER-BRIEF");
         Assert.Equal(TaskStates.Escalated, parked.State);
-        Assert.Equal("pending", OlderBriefDeliveryStore.Read(parked.FolderPath)?.Status);
+        var offer = Assert.IsType<OlderBriefDeliveryOffer>(OlderBriefDeliveryStore.Read(parked.FolderPath));
+        Assert.Equal("pending", offer.Status);
+        var projection = await client.GetFromJsonAsync<JsonElement>($"/api/attempts/tasks/{taskKey}");
+        var currentRun = projection.GetProperty("currentRunAttempt");
+        Assert.Equal(offer.AttemptId, currentRun.GetProperty("attemptId").GetString());
+        Assert.Equal("completed", currentRun.GetProperty("state").GetString());
+        Assert.NotNull(offer.ResultRef);
+        Assert.NotNull(offer.ResultSha);
 
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        var replacement = replaceCurrentAttempt
+            ? authority.AcquireRun(taskKey, "repo", null, "runner-b", "host-b", 120, "replacement")
+            : null;
         var decision = await client.PostAsJsonAsync(
-            $"/api/tasks/AGT-OLDER-BRIEF/older-brief-delivery/decision?watchPath={Uri.EscapeDataString(WatchPath)}",
-            new { decision = "discard" });
-        Assert.Equal(HttpStatusCode.OK, decision.StatusCode);
-        Assert.Equal(TaskStates.Ready, Current(factory, "AGT-OLDER-BRIEF").State);
+            $"/api/tasks/{taskKey}/older-brief-delivery/decision?watchPath={Uri.EscapeDataString(WatchPath)}",
+            new { decision = choice });
+        if (replaceCurrentAttempt)
+        {
+            Assert.Equal(HttpStatusCode.Conflict, decision.StatusCode);
+            var body = await decision.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal(offer.AttemptId, body.GetProperty("offeredAttemptId").GetString());
+            Assert.Equal("completed", body.GetProperty("offeredAttemptState").GetString());
+            Assert.Equal(replacement!.RunAttempt!.AttemptId, body.GetProperty("currentAttemptId").GetString());
+            Assert.Equal("leased", body.GetProperty("currentAttemptState").GetString());
+            Assert.Equal(targetLane, Current(factory, "AGT-OLDER-BRIEF").State);
+            Assert.Equal("pending", OlderBriefDeliveryStore.Read(parked.FolderPath)?.Status);
+            return;
+        }
+        Assert.True(decision.StatusCode == HttpStatusCode.OK, await decision.Content.ReadAsStringAsync());
+        var decided = Current(factory, "AGT-OLDER-BRIEF");
+        Assert.Equal(targetLane, decided.State);
+        Assert.Equal(choice, OlderBriefDeliveryStore.Read(decided.FolderPath)?.Status);
+        var continuation = AgentStudio.Runner.ContinuationBaseStore.Read(decided.FolderPath);
+        if (choice == "starting-point")
+        {
+            Assert.Equal(offer.ResultRef, continuation?.Ref);
+            Assert.Equal(offer.ResultSha, continuation?.CommitSha);
+        }
+        else
+        {
+            Assert.Null(continuation);
+        }
+        if (choice == "accept")
+            Assert.Equal(attempt.AttemptId, AgentStudio.Pipeline.ReviewSubjectStore.Read(decided.FolderPath)?.RunAttemptId);
+
+        var replay = await client.PostAsJsonAsync("/api/runner/completion", DeliveredCompletion(taskKey, attempt));
+        Assert.True(replay.StatusCode == HttpStatusCode.OK, await replay.Content.ReadAsStringAsync());
+        Assert.Equal(targetLane, Current(factory, "AGT-OLDER-BRIEF").State);
+        Assert.Equal(choice, OlderBriefDeliveryStore.Read(decided.FolderPath)?.Status);
     }
 
     [Fact]
@@ -214,18 +262,19 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
         }).Blocked);
     }
 
-    private (string TaskKey, RunAttemptDto Attempt) Claim(WebApplicationFactory<Program> factory, string id)
+    private (string TaskKey, RunAttemptDto Attempt) Claim(WebApplicationFactory<Program> factory, string id, string? referenceKey = null)
     {
         var folder = Path.Combine(WatchPath, TaskStates.Progress, id);
         Directory.CreateDirectory(folder);
         File.WriteAllText(Path.Combine(folder, "task.json"), JsonSerializer.Serialize(new
         {
-            id, title = "Disposition fixture", state = TaskStates.Progress, order = 1, agent = "codex",
+            id, key = referenceKey, title = "Disposition fixture", state = TaskStates.Progress, order = 1, agent = "codex",
         }));
         File.WriteAllText(Path.Combine(folder, "prompt.md"), "Original brief");
         File.WriteAllText(Path.Combine(folder, "status.md"), "Result: pending.");
         factory.Services.GetRequiredService<TaskIndexCache>().ForceRefresh();
-        var taskKey = Current(factory, id).TaskKey;
+        var card = Current(factory, id);
+        var taskKey = card.Key ?? card.TaskKey;
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
         var claim = authority.AcquireRun(taskKey, "repo", null, "runner-a", "host-a", 120,
             "claim-" + id, briefVersion: BriefVersionStore.ReadOrCreate(folder));

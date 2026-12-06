@@ -9,12 +9,32 @@ using AgentStudio.Git;
 using AgentStudio.Runner;
 using AgentStudio.Host;
 using AgentStudio.Diagnostics;
+using AgentStudio.Shared;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Primitives;
 using System.Net.Http.Json;
 
 namespace AgentStudio.Projects;
 
 public static class ProjectOperatorDashboardEndpoints
 {
+    private sealed record PlacementClaimsResponse(IReadOnlyList<PlacementShadowReceipt>? Receipts, string? ProjectId);
+
+    private static async Task<T?> ReadPlacementAuthorityAsync<T>(HttpClient client, string route,
+        CancellationToken deadline, CancellationToken requestAborted) where T : class
+    {
+        try
+        {
+            return await client.GetFromJsonAsync<T>(route, deadline);
+        }
+        catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException or System.Text.Json.JsonException)
+            && !requestAborted.IsCancellationRequested)
+        {
+            SilentCatch.Warn(ex, "Work placement: Task Server evidence unavailable");
+            return null;
+        }
+    }
+
     public static void MapProjectOperatorDashboardEndpoints(this WebApplication app)
     {
         app.MapProjectIntegrationConflictEndpoints();
@@ -44,6 +64,97 @@ public static class ProjectOperatorDashboardEndpoints
             return context.Request.Headers.IfNoneMatch.ToString() == tag
                 ? Results.StatusCode(StatusCodes.Status304NotModified)
                 : Results.Ok(response);
+        });
+
+        app.MapGet("/api/v1/operations/structure/execution", IResult (
+            HttpContext context, string? project, ProjectRegistry projects, StructureSnapshotService structure) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            // Visibility is evaluated on every read, including older frames and project filters.
+            var visibility = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            bool Visible(string id)
+            {
+                if (!visibility.TryGetValue(id, out var allowed))
+                    visibility[id] = allowed = ProjectAccessAuthorization.AllowsTasks(context, [id], IamPermissions.ProjectRead, projects);
+                return allowed;
+            }
+
+            string? projectId = null;
+            if (!string.IsNullOrWhiteSpace(project))
+            {
+                var record = projects.FindByIdOrDisplayName(project);
+                if (record is null || !Visible(record.Id)) return Results.NotFound();
+                projectId = record.Id;
+            }
+            return Results.Ok(structure.ReadExecution(projectId, Visible));
+        });
+
+        app.MapGet("/api/v1/operations/structure/work-placement", async Task<IResult> (
+            HttpContext context, string? project, string? host, ProjectRegistry projects, ProjectSettingsService projectSettings,
+            StructureSnapshotService structure, IConfiguration configuration, ClaimedGateCanaryLedger canary,
+            GateSlotUsageTracker gateSlots, IHttpClientFactory clients, TimeProvider clock, CancellationToken ct) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            var read = await structure.ReadAsync(null, null, ct);
+            if (read.Response is not { } response)
+                return Results.Problem(read.Error ?? "Structure is unavailable.", statusCode: 503);
+            var inputs = await structure.InputsAsync(ct);
+            var remote = TaskServerPlaneProxy.IsConfigured(configuration);
+            var mode = GateTransportSelectionPolicy.Mode(configuration, remote);
+            var canaryProjects = GateTransportSelectionPolicy.CanaryProjects(configuration);
+            var passed = canary.Passed;
+            bool UsesClaimedGate(string? name) => GateTransportSelectionPolicy.Decide(mode, "merge-into-develop-build-gate",
+                name, canaryProjects, passed).Route == GateTransportRoute.Claimed;
+            var locations = projects.List().Where(item => !item.Archived)
+                .OrderBy(item => item.DisplayName, StringComparer.OrdinalIgnoreCase)
+                .Select(item => new WorkPlacementProject(item.Id, item.DisplayName,
+                    ProjectExecutionPolicy.ResolveExecutionLocation(projectSettings.Get(item.DisplayName)),
+                    UsesClaimedGate(item.DisplayName))).ToArray();
+            var sshSlots = gateSlots.ReportedOrLocalSnapshot();
+            var settings = new WorkPlacementSettings(mode, UsesClaimedGate(null),
+                ClaimedBatchGateRunner.Mode(configuration) == ClaimedBatchGateRunner.ExecutionMode,
+                sshSlots.Total, SecurityProfiles.IsLocal(configuration), null, null,
+                !string.IsNullOrWhiteSpace(inputs.Context.Installation?.GateSshHost), SshBusy: sshSlots.Busy);
+            var now = clock.GetUtcNow().UtcDateTime;
+            var placement = WorkPlacementProjection.Prepare(response, inputs.Hosts, inputs.Context.Studio?.MachineId,
+                locations, project, settings, now, host);
+            if (!remote)
+                return Results.Ok(placement.Build(settings, null));
+
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            deadline.CancelAfter(TimeSpan.FromSeconds(4));
+            using var client = clients.CreateClient(TaskServerPlaneProxy.ClientName);
+            var modesRead = ReadPlacementAuthorityAsync<WorkPlacementModesDto>(client,
+                "/api/v1/management/work-placement-modes", deadline.Token, ct);
+            var accountsRead = ReadPlacementAuthorityAsync<ProviderAccountBindingDto[]>(client,
+                "/api/v1/management/provider-account-bindings", deadline.Token, ct);
+            var claimsRead = Task.FromResult<PlacementClaimsResponse?>(null);
+            if (placement.Coding.Length > 0 && placement.Project is { } selectedProject)
+            {
+                var route = QueryHelpers.AddQueryString("/api/v1/hosts/placement-shadow",
+                    new Dictionary<string, StringValues>
+                    {
+                        ["projectId"] = selectedProject.Id,
+                        ["projectName"] = selectedProject.Name,
+                        ["runnerIds"] = placement.Coding.Select(report => report.RunnerId).Distinct(StringComparer.Ordinal).ToArray(),
+                        ["observedSince"] = $"{placement.ClaimObservationStart:O}",
+                        ["observedThrough"] = $"{now:O}",
+                    });
+                claimsRead = ReadPlacementAuthorityAsync<PlacementClaimsResponse>(client, route, deadline.Token, ct);
+            }
+            await Task.WhenAll(modesRead, accountsRead, claimsRead);
+            var modes = await modesRead;
+            var claims = await claimsRead;
+            return Results.Ok(placement.Build(settings with
+            {
+                PlacementMode = modes?.DynamicPlacementMode,
+                GateAdmissionMode = modes?.GateAdmissionMode,
+                AttemptCredentialCanary = modes?.AttemptCredentialCanaryEnabled,
+                PlacementCanaryHosts = modes?.DynamicPlacementCanaryHostIds,
+                PlacementCanaryProjectId = modes?.DynamicPlacementCanaryProjectId,
+                GateCanaryHosts = modes?.GateGrantCanaryHostIds,
+                AccountAwareAdmission = modes?.AccountAwareAdmission,
+            }, new(await accountsRead, claims?.Receipts, claims?.ProjectId)));
         });
 
         app.MapGet("/api/v1/operations/structure/library", async (StructureLibraryService library,
@@ -211,7 +322,8 @@ public static class ProjectOperatorDashboardEndpoints
             if (DeployClaimRefusal(context, request.HostId, configuration, security) is { } refused) return refused;
             // F4: a run host deploys only the projects its credential is bound to.
             var job = environments.Claim(request.HostId, requireVerifiedRelease: true,
-                project => RunnerProjectBinding.Allows(context, project, projects));
+                project => RunnerProjectBinding.Allows(context, project, projects), jobId: request.JobId,
+                runbookCapability: request.RunbookCapability, hostBinary: request.HostBinary);
             runHosts.RecordContact(RunnerCredential(context, configuration, security),
                 job is null ? DeployHostContact.Poll : DeployHostContact.Claim);
             var endpoint = TelemetryEndpoints.RequestEndpoint(context);

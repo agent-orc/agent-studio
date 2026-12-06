@@ -6,9 +6,7 @@ using Microsoft.Extensions.Logging;
 namespace AgentStudio.OrchestratorEngine;
 
 /// <summary>
-/// Liveness signal for a process with no HTTP surface and no filesystem access
-/// (orchestrator-engine is a pure Task Server API client - see
-/// <c>EngineContractTests.Engine_project_is_a_pure_contract_api_client</c>).
+/// Liveness signal for the headless orchestration engine, which has no HTTP surface.
 /// Accepting a loopback TCP connection is the entire contract: <c>--health-check</c>
 /// (<see cref="EngineHealthProbe"/>) treats a successful connect as live.
 ///

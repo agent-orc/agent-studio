@@ -43,6 +43,9 @@ public sealed record MergeBaseDiffMaterial(
         "-c", "color.ui=never",
     ];
 
+    internal static string[] ChangedFileArguments(string baseSha, string headSha)
+        => [.. PinnedConfiguration, "diff", "--name-only", "--find-renames", "--no-color", baseSha, headSha];
+
     /// <summary>
     /// Computes the material in <paramref name="repositoryPath"/>, which must
     /// contain both commits. <c>--full-index</c> keeps the index lines free of
@@ -66,7 +69,7 @@ public sealed record MergeBaseDiffMaterial(
         var totalFiles = 0;
         var names = await ProcessRunner.RunAsync(
             "git",
-            [.. PinnedConfiguration, "diff", "--name-only", "--find-renames", "--no-color", baseSha, headSha],
+            ChangedFileArguments(baseSha, headSha),
             repositoryPath,
             onStdOut: line =>
             {

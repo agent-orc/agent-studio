@@ -169,10 +169,12 @@ profile (see [monolith hosted services](../../system/architecture/monolith-hoste
 | Resources | `GET|POST /api/v1/workspaces`, `GET|POST /api/v1/projects`, `GET|POST /api/v1/projects/{projectId}/tasks`, `GET|PUT /api/v1/projects/{projectId}/tasks/{taskIdentity}`, `GET .../attempts`, `GET .../history?after=` |
 | Orchestrator contexts | `GET|PUT|POST /api/v1/orchestrator-contexts/projects/{projectIdentity}[/tasks/{taskIdentity}][/turns]`, `POST .../legacy-import` |
 | Hosts | `GET|PUT /api/v1/hosts/{hostId}/runtime-capacity`, `GET|PUT /api/v1/hosts/{hostId}/project-policy` |
-| Runners | `GET /api/v1/runners`, `PUT /api/v1/runners/{runnerId}`, `PUT .../capabilities`, `POST .../capability-failures`, `POST .../reports`, `POST .../claims`, `PUT .../outbox-status`, `POST .../review-claims` |
+| Runners | `GET /api/v1/runners`, `PUT /api/v1/runners/{runnerId}`, `PUT .../capabilities`, `POST .../capability-failures`, `POST .../reports`, `POST .../claims`, `PUT .../outbox-status`, `POST .../review-claims`, `POST .../clean-context/terminal` |
 | Permits | `POST /api/v1/work-permits/{permitId}/accept` |
+| Gate and post-work claims | `POST /api/v1/gates/claims`, `POST /api/v1/post-work/claims` |
 | Runs | `POST /api/v1/runs/{runId}/reconcile`, `POST .../post-steps/{stepExecutionId}/claim`, `.../complete`, `POST .../lease/renew`, `.../lease/release`, `POST .../result-finalization`, `POST .../completion`, `GET|PUT .../result-handoff`, `GET|POST .../events`, `GET|POST .../artifacts`, `GET .../artifacts/{artifactId}/content` |
 | Reviews | `POST /api/v1/reviews/subjects`, `GET /api/v1/reviews/subjects/{subjectId}`, `GET /api/v1/reviews/attempts/{attemptId}`, `POST .../lease/renew`, `.../report`, `.../cleanup` |
+| Publication | `GET /api/v1/integrations?taskId={taskId}`, `POST /api/v1/integrations/claims`, `POST /api/v1/integrations/{integrationId}/lease/renew`, `POST /api/v1/integrations/{integrationId}/report` |
 | Orchestration | `GET|PUT /api/v1/orchestration/projects/{projectId}/flow-definition`, `GET|POST /api/v1/orchestration/runs`, `GET /api/v1/orchestration/runs/{runId}`, `POST /api/v1/orchestration/claims`, `POST .../lease/renew`, `.../lease/release`, `.../stages/complete` |
 | Management | `GET /api/v1/management/status`, `/outboxes`, `/hosts`, `/audit`, `/invariants`, `/remote-hosts`, `/provider-refusals`, `/migrations/legacy/reports`, `/migrations/legacy/reports/{migrationId}`, `PUT /mode`, `POST /prepare-shutdown`, `/backups`, `/restore`, `/attempts/{runId}/resolve-unknown`, `/remote-hosts/{hostId}/operator-drain`, `/remote-hosts/{hostId}/automatic-drain/clear`, `/migrations/legacy/inventory`, `/migrations/legacy/import` |
 | Retention management | `GET|PUT /api/v1/management/retention/policy`, `GET|PUT|DELETE .../policy/projects/{projectId}`, `POST .../plan`, `POST .../apply`, `GET .../runs[/{id}]`, `GET|POST .../archive/{taskId}`, `POST .../archive/{taskId}/restore` |
@@ -180,6 +182,68 @@ profile (see [monolith hosted services](../../system/architecture/monolith-hoste
 
 Modes are `Normal`, `Draining`, `ReadOnly`, `Maintenance`
 (`contracts/TaskServer.Contracts/ManagementContracts.cs`).
+
+#### Publication executor credentials
+
+Configure the publication executor with its own Runner credential bound to the
+`integration` role. Compose provisions this binding through
+[`BOOTSTRAP_INTEGRATION_RUNNER_ID` and its matching token](../../operations/setup/task-server.md#configuration-and-health).
+Use `runs:claim` to claim an integration command and `runs:write` to renew its
+lease or report its result. All three POST routes require the request body's
+`runnerId` to match the Runner credential's bound identity. A credential with a
+different resolved role receives HTTP 403 with `runner-role-mismatch`. The
+role check still admits legacy bound credentials whose role cannot be resolved,
+subject to the same scope and executor checks.
+
+A claim requires an active executor instance advertising
+`integration-executor`. On installations that require host project policy,
+including the one-box stack, grant that host access to the project in
+**Execution hosts** before it can claim a command. Renewals and new reports
+must carry the current publication lease ID, executor instance, and fence.
+
+#### Allocation acknowledgement for claims
+
+On a host with a `physicalReservation` profile, read
+`GET /api/v1/hosts/{hostId}/runtime-capacity` using the role host ID. Sibling
+hosts receive the physical parent's `allocationVersion` and `physicalHostId`.
+After the executor applies that allocation, send its exact version as the JSON
+field `runtimeCapacityAppliedVersion` on each new coding claim, work-permit
+acceptance, review claim, gate claim and post-work claim. Author-check work
+uses the post-work claim route. The version to acknowledge is
+`allocationVersion`; the settings update uses the separate `version` field.
+
+An absent or mismatched acknowledgement prevents a fresh reservation. Coding
+claims report `allocation-version-mismatch` in `placementReason`, and review
+and gate claims report it in `admissionReason` when allocation is the blocking
+check. A new permit acceptance returns HTTP 409 for this conflict. Post-work
+claim eligibility also requires the exact version. Refresh and apply the new
+allocation before retrying a fresh claim. Existing fenced reservations retain
+their original charge, including across a ceiling reduction.
+
+#### Runner clean-context lifecycle lookup
+
+`POST /api/v1/runners/{runnerId}/clean-context/terminal` is a read-only
+lookup on the standalone Task Server. It requires a Runner principal with
+`runs:write` bound to the route's exact runner ID.
+
+Send a JSON array of up to 512 SHA-256 task-key hashes as strings, using
+lowercase hex. Hash the UTF-8 task key after trimming whitespace, using the
+canonical key issued in the claim and preserving its case. The server validates
+each string as 64 ASCII hexadecimal characters and compares hashes
+case-sensitively.
+
+HTTP 200 returns a JSON array of distinct matching hashes in unspecified order.
+A match requires a completed or archived card and a recorded run for that runner.
+An empty array is valid in either direction. An omitted hash gives no lifecycle
+information and does not authorize immediate terminal cleanup. The response
+contains hashes only.
+
+A well-formed array that exceeds the limit or contains an invalid hash returns
+HTTP 400 with `clean-context-hashes-invalid`. Missing or invalid credentials
+return HTTP 401. Insufficient scope returns HTTP 403 with `insufficient-scope`.
+A principal that is not a Runner, or whose bound runner ID differs from the
+route ID, receives HTTP 403 with `runner-identity-mismatch` when the scope check
+passes.
 
 #### Provider-refusal fleet rollup
 
@@ -212,6 +276,7 @@ bodies, credentials, and raw provider frames are never included.
 `GET /api/v1/protocol`, `POST /api/v1/protocol/compatibility`,
 `PUT /api/v1/runners/{runnerId}`,
 `POST|PUT /api/v1/runners/{runnerId}/capabilities`,
+[`PUT /api/v1/runners/{runnerId}/checkout-read-probe`](../../system/contracts/review-plane.md#checkout-access-for-codex-aspects),
 `POST /api/v1/runners/{runnerId}/capability-failures`,
 `PUT /api/v1/runners/{runnerId}/outbox-status`,
 `POST /api/v1/runners/{runnerId}/review-claims`,

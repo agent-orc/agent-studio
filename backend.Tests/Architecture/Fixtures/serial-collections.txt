@@ -15,6 +15,7 @@
 collection ProcessEnvironmentSerialCollection its members write process environment variables that every host booting at the same time would read as configuration.
 member ProcessEnvironmentSerialCollection ConnectorLaunchEnvironmentTests
 member ProcessEnvironmentSerialCollection BuildTestGateRunnerBehaviorTests
+member ProcessEnvironmentSerialCollection HostGateSourceCacheTests
 
 collection RemoteRunnerSerialCollection real git child processes and server/API scheduling failed under parallel load; retain isolation until a base comparison proves parallel execution safe.
 member RemoteRunnerSerialCollection RemoteRunnerEndToEndTests
@@ -51,7 +52,6 @@ member IamAuthorizationBurstCollection IamHandlerAccessTests
 
 process-start backend.Tests/TempRootBootstrap.cs the module initializer removes the launcher's listener configuration once, before any test runs.
 
-environment-baseline backend.Tests/BackendCrashSurfaceTests.cs 2
 environment-baseline backend.Tests/CliContextConventionsTests.cs 4
 environment-baseline backend.Tests/PtySessionEnvironmentTests.cs 4
 
@@ -60,3 +60,13 @@ member PersistedBoardRestartCollection PersistedBoardReadTests
 
 collection OperationsTelemetryApiCollection its HTTP test temporarily uses the production Git read warning mode for Deploy's existing declaration reader, which changes a process-wide guard setting.
 member OperationsTelemetryApiCollection OperationsTelemetryApiTests
+
+collection ProductStartupFixtureCollection its test measures the wall-clock start of the production start path on a 1500-card fixture against a baseline taken in the same run; under hundreds of parallel test hosts on the gate host the fixed start missed its 60s deadline though it starts in 12 to 18s alone (AGT-4244).
+member ProductStartupFixtureCollection ProductStartupFixtureTests
+
+# AGT-4236: benchmark the shared suite instance root without concurrent host starts.
+collection InstanceStartupMeasurementCollection measures instance siblings without concurrent host creation or cleanup
+member InstanceStartupMeasurementCollection BatchGateHostStartupCostTests
+
+collection InstanceRetentionCollection sweeps the process-wide suite state and temporarily replaces its ancestors with links; concurrent host fixtures must not access that state
+member InstanceRetentionCollection HostInstanceRetentionTests

@@ -46,10 +46,16 @@ public static class CompletedLaneAuditEndpoints
         });
 
         app.MapGet("/api/audits/{runId}",
-            (string runId, AuditRunStore store) =>
+            (string runId, HttpContext context, AuditRunStore store, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             var status = store.Get(runId);
-            return status == null ? Results.NotFound() : Results.Ok(status);
+            if (status is null) return Results.NotFound();
+            if (!ProjectAccessAuthorization.AllowsTasks(context, [status.ProjectId],
+                    IamPermissions.ProjectRead, projects))
+                return Results.Json(
+                    new { error = "project-scope-denied", message = "This account is not a member of the requested project." },
+                    statusCode: StatusCodes.Status403Forbidden);
+            return Results.Ok(status);
         });
 
         // AGT-2202: accepted-but-not-integrated listing. Re-derives the live git
@@ -57,8 +63,21 @@ public static class CompletedLaneAuditEndpoints
         // integrationpending, self-heals resolved ones, and returns the ones
         // whose work is still not in develop.
         app.MapGet("/api/projects/{projectId}/completed-lane/integration-pending",
-            (string projectId, CompletedLaneAuditService audit) =>
-                Results.Ok(audit.ListIntegrationPending(projectId)));
+            (string projectId, HttpContext context, ProjectRegistry projects,
+                TaskScannerService scanner, CompletedLaneAuditService audit) =>
+            {
+                var watchPaths = context.Request.Query["watchPath"];
+                if (watchPaths.Count > 1) return TaskEndpointHelpers.ProjectSelectorConflict();
+
+                var selection = TaskEndpointHelpers.ResolveTaskProject(
+                    projects, scanner, projectId, watchPaths.FirstOrDefault(), allowLegacyProjectAlias: true);
+                if (selection.Error is { } error) return error;
+
+                var project = selection.Project!;
+                if (!ProjectAccessAuthorization.AllowsTasks(context, [project.Id], IamPermissions.ProjectRead, projects))
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                return Results.Ok(audit.ListIntegrationPending(project));
+            });
 
         // Read-only legacy inventory. Historical claims without a recorded
         // brief/content receipt stay visible for operator re-check; this route

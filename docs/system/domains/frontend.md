@@ -62,10 +62,11 @@ rejects growth against the checked-in baseline.
 `frontend/src/app/features/studio-shell/services/theme-token-sets.ts` supplies
 palette families with both light and dark variants. The default family is
 `studio-default`: its two empty override maps use the existing library CSS
-unchanged. Appearance also offers three opt-in preview families from AGT-4070,
-AGT-4071 and AGT-4072: `preview-1` (calm and dense), `preview-2` (editorial),
-and `preview-3` (workbench). Each has a description and both themes. Only roles
-with current token consumers are mapped; page structure stays unchanged.
+unchanged. Appearance offers four opt-in families. AGT-4070, AGT-4071 and
+AGT-4072 provide `preview-1` (calm and dense), `preview-2` (editorial) and
+`preview-3` (workbench). The AGT-4148 synthesis, `preview-4`, applies
+hairline surfaces, rounded controls and monospace record keys to the shell,
+board, card detail and Operations. Each family supports both themes.
 This checkout has no hosted font assets, so previews use the supplied system
 fallbacks rather than fetching fonts. Contrast corrections live in the preview
 maps and their text/surface matrix is covered by unit and browser tests.
@@ -201,6 +202,10 @@ a picker below 760 px, keeping the checklist at the top of the content area.
 The root app initializes `ThemeService` before authentication so the auth gate
 uses the same saved or system-resolved light and dark tokens as Studio.
 
+Lane card titles are buttons. Enter or Space opens the focused task. In windowed
+lanes, arrow and paging keys move focus between titles. Tab reaches the card's
+other controls, and Shift+F10 opens its task actions menu.
+
 ## Manual task creation
 
 The create dialog resolves the selected project's `cliDefault` and
@@ -249,6 +254,7 @@ stylesheet. Angular counts 1 kB as 1,000 bytes.
 |---|---|---:|---:|---:|
 | 11 November 2026 (AGT-3745), before | `develop` at `3c3f72609` | 2,100,405 B | 2,050 kB | 2,102 kB |
 | 11 November 2026 (AGT-3745), after | AGT-3745 delivery | 1,922,039 B | 1,980 kB | 2,114 kB |
+| 28 November 2026 (AGT-4272) | Direction 4 synthesis | 1,998,675 B | 2,060 kB | 2,114 kB |
 
 The rule: `maximumWarning` sits about 3 % and `maximumError` about 10 %
 above the last measured initial total. Ordinary growth from several
@@ -273,7 +279,8 @@ feature's `lazy.ts`, and keep services and model helpers that eager code needs
 in `runtime.ts` or `index.ts`. Verify the view loads in Playwright after
 splitting it.
 
-The board shell, columns, and cards stay eager. Workspace settings and the
+The board shell, columns, and cards stay eager. Tab actions, the filter panel,
+the dossier board and the welcome view load at their use sites. Workspace settings and the
 orchestrator sheet mount through small hosts when opened. Their view components
 and the execution-host dialogs use feature `lazy.ts` entry points; keep those
 components out of feature runtime barrels so a board service import cannot
@@ -380,6 +387,24 @@ The Deploy area's Telemetry tab
 one environment with signals, last use, expiry and state, creates a token whose
 endpoint, protocol and headers it shows once, labels the deploy-managed token,
 and revokes a token after a confirming click.
+
+## Execution monitor
+
+Open **Settings → Operations** for the installation Execution monitor. It shows
+review claim gaps, queue age and reasons, refusal coverage, repairs with their
+observed follow-up claims, and delivered rounds for waiting and recently
+claimed cards. Queue rows show work from projects the caller can read. A
+workspace-wide watchdog count requires workspace-wide project read access.
+
+The monitor reads the sampled Structure execution history and the queue
+evidence projection every 30 seconds while visible. CPU is displayed as
+whole-host percent or container cores, with separate timestamps. Advertised
+limits, occupied slots and visible work use their own samples. The queue
+projection reads the canonical review round budget for up to 20 cards, with
+legacy review evidence fallback. Weekly quota forecasts come from recorded
+provider history every five minutes. A quota sample older than ten minutes
+or past its recorded reset is labelled stale. The monitor renders its last
+successful sample if a refresh fails.
 
 ## Workspace deployment dashboard
 
@@ -1140,6 +1165,33 @@ occur. It is not a claim about tunnel transfer time.
   without a Studio session cookie. Only those capability-bearing asset
   responses allow CORS for `Origin: null`; they never allow credentials. Other
   opaque-origin requests to Studio APIs are rejected before session authentication.
+  Preview and readiness HTTP clients share a connection-time destination policy
+  in `ProjectUrlProbePolicy.cs`. Each connection resolves DNS once and connects
+  only to an IP checked by the shared health address policy. Private networks,
+  link-local and metadata endpoints are refused; registering a URL does not
+  grant access to them. This transport rule applies in both security profiles.
+  Loopback is allowed only for the matching project URL's active process started
+  by Studio, with the same start command and a declared loopback origin at the
+  configured port (or the registered port when no port is configured). The
+  declared health URL can supply that origin for readiness. A manually started
+  localhost service therefore fails closed: use the URL's Start action with its
+  start rule to let Studio own the process, or open the URL directly on the
+  machine serving it. Stopping the process removes its local permission on the
+  next request. An unapproved preview returns HTTP 502; networked readiness can
+  report `local-only` before making a request, or `offline` when the transport
+  refuses a resolved address.
+  Automatic upstream redirects, proxies, cookies and connection reuse are
+  disabled. Preview redirects within the registered origin and path are
+  rewritten through the preview route, where destination checks run again;
+  off-origin redirects return HTTP 502. Readiness does not follow redirects.
+  The preview forwards only the caller's `Accept` header, never Studio
+  authorization, cookies or arbitrary request headers. Normal authenticated
+  preview and readiness GETs remain `ProjectRead` and operator T0 `Observe`;
+  URL writes remain operator T2 `ExposureChange`. Capability-bearing asset GETs
+  still require HTTPS in the networked profile and bypass principal
+  authentication for their project URL scope and 30 minute lifetime. The
+  operator kill switch does not revoke those capabilities; the destination
+  policy and local process permission still apply to each asset request.
 - `frontend/src/app/features/project-detail/components/workbench-viewer/` is the
   isolated Dossier host. The workspace-wide `#/workbenches` overview and
   project-scoped `#/projects/<project>/workbenches` overview share one ordered
@@ -1382,7 +1434,7 @@ occur. It is not a claim about tunnel transfer time.
   `MANUAL_MOVE_LANES`, ordered by `LANE_PRESENTATIONS`; moves use
   `BoardMutationsService.changeStateFromDetail` for optimistic paint, Undo,
   and refusal rollback. Runner and exception lanes are never menu targets.
-- `frontend/src/app/services/cli-catalog.store.ts`: boot-hydrated CLI model
+- [`frontend/src/app/features/cli/services/cli-catalog.store.ts`](../../../frontend/src/app/features/cli/services/cli-catalog.store.ts): boot-hydrated CLI model
   catalog cache.
 - `frontend/src/app/features/orchestrator/state/orchestrator-composer-model.service.ts`:
   workspace-persistent GPT model and reasoning selection for the canonical

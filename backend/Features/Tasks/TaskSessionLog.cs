@@ -182,24 +182,28 @@ public class TaskSessionLog
     /// The session events of a task folder, read from the file without a task
     /// lookup. The Git fact producer reads run SHA ranges through it.
     /// </summary>
-    internal static List<SessionEvent> ReadSessionEventsInFolder(string folderPath)
-        => ReadSessionEventsFromPath(TaskPaths.SessionEventsLog(folderPath));
+    internal static List<SessionEvent> ReadSessionEventsInFolder(string folderPath, bool requireComplete = false)
+        => ReadSessionEventsFromPath(TaskPaths.SessionEventsLog(folderPath), requireComplete);
 
-    private static List<SessionEvent> ReadSessionEventsFromPath(string path)
+    private static List<SessionEvent> ReadSessionEventsFromPath(string path, bool requireComplete = false)
     {
         if (!File.Exists(path)) return [];
+        var lines = BoundedFileRead.ReadTailLines(path, BoundedFileRead.LedgerBytes, out var truncated);
+        if (requireComplete && truncated) return [];
         var result = new List<SessionEvent>();
-        foreach (var line in BoundedFileRead.ReadTailLines(path, BoundedFileRead.LedgerBytes))
+        foreach (var line in lines)
         {
             if (string.IsNullOrWhiteSpace(line)) continue;
             try
             {
                 var evt = JsonSerializer.Deserialize<SessionEvent>(line, TaskJsonFile.ReadOpts);
                 if (evt is not null) result.Add(evt);
+                else if (requireComplete) return [];
             }
             catch (Exception ex)
             {
                 SilentCatch.Note(ex, "TaskSessionLog: Best-effort: skip torn / malformed lines.");
+                if (requireComplete) return [];
                 // Keep the append path tolerant of a torn trailing line.
             }
         }

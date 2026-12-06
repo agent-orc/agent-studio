@@ -46,7 +46,7 @@ def main() -> int:
     parser.add_argument("--candidate-dir", type=Path)
     parser.add_argument("--report", type=Path, required=True)
     parser.add_argument("--operator", action="store_true", help="Use the host's existing Codex login")
-    parser.add_argument("--model", default="gpt-5.4-mini")
+    parser.add_argument("--model", default="gpt-6.2-sol")
     args = parser.parse_args()
     args.report.parent.mkdir(parents=True, exist_ok=True)
     if not args.operator and not os.environ.get("OPENAI_API_KEY"):
@@ -87,17 +87,17 @@ def main() -> int:
         if args.operator:
             command = ["codex", "exec", "--skip-git-repo-check", "--ephemeral", "--ignore-user-config",
                        "--sandbox", "workspace-write", "--model", args.model,
-                       "--config", "model_reasoning_effort=low",
+                       "--config", "model_reasoning_effort=medium",
                        "--output-schema", str(schema), "--output-last-message", str(answer), "-"]
         else:
             command = ["docker", "run", "--rm", "-i", "--cap-drop=ALL", "--network", "bridge",
                        "-e", "OPENAI_API_KEY", "-v", f"{work}:/work",
                        "-v", f"{args.candidate_dir.resolve()}:/candidate:ro", "-w", "/work",
                        "node:22-bookworm", "sh", "-c",
-                       "npm install -g @openai/codex@0.166.0 >/dev/null 2>&1 && "
+                       "npm install -g @openai/codex@0.172.0 >/dev/null 2>&1 && "
                        "exec codex exec --skip-git-repo-check --ephemeral --ignore-user-config "
                        "--dangerously-bypass-approvals-and-sandbox --model \"$1\" "
-                       "--config model_reasoning_effort=low --output-schema /work/friction.schema.json "
+                       "--config model_reasoning_effort=medium --output-schema /work/friction.schema.json "
                        "--output-last-message /work/friction.json -", "sh", args.model]
         try:
             with open(os.devnull, "w", encoding="utf-8") as discard:

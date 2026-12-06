@@ -53,16 +53,7 @@ public static class RedTestTriagePolicy
         var lineStop = ConfirmedFailure(facts) && (facts.BuildOrPrepareFailure || facts.Category == RedTestCategory.Base)
             && classification is not (RedTestClassification.Environment or RedTestClassification.Inconclusive or RedTestClassification.Flaky);
         if (lineStop)
-        {
             actions.Add(new(RedTestAction.LineStop, "Build, prepare or a base test failed twice in the reference envelope."));
-            if (facts.LineStopAge >= RedTestTriageBounds.LineStopOwnerAskAge)
-                actions.Add(Ask(RedTestOwnerReason.LineStopAge,
-                    [RedTestOwnerOption.RevertAttributedMerge, RedTestOwnerOption.KeepFixingForward,
-                        RedTestOwnerOption.SwitchProjectToStrict],
-                    attributed is not null && CanProposeRevert(1, facts.RevertAppliesCleanly, facts.LaterMergeCoupled)
-                        ? RedTestOwnerOption.RevertAttributedMerge : RedTestOwnerOption.KeepFixingForward,
-                    "The line stop has lasted 60 minutes; prefer a proven safe revert, otherwise keep fixing forward."));
-        }
         if (facts.LineStopActive && HasCoveringPasses(facts))
             actions.Add(new(RedTestAction.ResolveLineStop, "Two covering passes contain the line-stop repair integration."));
         if (facts.T2Requested)
@@ -103,20 +94,16 @@ public static class RedTestTriagePolicy
             else if (facts.ActiveQuarantine is { Kind: RedTestQuarantineKind.Held } active)
                 MaintainHeld(facts, active, actions);
 
-            if (ConfirmedFailure(facts) && facts.SinceLastLift is { } age
-                && age >= TimeSpan.Zero && age <= RedTestTriageBounds.RelapseWindow)
-                actions.Add(Ask(RedTestOwnerReason.Relapse,
-                    [RedTestOwnerOption.ReholdSameCard, RedTestOwnerOption.ReholdNewCardHigherRung, RedTestOwnerOption.ReportOnly],
-                    RedTestOwnerOption.ReholdNewCardHigherRung, "A confirmed relapse within seven days needs a new repair card one rung up."));
         }
 
-        if (lineStop || classification is RedTestClassification.Regression or RedTestClassification.Ambiguous
-            or RedTestClassification.Environment || actions.Any(a => a.Action == RedTestAction.StartReportOnly))
+        if (classification is RedTestClassification.Regression or RedTestClassification.Ambiguous
+            or RedTestClassification.Environment || actions.Any(a => a.Action is RedTestAction.LineStop
+                or RedTestAction.StartReportOnly))
         {
             var rung = RepairRung(classification, facts.IncidentAge >= RedTestTriageBounds.ReevaluateAge
                 && facts.RepairCardLane is not (TaskStates.AutoReview or TaskStates.HumanReview or TaskStates.Completed or TaskStates.Archive)
                     ? Math.Max(2, facts.RepairAttempt) : facts.RepairAttempt,
-                facts.SinceLastLift is { } age && age >= TimeSpan.Zero && age <= RedTestTriageBounds.RelapseWindow);
+                IsRelapse(facts));
             actions.Add(attributed is not null && CanProposeRevert(1, facts.RevertAppliesCleanly, facts.LaterMergeCoupled)
                 ? new(RedTestAction.ProposeRevert, "One confirmed suspect has a clean independent revert through the normal card flow.", ModelRung: rung)
                 : new(RedTestAction.FixForward, "Create or reuse the repair at the front of the queue; preserve its current review or settled lane.", ModelRung: rung));
@@ -136,6 +123,10 @@ public static class RedTestTriagePolicy
     private static bool ConfirmedFailure(RedTestTriageFacts facts)
         => facts.FirstResult == RedTestResult.Fail && facts.SameShaRepeat == RedTestResult.Fail;
 
+    private static bool IsRelapse(RedTestTriageFacts facts)
+        => ConfirmedFailure(facts) && facts.SinceLastLift is { } age
+            && age >= TimeSpan.Zero && age <= RedTestTriageBounds.RelapseWindow;
+
     private static bool HasMixedPoint(RedTestTriageFacts facts)
         => facts.BisectPoints.Any(p => BisectVerdictPolicy.Verdict(p.Runs) == RedTestPointVerdict.Mixed
             || BisectVerdictPolicy.Verdict(p.ParentRuns) == RedTestPointVerdict.Mixed);
@@ -154,40 +145,35 @@ public static class RedTestTriagePolicy
         if (!alreadyCounted && active.Length >= RedTestTriageBounds.MaximumTotal
             || kind == RedTestQuarantineKind.Held && active.Count(q => q.Kind == RedTestQuarantineKind.Held) >= RedTestTriageBounds.MaximumHeld)
         {
-            if (kind == RedTestQuarantineKind.Held
-                && active.Count(q => q.Kind == RedTestQuarantineKind.Held) >= RedTestTriageBounds.MaximumHeld)
-                actions.Add(new(RedTestAction.LineStop, "A fourth held test would exceed the project cap."));
-            actions.Add(Ask(RedTestOwnerReason.CapExceeded,
-                [RedTestOwnerOption.StopLine, RedTestOwnerOption.RaiseCapOnce, RedTestOwnerOption.SwitchProjectToStrict],
-                RedTestOwnerOption.StopLine, "At most three held and eight total quarantines may be active."));
+            if (kind == RedTestQuarantineKind.Held)
+                actions.Add(new(RedTestAction.LineStop,
+                    "The routine failure reached the quarantine cap. Keep verification required and route to repair."));
+            else if (!actions.Any(action => action.Action == RedTestAction.MarkInconclusive))
+                actions.Add(new(RedTestAction.FixForward,
+                    "The report-only cap is full. Keep the test in verification and route to repair."));
             return;
         }
         actions.Add(kind == RedTestQuarantineKind.Held
-            ? new(RedTestAction.StartHeld, "Confirmed routine failure: hold covering folders and confirmed suspect paths; keep running the test.", RedTestTriageBounds.HeldDuration)
+            ? new(RedTestAction.StartHeld, IsRelapse(facts)
+                ? "Confirmed relapse within seven days. Rehold within the project cap and route the new repair one rung up."
+                : "Confirmed routine failure: hold covering folders and confirmed suspect paths; keep running the test.",
+                RedTestTriageBounds.HeldDuration)
             : new(RedTestAction.StartReportOnly, "Flaky or recurring environment evidence: report the test with a fix card and hold nothing.", RedTestTriageBounds.ReportOnlyDuration));
     }
 
     private static void MaintainHeld(RedTestTriageFacts facts, RedTestActiveQuarantine active, List<RedTestDecision> actions)
     {
         if (active.Age < RedTestTriageBounds.HeldDuration) return;
-        if (active.Age >= RedTestTriageBounds.HeldMaximumAge)
+        if (active.Renewals >= RedTestTriageBounds.MaximumRenewals
+            && active.Age < RedTestTriageBounds.HeldMaximumAge) return;
+        if (active.Age < RedTestTriageBounds.HeldMaximumAge
+            && facts.RepairCardLane is TaskStates.Progress or TaskStates.AutoReview)
         {
-            actions.Add(Ask(RedTestOwnerReason.RenewalLimit,
-                [RedTestOwnerOption.Extend24Hours, RedTestOwnerOption.RevertAttributedMerge,
-                    RedTestOwnerOption.ReportOnlyWithCard, RedTestOwnerOption.StopLine],
-                facts.AreaHasNewFailure ? RedTestOwnerOption.RevertAttributedMerge : RedTestOwnerOption.ReportOnlyWithCard,
-                "The 48-hour limit requires an owner decision; prefer report-only if the area has no new failure, otherwise revert."));
+            actions.Add(new(RedTestAction.Renew, "Renew once while the repair is coding, under review or waiting for integration.", RedTestTriageBounds.RenewalDuration));
             return;
         }
-        if (active.Renewals >= RedTestTriageBounds.MaximumRenewals) return;
-        if (facts.RepairCardLane is TaskStates.Progress or TaskStates.AutoReview)
-            actions.Add(new(RedTestAction.Renew, "Renew once while the repair is coding, under review or waiting for integration.", RedTestTriageBounds.RenewalDuration));
-        else
-            actions.Add(Ask(RedTestOwnerReason.RepairNotInProgress,
-                [RedTestOwnerOption.Extend24Hours, RedTestOwnerOption.RevertAttributedMerge,
-                    RedTestOwnerOption.ReportOnlyWithCard, RedTestOwnerOption.StopLine],
-                facts.AreaHasNewFailure ? RedTestOwnerOption.RevertAttributedMerge : RedTestOwnerOption.ReportOnlyWithCard,
-                "The held quarantine expired without an in-progress repair; the owner must choose its disposition."));
+        actions.Add(new(RedTestAction.LineStop,
+            "The held quarantine has expired. Keep verification required and hold the line until covering repair evidence arrives."));
     }
 
     private static RedTestDecision Ask(RedTestOwnerReason reason, IReadOnlyList<RedTestOwnerOption> options,

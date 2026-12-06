@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnInit, afterNextRender, computed, effect, inject, signal, untracked } from '@angular/core';
+import { OperatorBatchSheetComponent } from '../operator-batch-sheet/operator-batch-sheet';
+import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, OnInit, afterNextRender, afterRenderEffect, computed, effect, inject, signal, untracked, viewChild } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
 import { DataGridComponent, type GridColumn } from '../../../../components/data-grid';
@@ -66,7 +67,7 @@ const WIDE_PX = 1180;
 @Component({
   selector: 'app-access-area',
   standalone: true,
-  imports: [
+  imports: [OperatorBatchSheetComponent,
     AccessElevatedSessionsComponent, AccessSessionLimitsComponent, AccessAccountDetailComponent, AccessAccountFormComponent, AccessBackupActivityComponent, AccessBindingFormComponent, AccessBindingsComponent,
     AccessBreakGlassComponent, AccessEnrollmentFormComponent, AccessGroupDetailComponent, AccessGroupFormComponent, AccessGroupsComponent,
     AccessInviteFormComponent, AccessOperatorActivityComponent, AccessOperatorAgentsComponent, AccessOperatorApprovalsComponent,
@@ -85,6 +86,7 @@ export class AccessAreaComponent implements OnInit {
   private readonly http = inject(HttpClient);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly pageOutline = viewChild(PageOutlineComponent);
   readonly factorEvents = signal<readonly FactorEvent[]>([]);
   readonly localOwner = inject(LocalOwnerSessionService);
   readonly operators = inject(OperatorAgentsService);
@@ -123,13 +125,15 @@ export class AccessAreaComponent implements OnInit {
     return counts.users === 1 && counts.groups === 0 && counts.serviceAccounts === 0 && counts.apiTokens === 0;
   });
 
+  readonly showApprovals = computed(() => this.approvals.state() !== 'denied' || Object.keys(this.approvals.decisionErrors()).length > 0);
+
   readonly outline = computed<OutlineItem[]>(() => {
     const counts = this.counts();
     const operator: OutlineItem[] = this.operators.available() ? [
       { id: 'access-session-limits', label: 'Session limits', group: 'Operator agents' },
       { id: 'access-elevated-sessions', label: 'Elevated sessions' },
       { id: 'access-operators', label: 'Operator agents' },
-      ...(this.approvals.state() !== 'denied' ? [{ id: 'access-approvals', label: 'Approval requests' }] : []),
+      ...(this.showApprovals() ? [{ id: 'access-approvals', label: 'Approval requests' }] : []),
       ...(this.standingGrants.state() !== 'denied' ? [{ id: 'access-grants', label: 'Standing grants' }] : []),
       { id: 'access-kill-switch', label: 'Kill switch' },
       { id: 'access-break-glass', label: 'Break-glass windows' },
@@ -180,6 +184,13 @@ export class AccessAreaComponent implements OnInit {
   });
 
   constructor() {
+    afterRenderEffect(() => {
+      if (!this.operators.focusElevatedList() || !this.overview() || !this.operators.available()) return;
+      const outline = this.pageOutline();
+      if (!outline) return;
+      outline.jump('access-elevated-sessions');
+      this.operators.focusElevatedList.set(false);
+    });
     // A selection whose row is gone (deleted, or access refused) closes instead of pointing at nothing.
     effect(() => {
       if (this.selection.selection() && !this.detail()) untracked(() => this.selection.close());

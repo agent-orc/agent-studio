@@ -39,6 +39,7 @@ public sealed record ModelSelectionCall(
                 StepId = request.StepId,
                 TaskKey = request.TaskKey,
                 WorkClass = request.WorkClass,
+                AccountBindings = request.AccountBindings,
                 Pins = new SelectionPins(request.CliType, request.Model, request.ThinkingLevel, request.PinMode),
                 Required = new SelectionRequirements(SameClassOnly: request.SameClassOnly),
                 Host = request.ClaimingHost is null ? null : new SelectionHost(request.ClaimingHost),
@@ -61,7 +62,12 @@ public sealed record ModelSelectionCall(
 }
 
 /// <summary>The shared planner result and its legacy admission view, which the existing launch code applies.</summary>
-public sealed record ModelSelectionDecision(SelectionResult Result, QuotaAdmissionPlan Admission);
+public sealed record ModelSelectionDecision(SelectionResult Result, QuotaAdmissionPlan Admission)
+{
+    public SelectionPinMode PinMode { get; init; }
+    public bool HasContinuation { get; init; }
+    public string? QuotaSubscriptionKey { get; init; }
+}
 
 /// <summary>
 /// The selection boundary every CLI launch path asks before it starts a
@@ -74,6 +80,7 @@ public interface IModelSelectionService
 
     bool IsOperatorSwitchActive(string? cliType);
     bool RecordExecution(string? selectionId, string? provider = null, bool providerFailure = false) => false;
+    void RecordCodingStart(string? selectionId, DateTime startedAt) { }
 }
 
 /// <summary>Collects the selection facts, asks the pure planner and writes the ledger.</summary>
@@ -125,11 +132,23 @@ public sealed class ModelSelectionService : IModelSelectionService
         _health = health;
     }
 
+    public void RecordCodingStart(string? selectionId, DateTime startedAt)
+    {
+        if (selectionId is not null) _ledger?.RecordCodingStart(selectionId, startedAt);
+    }
+
     public bool RecordExecution(string? selectionId, string? provider = null, bool providerFailure = false)
     {
         var added = selectionId is not null && _ledger?.RecordExecution(selectionId, providerFailure) == true;
         if ((added || selectionId is null) && !string.IsNullOrWhiteSpace(provider)) _health?.Observe(provider, providerFailure);
         return added;
+    }
+
+    internal ModelSelectionExecutionStatus RecordTaskServerExecution(ModelSelectionLedger ledger, ModelRouteExecutionReport report)
+    {
+        var status = ledger.RecordTaskServerExecution(report, out var provider);
+        if (provider is not null) _health?.Observe(provider, report.ProviderFailure);
+        return status;
     }
 
     public bool IsOperatorSwitchActive(string? cliType)
@@ -200,15 +219,44 @@ public sealed class ModelSelectionService : IModelSelectionService
                     && pair.ToThinkingLevel == candidate.ThinkingLevel) == true).ToArray();
         var now = _timeProvider.GetUtcNow().UtcDateTime;
         var active = _ledger?.GetActive(request);
+        var bindings = request.AccountBindings;
+        SelectionAccountBinding? BindingFor(string cli) => bindings?.FirstOrDefault(binding => binding.Provider == cli);
+        if (bindings is not null && active is not null
+            && (active.AccountQuota?.Binding is not { } priorBinding || priorBinding != BindingFor(active.To.CliType)
+                || active.QuotaSubscriptionKey != BindingFor(active.From.CliType)?.SubscriptionKey))
+            active = null;
+        var snapshotOverride = bindings is null ? call.SnapshotOverride : null;
+        // Freeze account evidence once per provider for this decision. Display
+        // rows can contain old probe errors and are never routing facts.
+        var quotaEvidence = new Dictionary<string, QuotaRoutingEvidence>(StringComparer.OrdinalIgnoreCase);
+        QuotaRoutingEvidence EvidenceFor(string cli)
+        {
+            if (!quotaEvidence.TryGetValue(cli, out var evidence))
+                quotaEvidence[cli] = evidence = bindings is null ? _quota.GetRoutingEvidence(cli)
+                    : _quota.GetRoutingEvidence(cli, BindingFor(cli)?.SubscriptionKey);
+            return evidence;
+        }
+        string? AccountWait(string cli) => snapshotOverride is not null ? null : EvidenceFor(cli).Kind switch
+        {
+            QuotaRoutingEvidenceKind.MultipleAccounts => $"Waiting for an account binding: multiple {cli} accounts report quota.",
+            QuotaRoutingEvidenceKind.UnresolvedBinding => $"Waiting for a current canonical {cli} account binding on this role.",
+            QuotaRoutingEvidenceKind.Missing when bindings is not null => $"Waiting for a fresh {cli} quota reading for the bound account.",
+            _ => null,
+        };
+        string RecoveryAction(string cli)
+            => $"No current {cli} account quota evidence. On an execution host, sign in to the current account and refresh quota";
+        string? Unavailable(string cli) => _health?.UnavailableReason(cli)
+            ?? (bindings is null && snapshotOverride is null && EvidenceFor(cli).Kind == QuotaRoutingEvidenceKind.Missing
+                ? RecoveryAction(cli) : null);
         var facts = new SelectionFacts
         {
             NowUtc = now,
             Caps = _caps,
+            PaceFor = (cli, window) => workspacePolicy?.PaceFor(cli, window) ?? QuotaPace.Steady,
             ShortStepReservePoints = workspacePolicy?.ShortStepReservePoints ?? 10,
-            ProviderUnavailable = cli => _health?.UnavailableReason(cli),
-            SnapshotFor = call.SnapshotOverride ?? (cli => string.IsNullOrWhiteSpace(cli) ? null : _quota.GetCachedFor(cli)
-                ?? _quota.GetCached().Snapshots.Where(snapshot => snapshot.CliType == cli && snapshot.Error is not null)
-                    .FirstOrDefault()),
+            ProviderUnavailable = Unavailable,
+            AccountQuotaUnavailable = AccountWait,
+            SnapshotFor = snapshotOverride ?? (cli => string.IsNullOrWhiteSpace(cli) ? null : EvidenceFor(cli).Snapshot),
             Routing = routing,
             ConfiguredFallbacks = configuredFallback,
             OccupiedSlots = call.OccupiedSlots,
@@ -230,11 +278,32 @@ public sealed class ModelSelectionService : IModelSelectionService
         };
 
         var result = ModelSelectionPlanner.Plan(request, facts);
+        // Missing account evidence has an explicit recovery action. It must not
+        // renew a provider-unavailable wait on every pickup tick. The planner
+        // still chooses any usable equivalent before this recovery is surfaced.
+        if (bindings is null && snapshotOverride is null && result.Outcome == SelectionOutcome.Wait
+            && result.Rule is SelectionRules.Capacity or SelectionRules.Pin
+            && EvidenceFor(result.Primary.CliType).Kind == QuotaRoutingEvidenceKind.Missing
+            && _health?.UnavailableReason(result.Primary.CliType) is null)
+            result = result with
+            {
+                Outcome = SelectionOutcome.Refused,
+                Reason = $"Recovery required: {RecoveryAction(result.Primary.CliType)}; then retry selection. No permitted equivalent is available.",
+                RetryAt = null,
+            };
         result = result with { EquivalentRoutes = routing.Equivalence?.Routes.Where(pair =>
             pair.FromCliType == result.Primary.CliType && pair.FromModel == result.Primary.Model
             && pair.FromThinkingLevel == result.Primary.ThinkingLevel
             && (!request.Required.SameClassOnly || routing.Equivalence.SameCapabilityClass(pair.FromModel, pair.ToModel)))
             .Select(pair => new SelectionRoute(pair.ToCliType, pair.ToModel, pair.ToThinkingLevel)).Distinct().ToArray() ?? [] };
+        var subscriptionKey = BindingFor(result.Primary.CliType)?.SubscriptionKey
+            ?? facts.SnapshotFor(result.Primary.CliType)?.SubscriptionKey;
+        var evidenceProvider = result.ShouldLaunch ? result.Route.CliType : result.Primary.CliType;
+        if (BindingFor(evidenceProvider) is { } binding)
+        {
+            var observation = EvidenceFor(evidenceProvider).Snapshot?.FetchedAt;
+            result = result with { AccountQuota = new(binding, observation, observation + _quota.Ttl) };
+        }
         var entry = result.Outcome == SelectionOutcome.Primary && active is not null
             && (request.Continuation is null || active.From == result.Route)
             ? new SelectionLedgerEntry(
@@ -267,6 +336,10 @@ public sealed class ModelSelectionService : IModelSelectionService
             {
                 FromPricePerMTok = facts.PricePerMTok(entry.From.Model),
                 ToPricePerMTok = facts.PricePerMTok(entry.To.Model),
+                AdmissionOutcome = result.Outcome,
+                QuotaSubscriptionKey = subscriptionKey,
+                AccountQuota = result.AccountQuota,
+                ExecutorId = request.ExecutorId,
             };
             try
             {
@@ -279,8 +352,9 @@ public sealed class ModelSelectionService : IModelSelectionService
                 {
                     // Preflight and dispatch can select the same remote claim twice.
                     var key = string.Join("|", call.ExecutionPath, call.DecisionKey,
-                        request.Project, request.TaskKey, request.Host?.HostId,
-                        result.Outcome, result.Rule, result.Primary, result.Route);
+                        request.Project, request.TaskKey, request.Host?.HostId, request.ExecutorId,
+                        result.Outcome, result.Rule, result.Primary, result.Route, subscriptionKey, result.AccountQuota,
+                        System.Text.Json.JsonSerializer.Serialize(result.Quota?.WindowPaces));
                     lock (_receiptSync)
                     {
                         if (!_receiptIds.TryGetValue(key, out var id))
@@ -313,6 +387,11 @@ public sealed class ModelSelectionService : IModelSelectionService
                 result.Route.ThinkingLevel,
                 project?.BenchmarkCapabilityClass),
         };
-        return new ModelSelectionDecision(result, admission);
+        return new ModelSelectionDecision(result, admission)
+        {
+            PinMode = request.Pins.Mode,
+            HasContinuation = request.Continuation is not null,
+            QuotaSubscriptionKey = subscriptionKey,
+        };
     }
 }

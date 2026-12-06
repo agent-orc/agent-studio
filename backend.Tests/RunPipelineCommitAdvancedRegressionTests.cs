@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.Text;
-using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -89,32 +87,29 @@ public sealed class RunPipelineCommitAdvancedRegressionTests : IDisposable
         Assert.Equal(AgentOutcomeKind.Done, outcome.Kind);
         Assert.True(outcome.MatchedSentinel);
 
-        // 2) The task is in progress and its run started cleanly.
+        // 2) The task is in progress and its run started with a clean checkout.
         WriteJob(TaskStates.Progress, slug, agent);
-        var firstActivity = DateTime.UtcNow;
-        AppendSessionEvent(slug, firstActivity, agent);
-
-        // 3) The agent edited a file DURING the run (mtime > first activity).
-        var edited = Path.Combine(_repoRoot, "work.txt");
-        File.WriteAllText(edited, "agent change\n");
-        File.SetLastWriteTimeUtc(edited, firstActivity.AddSeconds(30));
-
+        var deps = BuildDeps();
         var headBefore = HeadSha();
+        RecordRunStart(deps.Sessions, slug, headBefore, agent);
+
+        // 3) The agent adds a file after the runner captured the baseline.
+        File.WriteAllText(Path.Combine(_repoRoot, "work.txt"), "agent change\n");
 
         // 4) Pipeline transition: progress -> auto-review.
-        var deps = BuildDeps();
         var move = await deps.Transitions.MoveAsync(slug, TaskStates.AutoReview, _watchPath);
         Assert.Equal(MoveJobStatus.Success, move.Status);
 
         // Commit LANDED: repository HEAD moved.
         var headAfter = HeadSha();
         Assert.NotEqual(headBefore, headAfter);
+        Assert.Equal("work.txt", RunGitCapture(_repoRoot, "diff-tree", "--no-commit-id", "--name-only", "-r", headAfter).Trim());
 
-        // Commit is stamped on the task and attributed (records the edited file).
+        // The task attributes the exact landed commit.
         var moved = ReadJob(TaskStates.AutoReview, slug);
         Assert.NotNull(moved);
         Assert.NotNull(moved!.Commit);
-        Assert.False(string.IsNullOrWhiteSpace(moved.Commit!.Sha));
+        Assert.Equal(headAfter, moved.Commit.Sha);
         Assert.Equal(1, moved.Commit.FilesChanged);
 
         // Task ADVANCED: it now lives in auto-review, not stuck in progress.
@@ -134,13 +129,12 @@ public sealed class RunPipelineCommitAdvancedRegressionTests : IDisposable
 
         // 2) The task is in progress; the run produced no working-tree change.
         WriteJob(TaskStates.Progress, "task-empty");
-        AppendSessionEvent("task-empty", DateTime.UtcNow);
-
+        var deps = BuildDeps();
         var headBefore = HeadSha();
+        RecordRunStart(deps.Sessions, "task-empty", headBefore, "claude");
 
         // 3) Even if the transition runs, a clean tree must not fabricate a
         //    commit. This is the negative half of the promise: no false commit.
-        var deps = BuildDeps();
         var move = await deps.Transitions.MoveAsync("task-empty", TaskStates.AutoReview, _watchPath);
         Assert.Equal(MoveJobStatus.Success, move.Status);
 
@@ -194,7 +188,7 @@ public sealed class RunPipelineCommitAdvancedRegressionTests : IDisposable
             scanner, states, mutations, git, settings,
             NullLogger<TaskTransitionService>.Instance,
             sessions);
-        return new Deps(scanner, transitions, git, settings);
+        return new Deps(scanner, transitions, sessions);
     }
 
     private void WriteJob(string state, string slug, string agent = "claude")
@@ -205,19 +199,20 @@ public sealed class RunPipelineCommitAdvancedRegressionTests : IDisposable
             $"{{\"id\":\"{slug}\",\"title\":\"{slug}\",\"state\":\"{state}\",\"order\":1,\"agent\":\"{agent}\"}}");
     }
 
-    private void AppendSessionEvent(string slug, DateTime ts, string agent = "claude")
+    private void RecordRunStart(TaskSessionLog sessions, string slug, string headSha, string agent)
     {
-        var logsDir = Path.Combine(_watchPath, TaskStates.Progress, slug, "logs");
-        Directory.CreateDirectory(logsDir);
-        var line = JsonSerializer.Serialize(new SessionEvent
+        var dirtyPaths = CommitCandidateGate.ReadDirtyPaths(_repoRoot);
+        Assert.NotNull(dirtyPaths);
+        Assert.Empty(dirtyPaths);
+        Assert.True(sessions.AppendSessionEvent(slug, new SessionEvent
         {
-            Ts = ts,
+            Ts = DateTime.UtcNow,
             Kind = "start",
             Cli = agent,
-            HeadShaBefore = null,
-            HeadShaAfter = null
-        }) + Environment.NewLine;
-        File.AppendAllText(Path.Combine(logsDir, "session-events.jsonl"), line, Encoding.UTF8);
+            Cwd = _repoRoot,
+            HeadShaBefore = headSha,
+            AutoCommitBaseline = new(_repoRoot, [])
+        }, _watchPath));
     }
 
     private TaskInfo? ReadJob(string state, string slug)
@@ -267,6 +262,5 @@ public sealed class RunPipelineCommitAdvancedRegressionTests : IDisposable
     private sealed record Deps(
         TaskScannerService Scanner,
         TaskTransitionService Transitions,
-        GitService Git,
-        ProjectSettingsService Settings);
+        TaskSessionLog Sessions);
 }

@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -80,6 +81,7 @@ public sealed class EngineTaskServerClient : IDecisionReceiptPlane, IEngineArtif
             ?? throw new EngineTaskServerException((int)response.StatusCode, "Task Server returned an empty steering receipt.");
     }
 
+    /// <summary>Submit the decision. A monolith receipt can be in applying status.</summary>
     public Task<OrchestrationRunDto> CompleteStageAsync(
         string runId,
         CompleteOrchestrationStageRequest request,
@@ -162,6 +164,19 @@ public sealed class EngineTaskServerClient : IDecisionReceiptPlane, IEngineArtif
             throw new EngineTaskServerException((int)response.StatusCode, content);
         return JsonSerializer.Deserialize<OrchestratorDecisionReceiptV1>(content, Json)
             ?? throw new EngineTaskServerException(500, "Task Server returned an empty response.");
+    }
+
+    internal async Task<OneShotLedgerAck> PublishModelInvocationAsync(ModelInvocationDelivery invocation, CancellationToken ct)
+    {
+        try
+        {
+            return await PostAsync<ModelInvocationDelivery, OneShotLedgerAck>("/api/v1/model-calls/invocations",
+                invocation, ct);
+        }
+        catch (EngineTaskServerException ex) when (ex.StatusCode is >= 400 and < 500)
+        {
+            throw new ModelInvocationDeliveryRejected(ex.StatusCode);
+        }
     }
 
     private async Task<T> GetAsync<T>(string path, CancellationToken ct, HttpClient? client = null)

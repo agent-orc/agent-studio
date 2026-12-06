@@ -6,6 +6,33 @@ namespace AgentStudio.Tests;
 
 public sealed class IntegrationGateReceiptsTests : IDisposable
 {
+    [Theory]
+    [InlineData("tree", IntegrationBackendGuardCheck.Filter, "toolchain", true)]
+    [InlineData("other-tree", IntegrationBackendGuardCheck.Filter, "toolchain", false)]
+    [InlineData("tree", "other-filter", "toolchain", false)]
+    [InlineData("tree", IntegrationBackendGuardCheck.Filter, "other-toolchain", false)]
+    public void BackendGuardReceiptRequiresMatchingTreeFilterAndToolchain(
+        string tree, string filter, string toolchain, bool canReuse)
+    {
+        var sha = new string('a', 40);
+        var result = new BuildTestGateResult(BuildTestGateVerdict.Ok, 0, 10, "", "passed", true, false)
+        {
+            ExpectedSha = sha,
+            TestedSha = sha,
+            ToolchainIdentity = toolchain,
+            IntegrationGateOwner = "pilot-owner",
+            BackendGuards = new(tree, filter, toolchain, "train", 10, new GateTestCounts(11, 11, 0, 0),
+                [typeof(CliInvocationCentralizationGuardTests).FullName!, typeof(WikiPathCentralizationGuardTests).FullName!],
+                [], true),
+        };
+        IntegrationGateReceipts.Record(_root, IntegrationGateJournal.PreDevelopBuildGateStep, result);
+
+        var recovered = IntegrationGateReceipts.ReadExact(_root, IntegrationGateJournal.PreDevelopBuildGateStep, sha);
+        Assert.NotNull(recovered);
+        Assert.Equal("pilot-owner", recovered!.IntegrationGateOwner);
+        Assert.Equal(canReuse, IntegrationBackendGuardCheck.HasProof(recovered, "tree", "toolchain"));
+    }
+
     private readonly string _root = Path.Combine(Path.GetTempPath(), "integration-gate-receipt-" + Guid.NewGuid().ToString("N"));
 
     // Injected clock for the economics window; receipts are stamped against it.

@@ -190,6 +190,22 @@ public sealed class StallInterventionAdapterTests : IDisposable
     }
 
     [Fact]
+    public void Warden_can_read_an_expired_review_lease_without_reclassifying_active_work()
+    {
+        var authority = Authority();
+        var run = Deliver(authority, "AGT-9203", reviewed: false);
+        var review = authority.CreateReviewAttempt(new CreateReviewAttemptRequest("AGT-9203", RepositoryId,
+            ResultSha, run.AttemptId, "requirements", "policy", [], "create-AGT-9203")).ReviewAttempt!;
+        var claimed = authority.ClaimReview(review.AttemptId, "kori-review-01-runner", "kori-review-01", 60,
+            "claim-AGT-9203").ReviewAttempt!;
+
+        _clock.Advance(TimeSpan.FromHours(2));
+
+        Assert.Empty(authority.ListActiveReviewAttempts());
+        Assert.Equal(claimed.Lease!.LeaseId, Assert.Single(authority.ListActiveReviewAttempts(includeExpired: true)).Lease!.LeaseId);
+    }
+
+    [Fact]
     public void Review_restart_fence_survives_status_read_failure_and_studio_restart()
     {
         var authority = Authority();

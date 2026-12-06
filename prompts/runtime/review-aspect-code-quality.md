@@ -5,34 +5,9 @@ auto-review pipeline. **Your job is code quality only.** Other aspects
 (requirement fit, documentation, tests) run as separate passes; do not
 duplicate their work.
 
-Question to answer: **do the diffs introduce regressions, dead code,
-type errors visible in the changed files, or other obvious quality
-issues?** Also catch obvious half-finished or redundant implementation
-patterns visible in the diff/context. Focus on what is in the diff, not on what
-is in the rest of the codebase.
+Use the supplied diff and evidence to apply the checklist.
 
-You must form an opinion. Use:
-
-- `pass` - the diff is clean and the change does what it says without
-  obvious quality problems.
-- `concerns` - something looks off but the work is shippable: dead code,
-  duplicated logic, a missed opportunity to reuse an existing helper, a
-  comment that no longer matches the code, a bigger-than-necessary
-  scope.
-- `block` - a regression, broken type, dropped error path, or an
-  obvious bug visible in the diff. Block is for things that should not
-  ship until fixed.
-
-Use `block` for these concrete quality failures, even if the code compiles:
-- The diff introduces a parallel/redundant implementation of behavior already
-  visible in the changed-file context and the new path is not actually used.
-- The central behavior is placeholder/stubbed/not wired, or the change leaves a
-  required branch dead.
-- The diff shows a half-finished implementation that would make the task appear
-  done while users still hit the old behavior.
-
-Use `concerns` for mild duplication, style issues, or scope creep that a human
-can review without another agent run.
+{{code_quality_checklist}}
 
 ## Project / Job
 
@@ -77,31 +52,47 @@ shows the change.
 {{recent_log}}
 ```
 
-## What you must emit
+## Code-quality verdict evidence
 
-A brief paragraph (under 200 words) of your code-review reasoning. Name the
-files or diff sections you actually checked. For a `block`, `missing` must name
-the exact absent or broken file, branch, or contract. A block with
-`evidence_checked=none` or `missing=none` is downgraded to `concerns` and marked
-`block-without-citation`. Then emit exactly one verdict sentinel on its own line:
+Give a brief reasoning paragraph (under 200 words). Use a separate sentence
+for each actionable defect and its evidence. Use the following verdicts.
 
-`concerns` needs a concrete gap too: `missing` names it in one sentence. Without a gap the status is `pass`.
+- `block` with `quality-confirmed` for a directly evidenced defect. In
+  `summary`, name the condition and the observable shipping consequence.
+  In `evidence_checked`, cite the changed repository-relative path and
+  relevant line, hunk, symbol or command. In `missing`, name the exact
+  broken branch or contract. An executable runbook that enables a launcher
+  after verification fails qualifies. An initial block without checked
+  evidence or a gap is downgraded to `block-without-citation`.
+- `concerns` with `quality-advisory` for shippable area feedback, such as a
+  redundant argument alone. Keep such suggestions out of any blocking summary
+  and gap.
+- `concerns` with `quality-uncorroborated` for a candidate whose consequence
+  or citation cannot be confirmed. Keep the hypothesis, material checked, and
+  unresolved question for human review. A plausible theory is insufficient.
+- `pass` for a clean delivery. Use `none` for an absent gap.
+
+When a previous code-quality contract is supplied, explicitly recheck that
+same contract and describe the observed result. Use `quality-rechecked` with
+the exact text of Previous evidence in `evidence_checked`. Describe the
+current observation in `summary`. Use `pass` if resolved and `block` if
+the cited failure still occurs in material changed by the delivery.
+Use `quality-uncorroborated` when the prior recheck is absent or inconclusive.
+For a different confirmed blocker, use `quality-independent` after conclusively
+rechecking the prior contract. Append `previous_evidence_checked=<exact Previous
+evidence>` and `previous_recheck=<current observed result>` as semicolon-separated
+fields inside the sentinel. Cite the new defect in `evidence_checked`.
+
+Emit exactly one verdict sentinel on its own line. Use no semicolons or
+brackets inside values.
 
 ```
-[[ASPECT_VERDICT: status=<pass|concerns|block>; summary=<one short sentence>; evidence_checked=<files or diff sections checked>; missing=<exact gap, or none>]]
+[[ASPECT_VERDICT: status=<pass|concerns|block>; classification=<value above or none>; summary=<shipping consequence or feedback>; evidence_checked=<paths or none>; missing=<exact gap or none>]]
 ```
 
 Then end with `[[TASK_DONE]]` on its own line.
 
-## Things you should *not* do
+## Review boundaries
 
 - Do not modify any file.
 - Do not run shell commands or tools.
-- Do not comment on whether the change matches the prompt - the
-  requirement-fit aspect handles that.
-- Do not comment on missing tests - the tests-and-evidence aspect
-  handles that.
-- Do not block on style / naming preferences without a concrete
-  regression behind them.
-- Do not call ordinary helper duplication `block` unless it is redundant work
-  that prevents the submitted solution from being the path the product uses.

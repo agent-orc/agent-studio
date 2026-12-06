@@ -354,7 +354,9 @@ export class RemoteHostsService {
               runnerInstanceId: snapshot.instanceId,
               runnerProtocolVersion: snapshot.protocolVersion,
               capabilityHealth: snapshot.capabilities,
+              pinnedCodingProviders: snapshot.pinnedCodingProviders ?? [],
               heldCapabilities: snapshot.heldCapabilities ?? [],
+              providerAuthorizationVetoes: snapshot.providerAuthorizationVetoes ?? [],
               capabilities: snapshot.capabilities.map(capability =>
                 capability.version ? `${capability.key} ${capability.version}` : capability.key),
               gitPushStatus,
@@ -546,13 +548,16 @@ export class RemoteHostsService {
           const nextTelemetry = preserveLongTelemetry && host.telemetry?.window === '14d'
             ? mergeRecentTelemetry(host.telemetry, telemetry)
             : telemetry;
-          return { ...host, stats, telemetry: nextTelemetry, telemetryLoading: false };
+          const diskPressureReason = fresh
+            ? telemetry.findings.find(finding => finding.kind === 'disk-pressure' && finding.isActive)?.detail
+            : null;
+          return { ...host, stats, telemetry: nextTelemetry, telemetryLoading: false, diskPressureReason };
         });
         this.log('telemetry-hydrated', { hostId, points: telemetry.points.length, findings: telemetry.findings.length,
           durationMs: Math.round(performance.now() - startedAt) });
       },
       error: error => {
-        this.patch(hostId, host => ({ ...host, stats: null, telemetry: null, telemetryLoading: false }));
+        this.patch(hostId, host => ({ ...host, stats: null, telemetry: null, telemetryLoading: false, diskPressureReason: null }));
         this.log('telemetry-hydrate-failed', { hostId, message: error?.message ?? 'unknown',
           durationMs: Math.round(performance.now() - startedAt) });
       },
@@ -983,6 +988,7 @@ function isRunnerIdentity(client: ClientSummary): boolean {
 }
 
 function serviceRole(snapshot: TaskServerRunnerCapabilitySnapshot): RemoteHost['serviceRole'] {
+  if (snapshot.capabilities.some(capability => capability.key === 'integration-executor')) return 'integration';
   if (snapshot.capabilities.some(capability => capability.key === 'executor:review')) return 'review';
   if (snapshot.capabilities.some(capability => capability.key === 'executor:coding')) return 'coding';
   return /review/i.test(`${snapshot.runnerId} ${snapshot.name}`) ? 'review' : 'runner';

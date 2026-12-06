@@ -156,28 +156,25 @@ public sealed class RedTestTriagePolicyTests
     [Theory]
     [InlineData(3, RedTestQuarantineKind.Held)]
     [InlineData(8, RedTestQuarantineKind.ReportOnly)]
-    public void Cap_exceeded_asks_owner_and_a_fourth_held_test_stops_line(int count, RedTestQuarantineKind kind)
+    public void A_confirmed_failure_at_either_cap_keeps_verification_required(int count, RedTestQuarantineKind kind)
     {
         var facts = Confirmed with { ProjectQuarantines = Enumerable.Range(0, count)
             .Select(i => new RedTestQuarantine($"test-{i}", "fingerprint", kind)).ToArray() };
         var decision = RedTestTriagePolicy.Decide(facts);
-        Assert.Equal(kind == RedTestQuarantineKind.Held, decision.Decisions.Any(d => d.Action == RedTestAction.LineStop));
-        Assert.DoesNotContain(decision.Decisions, d => d.Action == RedTestAction.StartHeld);
-        var question = Assert.Single(decision.Decisions, d => d.Action == RedTestAction.AskOwner).Question!;
-        Assert.Equal(RedTestOwnerReason.CapExceeded, question.Reason);
-        Assert.Equal(RedTestOwnerOption.StopLine, question.Recommended);
+        Assert.Contains(decision.Decisions, d => d.Action == RedTestAction.LineStop);
+        Assert.Contains(decision.Decisions, d => d.Action == RedTestAction.FixForward);
+        Assert.DoesNotContain(decision.Decisions, d => d.Action is RedTestAction.StartHeld or RedTestAction.AskOwner);
     }
 
     [Theory]
-    [InlineData(7, true)]
-    [InlineData(8, false)]
-    public void Relapse_reholds_and_asks_owner_for_a_new_card_one_rung_up(int days, bool ask)
+    [InlineData(7, RedTestModelRung.High)]
+    [InlineData(8, RedTestModelRung.Medium)]
+    public void Relapse_reholds_within_the_cap_and_routes_to_repair(int days, RedTestModelRung rung)
     {
         var decision = RedTestTriagePolicy.Decide(Confirmed with { SinceLastLift = TimeSpan.FromDays(days) });
         Assert.Contains(decision.Decisions, d => d.Action == RedTestAction.StartHeld);
-        Assert.Equal(ask, decision.Decisions.Any(d => d.Question?.Reason == RedTestOwnerReason.Relapse));
-        if (ask) Assert.Equal(RedTestOwnerOption.ReholdNewCardHigherRung,
-            Assert.Single(decision.Decisions, d => d.Question?.Reason == RedTestOwnerReason.Relapse).Question!.Recommended);
+        Assert.DoesNotContain(decision.Decisions, d => d.Action == RedTestAction.AskOwner);
+        Assert.Equal(rung, Assert.Single(decision.Decisions, d => d.Action == RedTestAction.FixForward).ModelRung);
     }
 
     [Theory]
@@ -190,42 +187,27 @@ public sealed class RedTestTriagePolicyTests
     [InlineData(47, 1, TaskStates.Progress, false, false)]
     [InlineData(48, 1, TaskStates.AutoReview, false, true)]
     [InlineData(48, 0, TaskStates.Progress, false, true)]
-    public void Held_renewal_is_once_for_24_hours_only_while_repair_is_in_progress(int hours, int renewals,
-        string lane, bool renew, bool ask)
+    public void Held_renewal_is_once_then_expiry_retains_the_line_stop(int hours, int renewals,
+        string lane, bool renew, bool stop)
     {
         var decision = RedTestTriagePolicy.Decide(Confirmed with
         { ActiveQuarantine = new(RedTestQuarantineKind.Held, TimeSpan.FromHours(hours), renewals), RepairCardLane = lane });
         Assert.Equal(renew, decision.Decisions.Any(d => d.Action == RedTestAction.Renew));
-        Assert.Equal(ask, decision.Decisions.Any(d => d.Action == RedTestAction.AskOwner));
+        Assert.Equal(stop, decision.Decisions.Any(d => d.Action == RedTestAction.LineStop));
         if (renew) Assert.Equal(TimeSpan.FromHours(24), Assert.Single(decision.Decisions, d => d.Action == RedTestAction.Renew).Duration);
-        Assert.DoesNotContain(decision.Decisions, d => d.Action == RedTestAction.StartHeld);
-        foreach (var question in decision.Decisions.Where(d => d.Question is not null).Select(d => d.Question!))
-            Assert.Contains(question.Recommended, question.Options);
+        Assert.DoesNotContain(decision.Decisions, d => d.Action is RedTestAction.StartHeld or RedTestAction.AskOwner);
     }
 
     [Theory]
-    [InlineData(false, RedTestOwnerOption.ReportOnlyWithCard)]
-    [InlineData(true, RedTestOwnerOption.RevertAttributedMerge)]
-    public void Renewal_limit_recommendation_depends_on_new_failures(bool newFailure, RedTestOwnerOption expected)
-    {
-        var decision = RedTestTriagePolicy.Decide(Confirmed with { AreaHasNewFailure = newFailure,
-            ActiveQuarantine = new(RedTestQuarantineKind.Held, TimeSpan.FromHours(48), 1) });
-        var question = Assert.Single(decision.Decisions, d => d.Action == RedTestAction.AskOwner).Question!;
-        Assert.Equal(RedTestOwnerReason.RenewalLimit, question.Reason);
-        Assert.Equal(expected, question.Recommended);
-    }
-
-    [Theory]
-    [InlineData(59, false, false)]
-    [InlineData(60, true, false)]
-    [InlineData(61, true, true)]
-    public void Line_stop_asks_at_60_minutes_and_recommends_only_a_safe_revert(int minutes, bool asks, bool clean)
+    [InlineData(false, RedTestAction.FixForward)]
+    [InlineData(true, RedTestAction.ProposeRevert)]
+    public void A_base_line_stop_keeps_its_proven_repair_route_past_sixty_minutes(bool clean, RedTestAction repair)
     {
         var decision = RedTestTriagePolicy.Decide(Regression with { Category = RedTestCategory.Base,
-            LineStopAge = TimeSpan.FromMinutes(minutes), RevertAppliesCleanly = clean, RepairCardLane = TaskStates.AutoReview });
-        Assert.Equal(asks, decision.Decisions.Any(d => d.Question?.Reason == RedTestOwnerReason.LineStopAge));
-        if (asks) Assert.Equal(clean ? RedTestOwnerOption.RevertAttributedMerge : RedTestOwnerOption.KeepFixingForward,
-            Assert.Single(decision.Decisions, d => d.Action == RedTestAction.AskOwner).Question!.Recommended);
+            LineStopAge = TimeSpan.FromHours(1), RevertAppliesCleanly = clean, RepairCardLane = TaskStates.AutoReview });
+        Assert.Contains(decision.Decisions, d => d.Action == RedTestAction.LineStop);
+        Assert.Contains(decision.Decisions, d => d.Action == repair);
+        Assert.DoesNotContain(decision.Decisions, d => d.Action is RedTestAction.StartHeld or RedTestAction.AskOwner);
     }
 
     [Theory]

@@ -1,3 +1,4 @@
+import { TASK_SUMMARY_MAX_LENGTH } from '../../../../models/task.model';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { AfterViewInit, ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewChild, computed, effect, inject, input, model, output, signal } from '@angular/core';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
@@ -55,7 +56,7 @@ const PENDING_PREFIX = 'pending-attachment-';
 export class CreateTaskDialogComponent implements AfterViewInit {
   readonly taskTypeOptions = [{ value: 'bug', label: 'Bug', testid: 'create-task-type-bug' }, { value: 'feature', label: 'Feature', testid: 'create-task-type-feature' }, { value: 'chore', label: 'Chore', testid: 'create-task-type-chore' }] as const;
   readonly watchPaths = input<WatchPathEntry[]>([]);
-  readonly availableModels = input<CliModelInfo[]>([]);
+  readonly availableModels = input<readonly CliModelInfo[]>([]);
   readonly cliTypeDraft = input.required<CliType>();
   readonly routing = input<ComponentRoutingResolution | null>(null); readonly routingPending = input(false);
   readonly submitting = input(false);
@@ -66,6 +67,8 @@ export class CreateTaskDialogComponent implements AfterViewInit {
   readonly newWatchPath = model<string>('');
   readonly newModel = model<string>('');
   readonly newThinkingLevel = model<string | null>(null);
+  readonly newSummary = model('');
+  readonly summaryMaxLength = TASK_SUMMARY_MAX_LENGTH;
   readonly newPrompt = model<string>('');
   readonly attachments = model<PendingAttachment[]>([]);
   /** Backlog-lane spec: structural classification picker. */

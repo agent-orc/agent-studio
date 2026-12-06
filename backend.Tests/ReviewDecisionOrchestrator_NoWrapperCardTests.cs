@@ -115,7 +115,7 @@ public class ReviewDecisionOrchestrator_NoWrapperCardTests : IDisposable
             scanner, stateMachine, taskAccess, chatLog, prompts, aspectRunner, statusSnapshot, config,
             NullLogger<ReviewDecisionOrchestrator>.Instance,
             timeline: _timeline);
-        orchestrator.CliRunner = (cli, model, prompt, timeout, ct) => Task.FromResult(cliResponse);
+        orchestrator.CliRunner = (_, _) => Task.FromResult(cliResponse);
         return orchestrator;
     }
 }

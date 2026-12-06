@@ -1,3 +1,5 @@
+using AgentStudio.CliHosting;
+using AgentRunner.WorkContainers;
 using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
@@ -8,12 +10,15 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RemoteReviewDaemon
 {
+    private static readonly TimeSpan CheckoutReadProbeInterval = TimeSpan.FromMinutes(1);
     private readonly RunnerOptions _options;
     private readonly TaskServerClient _client;
     private readonly Action<string> _log;
     private readonly OneShotClaimRouteObservation _oneShotClaimRoute = new();
     private readonly Func<int, TaskServerConnectivitySnapshot?, HostTelemetrySample?>? _telemetryProbe;
     private readonly ReviewPlaneBudgetProbe? _planeBudgetProbe;
+    internal TimeProvider CapabilityClock { get; init; } = TimeProvider.System;
+    internal Func<CancellationToken, Task<CodexReviewSandboxProbe>>? CheckoutReadProbeOverride { get; init; }
 
     /// <param name="telemetryProbe">
     /// Test seam: deterministic host telemetry (active slots, connectivity ->
@@ -68,13 +73,21 @@ public sealed class RemoteReviewDaemon
             shutdown,
             idleWatchdog.AbortToken);
         shutdown = daemonStop.Token;
+        CodexReviewSandboxProbe? codexReviewSandbox = null;
+        string? probedCheckoutReadToken = null;
+        long lastCheckoutReadProbe = 0;
         using var auxiliaryStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         Task oneShotPoll = Task.CompletedTask;
+        var invocationPoll = ClaimedInvocationCapture.PollAsync(_options, _client, _log, auxiliaryStop.Token);
         var gitSetupPoll = new RunnerGitSetupAgent(_options, _client, _log)
             .PollAsync(auxiliaryStop.Token);
         var repositoryProbePoll = new RunnerProjectRepositoryProbe(_options, _client,
             new PlatformRepositoryGitProof(_ => null, _options.StateDir), _log)
             .PollAsync(auxiliaryStop.Token);
+        var modelCallPoll = _client.CanDeliverCodexCalls
+            ? new CodexCallDelivery(_options.StateDir, _options.RunnerId, _client.SendCodexCallBatchAsync, _log,
+                review: true).RunAsync(auxiliaryStop.Token)
+            : Task.CompletedTask;
         var state = new ReviewStateStore(_options.StateDir);
         // A drain request remains authoritative across daemon generations. It
         // is cleared only by an explicit start/replacement after the service is
@@ -105,25 +118,7 @@ public sealed class RemoteReviewDaemon
         var nextSlotHygieneLog = DateTime.MinValue;
         var nextSlotReconciliation = DateTime.MinValue;
 
-        void StartModelAcceptanceProbe()
-        {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await RunnerModelAcceptanceProbe.Shared.RefreshAsync(
-                        RunnerCapabilityProbe.ModelCandidates(_options), shutdown);
-                }
-                catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
-                {
-                    _log("model acceptance probe stopped with the review daemon");
-                }
-                catch (Exception exception)
-                {
-                    _log($"model acceptance probe failed: {exception.Message}");
-                }
-            }, shutdown);
-        }
+        await using var modelProbes = new ModelAcceptanceProbeRefresh(_options, _log, shutdown);
 
         // AGT-2820: the workspaces this daemon still owns, in the shape the
         // orphan sweep compares against. A durable worker survives a daemon
@@ -353,6 +348,22 @@ public sealed class RemoteReviewDaemon
                 "review capability advertisement",
                 async operationToken =>
                 {
+                    var probeToken = _client.CheckoutReadProbeToken;
+                    var probeDue = codexReviewSandbox is not null
+                        && CapabilityClock.GetElapsedTime(lastCheckoutReadProbe) >= CheckoutReadProbeInterval;
+                    if (probeDue && probeToken is not null && probeToken == probedCheckoutReadToken)
+                    {
+                        await _client.RenewCheckoutReadProbeAsync(operationToken);
+                        probeToken = _client.CheckoutReadProbeToken;
+                    }
+                    if (codexReviewSandbox is null || probeDue || probeToken != probedCheckoutReadToken)
+                    {
+                        codexReviewSandbox = await (CheckoutReadProbeOverride?.Invoke(operation.Token)
+                            ?? CodexReviewSandboxProbe.RunAsync(_options, operation.Token, log: _log));
+                        probedCheckoutReadToken = probeToken;
+                        lastCheckoutReadProbe = CapabilityClock.GetTimestamp();
+                        _log($"review Codex checkout read ready={codexReviewSandbox.Ready}: {codexReviewSandbox.Detail}");
+                    }
                     var planeBudget = planeBudgetProbe.Sample(
                         _options,
                         _client.RoleMaxParallelism);
@@ -360,13 +371,16 @@ public sealed class RemoteReviewDaemon
                         RunnerCapabilityProbe.Advertise(
                             _options,
                             gitPushReady: false,
-                            connectivity: connectivity.Snapshot),
+                            connectivity: connectivity.Snapshot,
+                            codexReviewSandbox: codexReviewSandbox,
+                            repositoryAccessRefusal: RepositoryCredentialRouting.AccessRefusal),
                         RunnerCapabilityProbe.Telemetry(
                             TakeTelemetry(force: true),
                             planeBudget,
                             oneShotClaimRoute: _oneShotClaimRoute.Current),
                         generation,
-                        operationToken);
+                        operationToken,
+                        checkoutReadProbeToken: codexReviewSandbox.Ready ? probedCheckoutReadToken : null);
                 },
                 async operationToken =>
                 {
@@ -402,16 +416,32 @@ public sealed class RemoteReviewDaemon
         }
 
         Task quotaPoll = Task.CompletedTask;
+        using var containerAuthorityWatch = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        var containerWatchers = persistedAtStartup
+            .Where(slot => WorkContainerResultSpool.For(slot).IsPending)
+            .Select(slot => WorkContainerExecutor.WatchUnadoptedAsync(_options.StateDir, WorkResultOwner.From(slot),
+                slot.Claim.Subject!.ExpectedResultSha, slot.WorkerDirectory, slot.Claim.Lease!.ExpiresAt,
+                TimeSpan.FromSeconds(Math.Max(5, _options.HeartbeatSeconds)),
+                _log, containerAuthorityWatch.Token))
+            .ToArray();
         try
         {
-            await HonorControlBeforeClaimsAsync(shutdown);
-            await WithServerRetryAsync(
-                "review registration",
-                () => RegisterAsync(shutdown),
-                connectivity,
-                () => Math.Max(active.Count, persistedAtStartup.Count),
-                shutdown,
-                HonorControlBeforeClaimsAsync);
+            try
+            {
+                await HonorControlBeforeClaimsAsync(shutdown);
+                await WithServerRetryAsync(
+                    "review registration",
+                    () => RegisterAsync(shutdown),
+                    connectivity,
+                    () => Math.Max(active.Count, persistedAtStartup.Count),
+                    shutdown,
+                    HonorControlBeforeClaimsAsync);
+            }
+            finally
+            {
+                await containerAuthorityWatch.CancelAsync();
+                await Task.WhenAll(containerWatchers);
+            }
             oneShotPoll = new OneShotJobAdmission(_options, _client, _log, route: _oneShotClaimRoute).PollAsync(auxiliaryStop.Token);
 
             var startupReconciliation = await reconciler.ReconcileAsync(
@@ -447,9 +477,9 @@ public sealed class RemoteReviewDaemon
             await AdvertiseCapabilitiesWithControlAsync(capabilityGeneration, shutdown);
             if (!string.IsNullOrWhiteSpace(_options.AuthToken))
                 quotaPoll = new HostQuotaPoller(_client, _options, _log).PollAsync(auxiliaryStop.Token);
-            StartModelAcceptanceProbe();
+            modelProbes.Start();
 
-            var nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
+            var nextCapabilityAdvertisement = CapabilityClock.GetUtcNow().UtcDateTime.AddMinutes(1);
             var admissionClosed = false;
             var emptyClaimWarning = new ReviewClaimEmptyWarning();
             int? announcedSlotCeiling = null;
@@ -483,6 +513,27 @@ public sealed class RemoteReviewDaemon
                 }
                 idleWatchdog.RecordActiveSlots(active.Count);
 
+                // Re-drive pending cleanup and results even behind a claim barrier.
+                try
+                {
+                    if (DateTime.UtcNow >= nextSlotReconciliation)
+                    {
+                        var reconciliation = await reconciler.ReconcileAsync(
+                            active.Select(slot => slot.AttemptId)
+                                .ToHashSet(StringComparer.Ordinal),
+                            DateTime.UtcNow,
+                            shutdown);
+                        StartContinuations(reconciliation, "periodic");
+                        nextSlotReconciliation = DateTime.UtcNow.AddMinutes(1);
+                        idleWatchdog.RecordActiveSlots(active.Count);
+                    }
+                }
+                catch (Exception ex) when (RemoteRunnerDaemon.IsTransientServerFault(ex))
+                {
+                    _log($"review slot reconciliation deferred: {ex.Message}");
+                    nextSlotReconciliation = DateTime.UtcNow.AddMinutes(1);
+                }
+
                 // A drain stops claiming immediately and lets the running reviews
                 // finish. Exiting on an empty slot set deliberately stops the role;
                 // only a later guarded replacement clears the marker and claims.
@@ -492,10 +543,13 @@ public sealed class RemoteReviewDaemon
                 if (hostDrain is not null)
                 {
                     var persisted = ReviewDrainGuard.Inspect(_options.StateDir);
-                    var occupied = Math.Max(active.Count, persisted.Busy + persisted.Unreadable);
+                    var occupied = Math.Max(active.Count, persisted.Total + persisted.Unreadable)
+                                   + (packageSlot.Busy ? 1 : 0);
+                    if (!hostDrain.Standby)
+                        occupied += (oneShotPoll.IsCompleted ? 0 : 1) + (gitSetupPoll.IsCompleted ? 0 : 1);
                     HostRoleDrainControl.Acknowledge(_options.StateDir, "review", hostDrain, occupied);
                     idleWatchdog.RecordPollStarted();
-                    if (occupied == 0)
+                    if (occupied == 0 && !hostDrain.Standby)
                     {
                         drainedToStop = true;
                         _log("review host adapter drained: no persisted attempts remain");
@@ -558,17 +612,6 @@ public sealed class RemoteReviewDaemon
 
                 try
                 {
-                    if (DateTime.UtcNow >= nextSlotReconciliation)
-                    {
-                        var reconciliation = await reconciler.ReconcileAsync(
-                            active.Select(slot => slot.AttemptId)
-                                .ToHashSet(StringComparer.Ordinal),
-                            DateTime.UtcNow,
-                            shutdown);
-                        StartContinuations(reconciliation, "periodic");
-                        nextSlotReconciliation = DateTime.UtcNow.AddMinutes(1);
-                        idleWatchdog.RecordActiveSlots(active.Count);
-                    }
                     if (DateTime.UtcNow >= nextRetentionSweep)
                     {
                         try
@@ -595,14 +638,14 @@ public sealed class RemoteReviewDaemon
                     }
                     var observedServer = false;
                     var admissionTelemetry = TakeTelemetry(force: true);
-                    if (DateTime.UtcNow >= nextCapabilityAdvertisement)
+                    if (CapabilityClock.GetUtcNow().UtcDateTime >= nextCapabilityAdvertisement)
                     {
                         await RunnerCapabilityProbe.RefreshDueCanariesAsync(_options, _client, _log, shutdown);
                         var generation = ++capabilityGeneration;
                         await AdvertiseCapabilitiesWithControlAsync(generation, shutdown);
-                        StartModelAcceptanceProbe();
+                        modelProbes.Start();
                         observedServer = true;
-                        nextCapabilityAdvertisement = DateTime.UtcNow.AddMinutes(1);
+                        nextCapabilityAdvertisement = CapabilityClock.GetUtcNow().UtcDateTime.AddMinutes(1);
                         // The concurrent control observer may have acknowledged a
                         // barrier just before advertisement won the race. Yield to
                         // the loop's control branch before any claim in that case.
@@ -846,6 +889,8 @@ public sealed class RemoteReviewDaemon
         await oneShotPoll;
         await gitSetupPoll;
         await repositoryProbePoll;
+        await modelCallPoll;
+        await invocationPoll;
         await quotaPoll;
         if (active.Count > 0)
             await Task.WhenAll(active.Select(slot => slot.Run));

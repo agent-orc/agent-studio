@@ -84,6 +84,9 @@ public class TaskFolderAccessIsolationTest
             ["backend/Features/TaskAccess/TaskAccessService.cs"] =
                 "TaskAccess implementation: the one place that constructs lane folder paths.",
 
+            ["backend/Features/Magazine/MagazineStore.cs"] =
+                "Expires generated usage report directories under the separate .magazine store.",
+
             // Tier 2: current storage authority. TaskStateMachine is the
             // single owner of folder moves and deletes; TaskMutationService
             // owns folder creates and field edits; TaskScannerService owns
@@ -119,6 +122,11 @@ public class TaskFolderAccessIsolationTest
 
             ["backend/Features/Pipeline/BatchGate/BatchGateStorageRoot.cs"] =
                 "Moves only local instance state below the application data root, never task folders.",
+
+            ["backend/Features/Pipeline/BatchGate/HostStorageRetention.cs"] =
+                "Deletes only inspected empty sibling instances below the local state root, never task folders.",
+            ["backend/Features/Pipeline/BatchGate/HostStorageRetention.Directory.cs"] =
+                "Removes inspected empty local-state directories through pinned parents, never task folders.",
 
             // One-shot Claude removes only its GUID-named scratch folder under the system temp root, never a job folder.
             ["backend/Features/Cli/Routing/OneShot/HostOneShotIsolation.cs"] =

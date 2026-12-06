@@ -165,6 +165,7 @@ internal static class BoardCardSummary
             ["taskKey"] = job.TaskKey,
             ["key"] = job.Key,
             ["title"] = job.Title,
+            ["summary"] = job.Summary,
             ["state"] = job.State,
             ["order"] = job.Order,
             ["agent"] = job.Agent,
@@ -478,6 +479,44 @@ internal static class BoardCardSummary
             location.ConnectionState == "none" ? null : location.ConnectionState,
             location.LeaseState == "none" ? null : location.LeaseState,
             location.Historical ? true : null, location.LastRejection, location.LastRunnerEvent);
+    }
+
+    private static readonly string[] CompletedFields =
+    [
+        "id", "key", "title", "summary", "state", "order", "createdAt", "watchPath", "projectName", "enteredLaneAt", "tags",
+    ];
+
+    /// <summary>
+    /// Opt-in completed-card identity and ordering. Full metadata remains on
+    /// task detail. These fields depend only on the pinned resident task facts.
+    /// </summary>
+    public static byte[] SerializeCompleted(TaskInfo job)
+        => JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            job.Id, job.Key, job.Title, job.Summary, job.State, job.Order,
+            createdAt = WholeSeconds(job.CreatedAt), job.WatchPath, job.ProjectName,
+            job.EnteredLaneAt, job.Tags, completedSummary = true,
+        }, Json);
+
+    /// <summary>The identical summary shape from a restored, already serialized card.</summary>
+    public static byte[] SerializeCompleted(byte[] card)
+    {
+        using var document = JsonDocument.Parse(card);
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            writer.WriteStartObject();
+            foreach (var name in CompletedFields)
+                if (document.RootElement.TryGetProperty(name, out var value)
+                    && (name != "summary" || value.ValueKind == JsonValueKind.String))
+                {
+                    writer.WritePropertyName(name);
+                    value.WriteTo(writer);
+                }
+            writer.WriteBoolean("completedSummary", true);
+            writer.WriteEndObject();
+        }
+        return stream.ToArray();
     }
 
     public static JsonElement AsJsonElement(TaskInfo job)

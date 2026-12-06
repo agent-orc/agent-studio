@@ -36,6 +36,16 @@ public static class ResultSummaryPendingReasons
     public const string GenerationInFlight = "generation-in-flight";
 }
 
+public enum ResultSummaryDeferralKind
+{
+    Quota,
+    HostAvailability,
+    LoadThrottle,
+}
+
+/// <summary>An admission hold, before a provider call, with the earliest known retry time.</summary>
+public sealed record ResultSummaryDeferral(ResultSummaryDeferralKind Kind, DateTime? RetryAtUtc = null);
+
 /// <summary>
 /// What the acknowledgement carries for one delivered remote result:
 /// whether <c>status.md</c> joins the workspace evidence commit, the wire
@@ -72,7 +82,18 @@ public static class ResultFinalizationPolicy
     /// <summary>Longest reason text carried onto the wire and the card timeline.</summary>
     public const int MaxReasonChars = 300;
 
+    public const string SupersededResult = "The run result changed during summary generation.";
+
     private const string ExhaustedBudget = "summary retry budget exhausted";
+
+    internal static readonly TimeSpan AdmissionAttentionDelay = TimeSpan.FromMinutes(15);
+
+    internal static string AdmissionOwnerAction(ResultSummaryDeferralKind kind) => kind switch
+    {
+        ResultSummaryDeferralKind.Quota => "Check the summary provider's quota and restore an eligible model route.",
+        ResultSummaryDeferralKind.HostAvailability => "Bring a host online that accepts the summary model.",
+        _ => "Check the summary host and relieve sustained load.",
+    };
 
     /// <summary>
     /// Decide whether the acknowledgement path may spend time on the summary.
@@ -113,6 +134,13 @@ public static class ResultFinalizationPolicy
     public static bool IsInputRefusal(string? error)
         => OrchestratorPromptBoundary.IsRefusal(error?.Trim());
 
+    public static bool IsWaitingForHost(string? error)
+        => error?.StartsWith("waiting for a host with ", StringComparison.Ordinal) == true;
+
+    public static bool IsUnretryable(string? error)
+        => IsInputRefusal(error) || error == SupersededResult
+            || error?.StartsWith(SummaryProtocolValidation.ErrorPrefix, StringComparison.Ordinal) == true;
+
     /// <summary>Trim and bound a free-form failure reason for wire + timeline use.</summary>
     public static string? Limit(string? reason)
     {
@@ -128,12 +156,14 @@ public static class ResultFinalizationPolicy
         TimelineSummary: $"Summary pending ({Humanize(reason)})",
         ScheduleRetry: true);
 
-    private static ResultAcknowledgementPlan Degraded(string error) => IsInputRefusal(error)
+    private static ResultAcknowledgementPlan Degraded(string error) => IsUnretryable(error)
         ? new(
             ResultSummaryDelivery.Degraded,
             CommitStatusDocument: false,
             ResultDocumentStatus: "degraded:" + error,
-            TimelineSummary: $"Summary degraded (input refused: {error})",
+            TimelineSummary: IsInputRefusal(error)
+                ? $"Summary degraded (input refused: {error})"
+                : $"Summary degraded ({error})",
             ScheduleRetry: false)
         : new(
             ResultSummaryDelivery.Degraded,

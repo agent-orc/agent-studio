@@ -29,6 +29,7 @@ public class TaskRunnerService : BackgroundService
     private readonly CliRouter _router;
     private readonly ContextUsageParser _contextUsageParser;
     private readonly SummaryGenerationService _summaryService;
+    private readonly RemoteResultFinalizationService? _resultFinalization;
     private readonly RuntimePromptService _prompts;
     private readonly TaskTransitionService _transitions;
     private readonly ProjectSettingsService _projectSettings;
@@ -189,7 +190,8 @@ public class TaskRunnerService : BackgroundService
         ModelSelectionLedger? selectionLedger = null,
         TaskIntegrationStatusService? dependencyIntegration = null,
         TaskListGitProjectionCache? dependencyGitProjection = null,
-        OverlapDispatchGuard? overlapGuard = null)
+        OverlapDispatchGuard? overlapGuard = null,
+        RemoteResultFinalizationService? resultFinalization = null)
     {
         _config = config;
         _logger = logger;
@@ -203,6 +205,7 @@ public class TaskRunnerService : BackgroundService
         _router = router;
         _contextUsageParser = contextUsageParser;
         _summaryService = summaryService;
+        _resultFinalization = resultFinalization;
         _prompts = prompts;
         _transitions = transitions;
         _projectSettings = projectSettings;
@@ -463,6 +466,7 @@ public class TaskRunnerService : BackgroundService
                 dependencyIntegration: _dependencyIntegration,
                 dependencyGitProjection: _dependencyGitProjection,
                 overlapGuard: _overlapGuard,
+                resultFinalization: _resultFinalization,
                 failureInterventions: _failureInterventions,
                 projectUrls: registryProject?.Urls,
                 projectUrlPortInspector: _projectUrlPortInspector,
@@ -722,6 +726,8 @@ public class TaskRunnerService : BackgroundService
         _executionAdmission?.Demand(ExecutionAdmissionPath.Start);
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) throw new TaskOperationException("Job not found", 404);
+        if (MonolithTransitionAdapter.IsInstallationAssignment(info.CreationSource))
+            throw new TaskOperationException(AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal, 409);
 
         var runner = _runners.Values.FirstOrDefault(r => r.Entry.Name == info.ProjectName);
         if (runner == null) throw new TaskOperationException($"No runner configured for project '{info.ProjectName}' - check RootPath in WatchPaths config", 400);
@@ -780,11 +786,13 @@ public class TaskRunnerService : BackgroundService
     /// continuation they asked for instead of a 400 - at the cost of conversation
     /// memory that wasn't already on disk.
     /// </summary>
-    public async Task<ContinueJobResponse> ContinueJobAsync(string jobId, string followupPrompt, string? watchPath = null, string? modelOverride = null, string? cliTypeOverride = null, string? thinkingLevelOverride = null, string? mode = null, string? modeOverride = null, string? author = null, CancellationToken ct = default, string? reason = null, string? triggeredBy = null, string? baseRef = null)
+    public async Task<ContinueJobResponse> ContinueJobAsync(string jobId, string followupPrompt, string? watchPath = null, string? modelOverride = null, string? cliTypeOverride = null, string? thinkingLevelOverride = null, string? mode = null, string? modeOverride = null, string? author = null, CancellationToken ct = default, string? reason = null, string? triggeredBy = null, string? baseRef = null, string? operationId = null)
     {
         _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
         var info = _scanner.FindJob(jobId, watchPath);
         if (info == null) throw new TaskOperationException("Job not found", 404);
+        if (MonolithTransitionAdapter.IsInstallationAssignment(info.CreationSource))
+            throw new TaskOperationException(AgentStudio.OrchestrationDecisions.AssignmentCardPolicy.Refusal, 409);
 
         // Boundary validation before any mutation (AGT-2795): a concept or
         // planning card whose follow-up reads as a code-change request is
@@ -812,7 +820,7 @@ public class TaskRunnerService : BackgroundService
 
         // AGT-3483: the run base is decided before the first write, so a ref the
         // card does not own leaves the card exactly as it was.
-        var (fixRoundBase, roundBase) = DecideContinueBase(info, admission, baseRef);
+        var (fixRoundBase, roundBase, liveRun) = DecideContinueBase(info, admission, baseRef);
         if (roundBase.Action == ContinueRoundBaseAction.RejectUnknownRef)
             throw new TaskOperationException(roundBase.Message!, 400, roundBase.Code);
         if (roundBase.Action == ContinueRoundBaseAction.RejectNotClaimed)
@@ -843,10 +851,10 @@ public class TaskRunnerService : BackgroundService
         if (fixRoundBase is not null)
             followupPrompt = followupPrompt.TrimEnd() + "\n\n" + ReviewFixRoundBase.PromptSentence(true);
 
-        // The follow-up joins the task's written record either way; only the
-        // question "does a process start here" depends on the admission.
         followupPrompt = DeliveryFailureEvidence.Append(info.FolderPath, followupPrompt);
-        await RecordUserFollowUpAsync(info, jobId, followupPrompt, normalizedMode, watchPath, ct);
+        var queuedForPickup = admission.Action == FollowUpAdmissionAction.Queue;
+        await RecordUserFollowUpAsync(info, jobId, followupPrompt, normalizedMode, watchPath,
+            appendToBrief: !(queuedForPickup && liveRun), ct);
 
         var triggerReason = string.IsNullOrWhiteSpace(reason)
             ? $"Operator requested: {RunTriggerMetadata.PromptPreview(followupPrompt)}"
@@ -857,17 +865,17 @@ public class TaskRunnerService : BackgroundService
             triggerReason,
             RunTriggerMetadata.PromptPreview(followupPrompt));
 
-        if (admission.Action == FollowUpAdmissionAction.Queue)
+        if (queuedForPickup)
         {
             if (fixRoundBase is not null)
                 return QueueFixRoundFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission,
-                    author, triggerMetadata, fixRoundBase);
+                    author, triggerMetadata, fixRoundBase, operationId);
             if (roundBase is { Action: ContinueRoundBaseAction.Use, Base: { } chosen })
                 return QueueFollowUpWithBase(info, jobId, watchPath, normalizedMode, followupPrompt, admission,
                     author, triggerMetadata, chosen, roundBase.Source!,
                     folder => ContinueRoundBasePolicy.RecordOnTimeline(_timeline, folder, chosen,
-                        roundBase.Source!, normalizedMode, author, _time.GetUtcNow().UtcDateTime));
-            var queued = QueueFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission, author, triggerMetadata);
+                        roundBase.Source!, normalizedMode, author, _time.GetUtcNow().UtcDateTime), operationId);
+            var queued = QueueFollowUp(info, jobId, watchPath, normalizedMode, followupPrompt, admission, author, triggerMetadata, operationId);
             return roundBase is { Action: ContinueRoundBaseAction.Keep, Base: { } kept }
                 ? queued with { Base = BaseInfo(kept, roundBase.Source!) }
                 : queued;
@@ -887,15 +895,45 @@ public class TaskRunnerService : BackgroundService
         return await ConfirmStartedRunAsync(response, info, jobId, watchPath, startedFrom, ct);
     }
 
+    internal ContinueJobResponse QueueSettledDiagnostic(TaskInfo info, string prompt, string? resultRef, string operationId)
+    {
+        _executionAdmission?.Demand(ExecutionAdmissionPath.Continue);
+        var decision = FollowUpAdmissionPolicy.Decide(BuildFollowUpAdmissionFacts(info));
+        var existingBase = ContinuationBaseStore.Read(info.FolderPath);
+        var (fixRound, round, live) = DecideContinueBase(info, decision, resultRef);
+        if (live || decision.Action != FollowUpAdmissionAction.Queue || info.State == TaskStates.Progress)
+            throw new TaskOperationException("The diagnostic must wait for the attempt to settle.", 409);
+        if (existingBase?.RecoveryOperation != operationId &&
+            round.Action is ContinueRoundBaseAction.RejectUnknownRef or ContinueRoundBaseAction.RejectNotClaimed)
+            throw new TaskOperationException(round.Message!, 409, round.Code);
+
+        var chosen = (existingBase?.RecoveryOperation == operationId && existingBase.Ref == resultRef ? existingBase : null)
+            ?? fixRound ?? round.Base
+            ?? throw new TaskOperationException("The diagnostic requires the retained delivery base.", 409);
+        if (existingBase is not null && (existingBase.Ref != chosen.Ref || existingBase.CommitSha != chosen.CommitSha))
+            throw new TaskOperationException("Another recovery owns the continuation base.", 409);
+
+        decision = decision with { QueueReason = AgentStudio.TaskServer.Contracts.FollowUpDeliveryDto.DiagnosticRecoveryReason };
+        var trigger = new RunTriggerMetadata(RunTriggers.OperatorContinue, "operator recovery",
+            "A reviewed diagnostic was requested after settlement.", RunTriggerMetadata.PromptPreview(prompt));
+        return QueueFollowUp(info, info.Id, info.WatchPath, ContinueModes.Extend, prompt, decision,
+            triggerMetadata: trigger, operationId: operationId, beforePromote: () =>
+            {
+                if (!ContinuationBaseStore.TrySaveWhen(info.FolderPath, existingBase,
+                    existingBase ?? chosen with { RecoveryOperation = operationId },
+                    () => Directory.Exists(info.FolderPath)))
+                    throw new TaskOperationException("The diagnostic continuation base changed before queueing.", 409);
+            });
+    }
+
     /// <summary>
-    /// Writes the user's follow-up into the task's durable record before any
-    /// run decision: the extend-mode prompt history, the continuation note on
-    /// <c>prompt.md</c> (which is also what a remote runner reads when it later
-    /// claims the card), the <c>[user]</c> line the activity log polls, and the
-    /// typed bus projection.
+    /// Records the follow-up in the transcript and extend history. A follow-up
+    /// queued behind a live run leaves its brief intact and travels through the
+    /// pending intent at the next pickup.
     /// </summary>
     private async Task RecordUserFollowUpAsync(
-        TaskInfo info, string jobId, string followupPrompt, string mode, string? watchPath, CancellationToken ct)
+        TaskInfo info, string jobId, string followupPrompt, string mode, string? watchPath,
+        bool appendToBrief, CancellationToken ct)
     {
         // Extend mode: persist the new prompt as its own prompt-N.md so the
         // task description grows blog-style. The agent still receives just
@@ -916,7 +954,8 @@ public class TaskRunnerService : BackgroundService
             }
         }
 
-        _mutations.AppendContinuationNote(jobId, followupPrompt, watchPath);
+        if (appendToBrief)
+            _mutations.AppendContinuationNote(jobId, followupPrompt, watchPath);
         AppendUserPromptToCliLog(info, followupPrompt);
 
         // Mirror the user follow-up onto the bus. cli-output.log remains the
@@ -1039,6 +1078,9 @@ public class TaskRunnerService : BackgroundService
         throw new TaskOperationException(rej.Message ?? "Cannot start job", 400);
     }
 
+    internal bool QueuesFollowUp(TaskInfo info) =>
+        FollowUpAdmissionPolicy.Decide(BuildFollowUpAdmissionFacts(info)).Action == FollowUpAdmissionAction.Queue;
+
     /// <summary>
     /// Collects the plain facts <see cref="FollowUpAdmissionPolicy"/> needs:
     /// the card's lane and lifecycle phase, plus the project's resolved
@@ -1093,26 +1135,32 @@ public class TaskRunnerService : BackgroundService
     /// The base only travels through a runner claim, so it applies to a queued
     /// round on a card without a live run.
     /// </summary>
-    private (ContinuationBaseRecord? FixRound, ContinueRoundBaseDecision Round) DecideContinueBase(
+    private (ContinuationBaseRecord? FixRound, ContinueRoundBaseDecision Round, bool LiveRun) DecideContinueBase(
         TaskInfo info, FollowUpAdmissionDecision admission, string? baseRef)
     {
-        var queued = admission.Action == FollowUpAdmissionAction.Queue;
-        var fixRound = queued ? DecideOperatorFixRoundBase(info) : null;
-        if (fixRound is not null
-            && (string.IsNullOrWhiteSpace(baseRef)
-                || ContinueRoundBasePolicy.NormalizeRef(baseRef) == fixRound.Ref))
-            return (fixRound, new ContinueRoundBaseDecision(ContinueRoundBaseAction.None));
         var taskKey = info.Key ?? info.TaskKey;
         var projection = _attemptAuthority is null || string.IsNullOrWhiteSpace(taskKey)
             ? null
             : _attemptAuthority.GetTaskProjection(taskKey);
+        // A queued card can already be in Ready while its prior run still owns
+        // the lease. Let that run's completion supply the next round's base.
+        var liveRun = projection?.CurrentRunAttempt?.State == AttemptLifecycleState.Leased;
+        var startsFromClaim = admission.Action == FollowUpAdmissionAction.Queue
+            && info.State != TaskStates.Progress && !liveRun;
+        var fixRound = startsFromClaim ? DecideOperatorFixRoundBase(info) : null;
+        if (fixRound is not null
+            && (string.IsNullOrWhiteSpace(baseRef)
+                || ContinueRoundBasePolicy.NormalizeRef(baseRef) == fixRound.Ref))
+            return (fixRound, new ContinueRoundBaseDecision(ContinueRoundBaseAction.None), liveRun);
+        var existingBase = ContinuationBaseStore.Read(info.FolderPath);
         var decision = ContinueRoundBasePolicy.Decide(
             baseRef,
-            ContinueRoundBasePolicy.Collect(projection, AgentStudio.Pipeline.ReviewSubjectStore.Read(info.FolderPath)),
-            ContinuationBaseStore.Read(info.FolderPath),
-            startsFromClaim: queued && info.State != TaskStates.Progress,
+            ContinueRoundBasePolicy.Collect(projection, AgentStudio.Pipeline.ReviewSubjectStore.Read(info.FolderPath),
+                existingBase),
+            existingBase,
+            startsFromClaim: startsFromClaim,
             _time.GetUtcNow().UtcDateTime);
-        return (null, decision);
+        return (null, decision, liveRun);
     }
 
     /// <summary>
@@ -1126,7 +1174,7 @@ public class TaskRunnerService : BackgroundService
     {
         ArgumentNullException.ThrowIfNull(info);
         var admission = FollowUpAdmissionPolicy.Decide(BuildFollowUpAdmissionFacts(info));
-        var (fixRound, round) = DecideContinueBase(info, admission, baseRef: null);
+        var (fixRound, round, _) = DecideContinueBase(info, admission, baseRef: null);
         if (fixRound is not null) return BaseInfo(fixRound, ContinueRoundBaseSources.ReviewFixRound);
         return round is { Action: ContinueRoundBaseAction.Use or ContinueRoundBaseAction.Keep, Base: { } chosen }
             ? BaseInfo(chosen, round.Source!)
@@ -1149,11 +1197,12 @@ public class TaskRunnerService : BackgroundService
         FollowUpAdmissionDecision decision,
         string? author,
         RunTriggerMetadata? triggerMetadata,
-        ContinuationBaseRecord fixRoundBase)
+        ContinuationBaseRecord fixRoundBase,
+        string? operationId = null)
         => QueueFollowUpWithBase(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata,
             fixRoundBase, ContinueRoundBaseSources.ReviewFixRound,
             folder => ReviewFixRoundBase.RecordOnTimeline(_timeline, folder,
-                fixRoundBase, ReviewFixRoundBase.SourceOperatorContinue, _time.GetUtcNow().UtcDateTime));
+                fixRoundBase, ReviewFixRoundBase.SourceOperatorContinue, _time.GetUtcNow().UtcDateTime), operationId);
 
     /// <summary>
     /// Queues a round with its base written in the card folder first, so the
@@ -1171,14 +1220,15 @@ public class TaskRunnerService : BackgroundService
         RunTriggerMetadata? triggerMetadata,
         ContinuationBaseRecord continuationBase,
         string source,
-        Action<string> recordOnTimeline)
+        Action<string> recordOnTimeline,
+        string? operationId = null)
     {
         if (!ContinuationBaseStore.Save(info.FolderPath, continuationBase))
             throw new TaskOperationException("Could not record the round's continuation base.", 500);
         ContinueJobResponse response;
         try
         {
-            response = QueueFollowUp(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata);
+            response = QueueFollowUp(info, jobId, watchPath, mode, prompt, decision, author, triggerMetadata, operationId);
         }
         catch
         {
@@ -1204,7 +1254,8 @@ public class TaskRunnerService : BackgroundService
         string prompt,
         FollowUpAdmissionDecision decision,
         string? author = null,
-        RunTriggerMetadata? triggerMetadata = null)
+        RunTriggerMetadata? triggerMetadata = null,
+        string? operationId = null, Action? beforePromote = null)
     {
         var reason = decision.QueueReason ?? FollowUpQueueReasons.LaneNotRunnable;
         var hasPrompt = !string.IsNullOrWhiteSpace(prompt);
@@ -1216,16 +1267,19 @@ public class TaskRunnerService : BackgroundService
                 activeJobId: null,
                 watchPath: watchPath,
                 author: author,
-                triggerMetadata: triggerMetadata);
+                triggerMetadata: triggerMetadata, intentId: operationId, protectExisting: beforePromote is not null);
             if (savedIntent is null)
                 throw new TaskOperationException("Could not save the follow-up intent.", 500);
         }
 
+        beforePromote?.Invoke();
+
         var fromState = info.State;
         var position = _states.PromoteToReadyTop(
             jobId, watchPath,
+            expectedSourceState: operationId is null ? null : fromState,
             transitionCause: LaneChangeCauses.ForOperatorMove(fromState, TaskStates.Ready),
-            transitionDetail: $"follow-up-queued-{reason}");
+            transitionDetail: $"follow-up-queued-{reason}", operationId: operationId);
 
         if (position == 0)
         {
@@ -1460,9 +1514,16 @@ public class TaskRunnerService : BackgroundService
         AgentStudio.Shared.TaskInfo job,
         AgentStudio.Shared.CliExecution? execution,
         AgentStudio.Shared.TaskRunActivity? activity)
+        => ResolveExecutionLocation(job, execution, activity, _projectSettings.Get(job.ProjectName).ExecutionRunner);
+
+    /// <summary>Board reads resolve the configured runner once per project.</summary>
+    internal AgentStudio.Shared.TaskExecutionLocation ResolveExecutionLocation(
+        AgentStudio.Shared.TaskInfo job,
+        AgentStudio.Shared.CliExecution? execution,
+        AgentStudio.Shared.TaskRunActivity? activity,
+        string? configured)
     {
         var inspection = InspectRunLease(_runLeases, job);
-        var configured = _projectSettings.Get(job.ProjectName).ExecutionRunner;
         var identityStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         var client = inspection.Lease is null ? null : _clients?.FindPublished(inspection.Lease.ClientId ?? inspection.Lease.RunnerId);
         if (AgentStudio.Tasks.TaskSwitchTrace.IsComposing)
@@ -1947,6 +2008,7 @@ public class TaskRunnerService : BackgroundService
             dependencyIntegration: _dependencyIntegration,
             dependencyGitProjection: _dependencyGitProjection,
             overlapGuard: _overlapGuard,
+            resultFinalization: _resultFinalization,
             loadThrottle: _loadThrottle,
             modelMigrationCatalog: _modelMigrationCatalog,
             promptEnrichment: _promptEnrichment,

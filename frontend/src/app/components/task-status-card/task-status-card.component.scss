@@ -193,3 +193,14 @@ app-task-status-card {
   visibility: visible;
   pointer-events: auto;
 }
+
+
+.task-status-card__summary {
+  margin: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 5;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--studio-fg-strong);
+}

@@ -24,6 +24,130 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
     private readonly string _root = Path.Combine(Path.GetTempPath(), "model-effective-" + Guid.NewGuid().ToString("N"));
 
     [Fact]
+    public async Task Existing_installation_can_configure_persona_without_rewriting_an_explicit_project_route()
+    {
+        Directory.CreateDirectory(_root);
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var settings = new Dictionary<string, string?>
+        {
+            ["TaskRepository"] = _root,
+            ["Security:Profile"] = "local",
+        };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        var projects = new ProjectSettingsService(NullLogger<ProjectSettingsService>.Instance, config);
+        projects.SetPipelineStep("demo", PipelineTypes.Task, "aspect-code-quality", new()
+        {
+            CliType = CliTypes.Claude, Model = ModelIds.ClaudeOpus5, ThinkingLevel = "high", PinMode = "hard",
+        });
+        var legacy = new ModelSelectionPolicy { Migration = new(1, 2, 3, true) };
+        legacy.Consumers.Remove(SelectionConsumers.Persona);
+        var oldOneShot = new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeHaiku45, "medium");
+        legacy.Consumers["one-shot"] = new(oldOneShot);
+        var path = Path.Combine(_root, "model-selection-policy.json");
+        File.WriteAllText(path, JsonSerializer.Serialize(legacy, json));
+
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseEnvironment("Test").ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(settings)));
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        const string endpoint = "/api/model-selection/policy";
+        var seeded = await client.GetFromJsonAsync<ModelSelectionPolicy>(endpoint);
+        Assert.Equal(new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeSonnet55, "medium"),
+            seeded!.Consumers[SelectionConsumers.Persona].Primary);
+        Assert.Equal(legacy.Migration, seeded.Migration);
+        Assert.Equal(oldOneShot, seeded.Consumers["one-shot"].Primary);
+        Assert.Contains("\"persona\"", File.ReadAllText(path));
+
+        var configured = new ConsumerPolicyRoute(CliTypes.Claude, ModelIds.ClaudeSonnet5, "high");
+        using var save = await client.PutAsJsonAsync(endpoint + "/consumers/persona",
+            seeded.Consumers[SelectionConsumers.Persona] with { Primary = configured });
+        save.EnsureSuccessStatusCode();
+        var reloaded = new ModelSelectionPolicyStore(config, projects,
+            new LoggingModelSelectionLedger(NullLogger<LoggingModelSelectionLedger>.Instance, config)).Get();
+        Assert.Equal(configured, reloaded.Consumers[SelectionConsumers.Persona].Primary);
+        var step = PipelineTypeSettings.ForType(projects.Get("demo"), PipelineTypes.Task)!.PipelineSteps!["aspect-code-quality"];
+        Assert.Equal(ModelIds.ClaudeOpus5, step.Model);
+        Assert.Equal("high", step.ThinkingLevel);
+        Assert.Equal("hard", step.PinMode);
+    }
+
+    [Fact]
+    public async Task Pace_write_validates_audits_and_changes_the_next_claim_plan()
+    {
+        const string path = "/api/model-selection/policy/pace";
+        var clock = new MutableClock(new DateTime(2030, 11, 4, 12, 0, 0, DateTimeKind.Utc));
+        var now = clock.GetUtcNow().UtcDateTime;
+        var serviceCredential = Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        var settings = new Dictionary<string, string?> { ["TaskRepository"] = _root,
+            ["TaskServer:QuotaAdmissionBearerToken"] = serviceCredential,
+            ["Security:Profile"] = "networked", ["AllowedHosts"] = "studio.test", ["PublicDemo:Enabled"] = "false" };
+        var config = new ConfigurationBuilder().AddInMemoryCollection(settings).Build();
+        Directory.CreateDirectory(_root);
+        var account = new SelectionAccountBinding("codex", ProviderAccountDigest.Create("codex", "pace-fixture"), "pace-account");
+        new QuotaCacheStore(config, NullLogger<QuotaCacheStore>.Instance).Write([
+            new QuotaSnapshot { CliType = "codex", SubscriptionKey = account.SubscriptionKey, FetchedAt = now,
+                Windows = [new() { Label = "Weekly", UsedPct = 65, ResetAt = now.AddDays(3) }] },
+        ]);
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseEnvironment("Test").ConfigureAppConfiguration((_, c) => c.AddInMemoryCollection(settings))
+                .ConfigureTestServices(services => services.Replace(ServiceDescriptor.Singleton<TimeProvider>(clock))));
+        var options = new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test"), HandleCookies = false };
+        using var client = factory.CreateClient(options);
+        using var runner = factory.CreateClient(options);
+        using var authority = factory.CreateClient(options);
+        authority.DefaultRequestHeaders.Authorization = new("Bearer", ModelRouteAuthorityCredential.Derive(serviceCredential));
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        security.Bootstrap(new BootstrapRequest("owner", "correct horse battery staple!", null));
+        var login = security.Login("owner", "correct horse battery staple!", "pace|test");
+        client.DefaultRequestHeaders.Add("Cookie", $"{AccessSecurityStore.SessionCookieName}={login.SessionToken}");
+        client.DefaultRequestHeaders.Add("X-CSRF-Token", login.CsrfToken);
+        client.DefaultRequestHeaders.Add("Sec-Fetch-Site", "same-origin");
+        runner.DefaultRequestHeaders.Authorization = new("Bearer", security.EnrollRunner(security.CreateEnrollment(
+            new RunnerEnrollmentRequest("pace-host", [RunnerScopes.Events], null, null)).Code).Secret);
+
+        var json = new JsonSerializerOptions(JsonSerializerDefaults.Web)
+            { Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() } };
+        var claim = new ModelRouteAdmissionRequest(new SelectionRequest { Consumer = SelectionConsumers.Coding,
+            Pins = new("codex", "gpt-6.2-sol", "high"), IsExplicitPin = true,
+            AccountBindings = [account] }, [new("codex", "gpt-6.2-sol", "high")], []);
+        async Task<SelectionResult> Plan()
+        {
+            using var response = await authority.PostAsJsonAsync(ModelRouteAuthorityPaths.Plan, claim);
+            response.EnsureSuccessStatusCode();
+            return (await response.Content.ReadFromJsonAsync<SelectionResult>(json))!;
+        }
+
+        Assert.Equal(SelectionOutcome.Wait, (await Plan()).Outcome);
+        foreach (var (target, mode, time) in new[] { ("other/Weekly", "steady", ""), ("codex/typo", "steady", ""),
+                     ("codex/Weekly", "unknown", ""), ("codex/Weekly", "useBy", "tomorrow"), ("codex/Weekly", "useBy", "2030-11-05") })
+        {
+            var invalid = await client.PutAsJsonAsync($"{path}/{target}", new { mode, useBy = time.Length == 0 ? null : time });
+            Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        }
+        using var denied = await runner.PutAsJsonAsync(path + "/codex/Weekly", new { mode = "unpaced" });
+        Assert.Contains(denied.StatusCode, new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden });
+        var set = await client.PutAsJsonAsync(path + "/codex/weekly", new { mode = "useBy", useBy = now.AddHours(12) });
+        set.EnsureSuccessStatusCode();
+        var rows = await client.GetFromJsonAsync<QuotaPaceEndpoints.WindowStatus[]>(path);
+        var row = Assert.Single(rows!, r => r.CliType == "codex" && r.WindowLabel.Equals("Weekly", StringComparison.OrdinalIgnoreCase));
+        Assert.Equal(now.AddHours(12), row.Pace.UseBy?.UtcDateTime);
+        var selected = await Plan();
+        Assert.Equal(SelectionOutcome.Primary, selected.Outcome);
+        Assert.Equal(account, selected.AccountQuota?.Binding);
+        var receipt = factory.Services.GetRequiredService<ModelSelectionLedger>().Query(eventId: selected.LedgerId).Events.First();
+        Assert.Equal(selected.AccountQuota, receipt.AccountQuota);
+        Assert.Equal("useBy", receipt.Quota?.WindowPaces?["Weekly"].Mode);
+        var audit = Assert.Single(factory.Services.GetRequiredService<ControlPlaneAuditLog>()
+            .ReadNewest(e => e.Stream == ControlPlaneAuditStreams.Operator && e.Operation == "quota-pace-set", 10));
+        var recorded = audit.Details!.Value.Deserialize<WindowPaceSetting>();
+        Assert.True(recorded!.Matches("codex", "Weekly"));
+        Assert.Equal(row.Pace, recorded.Pace);
+        (await client.PutAsJsonAsync(path + "/codex/Weekly", new { mode = "steady" })).EnsureSuccessStatusCode();
+        Assert.Equal(SelectionOutcome.Wait, (await Plan()).Outcome);
+    }
+
+    [Fact]
     public async Task Installation_drill_uses_fake_quotas_and_leaves_no_selection_receipts()
     {
         Directory.CreateDirectory(_root);
@@ -338,6 +462,34 @@ public sealed class ModelSelectionEffectiveEndpointTests : IDisposable
         foreach (var project in projects)
         foreach (var type in types)
             Assert.All(ReviewRoutes(selection.Get(project, type)), row => Assert.Equal(CliTypes.Claude, row.Effective?.CliType));
+    }
+
+    [Fact]
+    public void Clean_project_preview_matches_the_frozen_review_step_and_admission()
+    {
+        Directory.CreateDirectory(_root);
+        File.WriteAllText(Path.Combine(_root, "prompt.md"), "Review the delivered change.");
+        using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(builder =>
+            builder.UseEnvironment("Test").ConfigureAppConfiguration((_, config) =>
+                config.AddInMemoryCollection(new Dictionary<string, string?> { ["TaskRepository"] = _root })));
+        var services = factory.Services;
+        var preview = services.GetRequiredService<ModelSelectionEffectiveService>().Get("clean-project", PipelineTypes.Task);
+        var task = new TaskInfo { Id = "AGT-1", ProjectName = "clean-project", FolderPath = _root };
+        var plan = services.GetRequiredService<RemoteReviewPlanBuilder>().Build(
+            task, null, new ProjectSettings(), "develop", "0123456789abcdef", ["backend/Program.cs"]);
+        var command = Assert.Single(plan.Commands, item => item.StepId == "aspect-code-quality");
+        var row = Assert.Single(preview, item => item.StepId == command.StepId);
+        var quota = services.GetRequiredService<QuotaAdmissionService>();
+        var admitted = quota.Plan(new QuotaAdmissionRequest(
+            command.CliType, command.Model, command.ThinkingLevel, task.ProjectName, 0,
+            "remote-review-claim", SameClassOnly: true, StepId: command.StepId));
+        Assert.True(admitted.ShouldLaunch, admitted.Reason);
+        Assert.Null(command.FindingVerifier);
+        Assert.Equal(new EffectiveModelRoute("codex", CodexCliRelease.Gpt62Sol, "medium"), row.Effective);
+        Assert.Equal(row.Effective, new EffectiveModelRoute(admitted.CliType, admitted.Model, admitted.ThinkingLevel));
+        Assert.Equal(row.Effective, new EffectiveModelRoute(command.CliType!, command.Model, command.ThinkingLevel));
+        var grade = Assert.Single(preview, item => item.StepId == PipelineCatalogue.CodeReviewGradeStepId);
+        Assert.Equal(new EffectiveModelRoute("codex", CodexCliRelease.Gpt62Sol, "medium"), grade.Effective);
     }
 
     public void Dispose()

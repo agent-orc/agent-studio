@@ -1,3 +1,4 @@
+using AgentStudio.TaskServer.Contracts;
 using System.Text;
 using System.Text.Json;
 using AgentStudio.Git;
@@ -638,14 +639,20 @@ public class OrchestratorChatService
                 projectName, watchPath, req, clientId, context, userTurn.Id, ct).ConfigureAwait(false);
             var prompt = promptComposition.Prompt;
             var contextReceipt = promptComposition.ContextReceipt;
+            var invocation = new ModelInvocationContext(contextReceipt.TaskKey is not null ? "card-chat"
+                : string.IsNullOrEmpty(projectName) ? "workspace-chat" : "project-chat",
+                null, context?.ProjectId ?? (string.IsNullOrEmpty(projectName) ? null : projectName),
+                contextReceipt.TaskKey, userTurn.Id, clientId, contextReceipt.ReceiptId);
+            using var attribution = ModelInvocationPublisher.Attribute(invocation);
             await AppendTurnAsync(projectName, watchPath, context, userTurn, ct).ConfigureAwait(false);
             var requestedModel = string.IsNullOrWhiteSpace(req.Model)
-                ? ModelMetadataRegistry.DefaultForCli(CliTypes.Codex) ?? ModelIds.Gpt55
+                ? ModelIds.Gpt62Sol
                 : req.Model.Trim();
             if (!requestedModel.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase))
                 throw new InvalidOperationException("The Orchestrator composer accepts GPT models only.");
             var thinkingLevel = string.IsNullOrWhiteSpace(req.ThinkingLevel)
-                ? ModelMetadataRegistry.DefaultThinkingLevelForCli(CliTypes.Codex, requestedModel)
+                ? ModelMetadataRegistry.ResolveThinkingLevel(CliTypes.Codex, requestedModel,
+                    AgentStudio.Pipeline.PipelineStepModelDefaults.QualityThinkingLevel)
                 : req.ThinkingLevel.Trim();
             var workingDirectory = ResolveWorkingDirectory(projectName, watchPath);
             var startedAt = DateTime.UtcNow;
@@ -708,7 +715,8 @@ public class OrchestratorChatService
                                 effectiveCli,
                                 CliTypes.Codex,
                                 requestedModel,
-                                quotaPlan?.IsFallback == true ? quotaPlan.Reason : null).ConfigureAwait(false);
+                                quotaPlan?.IsFallback == true ? quotaPlan.Reason : null,
+                                invocation with { SelectionId = quotaPlan?.SelectionEventId }).ConfigureAwait(false);
                             remoteResult = remote;
                             result = new OrchestratorDecisionResult(
                                 remote.Success,
@@ -741,6 +749,8 @@ public class OrchestratorChatService
                                     _localChatUsage?.Start(userTurn.Id, projectName,
                                         fallbackQueuedAt ?? queuedAt, startedAt);
                                     localStarted = true;
+                                    using var fallbackAttribution = ModelInvocationPublisher.Attribute(
+                                        invocation with { SelectionId = quotaPlan?.SelectionEventId });
                                     result = await RunLocalPlannedRouteAsync(
                                         _runner, effectiveCli, effectiveModel, effectiveThinking,
                                         fullPrompt, workingDirectory, projectName, watchPath, ct);
@@ -916,6 +926,9 @@ public class OrchestratorChatService
         }
         if (plan?.IsFallback == true)
             recordDecision?.Invoke(plan);
+        using var selectedAttribution = ModelInvocationPublisher.Current is { } invocation
+            ? ModelInvocationPublisher.Attribute(invocation with { SelectionId = plan?.SelectionEventId })
+            : null;
         var outcome = await RunLocalPlannedRouteAsync(runner,
             plan?.CliType ?? CliTypes.Codex,
             plan?.Model ?? requestedModel,

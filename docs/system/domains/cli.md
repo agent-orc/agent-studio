@@ -41,10 +41,10 @@ reset parsing and capability admission; see the
 
 - [Model Routing Policy](./model-routing-policy.md) is the canonical selection
   policy above the live model catalog and quota fallback machinery.
-- `backend/Services/Cli/`: CLI drivers and shared execution base.
-- `backend/Services/Cli/CliRouter.cs`: `cliType` routing.
-- `backend/Services/Quota/*QuotaProbe.cs`: per-CLI quota probes.
-- `backend/Services/Quota/QuotaService.cs`: aggregate quota surface.
+- [`backend/Features/Cli/`](../../../backend/Features/Cli/): CLI drivers and shared execution base.
+- [`backend/Features/Cli/Execution/CliRouter.cs`](../../../backend/Features/Cli/Execution/CliRouter.cs): `cliType` routing.
+- [`backend/Features/Cli/Quota/`](../../../backend/Features/Cli/Quota/): per-CLI quota probes.
+- [`backend/Features/Cli/Quota/QuotaService.cs`](../../../backend/Features/Cli/Quota/QuotaService.cs): aggregate quota surface.
 - `backend/Features/Cli/Repair/LocalCliRepairService.cs`: Windows local-host
   detection and bounded repair when a configured Claude or Codex global npm
   package is absent, its required `.cmd` command shim disappeared, or its
@@ -54,13 +54,15 @@ reset parsing and capability admission; see the
   `<TaskRepository>/logs/cli-self-heal.jsonl`.
 - `backend/Features/Cli/Pty/CliEnvironment.cs`: `ProbeEnvironment()` is the one
   updater guard every PTY spawn passes as `extraEnv`.
-- `backend/Features/Cli/CliEndpoints.cs`: sessions, versions, quota, and model
-  endpoints. The CLI-session tool (AGT-2102) adds `GET /api/cli/{cliType}/session-detail`
-  (lazy single-transcript parse: model, thinking, message count, first prompt)
-  and a guarded `DELETE /api/cli/{cliType}/session` (cleanup refused for any path
-  outside the CLI's own session store). Both resolve/parse in
-  `SessionRegistry.cs`; the `/usage` list report stays body-free.
-- `backend/Services/Runner/OrchestratorSession.cs` and
+- `backend/Features/Cli/CliEndpoints.cs`: usage, version, quota, and model
+  endpoints. `GET /api/cli/usage` returns the `SessionRegistry` session list
+  grouped by CLI and project, with task links where available. The list omits
+  transcript bodies. The former CLI-session tool routes (AGT-2102),
+  `GET /api/cli/{cliType}/session-detail` and
+  `DELETE /api/cli/{cliType}/session`, are retired.
+  `RoutePermissionInventoryTests` verifies that usage remains mapped and the
+  retired routes return HTTP 404.
+- [`backend/Features/Runner/OrchestratorSession.cs`](../../../backend/Features/Runner/OrchestratorSession.cs) and
   `OrchestratorRunner.cs`: runner-to-CLI orchestration boundary.
 - `backend/Features/Cli/Routing/OneShot/ClaudeOneShot.cs` and `CodexOneShot.cs`:
   central one-prompt adapters used by model-backed pipeline steps. Codex uses
@@ -70,6 +72,64 @@ reset parsing and capability admission; see the
 - `frontend/src/app/features/cli/`, `frontend/src/app/features/tokens/`, and
   `frontend/src/app/components/cli-model-selector/`: CLI status, usage, quota,
   and model UI.
+
+## Tool groups in detached Codex coding runs
+
+Detached Codex coding launches omit image generation and web search by default.
+Codex applies the launch overrides `features.image_generation=false` and
+`web_search="disabled"` before constructing the Code Mode host schema. The web
+setting also suppresses the hosted web search declaration. Shell execution and
+viewing existing images remain available subject to the usual CLI settings.
+
+On the coding runner, set either environment variable independently in its
+service environment. Each takes a comma-separated list of task keys or `*` for
+all tasks. For example, set `RUNNER_CODEX_IMAGE_TASKS=AGT-123,AGT-124` for
+image generation on those two cards and `RUNNER_CODEX_WEB_TASKS=AGT-124` for web
+search on the second card. The Studio `/api/runner/claim` route also carries
+the card's `allowWebAccess` opt-in. Runners claiming directly from Task Server
+use the service environment lists. An opted-in group uses the runner account's normal
+Codex settings and provider capabilities. Set both variables to `*` to use the
+normal tool configuration for all detached Codex coding launches.
+
+The runner resolves the switches at launch and stores them in the detached
+worker specification. Fresh runs and `exec resume` both apply them.
+Interactive Codex sessions, project chat, and review launches use their normal
+tool configuration.
+
+## Waiting for commands in detached Codex coding runs
+
+The runner passes `-c developer_instructions="…"` before `exec` on fresh and
+resumed coding runs. Codex 0.166.0 adds the text as a developer message and
+keeps its built-in instructions. The separately verified
+`model_instructions_file` setting replaces the built-in model instructions and
+the runner leaves it unset. This launch policy applies to the detached coding
+worker.
+
+For a command that may run longer than 30 seconds, follow the loop in
+[AGENTS.md](../../../AGENTS.md#verification). The model launches one
+`exec` script which starts the command and waits for its exit using
+`write_stdin` inside the script. Use the repository's `scripts/agent-check.sh`
+when present for build and test commands. Each separate wait or repeated status
+call requires another model response. Claude Code 2.1.327 can wait in one
+foreground Bash call. Its default timeout is 120 seconds and its default
+maximum is 600 seconds, configurable via `BASH_MAX_TIMEOUT_MS`.
+
+| Codex 0.166.0 control | Scope and bound |
+| --- | --- |
+| Outer `exec` pragma `yield_time_ms` | Defaults to 30,000 ms and accepts integers through 9,007,199,254,740,991 ms (JavaScript's largest safe integer). The ordinary CLI code-mode session supplies no fixed yield ceiling. A code-mode host can supply a session limit. The operator's 1,800,000 ms setting held one invocation open for 330.1 seconds. A solution build attempt on the same host held one invocation open until its 1,500-second shell timeout. Use 1,800,000 ms as the working budget and a shorter shell timeout. |
+| Nested `exec_command` with a running background session | Initial observation is capped at 30,000 ms. A shell timeout limits the command's lifetime. |
+| Empty `write_stdin` | Codex clamps the requested observation window to 5,000 ms through `background_terminal_max_timeout`. The default and runner setting are 300,000 ms. On the run host a request for 310,000 ms returned after 300.078 seconds with the command still running. |
+| `background_terminal_max_timeout` | Sets the upper observation bound for empty terminal reads. It leaves the command lifetime, the outer pragma, and the 30,000 ms limit on nonempty writes independent. |
+
+The version-specific limits are implemented in the Codex
+[pragma parser](https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/code-mode-protocol/src/description.rs),
+[code-mode runtime](https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/code-mode-runtime/src/service.rs),
+and [terminal process manager](https://github.com/openai/codex/blob/rust-v0.166.0/codex-rs/core/src/unified_exec/process_manager.rs).
+
+When measuring a run, group recorded tool calls by model response. Count a
+response as waiting only if its tool calls are all waits, sleeps, empty
+terminal reads, or repeated read-only status checks. The response that
+launches a command is work, including when its script waits internally.
 
 ## Invariants
 
@@ -95,13 +155,14 @@ reset parsing and capability admission; see the
   model the registry knows for that CLI's vendor but the installed CLI does not
   offer stays in the catalog as unavailable with an attributable note, and the
   picker renders it disabled: known-but-unavailable is disabled, not hidden. A
-  model only the CLI reports stays selectable. Reasoning ladders and default
-  levels come from the CLI only for models explicitly onboarded for it
-  (`ModelMetadataRegistry.UsesLiveDiscoveredThinkingLadder`, currently only
-  `gpt-6-astra`); every other model, including the codex `gpt-5.6` family,
-  always resolves through the static `CliThinkingLevels` table regardless of
-  what the CLI reports for it, byte-for-byte, so onboarding a new model can
-  never silently change an already-shipped model's default (AGT-2707).
+  model only the CLI reports stays selectable. For Codex, the
+  `ModelMetadataRegistry.UsesLiveDiscoveredThinkingLadder` allowlist contains
+  `gpt-6-astra`, `gpt-6-sol`, `gpt-6.1-sol`, and `gpt-6-luna`. These models
+  can take their reasoning ladders and default levels from live discovery when
+  the CLI reports them. Model availability is determined separately from
+  allowlist membership. The static `CliThinkingLevels` table supplies the
+  ladder and default for other models and for allowlisted models without a
+  discovered ladder (AGT-2707).
   `gpt-5.6-terra` and `gpt-5.6-luna` are registry entries for exactly this
   disabled-not-hidden rendering (AGT-2707 round 2) with an `Available:false`
   baseline, so a total CLI-probe failure (the `FallbackCatalog` path) still
@@ -176,10 +237,10 @@ reset parsing and capability admission; see the
   and quota forecasts mark a seven-day start as estimated when history supplies
   only the reset instant. Captured token totals and provider percentages use
   different units and can differ even inside the same interval.
-- Review-decision and supporting aspect calls default to Codex with the
-  gpt-mini compatibility family's current member (`gpt-5.6-luna`, resolved through
-  `ModelFamilyResolver.Resolve(ModelFamilies.GptMini)` rather than a pinned
-  literal - see [model-routing-policy.md](model-routing-policy.md#model-families-and-migrations)).
+- Review decisions, the quality grade, unconfigured Codex aspects, and
+  task-spawner synthesis share the `PipelineStepModelDefaults` quality route
+  of Codex `gpt-6.2-sol` at `medium`. Explicit model, CLI, and thinking
+  settings can change the route, as described in the [Pipeline domain](pipeline.md).
   The configured `ReviewDecisionOrchestrator:Cli` must be passed through to
   `CliOneShotRegistry`; never replace it with an implicit Claude lookup.
   Project pipeline-step overrides and Token Economy recommendations may select

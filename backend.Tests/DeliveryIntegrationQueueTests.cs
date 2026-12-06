@@ -19,16 +19,27 @@ public sealed class DeliveryIntegrationQueueTests
     {
         var board = new DeliveryIntegrationQueueBoard();
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var headStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowClear = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var timeout = TimeSpan.FromSeconds(30);
         var trains = new List<string[]>();
         var integrated = new List<string>();
         var coordinator = new RemoteDeliveryIntegrationCoordinator(
             async request =>
             {
                 lock (integrated) integrated.Add(request.JobId);
-                if (request.JobId == "AGT-1") await release.Task;
+                if (request.JobId == "AGT-1")
+                {
+                    headStarted.TrySetResult();
+                    await release.Task;
+                }
                 return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged);
             },
             NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
+            reclaimAfterIntegration: request =>
+            {
+                if (request.JobId == "AGT-6") allowClear.Task.GetAwaiter().GetResult();
+            },
             planTrain: queue =>
             {
                 lock (trains) trains.Add(queue.Select(request => request.JobId).ToArray());
@@ -37,26 +48,74 @@ public sealed class DeliveryIntegrationQueueTests
             queueBoard: board);
 
         var head = coordinator.EnqueueAsync(Request("AGT-1", 0));
+        await headStarted.Task.WaitAsync(timeout);
         var waiting = new[] { ("AGT-6", 6), ("AGT-3", 3), ("AGT-2", 2), ("AGT-5", 5), ("AGT-4", 4) }
             .Select(item => coordinator.EnqueueAsync(Request(item.Item1, item.Item2))).ToArray();
 
-        var third = board.PositionOf("project", "AGT-3");
-        Assert.NotNull(third);
-        Assert.Equal(3, third!.Position);
-        Assert.Equal(6, third.Total);
-        Assert.Equal(["AGT-1", "AGT-2"], third.Ahead.Select(row => row.JobId));
-        Assert.StartsWith("integration queue position 3 of 6; in front: AGT-1 (integrating since ", third.Describe());
-        Assert.EndsWith(", AGT-2", third.Describe());
-        Assert.Equal("integration queue position 1 of 6; integrating now",
-            board.PositionOf("project", "AGT-1")!.Describe());
+        try
+        {
+            var third = board.PositionOf("project", "AGT-3");
+            Assert.NotNull(third);
+            Assert.Equal(3, third!.Position);
+            Assert.Equal(6, third.Total);
+            Assert.Equal(["AGT-1", "AGT-2"], third.Ahead.Select(row => row.JobId));
+            Assert.StartsWith("integration queue position 3 of 6; in front: AGT-1 (integrating since ", third.Describe());
+            Assert.EndsWith(", AGT-2", third.Describe());
+            Assert.Equal("integration queue position 1 of 6; integrating now",
+                board.PositionOf("project", "AGT-1")!.Describe());
 
-        release.SetResult();
-        await head;
-        await Task.WhenAll(waiting);
+            release.SetResult();
+            var results = await Task.WhenAll(waiting.Append(head)).WaitAsync(timeout);
+            Assert.All(results, result => Assert.Equal(MergeIntoIntegrationOutcome.Merged, result.Outcome));
 
-        Assert.Equal(["AGT-1", "AGT-2", "AGT-3", "AGT-4", "AGT-5", "AGT-6"], integrated);
-        Assert.Equal(["AGT-2", "AGT-3", "AGT-4", "AGT-5", "AGT-6"], trains[0]);
-        Assert.Null(board.PositionOf("project", "AGT-6"));
+            Assert.Equal(["AGT-1", "AGT-2", "AGT-3", "AGT-4", "AGT-5", "AGT-6"], integrated);
+            Assert.Equal(["AGT-2", "AGT-3", "AGT-4", "AGT-5", "AGT-6"], trains[0]);
+            // The last delivery has completed, but its reclaim still holds the drain.
+            Assert.Equal(1, board.PositionOf("project", "AGT-6")?.Position);
+        }
+        finally
+        {
+            release.TrySetResult();
+            allowClear.TrySetResult();
+            Assert.True(SpinWait.SpinUntil(() => board.ReadProject("project") is null, timeout),
+                "The drain did not clear the published project queue after reclaim.");
+        }
+    }
+
+    [Fact]
+    public async Task Drain_retries_a_failed_admission_read_and_keeps_each_pending_train_member()
+    {
+        var failNextAdmission = false;
+        var failedReads = 0;
+        var conflictRecovery = new IntegrationConflictRecovery(
+            _ => null, (_, _, _) => false, _ => [], _ =>
+            {
+                if (failNextAdmission && Interlocked.Increment(ref failedReads) == 1)
+                    throw new IOException("Reservation facts are temporarily unavailable.");
+                return [];
+            });
+        var train = new TaskCompletionSource<string[]>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new RemoteDeliveryIntegrationCoordinator(
+            _ => Task.FromResult(MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged)),
+            NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
+            planTrain: queue =>
+            {
+                train.TrySetResult(queue.Select(request => request.JobId).ToArray());
+                return Task.CompletedTask;
+            }, conflictRecovery: conflictRecovery)
+        {
+            HoldRetryDelay = TimeSpan.FromMilliseconds(10),
+        };
+        coordinator.HoldForStartupRecovery(TimeSpan.FromMinutes(1));
+        var old = coordinator.EnqueueAsync(Request("older-delivery", 0));
+        var recent = coordinator.EnqueueAsync(Request("just-settled", 1));
+        failNextAdmission = true;
+        coordinator.ReleaseStartupRecovery();
+
+        var timeout = TimeSpan.FromSeconds(10);
+        Assert.Equal(["older-delivery", "just-settled"], await train.Task.WaitAsync(timeout));
+        Assert.All(await Task.WhenAll(old, recent).WaitAsync(timeout),
+            result => Assert.Equal(MergeIntoIntegrationOutcome.Merged, result.Outcome));
     }
 
     [Fact]

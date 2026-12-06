@@ -28,6 +28,7 @@ public static class EndpointMapping
     {
         var mapsLocalV1 = MapsLocalV1(app.Configuration);
         if (!mapsLocalV1) app.MapTaskServerPlaneProxy();
+        else app.MapModelCallLedgerProxy();
         app.MapAccessSecurityEndpoints();
         app.MapSecurityPostureEndpoints();
         app.MapHostCertificateEndpoints();
@@ -84,13 +85,16 @@ public static class EndpointMapping
         app.MapCodingCapacityEndpoints();
         app.MapOperatorBackupEndpoints();
         app.MapOperatorLogEndpoints();
+        app.MapOperatorAdmission();
         app.MapMagazineEndpoints();
+        app.MapModelCallUsageReportEndpoints();
         app.MapDeployPreflightEndpoints();
         app.MapOrchestratorSessionEndpoints();
         app.MapOrchestratorContextEndpoints();
         app.MapOrchestrationRolloutEndpoints();
         app.MapLeaseEndpoints();
         app.MapAttemptAuthorityEndpoints();
+        app.MapCredentialInventoryEndpoints();
         if (mapsLocalV1)
         {
             app.MapV1ReviewPlaneEndpoints();
@@ -121,6 +125,10 @@ public static class EndpointMapping
         app.MapWorkspaceSettingsEndpoints();
         app.MapWorkspaceQuotaEndpoints();
         AgentStudio.Personas.PersonaEndpoints.MapPersonaEndpoints(app);
+        AgentStudio.Personas.InstallationModelWatchEndpoints.Map(app);
+        AgentStudio.Personas.InstallationDutyEndpoints.Map(app);
+        AgentStudio.Personas.InstallationAssignmentEndpoints.Map(app);
+        AgentStudio.Personas.InstallationTeamEndpoints.Map(app);
         app.MapProjectSettingsEndpoints();
         app.MapDispatchEndpoints();
         app.MapOperatorBatchTriageEndpoints();
@@ -156,6 +164,7 @@ public static class EndpointMapping
         app.MapProjectSnapshotEndpoints();
         app.MapProjectOperatorDashboardEndpoints();
         app.MapDeployEndpoints();
+        app.MapDeployRecordEndpoints();
         app.MapInstanceDeployEndpoints();
         app.MapStudioReleasesEndpoints();
         app.MapProjectPipelineDefinitionEndpoints();
@@ -181,6 +190,7 @@ public static class EndpointMapping
         app.MapSupervisorEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapDiagnosticsEndpoints();
         app.MapApiStallEndpoints();
+        app.MapCpuSampleEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapInternalProbeEndpoints();
         app.MapTitleGenerationEndpoints();
         app.MapPromptEnhancementEndpoints();

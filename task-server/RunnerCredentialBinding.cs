@@ -33,8 +33,10 @@ public static class RunnerCredentialRoles
 {
     public const string Coding = HostRoles.Coding;
     public const string Review = HostRoles.Review;
+    public const string Gate = "gate";
+    public const string Integration = "integration";
 
-    public static bool IsValid(string? role) => role is null or Coding or Review;
+    public static bool IsValid(string? role) => role is Coding or Review or Gate;
 }
 
 public enum RunnerHostRegistration
@@ -52,12 +54,14 @@ public static class RunnerCredentialBindingPolicy
     /// <summary>
     /// The host enrolment names the role first, then the role recorded at
     /// enrolment. Without either, a credential that can claim only one kind of
-    /// work has that role; one that can claim both keeps its scopes as its role.
+    /// work has that role. Scopes alone never grant the gate role.
     /// </summary>
     public static string? Role(string? enrolledRole, string? recordedRole, IReadOnlySet<string> scopes)
     {
-        if (enrolledRole is RunnerCredentialRoles.Coding or RunnerCredentialRoles.Review) return enrolledRole;
-        if (recordedRole is RunnerCredentialRoles.Coding or RunnerCredentialRoles.Review) return recordedRole;
+        if (RunnerCredentialRoles.IsValid(enrolledRole)) return enrolledRole;
+        // The one-box publisher is bootstrapped with a role that the host-join installer does not offer.
+        if (recordedRole == RunnerCredentialRoles.Integration || RunnerCredentialRoles.IsValid(recordedRole))
+            return recordedRole;
         var coding = scopes.Contains(TaskServerScopes.RunsClaim);
         var review = scopes.Contains(TaskServerScopes.ReviewsClaim);
         return coding == review ? null : coding ? RunnerCredentialRoles.Coding : RunnerCredentialRoles.Review;
@@ -90,6 +94,9 @@ public static class RunnerCredentialBindingPolicy
         if (binding.RunnerId is null)
             return new RunnerBindingRefusal(StatusCodes.Status403Forbidden, "runner-credential-unbound",
                 "This runner credential is not bound to a runner identity. Enrol one credential per host.");
+        if (claimRole == RunnerCredentialRoles.Gate && binding.Role is null)
+            return new RunnerBindingRefusal(StatusCodes.Status403Forbidden, "runner-role-mismatch",
+                "An installation owner must enrol this runner for the gate role before it can claim gate work.");
         if (binding.Role is not null && !string.Equals(binding.Role, claimRole, StringComparison.Ordinal))
             return new RunnerBindingRefusal(StatusCodes.Status403Forbidden, "runner-role-mismatch",
                 $"This runner credential is bound to the {binding.Role} role and cannot claim {claimRole} work.");

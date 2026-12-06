@@ -25,7 +25,7 @@ namespace AgentStudio.Tests;
 /// (<c>/api/runner/claim</c>) and the review-attempt claim
 /// (<c>/api/v1/runners/{runnerId}/review-claims</c>). Both paths must:
 /// (a) route a quota-exhausted card to the other equivalence-catalogue family
-/// derived by <see cref="ModelEquivalenceCatalog"/> with no
+/// where a pair is published by <see cref="ModelEquivalenceCatalog"/>, with no
 /// <c>cli-model-routing.json</c> profile configured, (b) persist a durable
 /// <c>quota-fallback.json</c> marker for the owning task, and (c) leave the
 /// frozen source-of-truth (the task's own configured cli/model for a claim,
@@ -158,7 +158,6 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
     // ── Test A: remote-claim (/api/runner/claim) picks the equivalence fallback ──
     [Theory]
-    [InlineData(CliTypes.Codex, ModelIds.Gpt6Sol, "medium", CliTypes.Claude, ModelIds.ClaudeSonnet5, "high")]
     [InlineData(CliTypes.Claude, ModelIds.ClaudeSonnet5, "high", CliTypes.Codex, ModelIds.Gpt6Sol, "medium")]
     public async Task Remote_claim_routes_a_quota_exhausted_card_to_the_equivalent_family(
         string configuredCli,
@@ -247,6 +246,116 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         Assert.Equal(selection.Id, fallbackEvent.Details["selectionEventId"]);
     }
 
+    [Fact]
+    public async Task Remote_claim_waits_when_migrated_codex_preference_has_no_published_quota_equivalent()
+    {
+        const string taskKey = "AGT-QUOTA-CLAIM-CODEX";
+        SeedTask(TaskStates.Ready, taskKey, "Card queued during quota incident", "Do the configured thing.",
+            cliType: CliTypes.Codex, model: ModelIds.Gpt6Sol, thinkingLevel: "medium");
+        SeedExhaustedQuota(CliTypes.Codex, 98, TimeSpan.FromHours(3));
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, advertiseStandardCodex: true);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/quota-claim-fallback-codex.git");
+
+        var claim = await client.ClaimAsync(new RClaim(
+            RunnerId, ProjectName, "host", 1, "remote-runner",
+            IdempotencyKey: "quota-migrated-codex"), CancellationToken.None);
+
+        Assert.Equal(RClaimStatus.Empty, claim.Status);
+        Assert.Null(claim.RunSpec);
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob(taskKey, _watchPath);
+        Assert.NotNull(card);
+        Assert.Equal(TaskStates.Ready, card.State);
+        Assert.Equal(ModelIds.Gpt6Sol, card.Model);
+        var rejection = RemoteDispatchRejectionStore.Read(card.FolderPath);
+        Assert.NotNull(rejection);
+        Assert.Equal("quota-admission", rejection.Code);
+        Assert.Contains("no usable equivalent", rejection.Reason);
+        Assert.Null(QuotaFallbackMarker.TryRead(card.FolderPath));
+    }
+
+    // AGT-4692: three Codex cards at the head of Ready answer Wait on quota
+    // admission; the claim must continue to the Claude card behind them, and
+    // the waiting cards keep their queue position for the next claim.
+    [Fact]
+    public async Task Remote_claim_skips_quota_waiting_codex_cards_and_claims_the_claude_card_behind_them()
+    {
+        for (var index = 1; index <= 3; index++)
+            SeedTask(TaskStates.Ready, $"AGT-QUOTA-WAIT-{index}", $"Codex card {index}", "Do the configured thing.",
+                cliType: CliTypes.Codex, model: ModelIds.Gpt6Sol, thinkingLevel: "medium", order: index);
+        SeedTask(TaskStates.Ready, "AGT-QUOTA-WAIT-CLAUDE", "Claude card", "Do the configured thing.",
+            cliType: CliTypes.Claude, model: ModelIds.ClaudeOpus5, thinkingLevel: "low", order: 4);
+        SeedExhaustedQuota(CliTypes.Codex, 98, TimeSpan.FromHours(3));
+        using var factory = BuildFactory();
+        using var http = factory.CreateClient();
+        using var client = new RClient(http, RunnerId);
+        await RegisterCodingRunnerAsync(client, http, advertiseStandardCodex: true);
+        await AssignRemoteAsync(http);
+        await AddRepositoryUrlAsync(http, "https://github.com/example/quota-wait-scan.git");
+
+        var claim = await ClaimWithSuccessfulPreflightAsync(client, new RClaim(
+            RunnerId, ProjectName, "host", 3, "remote-runner", IdempotencyKey: "quota-wait-scan"));
+
+        Assert.Equal(RClaimStatus.Claimed, claim.Status);
+        Assert.Equal(CliTypes.Claude, claim.RunSpec?.CliType);
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Progress, "AGT-QUOTA-WAIT-CLAUDE")));
+        var scanner = factory.Services.GetRequiredService<TaskScannerService>();
+        for (var index = 1; index <= 3; index++)
+        {
+            var waiting = scanner.FindJob($"AGT-QUOTA-WAIT-{index}", _watchPath);
+            Assert.NotNull(waiting);
+            Assert.Equal(TaskStates.Ready, waiting.State);
+            Assert.Equal(index, waiting.Order);
+            var rejection = RemoteDispatchRejectionStore.Read(waiting.FolderPath);
+            Assert.Equal(RemoteDispatchRejection.QuotaAdmissionCode, rejection?.Code);
+            Assert.Equal(CliTypes.Codex, rejection?.QuotaCliType);
+            Assert.StartsWith("quota-wait codex", rejection!.Cause);
+        }
+        var held = factory.Services.GetRequiredService<PickupHoldSweep>().Sweep()
+            .Single(card => card.JobId == "AGT-QUOTA-WAIT-1");
+        Assert.Equal(PickupHoldMechanisms.QuotaWait, held.Hold.Mechanism);
+        Assert.StartsWith("Waiting for Codex quota", held.Hold.Reason);
+    }
+
+    // AGT-4692: once Codex admission opens, the waiting cards are claimed in
+    // their original queue order, the first of them first.
+    [Fact]
+    public async Task Remote_claim_takes_the_first_waiting_codex_card_once_codex_admission_opens()
+    {
+        for (var index = 1; index <= 3; index++)
+            SeedTask(TaskStates.Ready, $"AGT-QUOTA-OPEN-{index}", $"Codex card {index}", "Do the configured thing.",
+                cliType: CliTypes.Codex, model: ModelIds.Gpt6Sol, thinkingLevel: "medium", order: index);
+        SeedExhaustedQuota(CliTypes.Codex, 98, TimeSpan.FromHours(3));
+        using (var waitingFactory = BuildFactory())
+        {
+            using var http = waitingFactory.CreateClient();
+            using var client = new RClient(http, RunnerId);
+            await RegisterCodingRunnerAsync(client, http, advertiseStandardCodex: true);
+            await AssignRemoteAsync(http);
+            await AddRepositoryUrlAsync(http, "https://github.com/example/quota-wait-open.git");
+            var waiting = await client.ClaimAsync(new RClaim(
+                RunnerId, ProjectName, "host", 3, "remote-runner", IdempotencyKey: "quota-wait-closed"), CancellationToken.None);
+            Assert.Equal(RClaimStatus.Empty, waiting.Status);
+        }
+
+        SeedExhaustedQuota(CliTypes.Codex, 5, TimeSpan.FromHours(3));
+        using var openFactory = BuildFactory();
+        using var openHttp = openFactory.CreateClient();
+        using var openClient = new RClient(openHttp, RunnerId);
+        await RegisterCodingRunnerAsync(openClient, openHttp, advertiseStandardCodex: true);
+        var claim = await ClaimWithSuccessfulPreflightAsync(openClient, new RClaim(
+            RunnerId, ProjectName, "host", 3, "remote-runner", IdempotencyKey: "quota-wait-open"));
+
+        Assert.Equal(RClaimStatus.Claimed, claim.Status);
+        Assert.Equal(CliTypes.Codex, claim.RunSpec?.CliType);
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Progress, "AGT-QUOTA-OPEN-1")));
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, "AGT-QUOTA-OPEN-2")));
+        Assert.True(Directory.Exists(Path.Combine(_watchPath, TaskStates.Ready, "AGT-QUOTA-OPEN-3")));
+    }
+
     // ── Test B: review-claim (/api/v1/runners/{id}/review-claims) re-resolves ──
     [Theory]
     // D4 keeps review fallbacks in the same capability class. The review route
@@ -254,13 +363,15 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
     // equivalence rule; the coding claim above still uses the catalogue's high.
     [InlineData(CliTypes.Codex, ModelIds.Gpt6Sol, "medium", CliTypes.Claude, ModelIds.ClaudeSonnet5, "high")]
     [InlineData(CliTypes.Claude, ModelIds.ClaudeSonnet5, "high", CliTypes.Codex, ModelIds.Gpt6Sol, "medium")]
+    [InlineData(CliTypes.Codex, ModelIds.Gpt6Sol, "medium", CliTypes.Claude, ModelIds.ClaudeSonnet5, "high", true)]
     public async Task Review_claim_re_resolves_a_pinned_aspect_without_mutating_the_frozen_plan(
         string configuredCli,
         string configuredModel,
         string configuredThinking,
         string expectedCli,
         string expectedModel,
-        string expectedThinking)
+        string expectedThinking,
+        bool timelineUnavailable = false)
     {
         var taskKey = $"AGT-QUOTA-REVIEW-{configuredCli.ToUpperInvariant()}";
         const string reviewRunnerId = "quota-fallback-review-runner";
@@ -274,7 +385,10 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
         SeedExhaustedQuota(configuredCli, 98, TimeSpan.FromHours(2));
 
-        using var factory = BuildFactory();
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        using var factory = BuildFactory(services => services.AddSingleton(sp => new AttemptAuthorityService(
+            sp.GetRequiredService<IConfiguration>(), NullLogger<AttemptAuthorityService>.Instance,
+            () => clock.GetUtcNow().UtcDateTime)));
         using var http = factory.CreateClient();
 
         var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
@@ -353,12 +467,27 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
                  new(Contract.CapabilityProtocol.CliExecution("claude"), "cli-execution", "ready"),
                  new(Contract.CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth", "ready"),
                  new(Contract.CapabilityProtocol.CliExecution("codex"), "cli-execution", "ready"),
-                 new(Contract.CapabilityProtocol.ProviderAuthentication("codex"), "provider-auth", "ready")]));
+                 new(Contract.CapabilityProtocol.ProviderAuthentication("codex"), "provider-auth", "ready"),
+                 new(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")]));
         reviewCapabilities.EnsureSuccessStatusCode();
+
+        var taskFolder = Path.Combine(_watchPath, TaskStates.AutoReview, taskKey);
+        var timelinePath = TaskPaths.TimelineLog(taskFolder);
+        if (timelineUnavailable)
+            Directory.CreateDirectory(timelinePath);
 
         var unverified = await client.ClaimReviewAsync(
             new Contract.ReviewClaimRequest(reviewRunnerId, instanceId, 120, AvailableSlots: 1),
             CancellationToken.None);
+        var pending = authority.GetReview(attemptId)!;
+        Assert.Equal(AttemptLifecycleState.Pending, pending.State);
+        Assert.Null(pending.Lease);
+        if (timelineUnavailable)
+            Directory.Delete(timelinePath);
+        else
+            Assert.Single(factory.Services.GetRequiredService<TimelineLog>().ReadAll(taskFolder),
+                entry => entry.Kind == TimelineEventKinds.ReviewClaimDeferred && entry.RunId == attemptId);
+
         var expectedKey = Contract.CapabilityProtocol.ModelAcceptance(expectedCli, expectedModel);
         Assert.Equal("empty", unverified.Status);
         Assert.Equal(Contract.ReviewClaimEmptyReasons.HostCapabilityMissing, unverified.Reason);
@@ -380,9 +509,11 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
                  new(Contract.CapabilityProtocol.CliExecution("claude"), "cli-execution", "ready"),
                  new(Contract.CapabilityProtocol.ProviderAuthentication("claude"), "provider-auth", "ready"),
                  new(Contract.CapabilityProtocol.CliExecution("codex"), "cli-execution", "ready"),
-                 new(Contract.CapabilityProtocol.ProviderAuthentication("codex"), "provider-auth", "ready")]));
+                 new(Contract.CapabilityProtocol.ProviderAuthentication("codex"), "provider-auth", "ready"),
+                 new(Contract.ReviewCapabilities.CodexCheckoutRead, "review", "ready")]));
         reviewCapabilities.EnsureSuccessStatusCode();
 
+        clock.Advance(TimeSpan.FromMinutes(1));
         var claim = await client.ClaimReviewAsync(
             new Contract.ReviewClaimRequest(reviewRunnerId, instanceId, 120, AvailableSlots: 1),
             CancellationToken.None);
@@ -413,7 +544,6 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         Assert.Equal(configuredModel, storedAspect.Model);
         Assert.Equal(configuredThinking, storedAspect.ThinkingLevel);
 
-        var taskFolder = Path.Combine(_watchPath, TaskStates.AutoReview, taskKey);
         var marker = QuotaFallbackMarker.TryRead(taskFolder);
         Assert.NotNull(marker);
         Assert.Equal(expectedCli, marker!.CliType);
@@ -477,7 +607,8 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
         }, CancellationToken.None);
     }
 
-    private static async Task<string> RegisterCodingRunnerAsync(RClient client, HttpClient http)
+    private static async Task<string> RegisterCodingRunnerAsync(
+        RClient client, HttpClient http, bool advertiseStandardCodex = false)
     {
         var observedAt = DateTime.UtcNow;
         var clientId = await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
@@ -515,6 +646,10 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
             capabilities.Add(new Contract.AdvertisedCapabilityDto(
                 Contract.CapabilityProtocol.ModelAcceptance(provider, model),
                 "model-acceptance", "ready"));
+        if (advertiseStandardCodex)
+            capabilities.Add(new Contract.AdvertisedCapabilityDto(
+                Contract.CapabilityProtocol.ModelAcceptance(CliTypes.Codex, ModelIds.Gpt62Sol),
+                "model-acceptance", "ready"));
         var advertised = await http.PutAsJsonAsync(
             $"/api/v1/runners/{RunnerId}/capabilities",
             new Contract.CapabilityAdvertisementRequest(
@@ -542,7 +677,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
 
     private void SeedTask(
         string state, string key, string title, string promptBody,
-        string? cliType = null, string? model = null, string? thinkingLevel = null)
+        string? cliType = null, string? model = null, string? thinkingLevel = null, int order = 1)
     {
         var dir = Path.Combine(_watchPath, state, key);
         Directory.CreateDirectory(dir);
@@ -551,7 +686,7 @@ public sealed class QuotaFallbackCrossPathTests : IDisposable
             id = key,
             title,
             state,
-            order = 1,
+            order,
             agent = cliType ?? "claude",
             kind = TaskKinds.Task,
             cliType,

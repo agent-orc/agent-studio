@@ -49,32 +49,14 @@ public enum RecurringRepairCardAction
 
 /// <summary>
 /// D2 A with RT-1: one clean, independent merge is reverted, otherwise the failure is fixed forward.
-/// A repair that review, a gate, integration or a settled delivery owns is held. After two hours of
-/// incident age the owner is asked once; there is no automatic project-wide fallback and no lane move.
+/// A repair that review, a gate, integration or a settled delivery owns is held.
+/// The incident clock is evidence for the operator, while repair ownership drives the decision.
 /// </summary>
 public static class RedDevelopRepairPolicy
 {
-    /// <summary>The incident age at which the owner is asked. The only copy of this bound.</summary>
-    public static readonly TimeSpan OwnerAskAge = TimeSpan.FromHours(2);
-
     public static RedDevelopRepairDecision Decide(RedDevelopRepairFacts facts)
     {
         var repair = ChooseRepair(facts);
-        if (facts.IncidentAge >= OwnerAskAge)
-        {
-            var recommended = repair == RedDevelopRepairAction.Revert
-                ? RedDevelopOwnerOption.RevertAttributedMerge
-                : RedDevelopOwnerOption.KeepFixingForward;
-            return new(RedDevelopRepairAction.AskOwner,
-                "This incident has been red for two hours; ask the owner once and leave every lane alone.",
-                repair,
-                new([RedDevelopOwnerOption.RevertAttributedMerge, RedDevelopOwnerOption.KeepFixingForward,
-                        RedDevelopOwnerOption.SwitchProjectToStrict],
-                    recommended,
-                    repair == RedDevelopRepairAction.Revert
-                        ? "Exactly one merge is attributed and an independent revert applies cleanly."
-                        : "No single clean independent suspect exists, so a revert is not safe."));
-        }
         if (RepairOwnedElsewhere(facts.RepairState))
             return new(RedDevelopRepairAction.Hold,
                 "The repair belongs to review, a gate, integration or a settled delivery; leave its lane alone.",
@@ -101,6 +83,12 @@ public static class RedDevelopRepairPolicy
         TaskStates.Progress or TaskStates.AutoReview or TaskStates.HumanReview => RecurringRepairCardAction.Attach,
         _ => RecurringRepairCardAction.Reopen,
     };
+
+    public static bool ConfirmedHandoff(bool red, bool currentReceipt, bool namedTest, bool sameTipFailure,
+        bool provenRegression, bool existingRepair)
+        => red && currentReceipt && namedTest && (existingRepair || sameTipFailure && provenRegression);
+
+    public static string DraftLane => TaskStates.Preparation;
 
     public static string CreationLane => TaskStates.Ready;
 

@@ -36,7 +36,7 @@ public static class TaskServerBoardComposition
             var order = (int)Math.Clamp(card.Rank, int.MinValue, int.MaxValue);
             if (workspace.TryGetValue((project.ToUpperInvariant(), card.TaskKey), out var known))
             {
-                tasks.Add(known with { State = card.State, Title = card.Title, Order = order });
+                tasks.Add(known with { State = card.State, Title = card.Title, Summary = card.Summary, Order = order });
                 continue;
             }
             var watchPath = watchPathFor(project) ?? "";
@@ -46,6 +46,7 @@ public static class TaskServerBoardComposition
                 Key = card.TaskKey,
                 TaskKey = $"{watchPath}::{card.TaskKey}",
                 Title = card.Title,
+                Summary = card.Summary,
                 State = card.State,
                 Order = order,
                 ProjectName = project,

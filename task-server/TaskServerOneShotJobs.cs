@@ -21,9 +21,10 @@ public sealed partial class TaskServerStore
                 cli TEXT NOT NULL, model TEXT NOT NULL, observed_at TEXT NOT NULL,
                 PRIMARY KEY(cli, model)
             );
-            """, ct);
+            """ + OneShotLedgerTables, ct);
 
-    public async Task<OneShotJobDto> CreateOneShotJobAsync(OneShotJobRequest request, CancellationToken ct)
+    public async Task<OneShotJobDto> CreateOneShotJobAsync(OneShotJobRequest request, CancellationToken ct,
+        string actor = "service", bool relayUsage = false)
     {
         RequireWritable();
         var promptBytes = Encoding.UTF8.GetByteCount(request.Prompt ?? string.Empty);
@@ -32,10 +33,22 @@ public sealed partial class TaskServerStore
             || request.Model.Length > 100
             || promptBytes is < 1 or > 220_000 || request.TimeoutSeconds is < 1 or > 300
             || request.MaxOutputBytes is < 1 or > 65_536 || images.Count > 4
+            || request.ClaudeMaxOutputTokens is < 1 or > 32_768
+            || request.ClaudeMaxOutputTokens != null && request.Cli != "claude"
             || images.Sum(image => (long)(image.Base64?.Length ?? 0)) > 5_600_000
             || images.Any(image => image.MediaType is not ("image/png" or "image/jpeg" or "image/webp" or "image/gif")
                 || image.Base64 is null || image.Base64.Length > 5_600_000))
             throw new ArgumentException("One-shot job exceeds its bounded request envelope.");
+        if (request.Ledger is { } context)
+        {
+            _ = CreationId(context.CreationId);
+            if (context.Step is not { Length: > 0 and <= 100 }
+                || context.CreationId is not null && (context.Project is null || context.Task is not null)
+                || new[] { context.Project, context.Task, context.Workspace, context.Template, context.Consumer,
+                    context.Actor, context.CardClass, context.CardMode }.Any(value => value is { Length: > 200 })
+                || context.Invocation is { } invocation && !ModelCallStore.ValidInvocationContext(invocation))
+                throw new ArgumentException("The one-shot ledger context is invalid.");
+        }
         var capability = CapabilityProtocol.ModelAcceptance(request.Cli, request.Model);
         OneShotJobDto result = new(string.Empty, "waiting", capability,
             Error: $"waiting for a host with {capability}");
@@ -45,20 +58,31 @@ public sealed partial class TaskServerStore
                 "DELETE FROM one_shot_jobs WHERE expires_at < $cutoff;", ct, transaction,
                 ("$cutoff", Iso(UtcNow.AddDays(-7))));
             await ExecuteAsync(connection, """
+                DELETE FROM one_shot_call_context WHERE NOT EXISTS (
+                    SELECT 1 FROM one_shot_jobs WHERE id = one_shot_call_context.job_id);
+                DELETE FROM one_shot_call_claim WHERE expires_at < $now;
                 DELETE FROM one_shot_model_demands WHERE observed_at < $cutoff;
                 INSERT INTO one_shot_model_demands(cli, model, observed_at)
                 VALUES ($cli, $model, $now)
                 ON CONFLICT(cli, model) DO UPDATE SET observed_at = excluded.observed_at;
                 """, ct, transaction, ("$cutoff", Iso(UtcNow.AddDays(-1))),
                 ("$cli", request.Cli), ("$model", request.Model), ("$now", Iso(UtcNow)));
-            var available = await ScalarAsync(connection, """
-                SELECT 1 FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
+            await using var candidates = Command(connection, """
+                SELECT r.id FROM runner_capabilities c JOIN runners r ON r.id = c.runner_id
                  WHERE c.capability_key = $capability AND c.advertised_status = 'ready'
                    AND c.health_state = 'healthy' AND c.fresh_until > $now
-                   AND c.advertised_instance_id = r.instance_id AND r.status = 'active'
-                 LIMIT 1;
-                """, ct, transaction, ("$capability", capability), ("$now", Iso(UtcNow)));
-            if (available is null) return;
+                   AND c.advertised_instance_id = r.instance_id AND r.status = 'active';
+                """, transaction, ("$capability", capability), ("$now", Iso(UtcNow)));
+            var available = false;
+            await using (var reader = await candidates.ExecuteReaderAsync(ct))
+                while (await reader.ReadAsync(ct))
+                    if (await MeetsClaudeVersionFloorAsync(connection, transaction, reader.GetString(0),
+                            request.Cli, request.Model, ct))
+                    {
+                        available = true;
+                        break;
+                    }
+            if (!available) return;
             var id = $"osj_{Guid.NewGuid():N}";
             await ExecuteAsync(connection, """
                 INSERT INTO one_shot_jobs(id, request_json, status, capability, created_at, expires_at)
@@ -66,6 +90,8 @@ public sealed partial class TaskServerStore
                 """, ct, transaction, ("$id", id), ("$request", JsonSerializer.Serialize(request)),
                 ("$capability", capability), ("$now", Iso(UtcNow)),
                 ("$expires", Iso(UtcNow.AddSeconds(request.TimeoutSeconds + 30))));
+            if (!relayUsage || request.Ledger?.Invocation is null)
+                await RecordOneShotContextAsync(connection, transaction, id, request, actor, ct);
             result = new(id, "pending", capability);
         }, ct);
         return result;
@@ -91,7 +117,8 @@ public sealed partial class TaskServerStore
             error, reader.IsDBNull(4) ? null : JsonSerializer.Deserialize<OneShotJobUsage>(reader.GetString(4)));
     }
 
-    public async Task<OneShotJobWork?> ClaimOneShotJobAsync(OneShotJobClaimRequest request, CancellationToken ct)
+    public async Task<OneShotJobWork?> ClaimOneShotJobAsync(OneShotJobClaimRequest request, CancellationToken ct,
+        string principal = "local", bool relayUsage = false)
     {
         RequireWritable();
         if (string.IsNullOrWhiteSpace(request.InstanceId)) return null;
@@ -99,7 +126,7 @@ public sealed partial class TaskServerStore
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
             await using var command = Command(connection, """
-                SELECT j.id, j.request_json FROM one_shot_jobs j
+                SELECT j.id, j.capability, j.request_json FROM one_shot_jobs j
                 JOIN runners r ON r.id = $runner AND r.status = 'active'
                 JOIN runner_capabilities c ON c.runner_id = r.id AND c.capability_key = j.capability
                 WHERE j.status IN ('pending', 'claimed') AND j.expires_at > $now
@@ -107,15 +134,25 @@ public sealed partial class TaskServerStore
                   AND c.advertised_status = 'ready' AND c.health_state = 'healthy'
                   AND c.fresh_until > $now AND c.advertised_instance_id = r.instance_id
                   AND r.instance_id = $instance
-                ORDER BY j.created_at LIMIT 1;
+                ORDER BY j.created_at;
                 """, transaction, ("$runner", request.RunnerId), ("$now", Iso(UtcNow)),
                 ("$instance", request.InstanceId));
             string? id = null, payload = null;
             await using (var reader = await command.ExecuteReaderAsync(ct))
-                if (await reader.ReadAsync(ct)) { id = reader.GetString(0); payload = reader.GetString(1); }
+                while (await reader.ReadAsync(ct))
+                {
+                    var route = reader.GetString(1).Split(':', 3);
+                    if (!await MeetsClaudeVersionFloorAsync(connection, transaction, request.RunnerId,
+                            route[1], route[2], ct))
+                        continue;
+                    id = reader.GetString(0);
+                    payload = reader.GetString(2);
+                    break;
+                }
             if (id is null || payload is null) return;
             var token = Guid.NewGuid().ToString("N");
             var jobRequest = JsonSerializer.Deserialize<OneShotJobRequest>(payload)!;
+            var claimedAt = UtcNow;
             var claimed = await ExecuteAsync(connection, """
                 UPDATE one_shot_jobs AS j SET status = 'claimed', runner_id = $runner,
                     claim_instance_id = $instance,
@@ -135,10 +172,15 @@ public sealed partial class TaskServerStore
                   );
                 """, ct, transaction, ("$runner", request.RunnerId),
                 ("$instance", request.InstanceId), ("$token", token),
-                ("$claimExpires", Iso(UtcNow.AddSeconds(jobRequest.TimeoutSeconds + 20))),
-                ("$jobExpires", Iso(UtcNow.AddSeconds(jobRequest.TimeoutSeconds + 30))),
-                ("$now", Iso(UtcNow)), ("$id", id));
-            if (claimed == 1) result = new(id, token, jobRequest);
+                ("$claimExpires", Iso(claimedAt.AddSeconds(jobRequest.TimeoutSeconds + 20))),
+                ("$jobExpires", Iso(claimedAt.AddSeconds(jobRequest.TimeoutSeconds + 30))),
+                ("$now", Iso(claimedAt)), ("$id", id));
+            if (claimed == 1)
+            {
+                var capture = await RecordOneShotClaimAsync(connection, transaction, id, token, request,
+                    jobRequest, principal, claimedAt, ct);
+                result = new(id, token, relayUsage ? jobRequest : jobRequest with { Ledger = null }, capture);
+            }
         }, ct);
         return result;
     }
@@ -175,7 +217,7 @@ public sealed partial class TaskServerStore
                     );
                 """, ct, transaction, ("$status", successful ? "completed" : "failed"),
                 ("$text", oversized ? null : completion.Text),
-                ("$error", oversized ? "one-shot output exceeds the byte cap"
+                ("$error", oversized ? OneShotJobErrors.OutputByteLimit
                     : successful ? null : completion.Error ?? "one-shot response was empty"),
                 ("$usage", completion.Usage is null ? null : JsonSerializer.Serialize(completion.Usage)),
                 ("$id", completion.JobId), ("$runner", completion.RunnerId),

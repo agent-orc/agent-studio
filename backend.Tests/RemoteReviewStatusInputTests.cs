@@ -51,6 +51,8 @@ public sealed class RemoteReviewStatusInputTests : IDisposable
         Assert.Equal(statusAspects.Order(), aspects.Select(command => command.Aspect).Order());
         foreach (var aspect in aspects)
         {
+            Assert.Contains("verified delivery range", aspect.Prompt);
+            Assert.Contains("A baseline failure alone", aspect.Prompt);
             Assert.Contains(RemoteReviewPlanBuilder.ReviewStatus.AgentReportHeading, aspect.Prompt);
             Assert.Contains(RemoteReviewPlanBuilder.ReviewStatus.SummaryHeading, aspect.Prompt);
             Assert.Contains("| a.cs | guard | indicator |", aspect.Prompt);

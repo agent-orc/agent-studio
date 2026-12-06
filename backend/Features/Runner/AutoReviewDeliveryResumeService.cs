@@ -130,35 +130,53 @@ public sealed class AutoReviewDeliveryResumeService
         var integrated = 0;
         var completed = 0;
         var failed = 0;
+        var stackedProjects = cards.GroupBy(card => card.ProjectName, StringComparer.OrdinalIgnoreCase)
+            .Select(group => (Cards: group, Queue: _settings.Get(group.Key).StackedIntegrationQueue))
+            .Where(item => item.Queue is { Enabled: true })
+            .ToDictionary(item => item.Cards.Key, StringComparer.OrdinalIgnoreCase);
+        var resumedProjects = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var card in cards)
         {
-            ct.ThrowIfCancellationRequested();
-            AutoReviewResumeOutcome outcome;
-            try
+            if (!stackedProjects.TryGetValue(card.ProjectName, out var project))
             {
-                outcome = await ResumeAsync(card, source, ct).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                failed++;
-                _logger.LogWarning(
-                    ex,
-                    "auto-review-delivery-resume-failed project={Project} job={JobId} source={Source}",
-                    card.ProjectName, card.Id, source);
+                Count(await ResumeCardAsync(card).ConfigureAwait(false));
                 continue;
             }
 
-            if (!outcome.Resumed)
+            if (!resumedProjects.Add(card.ProjectName)) continue;
+            var ordered = project.Cards.OrderBy(candidate =>
+                RemoteDeliverySettlementStore.Read(candidate.FolderPath)?.DeliveredAtUtc ?? DateTimeOffset.MaxValue);
+            foreach (var batch in ordered.Chunk(Math.Clamp(project.Queue!.Width, 1, StackedIntegrationQueueSettings.MaxWidth)))
             {
-                if (outcome.Action != AutoReviewResumeAction.None) failed++;
-                continue;
+                var outcomes = await Task.WhenAll(batch.Select(ResumeCardAsync)).ConfigureAwait(false);
+                foreach (var outcome in outcomes) Count(outcome);
             }
-            if (outcome.Action == AutoReviewResumeAction.StartIntegration) integrated++;
-            else completed++;
+        }
+
+        async Task<AutoReviewResumeOutcome?> ResumeCardAsync(TaskInfo card)
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                return await ResumeAsync(card, source, ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
+            {
+                _logger.LogWarning(ex,
+                    "auto-review-delivery-resume-failed project={Project} job={JobId} source={Source}",
+                    card.ProjectName, card.Id, source);
+                return null;
+            }
+        }
+
+        void Count(AutoReviewResumeOutcome? outcome)
+        {
+            if (outcome is null || !outcome.Resumed && outcome.Action != AutoReviewResumeAction.None) failed++;
+            else if (outcome.Resumed)
+            {
+                if (outcome.Action == AutoReviewResumeAction.StartIntegration) integrated++;
+                else completed++;
+            }
         }
 
         var report = new AutoReviewResumeReport(cards.Count, integrated, completed, failed);
@@ -235,8 +253,9 @@ public sealed class AutoReviewDeliveryResumeService
                 && !RemoteReviewSettlementPolicy.MatchesAcceptedReview(journalEntry, review))
                 return new AutoReviewResumeOutcome(AutoReviewResumeAction.None,
                     "review-settlement-repair-required", Resumed: false, "review-journal-authority-mismatch");
-            if (journal.Entry is { } restorable)
-                RemoteReviewSettlementPolicy.RestoreDeliverySidecar(task, restorable);
+            if (journal.Entry is { } restorable
+                && RemoteReviewSettlementPolicy.WouldRestoreDeliverySidecar(task, restorable))
+                RemoteDeliverySettlementStore.TryWrite(task.FolderPath, recorded, restorable.Delivery!);
         }
         var settlement = RemoteDeliverySettlementStore.Read(task.FolderPath);
         if (!RemoteDeliverySettlementStore.MatchesAttempt(settlement, review?.AttemptId))
@@ -261,6 +280,14 @@ public sealed class AutoReviewDeliveryResumeService
             return new AutoReviewResumeOutcome(AutoReviewResumeAction.None, "superseded-review-generation", Resumed: false);
         if (Superseded(task, review!) is { } superseded)
             return superseded;
+
+        if (decision.Reason == AutoReviewResumePolicy.Reasons.OperatorReentry && settlement is not null)
+        {
+            settlement = RemoteDeliverySettlementStore.ReopenForRetry(task.FolderPath, settlement);
+            if (settlement is null)
+                return new AutoReviewResumeOutcome(AutoReviewResumeAction.None,
+                    "superseded-delivery-settlement", Resumed: false);
+        }
 
         // A changed integration or settlement verdict is fresh progress. In
         // particular, a later gate ladder rung or push backstop must be able
@@ -317,10 +344,11 @@ public sealed class AutoReviewDeliveryResumeService
             // (AGT-3091): it would hold this pass, and the lane snapshot of
             // every card behind it, for that caller's whole gate.
             if (!_integration.TryEnqueueUnlessInFlight(
-                    BuildIntegrationRequest(task, settlement!, review!),
-                    settlement!.DiscardCompletedReplay
-                    || decision.Reason == AutoReviewResumePolicy.Reasons.OperatorReentry,
-                    out var started))
+                    BuildIntegrationRequest(task, settlement!, review!, _settings, monolithOwned: true),
+                    discardCompletedReplay: !settlement!.DiscardCompletedReplay
+                        && decision.Reason == AutoReviewResumePolicy.Reasons.OperatorReentry,
+                    out var started,
+                    discardReplayCompletedBefore: settlement.DiscardCompletedReplay ? settlement.RecordedAtUtc : null))
             {
                 if (retry is null) AutoReviewResumeRetryStore.Clear(task.FolderPath, review.AttemptId);
                 else AutoReviewResumeRetryStore.Write(task.FolderPath, retry);
@@ -362,26 +390,35 @@ public sealed class AutoReviewDeliveryResumeService
                         AutoReviewResumePolicy.Reasons.OutsideAutoReview, Resumed: false);
                 integrationOutcome = result.Outcome.ToString();
                 integrationDetail = RemoteDeliveryParkReason.For(result);
-                RemoteDeliverySettlementStore.RecordIntegration(
+                settlement = RemoteDeliverySettlementStore.RecordIntegration(
                     task.FolderPath,
+                    settlement!,
                     integrationOutcome,
                     integrationDetail);
+                if (settlement is null)
+                    return new AutoReviewResumeOutcome(AutoReviewResumeAction.None,
+                        "superseded-delivery-settlement", Resumed: false);
             }
             else if (decision.Reason == AutoReviewResumePolicy.Reasons.DeliveryGateFailed)
             {
                 _integration.RecordGateFailure(
-                    BuildIntegrationRequest(task, settlement!, review!),
+                    BuildIntegrationRequest(task, settlement!, review!, _settings, monolithOwned: true),
                     settlement!.GateReason);
-                RemoteDeliverySettlementStore.Advance(
+                settlement = RemoteDeliverySettlementStore.Advance(
                     task.FolderPath,
+                    settlement!,
                     RemoteDeliverySettlementStage.IntegrationSettled,
                     integrationOutcome);
+                if (settlement is null)
+                    return new AutoReviewResumeOutcome(AutoReviewResumeAction.None,
+                        "superseded-delivery-settlement", Resumed: false);
             }
 
             var completed = await CompleteTransitionAsync(
                     task,
                     review,
                     decision,
+                    settlement,
                     integrationOutcome,
                     integrationDetail,
                     source,
@@ -495,6 +532,7 @@ public sealed class AutoReviewDeliveryResumeService
         TaskInfo task,
         ReviewAttemptDto review,
         AutoReviewResumeDecision decision,
+        RemoteDeliverySettlementRecord? settlement,
         string? integrationOutcome,
         string? integrationDetail,
         string source,
@@ -556,8 +594,9 @@ public sealed class AutoReviewDeliveryResumeService
                 .GetTaskProjection(review.TaskKey, includeArchived: true)
                 .ReviewAttempts
                 .Select(ReviewAttemptChainEntry.From)));
-        RemoteDeliverySettlementStore.Advance(
+        if (settlement is not null) RemoteDeliverySettlementStore.Advance(
             folder,
+            settlement,
             RemoteDeliverySettlementStage.LaneSettled,
             integrationOutcome,
             integrationDetail);
@@ -570,20 +609,21 @@ public sealed class AutoReviewDeliveryResumeService
             decision.Action, decision.Reason, Resumed: true, integrationOutcome);
     }
 
-    private RemoteDeliveryIntegrationRequest BuildIntegrationRequest(
+    internal static RemoteDeliveryIntegrationRequest BuildIntegrationRequest(
         TaskInfo task,
         RemoteDeliverySettlementRecord settlement,
-        ReviewAttemptDto review)
+        ReviewAttemptDto review,
+        ProjectSettingsService settings, bool monolithOwned)
         => new(
             task.ProjectName,
             task.Id,
             task.FolderPath,
             task.WatchPath,
             string.IsNullOrWhiteSpace(settlement.IntegrationBranch)
-                ? TaskIntegrationBranch.Resolve(task, _settings.Get(task.ProjectName).IntegrationBranch)
+                ? TaskIntegrationBranch.Resolve(task, settings.Get(task.ProjectName).IntegrationBranch)
                 : settlement.IntegrationBranch,
             string.IsNullOrWhiteSpace(settlement.IntegrationStrategy)
-                ? _settings.Get(task.ProjectName).IntegrationStrategy
+                ? settings.Get(task.ProjectName).IntegrationStrategy
                 : settlement.IntegrationStrategy,
             string.IsNullOrWhiteSpace(settlement.PipelineType)
                 ? PipelineTypes.Resolve(task)
@@ -591,7 +631,7 @@ public sealed class AutoReviewDeliveryResumeService
             settlement.DeliveredAtUtc,
             settlement.ReviewAttemptId,
             review.Subject.ExpectedResultSha,
-            MonolithOwnedResume: true);
+            MonolithOwnedResume: monolithOwned);
 
     /// <summary>
     /// Git-derived integration verdict for one card. Never throws: an

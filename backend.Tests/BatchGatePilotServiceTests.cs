@@ -1,7 +1,6 @@
 using System.Diagnostics;
 using System.Net.Http.Json;
 using System.Text.Json;
-using AgentStudio.Diagnostics;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Runner;
@@ -39,6 +38,7 @@ public abstract partial class BatchGatePilotServiceTests : IDisposable
     private protected const string ReviewRunnerId = "batch-review-runner";
     private protected const string ReviewInstance = "batch-review-host:7001";
 
+    private readonly TempWorkspace _ownedWorkspace = new("atp-batch-pilot");
     private protected readonly string _workspace;
     private protected readonly string _watchPath;
     private protected readonly string _repo;
@@ -51,13 +51,21 @@ public abstract partial class BatchGatePilotServiceTests : IDisposable
 
     public BatchGatePilotServiceTests()
     {
-        _workspace = Path.Combine(Path.GetTempPath(), "atp-batch-pilot-" + Guid.NewGuid().ToString("N"));
+        _workspace = _ownedWorkspace.Path;
         _watchPath = Path.Combine(_workspace, "projects", ProjectName);
         _repo = Path.Combine(_workspace, "repo");
         _origin = Path.Combine(_workspace, "origin.git");
-        foreach (var state in TaskStates.All)
-            Directory.CreateDirectory(Path.Combine(_watchPath, state));
-        GitRepositoryTemplate.CopyTo("batch-gate-pilot:repo-and-origin:v1", _workspace, SeedRepositoryAndOrigin);
+        try
+        {
+            foreach (var state in TaskStates.All)
+                Directory.CreateDirectory(Path.Combine(_watchPath, state));
+            GitRepositoryTemplate.CopyTo("batch-gate-pilot:repo-and-origin:v1", _workspace, SeedRepositoryAndOrigin);
+        }
+        catch
+        {
+            _ownedWorkspace.Dispose();
+            throw;
+        }
     }
 
     // Built once per test process; each test starts from a copy (AGT-3419).
@@ -85,14 +93,7 @@ public abstract partial class BatchGatePilotServiceTests : IDisposable
         Git(repo, "checkout", "-q", "--detach");
     }
 
-    public void Dispose()
-    {
-        try { Directory.Delete(_workspace, recursive: true); }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            SilentCatch.Note(ex, "BatchGatePilotServiceTests: temporary workspace cleanup failed");
-        }
-    }
+    public void Dispose() => _ownedWorkspace.Dispose();
 }
 
 public sealed class BatchGatePilotEjectTests : BatchGatePilotServiceTests
@@ -3563,6 +3564,7 @@ public sealed class BatchGatePilotRecoveryTests : BatchGatePilotServiceTests
     }
 
     [Fact]
+    [Trait("Category", "ReviewBase")]
     public async Task Batch_deferred_actionable_concern_waits_for_a_fix_before_admission()
     {
         using var factory = BuildFactory();
@@ -3576,9 +3578,12 @@ public sealed class BatchGatePilotRecoveryTests : BatchGatePilotServiceTests
             new Contract.ReviewClaimRequest(ReviewRunnerId, ReviewInstance, 300, AvailableSlots: 1));
         claimed.EnsureSuccessStatusCode();
         var claim = (await claimed.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!;
-        var report = PassingReport(claim, "batch-concern") with
+        var passing = PassingReport(claim, "batch-concern");
+        // The planned requirement-fit verdict stays: without it the report
+        // settles as review infrastructure, not as a concern round (AGT-4691).
+        var report = passing with
         {
-            Verdicts = [new Contract.ReviewVerdictDto("code-quality", "concerns", "RemoteAspectVerdict",
+            Verdicts = [.. passing.Verdicts, new Contract.ReviewVerdictDto("code-quality", "concerns", "RemoteAspectVerdict",
                 "docs/concern.md omits the required retry behavior.", "docs/concern.md",
                 "Describe how retry errors are handled.")],
         };
@@ -4073,7 +4078,7 @@ public abstract partial class BatchGatePilotServiceTests
         bool deferredPlan = true, string? taskId = null,
         Contract.ReviewCommandDto? verificationCommand = null, string? content = null,
         string? mergeFrom = null, string generation = "",
-        string initialState = TaskStates.AutoReview, string? commitMessage = null)
+        string initialState = TaskStates.AutoReview, string? commitMessage = null, string? integrationRef = null)
     {
         var tips = Git(_repo, "rev-parse", "origin/develop", "HEAD").Split('\n');
         var baseSha = tips[0].Trim();
@@ -4151,7 +4156,7 @@ public abstract partial class BatchGatePilotServiceTests
             .. verificationCommand is null ? [] : new[] { verificationCommand },
         ];
         var plan = new Contract.ReviewPlanDto(commands, ["requirement-fit"],
-            BuildTestDeferredToBatch: deferredPlan);
+            IntegrationRef: integrationRef, BuildTestDeferredToBatch: deferredPlan);
         var created = authority.CreateReviewAttempt(new CreateReviewAttemptRequest(
             key, RepositoryId, resultSha, run.AttemptId, "requirements", "policy", [],
             "create-" + key + generation, ResultRef: resultRef, Plan: plan));
@@ -4278,8 +4283,11 @@ public abstract partial class BatchGatePilotServiceTests
             Settings(factory), _clock);
 
     private protected int DeliveryLines(WebApplicationFactory<Program> factory, SeededMember member)
-        => BatchGateDeliveryDiff.Read(factory.Services.GetRequiredService<AgentStudio.Git.GitService>(),
-            _repo, "develop", member.ResultSha)!.Lines;
+    {
+        var git = factory.Services.GetRequiredService<AgentStudio.Git.GitService>();
+        var tip = git.GetBranchTip(_repo, BatchGateDeliveryDiff.IntegrationRef("develop"))!;
+        return BatchGateDeliveryDiff.ReadAtTip(git, _repo, tip, member.ResultSha)!.Lines;
+    }
 
     // Moves origin's develop past every seeded card while the local develop
     // branch stays where the fixture left it, as on the Studio checkout.
@@ -4555,13 +4563,17 @@ public abstract partial class BatchGatePilotServiceTests
     private protected sealed class ErrorLog : ILoggerProvider, ILogger
     {
         private readonly System.Collections.Concurrent.ConcurrentQueue<string> _entries = new();
+        public System.Collections.Concurrent.ConcurrentQueue<string> IllegalBatchTransitions { get; } = new();
         public ILogger CreateLogger(string categoryName) => this;
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Error;
+        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Warning;
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
-            if (IsEnabled(logLevel)) _entries.Enqueue(formatter(state, exception) + " " + exception?.Message);
+            if (exception?.GetBaseException() is BatchPhaseTransitionRefusedException
+                { Refusal: BatchPhaseTransitionPolicy.IllegalTransition } refusal)
+                IllegalBatchTransitions.Enqueue(refusal.Message);
+            if (logLevel >= LogLevel.Error) _entries.Enqueue(formatter(state, exception) + " " + exception?.Message);
         }
         public void Dispose() { }
         public override string ToString() => string.Join(" | ", _entries);

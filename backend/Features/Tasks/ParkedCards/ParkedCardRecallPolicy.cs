@@ -1,10 +1,11 @@
+using AgentStudio.Runner;
+using AgentStudio.Watcher;
+
 namespace AgentStudio.Tasks;
 
 /// <summary>
-/// What the recall sweep found for one parked card. The shape is the guarantee:
-/// there is no target lane and no requeue instruction anywhere on this record,
-/// so a resolvable blocker can only ever be REPORTED. A card leaves a
-/// human-decision lane when a person moves it, exactly as before.
+/// What the recall sweep found for one parked card. The read surface reports
+/// the precondition and its verdict. Recovery uses the owning retry operation.
 /// </summary>
 /// <param name="Status">One of <see cref="ParkedBlockerStatuses"/>.</param>
 /// <param name="ParkedForSeconds">How long the card has been in its lane.</param>
@@ -24,7 +25,7 @@ public sealed record ParkedCardRecall(
     string Detail)
 {
     /// <summary>True when the recorded precondition is provably gone and the card
-    /// is ready for a person to re-queue.</summary>
+    /// can be handled by the owning retry path.</summary>
     public bool IsRecallable => string.Equals(Status, ParkedBlockerStatuses.Recallable, StringComparison.Ordinal);
 }
 
@@ -75,6 +76,27 @@ public static class ParkedCardRecallPolicy
             (long)Math.Max(0, (now - parkedAt).TotalSeconds),
             record.Reason,
             evaluation.Detail);
+    }
+
+    internal static bool HasMachineRetryCondition(ParkedBlockerRecord record)
+        => record is { Lane: TaskStates.Escalated, BlockerType: HumanReviewEscalationCategories.Environmental,
+            Cause: LaneChangeCauses.Escalated, CauseDetail: HumanReviewEscalationCategories.AutoReviewStranded,
+            NeedsInputFile: null }
+            && (record.Decision is null || record.Decision is { Stated: false, Options.Count: 0,
+                Documents.Count: 0, DecisionCardKey: null })
+            && record.Condition.Kind == ParkedBlockerConditionKinds.ReviewRetryAvailable;
+
+    internal static string? UnusedRetryReceiptId(
+        IEnumerable<StallInterventionRecord> receipts, string runAttemptId, string resultSha,
+        string? reviewAttemptId, DateTime parkedAt, long taskWriteTicks)
+    {
+        var park = receipts.OrderByDescending(record => record.DecidedAtUtc).FirstOrDefault();
+        return park is { Undoable: true, UndoneAtUtc: null } && park.ParkedAtUtc == parkedAt
+            && park.ParkedTaskWriteTicks == taskWriteTicks && park.ReviewAttemptId == reviewAttemptId
+            && park.RunAttemptId == runAttemptId && park.DeliveryResultSha == resultSha
+            && !receipts.Any(record => record.Id != park.Id && record.ParkedAtUtc is not null
+                && record.RunAttemptId == runAttemptId && record.DeliveryResultSha == resultSha)
+            ? park.Id : null;
     }
 
     /// <summary>

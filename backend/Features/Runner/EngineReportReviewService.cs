@@ -120,7 +120,7 @@ public sealed class EngineReportReviewService
                 ?? await _reports.RunAsync(card, card.ProjectName, CancellationToken.None);
             decision = MonolithTransitionAdapter.ReportReviewSettle(new ReportReviewOutcomeFacts(
                 result.Ran, result.Status, result.QuotaDeferred || result.HostWaiting,
-                ReportDeliverable.MissingRequiredReport(card) is not null, result.Reason));
+                !result.DeliveryUnreadable && ReportDeliverable.MissingRequiredReport(card) is not null, result.Reason));
         }
         catch (Exception ex)
         {

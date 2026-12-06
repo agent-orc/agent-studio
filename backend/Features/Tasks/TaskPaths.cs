@@ -35,13 +35,21 @@ internal static class TaskPaths
     /// work. Throws like <see cref="Directory.EnumerateFiles(string, string, SearchOption)"/>;
     /// callers keep their own fail-closed handling.
     /// </summary>
-    public static IEnumerable<string> ResultArtifacts(string jobFolder)
+    public static IEnumerable<string> ResultArtifacts(string jobFolder, bool skipLinks = false)
     {
         var resultsDir = ResultsDir(jobFolder);
         if (!Directory.Exists(resultsDir)) return [];
-        return Directory
-            .EnumerateFiles(resultsDir, "*", SearchOption.AllDirectories)
-            .Where(file => !IsResultsHistoryPath(resultsDir, file));
+        var files = skipLinks
+            ? FilesystemPathBoundary.IsPathUnderWithoutLinks(jobFolder, resultsDir)
+                ? Directory.EnumerateFiles(resultsDir, "*", new EnumerationOptions
+                {
+                    RecurseSubdirectories = true,
+                    AttributesToSkip = FileAttributes.ReparsePoint,
+                    IgnoreInaccessible = false,
+                })
+                : []
+            : Directory.EnumerateFiles(resultsDir, "*", SearchOption.AllDirectories);
+        return files.Where(file => !IsResultsHistoryPath(resultsDir, file));
     }
 
     /// <summary>True when <paramref name="file"/> lies under <c>results/history/</c>.</summary>

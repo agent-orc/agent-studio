@@ -42,13 +42,14 @@ internal static class SessionContinuationEvidence
             slot.ResumeDecision ?? "fresh-run",
             slot.ResumeRejectionReason,
             slot.MechanicalDelta is not null,
-            Math.Min(1, (slot.PreviousSession?.MechanicalResumesUsed ?? 0) + (resumed ? 1 : 0)),
+            Math.Min(1, (slot.PreviousSession?.MechanicalResumesUsed ?? 0) + (resumed && slot.MechanicalDelta is not null ? 1 : 0)),
             null,
             null,
             null,
             usage.TotalTokens,
             Math.Max(0, (finishedAt - startedAt).TotalSeconds),
-            DateTime.UtcNow, Model: slot.RunSpec?.Model, ThinkingLevel: slot.RunSpec?.ThinkingLevel);
+            DateTime.UtcNow, Model: slot.RunSpec?.Model, ThinkingLevel: slot.RunSpec?.ThinkingLevel,
+            IntegrationConflictResolved: teardown.IntegrationConflictResolved);
     }
 
     /// <summary>

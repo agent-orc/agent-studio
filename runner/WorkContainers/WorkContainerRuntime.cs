@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.Json;
 
 namespace AgentRunner.WorkContainers;
@@ -6,6 +7,7 @@ namespace AgentRunner.WorkContainers;
 public sealed record WorkRuntimeResult(bool Ok, string Output)
 {
     public static readonly WorkRuntimeResult Success = new(true, "");
+    internal bool ResultMissing { get; init; }
 }
 
 /// <summary>A managed container with the grant it reserves while not exited.</summary>
@@ -45,6 +47,9 @@ public interface IWorkContainerRuntime
 
     /// <summary>Complete log with runtime timestamps, read before removal.</summary>
     Task<WorkRuntimeResult> LogsAsync(string container, CancellationToken ct);
+    Task<WorkRuntimeResult> ExportResultAsync(string container, CancellationToken ct)
+        => throw new NotSupportedException("This work-container runtime cannot export a typed result.");
+
     Task<WorkRuntimeResult> RemoveContainerAsync(string container, CancellationToken ct);
     Task<WorkRuntimeResult> RemoveVolumeAsync(string volume, CancellationToken ct);
     Task<ManagedWorkInventory> ListManagedAsync(string hostId, string? attemptId, CancellationToken ct);
@@ -66,14 +71,14 @@ public sealed class CliWorkContainerRuntime(string runtime, string? launcher = n
     public async Task<bool> IsAvailableAsync(CancellationToken ct)
     {
         try { return (await Run(["version", "--format", "{{.Server.Version}}"], TimeSpan.FromSeconds(10), ct)).Ok; }
-        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException) { return false; }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException) { return false; }
     }
 
     public async Task<bool> ImagePresentAsync(string image, CancellationToken ct)
         => (await Run(["image", "inspect", "--format", "{{.Id}}", image], CommandTimeout, ct)).Ok;
 
     public Task<WorkRuntimeResult> PullAsync(string image, CancellationToken ct)
-        => Run(["pull", "--quiet", image], PullTimeout, ct);
+        => Run(["pull", "--quiet", image], launcher is null ? PullTimeout : PullTimeout + TimeSpan.FromMinutes(1), ct);
 
     public Task<WorkRuntimeResult> CreateVolumeAsync(string name, IReadOnlyDictionary<string, string> labels, CancellationToken ct)
     {
@@ -92,10 +97,18 @@ public sealed class CliWorkContainerRuntime(string runtime, string? launcher = n
     public Task<WorkRuntimeResult> StartAsync(string container, CancellationToken ct)
         => Run(["start", container], CommandTimeout, ct);
 
-    private Task<ProcessResult> ExecuteAsync(IReadOnlyList<string> arguments, string? stdin, CancellationToken ct)
-        => launcher is null
-            ? ProcessRunner.RunAsync(runtime, arguments, stdin: stdin, clearEnvironment: stdin is not null, ct: ct)
-            : WorkContainerLauncherClient.RunAsync(launcher, arguments, stdin, ct);
+    private async Task<ProcessResult> ExecuteAsync(IReadOnlyList<string> arguments, string? stdin, CancellationToken ct,
+        bool daemon = false)
+    {
+        if (launcher is null)
+            return await ProcessRunner.RunAsync(runtime, arguments, stdin: stdin, clearEnvironment: stdin is not null, ct: ct);
+        var capability = daemon ? null : WorkContainerLauncherSession.CurrentToken;
+        capability ??= await WorkContainerLauncherCommand.ReadDaemonCapabilityAsync(ct);
+        var result = await WorkContainerLauncherClient.RunAsync(launcher, arguments, stdin, ct, capability);
+        if (result.ExitCode == WorkContainerLauncherClient.UnavailableExitCode)
+            throw new IOException(result.StdErr);
+        return result;
+    }
 
     public async Task<WorkRuntimeResult> InjectGitTokenAsync(string container, string token, CancellationToken ct)
     {
@@ -110,13 +123,39 @@ public sealed class CliWorkContainerRuntime(string runtime, string? launcher = n
 
     public async Task<int?> WaitAsync(string container, CancellationToken ct)
     {
-        var result = await ExecuteAsync(["wait", container], null, ct);
+        ProcessResult result;
+        do
+        {
+            result = await ExecuteAsync(["wait", container], null, ct);
+            if (launcher is not null && result.ExitCode == WorkContainerLauncherCommand.WaitPendingExitCode)
+                await Task.Delay(TimeSpan.FromMilliseconds(250), ct);
+        } while (launcher is not null && result.ExitCode == WorkContainerLauncherCommand.WaitPendingExitCode);
         return result.Success && int.TryParse(result.StdOut.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var code)
             ? code : null;
     }
 
     public Task<WorkRuntimeResult> LogsAsync(string container, CancellationToken ct)
         => Run(["logs", "--timestamps", container], CommandTimeout, ct, mergeStdErr: true);
+
+    public async Task<WorkRuntimeResult> ExportResultAsync(string container, CancellationToken ct)
+    {
+        if (launcher is null) throw new NotSupportedException("Typed container results require the restricted launcher.");
+        var response = await Run(["export-result", container], CommandTimeout, ct);
+        if (!response.Ok) return response;
+        if (!WorkResultCapture.IsTransportText(response.Output))
+            throw new InvalidDataException("Invalid container result encoding.");
+        try
+        {
+            var bytes = Convert.FromBase64String(response.Output.Replace('-', '+').Replace('_', '/'));
+            if (bytes.Length > WorkResultPayload.WireLimit)
+                throw new InvalidDataException("Container result exceeds its export budget.");
+            return new(true, new UTF8Encoding(false, true).GetString(bytes));
+        }
+        catch (Exception ex) when (ex is FormatException or DecoderFallbackException)
+        {
+            throw new InvalidDataException("Invalid container result encoding.", ex);
+        }
+    }
 
     public Task<WorkRuntimeResult> RemoveContainerAsync(string container, CancellationToken ct)
         => Run(["rm", "--force", "--volumes", container], CommandTimeout, ct);
@@ -184,7 +223,7 @@ public sealed class CliWorkContainerRuntime(string runtime, string? launcher = n
             labels.GetValueOrDefault(WorkContainerLaunchPlanner.AttemptLabel) ?? "",
             labels.GetValueOrDefault(WorkContainerLaunchPlanner.LeaseLabel) ?? "",
             long.TryParse(labels.GetValueOrDefault(WorkContainerLaunchPlanner.FenceLabel), out var fence) ? fence : 0,
-            running);
+            running, long.TryParse(labels.GetValueOrDefault(WorkContainerLaunchPlanner.EpochLabel), out var epoch) ? epoch : 0);
 
     private static Dictionary<string, string> Labels(JsonElement root)
     {
@@ -214,9 +253,22 @@ public sealed class CliWorkContainerRuntime(string runtime, string? launcher = n
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(timeout);
-        var result = await ExecuteAsync(arguments, null, deadline.Token);
+        // Inventory is a host-daemon operation. An attempt bearer cannot invoke
+        // either listing protocol, regardless of its caller-chosen filters.
+        ProcessResult result;
+        while (true)
+        {
+            result = await ExecuteAsync(arguments, null, deadline.Token,
+                daemon: arguments[0] == "ps" || arguments is ["volume", "ls", ..]);
+            if (launcher is null || arguments[0] != "pull" || result.ExitCode != WorkContainerLauncherCommand.WaitPendingExitCode)
+                break;
+            await Task.Delay(TimeSpan.FromSeconds(1), deadline.Token);
+        }
         if (result.Success) return new(true, mergeStdErr ? result.StdOut + result.StdErr : result.StdOut);
         var detail = result.StdErr.Trim();
-        return new(false, $"{runtime} {arguments[0]} exited {result.ExitCode}: {(detail.Length <= 400 ? detail : detail[^400..])}");
+        return new(false, $"{runtime} {arguments[0]} exited {result.ExitCode}: {(detail.Length <= 400 ? detail : detail[^400..])}")
+        {
+            ResultMissing = arguments[0] == "export-result" && result.ExitCode == WorkContainerResultStaging.MissingExportExitCode,
+        };
     }
 }

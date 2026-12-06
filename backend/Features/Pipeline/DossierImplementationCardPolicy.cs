@@ -48,6 +48,8 @@ public static class DossierImplementationCardPolicy
 
     public static string? Validate(ConceptImplementationTask item)
     {
+        if ((item.ExternalDependsOn ?? []).Any(key => string.IsNullOrWhiteSpace(key)))
+            return "A Dossier implementation item's externalDependsOn contains an empty card key.";
         try
         {
             _ = AcceptanceScopeFor(item);

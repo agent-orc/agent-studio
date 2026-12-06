@@ -1,3 +1,4 @@
+import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, OnInit, effect, inject, signal } from '@angular/core';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/pending-button.directive';
 import { OperatorAgentsService } from '../../services/operator-agents.service';
@@ -6,7 +7,7 @@ import { OperatorSessionLimitsService, SESSION_LIFETIMES, lifetimeLabel, type Op
 @Component({
   selector: 'app-access-session-limits',
   standalone: true,
-  imports: [PendingButtonDirective],
+  imports: [OwnerStepUpComponent, PendingButtonDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './access-session-limits.component.html',
   styleUrl: './access-session-limits.component.scss',
@@ -17,7 +18,6 @@ export class AccessSessionLimitsComponent implements OnInit {
   readonly choices = SESSION_LIFETIMES;
   readonly label = lifetimeLabel;
   readonly draft = signal<OperatorSessionLimits>({ defaultLifetimeHours: 168, ownerLifetimeHours: null, adminLifetimeHours: 168, idleHours: 24 });
-  readonly factor = signal('');
   readonly agentId = signal('');
   readonly agentLimit = signal<number | null>(null);
   readonly saved = signal(false);
@@ -33,8 +33,7 @@ export class AccessSessionLimitsComponent implements OnInit {
     this.agentLimit.set(this.operators.agents().find(agent => agent.id === id)?.lifetimeLimitHours ?? null);
   }
   async save(agent = false): Promise<void> {
-    this.saved.set(await this.service.save(this.draft(), this.factor(), agent ? this.agentId() : undefined, this.agentLimit()));
-    this.factor.set('');
+    this.saved.set(await this.service.save(this.draft(), agent ? this.agentId() : undefined, this.agentLimit()));
     if (agent && this.saved()) await this.operators.load();
   }
 }

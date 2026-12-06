@@ -55,7 +55,7 @@ public static class ReviewReportDiagnosisPolicy
             .ToHashSet(StringComparer.OrdinalIgnoreCase)
             ?? new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var verdicts = request.Verdicts.Select(verdict => semanticAspects.Contains(verdict.Aspect)
-            ? ReviewDiffEvidencePolicy.Normalize(verdict, request.Workspace.ChangedPaths ?? [])
+            ? ReviewDiffEvidencePolicy.Normalize(verdict, request.Workspace.ReviewedPaths ?? [])
             : verdict).ToArray();
         request = request with { Verdicts = verdicts };
         if (IsDiagnosisContractUnsupported(request))
@@ -73,8 +73,7 @@ public static class ReviewReportDiagnosisPolicy
         var unattributedTestConcern = false;
         foreach (var command in failed)
         {
-            var clean = request.Commands.FirstOrDefault(repeat => repeat.StepId == command.StepId
-                && repeat.Phase == "clean-repeat" && repeat.WorkspaceRole == "clean-repeat");
+            var clean = ReviewRepeatFilterPolicy.DecidingRepeat(command, request.Commands);
             var precedingBuild = command.Arguments.Any(argument =>
                     argument.Contains("--no-build", StringComparison.Ordinal))
                 ? plan?.Commands.TakeWhile(step => step.StepId != command.StepId)
@@ -88,6 +87,51 @@ public static class ReviewReportDiagnosisPolicy
                     && baseline.WorkspaceRole.StartsWith("baseline-", StringComparison.Ordinal)
                     && baseline.BaselineSha == command.BaselineSha
                     && baseline.ExitCode is > 0);
+            var invocation = (command.FileName + " " + string.Join(' ', command.Arguments)).Replace('\\', '/');
+            var backendUnchanged = invocation.Contains("backend.Tests/", StringComparison.OrdinalIgnoreCase)
+                && request.Workspace.ChangedPaths is { } changedPaths
+                && !changedPaths.Any(path => path.Replace('\\', '/').StartsWith("backend/", StringComparison.Ordinal));
+            var requiresAssertionProof = command.AssertionEvidence.Count > 0
+                || ((!backendUnchanged || command.Diagnosis?.ChargesCard == true)
+                    && !ReviewBaselineModes.IsExitStatus(plan?.Commands
+                        .FirstOrDefault(step => step.StepId == command.StepId)?.BaselineMode)
+                    && (clean is not null || !blockedByBaselineBuild)
+                    && ReviewRepeatFilterPolicy.RequiresAssertionProof(command, clean));
+            var contradictedProduct = command.Diagnosis?.ChargesCard == true && clean?.ExitCode == 0;
+            if (contradictedProduct || command.AssertionEvidence.Count > ReviewRepeatFilterPolicy.MaximumAssertionControls
+                || (requiresAssertionProof && !command.AssertionEvidence.Any(proof =>
+                    ReviewRepeatFilterPolicy.HasCompleteAssertionProof(proof, command, request.Commands))))
+            {
+                unproven ??= "DiagnosisEvidenceInvalid";
+                // Check before disposition shortcuts: losing proof cannot make
+                // a reproduced candidate-only assertion non-blocking either.
+                var assertions = ReviewRepeatFilterPolicy.CandidateOnlyFailures(command).ToArray();
+                var reason = contradictedProduct
+                    ? $"The clean repeat of {command.StepId} passed without a matching candidate failure on confirmation."
+                    : assertions.Length == 0
+                    ? $"Incomplete exact-test assertion evidence for {command.StepId}. No original candidate-only failure was recorded."
+                    : $"Incomplete exact-test assertion evidence for {command.StepId}: {string.Join(", ", assertions)}.";
+                var incomplete = new DeliveryFailureDiagnosisResult(DeliveryFailureDiagnosis.FirstOccurrence, 0.2,
+                    (command.Diagnosis?.Evidence ?? []).Append(reason)
+                        .Distinct(StringComparer.Ordinal).ToArray());
+                var singleCommand = request.Commands.Count(item => item.Phase == "verification"
+                    && item.WorkspaceRole == "candidate" && item.Aspect == command.Aspect) == 1
+                    && (plan?.Commands.Count(item => item.Aspect == command.Aspect) ?? 0) <= 1;
+                request = request with
+                {
+                    Commands = request.Commands.Select(item => item == command ? item with { Diagnosis = incomplete } : item).ToArray(),
+                    Verdicts = request.Verdicts.Select(verdict => verdict.Aspect == command.Aspect
+                        && (singleCommand || verdict.EvidenceChecked?.Split(';', StringSplitOptions.TrimEntries)
+                            .Contains("command:" + command.StepId, StringComparer.Ordinal) == true)
+                        ? verdict with
+                        {
+                            Status = "concerns", Classification = DeliveryFailureDiagnosis.FirstOccurrence, Diagnosis = incomplete,
+                            Summary = verdict.Summary.Contains(reason, StringComparison.Ordinal)
+                                ? verdict.Summary : verdict.Summary + " " + reason, Missing = "none",
+                        } : verdict).ToArray(),
+                };
+                continue;
+            }
             if (command.Diagnosis?.Classification == "IntegrationBranchDefect")
             {
                 if (command.BaselineExitCode is > 0 && (clean is not null || blockedByBaselineBuild))
@@ -151,6 +195,7 @@ public static class ReviewReportDiagnosisPolicy
                 Outcome = "ProductFailure",
                 FailureClassification = DeliveryFailureDiagnosis.Product,
             };
+        if (ReviewDeliveryRange.MissingFromContainedReview(request)) return request;
         if (nonProduct is not null)
             return request with { Outcome = "ReviewInfra", FailureClassification = nonProduct };
         if (integrationBranchDefect)

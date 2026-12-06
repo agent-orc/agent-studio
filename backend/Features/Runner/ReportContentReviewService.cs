@@ -15,7 +15,8 @@ public sealed record ReportContentReviewResult(
     string? Status,
     string Reason,
     bool QuotaDeferred = false,
-    bool HostWaiting = false);
+    bool HostWaiting = false,
+    bool DeliveryUnreadable = false);
 
 /// <summary>
 /// The content verdict path of planning and research cards (AGT-3565). The
@@ -33,10 +34,13 @@ public sealed class ReportContentReviewService
     // AGT-3853: 24,000 characters cut long reports before their later
     // sections; the review now reads 64,000 and names the headings it cut.
     internal const int ReportTextCharacters = 64_000;
-    // The agent's delivery summary gets the bound of the remote review plan.
-    internal const int DeliverySummaryCharacters = 16_000;
     private const int RunRecordCharacters = 1_500;
-    private const string DeliverySummaryFile = "status.md";
+    private const int ReportScanBytes = 1_024_000;
+    private const int OutlineCharacters = 4_000;
+    private static readonly HashSet<string> DedicatedEvidence = new(StringComparer.Ordinal)
+    {
+        ReportDeliverable.DeliverySummaryFile, "report.html",
+    };
 
     private static readonly Regex HiddenBlocks = new(
         @"<(script|style|head)\b[^>]*>.*?</\1\s*>",
@@ -45,7 +49,10 @@ public sealed class ReportContentReviewService
     private static readonly Regex Blank = new(@"[ \t\r\f\v]+", RegexOptions.CultureInvariant);
     private static readonly Regex BlankLines = new(@"\n\s*\n+", RegexOptions.CultureInvariant);
     private static readonly Regex Headings = new(
-        @"<h([1-3])\b[^>]*>(.*?)</h\1\s*>",
+        @"<h([1-6])\b[^>]*>(.*?)</h\1\s*>",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant);
+    private static readonly Regex ContentsLinks = new(
+        """<a\b[^>]*\shref\s*=\s*["']#[^"']+["'][^>]*>(.*?)</a\s*>""",
         RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.CultureInvariant);
 
     private readonly AspectRunnerService _aspects;
@@ -53,6 +60,7 @@ public sealed class ReportContentReviewService
     private readonly ProjectSettingsService? _projectSettings;
     private readonly AttemptAuthorityService? _authority;
     private readonly TimelineLog? _timeline;
+    private readonly PipelineExecutionLog? _pipelineLog;
     private readonly ConcurrentDictionary<string, byte> _lateReviews = new(StringComparer.OrdinalIgnoreCase);
 
     public ReportContentReviewService(
@@ -60,13 +68,15 @@ public sealed class ReportContentReviewService
         IConfiguration configuration,
         ProjectSettingsService? projectSettings = null,
         AttemptAuthorityService? authority = null,
-        TimelineLog? timeline = null)
+        TimelineLog? timeline = null,
+        PipelineExecutionLog? pipelineLog = null)
     {
         _aspects = aspects;
         _configuration = configuration;
         _projectSettings = projectSettings;
         _authority = authority;
         _timeline = timeline;
+        _pipelineLog = pipelineLog;
     }
 
     /// <summary>
@@ -104,10 +114,9 @@ public sealed class ReportContentReviewService
             return "Review results applies to planning and research cards.";
         if (task.State is not (TaskStates.HumanReview or TaskStates.Escalated))
             return $"Review results runs on a card in {TaskStates.HumanReview} or {TaskStates.Escalated}, not {task.State}.";
-        if (ReportDeliverable.MissingRequiredReport(task) is { } report)
+        if (ResultsInventory.HasActiveArtifacts(task.FolderPath)
+            && ReportDeliverable.MissingRequiredReport(task) is { } report)
             return $"The card has no required report: {report}. Review results reviews a delivered report and never completes a card without it.";
-        if (!ResultsInventory.HasActiveArtifacts(task.FolderPath))
-            return "The card has no delivered result under results/.";
         if (!IsMissing(task))
             return "The current delivery already has a requirement-fit verdict for the current brief.";
         return null;
@@ -146,9 +155,6 @@ public sealed class ReportContentReviewService
     {
         if (!TaskModes.IsReportOnly(task.Mode))
             return new(false, null, "Only planning and research cards have a report review.");
-        if (ReportDeliverable.MissingRequiredReport(task) is { } missing)
-            return new(false, null, $"The required report is missing: {missing}.");
-
         var settings = PipelineTypeSettings.ForTask(_projectSettings?.Get(project), task);
         var step = PipelineCatalogue.ReadOnly.Post.Single(item => item.Id == PipelineCatalogue.RequirementFitStepId);
         if (!PipelineStepConfigResolver.ShouldRun(settings, step, new PipelineStepConditionContext
@@ -158,6 +164,31 @@ public sealed class ReportContentReviewService
                 Tags = task.Tags,
             }))
             return new(false, null, "The requirement-fit step is disabled for this pipeline type.");
+
+        var inventory = ResultsInventory.RenderReportDelivery(task.FolderPath, DedicatedEvidence, out var hasReadableFile);
+        var reportEvidence = ReadReportEvidence(task.FolderPath);
+        var delivery = ReportDeliverable.ReadDeliverySummary(task.FolderPath);
+        if (!hasReadableFile && reportEvidence.Length == 0 && delivery.Length == 0)
+        {
+            const string reason = "Could not read the delivery. No readable result files were available under results/.";
+            if (_pipelineLog is not null && _pipelineLog.Read(task.FolderPath) is null)
+                _pipelineLog.EnsureRun(task.FolderPath, PipelineCatalogue.ReadOnly, project, task.Id);
+            var now = DateTime.UtcNow;
+            _pipelineLog?.RecordStep(task.FolderPath, new PipelineStepExecution
+            {
+                StepId = step.Id,
+                Kind = StepKind.Aspect,
+                Status = PipelineStepStatus.Failed,
+                Verdict = "delivery-unreadable",
+                Reason = reason,
+                StartedAt = now,
+                CompletedAt = now,
+                CostBasis = StepCostBasis.Deterministic,
+            });
+            return new(false, null, reason, DeliveryUnreadable: true);
+        }
+        if (ReportDeliverable.MissingRequiredReport(task) is { } missing)
+            return new(false, null, $"The required report is missing: {missing}.");
 
         // A remote run binds the verdict to its attempt and to the brief the
         // review reads now. A local run keeps the brief its run stamped.
@@ -173,34 +204,28 @@ public sealed class ReportContentReviewService
             RecentLog: recentLog,
             DiffSummary: "Report card: the run leaves no repository diff by contract. "
                 + "The deliverable is the report under results/.",
-            StatusSummary: DeliverySummary(task.FolderPath))
+            StatusSummary: DeliverySummary(task.FolderPath, delivery))
         {
-            ResultsInventory = RenderEvidence(task.FolderPath),
+            ResultsInventory = inventory + reportEvidence,
+            IsReportReview = true,
             CardMode = ReviewCardMode.Describe(task.Mode),
             AcceptanceScope = RequirementAcceptanceScope.Describe(task.AcceptanceScope, taskBody),
             ContentBriefVersion = run is null ? null : BriefVersionStore.ReadCurrent(task.FolderPath),
             ContentRunAttemptId = run?.AttemptId,
         };
 
-        var cliBinary = _configuration.GetValue("ReviewDecisionOrchestrator:Cli", CliTypes.Codex)!;
-        var model = _configuration.GetValue("ReviewDecisionOrchestrator:Model",
-            ModelFamilyResolver.Resolve(ModelFamilies.GptMini))!;
-        var aspectModel = _configuration.GetValue("ReviewDecisionOrchestrator:AspectModel", model)!;
-        var stepModel = PipelineStepConfigResolver.ResolveModelWithSource(settings, step.Id, aspectModel);
-        var stepCli = PipelineStepConfigResolver.ResolveCliType(settings, step)
-            ?? ReviewDecisionOrchestrator.NormalizeReviewCliType(cliBinary);
-        var thinking = PipelineStepConfigResolver.ResolveThinkingLevel(settings, step.Id, stepCli, stepModel.Model);
-        var timeout = TimeSpan.FromSeconds(ReviewAspectTimeoutPolicy.Derive(stepCli, stepModel.Model, thinking,
+        var host = ReviewAspectModelPolicy.ResolveHost(_configuration);
+        var (choice, thinking, source) = ReviewAspectModelPolicy.ResolveRoute(host, settings, step);
+        var (stepCli, stepModel) = (choice.CliType, choice.Model);
+        var timeout = TimeSpan.FromSeconds(ReviewAspectTimeoutPolicy.Derive(stepCli, stepModel, thinking,
             Contract.ReviewAspectBudgetPolicy.MaterialCharacters(
                 inputs.TaskBody + inputs.ResultsInventory + inputs.StatusSummary + inputs.RecentLog),
             _configuration).Seconds);
 
-        var report = await _aspects.RunAsync(inputs, [AspectId], cliBinary, aspectModel, timeout, ct,
-            modelForAspect: _ => stepModel.Model,
+        var report = await _aspects.RunAsync(inputs, [AspectId], stepCli, stepModel, timeout, ct,
             thinkingLevelForAspect: _ => thinking,
             promptForAspect: _ => PipelineStepConfigResolver.ResolvePrompt(settings, step.Id),
-            cliForAspect: _ => stepCli,
-            modelSourceForAspect: _ => stepModel.Source);
+            modelSourceForAspect: _ => source);
         if (report.HasQuotaDeferred)
             return new(false, null, "The requirement-fit review waits for model quota.", QuotaDeferred: true);
         if (report.HasHostWaiting)
@@ -230,16 +255,15 @@ public sealed class ReportContentReviewService
     /// run record (result, case, duration) written after the agent finished,
     /// so it follows under a label that says it is not the deliverable.
     /// </summary>
-    internal static string DeliverySummary(string folder)
+    private static string DeliverySummary(string folder, string delivery)
     {
-        var delivery = ReadBounded(Path.Combine(folder, "results", DeliverySummaryFile), DeliverySummaryCharacters);
         var record = ReadBounded(Path.Combine(folder, "status.md"), RunRecordCharacters);
         if (record.Contains(TaskTransitionService.ResultScaffoldMarker, StringComparison.Ordinal)) record = string.Empty;
         var text = new StringBuilder();
         text.AppendLf(delivery.Length > 0
             ? "Delivery summary written by the agent (results/status.md):"
-            : "The agent wrote no results/status.md delivery summary; judge the report and results/ inventory.");
-        if (delivery.Length > 0) text.AppendLf(delivery.Trim());
+            : "No readable results/status.md delivery summary. Use the report and other results/ evidence.");
+        if (delivery.Length > 0) text.AppendLf(CredentialRedactor.Redact(delivery.Trim()));
         if (record.Length > 0)
         {
             text.AppendLf();
@@ -266,32 +290,51 @@ public sealed class ReportContentReviewService
     }
 
     /// <summary>
-    /// The bounded results/ inventory plus the visible text of the primary
-    /// report, so the review judges the report and not only its first lines.
-    /// The inventory lists newest files first with every subfolder, and leaves
-    /// out the excerpt of results/status.md, which the status summary carries.
+    /// Reads the visible text and outline of the primary HTML report, or records
+    /// that the report was readable when the scan yields no visible text.
     /// </summary>
-    internal static string RenderEvidence(string folder)
+    private static string ReadReportEvidence(string folder)
     {
-        var inventory = ResultsInventory.RenderForReview(folder, newestFirst: true,
-            excerptExclusions: new HashSet<string>(StringComparer.Ordinal) { DeliverySummaryFile });
         var reportPath = ReportDeliverable.ResearchReportFile(folder);
-        if (!File.Exists(reportPath)) return inventory;
         string html;
         bool partialRead;
         try
         {
-            html = BoundedFileRead.ReadHeadText(reportPath, ReportTextCharacters * 16);
-            partialRead = new FileInfo(reportPath).Length > ReportTextCharacters * 16;
+            if (!ReportDeliverable.IsResultFile(reportPath)) return string.Empty;
+            html = BoundedFileRead.ReadHeadText(reportPath, ReportScanBytes);
+            partialRead = new FileInfo(reportPath).Length > ReportScanBytes;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             SilentCatch.Note(ex, "ReportContentReviewService: report text is best-effort review evidence");
-            return inventory;
+            return string.Empty;
         }
+        if (string.IsNullOrWhiteSpace(html) && !partialRead) return string.Empty;
         var text = ReportText(html);
-        if (string.IsNullOrWhiteSpace(text)) return inventory;
-        return inventory + "\n\nText of results/report.html (markup removed):\n" + ClipReport(html, text, partialRead);
+        if (text.Length == 0)
+        {
+            const string note = "\n\nNo visible text was extracted from results/report.html.";
+            return partialRead ? note + $" The scan was limited to the first {ReportScanBytes} bytes." : note;
+        }
+        var report = new StringBuilder();
+        if (text.Length > ReportTextCharacters || partialRead)
+        {
+            var visibleHtml = HiddenBlocks.Replace(html, " ");
+            AppendOutline(report, "Report headings", Headings.Matches(visibleHtml), 2);
+            AppendOutline(report, "Report contents links", ContentsLinks.Matches(visibleHtml), 1);
+        }
+        report.Append("\n\nText of results/report.html (markup removed):\n").Append(ClipReport(html, text, partialRead));
+        return CredentialRedactor.Redact(report.ToString());
+    }
+
+    private static void AppendOutline(StringBuilder report, string label, MatchCollection matches, int group)
+    {
+        var outline = string.Join("\n", matches.Take(80).Select(match => ReportText(match.Groups[group].Value))
+            .Where(text => !string.IsNullOrWhiteSpace(text)).Select(text => "- " + text));
+        if (outline.Length == 0) return;
+        report.AppendLf().AppendLf().AppendLf(label + ":");
+        report.Append(outline.Length > OutlineCharacters ? outline[..OutlineCharacters] : outline);
+        if (outline.Length > OutlineCharacters || matches.Count > 80) report.AppendLf().Append("... (truncated)");
     }
 
     /// <summary>
@@ -312,13 +355,14 @@ public sealed class ReportContentReviewService
             var at = text.IndexOf(title, from, StringComparison.Ordinal);
             if (at < 0) continue;
             from = at + title.Length;
-            if (at + title.Length > ReportTextCharacters) cut.Add(title);
+            if (at + title.Length > ReportTextCharacters)
+                cut.Add(title.Length <= 120 ? title : title[..120] + "...");
         }
         var note = new StringBuilder(clipped).AppendLf().Append(
             $"... (truncated: the review read the first {ReportTextCharacters} characters of the report text");
         note.Append(partialRead ? " from the head of an oversized file)." : ").");
         if (cut.Count > 0)
-            note.AppendLf().Append("Sections not shown above, read them in results/report.html before judging them missing: "
+            note.AppendLf().Append("Sections not shown above: "
                 + string.Join("; ", cut.Take(40)) + (cut.Count > 40 ? $"; and {cut.Count - 40} more." : "."));
         return note.ToString();
     }

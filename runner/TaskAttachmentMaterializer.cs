@@ -40,19 +40,13 @@ internal static class TaskAttachmentMaterializer
 
     private static async Task ExcludeFromGitAsync(string workspacePath, string relativePath, CancellationToken ct)
     {
-        var dotGit = Path.Combine(workspacePath, ".git");
-        var gitDirectory = Directory.Exists(dotGit)
-            ? dotGit
-            : Path.GetFullPath(Path.Combine(workspacePath,
-                File.ReadAllText(dotGit).Trim()["gitdir: ".Length..]));
-        var commonDirectoryFile = Path.Combine(gitDirectory, "commondir");
-        var commonDirectory = File.Exists(commonDirectoryFile)
-            ? Path.GetFullPath(Path.Combine(gitDirectory, File.ReadAllText(commonDirectoryFile).Trim()))
-            : gitDirectory;
-        var exclude = Path.Combine(commonDirectory, "info", "exclude");
-        await GitWorkspace.GitMetadataGate.WaitAsync(ct);
+        var gitDirectory = GitWorkspace.SharedGitDirectory(workspacePath);
+        var exclude = Path.Combine(gitDirectory, "info", "exclude");
+        var gate = await GitWorkspace.EnterGitDirectoryAsync(gitDirectory, RunnerGitDeadlines.FromEnvironment(), ct);
         try
         {
+            if (!Directory.Exists(gitDirectory))
+                throw new DirectoryNotFoundException($"Git directory '{gitDirectory}' was not found.");
             Directory.CreateDirectory(Path.GetDirectoryName(exclude)!);
             var line = "/" + relativePath + "\n";
             var existing = File.Exists(exclude) ? await File.ReadAllTextAsync(exclude, ct) : string.Empty;
@@ -61,7 +55,7 @@ internal static class TaskAttachmentMaterializer
         }
         finally
         {
-            GitWorkspace.GitMetadataGate.Release();
+            gate.Release();
         }
     }
 }

@@ -111,7 +111,14 @@ public sealed class LineGuardianTests : IDisposable
         Assert.Contains(decision.Guardian.Decisions, a => a.Action == RedTestAction.StartHeld);
         store.Evaluate(Project, receipt, exhausted, decision.Applied, Now);
         Assert.Equal(7, classifier.Calls);
-        Assert.Single(store.Read(Project).OwnerItems, i => i.Incident == "Test.A:compute");
+        var disposition = Assert.Single(store.Read(Project).OwnerItems, i => i.Incident == "Test.A:compute");
+        Assert.Equal(0, disposition.UseCap);
+        Assert.Equal(LineGuardianPolicy.BudgetDisposition, disposition.Recommended);
+
+        var newWeek = new LineGuardianStore(_root, classifier);
+        var priorBudget = Facts("incident-8");
+        newWeek.Evaluate(Project, Run("next-week"), priorBudget, RedTestTriagePolicy.Decide(priorBudget), Now.AddDays(7));
+        Assert.Equal(7, classifier.Calls);
         Assert.Single(store.Read(Project).Receipts, r => r.RunId == "compute");
     }
     [Fact]
@@ -146,7 +153,7 @@ public sealed class LineGuardianTests : IDisposable
     }
 
     [Fact]
-    public void Budget_owner_item_is_projected_into_needs_you_with_its_recommendation()
+    public void Budget_disposition_is_an_observation_and_closes_with_the_incident()
     {
         var classifier = new Classifier();
         var store = new LineGuardianStore(_root, classifier);
@@ -157,7 +164,9 @@ public sealed class LineGuardianTests : IDisposable
             guardianStates: () => [(Project, store.Read(Project))]);
         var item = Assert.Single(source.Collect(Now.UtcDateTime));
         Assert.Contains("budget exhausted", item.Title!);
-        Assert.True(Assert.Single(item.OwnerOptions!).Recommended);
+        Assert.Null(item.OwnerOptions);
+        Assert.Contains(LineGuardianPolicy.BudgetDisposition, item.Reason);
+        Assert.Single(store.Read(Project).OwnerItems);
         Assert.Equal(0, classifier.Calls);
         store.Close(Project, "Test.A:incident");
         Assert.Empty(source.Collect(Now.UtcDateTime));

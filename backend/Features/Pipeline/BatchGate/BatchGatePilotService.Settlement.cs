@@ -37,18 +37,29 @@ public sealed partial class BatchGatePilotService
         {
             _store.ResolvePending(pending.ReviewAttemptId, "member-already-settled");
             _store.ClearQueueWait(pending.ReviewAttemptId);
-            var task = _scanner.FindJob(pending.Subject.TaskKey, pending.WatchPath);
-            if (task is not null)
-                BatchGateOwnershipStore.ClearIfReviewAttempt(task.FolderPath, pending.ReviewAttemptId);
+            // A settled generation keeps its receipt for Human Review and
+            // Completed acceptance. Removing queue work does not supersede it.
         }
     }
 
     private void SettlePublicationRecovery(BatchGateManifest manifest, int attempts, string reason)
     {
-        _store.RecordPublicationRecovery(manifest.BatchId,
-            new(attempts, reason, _time.GetUtcNow(), true));
+        BatchPublicationRecovery? settlement;
+        try
+        {
+            settlement = _store.RecordPublicationRecovery(manifest.BatchId,
+                new(attempts, reason, _time.GetUtcNow(), true));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex,
+                "batch-gate-publication-recovery-settlement-write-failed batch={BatchId} project={Project} reason={Reason}",
+                manifest.BatchId, manifest.Scope.Project, reason);
+            return;
+        }
+        if (settlement is null) return;
         _logger.Log(reason.StartsWith("terminal-", StringComparison.Ordinal) ? LogLevel.Information : LogLevel.Error,
             "batch-gate-publication-recovery-settled batch={BatchId} project={Project} reason={Reason} attempts={Attempts}",
-            manifest.BatchId, manifest.Scope.Project, reason, attempts);
+            manifest.BatchId, manifest.Scope.Project, reason, settlement.Attempts);
     }
 }

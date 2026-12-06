@@ -2,7 +2,7 @@
   [class.session-manager--self-access]="!userId() && !watchNotices()">
   <button type="button" class="session-manager__toggle" data-testid="session-manager-toggle"
     [attr.aria-expanded]="open()" [attr.aria-label]="recoveryMode() ? 'Register a new authenticator' : null"
-    (click)="toggle()">
+    [disabled]="verifying()" (click)="toggle()">
     @if (recoveryMode()) {
       <span class="session-manager__toggle-wide">Register a new authenticator</span>
       <span class="session-manager__toggle-narrow">Register</span>
@@ -14,7 +14,7 @@
   }
   @if (open()) {
     <section class="session-manager__panel" aria-label="Active sessions" data-testid="session-manager-panel">
-      <header><h3>Active sessions</h3><button type="button" (click)="load()" [disabled]="busy()">Refresh</button></header>
+      <header><h3>Active sessions</h3><button type="button" (click)="load()" [disabled]="busy() || verifying()">Refresh</button></header>
       @if (error()) { <p role="alert">{{ error() }}</p> }
       <div class="session-manager__rows">
         @for (session of sessions(); track sessionId(session)) {
@@ -22,39 +22,31 @@
             <div><strong>{{ session.device || 'Unknown device' }}</strong> @if (session.current) { <span>Current</span> }</div>
             <div>{{ session.address || 'Address unavailable' }}</div>
             <div>Created {{ session.createdAt | date:'medium' }} · Last use {{ session.lastUseAt | date:'medium' }}</div>
-            <button type="button" (click)="revoke(sessionId(session))" [disabled]="busy()">Revoke</button>
+            <button type="button" (click)="revoke(sessionId(session))" [disabled]="busy() || verifying()">Revoke</button>
           </div>
         } @empty { <p>No active sessions.</p> }
       </div>
-      <button type="button" (click)="revokeOthers()" [disabled]="busy()">Revoke all other sessions</button>
+      <button type="button" (click)="revokeOthers()" [disabled]="busy() || verifying()">Revoke all other sessions</button>
       @if (pendingRevocation()) {
         <section class="session-manager__step-up" aria-label="Verify session action" data-testid="session-step-up">
           <p>Verify a second factor to revoke these sessions.</p>
-          <label>Authenticator or recovery code
-            <input type="text" autocomplete="one-time-code" [value]="stepUpCode()"
-              (input)="stepUpCode.set($any($event.target).value)">
-          </label>
-          <div class="session-manager__step-up-actions">
-            <button type="button" (click)="confirmStepUp()" [disabled]="busy() || !stepUpCode().trim()">Verify and revoke</button>
-            <button type="button" (click)="confirmStepUp(true)" [disabled]="busy()">Use passkey</button>
-            <button type="button" (click)="pendingRevocation.set(null)" [disabled]="busy()">Cancel</button>
-          </div>
+          <app-owner-step-up [disabled]="busy()" codeLabel="Verify and revoke"
+            (pendingChange)="verifying.set($event)" (verified)="confirmStepUp()" />
+          <button type="button" (click)="pendingRevocation.set(null)" [disabled]="busy() || verifying()">Cancel</button>
         </section>
       }
       @if (!userId()) {
         <section aria-label="Second factors">
           <h3>Second factors</h3>
-          <button type="button" (click)="requestEnrollment('totp')" [disabled]="busy()">Add authenticator</button>
-          <button type="button" (click)="requestEnrollment('passkey')" [disabled]="busy()">Add passkey</button>
+          <button type="button" (click)="requestEnrollment('totp')" [disabled]="busy() || verifying()">Add authenticator</button>
+          <button type="button" (click)="requestEnrollment('passkey')" [disabled]="busy() || verifying()">Add passkey</button>
           @if (factorNotice()) { <p role="status" data-testid="factor-bound-notice">{{ factorNotice() }}</p> }
           @if (pendingEnrollment()) {
             <div data-testid="enrollment-step-up">
               <p>Verify your current factor before registering a new one.</p>
-              <label>Authenticator or recovery code <input autocomplete="one-time-code" [value]="enrollmentStepUpCode()"
-                (input)="enrollmentStepUpCode.set($any($event.target).value)"></label>
-              <button type="button" (click)="confirmEnrollmentStepUp()" [disabled]="busy() || !enrollmentStepUpCode().trim()">Verify</button>
-              <button type="button" (click)="confirmEnrollmentStepUp(true)" [disabled]="busy()">Use passkey</button>
-              <button type="button" (click)="pendingEnrollment.set(null)" [disabled]="busy()">Cancel</button>
+              <app-owner-step-up [disabled]="busy()" codeLabel="Verify"
+                (pendingChange)="verifying.set($event)" (verified)="confirmEnrollmentStepUp()" />
+              <button type="button" (click)="pendingEnrollment.set(null)" [disabled]="busy() || verifying()">Cancel</button>
             </div>
           }
           @if (totpSecret()) {
@@ -64,7 +56,7 @@
             @if (totpQr()) { <img data-testid="session-totp-qr" class="session-manager__qr" [src]="totpQr()" alt="Authenticator setup QR code"> }
             <label>Authenticator code <input type="text" inputmode="numeric" [value]="totpCode()"
               (input)="totpCode.set($any($event.target).value)"></label>
-            <button type="button" (click)="confirmTotp()" [disabled]="busy()">Verify authenticator</button>
+            <button type="button" (click)="confirmTotp()" [disabled]="busy() || verifying()">Verify authenticator</button>
           }
           @if (recoveryCodes().length) {
             <p>Store these one-use recovery codes outside this browser.</p>

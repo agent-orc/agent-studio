@@ -75,8 +75,9 @@ export class TaskReferenceNavigationService {
    * AGT-3872: open a task the board may not have loaded yet, such as a card
    * that was just created, by its storage reference and id.
    */
-  openCreatedTask(watchPath: string, jobId: string): void {
+  openCreatedTask(watchPath: string, jobId: string, options: TaskOpenOptions = {}): void {
     const taskKey = `${watchPath}::${jobId}`;
+    if (options.focusDecision) this.decisionFocus.ask(taskKey);
     this.tabs.open({ kind: 'task', taskKey });
     this.selection.openDetailByTaskKey(taskKey);
   }

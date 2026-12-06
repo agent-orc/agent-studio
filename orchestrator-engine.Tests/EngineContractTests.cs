@@ -1,5 +1,6 @@
 extern alias TaskServerAssembly;
 
+using AgentStudio.CliHosting;
 using AgentStudio.OrchestratorEngine;
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
@@ -8,9 +9,12 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Logging;
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Xml.Linq;
 using Xunit;
 using TaskServerProgram = TaskServerAssembly::Program;
 
@@ -100,6 +104,187 @@ public sealed class EngineContractTests
     }
 
     [Fact]
+    public async Task Engine_logs_an_applying_receipt_as_submitted_and_does_not_release_its_lease()
+    {
+        var now = new DateTime(2026, 11, 27, 0, 0, 0, DateTimeKind.Utc);
+        var run = new OrchestrationRunDto("orch_wait", "project", "card", 1, "leased",
+            OrchestrationStage.ReviewDecision, "{}", 0, now, now, null);
+        var server = new ProtocolRangeDto(TaskServerProtocol.Current, 1, TaskServerProtocol.Current,
+            "1.0.0", "server-1", [TaskServerProtocol.EngineClientKind]);
+        var requests = new ConcurrentQueue<string>();
+        var claims = 0;
+        using var http = new HttpClient(new CaptureHandler(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            requests.Enqueue(path);
+            if (path.EndsWith("/compatibility", StringComparison.Ordinal))
+                return Reply(new ProtocolCompatibilityResponse(true, server));
+            if (path.EndsWith("/claims", StringComparison.Ordinal))
+            {
+                var claim = (await request.Content!.ReadFromJsonAsync<OrchestrationClaimRequest>())!;
+                if (claim.SupportedStages.Single() == OrchestrationStage.ReviewDecision
+                    && Interlocked.Increment(ref claims) == 1)
+                    return Reply(new OrchestrationClaimResponse("claimed", run,
+                        new("lease", run.RunId, claim.EngineId, claim.InstanceId, 1, now, now.AddMinutes(2), "active")));
+                return Reply(new OrchestrationClaimResponse("empty"));
+            }
+            if (path.EndsWith("/stages/complete", StringComparison.Ordinal))
+                return Reply(run with { Status = "applying" });
+            return new HttpResponseMessage(HttpStatusCode.Conflict);
+        })) { BaseAddress = new Uri("http://localhost") };
+        using var client = new EngineTaskServerClient(http);
+        var log = new SubmissionLogger();
+        using var service = new OrchestratorEngineService(
+            new EngineOptions { ServerUrl = "http://localhost", ClientId = "engine", ReviewConcurrency = 1 },
+            client, Enum.GetValues<OrchestrationStage>().Select(stage => new FixedDecision(stage)), log);
+        await service.StartAsync(default);
+        try
+        {
+            var message = await log.Submitted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Contains("status=applying", message);
+            Assert.DoesNotContain(requests, path => path.EndsWith("/lease/release", StringComparison.Ordinal));
+        }
+        finally
+        {
+            await service.StopAsync(default);
+        }
+        Assert.DoesNotContain(log.Levels, level => level >= LogLevel.Warning);
+
+        static HttpResponseMessage Reply<T>(T response) => new(HttpStatusCode.OK)
+            { Content = JsonContent.Create(response) };
+    }
+
+    [Fact]
+    public async Task Worker_rollout_drains_a_late_engine_claim_through_completion_retry()
+    {
+        using var temp = new TempDirectory();
+        var now = new DateTime(2026, 11, 27, 0, 0, 0, DateTimeKind.Utc);
+        var run = new OrchestrationRunDto("orch_late", "project", "card", 1, "leased",
+            OrchestrationStage.ReviewDecision, "{}", 0, now, now, null);
+        var server = new ProtocolRangeDto(TaskServerProtocol.Current, 1, TaskServerProtocol.Current,
+            "1.0.0", "server-1", [TaskServerProtocol.EngineClientKind]);
+        var oldClaimSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var returnOldClaim = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var newClaimSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completeRequests = new ConcurrentQueue<CompleteOrchestrationStageRequest>();
+        var confirmCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var oldReviewClaims = 0;
+        var releases = 0;
+
+        using var http = new HttpClient(new CaptureHandler(async request =>
+        {
+            var path = request.RequestUri!.AbsolutePath;
+            if (path.EndsWith("/compatibility", StringComparison.Ordinal))
+                return Reply(new ProtocolCompatibilityResponse(true, server));
+            if (path.EndsWith("/claims", StringComparison.Ordinal))
+            {
+                var claim = (await request.Content!.ReadFromJsonAsync<OrchestrationClaimRequest>())!;
+                if (claim.EngineId == "candidate")
+                    newClaimSent.TrySetResult();
+                if (claim.EngineId == "previous" && claim.SupportedStages.Single() == OrchestrationStage.ReviewDecision
+                    && Interlocked.Increment(ref oldReviewClaims) == 1)
+                {
+                    oldClaimSent.TrySetResult();
+                    await returnOldClaim.Task;
+                    return Reply(new OrchestrationClaimResponse("claimed", run,
+                        new("lease", run.RunId, claim.EngineId, claim.InstanceId, 3, now, now.AddMinutes(2), "active")));
+                }
+                return Reply(new OrchestrationClaimResponse("empty"));
+            }
+            if (path.EndsWith("/stages/complete", StringComparison.Ordinal))
+            {
+                completeRequests.Enqueue((await request.Content!.ReadFromJsonAsync<CompleteOrchestrationStageRequest>())!);
+                if (completeRequests.Count == 1)
+                    return new HttpResponseMessage(HttpStatusCode.BadGateway);
+                await confirmCompletion.Task;
+                return Reply(run with { Status = "applying" });
+            }
+            Interlocked.Increment(ref releases);
+            return new HttpResponseMessage(HttpStatusCode.Conflict);
+        })) { BaseAddress = new Uri("http://localhost") };
+        using var client = new EngineTaskServerClient(http);
+        var candidateRoot = Path.Combine(temp.Path, "candidate");
+        var previousRoot = Path.Combine(temp.Path, "previous");
+        Directory.CreateDirectory(candidateRoot);
+        File.WriteAllText(HostRoleDrainControl.RequestPath(candidateRoot, "engine"),
+            """{"id":"canary","requestedAtUtc":"2026-11-27T00:00:00Z","standby":true}""");
+
+        using var oldEngine = Engine("previous", previousRoot);
+        using var newEngine = Engine("candidate", candidateRoot);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        await oldEngine.StartAsync(timeout.Token);
+        await newEngine.StartAsync(timeout.Token);
+        try
+        {
+            await oldClaimSent.Task.WaitAsync(timeout.Token);
+            await UntilAsync(() => HostRoleDrainControl.ReadAcknowledgement(candidateRoot, "engine")?.Id == "canary",
+                timeout.Token);
+            Assert.False(newClaimSent.Task.IsCompleted);
+
+            var drain = HostRoleDrainControl.RequestDrain(previousRoot, "engine");
+            HostRoleDrainControl.Clear(candidateRoot, "engine");
+            await newClaimSent.Task.WaitAsync(timeout.Token);
+            await UntilAsync(() => HostRoleDrainControl.ReadAcknowledgement(previousRoot, "engine")
+                is { ActiveSlots: > 0 } ack && ack.Id == drain.Id, timeout.Token);
+
+            returnOldClaim.TrySetResult();
+            await UntilAsync(() => completeRequests.Count == 2, timeout.Token);
+            Assert.True(HostRoleDrainControl.ReadAcknowledgement(previousRoot, "engine")!.ActiveSlots > 0);
+            confirmCompletion.TrySetResult();
+            await UntilAsync(() => HostRoleDrainControl.ReadAcknowledgement(previousRoot, "engine")
+                is { ActiveSlots: 0 } ack && ack.Id == drain.Id, timeout.Token);
+            Assert.Equal(1, oldReviewClaims);
+            Assert.Equal(0, releases);
+            Assert.Equal(completeRequests.First(), completeRequests.Last());
+        }
+        finally
+        {
+            returnOldClaim.TrySetResult();
+            confirmCompletion.TrySetResult();
+            await oldEngine.StopAsync(timeout.Token);
+            await newEngine.StopAsync(timeout.Token);
+        }
+
+        OrchestratorEngineService Engine(string id, string controlDirectory) => new(
+            new EngineOptions { ServerUrl = "http://localhost", ClientId = id, ReviewConcurrency = 1,
+                PollSeconds = 1, ControlDirectory = controlDirectory },
+            client, Enum.GetValues<OrchestrationStage>().Select(stage => new FixedDecision(stage)),
+            new SubmissionLogger());
+
+        static HttpResponseMessage Reply<T>(T response) => new(HttpStatusCode.OK)
+            { Content = JsonContent.Create(response) };
+
+        static async Task UntilAsync(Func<bool> condition, CancellationToken ct)
+        {
+            while (!condition()) await Task.Delay(TimeSpan.FromMilliseconds(20), ct);
+        }
+    }
+
+    private sealed class FixedDecision(OrchestrationStage stage) : IOrchestrationStageHandler
+    {
+        public OrchestrationStage Stage => stage;
+        public Task<OrchestrationStageDecision> ExecuteAsync(OrchestrationRunDto run, CancellationToken ct)
+            => Task.FromResult(new OrchestrationStageDecision(OrchestrationAction.Continue, "{}"));
+    }
+
+    private sealed class SubmissionLogger : ILogger<OrchestratorEngineService>
+    {
+        public TaskCompletionSource<string> Submitted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public ConcurrentQueue<LogLevel> Levels { get; } = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            Levels.Enqueue(logLevel);
+            var message = formatter(state, exception);
+            if (message.StartsWith("orchestration decision submitted;", StringComparison.Ordinal))
+                Submitted.TrySetResult(message);
+        }
+    }
+
+    [Fact]
+    [Trait("Category", "Guard")]
     public async Task Decision_plane_uses_studio_while_stage_claims_use_task_server()
     {
         var taskServerPaths = new List<string>();
@@ -560,17 +745,27 @@ public sealed class EngineContractTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Engine_project_is_a_pure_contract_api_client()
     {
-        var root = RepositoryRoot();
-        var project = File.ReadAllText(Path.Combine(root, "orchestrator-engine", "OrchestratorEngine.csproj"));
-        Assert.Contains("TaskServer.Contracts.csproj", project);
-        Assert.DoesNotContain("TaskServer.csproj", project);
-        Assert.DoesNotContain("OrchestratorApi.csproj", project);
-        Assert.DoesNotContain("Microsoft.Data.Sqlite", project);
+        var engineRoot = Path.Combine(RepositoryRoot(), "orchestrator-engine");
+        var project = XDocument.Load(Path.Combine(engineRoot, "OrchestratorEngine.csproj"));
+        string[] Includes(string element) => project.Descendants(element)
+            .Select(item => ((string?)item.Attribute("Include") ?? "").Replace('\\', '/'))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
 
-        var sources = Directory.EnumerateFiles(
-            Path.Combine(root, "orchestrator-engine"), "*.cs", SearchOption.AllDirectories)
+        Assert.Equal([
+            "../cli-hosting/AgentStudio.CliHosting.csproj",
+            "../contracts/TaskServer.Contracts/TaskServer.Contracts.csproj",
+            "../orchestration-decisions/Orchestration.Decisions.csproj",
+        ], Includes("ProjectReference"));
+        // AGT-4440 uses the shared host outbox for outbound usage delivery.
+        // Orchestration state remains behind the Task Server contract.
+        Assert.Equal(["../cli-hosting/HostSources/ModelInvocationOutbox.cs"], Includes("Compile"));
+        Assert.Equal(["Anthropic", "Microsoft.Data.Sqlite", "SQLitePCLRaw.lib.e_sqlite3"], Includes("PackageReference"));
+
+        var sources = Directory.EnumerateFiles(engineRoot, "*.cs", SearchOption.AllDirectories)
             .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
                            && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"));
         foreach (var source in sources)
@@ -578,9 +773,14 @@ public sealed class EngineContractTests
             var text = File.ReadAllText(source);
             Assert.DoesNotContain("TaskScanner", text);
             Assert.DoesNotContain("TaskServerStore", text);
-            Assert.DoesNotContain("Microsoft.Data.Sqlite", text);
-            // EngineOptions reads one owner-only principal credential file at startup.
-            if (Path.GetFileName(source) != "EngineOptions.cs")
+            var relativePath = Path.GetRelativePath(engineRoot, source);
+            // The publisher handles outbox exceptions. SQLite access lives in the shared outbox.
+            if (relativePath == "EngineModelInvocationPublisher.cs")
+                text = text.Replace("using Microsoft.Data.Sqlite;", "", StringComparison.Ordinal)
+                    .Replace("SqliteException", "", StringComparison.Ordinal);
+            Assert.DoesNotContain("Sqlite", text, StringComparison.OrdinalIgnoreCase);
+            // EngineOptions reads owner-only credential files at startup.
+            if (relativePath != "EngineOptions.cs")
                 Assert.DoesNotContain("File.", text);
             Assert.DoesNotContain("Directory.", text);
         }

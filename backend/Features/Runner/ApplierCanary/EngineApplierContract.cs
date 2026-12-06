@@ -75,6 +75,9 @@ public enum EngineApplierEffectKind
     /// settles the journal and owes no lane move and no park verdict.
     /// </summary>
     AgentRoundHandoff,
+
+    /// <summary>The review's conflict started a bounded integration round or parked the delivery.</summary>
+    ReviewConflictHandled,
 }
 
 /// <summary>What an effect check verified; only <see cref="Row"/> checks count toward a canary.</summary>
@@ -173,6 +176,7 @@ public static class EngineApplierContract
                 nameof(TransitionAction.AcceptAndIntegrate), nameof(TransitionAction.DeferToBatch),
                 nameof(TransitionAction.HumanReview), nameof(TransitionAction.Escalate),
                 nameof(TransitionAction.ReviewInfrastructureRetry),
+                nameof(TransitionAction.IntegrationConflictRound),
                 nameof(TransitionAction.DegradeWithFollowUp), nameof(TransitionAction.Halt),
             ],
             ["GateResult"] =
@@ -259,6 +263,9 @@ public static class EngineApplierContract
         TransitionAction.ReviewInfrastructureRetry => Effect(action, null,
             "Schedules the bounded review infrastructure retry; the card stays in its lane.",
             EngineApplierEffectKind.LaneKept, EngineApplierEffectKind.ReviewRetryScheduled),
+        TransitionAction.IntegrationConflictRound => Effect(action, null,
+            "Starts the bounded integration conflict round, or escalates the delivery when a round is refused.",
+            EngineApplierEffectKind.ReviewConflictHandled),
         TransitionAction.DegradeWithFollowUp => Effect(action, TaskStates.HumanReview,
             "Creates the linked follow-up in Ready, settles the integration, moves the card to Human Review and records the park verdict.",
             EngineApplierEffectKind.LaneMove, EngineApplierEffectKind.LinkedFollowUp,
