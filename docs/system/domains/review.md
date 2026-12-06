@@ -37,6 +37,27 @@ delivery.
 Version: 2026-11-28
 Status: System-of-record map for Remote Review material, semantic verdicts, and grading.
 
+## Review lease expiry recovery (AGT-4512)
+
+The versioned claim queue settles an expired lease before it can lease a
+successor. For the same immutable delivery, expiry successors share the two
+automatic retry slots with linked infrastructure retries. The first expiry
+replaces the attempt immediately when a slot remains. A repeated expiry waits
+through the existing retry backoff for the slot it uses (three minutes for
+slot two). The third consecutive expiry holds the delivery for the operator.
+Previous infrastructure retries can exhaust the budget sooner. An explicitly
+deferred reservation leaves its attempt queued without spending a slot.
+An expiry without a recorded heartbeat still spends a slot because the
+authority cannot tell whether the worker ever received the claim.
+
+The expired attempt and successor eligibility are recorded in one authority
+write. An expired attempt loses report authority, including at the cap.
+At the cap the card identifies the last executor and host, the last known
+successful heartbeat, and the attempt chain. There is no automatic recovery
+time on a held delivery. The operator can submit a new delivery after resolving
+the cause, and its review receives a fresh budget. The existing stranding
+watchdog can surface the same hold on the escalation.
+
 ## Required fast-review tests (AGT-4483)
 
 Studio opts in through `requiredClasses` in `.agent-studio/review-base.json`.
