@@ -96,7 +96,6 @@ public sealed record TaskCycleTime(
         new Dictionary<string, double>(StringComparer.Ordinal);
 }
 
-/// <summary>Outcome of analysing one task: either a row or the reason it was excluded.</summary>
 /// <summary>Build and test time of one remote review attempt, from its stored run-time breakdown.</summary>
 public sealed record ReviewGateTime(string AttemptId, DateTime StartedAt, double Seconds)
 {
@@ -104,6 +103,7 @@ public sealed record ReviewGateTime(string AttemptId, DateTime StartedAt, double
         review.Categories.GetValueOrDefault(RunTimeCategories.Build) + review.Categories.GetValueOrDefault(RunTimeCategories.Tests));
 }
 
+/// <summary>Outcome of analysing one task: either a row or the reason it was excluded.</summary>
 public sealed record TaskCycleAnalysis(TaskCycleTime? Row, string? ExclusionReason)
 {
     public IReadOnlyList<DateTime> Deliveries { get; init; } = [];

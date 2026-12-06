@@ -1100,7 +1100,11 @@ occur. It is not a claim about tunnel transfer time.
   `GET .../cycle-time/tasks/{taskKey}`. Its Run time section reads
   `GET .../cycle-time/run-time?window=` (share bars for coding runs and
   reviews, hours per day, the check table by host, check duration by host
-  load, groups by host, CLI and model, each chart with a table under it); the
+  load, check time at a load of two per thread or more, groups by host, CLI
+  and model, each chart with a table under it) and
+  `GET .../cycle-time/run-time/cards?window=` (builds per card by stage, run
+  time and waits per completion day, the cycle-time waits, and a per-card
+  table whose key opens the card); the
   drill-down rows and the card detail Timeline tab (collapsed "Run time
   breakdown") read `GET .../cycle-time/run-time/tasks/{taskKey}`. The stage
   model, the run-time classifier, the transition taxonomy, and their data

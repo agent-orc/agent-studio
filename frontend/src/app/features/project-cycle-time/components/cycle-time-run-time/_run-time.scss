@@ -10,6 +10,12 @@
   --rt-other: color-mix(in srgb, var(--studio-fg-dim) 45%, var(--studio-bg-elevated));
   --rt-preparation: color-mix(in srgb, var(--studio-fg-dim) 22%, var(--studio-bg-elevated));
   --rt-model: var(--studio-accent);
+  --rt-integration: var(--studio-accent-6);
+  // Waits read as time nobody worked on the card: neutral steps, a human wait tinted apart.
+  --rt-wait-coding-slot: color-mix(in srgb, var(--studio-fg-dim) 72%, var(--studio-bg-elevated));
+  --rt-wait-review-slot: color-mix(in srgb, var(--studio-fg-dim) 50%, var(--studio-bg-elevated));
+  --rt-wait-integration: color-mix(in srgb, var(--studio-fg-dim) 30%, var(--studio-bg-elevated));
+  --rt-wait-human: color-mix(in srgb, var(--studio-accent-teal) 55%, var(--studio-bg-elevated));
 }
 
 // Category key on the wire (class suffix) to its colour property suffix.
@@ -21,6 +27,11 @@ $fills: (
   other: other,
   preparation: preparation,
   model: model,
+  integration: integration,
+  codingSlot: wait-coding-slot,
+  reviewSlot: wait-review-slot,
+  integrationWait: wait-integration,
+  human: wait-human,
 );
 
 @mixin swatches {

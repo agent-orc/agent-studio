@@ -41,6 +41,20 @@ public sealed record RunTimeLoadBucketRow(
     double TimeoutShare,
     double Hours);
 
+/// <summary>
+/// Waiting for CPU inside runs: check time measured while the run host's load
+/// average was at least <see cref="RunTimeReport.HighLoadPerThread"/> per thread.
+/// <see cref="Category"/> <c>all</c> is the row over every check category.
+/// </summary>
+public sealed record RunTimeLoadPressureRow(
+    string Source,
+    string Category,
+    double CheckHours,
+    /// <summary>Check hours with a recorded host load; the share is over these.</summary>
+    double MeasuredHours,
+    double HighLoadHours,
+    double HighLoadShare);
+
 public sealed record RunTimeCpu(int Runs, double? P50Seconds, double? P90Seconds, double? MeanSeconds, int? P50QuotaPercent);
 
 public sealed record RunTimeReviewSummary(
@@ -75,6 +89,7 @@ public sealed record ProjectRunTimeResponse(
     IReadOnlyList<RunTimeDay> Days,
     IReadOnlyList<RunTimeCheckRow> Checks,
     IReadOnlyList<RunTimeLoadBucketRow> LoadBuckets,
+    IReadOnlyList<RunTimeLoadPressureRow> LoadPressure,
     RunTimeCpu Cpu,
     RunTimeReviewSummary Review,
     RunTimeIntegrationSummary Integration,
@@ -98,6 +113,16 @@ public static class RunTimeReport
     ];
 
     public const string UnknownLoadBucket = "unknown";
+
+    /// <summary>Load average per thread above which a check counts as waiting for CPU.</summary>
+    public const double HighLoadPerThread = 2;
+
+    /// <summary>
+    /// A check measured at a load average of <see cref="HighLoadPerThread"/> per thread or more:
+    /// exactly the checks of the <c>2x-4x</c>, <c>4x-8x</c> and <c>above-8x</c> load buckets.
+    /// </summary>
+    public static bool IsHighLoad(RunTimeCheck check)
+        => check.Load1 is { } load && check.CpuCores is > 0 && load / check.CpuCores.Value >= HighLoadPerThread;
 
     public static string LoadBucket(double? load1, int? cores)
     {
@@ -155,6 +180,19 @@ public static class RunTimeReport
             }
         }
 
+        var pressure = new List<RunTimeLoadPressureRow>();
+        foreach (var source in new[] { RunTimeAttemptKinds.Coding, RunTimeAttemptKinds.Review })
+        {
+            var inSource = allChecks.Where(c => c.Source == source).Select(c => c.Check).ToList();
+            if (inSource.Count == 0) continue;
+            pressure.Add(Pressure(source, "all", inSource));
+            foreach (var category in RunTimeCategories.Checks)
+            {
+                var inCategory = inSource.Where(c => c.Category == category).ToList();
+                if (inCategory.Count > 0) pressure.Add(Pressure(source, category, inCategory));
+            }
+        }
+
         var cpuRuns = coding.Where(r => r.CpuSeconds is not null).ToList();
         var cpuSorted = Sorted(cpuRuns.Select(r => r.CpuSeconds!.Value));
         var quotas = cpuRuns.Where(r => r.CpuQuotaPercent is not null).Select(r => (double)r.CpuQuotaPercent!.Value).OrderBy(v => v).ToList();
@@ -202,7 +240,7 @@ public static class RunTimeReport
         }
 
         return new ProjectRunTimeResponse(project, window, now, since, until, RunTimeClassifier.Version, coverage,
-            composition, days, checks, loadRows, cpu, review, integrationSummary, groups);
+            composition, days, checks, loadRows, pressure, cpu, review, integrationSummary, groups);
     }
 
     private static RunTimeComposition Compose(string kind, IReadOnlyList<RunTimeBreakdown> attempts)
@@ -234,6 +272,15 @@ public static class RunTimeReport
         return new RunTimeCheckRow(source, name, category, host, list.Count,
             Round(CycleTimeStatistics.Median(durations)), Round(CycleTimeStatistics.Percentile(durations, 0.9)),
             Share(timeouts, list.Count), Share(failures, list.Count), timeouts, failures, Hours(list.Sum(c => c.Seconds)));
+    }
+
+    private static RunTimeLoadPressureRow Pressure(string source, string category, IReadOnlyList<RunTimeCheck> checks)
+    {
+        var measured = checks.Where(c => LoadBucket(c.Load1, c.CpuCores) != UnknownLoadBucket).ToList();
+        var measuredSeconds = measured.Sum(c => c.Seconds);
+        var high = measured.Where(IsHighLoad).Sum(c => c.Seconds);
+        return new RunTimeLoadPressureRow(source, category, Hours(checks.Sum(c => c.Seconds)), Hours(measuredSeconds),
+            Hours(high), measuredSeconds <= 0 ? 0 : Math.Round(high / measuredSeconds, 4));
     }
 
     private static IReadOnlyDictionary<string, double> SumCategories(IEnumerable<RunTimeBreakdown> rows)

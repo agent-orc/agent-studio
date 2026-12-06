@@ -46,7 +46,7 @@
     </p>
 
     <app-flow-overview [data]="d" />
-    <app-cycle-time-run-time [projectName]="projectName()" [window]="window()" />
+    <app-cycle-time-run-time [projectName]="projectName()" [window]="window()" (openTask)="openTask.emit($event)" />
     @if (!hasRows()) {
       <p class="cyc__empty" data-testid="cycle-time-empty">No task completed in this window.</p>
     } @else {

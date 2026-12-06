@@ -220,6 +220,90 @@ public sealed class ProjectRunTimeServiceTests : IDisposable
     }
 
     [Fact]
+    public void Cards_CountBuildsPerStageAndCarryTheCycleTimeWaitsUnchanged()
+    {
+        var (watch, scanner, store, recorder, _) = Setup();
+        var folder = SeedTask(watch, TaskStates.Completed, "AGT-6", T0, T0.AddMinutes(90));
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        foreach (var evt in new[]
+                 {
+                     new TimelineEvent { Ts = T0, Kind = TimelineEventKinds.PromptCreated, Details = new() { ["targetState"] = TaskStates.Ready } },
+                     Lane(T0.AddMinutes(5), TaskStates.Ready, TaskStates.Progress),
+                     Lane(T0.AddMinutes(30), TaskStates.Progress, TaskStates.AutoReview),
+                     Lane(T0.AddMinutes(90), TaskStates.AutoReview, TaskStates.Completed),
+                 })
+            timeline.Append(folder, evt);
+        var cycleTime = new ProjectCycleTimeService(scanner, timeline,
+            new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance),
+            NullLogger<ProjectCycleTimeService>.Instance, runTime: store);
+        var service = new ProjectRunTimeService(store, scanner, recorder, cycleTime: cycleTime);
+
+        RunTimeCheck Check(string name, string category, int minute, double seconds, double load)
+            => new(name, category, T0.AddMinutes(minute), seconds, 0, false, true) { Load1 = load, CpuCores = 12 };
+        store.AppendMany(
+        [
+            new RunTimeBreakdown
+            {
+                Kind = RunTimeAttemptKinds.Coding, AttemptId = "run_6", TaskKey = "AGT-6", WatchPath = watch,
+                StartedAt = T0.AddMinutes(5), FinishedAt = T0.AddMinutes(30), Finished = true, WallSeconds = 1500,
+                HasCommandEvents = true,
+                Categories = new Dictionary<string, double>
+                    { [RunTimeCategories.Build] = 900, [RunTimeCategories.Tests] = 300, [RunTimeCategories.Model] = 300 },
+                Checks =
+                [
+                    Check("agent-check build", RunTimeCategories.Build, 6, 600, 30),
+                    Check("agent-check build", RunTimeCategories.Build, 20, 300, 6),
+                    Check("agent-check test", RunTimeCategories.Tests, 26, 300, 6),
+                ],
+                ComputedAt = T0.AddHours(1),
+            },
+            ReviewRunTimeBuilder.Build("rev_6", "AGT-6", watch, RunTimeBreakdownTests.Report("Pass",
+                RunTimeBreakdownTests.Command("b", "verification", "tool", "sh", ["-lc", "dotnet build x"], T0.AddMinutes(40), T0.AddMinutes(48), 0),
+                RunTimeBreakdownTests.Command("a", "aspect", "agent-aspect", "codex", [], T0.AddMinutes(48), T0.AddMinutes(50), 0)),
+                null, T0.AddHours(1)),
+            new RunTimeBreakdown
+            {
+                Kind = RunTimeAttemptKinds.Integration, AttemptId = "AGT-6:i", TaskKey = "AGT-6", WatchPath = watch,
+                StartedAt = T0.AddMinutes(80), WallSeconds = 420, Finished = true, Outcome = "Passed", ComputedAt = T0.AddHours(1),
+            },
+            // A card that did not complete in the window stays out of every count.
+            new RunTimeBreakdown
+            {
+                Kind = RunTimeAttemptKinds.Coding, AttemptId = "run_7", TaskKey = "AGT-7", WatchPath = watch,
+                StartedAt = T0.AddMinutes(10), WallSeconds = 600, Finished = true, HasCommandEvents = true,
+                Checks = [Check("agent-check build", RunTimeCategories.Build, 11, 300, 6)], ComputedAt = T0.AddHours(1),
+            },
+        ]);
+
+        var cards = service.BuildCards("Demo", "7d", T0.AddHours(2))!;
+        var cycle = cycleTime.Build("Demo", "7d", T0.AddHours(2))!;
+
+        var row = Assert.Single(cards.Rows);
+        Assert.Equal("AGT-6", row.TaskKey);
+        Assert.Equal((1, 1, 2, 1, 1), (row.CodingRuns, row.Reviews, row.CodingBuilds, row.ReviewBuilds, row.IntegrationChecks));
+        Assert.Equal(900 + 8 * 60, row.RunSeconds[RunTimeCategories.Build]);
+        Assert.Equal(420, row.RunSeconds[RunTimeCardReport.Integration]);
+        Assert.Equal(600, row.HighLoadCheckSeconds);
+        Assert.Equal(1200, row.MeasuredCheckSeconds);
+        Assert.Equal(300, row.WaitSeconds[RunTimeCardReport.CodingSlot]);
+
+        var coding = cards.Builds.Single(b => b.Stage == RunTimeAttemptKinds.Coding);
+        Assert.Equal((1, 1, 2, 2.0), (coding.Cards, coding.CardsWithBuilds, coding.Builds, coding.P50PerCard!.Value));
+        Assert.Equal(0.25, coding.Hours);
+        Assert.Equal(1, cards.Builds.Single(b => b.Stage == RunTimeAttemptKinds.Review).Builds);
+        Assert.Equal(1, cards.Builds.Single(b => b.Stage == RunTimeAttemptKinds.Integration).Builds);
+        Assert.Equal(1, cards.ReviewsPerCard.Count);
+
+        // The waits are the cycle-time report's numbers for the same window, not a second computation.
+        Assert.Equal(JsonSerializer.Serialize(cycle.Resources, Json), JsonSerializer.Serialize(cards.Waits, Json));
+        Assert.Equal(cycle.Resources.Single(r => r.Id == "codingSlot").Duration.Total, row.WaitSeconds[RunTimeCardReport.CodingSlot]);
+        Assert.Equal(cycle.Tasks.Single().HumanWaitSeconds ?? 0, row.WaitSeconds[RunTimeCardReport.Human]);
+        var day = Assert.Single(cards.Days);
+        Assert.Equal(1, day.Cards);
+        Assert.Equal(row.WaitSeconds[RunTimeCardReport.ReviewSlot], day.WaitSeconds[RunTimeCardReport.ReviewSlot]);
+    }
+
+    [Fact]
     public void HostLoad_IsTheMeanOfTheSamplesInsideTheCheckElseTheNearestWithinTenMinutes()
     {
         var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>

@@ -1,5 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, input } from '@angular/core';
-import type { RunTimeCheckRow, RunTimeLoadBucketRow } from '../../models/project-run-time.model';
+import type { RunTimeCheckRow, RunTimeLoadBucketRow, RunTimeLoadPressureRow } from '../../models/project-run-time.model';
 import { categoryLabel, formatHours, formatMinutes, formatShare } from '../cycle-time-run-time/run-time-format';
 
 interface LoadBar {
@@ -15,7 +15,8 @@ interface LoadBar {
  * The checks of the window (count, median, p90, timeout and failure share,
  * hours), each check over all hosts first and then per host, and check
  * duration by run-host load: a bar chart of the median build duration per
- * load bucket with its timeout share, and the table of every category under it.
+ * load bucket with its timeout share, and the table of every category under it;
+ * then the share of check time spent waiting for CPU (load of two per thread or more).
  */
 @Component({
   selector: 'app-run-time-checks',
@@ -27,6 +28,8 @@ interface LoadBar {
 export class RunTimeChecksComponent {
   readonly checks = input.required<readonly RunTimeCheckRow[]>();
   readonly loadBuckets = input.required<readonly RunTimeLoadBucketRow[]>();
+  /** Check time at a load of two per thread or more, per source and category. */
+  readonly loadPressure = input<readonly RunTimeLoadPressureRow[]>([]);
 
   /** Build checks drive the chart: the category whose duration depends most on load. */
   readonly loadBars = computed<LoadBar[]>(() => {
@@ -49,6 +52,10 @@ export class RunTimeChecksComponent {
 
   source(row: RunTimeCheckRow): string {
     return row.source === 'review' ? 'Review' : 'Coding';
+  }
+
+  pressureCategory(row: RunTimeLoadPressureRow): string {
+    return row.category === 'all' ? 'All checks' : categoryLabel(row.category);
   }
 
   rowKey(row: RunTimeCheckRow): string {

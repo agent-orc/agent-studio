@@ -50,7 +50,18 @@
 
       <section class="rt__section" aria-labelledby="rt-checks-title">
         <h4 id="rt-checks-title" class="rt__heading">Checks</h4>
-        <app-run-time-checks [checks]="d.checks" [loadBuckets]="d.loadBuckets" />
+        <app-run-time-checks [checks]="d.checks" [loadBuckets]="d.loadBuckets" [loadPressure]="d.loadPressure" />
+      </section>
+
+      <section class="rt__section" aria-labelledby="rt-cards-title" data-testid="run-time-cards-section">
+        <h4 id="rt-cards-title" class="rt__heading">Builds and waits per card</h4>
+        @if (cardsError(); as err) {
+          <div class="rt__error" role="alert" data-testid="run-time-cards-error">{{ err }}</div>
+        } @else if (cards(); as c) {
+          <app-run-time-cards [data]="c" (openTask)="openTask.emit($event)" />
+        } @else {
+          <p class="rt__note">Loading builds and waits per card.</p>
+        }
       </section>
 
       <section class="rt__section" aria-labelledby="rt-groups-title">

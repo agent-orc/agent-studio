@@ -2,7 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
-import { runTimeFixture } from '../../src/app/features/project-cycle-time/components/cycle-time-run-time/run-time-fixtures';
+import { runTimeCardsFixture, runTimeFixture } from '../../src/app/features/project-cycle-time/components/cycle-time-run-time/run-time-fixtures';
 
 /**
  * Project Deck "Cycle Time" rail. Fully mocked (only the frontend is needed):
@@ -251,6 +251,10 @@ async function installRoutes(page: Page): Promise<void> {
     const url = new URL(route.request().url());
     return json(route, { ...runTimeFixture(), window: url.searchParams.get('window') ?? '7d' });
   });
+  await page.route(/\/api\/projects\/[^/]+\/cycle-time\/run-time\/cards(?:\?|$)/, route => {
+    const url = new URL(route.request().url());
+    return json(route, { ...runTimeCardsFixture(), window: url.searchParams.get('window') ?? '7d' });
+  });
   await page.route(/\/api\/projects\/[^/]+\/cycle-time\/run-time\/tasks\/[^/?]+(?:\?|$)/, route => {
     const key = decodeURIComponent(route.request().url().split('/run-time/tasks/')[1].split('?')[0]);
     return json(route, { project: PROJECT_NAME, taskKey: key, capturedAt: '2026-12-06T12:00:00Z', attempts: taskRunTime(key) });
@@ -360,7 +364,7 @@ test('cycle time rail renders aggregates, composition, drill-down, and both them
   await expect(page.getByTestId('cycle-time-window-1d')).toHaveAttribute('aria-pressed', 'true');
 });
 
-test('run time section shows shares, hours per day, checks and host load in both themes and on a phone', async ({ page }, testInfo) => {
+test('run time section shows shares, hours per day, checks, host load, builds and waits per card in both themes and on a phone', async ({ page }, testInfo) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
   const section = page.getByTestId('cycle-time-run-time');
@@ -379,6 +383,14 @@ test('run time section shows shares, hours per day, checks and host load in both
   await page.getByTestId('run-time-days-review').click();
   await expect(page.locator('[data-testid="run-time-days-table"] thead')).toContainText('Workspace preparation');
   await page.getByTestId('run-time-days-coding').click();
+
+  // Follow-up: CPU waiting, builds per card by stage, and waits next to run time.
+  await expect(section.locator('[data-metric="high-load"] strong')).toHaveText('52.3 %');
+  await expect(page.locator('[data-testid="run-time-load-pressure-table"] tr[data-source="coding"][data-category="all"]')).toContainText('52.3 %');
+  await expect(page.locator('[data-testid="run-time-builds-table"] tr[data-stage="coding"]')).toContainText('1522');
+  await expect(page.locator('[data-testid="run-time-waits-table"] tr[data-wait="reviewSlot"]')).toContainText('5.9 h');
+  await expect(page.locator('[data-testid="run-time-card-days-table"] tbody tr')).toHaveCount(6);
+  await expect(page.locator('[data-testid="run-time-card-table"] tbody tr')).toHaveCount(25);
 
   // The drill-down row carries the card's own attempts.
   await page.getByTestId('cycle-time-expand-CYC-2').click();

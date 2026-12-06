@@ -4,7 +4,7 @@ import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideZonelessChangeDetection } from '@angular/core';
 import { CycleTimeRunTimeComponent } from './cycle-time-run-time.component';
-import { runTimeFixture } from './run-time-fixtures';
+import { runTimeCardsFixture, runTimeFixture } from './run-time-fixtures';
 import { dayColumns, formatHours, formatShare, shareSegments } from './run-time-format';
 
 describe('CycleTimeRunTimeComponent', () => {
@@ -26,6 +26,7 @@ describe('CycleTimeRunTimeComponent', () => {
     const request = http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time');
     expect(request.request.params.get('window')).toBe('7d');
     request.flush(runTimeFixture());
+    http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/cards').flush(runTimeCardsFixture());
     fixture.detectChanges();
     await fixture.whenStable();
     const root: HTMLElement = fixture.nativeElement;
@@ -44,12 +45,64 @@ describe('CycleTimeRunTimeComponent', () => {
     expect(root.querySelector('[data-testid="run-time-load-table"] tr[data-bucket="above-8x"]')?.textContent).toContain('55.0 %');
     expect(root.querySelector('[data-testid="run-time-groups"]')?.textContent).toContain('claude');
     expect(root.querySelector('[data-testid="run-time-review-outcomes"]')?.textContent).toContain('Pass 395');
+    expect(root.querySelector('[data-metric="high-load"] strong')?.textContent).toContain('52.3 %');
+    expect(root.querySelector('[data-testid="run-time-load-pressure-table"] tr[data-source="coding"][data-category="build"]')?.textContent).toContain('80.9 %');
+    http.verify();
+  });
+
+  it('renders builds per card by stage, waits from the cycle-time report and the per-card table', async () => {
+    const { fixture, http } = await mount();
+    http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time').flush(runTimeFixture());
+    const cards = http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/cards');
+    expect(cards.request.params.get('window')).toBe('7d');
+    cards.flush(runTimeCardsFixture());
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+
+    const coding = root.querySelector('[data-testid="run-time-builds-table"] tr[data-stage="coding"]')?.textContent ?? '';
+    expect(coding).toContain('323 of 330');
+    expect(coding).toContain('1522');
+    expect(coding).toContain('17');
+    expect(root.querySelector('[data-testid="run-time-reviews-per-card"]')?.textContent).toContain('mean 2.8');
+    const reviewSlot = root.querySelector('[data-testid="run-time-waits-table"] tr[data-wait="reviewSlot"]')?.textContent ?? '';
+    expect(reviewSlot).toContain('5.9 h');
+    expect(reviewSlot).toContain('66.0 %');
+    expect(root.querySelector('[data-testid="run-time-waits-table"] tr[data-wait="humanWait"]')).not.toBeNull();
+    expect(root.querySelectorAll('[data-testid="run-time-card-days-chart"] [data-day]').length).toBe(6);
+    expect(root.querySelectorAll('[data-testid="run-time-card-days-table"] tbody tr').length).toBe(6);
+
+    const rows = () => root.querySelectorAll('[data-testid="run-time-card-table"] tbody tr').length;
+    expect(rows()).toBe(25);
+    (root.querySelector('[data-testid="run-time-cards-toggle"]') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    await fixture.whenStable();
+    expect(rows()).toBe(30);
+
+    const opened: { jobId: string; watchPath: string }[] = [];
+    fixture.componentInstance.openTask.subscribe(e => opened.push(e));
+    (root.querySelector('[data-testid="run-time-card-table"] tr[data-task="CYC-101"] button') as HTMLButtonElement).click();
+    expect(opened).toEqual([{ jobId: 'CYC-101', watchPath: '/srv/demo' }]);
+    http.verify();
+  });
+
+  it('shows a cards error without hiding the run-time numbers', async () => {
+    const { fixture, http } = await mount();
+    http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time').flush(runTimeFixture());
+    http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/cards')
+      .flush({ error: 'cards failed' }, { status: 500, statusText: 'Server Error' });
+    fixture.detectChanges();
+    await fixture.whenStable();
+    const root: HTMLElement = fixture.nativeElement;
+    expect(root.querySelector('[data-testid="run-time-cards-error"]')?.textContent).toContain('cards failed');
+    expect(root.querySelector('[data-metric="coding-model"]')).not.toBeNull();
     http.verify();
   });
 
   it('switches the hours-per-day chart to reviews and shows the empty and error states', async () => {
     const { fixture, http } = await mount();
     http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time').flush(runTimeFixture());
+    http.expectOne(r => r.url === '/api/projects/Demo/cycle-time/run-time/cards').flush(runTimeCardsFixture());
     fixture.detectChanges();
     await fixture.whenStable();
     const root: HTMLElement = fixture.nativeElement;
@@ -64,7 +117,8 @@ describe('CycleTimeRunTimeComponent', () => {
     await fixture.whenStable();
     const empty = runTimeFixture();
     empty.coverage = { ...empty.coverage, codingAttempts: 0, reviews: 0, integrationChecks: 0 };
-    http.expectOne(r => r.params.get('window') === '30d').flush(empty);
+    http.expectOne(r => r.url.endsWith('/run-time') && r.params.get('window') === '30d').flush(empty);
+    http.expectOne(r => r.url.endsWith('/cards') && r.params.get('window') === '30d').flush(runTimeCardsFixture());
     fixture.detectChanges();
     await fixture.whenStable();
     expect(root.querySelector('[data-testid="run-time-empty"]')).not.toBeNull();
@@ -72,7 +126,8 @@ describe('CycleTimeRunTimeComponent', () => {
     fixture.componentRef.setInput('window', '7d');
     fixture.detectChanges();
     await fixture.whenStable();
-    http.expectOne(r => r.params.get('window') === '7d').flush({ error: 'boom' }, { status: 500, statusText: 'Server Error' });
+    http.expectOne(r => r.url.endsWith('/run-time') && r.params.get('window') === '7d').flush({ error: 'boom' }, { status: 500, statusText: 'Server Error' });
+    http.expectOne(r => r.url.endsWith('/cards') && r.params.get('window') === '7d').flush(runTimeCardsFixture());
     fixture.detectChanges();
     await fixture.whenStable();
     expect(root.querySelector('[data-testid="run-time-error"]')?.textContent).toContain('boom');

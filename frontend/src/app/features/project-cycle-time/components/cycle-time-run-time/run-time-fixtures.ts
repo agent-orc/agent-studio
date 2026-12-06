@@ -1,4 +1,5 @@
-import type { ProjectRunTimeResponse, RunTimeCategoryShare } from '../../models/project-run-time.model';
+import type { CycleTimeAggregate } from '../../models/project-cycle-time.model';
+import type { ProjectRunTimeCardsResponse, ProjectRunTimeResponse, RunTimeCategoryShare } from '../../models/project-run-time.model';
 
 function shares(entries: [string, string, number][]): RunTimeCategoryShare[] {
   const total = entries.reduce((sum, [, , seconds]) => sum + seconds, 0);
@@ -42,6 +43,11 @@ export function runTimeFixture(): ProjectRunTimeResponse {
       { category: 'build', bucket: '4x-8x', label: '4x to 8x threads', count: 330, p50Seconds: 1_260, p90Seconds: 1_500, timeoutShare: 0.41, hours: 112.4 },
       { category: 'build', bucket: 'above-8x', label: 'above 8x threads', count: 232, p50Seconds: 1_500, p90Seconds: 1_500, timeoutShare: 0.55, hours: 96.7 },
     ],
+    loadPressure: [
+      { source: 'coding', category: 'all', checkHours: 1_007, measuredHours: 980, highLoadHours: 512.4, highLoadShare: 0.5229 },
+      { source: 'coding', category: 'build', checkHours: 415.2, measuredHours: 404.9, highLoadHours: 327.4, highLoadShare: 0.8086 },
+      { source: 'review', category: 'all', checkHours: 230, measuredHours: 226, highLoadHours: 61, highLoadShare: 0.2699 },
+    ],
     cpu: { runs: 940, p50Seconds: 1_830, p90Seconds: 6_200, meanSeconds: 2_400, p50QuotaPercent: 300 },
     review: {
       reviews: 1000, p50WallSeconds: 798, p90WallSeconds: 1_510, meanAspectUnionSeconds: 24, p50AspectUnionSeconds: 21,
@@ -55,5 +61,62 @@ export function runTimeFixture(): ProjectRunTimeResponse {
       { kind: 'coding', dimension: 'cli', value: 'claude', attempts: 151, wallSeconds: 539_200, categories: shares([['build', 'Build', 30], ['model', 'Model', 35]]) },
       { kind: 'review', dimension: 'host', value: 'kori-docker', attempts: 975, wallSeconds: 780_000, categories: shares([['build', 'Build', 56], ['model', 'Model', 3]]) },
     ],
+  };
+}
+
+function aggregate(stage: string, label: string, count: number, p50: number, p90: number, total: number): CycleTimeAggregate {
+  return { stage, label, kind: 'flow', unit: 'seconds', highlighted: false, count, p50, p90, max: p90 * 2, mean: total / count, total };
+}
+
+/** Builds and waits per card shaped like the reference week: 323 cards, 1,522 coding builds, review-slot median 5.9 h. */
+export function runTimeCardsFixture(): ProjectRunTimeCardsResponse {
+  const days = ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05'];
+  const rows = Array.from({ length: 30 }, (_, index) => ({
+    taskId: `CYC-${100 + index}`,
+    taskKey: `CYC-${100 + index}`,
+    watchPath: '/srv/demo',
+    title: `Card ${index}`,
+    completedAt: `${days[index % days.length]}T12:00:00Z`,
+    codingRuns: 1 + (index % 3),
+    reviews: 2 + (index % 2),
+    codingBuilds: 2 + (index % 7),
+    reviewBuilds: 2 + (index % 2),
+    integrationChecks: 1,
+    runSeconds: { build: 2_400 + index * 60, tests: 1_500, lintGuards: 900, e2e: 0, model: 700, other: 60, integration: 430 },
+    waitSeconds: { codingSlot: 1_800, reviewSlot: 21_240 + index * 120, integration: 900, human: index % 4 === 0 ? 3_600 : 0 },
+    highLoadCheckSeconds: 2_000,
+    measuredCheckSeconds: 4_800,
+    machineCycleSeconds: 32_000,
+  }));
+  return {
+    project: 'Demo',
+    window: '7d',
+    capturedAt: '2026-12-06T12:00:00Z',
+    since: '2026-11-29T12:00:00Z',
+    until: '2026-12-06T12:00:00Z',
+    cards: 330,
+    cardsWithRunTime: 323,
+    builds: [
+      { stage: 'coding', cards: 330, cardsWithBuilds: 323, builds: 1_522, p50PerCard: 4, p90PerCard: 9, maxPerCard: 17, meanPerCard: 4.71, hours: 415.2 },
+      { stage: 'review', cards: 330, cardsWithBuilds: 318, builds: 905, p50PerCard: 3, p90PerCard: 5, maxPerCard: 9, meanPerCard: 2.85, hours: 125 },
+      { stage: 'integration', cards: 330, cardsWithBuilds: 312, builds: 332, p50PerCard: 1, p90PerCard: 2, maxPerCard: 3, meanPerCard: 1.06, hours: 40.1 },
+    ],
+    reviewsPerCard: { ...aggregate('reviewsPerCard', 'Review attempts per card', 323, 3, 5, 905), kind: 'count', unit: 'count', mean: 2.8 },
+    waits: [
+      { id: 'reviewSlot', label: 'Review slot', class: 'resourceWait', duration: aggregate('reviewSlot', 'Review slot', 320, 21_240, 61_000, 7_660_000),
+        tokens: 0, costUsd: 0, unpricedCalls: 0, costPerCardP50Usd: null, shareOfMachineCycle: 0.66, excluded: false },
+      { id: 'codingSlot', label: 'Coding slot', class: 'resourceWait', duration: aggregate('codingSlot', 'Coding slot', 300, 1_800, 9_000, 900_000),
+        tokens: 0, costUsd: 0, unpricedCalls: 0, costPerCardP50Usd: null, shareOfMachineCycle: 0.08, excluded: false },
+      { id: 'integrationLane', label: 'Integration lane', class: 'resourceWait', duration: aggregate('integrationLane', 'Integration lane', 290, 900, 3_000, 330_000),
+        tokens: 0, costUsd: 0, unpricedCalls: 0, costPerCardP50Usd: null, shareOfMachineCycle: 0.03, excluded: false },
+    ],
+    flow: [aggregate('humanWait', 'Human wait', 80, 3_600, 40_000, 900_000)],
+    days: days.map((day, index) => ({
+      day: `${day}T00:00:00Z`,
+      cards: 50 + index,
+      runSeconds: { build: 140_000, tests: 80_000, lintGuards: 50_000, e2e: 8_000, model: 40_000, other: 3_000, integration: 23_000 },
+      waitSeconds: { codingSlot: 90_000, reviewSlot: 1_100_000 + index * 50_000, integration: 45_000, human: 150_000 },
+    })),
+    rows,
   };
 }
