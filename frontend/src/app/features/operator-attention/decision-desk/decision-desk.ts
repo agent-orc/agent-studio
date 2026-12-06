@@ -11,6 +11,7 @@ import { SegmentedControlComponent, type SegmentedOption } from '@studio/ui/comp
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { attentionActionLabel, attentionCard, attentionTarget } from '../models/operator-attention.model';
 import { OperatorAttentionService, attentionReadDenied } from '../services/operator-attention.service';
+import { DecisionEnrollmentComponent } from './decision-enrollment/decision-enrollment';
 import { DecisionActionComponent } from './decision-action/decision-action';
 import { PersonRequiredStepComponent } from './person-required-step/person-required-step';
 import { DecisionBatchComponent } from './decision-batch/decision-batch';
@@ -80,7 +81,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
+  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
@@ -226,7 +227,7 @@ export class DecisionDeskComponent {
       const row = this.selected();
       const key = this.selection();
       const retry = this.retry();
-      if (!row || !key || this.view() !== 'open') return;
+      if (!row || row.item.enrollmentRequest || !key || this.view() !== 'open') return;
       const index = row.item.dossierId ? this.dossier() : null;
       if (row.item.dossierId && (index?.row !== row || index.retry !== retry)) return;
       const dossier = index?.read;

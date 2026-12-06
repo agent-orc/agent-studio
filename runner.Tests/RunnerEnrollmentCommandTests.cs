@@ -1,4 +1,7 @@
 using System.Net;
+using System.Net.Http.Json;
+using AgentStudio.TaskServer.Contracts;
+using static AgentStudio.TaskServer.Contracts.RunnerEnrollmentRequestProtocol;
 using System.Text;
 using AgentRunner;
 using Xunit;
@@ -68,6 +71,56 @@ public sealed class RunnerEnrollmentCommandTests
         finally
         {
             if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    [Theory]
+    [InlineData(Rejected, "The Owner rejected")]
+    [InlineData(Expired, "request expired")]
+    public async Task Request_enrollment_explains_terminal_status_without_writing_files(string status, string message)
+    {
+        var directory = Path.Combine(Path.GetTempPath(), "runner-enrollment-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            using var handler = new RequestHandler(status);
+            using var http = new HttpClient(handler);
+            using var output = new StringWriter();
+            using var error = new StringWriter();
+            var result = await RunnerEnrollmentCommand.RequestAsync("https://studio.example", "spare-host", HostRoles.Review,
+                ["PROJ-001"], output, error, CancellationToken.None, http, directory, TimeSpan.Zero);
+            Assert.Equal(4, result);
+            Assert.Contains("Host enrollment request code: FA12-34BE", output.ToString());
+            Assert.Contains(message, error.ToString());
+            Assert.Empty(Directory.EnumerateFiles(directory));
+            Assert.Equal(2, handler.Calls);
+        }
+        finally
+        {
+            if (Directory.Exists(directory)) Directory.Delete(directory, true);
+        }
+    }
+
+    private sealed class RequestHandler(string status) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            Calls++;
+            Assert.Equal(HttpMethod.Post, request.Method);
+            if (request.RequestUri!.AbsolutePath == StartPath)
+            {
+                var opened = await request.Content!.ReadFromJsonAsync<StartRunnerEnrollmentRequest>(ct);
+                Assert.Equal("spare-host", opened!.Name);
+                Assert.Equal(HostRoles.Review, opened.Purpose);
+                Assert.Equal(["PROJ-001"], opened.Projects);
+                Assert.Matches("^[0-9A-F]{64}$", opened.ProofHash);
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(
+                    new StartedRunnerEnrollmentRequest("request", "FA12-34BE", DateTime.UnixEpoch.AddMinutes(15))) };
+            }
+            Assert.Equal(StatusPath, request.RequestUri.AbsolutePath);
+            Assert.Equal("{\"id\":\"request\"}", await request.Content!.ReadAsStringAsync(ct));
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new RunnerEnrollmentRequestStatus(status)) };
         }
     }
 

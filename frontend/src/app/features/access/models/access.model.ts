@@ -127,12 +127,28 @@ export function runHostCommand(serverUrl: string, code: string): string {
   const url = serverUrl.replace(/\/+$/, '');
   return [
     `sudo RUNNER_ENROLLMENT_CONFIG_DIR=${RUN_HOST_CONFIG} /opt/agent-host/agent-host --enroll ${url} ${code}`,
+    ...runHostServiceCommands(),
+  ].join('\n');
+}
+
+export function runHostRequestCommand(serverUrl: string, name: string, projects: readonly string[]): string {
+  const quote = (value: string) => `'${value.replace(/'/g, `'"'"'`)}'`;
+  return [
+    `sudo RUNNER_ENROLLMENT_CONFIG_DIR=${RUN_HOST_CONFIG} /opt/agent-host/agent-host --request-enrollment ${quote(serverUrl)}`
+      + ` --name ${quote(name)} --purpose deploy`
+      + projects.map(project => ` --project ${quote(project)}`).join(''),
+    ...runHostServiceCommands(),
+  ].join(' &&\n');
+}
+
+function runHostServiceCommands(): string[] {
+  return [
     `sudo sh -c 'mkdir -p /var/lib/agent-host/artifacts && . ${RUN_HOST_CONFIG}/installation.env && printf "RUNNER_SERVER_URL=%s\\nRUNNER_HOSTNAME=%s\\n`
       + `RUNNER_AUTH_TOKEN_FILE=%s\\nDEPLOY_ARTIFACT_STORE=/var/lib/agent-host/artifacts\\n`
       + `DEPLOY_SECRET_STORE=/etc/agent-host/secrets\\n" "$RUNNER_SERVER_URL" "$RUNNER_ID" "$RUNNER_AUTH_TOKEN_FILE"`
       + ` > ${RUN_HOST_ENV}'`,
     'sudo systemctl enable --now agent-runner-deploy.service',
-  ].join('\n');
+  ];
 }
 
 export interface RunnerEnrollment {

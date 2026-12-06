@@ -1,6 +1,8 @@
 <div class="runners" data-testid="access-runners">
   @if (access.runnersError(); as message) { <p class="runners__error" role="alert" data-testid="access-runners-error">{{ message }}</p> }
 
+  <app-access-runner-requests />
+
   <app-page-section level="sub" anchor="access-enrolled-runners" title="Enrolled runners" [count]="runners().length">
     <app-data-grid label="Enrolled runners" testId="access-enrolled-runners" [columns]="runnerColumns" [rows]="runners()" [rowId]="runnerId"
                    [rowLabel]="runnerLabel" [rowTestId]="runnerTestId" [rowMuted]="runnerMuted" [selectable]="true"
@@ -26,7 +28,7 @@
       <ng-template appGridCell="actions" [appGridCellOf]="runners()" let-row>
         <app-overflow-menu [label]="'Actions for ' + row.name" [items]="row.menu" [testId]="'access-runner-menu-' + row.id" (itemSelect)="actRunner($event, row)" />
       </ng-template>
-      <app-empty-state gridEmpty title="No runner is enrolled" body="A runner or the orchestration engine appears here once it has used an enrollment code." />
+      <app-empty-state gridEmpty title="No runner is enrolled" body="A runner appears here after it finishes enrollment." />
     </app-data-grid>
   </app-page-section>
 

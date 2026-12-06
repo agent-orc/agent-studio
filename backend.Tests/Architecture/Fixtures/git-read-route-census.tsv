@@ -39,6 +39,7 @@
 /api/auth/operator-session/batches/{id}	free	-	-	-
 /api/auth/operator-session/status	free	-	-	-
 /api/auth/runner	free	-	-	-
+/api/auth/runner-enrollment-requests	free	-	-	-
 /api/auth/runner-enrollments	free	-	-	-
 /api/auth/runners	free	-	-	-
 /api/auth/session	free	-	-	-
