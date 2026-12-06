@@ -76,7 +76,7 @@ public sealed class PersonaSweepCoordinator
     public bool RequestRun(string workspaceId, string personaId, DateTime now)
     {
         var activation = _activations.List(workspaceId).Personas.FirstOrDefault(p => p.Id == personaId)?.Activation;
-        if (activation is not { State: PersonaStates.Active or PersonaStates.Shadow }) return false;
+        if (activation is not { State: PersonaStates.Active or PersonaStates.Shadow, Steering: null }) return false;
         _manualRuns[workspaceId + ":" + personaId] = new PersonaTrigger(now, PersonaSchedulingService.ManualRunTrigger,
             "run-now:" + Guid.NewGuid().ToString("N"));
         return true;
@@ -103,7 +103,7 @@ public sealed class PersonaSweepCoordinator
             var projects = _projects.List().Where(p => p.WorkspaceId == workspace.Id && !p.Archived).ToArray();
             var projectNames = projects.Select(p => p.DisplayName).ToHashSet(StringComparer.OrdinalIgnoreCase);
             var activations = _activations.List(workspace.Id).Personas.Select(p => p.Activation)
-                .Where(a => a is not null).Cast<PersonaActivationV1>().ToArray();
+                .OfType<PersonaActivationV1>().Where(a => a.Steering is null).ToArray();
             if (activations.Length == 0) continue;
             var quota = _quotas.Snapshot(workspace.Id);
             var personaQuotaStatus = WorkspaceQuotaPolicy.Status(

@@ -201,7 +201,7 @@ public sealed class PersonaOccurrenceTests : IDisposable
         var catalogue = new PersonaCatalogue();
         var store = new PersonaReportStore(_root);
         foreach (var descriptor in catalogue.Entries.Select(e => e.Descriptor)
-                     .Where(d => (d.Kind is PersonaKinds.Persona or PersonaKinds.Presenter) && d.Id != "operations-warden"))
+                     .Where(d => (d.Kind is PersonaKinds.Persona or PersonaKinds.Presenter) && d.Id is not ("operations-warden" or SteeringPolicy.Id)))
         {
             var template = PersonaReportTemplates.Find(descriptor.Report.Template)!;
             var activation = Warden() with { PersonaId = "prs_" + descriptor.Id,
