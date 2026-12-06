@@ -31,6 +31,27 @@ public sealed class MagazineEndpointTests : IClassFixture<MagazineEndpointTests.
     public MagazineEndpointTests(Host host) => _host = host;
 
     [Fact]
+    public async Task Installation_issue_and_versioned_evidence_require_an_installation_owner()
+    {
+        var edition = new InstallationEdition(false, new DateOnly(2026, 11, 10));
+        var store = _host.Services.GetRequiredService<MagazineStore>();
+        store.PublishInstallationIssue(InstallationIssue.Compose(edition, [], [], true, [], null),
+            "chief-of-staff", "chief-test-principal");
+        var path = "/api/magazine/installation/" + edition.Slug;
+        var evidence = path + "/issue-evidence?revision=1";
+
+        Assert.Equal(HttpStatusCode.OK, (await _host.Send("GET", evidence, null, _host.OwnerSession)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await _host.Send("GET", path + "?revision=1", null, _host.OwnerSession)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _host.Send("GET", evidence, null, bearer: _host.ViewerToken)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await _host.Send("GET", path + "/history", null, bearer: _host.ViewerToken)).Status);
+        var list = await _host.Send("GET", "/api/magazine?scope=installation", null, bearer: _host.ViewerToken);
+        Assert.True(list.Status is HttpStatusCode.OK or HttpStatusCode.Forbidden);
+        Assert.DoesNotContain(edition.Slug, list.Body);
+        Assert.Equal("magazine-slug-reserved", Error(await _host.Send("PUT", path,
+            Article("Replacement", "Owner-authored replacement.", "Replacement"), _host.OwnerSession, ifMatch: "\"1\"")));
+    }
+
+    [Fact]
     public async Task Upsert_by_slug_creates_once_then_updates_and_the_history_lists_every_revision()
     {
         var scope = _host.AlphaScope;

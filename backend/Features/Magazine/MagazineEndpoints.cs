@@ -33,6 +33,7 @@ public static class MagazineEndpoints
             if (resolved.Refusal is { } refusal) return refusal;
             var canonical = resolved.Scope!;
             var articles = store.List(canonical, includeArchived == true)
+                .Where(article => CanReadInstallationIssue(context, canonical, article.Slug))
                 .Where(article => article.UsageProjects is not { } members
                     || ModelCallUsageReportEndpoints.Allows(context, members, projects)).ToArray();
             if (includeReadState != true) return Results.Ok(new { scope = canonical.ToString(), articles });
@@ -50,6 +51,7 @@ public static class MagazineEndpoints
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineRead, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            if (!CanReadInstallationIssue(context, resolved.Scope!, slug)) return InstallationIssueDenied();
             if (readState.Reader(context) is not { } reader)
                 return Error(StatusCodes.Status403Forbidden, "magazine-reader-required", "Sign in as a person to record a read.");
             if (request.Revision < 1)
@@ -100,6 +102,7 @@ public static class MagazineEndpoints
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineRead, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            if (!CanReadInstallationIssue(context, resolved.Scope!, slug)) return InstallationIssueDenied();
             if (ModelCallUsagePeriod.ReservedSlug(slug) &&
                 store.GetUsageIssue(resolved.Scope!, slug, revision) is { } usage)
             {
@@ -111,6 +114,8 @@ public static class MagazineEndpoints
                 SetEtag(context, usage.Article.CurrentRevision);
                 return Results.Ok(usage.Article);
             }
+            if (resolved.Scope!.Kind == MagazineScopeKind.Installation && InstallationEdition.Reserved(slug))
+                context.Response.Headers.CacheControl = "no-store";
             return Guarded(() =>
             {
                 var article = store.Get(resolved.Scope!, slug, revision);
@@ -125,6 +130,7 @@ public static class MagazineEndpoints
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineRead, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            if (!CanReadInstallationIssue(context, resolved.Scope!, slug)) return InstallationIssueDenied();
             var currentUsage = ModelCallUsagePeriod.ReservedSlug(slug) ? store.GetUsageIssue(resolved.Scope!, slug) : null;
             if (currentUsage is { } usage &&
                 !ModelCallUsageReportEndpoints.Allows(context, usage.Snapshot.Projects.Select(project => project.Id), projects))
@@ -144,6 +150,17 @@ public static class MagazineEndpoints
                     scope = resolved.Scope!.ToString(), slug, currentRevision = revisions[0].Revision, revisions,
                 });
             });
+        }).WithMetadata(new MagazineReadRoute()).RequirePermission(IamPermissions.MagazineRead);
+
+        app.MapGet("/api/magazine/installation/{slug}/issue-evidence", (HttpContext context, string slug, int? revision,
+            MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
+        {
+            var resolved = MagazineAccess.Resolve(context, "installation", IamPermissions.MagazineRead, projects, workspaces);
+            if (resolved.Refusal is { } refusal) return refusal;
+            if (!CanReadInstallationIssue(context, resolved.Scope!, slug)) return InstallationIssueDenied();
+            context.Response.Headers.CacheControl = "no-store";
+            return Guarded(() => store.GetInstallationIssue(slug, revision) is { } issue
+                ? Results.Ok(issue) : NotFound(revision));
         }).WithMetadata(new MagazineReadRoute()).RequirePermission(IamPermissions.MagazineRead);
 
         app.MapPut("/api/magazine/{scope}/{slug}", async (HttpContext context, string scope, string slug,
@@ -181,6 +198,7 @@ public static class MagazineEndpoints
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineWrite, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            if (!CanReadInstallationIssue(context, resolved.Scope!, slug)) return InstallationIssueDenied();
             if (ModelCallUsagePeriod.ReservedSlug(slug) &&
                 store.GetUsageIssue(resolved.Scope!, slug) is { } usage &&
                 !ModelCallUsageReportEndpoints.Allows(context, usage.Snapshot.Projects.Select(project => project.Id), projects))
@@ -196,6 +214,7 @@ public static class MagazineEndpoints
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineWrite, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            if (!CanReadInstallationIssue(context, resolved.Scope!, slug)) return InstallationIssueDenied();
             if (ModelCallUsagePeriod.ReservedSlug(slug) &&
                 store.GetUsageIssue(resolved.Scope!, slug) is { } usage &&
                 !ModelCallUsageReportEndpoints.Allows(context, usage.Snapshot.Projects.Select(project => project.Id), projects))
@@ -245,6 +264,17 @@ public static class MagazineEndpoints
                 $"An article body holds at most {MagazineLimits.MaxBodyBytes} bytes (256 KiB)."));
         }
     }
+
+    internal static bool CanReadInstallationIssue(HttpContext context, MagazineScope scope, string slug)
+        => scope.Kind != MagazineScopeKind.Installation || !InstallationEdition.Reserved(slug)
+            || context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is
+                HumanPrincipal { User.Role: StudioRoles.Owner, Session.SecondFactorEnrollmentOnly: false }
+            && context.Items[AccessSecurityMiddleware.RequestAccessItem] is RequestAccess access
+            && access.Allows(IamPermissions.MagazineRead, PermissionTarget.WorkspaceWide);
+
+    private static IResult InstallationIssueDenied()
+        => Error(StatusCodes.Status403Forbidden, "installation-issue-owner-required",
+            "Sign in as an Owner with installation Magazine access.");
 
     /// <summary>
     /// Reads <c>If-Match</c>: absent is null, otherwise one revision number,

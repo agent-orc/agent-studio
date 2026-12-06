@@ -279,16 +279,25 @@ public sealed class WorkbenchCatalogueService
         return ReadFromSource(projectName, id, source);
     }
 
+    internal WorkbenchCatalogue? ListForDecisionDesk(ProjectRecord project, WikiContentSnapshot? published)
+    {
+        var source = DecisionDeskSource(project, published);
+        return source is null ? null : ListFromSource(project.DisplayName, source, includeHistory: false, repair: false);
+    }
+
     internal WorkbenchDocument? ReadForDecisionDesk(ProjectRecord project, string id,
         WikiContentSnapshot? published)
     {
         if (!SafeId(id)) return null;
-        var source = ProjectWikiSourceResolver.Resolve(project.Id, _scanner, _registry, _git, _publication,
-            materializeSnapshot: false) ?? published?.Source;
+        var source = DecisionDeskSource(project, published);
         if (source is null) return null;
         var catalogue = ListFromSource(project.DisplayName, source, includeHistory: true, repair: false);
         return ReadFromSource(project.DisplayName, id, source, catalogue, readWorkingTreeStatus: false);
     }
+
+    private WikiSourceContext? DecisionDeskSource(ProjectRecord project, WikiContentSnapshot? published)
+        => ProjectWikiSourceResolver.Resolve(project.Id, _scanner, _registry, _git, _publication,
+            materializeSnapshot: false) ?? published?.Source;
 
     /// <summary>
     /// Reads a Workbench from the exact source already published by the Wiki

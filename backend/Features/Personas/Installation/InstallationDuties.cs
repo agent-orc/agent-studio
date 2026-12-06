@@ -9,6 +9,7 @@ public sealed record InstallationDutySnapshot(string Duty, string Principal, Mea
     string Trigger, string CoverageStatus, IReadOnlyList<string> CoverageGaps, DateTime NextRunUtc,
     IReadOnlyList<MeasurementSnapshot> Goals, IReadOnlyList<InstallationFinding> Findings)
 {
+    public InstallationDecisions? Decisions { get; init; }
     public WardenHosts? Hosts { get; init; }
     public WardenSecurityBackup? SecurityBackup { get; init; }
     public IReadOnlyList<WardenHandoff> Handoffs { get; init; } = [];
@@ -29,6 +30,7 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
 
     internal static string? Role(string duty) => duty switch
     {
+        InstallationMeasurements.Decisions => InstallationAssignments.Chief,
         InstallationMeasurements.Efficiency => InstallationMeasurements.CostRole,
         InstallationMeasurements.Integration => InstallationMeasurements.QualityRole,
         InstallationMeasurements.Hosts or InstallationMeasurements.SecurityBackup => InstallationMeasurements.OperationsRole,
@@ -62,9 +64,12 @@ public sealed class InstallationDuties(InstallationModelWatch installation, Acce
         };
     }
 
-    internal static DateTime NextRun(string duty, DateTime now) => duty == InstallationMeasurements.Hosts
-        ? InstallationOperationsDuty.Slot(now).Add(InstallationOperationsDuty.Interval)
-        : Next(MeasurementPeriod.DailyCutoff(now));
+    internal static DateTime NextRun(string duty, DateTime now) => duty switch
+    {
+        InstallationMeasurements.Decisions => InstallationChiefOfStaff.Hour(now).AddHours(1),
+        InstallationMeasurements.Hosts => InstallationOperationsDuty.Slot(now).Add(InstallationOperationsDuty.Interval),
+        _ => Next(MeasurementPeriod.DailyCutoff(now)),
+    };
 
     internal async Task SweepAsync(DateTime now, CancellationToken ct)
     {

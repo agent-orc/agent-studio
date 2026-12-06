@@ -18,7 +18,7 @@ internal static class DecisionDeskReadEndpoints
         // Like acceptance-readiness, this query may run the live, read-only
         // completion checks. GET routes serve the published Git projections.
         group.MapPost("/attention/detail", async (DecisionDeskQuery query, HttpContext context,
-            DecisionDeskReadModel desk, CancellationToken ct) =>
+            DecisionDeskReadModel desk, AgentStudio.Personas.InstallationChiefOfStaff chief, CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(query.OccurrenceId) || string.IsNullOrWhiteSpace(query.SubjectKey)
                 || query.SubjectKind is not ("card" or "attention" or "dossier")
@@ -30,6 +30,9 @@ internal static class DecisionDeskReadEndpoints
             if (query.Revision is not null && query.Revision != detail.Revision)
                 return Results.StatusCode(StatusCodes.Status412PreconditionFailed);
             context.Response.Headers.CacheControl = "no-store";
+            if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal { User.Role: StudioRoles.Owner })
+                detail = detail with { WhyNow = chief.ShowReminder(detail.OccurrenceId,
+                    detail.SubjectKind == "dossier" ? detail.Project : null, detail.WhyNow) };
             return Results.Ok(detail);
         }).RequirePermission(IamPermissions.ProjectRead)
             .WithMetadata(StandaloneDecisionDeskReadRoute.Instance);

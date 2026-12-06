@@ -222,6 +222,13 @@
       "dependsOn": [
         "GP-5"
       ],
+      "externalDependsOn": [
+        "AGT-4304",
+        "AGT-4310",
+        "AGT-4312",
+        "AGT-4318",
+        "AGT-4320"
+      ],
       "section": "magazine",
       "decisionId": "GP-D6",
       "promptMarkdown": "Add the Chief of staff decision watch and installation daily/weekly issues. Consume the decision desk read model and existing journal through AGT-4304 and AGT-4310, and reuse the applicable Magazine issue/storage work in AGT-4312..4323. Schedule the specific upstream card edges at promotion. Keep the decision desk as the action destination. Count current actionable decision occurrence IDs and age, reconcile superseded items, and add at most one reminder per overdue occurrence. Compose from immutable persona receipts and versioned article references. Publish a deterministic issue on zero editor budget and append dated corrections for late evidence. Record the decisions used.",

@@ -78,9 +78,10 @@ internal sealed partial class DecisionDeskReadModel
         };
     }
 
-    private DecisionDeskDetail? ReadDossier(HttpContext context, DecisionDeskQuery query, ProjectRecord project)
+    private DecisionDeskDetail? ReadDossier(HttpContext context, DecisionDeskQuery query, ProjectRecord project,
+        WorkbenchDocument? document = null)
     {
-        var document = docs.ReadDecisionWorkbench(project, query.SubjectKey);
+        document ??= docs.ReadDecisionWorkbench(project, query.SubjectKey);
         if (document is null || (document.Fingerprint ?? document.Revision) is not { } revision) return null;
         var workbench = document.Workbench;
         if (query.OccurrenceId != DossierOccurrence(workbench.Id, query.DecisionId)) return null;
