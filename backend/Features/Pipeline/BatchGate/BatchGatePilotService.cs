@@ -3466,7 +3466,10 @@ public sealed partial class BatchGatePilotService
                     == BatchGateFailureClass.InfrastructureRed;
                 await EscalateFallbackAsync(task, pending,
                     FallbackGateFailureReason(gate), infrastructure,
-                    recordInStore, ct).ConfigureAwait(false);
+                    recordInStore, ct,
+                    category: gate.ProjectDefinitionIncompatible
+                        ? AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
+                        : HumanReviewEscalationCategories.AutoReviewEscalation).ConfigureAwait(false);
                 RecordFallbackSuites(pending, "escalated");
                 return FallbackSettled(pending);
             }
@@ -3498,6 +3501,13 @@ public sealed partial class BatchGatePilotService
                 RecordFallbackSuites(pending, "publish-failed", result);
             if (!result.Outcome.IsSuccessfulIntegration())
             {
+                if (AcceptedIntegrationFailureCodes.For(result) == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
+                {
+                    await EscalateFallbackAsync(task, pending, result.Error!,
+                        infrastructure: false, recordInStore, ct,
+                        category: AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible).ConfigureAwait(false);
+                    return FallbackSettled(pending);
+                }
                 if (result.FailureCode == AcceptedIntegrationFailureCodes.GateCapacity)
                 {
                     await EscalateFallbackAsync(task, pending, HumanReviewEscalation.FormatReason(
@@ -3906,6 +3916,8 @@ public sealed partial class BatchGatePilotService
                     + "You can also disable batch verification for this project. "
                     + "Gate detail: " + reason.Trim().TrimEnd('.'));
         }
+        else if (category == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
+            reason = HumanReviewEscalation.FormatReason(category, reason);
         var red = new BatchGateOutcome(occurrenceKey ?? FallbackRedKey(pending), reason, Failed: true,
             Infrastructure: infrastructure);
         // AGT-3694: after a stalled engine decision was superseded the card is

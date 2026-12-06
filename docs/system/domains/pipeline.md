@@ -4940,10 +4940,13 @@ every gate path:
 - Review checks the file first. Right after the completion gate,
   `ProjectDefinitionGate` reads `project.yml` at the exact subject SHA through
   git and validates it, including the existence of every referenced file. An
-  invalid file reissues the card to its agent with one finding per issue,
-  within the shared reissue budget, before the build gate or any review aspect
-  runs. A delivery without the file, or a subject git cannot read, passes this
-  check; the build gate stays the backstop.
+  invalid file reissues the card within the shared budget, with one finding per
+  issue. Unsupported fields, schema versions and required reader capabilities
+  immediately park the card as `project-definition-incompatible`. The finding
+  directs the operator to integrate and deploy platform support before delivering
+  the definition. The build gate checks compatibility before planning commands
+  or reusing verdicts. Publication checks changed definitions against the
+  [deployed runner and gate readers](../contracts/runtime-assets.md#integration-publication).
 
 ## Project deployment definition (P1)
 

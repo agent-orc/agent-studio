@@ -151,6 +151,70 @@ public sealed partial class RuntimeAssetPublicationTests : IDisposable
         Assert.True(verdict.Compatible, verdict.Detail);
     }
 
+    [Theory]
+    [InlineData(RuntimeReaderRoles.Runner, false, "unknown-field")]
+    [InlineData(RuntimeReaderRoles.Gate, true, "requires-platform")]
+    [Trait("Category", "MachineBound")]
+    public async Task Deployed_reader_refuses_incompatible_definition_before_single_and_batch_publication(
+        string role, bool newerSchema, string issue)
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var (repo, origin, _, _) = Seed();
+        Run(repo, "rm", RuntimeAssetContracts.ReviewPath);
+        var definition = Path.Combine(repo, ProjectPreparationPaths.Definition);
+        Directory.CreateDirectory(Path.GetDirectoryName(definition)!);
+        File.WriteAllText(definition, "schemaVersion: 1\nstack: [shell]\ncommands:\n  prepare: .agent-studio/prepare\n");
+        File.WriteAllText(Path.Combine(repo, ProjectPreparationPaths.Script), "#!/bin/sh\nexit 99\n");
+        Run(repo, "add", ".");
+        Run(repo, "commit", "-m", "supported project definition");
+        Run(repo, "push", "origin", "develop");
+        var baseline = Run(repo, "rev-parse", "HEAD");
+        var yaml = File.ReadAllText(definition);
+        File.WriteAllText(definition, (newerSchema ? yaml.Replace("schemaVersion: 1", "schemaVersion: 3") : yaml)
+            + "stages: []\n");
+        Run(repo, "commit", "-am", "definition needs a newer reader");
+        var candidate = Run(repo, "rev-parse", "HEAD");
+        File.WriteAllText(definition, yaml); // Only the candidate Git object carries the incompatibility.
+
+        var artifacts = _work.Directory("definition-artifacts");
+        var receipts = _work.Directory("definition-receipts");
+        var zip = Path.Combine(artifacts, "reader.zip");
+        var verifier = Path.Combine(RepositoryRoot.Find(), "backend/bin/Debug/net10.0/OrchestratorApi.dll");
+        var dotnet = Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet";
+        var library = typeof(ProjectDefinitionReader).Assembly.Location;
+        var libraryName = Path.GetFileName(library);
+        using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
+        {
+            archive.CreateEntryFromFile(library, libraryName);
+            using var script = new StreamWriter(archive.CreateEntry("probe").Open());
+            script.WriteLine("#!/bin/sh");
+            script.WriteLine($"exec {Quote(dotnet)} {Quote(verifier)} --runtime-asset-assembly-probe \"$2\" \"${{0%/*}}/{libraryName}\"");
+        }
+        var roles = new[] { RuntimeReaderRoles.Studio, role };
+        File.WriteAllText(Path.Combine(artifacts, "catalog.json"), JsonSerializer.Serialize(roles.Select(readerRole =>
+            new { role = readerRole, release = "installed", revision = Revision, archive = "reader.zip",
+                sha256 = Hash(zip), entryPoint = "probe" })));
+        var publication = new RuntimeAssetPublication(artifacts, receipts,
+            _ => Task.FromResult(new RuntimeReaderCohort(roles.Select(readerRole =>
+                new RuntimeReaderIdentity(readerRole, readerRole, "installed", Revision, null, [])).ToArray())),
+            typeof(GitService).Assembly);
+        var git = CreateGit(publication);
+
+        var single = await git.PushIntegrationBranchAsync(repo, "develop", approvedSha: candidate);
+        var batch = git.PublishBatchCandidate(repo, "develop", baseline, candidate, default);
+
+        Assert.False(single.Success);
+        Assert.False(batch.Success);
+        Assert.Equal(ProjectDefinitionIssueText.Incompatibility, single.Status);
+        Assert.Equal(single.Status, batch.Status);
+        Assert.Equal(single.Error, batch.Error);
+        Assert.StartsWith(role + " installed", single.Error);
+        Assert.Contains($"[{issue}]", single.Error);
+        Assert.Contains(ProjectDefinitionIssueText.CompatibilityRecovery, single.Error);
+        Assert.Equal(baseline, Run(origin, "rev-parse", "develop"));
+        Assert.Empty(Directory.GetFiles(receipts));
+    }
+
     private (string Repo, string Origin, string Baseline, string Candidate) Seed()
     {
         var repo = _work.Directory("source");

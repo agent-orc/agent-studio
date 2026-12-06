@@ -334,6 +334,8 @@ public sealed partial class MergeIntoDevelopRunner
             return (MissingVerifyDefinition(repoRoot, BuildProfileFor(project)), gate);
         if (MonolithTransitionAdapter.IsGateQueueOverrun(gate.ViolatedBudget?.Name, gate.ViolatedBudget?.Phase))
             return (MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.GateCapacity, gate.Reason), gate);
+        if (gate.ProjectDefinitionIncompatible)
+            return (MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible, gate.Reason), gate);
         if (!PreDevelopBuildGate.IsGreen(gate))
             return (MergeIntoIntegrationResult.Of(gate.FailureKind == BuildTestGateFailureKind.Environment
                 ? MergeIntoIntegrationOutcome.GateEnvironmentFailure : MergeIntoIntegrationOutcome.GateFailed,

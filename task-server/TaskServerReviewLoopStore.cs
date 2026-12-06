@@ -760,7 +760,8 @@ public sealed partial class TaskServerStore
                 _ => IntegrationCommandStates.Escalated,
             };
             string? taskState = null;
-            var reason = held && !string.IsNullOrWhiteSpace(request.Detail)
+            var reason = (held || outcome == IntegrationOutcomeKinds.ProjectDefinitionIncompatible)
+                && !string.IsNullOrWhiteSpace(request.Detail)
                 ? decision.Reason + " " + request.Detail : decision.Reason;
             if (decision.TaskState is not null)
             {
