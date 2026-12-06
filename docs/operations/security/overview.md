@@ -2167,8 +2167,14 @@ the class are checked on submission and again at execution.
 Acceptances require Human review, an integrated delivery and a completed review.
 Archive overrides require a completed card and refuse a delivery on the integration or release branch, including
 partial per-commit membership, and fail closed on unavailable reachability.
-Existing move, completion and archive guards still apply. Nonqualifying items
-remain visible with a refusal and cannot be selected. Qualifying items start selected. Card links open in another tab so the selected set stays in the sheet. Each batch expires after
+A card whose archive discards no work is refused from the batch with a pointer
+to the routine archive (AGT-4743). Existing move, completion and archive
+guards still apply. Nonqualifying items remain visible with a refusal that
+names the real cause and its fix (for example a missing role binding of the
+operator agent for the card's project) and cannot be selected. **Select all**
+selects every qualifying item. The batch keeps the trust class of the stated
+source (`instructionSource`) and, as `instructionSourceText`, the one-line text
+the agent sent, redacted and at most 300 characters; the sheet shows both. Qualifying items start selected. Card links open in another tab so the selected set stays in the sheet. Each batch expires after
 30 minutes. Needs you class `operator-approval.pending` counts pending batches
 and pending single approvals, one row per request, and clears on decision,
 expiry or loss of the session's class. Feed and optional push links open the
@@ -2202,3 +2208,45 @@ The single-request SM-5 approval path remains available for other T2 requests.
 Batch submission accepts at most 64 KiB and 20 pending batches per session.
 Stored batches older than 30 days are pruned when another batch is submitted;
 card timelines and security audit records retain their existing retention policy.
+
+## Routine archive (AGT-4743)
+
+Owner decision of 06.12.2026: archiving is a routine operation for the
+operator role. This section supersedes the earlier statements that a plain
+move into Archive is not catalogued.
+
+- **Who.** An API token with the role `operator` and an operator agent session.
+  For a session the plain move into Archive is the T1 operation `card.archive`
+  (project scope) and needs a standing grant that covers it. People keep their
+  move path unchanged.
+- **What.** `POST /api/tasks/{id}/move` or `PUT /api/tasks/{id}/state` with
+  `{"targetState":"7-archive","reason":"..."}` and no `archiveOverride`. The
+  reason is one line of 8 to 500 characters; otherwise 400
+  `archive-reason-required`. The lane change timeline row names the actor and
+  the reason, and Studio appends a `did` entry to the operator log.
+- **The exception.** When the archive would discard a delivery that is not in
+  the integration branch, or Studio cannot rule that out (the delivery guard
+  would refuse it, or Git reach is unavailable), the move is refused with 409
+  `archive-needs-owner`. For a Completed card the answer has `requested: true`:
+  Studio stores the request on the card (`archiveRequest` in `task.json`,
+  timeline event `archive_requested`) and lists it in the attention view as an
+  operator approval (`operator-approval.pending|archive-request|...`) linking
+  to the card. The Owner confirms it on the card detail with one click, which
+  sends an archive override (`archiveOverride: true`) with the operator's
+  reason and requires `project.cards.override` like every override. No terminal
+  sign-in and no batch are needed. A request older than the card's current
+  lane entry is dropped.
+- **Never-delivered cards.** A card in Backlog, Preparation, Orchestrator prep
+  or Ready whose integration status is `no-branch` passes the delivery guard
+  for every caller, people included; before, the guard refused it as
+  `integration-pending` because a queue-lane card has no board projection.
+  A queue-lane card with attributed but unintegrated commits stays refused.
+- **Batch status read.** `GET /api/auth/operator-session/batches/{id}` no
+  longer answers 500 when recording the session use cannot be saved; the read
+  answers and the idle clock does not advance for that request.
+
+`OperatorApprovalFlowTests` cover the token archive with its reason and
+restore, the refusal and Owner confirmation, the session grant, the batch
+refusal texts and source text, and the batch read regression;
+`DeliveryLanePolicyTests` cover the never-delivered rule;
+`OperatorOperationCatalogInventoryTests` cover the catalogue entry.

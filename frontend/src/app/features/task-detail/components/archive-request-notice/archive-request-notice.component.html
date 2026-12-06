@@ -1,0 +1,23 @@
+@if (request(); as request) {
+  <section class="archive-request" data-testid="archive-request-notice" role="status">
+    <p class="archive-request__line">
+      <app-status-indicator tone="warning" label="Archive requested" [compact]="true" testId="archive-request-state" />
+    </p>
+    <p class="archive-request__reason" data-testid="archive-request-reason">
+      <span>{{ request.requestedBy }} asks to archive this card:</span> {{ request.reason }}
+    </p>
+    <p class="archive-request__hint">
+      Its delivery is not in the integration branch ({{ request.integrationStatus ?? 'unknown' }}).
+      Archiving discards that delivery, so the Owner or an Admin confirms it.
+    </p>
+    @if (error(); as message) {
+      <p class="archive-request__error" data-testid="archive-request-error" role="alert">{{ message }}</p>
+    }
+    <div class="archive-request__actions">
+      <button type="button" class="btn btn--danger" data-testid="archive-request-confirm"
+        [disabled]="busy()" (click)="confirm()">
+        {{ busy() ? 'Archiving…' : 'Archive and discard the delivery' }}
+      </button>
+    </div>
+  </section>
+}

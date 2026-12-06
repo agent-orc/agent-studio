@@ -78,6 +78,11 @@ before(async () => {
         attempts: [remoteAttempt({ outcome: 'ProductFailure' })],
         blockingAspects: [{ aspect: 'code-quality', reason: 'Blocked.' }] }) },
       'DEMO-3': { card: card('DEMO-3'), projection: reviewProjection({ attempts: [] }) },
+      'DEMO-6': { card: card('DEMO-6', { state: '0-backlog' }) },
+      'DEMO-7': { card: card('DEMO-7', { state: '0-backlog' }) },
+      'DEMO-8': { card: card('DEMO-8'), archiveNeedsOwner: true },
+      'DEMO-9': { card: card('DEMO-9', { state: '2-ready' }) },
+      'DEMO-10': { card: card('DEMO-10', { state: '0-backlog' }) },
       'DEMO-4': { card: card('DEMO-4', { state: '2-ready' }) },
       'DEMO-5': { card: card('DEMO-5'), projection: reviewProjection(), contentGap: true },
     },
@@ -216,6 +221,37 @@ test('move refuses the accepted lane and points to accept', async () => {
   const result = await run(['move', 'DEMO-1', 'done', '--json'], { home: makeHome() });
   assert.equal(result.code, 2);
   assert.equal(result.json.error, 'use-accept');
+});
+
+// AGT-4743: archiving is routine for the operator role; it needs a reason.
+test('move to the archive needs a reason and sends it', async () => {
+  const home = makeHome();
+  const missing = await run(['move', 'DEMO-6', '7-archive', '--json'], { home });
+  assert.equal(missing.code, 2);
+  assert.equal(missing.json.error, 'archive-reason-required');
+  const moved = await run(['move', 'DEMO-6', 'archive', '--reason', 'Never ran; superseded by DEMO-1.', '--json'], { home });
+  assert.equal(moved.code, 0, moved.stdout + moved.stderr);
+  const request = studio.requests.findLast(item => item.path === '/api/tasks/DEMO-6/move');
+  assert.deepEqual([request.body.targetState, request.body.reason], ['7-archive', 'Never ran; superseded by DEMO-1.']);
+  assert.ok(request.ifMatch);
+});
+
+test('archive moves every named card with the reason and reports the ones the Owner keeps', async () => {
+  const home = makeHome();
+  const reason = 'Never ran; stale backlog from 06.12.2026.';
+  const missing = await run(['archive', 'DEMO-7', '--json'], { home });
+  assert.equal(missing.json.error, 'archive-reason-required');
+  const result = await run(['archive', 'DEMO-7', 'DEMO-8', 'DEMO-9', '--reason', reason, '--json'], { home });
+  assert.equal(result.code, 6, result.stdout + result.stderr);
+  assert.deepEqual(result.json.results.map(item => [item.card, item.archived]),
+    [['DEMO-7', true], ['DEMO-8', false], ['DEMO-9', true]]);
+  assert.equal(result.json.results[1].error, 'archive-needs-owner');
+  assert.equal(result.json.results[1].ownerRequested, true);
+  for (const key of ['DEMO-7', 'DEMO-9'])
+    assert.equal(studio.requests.findLast(item => item.path === `/api/tasks/${key}/move`).body.reason, reason);
+  const text = await run(['archive', 'DEMO-10', '--reason', reason], { home });
+  assert.equal(text.code, 0, text.stdout + text.stderr);
+  assert.match(text.stdout, /DEMO-10: archived\nArchived 1 of 1 cards\./);
 });
 
 test('preflight names its blockers and exits with the preflight code', async () => {
