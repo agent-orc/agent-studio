@@ -4447,8 +4447,11 @@ public partial class GitService
         string revision,
         IReadOnlyList<string> paths)
     {
-        return ReadFilesAtRevision(repoRoot, revision, paths, DecodeRevisionText);
+        return ReadTextFilesAtRevision(repoRoot, revision, paths);
     }
+
+    internal static RevisionFiles ReadTextFilesAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths)
+        => ReadFilesAtRevision(repoRoot, revision, paths, DecodeRevisionText);
 
     internal RevisionFiles ReadFileDigestsAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths)
         => ReadFilesAtRevision(repoRoot, revision, paths,
@@ -4456,7 +4459,7 @@ public partial class GitService
 
     private delegate string RevisionBlobProjection(ReadOnlySpan<byte> bytes);
 
-    private RevisionFiles ReadFilesAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths,
+    private static RevisionFiles ReadFilesAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths,
         RevisionBlobProjection project)
     {
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot))

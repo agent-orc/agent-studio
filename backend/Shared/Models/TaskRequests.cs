@@ -682,6 +682,7 @@ public record SetBuildProfileRequest
     public string? InstallCmd { get; init; }
     public IReadOnlyList<string>? BuildCmds { get; init; }
     public IReadOnlyList<string>? TestCmds { get; init; }
+    public IReadOnlyList<AgentStudio.TaskServer.Contracts.ProjectExecutionStage>? Stages { get; init; }
     public IReadOnlyList<string>? Lockfiles { get; init; }
     public bool InstallCoveredByLockfiles { get; init; }
     public IReadOnlyList<string>? PreserveGlobs { get; init; }

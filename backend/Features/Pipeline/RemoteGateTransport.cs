@@ -257,6 +257,7 @@ public sealed class RemoteGateTransport : IRemoteGateTransport
                 request with
                 {
                     RepositoryPath = "source.git",
+                    ResourceProject = GateStageContext.ProjectKey(request),
                     WatchPath = null,
                     JobFolderPath = null,
                     SubjectRef = "refs/heads/gate-subject",

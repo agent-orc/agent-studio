@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using System.Text.RegularExpressions;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Persistence;
 
 namespace AgentStudio.Pipeline;
@@ -11,18 +11,11 @@ internal sealed class GateHostMemory(
     string lockPrefix, long limitBytes, IReadOnlyList<GateHostMemory.Cgroup> groups, Func<string, string[]> read)
 {
     internal const long GiB = 1024L * 1024 * 1024;
-    internal const string FrontendGoMemoryLimit = "8GiB";
     private const int MaximumUnits = 64;
-    private const long FrontendBuildBytes = 16 * GiB;
-    private const long UnmeasuredTestBytes = 16 * GiB;
-    private const long MinimumMeasuredTestBytes = 4 * GiB;
-    private static readonly Regex FrontendBuild = new(
-        @"(?:^|[\s/])(?:npm-frontend\.sh|npm)\s+run\s+build\b|\bng\s+build\b",
-        RegexOptions.CultureInvariant);
 
-    // Keep headroom for the OS, worker processes, and cache. Round stage
-    // charges up and capacity down so rounding never overcommits the host.
-    private readonly long _unit = Math.Max(GiB, (limitBytes - limitBytes / 10 + MaximumUnits - 1) / MaximumUnits);
+    // Round charges up and capacity down after leaving headroom for the host.
+    private readonly long _unit = Math.Max(Math.Min(GiB, limitBytes - limitBytes / 10),
+        (limitBytes - limitBytes / 10 + MaximumUnits - 1) / MaximumUnits);
     private readonly MachineGateSlots _units = new(lockPrefix);
     private int Capacity => (int)Math.Clamp((limitBytes - limitBytes / 10) / _unit, 1, MaximumUnits);
     internal bool CanWatchOom => groups.Any(group => group.WatchOom);
@@ -69,8 +62,6 @@ internal sealed class GateHostMemory(
         return groups;
     }
 
-    internal static bool IsFrontendBuild(string command) => FrontendBuild.IsMatch(command);
-
     internal long?[] ReadOomKills()
         => groups.Where(group => group.WatchOom)
             .Select(group => ReadField(read(group.File("memory.events")), "oom_kill")).ToArray();
@@ -83,30 +74,81 @@ internal sealed class GateHostMemory(
         return false;
     }
 
-    internal async Task<Lease> AcquireAsync(string command, string? measuredCommand, CancellationToken ct)
+    internal long CapacityBytes => Capacity * _unit;
+
+    internal async Task<Lease> AcquireAsync(string project, string stageId, string? revision,
+        ProjectStageResources? resources, CancellationToken ct, bool trackStage = true)
     {
-        var frontend = IsFrontendBuild(command);
-        var peakPath = frontend || measuredCommand is null ? null : lockPrefix + ".peak-" +
-            Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(measuredCommand))) + ".json";
+        var stageSlots = trackStage ? new MachineGateSlots(lockPrefix + ".stage-" + Digest(project, stageId)) : null;
+        // Peak files are host-local. Include the envelope and capacity class so
+        // changes to the host configuration cannot reuse an incompatible sample.
+        var peakPath = resources?.MeasuredFloorBytes is null || revision is null ? null
+            : lockPrefix + ".peak-" + Digest(project, resources.MeasurementGroup ?? stageId, revision,
+                CapacityBytes.ToString(CultureInfo.InvariantCulture), TestEnvelope.ProcessorCount.ToString(CultureInfo.InvariantCulture))
+                + ".json";
+        var mutex = lockPrefix + ".admission.lock";
         while (true)
         {
-            using (await GateSourceCacheRetention.LockAsync(lockPrefix + ".admission.lock", ct).ConfigureAwait(false))
+            using (await GateSourceCacheRetention.LockAsync(mutex, ct).ConfigureAwait(false))
             {
                 var sampled = peakPath is null ? null : ReadNumber(peakPath);
-                var estimate = sampled is > 0
-                    ? Math.Max(MinimumMeasuredTestBytes, sampled.Value + sampled.Value / 4)
-                    : frontend ? FrontendBuildBytes
-                    : peakPath is not null ? UnmeasuredTestBytes : GiB;
-                var needed = IsReplay ? Capacity : (int)Math.Clamp(1 + (estimate - 1) / _unit, 1, Capacity);
-                if (HasLiveHeadroom(Math.Min(estimate, Capacity * _unit)))
+                var estimate = sampled is > 0 && resources?.MeasuredFloorBytes is { } floor
+                    ? Math.Max(floor, (long)Math.Min(long.MaxValue / 2m,
+                        decimal.Ceiling(sampled.Value * (100m + resources.PeakMarginPercent!.Value) / 100m)))
+                    : resources?.MemoryBytes ?? CapacityBytes;
+                if (estimate > CapacityBytes)
+                    throw new CapacityException(estimate, CapacityBytes);
+
+                var needed = IsReplay || resources is null ? Capacity : (int)(1 + (estimate - 1) / _unit);
+                if (HasLiveHeadroom(resources is null ? _unit : estimate))
                 {
-                    var leases = await _units.TryAcquireFreeAsync(Capacity, needed, ct).ConfigureAwait(false);
-                    if (leases.Count == needed) return new Lease(leases, peakPath, lockPrefix + ".admission.lock");
-                    foreach (var lease in leases) lease.Dispose();
+                    MachineGateSlots.Lease? stageLease = null;
+                    IReadOnlyList<MachineGateSlots.Lease> memoryLeases = [];
+                    var acquired = false;
+                    try
+                    {
+                        if (stageSlots is not null)
+                        {
+                            // Use the full slot namespace even when a newer revision lowers
+                            // the cap. A worker holding a higher slot still counts.
+                            var cap = resources?.MaxPerHost ?? MaximumUnits;
+                            var slots = await stageSlots.TryAcquireFreeAsync(MaximumUnits, MaximumUnits, ct).ConfigureAwait(false);
+                            if (MaximumUnits - slots.Count < cap)
+                                stageLease = slots[0];
+                            foreach (var slot in slots)
+                                if (slot != stageLease) slot.Dispose();
+                        }
+                        if (stageSlots is null || stageLease is not null)
+                        {
+                            memoryLeases = await _units.TryAcquireFreeAsync(Capacity, needed, ct).ConfigureAwait(false);
+                            ct.ThrowIfCancellationRequested();
+                            acquired = memoryLeases.Count == needed;
+                            if (acquired)
+                                return new Lease(memoryLeases, stageLease, peakPath, mutex, estimate, needed * _unit,
+                                    resources is null ? "exclusive-legacy" : sampled is > 0 ? "measured" : "declared");
+                        }
+                    }
+                    finally
+                    {
+                        if (!acquired)
+                        {
+                            foreach (var lease in memoryLeases) lease.Dispose();
+                            stageLease?.Dispose();
+                        }
+                    }
                 }
             }
             await Task.Delay(TimeSpan.FromMilliseconds(250), ct).ConfigureAwait(false);
         }
+    }
+
+    private static string Digest(params string[] fields)
+        => Convert.ToHexStringLower(SHA256.HashData(System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(fields)));
+
+    internal sealed class CapacityException(long requested, long capacity)
+        : Exception($"Stage requires {requested} bytes but this host admits {capacity} bytes.")
+    {
+        internal long RequestedBytes { get; } = requested;
     }
 
     private bool HasLiveHeadroom(long bytes)
@@ -151,8 +193,13 @@ internal sealed class GateHostMemory(
         { return []; }
     }
 
-    internal sealed class Lease(IReadOnlyList<MachineGateSlots.Lease> units, string? peakPath, string mutex) : IDisposable
+    internal sealed class Lease(IReadOnlyList<MachineGateSlots.Lease> units, MachineGateSlots.Lease? stageLease,
+        string? peakPath, string mutex, long requestedBytes, long reservedBytes, string source) : IDisposable
     {
+        internal long RequestedBytes { get; } = requestedBytes;
+        internal long ReservedBytes { get; } = reservedBytes;
+        internal string Source { get; } = source;
+
         internal async Task RecordPeakAsync(long bytes, CancellationToken ct)
         {
             if (peakPath is null || bytes <= 0) return;
@@ -169,6 +216,7 @@ internal sealed class GateHostMemory(
         public void Dispose()
         {
             foreach (var lease in units) lease.Dispose();
+            stageLease?.Dispose();
         }
     }
 }

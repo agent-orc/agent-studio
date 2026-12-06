@@ -2,7 +2,9 @@ using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text.Json;
 using AgentStudio.Pipeline;
+using AgentStudio.Runner;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
@@ -648,9 +650,11 @@ public sealed class RemoteGateBundleTests
 public sealed class RemoteGateBareSourceTests
 {
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task Worker_clones_bundle_and_checks_out_exact_subject_under_hardened_git(bool useCache)
+    [Trait("Category", "MachineBound")]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    public async Task Local_and_remote_worker_execute_the_same_pinned_non_angular_stage(bool useCache, bool replay, bool pull)
     {
         if (!OperatingSystem.IsLinux()) return;
         var root = Path.Combine(Path.GetTempPath(), "remote-gate-worker-" + Guid.NewGuid().ToString("N"));
@@ -665,6 +669,28 @@ public sealed class RemoteGateBareSourceTests
             Git(source, "config", "user.email", "gate@example.invalid");
             Git(source, "config", "user.name", "Gate Test");
             File.WriteAllText(Path.Combine(source, "subject.txt"), "exact subject");
+            var studio = Directory.CreateDirectory(Path.Combine(source, ".agent-studio")).FullName;
+            File.WriteAllText(Path.Combine(studio, "prepare"), "#!/bin/sh\ntrue\n");
+            var definition = """
+                schemaVersion: 1
+                stack: [shell]
+                commands:
+                  prepare: .agent-studio/prepare
+                  build:
+                    - test "$COMPILER_MODE" = production && test "$(cat subject.txt)" = "exact subject"
+                environment:
+                  COMPILER_MODE: default
+                stages:
+                  - id: compile
+                    kind: build
+                    command: test "$COMPILER_MODE" = production && test "$(cat subject.txt)" = "exact subject"
+                    environment:
+                      COMPILER_MODE: production
+                    memory: 16 MiB
+                    maxPerHost: 2
+                    timeoutSeconds: 30
+                """;
+            File.WriteAllText(Path.Combine(studio, "project.yml"), definition);
             Git(source, "add", ".");
             Git(source, "commit", "-qm", "subject");
             var sha = Git(source, "rev-parse", "HEAD").Trim();
@@ -679,34 +705,128 @@ public sealed class RemoteGateBareSourceTests
                 Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
                 Git(root, "clone", "--bare", "--quiet", source, cache);
             }
+            File.WriteAllText(Path.Combine(studio, "project.yml"), definition.Replace("16 MiB", "1024 GiB"));
+            Git(source, "add", ".");
+            Git(source, "commit", "-qm", "change resource declaration");
+            var fallback = new BuildProfile { BuildCmds = ["exit 93"] };
+            var dryRun = BuildProfileDryRunPlanner.Resolve(source, fallback);
+            Assert.True(dryRun.Verification.StageIssues.Count == 0,
+                string.Join(" | ", dryRun.Verification.StageIssues.Select(issue => issue.Message)));
+            Assert.NotEqual(sha, dryRun.Verification.Revision);
+            Assert.Equal(1024 * GateHostMemory.GiB, dryRun.Steps.Last().Stage?.Resources?.MemoryBytes);
+
+            var localRequest = new BuildTestGateRequest(source, sha, "local")
+            {
+                Project = "shell-project",
+                RequiredTestLevel = TestExecutionLevels.BuildOnly,
+                DisableVerdictCache = true,
+            };
+            GateHostMemory Memory(bool exclusive) => new(Path.Combine(root, "memory"), 10 * GateHostMemory.GiB,
+                [], _ => []) { IsReplay = exclusive };
+            var local = new BuildTestGateRunner(Microsoft.Extensions.Logging.Abstractions.NullLogger<BuildTestGateRunner>.Instance,
+                BuildTestMachineGateMode.BypassForHermeticTest, Path.Combine(root, "local-cache"))
+            {
+                HostMemory = Memory(false),
+            };
+            var localResult = await local.RunAsync(localRequest, null, fallback, PostStepMode.Fail,
+                TimeSpan.FromSeconds(60), CancellationToken.None);
+            Assert.True(localResult.Verdict == BuildTestGateVerdict.Ok, localResult.Reason + "\n" + localResult.Output);
+            var expected = Assert.Single(localResult.Processes).Stage!;
+            Assert.Equal(sha, expected.Revision);
+            Assert.Equal("compile", expected.StageId);
+            Assert.Equal(16L * 1024 * 1024, expected.RequestedBytes);
+            Assert.Equal(30_000, expected.ExecutionBudgetMs);
+
             var digest = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(bundle)));
             var request = new BuildTestGateRequest("source.git", sha, "remote-worker")
             {
                 SubjectRef = "refs/heads/gate-subject",
+                ResourceProject = GateStageContext.ProjectKey(localRequest),
+                ReplayAfterOomKill = replay,
+                DisableVerdictCache = true,
                 InfrastructureTimeout = TimeSpan.FromSeconds(30),
                 RequiredTestLevel = TestExecutionLevels.BuildOnly,
             };
             var invocation = new RemoteGateInvocation(1, runId, digest, request, null,
-                new BuildProfile { BuildCmds = [$"test \"$(git rev-parse HEAD)\" = \"{sha}\""] },
+                fallback,
                 PostStepMode.Fail, 60, 120) { CachePath = cache };
             var requestPath = Path.Combine(run, "request.json");
             await File.WriteAllTextAsync(requestPath,
                 JsonSerializer.Serialize(invocation, RemoteBuildTestGateRunner.Json));
 
-            Assert.Equal(0, await RemoteGateWorker.RunAsync(requestPath,
-                runnerFactory: logger => new BuildTestGateRunner(
-                    logger, BuildTestMachineGateMode.BypassForHermeticTest,
-                    Path.Combine(root, "preparation-cache"))));
+            BuildTestGateRunner WorkerRunner(ILogger<BuildTestGateRunner> logger) => new(
+                logger, BuildTestMachineGateMode.BypassForHermeticTest, Path.Combine(root, "preparation-cache"))
+            {
+                HostMemory = Memory(replay),
+            };
 
-            var response = JsonSerializer.Deserialize<RemoteGateResponse>(
-                await File.ReadAllTextAsync(Path.Combine(run, "response.json")),
-                RemoteBuildTestGateRunner.Json)!;
-            Assert.True(response.Result.Verdict == BuildTestGateVerdict.Ok,
-                response.Result.Reason + "\n" + response.Result.Output);
-            Assert.Equal(sha, response.Result.TestedSha);
-            Assert.Equal(sha, response.Result.ExpectedSha);
+            async Task<RemoteGateResponse> RunWorker(string workerRequest)
+            {
+                Assert.Equal(0, await RemoteGateWorker.RunAsync(workerRequest, runnerFactory: WorkerRunner));
+                return JsonSerializer.Deserialize<RemoteGateResponse>(
+                    await File.ReadAllTextAsync(Path.Combine(Path.GetDirectoryName(workerRequest)!, "response.json")),
+                    RemoteBuildTestGateRunner.Json)!;
+            }
+
+            var result = pull ? await RunPullWorker(root, localRequest with { Project = null,
+                    ResourceProject = GateStageContext.ProjectKey(localRequest) }, fallback, RunWorker)
+                : (await RunWorker(requestPath)).Result;
+            Assert.True(result.Verdict == BuildTestGateVerdict.Ok, result.Reason + "\n" + result.Output);
+            Assert.Equal(sha, result.TestedSha);
+            Assert.Equal(sha, result.ExpectedSha);
+            var actual = Assert.Single(result.Processes).Stage!;
+            Assert.Equal(expected.Revision, actual.Revision);
+            Assert.Equal(expected.StageId, actual.StageId);
+            Assert.Equal(expected.RequestedBytes, actual.RequestedBytes);
+            Assert.Equal(expected.Project, actual.Project);
+            Assert.Equal(expected.ExecutionBudgetMs, actual.ExecutionBudgetMs);
+            Assert.Equal(replay ? Memory(true).CapacityBytes : expected.ReservedBytes, actual.ReservedBytes);
         }
         finally { Directory.Delete(root, recursive: true); }
+    }
+
+    private static async Task<BuildTestGateResult> RunPullWorker(string root, BuildTestGateRequest request,
+        BuildProfile fallback, Func<string, Task<RemoteGateResponse>> runWorker)
+    {
+        const string host = "pull-test";
+        var config = new ConfigurationBuilder().Build();
+        var clock = new FakeTimeProvider();
+        var store = new PullGateStore(Path.Combine(root, "queue"), clock, config);
+        store.Register(host, host);
+        var transport = new PullGateTransport(store, clock, NullLogger<PullGateTransport>.Instance);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var pending = transport.RunAsync(request, null, fallback, PostStepMode.Fail, TimeSpan.FromSeconds(60), deadline.Token);
+        try
+        {
+            PullGateClaim? claim;
+            while ((claim = store.Claim(host)) is null)
+            {
+                if (pending.IsCompleted) return await pending;
+                await Task.Delay(TimeSpan.FromMilliseconds(50), deadline.Token);
+            }
+            var directory = Directory.CreateDirectory(Path.Combine(root, claim.RunId)).FullName;
+            foreach (var name in new[] { "request.json", "source.bundle" })
+                File.Copy(store.FileForLease(host, claim.RunId, claim.Lease, name), Path.Combine(directory, name));
+            var response = await runWorker(Path.Combine(directory, "request.json"));
+            store.Complete(host, claim.RunId, claim.Lease, response);
+            while (!pending.IsCompleted)
+            {
+                deadline.Token.ThrowIfCancellationRequested();
+                clock.Advance(TimeSpan.FromSeconds(1));
+                await Task.WhenAny(pending, Task.Delay(20, deadline.Token));
+            }
+            return await pending;
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+            if (!pending.IsCompleted)
+                try { await pending; }
+                catch (OperationCanceledException exception) when (deadline.IsCancellationRequested)
+                {
+                    SilentCatch.Note(exception, "Pull gate test cancelled its pending transport.");
+                }
+        }
     }
 
     [Fact]

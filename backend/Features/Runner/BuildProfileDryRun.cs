@@ -1,3 +1,5 @@
+using AgentStudio.Pipeline;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Runner;
 
@@ -9,7 +11,13 @@ public enum DryRunStepKind
 }
 
 /// <summary>One ordered command in the validation dry-run.</summary>
-public sealed record DryRunStep(DryRunStepKind Kind, string Command);
+public sealed record DryRunStep(DryRunStepKind Kind, string Command)
+{
+    public ProjectExecutionStage? Stage { get; init; }
+    public IReadOnlyDictionary<string, string>? Environment { get; init; }
+}
+
+internal sealed record ResolvedBuildProfileDryRun(VerifyPlan Verification, IReadOnlyList<DryRunStep> Steps);
 
 /// <summary>
 /// Pure planner (Slice P / ASS-1663) that turns a <see cref="BuildProfile"/> into
@@ -26,6 +34,34 @@ public sealed record DryRunStep(DryRunStepKind Kind, string Command);
 /// </summary>
 public static class BuildProfileDryRunPlanner
 {
+    internal static ResolvedBuildProfileDryRun Resolve(string repositoryPath, BuildProfile? profile)
+    {
+        var revision = VerifyCommandPlanner.ReadRevision(repositoryPath);
+        var plan = revision is null ? VerifyCommandPlanner.Plan(repositoryPath, profile)
+            : VerifyCommandPlanner.PlanAtRevision(repositoryPath, profile, revision);
+        if (plan.StageIssues.Count > 0) return new(plan, []);
+        if (plan.Source is not (VerifyPlan.SourceProjectDefinition or VerifyPlan.SourceBuildProfile))
+            return new(plan, Plan(profile));
+
+        var steps = new List<DryRunStep>();
+        if (plan.Prepare is { Length: > 0 } prepare)
+        {
+            var repositoryPrepare = plan.Source == VerifyPlan.SourceProjectDefinition;
+            steps.Add(new(DryRunStepKind.Install, repositoryPrepare ? $"bash -- '{prepare.Replace("'", "'\"'\"'")}'" : prepare)
+            {
+                Environment = repositoryPrepare ? plan.Environment : null,
+            });
+        }
+        foreach (var command in plan.Commands.Where(command => command.Kind == VerifyCommandKind.Build))
+            steps.Add(new(DryRunStepKind.Build, command.Command)
+            {
+                Stage = command.Stage,
+                Environment = command.Stage is not null || plan.Source == VerifyPlan.SourceProjectDefinition
+                    ? ProjectExecutionStagePolicy.MergeEnvironment(plan.Environment, command.Stage) : null,
+            });
+        return new(plan, steps);
+    }
+
     public static IReadOnlyList<DryRunStep> Plan(BuildProfile? profile)
     {
         var steps = new List<DryRunStep>();

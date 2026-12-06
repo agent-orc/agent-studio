@@ -20,6 +20,65 @@ commands:
     - bash scripts/npm-frontend.sh run test:ci
   lint:
     - bash scripts/npm-frontend.sh run lint
+# Stable gate stage IDs bind to the command lists above. Measurements for a
+# full test invocation and its declared shards share the named suite group.
+stages:
+  - id: solution-build
+    kind: build
+    command: dotnet build agent-taskboard.sln --no-restore
+  - id: release-build
+    kind: build
+    command: bash scripts/check-release-build.sh
+  - id: frontend-build
+    kind: build
+    command: bash scripts/npm-frontend.sh run build
+    memory: 16 GiB
+    environment:
+      GOMEMLIMIT: 8GiB
+  - id: tools-contract
+    kind: test
+    command: node tools/studio-op/tools-contract.mjs
+  - id: backend-tests
+    kind: test
+    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-routine
+  - id: backend-isolated-tests
+    kind: test
+    command: dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-isolated-routine
+  - id: runner-tests
+    kind: test
+    command: dotnet test runner.Tests/AgentRunner.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: runner-routine
+  - id: task-server-tests
+    kind: test
+    command: dotnet test task-server.Tests/TaskServer.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: task-server-routine
+  - id: orchestrator-engine-tests
+    kind: test
+    command: dotnet test orchestrator-engine.Tests/OrchestratorEngine.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: orchestrator-engine-routine
+  - id: frontend-tests
+    kind: test
+    command: bash scripts/npm-frontend.sh run test:ci
+  - id: frontend-lint
+    kind: lint
+    command: bash scripts/npm-frontend.sh run lint
 testSuites:
   # Base suite (AGT-3966): every merge-window run executes these after
   # commands.build (solution build, release build check, frontend build); a

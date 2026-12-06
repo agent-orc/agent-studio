@@ -13,6 +13,8 @@ using AgentStudio.Security;
 using SetStatusCommandIntervalRequest = AgentStudio.TaskServer.Contracts.SetStatusCommandIntervalRequest;
 using StatusCommandInterval = AgentStudio.TaskServer.Contracts.StatusCommandInterval;
 using AgentStudio.ExecutionPreparation;
+using ProjectCommandSet = AgentStudio.TaskServer.Contracts.ProjectCommandSet;
+using ProjectExecutionStagePolicy = AgentStudio.TaskServer.Contracts.ProjectExecutionStagePolicy;
 using ProjectDefinitionIssue = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssue;
 using ProjectDefinitionReader = AgentStudio.TaskServer.Contracts.ProjectDefinitionReader;
 using ProjectPreparationManifest = AgentStudio.TaskServer.Contracts.ProjectPreparationManifest;
@@ -1283,27 +1285,27 @@ public static class ProjectSettingsEndpoints
             if (project is null) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
 
             var profile = settings.Get(projectName).BuildProfile;
-            var gate = BuildProfileGate.Evaluate(profile);
             var repositoryPath = string.IsNullOrWhiteSpace(project.RepositoryPath)
                 ? project.RootPath
                 : project.RepositoryPath;
-            var verifyPlan = VerifyCommandPlanner.Plan(repositoryPath, profile);
-            var verifyDefinition = VerifyDefinitionPolicy.Inspect(repositoryPath, profile);
-            var repositoryDefinition = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
-            var contradictions = BuildProfileContradictionPolicy.Evaluate(
-                repositoryDefinition.IsValid ? repositoryDefinition.Definition : null,
-                profile);
+            var dryRun = BuildProfileDryRunPlanner.Resolve(repositoryPath, profile);
+            var verifyPlan = dryRun.Verification;
+            var gate = BuildProfileGate.Evaluate(profile, verifyPlan);
+            var verifyDefinition = VerifyDefinitionPolicy.Inspect(repositoryPath, profile, verifyPlan);
+            var contradictions = BuildProfileContradictionPolicy.Evaluate(verifyPlan.Definition, profile);
             return Results.Ok(new
             {
                 profile,
                 status = profile is null ? null : BuildProfileStatuses.Normalize(profile.Status),
                 pickupAllowed = gate.AllowsPickup,
                 gateReason = gate.Reason,
-                plannedDryRun = BuildProfileDryRunPlanner.Plan(profile),
+                plannedDryRun = dryRun.Steps,
                 gateApplicable = !verifyPlan.IsEmpty,
                 verifyPlan = new
                 {
                     source = verifyPlan.Source,
+                    revision = verifyPlan.Revision,
+                    stageIssues = verifyPlan.StageIssues,
                     commands = verifyPlan.Commands,
                 },
                 // AGT-3428: shown at setup, before any card reaches the merge.
@@ -1342,12 +1344,17 @@ public static class ProjectSettingsEndpoints
             var known = scanner.GetWatchPaths().Any(e => string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (!known) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
 
+            var stageIssues = ProjectExecutionStagePolicy.Validate(req.Stages ?? [],
+                new ProjectCommandSet(req.InstallCmd ?? "", req.BuildCmds ?? [], req.TestCmds ?? [], []));
+            if (stageIssues.Count > 0) return Results.BadRequest(new { error = "stage-invalid", issues = stageIssues });
+
             settings.SetBuildProfile(projectName, new BuildProfile
             {
                 Stack = req.Stack,
                 InstallCmd = req.InstallCmd,
                 BuildCmds = req.BuildCmds,
                 TestCmds = req.TestCmds,
+                Stages = req.Stages,
                 Lockfiles = req.Lockfiles,
                 InstallCoveredByLockfiles = req.InstallCoveredByLockfiles,
                 PreserveGlobs = req.PreserveGlobs,
@@ -1705,9 +1712,6 @@ public static class ProjectSettingsEndpoints
             var entry = scanner.GetWatchPaths().FirstOrDefault(e => string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (entry is null) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
 
-            if (settings.Get(projectName).BuildProfile is null)
-                return Results.BadRequest(new { error = "no build profile declared for this project" });
-
             var validationWorkspace = BuildProfileValidationWorkspace.Resolve(entry);
             if (validationWorkspace is null)
                 return Results.Conflict(new
@@ -1724,8 +1728,10 @@ public static class ProjectSettingsEndpoints
                 summary = result.Summary,
                 failedCommand = result.FailedCommand,
                 failureCode = result.FailureCode,
+                verification = result.Verification,
                 profile,
-                pickupAllowed = BuildProfileGate.AllowsAutoPickup(profile),
+                pickupAllowed = result.Verification is { } plan
+                    ? BuildProfileGate.Evaluate(profile, plan).AllowsPickup : BuildProfileGate.AllowsAutoPickup(profile),
             });
         }).RequireStudioRole(StudioRoles.Owner).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Preview);
 

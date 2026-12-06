@@ -3120,6 +3120,22 @@ comparison before Quality Studio's verdict contract can decide a review.
   `ReviewInfra / PreparationFailed` retry rebuilds the plan from the current
   registered source instead of inheriting the failed preparation layout; other
   infrastructure retries retain the frozen plan.
+- AGT-4714: repository `stages` bind stable IDs to existing build, test and
+  lint commands by kind and exact command text. The command lists still define
+  order and verification coverage. A declaration accepts `memory` in whole
+  MiB or GiB from 1 MiB to 1024 GiB, optional `maxPerHost` from 1 to 64 and
+  optional `timeoutSeconds` from 1 to 43200. Measured reservations require
+  `measuredFloor` within the startup reservation and `peakMarginPercent` from
+  0 to 100. `measurementGroup` can share compatible measurements among suite
+  invocations, including shards. Optional stage `environment` overrides the
+  project environment and is checked for reserved executor keys and secret
+  names before execution. The sanitized launch and cache bindings apply last.
+  A valid repository definition overrides the central build profile, including
+  its stage declarations. A missing repository definition can use the typed
+  central fallback. The build-profile dry run displays the selected commit,
+  commands, resources and validation issues. A malformed declaration fails
+  before preparation or verification. A legacy stage without a reservation
+  uses exclusive host-memory admission. See [gate host memory](../../operations/remote-hosts.md#gate-stage-memory-agt-4698).
 - AGT-2827: a project's build profile or a review pipeline-step edit only
   reaches a ReviewAttempt that is still queued (`Pending`, unclaimed) for that
   project - `AttemptAuthorityService.ReplanPendingReview`, driven by

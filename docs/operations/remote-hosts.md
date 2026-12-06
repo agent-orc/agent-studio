@@ -310,17 +310,30 @@ describes the planning and verdict rules.
 
 ### Gate stage memory (AGT-4698)
 
-SSH and pull gate workers share a host memory budget in addition to the gate
-slots. They use the lowest visible cgroup v2 memory limit or the host's
-`MemTotal`, reserving 10% for other memory use. Admission also checks
-`memory.current` for each constrained cgroup, allowing for reclaimable
-inactive file cache. A frontend production build reserves 16 GiB and receives
-`GOMEMLIMIT=8GiB`, a soft Go runtime memory limit inherited by esbuild.
-A .NET test stage initially reserves 16 GiB and uses the
-highest sampled process-tree RSS from successful runs of the same command
-once available, with 25% headroom and a 4 GiB minimum. Test shards share the
-suite's measured peak. Stages wait within their run budget for a memory lease and
-release it when the process tree finishes.
+Local, SSH and pull gate workers share memory and stage slot leases on their
+host. Memory capacity comes from the lowest visible cgroup v2 memory limit or
+the host's `MemTotal`, with 10% reserved for other memory use. Admission
+checks `memory.current` for constrained cgroups and allows for reclaimable
+inactive file cache. A stage without a reservation takes an exclusive memory
+lease. An effective reservation larger than the admissible capacity returns
+a typed capacity refusal without launching the stage.
+
+The gate resolves command bindings and stage declarations from the tested
+commit. Agent Studio's [repository profile](../../.agent-studio/project.yml)
+reserves 16 GiB for its frontend build and supplies `GOMEMLIMIT=8GiB` as a
+soft Go runtime target. Its declared .NET test stages reserve 16 GiB at startup.
+They use the highest sampled process-tree RSS after a successful run, with a
+25% margin and a 4 GiB floor. Named measurement groups associate suites and
+their shards. The host keeps peaks by project, stage or measurement group,
+exact workload revision and host capacity class. A declared `maxPerHost`
+limits concurrent processes for the project and stage across worker processes.
+
+Admission wait consumes the gate-run budget. Execution consumes both the
+remaining run budget and any declared stage budget. Gates release partial
+leases before retrying admission and release acquired leases on launch failure,
+completion or cancellation. The resource receipt includes the revision,
+stage ID, requested and charged bytes, source, admission wait, execution
+duration, peak RSS when available, budget and outcome.
 
 The worker watches the cgroup's `oom_kill` counter during each shell stage.
 A new kill during an active stage stops its process tree and records

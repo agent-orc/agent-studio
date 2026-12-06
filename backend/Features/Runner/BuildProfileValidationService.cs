@@ -1,3 +1,5 @@
+using AgentStudio.Pipeline;
+using AgentStudio.TaskServer.Contracts;
 using System.Diagnostics;
 using Microsoft.Extensions.Logging;
 
@@ -18,6 +20,9 @@ public sealed record BuildCommandResult(int ExitCode, string Output)
 public interface IBuildCommandRunner
 {
     Task<BuildCommandResult> RunAsync(string workingDir, string command, CancellationToken ct);
+
+    Task<BuildCommandResult> RunAsync(string workingDir, DryRunStep step, CancellationToken ct)
+        => RunAsync(workingDir, step.Command, ct);
 }
 
 /// <summary>
@@ -30,41 +35,76 @@ public sealed class ProcessBuildCommandRunner : IBuildCommandRunner
 {
     private const int MaxCapturedChars = 8000;
 
-    public async Task<BuildCommandResult> RunAsync(string workingDir, string command, CancellationToken ct)
+    public Task<BuildCommandResult> RunAsync(string workingDir, string command, CancellationToken ct)
+        => RunAsync(workingDir, new DryRunStep(DryRunStepKind.Build, command), ct);
+
+    public async Task<BuildCommandResult> RunAsync(string workingDir, DryRunStep step, CancellationToken ct)
     {
+        var command = step.Command;
+        using var envelope = step.Environment is { } environment ? new TestCommandEnvelope(environment) : null;
+        var invocation = envelope?.Launch(BashExecutable.Path, ["-c", command])
+            ?? (BashExecutable.Path, (IReadOnlyList<string>)["-lc", command]);
         var psi = new ProcessStartInfo
         {
-            FileName = BashExecutable.Path,
+            FileName = invocation.Item1,
             WorkingDirectory = workingDir,
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
             CreateNoWindow = true,
         };
-        psi.ArgumentList.Add("-lc");
-        psi.ArgumentList.Add(command);
+        foreach (var argument in invocation.Item2) psi.ArgumentList.Add(argument);
+        if (envelope is not null)
+        {
+            psi.Environment.Clear();
+            foreach (var (key, value) in envelope.Environment) psi.Environment[key] = value;
+            HostListenerEnvironment.RemoveFrom(psi.Environment);
+        }
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (step.Stage?.TimeoutSeconds is { } seconds) deadline.CancelAfter(TimeSpan.FromSeconds(seconds));
 
         using var proc = new Process { StartInfo = psi };
-        var sb = new System.Text.StringBuilder();
-        proc.OutputDataReceived += (_, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
-        proc.ErrorDataReceived += (_, e) => { if (e.Data != null) sb.AppendLine(e.Data); };
-
         try
         {
             proc.Start();
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
-            await proc.WaitForExitAsync(ct);
+            var stdout = ReadTailAsync(proc.StandardOutput, deadline.Token);
+            var stderr = ReadTailAsync(proc.StandardError, deadline.Token);
+            await proc.WaitForExitAsync(deadline.Token);
+            var output = await stdout + await stderr;
+            return new BuildCommandResult(proc.ExitCode,
+                output.Length > MaxCapturedChars ? output[^MaxCapturedChars..] : output);
+        }
+        catch (OperationCanceledException) when (deadline.IsCancellationRequested)
+        {
+            try { proc.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException exception)
+            {
+                SilentCatch.Note(exception, "Dry-run process exited before cancellation cleanup.");
+            }
+            await proc.WaitForExitAsync(CancellationToken.None);
+            ct.ThrowIfCancellationRequested();
+            return new BuildCommandResult(-1, $"Stage '{step.Stage?.Id}' exceeded its execution budget.")
+            {
+                FailureCode = "stage-timeout",
+            };
         }
         catch (Exception ex)
         {
             return new BuildCommandResult(-1, $"failed to launch '{command}': {ex.Message}");
         }
+    }
 
-        var output = sb.ToString();
-        if (output.Length > MaxCapturedChars)
-            output = output[^MaxCapturedChars..];
-        return new BuildCommandResult(proc.ExitCode, output);
+    private static async Task<string> ReadTailAsync(StreamReader reader, CancellationToken ct)
+    {
+        var tail = new System.Text.StringBuilder();
+        var buffer = new char[1024];
+        int count;
+        while ((count = await reader.ReadAsync(buffer, ct)) > 0)
+        {
+            tail.Append(buffer, 0, count);
+            if (tail.Length > MaxCapturedChars) tail.Remove(0, tail.Length - MaxCapturedChars);
+        }
+        return tail.ToString();
     }
 }
 
@@ -72,6 +112,7 @@ public sealed class ProcessBuildCommandRunner : IBuildCommandRunner
 public sealed record DryRunValidationResult(bool Green, string Status, string Summary, string? FailedCommand)
 {
     public string? FailureCode { get; init; }
+    public VerifyPlan? Verification { get; init; }
 }
 
 /// <summary>Resolves local validation only to a real project source workspace.</summary>
@@ -124,10 +165,22 @@ public sealed class BuildProfileValidationService
     public async Task<DryRunValidationResult> ValidateAsync(string projectName, string workingDir, CancellationToken ct)
     {
         var profile = _settings.Get(projectName).BuildProfile;
-        if (profile is null)
+        var resolved = BuildProfileDryRunPlanner.Resolve(workingDir, profile);
+        var plan = resolved.Verification;
+        if (plan.StageIssues.Count > 0)
+        {
+            var error = string.Join(" | ", plan.StageIssues.Select(issue => issue.Message));
+            if (profile is not null) _settings.MarkBuildProfileValidationFailed(projectName, error);
+            return new DryRunValidationResult(false, BuildProfileStatuses.ValidationFailed, error, null)
+            {
+                FailureCode = "stage-invalid",
+                Verification = plan,
+            };
+        }
+        if (profile is null && plan.Source != VerifyPlan.SourceProjectDefinition)
             return new DryRunValidationResult(false, BuildProfileStatuses.Declared, "no build profile declared", null);
 
-        var steps = BuildProfileDryRunPlanner.Plan(profile);
+        var steps = resolved.Steps;
         if (steps.Count == 0)
         {
             // Nothing to install/build is treated as trivially green - the project
@@ -146,7 +199,7 @@ public sealed class BuildProfileValidationService
         foreach (var step in steps)
         {
             ct.ThrowIfCancellationRequested();
-            var result = await _runner.RunAsync(workingDir, step.Command, ct);
+            var result = await _runner.RunAsync(workingDir, step, ct);
             _logger.LogInformation("Build-profile dry-run {Kind} `{Command}` exited {Code} for {Project}",
                 step.Kind, step.Command, result.ExitCode, projectName);
             if (!result.Succeeded)
@@ -158,7 +211,8 @@ public sealed class BuildProfileValidationService
                     projectName, sw.ElapsedMilliseconds, error);
                 return new DryRunValidationResult(false, BuildProfileStatuses.ValidationFailed, error, step.Command)
                 {
-                    FailureCode = result.FailureCode
+                    FailureCode = result.FailureCode,
+                    Verification = plan,
                 };
             }
         }
@@ -167,7 +221,7 @@ public sealed class BuildProfileValidationService
         _logger.LogInformation("Build-profile validation GREEN for {Project} after {Elapsed}ms ({Count} step(s)) -> pipeline-ready",
             projectName, sw.ElapsedMilliseconds, steps.Count);
         return new DryRunValidationResult(true, BuildProfileStatuses.PipelineReady,
-            $"{steps.Count} step(s) green in {sw.ElapsedMilliseconds}ms", null);
+            $"{steps.Count} step(s) green in {sw.ElapsedMilliseconds}ms", null) { Verification = plan };
     }
 
     private static string Tail(string? output)
