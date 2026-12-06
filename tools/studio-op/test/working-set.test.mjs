@@ -26,7 +26,7 @@ async function fixture(t) {
   let routePreview;
   const revisions = new Map();
   const leases = new Set();
-  const state = { cards, requests, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false };
+  const state = { cards, requests, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false, createAnswer: 'keyed', warming: 0 };
   const refusal = 'Completion refused: ' + 'The delivery has not reached the integration branch. '.repeat(20) + 'Final refusal detail.';
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -39,6 +39,7 @@ async function fixture(t) {
     if (req.headers.authorization !== `Bearer ${token}`) return send(401, { error: 'unauthenticated' });
     const routeRequests = '/api/projects/Demo/operator-admission/route-change/requests';
     if (route === routeRequests && req.method === 'POST') {
+      if (state.refuseRoute) return send(409, { error: 'host-route-unsupported' });
       routePreview = {
         request: { id: 'preview-1', target: body.target, expiresAt: '2026-11-28T00:00:00Z',
           route: { cli: body.cli, model: body.model, thinking: body.thinking, pin: body.pin },
@@ -94,14 +95,17 @@ async function fixture(t) {
       const card = { key, id: `created-${cards.size}`, projectName: 'Demo', state: body.targetState,
         title: body.title, mode: body.mode, cliType: body.cliType, model: body.model, thinkingLevel: body.thinkingLevel, references: {} };
       cards.set(key, card);
-      return send(200, { id: card.id, taskKey: key });
+      // An older Studio answers the folder id and routing only (AGT-4742).
+      return send(200, state.createAnswer === 'id-only' ? { id: card.id, routing: null } : { id: card.id, taskKey: key });
     }
     const match = route.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
     if (match) {
       const key = decodeURIComponent(match[1]);
-      const card = cards.get(key);
+      // The task routes accept a folder id as well as a key.
+      const card = cards.get(key) ?? [...cards.values()].find(item => item.id === key);
       const suffix = match[2] ?? '';
       if (!card) return send(404, { error: 'not-found' });
+      if (req.method === 'GET' && !suffix && state.warming > 0) { state.warming--; return send(202, { reason: 'task-index-warming' }); }
       if (req.method === 'GET' && !suffix) return send(200, { info: card });
       if (req.method === 'GET' && suffix === '/review-projection') return send(200, reviewProjection());
       const revision = revisions.get(key) ?? 1;
@@ -125,7 +129,8 @@ async function fixture(t) {
       }
       if (suffix === '/continue') { card.state = '2-ready'; return send(202, { status: 'queued' }); }
       if (suffix === '/references') card.references = body;
-      if (suffix === '/model') card.model = body.model;
+      // Like SetJobModel, the model route also takes an explicit thinking level.
+      if (suffix === '/model') { card.model = body.model; if (body.thinkingLevel) card.thinkingLevel = body.thinkingLevel; }
       if (suffix === '/cli-type') card.cliType = body.cliType;
       if (suffix === '/thinking-level') card.thinkingLevel = body.thinkingLevel;
       return send(200, { updated: true, echoed: token });
@@ -287,6 +292,62 @@ test('bulk create validates local references and cycles before any writes and re
   const partial = await f.run(['create', file]);
   assert.equal(partial.code, 4); assert.equal(partial.data.answer.created[0].key, 'DEMO-6');
   assert.equal(f.cards.get('DEMO-6').state, '0-backlog');
+});
+
+for (const createAnswer of ['id-only', 'keyed']) test(`bulk create with a ${createAnswer} create answer ends with keyed cards, edges and file order in Ready`, async t => {
+  const f = await fixture(t);
+  f.state.createAnswer = createAnswer;
+  f.state.warming = createAnswer === 'id-only' ? 1 : 0;
+  const file = path.join(f.home, 'pair.json');
+  fs.writeFileSync(file, JSON.stringify([
+    { id: 'parser', title: 'Parser', project: 'Demo', type: 'feature', level: 'high', cli: 'claude', model: 'demo-model' },
+    { id: 'consumer', title: 'Consumer', project: 'Demo', dependsOn: ['parser'] },
+  ]));
+  const output = await f.run(['create', file]);
+  assert.equal(output.code, 0, output.stdout + output.stderr);
+  assert.deepEqual(output.data.cards.map(card => [card.localId, card.key]), [['parser', 'DEMO-6'], ['consumer', 'DEMO-7']]);
+  assert.deepEqual(f.cards.get('DEMO-7').references.dependsOn, ['DEMO-6']);
+  const ready = [...f.cards.values()].filter(card => card.state === '2-ready').sort((a, b) => a.order - b.order).map(card => card.key);
+  assert.deepEqual(ready.slice(0, 2), ['DEMO-6', 'DEMO-7']);
+  const parser = f.cards.get('DEMO-6');
+  assert.deepEqual([parser.cliType, parser.model, parser.thinkingLevel], ['claude', 'demo-model', 'high']);
+  const created = f.requests.find(req => req.route === '/api/tasks/' && req.method === 'POST');
+  assert.equal(created.body.taskType, 'feature');
+  const writes = f.requests.filter(req => req.method !== 'GET' && /^\/api\/tasks\/[^/]+\//.test(req.route));
+  assert.ok(writes.every(req => /\/api\/tasks\/DEMO-[67]\//.test(req.route)), 'every follow-up write addresses the stable key');
+  assert.equal(f.requests.some(req => req.method === 'GET' && req.route === '/api/tasks/created-5'), createAnswer === 'id-only');
+  const single = await f.run(['create', '--project', 'Demo', '--title', 'Single'], { json: false });
+  assert.equal(single.code, 0, single.stderr);
+  assert.match(single.stdout, /^Created DEMO-8 in 0-backlog of Demo\./);
+});
+
+test('bulk create refuses an unknown type or CLI before any write', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'invalid.json');
+  for (const card of [{ type: 'story' }, { cli: 'gpt' }]) {
+    fs.writeFileSync(file, JSON.stringify([{ title: 'A', project: 'Demo', ...card }]));
+    const output = await f.run(['create', file]);
+    assert.equal(output.code, 2); assert.equal(output.data.error, 'invalid-card');
+  }
+  assert.equal(f.requests.length, 0);
+});
+
+test('reroute changes CLI, model and level of a Ready card; a refused route preview names reroute', async t => {
+  const f = await fixture(t);
+  const output = await f.run(['reroute', 'claude', 'claude-opus-5-5', 'high', 'DEMO-5', '--project', 'Demo']);
+  assert.equal(output.code, 0, output.stdout + output.stderr);
+  const card = f.cards.get('DEMO-5');
+  assert.deepEqual([card.cliType, card.model, card.thinkingLevel], ['claude', 'claude-opus-5-5', 'high']);
+  const writes = f.requests.filter(req => req.method === 'PUT').map(req => [req.route, req.query, req.body]);
+  assert.deepEqual(writes, [['/api/tasks/DEMO-5/cli-type', '?project=Demo', { cliType: 'claude' }],
+    ['/api/tasks/DEMO-5/model', '?project=Demo', { model: 'claude-opus-5-5', thinkingLevel: 'high' }]]);
+  assert.equal((await f.run(['reroute', 'gpt', 'm', 'high', 'DEMO-5'])).code, 2);
+
+  f.state.refuseRoute = true;
+  const refused = await f.run(['route', 'claude', 'claude-opus-5-5', 'high', 'DEMO-5', '--project', 'Demo', '--host', 'runner-01'], { json: false });
+  assert.equal(refused.code, 4);
+  assert.match(refused.stderr, /host-route-unsupported/);
+  assert.match(refused.stderr, /studio-op reroute claude claude-opus-5-5 high DEMO-5 --project "Demo"/);
 });
 
 test('origin and token configuration support env, explicit file, and config-relative file without writing tokens', async t => {

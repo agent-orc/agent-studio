@@ -20,7 +20,7 @@ length before binding. The socket has mode 0600 and its directory has mode 0700.
 Setup, the command-to-route table and the stable exit codes:
 [docs/operations/setup/studio-op.md](../../docs/operations/setup/studio-op.md).
 Board scripts use `snap`, `card`, `ready`, `deps`, `continue`, `move`, `top`,
-`route`, `depends`, `accept`, `accept-with-reason`, `create FILE`, `quota`,
+`route`, `reroute`, `depends`, `accept`, `accept-with-reason`, `create FILE`, `quota`,
 `why`, `watch`, `get`, `post` and `put`. Each supports `--json`; `watch` emits
 NDJSON. Board API refusals return 4, missing cards 3, success 0. The existing
 decision-event watcher is `watch --decisions`.

@@ -141,11 +141,12 @@ and its reason on stderr. Bulk writes stop at the first failure and report
 | `continue KEY FILE [LEVEL] [CLI] [MODEL]` | Read the file and submit a round. Also accepts the existing `--prompt-file`, `--thinking`, `--cli` and `--model` options. Reports the actual server status: queued to Ready, started, or saved. |
 | `move LANE KEY...` | Move cards sequentially. Lane names such as `ready` and full states such as `2-ready` work. The existing `move KEY LANE` spelling also works. Use `accept` for completion. |
 | `top KEY...` | Promote cards to the front of Ready in the given order, using individually fenced moves with `targetIndex: 0`. |
-| `route CLI MODEL LEVEL KEY --host HOST --project PROJECT` | Preview a single atomic card route change for Owner confirmation. |
+| `route CLI MODEL LEVEL KEY --host HOST --project PROJECT` | Preview an Owner-confirmed card route pinned to one host; it changes nothing until `routing apply` and the Owner's approval. The host must report the CLI and model as ready for coding in the project, otherwise Studio answers `host-route-unsupported`. To simply change a card's route, use `reroute`. See [Routing](#routing). |
+| `reroute CLI MODEL LEVEL KEY... [--project NAME]` | Change the CLI, model and reasoning level of unclaimed cards (for example in Backlog or Ready) with two fenced writes per card: `PUT /api/tasks/{card}/cli-type`, then `PUT /api/tasks/{card}/model` with the level. Studio refuses a claimed card with 409. |
 | `depends KEY [DEP...]` | Replace dependencies, preserving the other reference relations; no DEP clears the list. |
 | `accept KEY...` | Apply the green-evidence check below, then request completion. An existing card with red or missing review evidence returns `accept-refused` and exits 4. |
 | `accept-with-reason KEY "reason"` | Submit `operatorOverride: true` and the written reason to the completion route. The server decides authority and may refuse, including when Owner approval is required. |
-| `create FILE` | Create the JSON array below in Backlog, resolve local ids to stable keys, set all dependencies, then promote and order each project's cards in Ready. |
+| `create FILE` | Create the JSON array below in Backlog, resolve local ids to stable keys, set all dependencies, then promote and order each project's cards in Ready. Prints `localId -> KEY Ready` per card. |
 | `quota` | Per-subscription window used percent, reset time and reading status from `/api/operator/capacity` (also available as cached readings to project-scoped tokens). Missing readings stay unknown. |
 | `why KEY [--project NAME]` | Show every published dependency, dispatch-rule and quota blocker plus exhausted project coding slots. Uses `/api/operator/coding-capacity`; no blocker is reported as an unexplained wait, not a promise to dispatch. |
 | `watch [--interval SECONDS] [--timeout SECONDS]` | Continuously poll board and batch snapshots for lane changes, new escalations and newly red batch or member gates. The default interval is 2 seconds. Ctrl-C or timeout releases the watcher lease and local lock and exits 0. |
@@ -157,8 +158,20 @@ and its resolved storage path, never the repository path. Input `id` values
 are local labels and are not sent as storage slugs. If omitted, the local id
 is the card's one-based position as a string.
 
-`create` validates duplicate ids, unknown local dependencies and cycles before
-any mutation. It is not a transaction: on failure it prints every `created`
+Each card's `title`, `project`, `mode`, `type` (`bug`, `feature` or `chore`,
+default `chore`), `level`, `cli`, `model` and `prompt` go to the create route
+as `title`, the project's watch path, `mode`, `taskType`, `thinkingLevel`,
+`cliType` and `agent`, `model` and `promptMarkdown`. A given `model` and
+`level` are stored as explicit choices. Without `model`, Studio recommends one
+and may substitute a quota fallback route.
+
+`create` takes each card's stable key from the create answer's `taskKey`. A
+Studio older than AGT-4742 answers only `{id, routing}`; then `create` reads
+`GET /api/tasks/{id}?project=<name>` and uses `info.key`. Single
+`create --project ... --title ...` resolves and prints the key the same way.
+
+`create` validates duplicate ids, unknown local dependencies, cycles, `type`
+and `cli` before any mutation. It is not a transaction: on failure it prints every `created`
 key and a recovery note. Inspect those keys before retrying, since retrying
 the whole file would create duplicates. All dependency writes finish before
 the first promotion to Ready. File order is preserved within each project.
@@ -210,8 +223,19 @@ studio-op ready
 studio-op deps ready
 ```
 
-The response maps `parser` and `consumer` to their generated stable keys.
-The second card's dependency is stored before either card reaches Ready.
+The response maps `parser` and `consumer` to their generated stable keys,
+for example:
+
+```json
+{ "ok": true, "command": "create", "cards": [
+  { "localId": "parser", "key": "DEMO-41", "project": "Demo App" },
+  { "localId": "consumer", "key": "DEMO-42", "project": "Demo App" } ] }
+```
+
+Without `--json` the same result reads `parser -> DEMO-41 Ready` and
+`consumer -> DEMO-42 Ready`. The second card's dependency is stored before
+either card reaches Ready, and `DEMO-41` stands before `DEMO-42` at the front
+of Ready.
 
 **3. Send a review follow-up and monitor it.** Put the requested change in
 `follow-up.md`, then queue it and inspect its eventual acceptance:
@@ -253,7 +277,7 @@ The existing advanced operator commands remain available:
 | `continue <card> --prompt-file <f> [--mode continue\|steer\|extend] [--reason] [--base-ref] [--model] [--cli] [--thinking]` | `POST /api/tasks/{card}/attention`, `POST /api/tasks/{card}/continue` | Studio starts from the card's latest result ref and returns it as `base`. |
 | `move <card> <lane> [--run-intent revoke\|steer]` | `.../attention`, `POST /api/tasks/{card}/move` | Refuses the accepted lanes with `use-accept`. |
 | `accept <card> [--reason <text>]` | `GET /api/tasks/{card}`, `GET .../review-projection`, `.../attention`, `.../move`, `POST /api/operator/log` | See [Accept](#accept). |
-| `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type] [--cli]` | `GET /api/watch-paths`, `POST /api/tasks/` | `--ready` creates in `2-ready`, otherwise `0-backlog`. |
+| `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type] [--cli]` | `GET /api/watch-paths`, `POST /api/tasks/`, on an older Studio `GET /api/tasks/{id}` | `--ready` creates in `2-ready`, otherwise `0-backlog`. Prints the card key, from `taskKey` or the detail's `info.key`. |
 | `title <card> <title>` | `.../attention`, `PUT /api/tasks/{card}/title` | |
 | `capacity` | `GET /api/operator/capacity` | |
 | `backups` | `GET /api/operator/backups` | Installation backup state and warnings (AGT-3574); the off-host target and key fingerprints are shown only with installation-wide operate permission, and host paths in error text read `<path>` without it (AGT-3737). |
@@ -427,8 +451,34 @@ The Dossier routes review model changes through central model selection
 /api/model-selection/policy/consumers/{consumer}`) is an installation-wide
 setting and stays with the Owner. For one future review aspect, use
 `studio-op routing set-step --step <id> --cli <cli> --model <model> --thinking <level> --host <runner> --project <project>`.
-For an unclaimed card, use
+For an Owner-confirmed route of an unclaimed card pinned to one host, use
 `studio-op route <cli> <model> <level> <card> --host <runner> --project <project>`.
+That preview needs a host whose fresh capability report accepts the CLI and
+model for coding in the project (and, for a project that runs remotely, a host
+assigned to it). Any other host id answers `host-route-unsupported`, which is
+what a plain CLI or model change of a Ready card ran into on 6 December 2026.
+
+To change the CLI, model and reasoning level of an unclaimed card without a
+host pin or Owner confirmation, for example a Ready card that should run on
+Claude Code instead of Codex, use `reroute`:
+
+```sh
+studio-op reroute claude claude-opus-5-5 high AGT-4740 --project "Agent Studio"
+studio-op card AGT-4740 --project "Agent Studio"
+```
+
+It is the same as these fenced raw writes, in this order (the CLI first, so
+the model is checked against the new CLI):
+
+```sh
+studio-op put '/api/tasks/AGT-4740/cli-type?project=Agent%20Studio' '{"cliType":"claude"}'
+studio-op put '/api/tasks/AGT-4740/model?project=Agent%20Studio' '{"model":"claude-opus-5-5","thinkingLevel":"high"}'
+```
+
+`PUT /api/tasks/{card}/thinking-level` with `{"thinkingLevel":"high"}` changes
+the level alone. Studio refuses these writes with 409 once a run has claimed
+the card. A failed `reroute` reports the completed cards; running it again is
+safe because each write sets the same values.
 
 From an operator session, run `studio-op routing apply <request> --project <project>`
 to open a confirmation in Needs you. After the Owner approves it, repeat the command with

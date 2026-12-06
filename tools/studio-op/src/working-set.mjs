@@ -1,7 +1,7 @@
 // The board-oriented operator commands share the existing client and write fence.
 import fs from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
-import { cardWrite, previewRoute, readCard, watchPathFor } from './commands.mjs';
+import { CLI_TYPES, cardWrite, createdKey, previewRoute, readCard, watchPathFor } from './commands.mjs';
 import { usage, positiveInteger } from './args.mjs';
 import { OperationError } from './studio.mjs';
 import { acquireLocalLock } from './watch.mjs';
@@ -119,6 +119,11 @@ function validateCards(input) {
       throw usage('invalid-card', `Card ${index + 1} needs a title and project.`);
     card.localId = card.id ?? String(index + 1);
     if (typeof card.localId !== 'string' || byId.has(card.localId)) throw usage('invalid-local-id', 'Card local ids must be unique strings.');
+    // The server stores an unknown type as chore; refuse it before any card exists.
+    if (card.type !== undefined && !['bug', 'feature', 'chore'].includes(card.type))
+      throw usage('invalid-card', `${card.localId}: type must be bug, feature or chore.`);
+    if (card.cli !== undefined && !CLI_TYPES.includes(card.cli))
+      throw usage('invalid-card', `${card.localId}: cli must be ${CLI_TYPES.join(', ')}.`);
     if (card.dependsOn !== undefined && (!Array.isArray(card.dependsOn) || card.dependsOn.some(key => typeof key !== 'string')))
       throw usage('invalid-dependencies', `${card.localId}: dependsOn must be an array of local ids.`);
     byId.set(card.localId, card);
@@ -152,8 +157,13 @@ async function createCards(ctx, file) {
         cliType: card.cli, agent: card.cli, model: card.model, promptMarkdown: card.prompt,
         creationSource: 'operator-agent', createdBy: 'studio-op',
       } });
-      const key = answer.taskKey ?? answer.key;
-      if (!key) throw new OperationError('created-key-missing', 'The create response has no stable task key; created cards remain in Backlog.', { body: { answer } });
+      let key;
+      try { key = await createdKey(ctx, answer, projects.get(card.project).name); }
+      catch (error) {
+        if (error instanceof OperationError) error.body = { ...(error.body ?? {}), createdId: answer?.id };
+        throw error;
+      }
+      if (!key) throw new OperationError('created-key-missing', `Card ${answer?.id ?? card.localId} was created, but neither the create response nor its detail names a stable task key; created cards remain in Backlog.`, { body: { answer } });
       created.push({ localId: card.localId, key, project: projects.get(card.project).name });
     }
     const keys = new Map(created.map(item => [item.localId, item.key]));
@@ -340,14 +350,33 @@ export function workingSetCommands(existing) {
         return batch(keys, key => existing.move.run(ctx, [key, lane], options).then(answer => answer.data));
       } },
     top: command('top KEY...: put cards first in Ready in the given order.', (ctx, keys, options) => top(ctx, keys, options.project), { project: 'string' }),
-    route: command('route CLI MODEL LEVEL KEY: preview a scoped card route.', async (ctx, args, options) => {
+    route: command('route CLI MODEL LEVEL KEY: preview an Owner-confirmed card route pinned to one host.', async (ctx, args, options) => {
       const [cli, model, thinking, target] = args;
       if (args.length !== 4 || !options.project || !options.host)
         throw usage('missing-argument', 'route CLI MODEL LEVEL KEY --project PROJECT --host HOST');
-      return previewRoute(ctx, options.project, {
-        kind: 'card', target, cli, model, thinking, pin: options.pinMode ?? 'preference', host: options.host,
-      });
+      try {
+        return await previewRoute(ctx, options.project, {
+          kind: 'card', target, cli, model, thinking, pin: options.pinMode ?? 'preference', host: options.host,
+        });
+      } catch (error) {
+        // The preview needs a host that reports this CLI and model as ready; it is not the plain route edit.
+        if (error instanceof OperationError && error.code === 'host-route-unsupported')
+          error.message += `. route previews an Owner-confirmed route on host ${options.host}, which must report ${cli}/${model} as ready for coding in ${options.project}. To change the route of an unclaimed card, run studio-op reroute ${cli} ${model} ${thinking} ${target} --project "${options.project}".`;
+        throw error;
+      }
     }, { project: 'string', host: 'string', pinMode: 'string' }),
+    reroute: command('reroute CLI MODEL LEVEL KEY...: change the CLI, model and level of unclaimed cards.', async (ctx, args, options) => {
+      const [cli, model, thinking, ...keys] = args;
+      if (args.length < 4) throw usage('missing-argument', 'reroute CLI MODEL LEVEL KEY...');
+      if (!CLI_TYPES.includes(cli)) throw usage('invalid-option', `CLI must be ${CLI_TYPES.join(', ')}.`);
+      // The CLI write first, so the model write is normalized against the new CLI. Both writes are idempotent.
+      const answer = await batch(keys, async key => ({
+        cli: await cardWrite(ctx, key, options.project, 'PUT', '/cli-type', { cliType: cli }),
+        model: await cardWrite(ctx, key, options.project, 'PUT', '/model', { model, thinkingLevel: thinking }),
+      }));
+      answer.text = keys.map(key => `${key} ${cli}/${model}/${thinking}`).join('\n');
+      return answer;
+    }, { project: 'string' }),
     depends: command('depends KEY DEP...: replace dependencies and preserve other relations.', async (ctx, [key, ...deps], options) => {
       needKeys([key]);
       const answer = await dependencies(ctx, key, deps, options.project);

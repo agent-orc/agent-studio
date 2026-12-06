@@ -14,7 +14,7 @@ const enc = encodeURIComponent;
 const MAX_TEXT_BYTES = 256 * 1024;
 const LOG_KINDS = ['observed', 'decided', 'did', 'handoff'];
 const CONTINUE_MODES = ['continue', 'steer', 'extend'];
-const CLI_TYPES = ['claude', 'codex', 'copilot', 'gemini'];
+export const CLI_TYPES = ['claude', 'codex', 'copilot', 'gemini'];
 const PREFLIGHTS = ['restart', 'deploy'];
 // Acceptance is its own operation (OA-D5), and archiving stays with the Owner.
 const ACCEPTED_LANES = ['6-completed', '7-archive', '5-completed', 'completed', 'done', 'accepted', 'rejected', 'archived'];
@@ -93,6 +93,18 @@ export async function readCard(ctx, card, project) {
     if (answer.status >= 200 && answer.status < 300) return answer.body?.info ?? answer.body;
     throw failure('GET', cardPath(card), answer);
   }
+}
+
+/**
+ * The stable key of a card the create route just made. Studio answers
+ * `taskKey` beside the folder id; an older Studio answers `{id, routing}`
+ * only, so the key is read from the card detail by that id.
+ */
+export async function createdKey(ctx, answer, project) {
+  const key = answer?.taskKey ?? answer?.key;
+  if (key) return key;
+  if (!answer?.id) return null;
+  return (await readCard(ctx, answer.id, project))?.key ?? null;
 }
 
 export async function watchPathFor(ctx, project) {
@@ -354,8 +366,15 @@ export const COMMANDS = {
         targetState: options.ready ? '2-ready' : '0-backlog', promptMarkdown: prompt, taskType: options.type ?? 'chore',
         ...(options.cli ? { agent: options.cli, cliType: options.cli } : {}),
         creationSource: 'operator-agent', createdBy: 'studio-op' } });
-      return { data: { project: target.name, lane: options.ready ? '2-ready' : '0-backlog', answer },
-        text: `Created ${answer?.taskKey ?? answer?.key ?? answer?.id ?? 'card'} in ${options.ready ? '2-ready' : '0-backlog'} of ${target.name}.` };
+      // The card exists now; a failed key read must not suggest a retry that duplicates it.
+      let key = null;
+      try { key = await createdKey(ctx, answer, target.name); }
+      catch (error) {
+        if (!(error instanceof OperationError)) throw error;
+        ctx.output.note(`Created ${answer?.id}, but its key could not be read (${error.code}).`);
+      }
+      return { data: { project: target.name, lane: options.ready ? '2-ready' : '0-backlog', key, answer },
+        text: `Created ${key ?? answer?.id ?? 'card'} in ${options.ready ? '2-ready' : '0-backlog'} of ${target.name}.` };
     },
   },
 

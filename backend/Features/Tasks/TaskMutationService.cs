@@ -2517,6 +2517,10 @@ public partial class TaskMutationService
         WatchPathEntry destination)
         => CreateJob(request, initialReferences: null, declaration: declaration, destination: destination);
 
+    /// <summary>The stable key a create wrote to task.json, for the create answer.</summary>
+    internal string? CreatedTaskKey(string jobId, WatchPathEntry destination)
+        => _scanner.FindPublishedJob(jobId, destination.Path)?.Key;
+
     internal string? CreateReviewGapFollowUp(CreateTaskRequest request)
         => CreateJob(request, initialReferences: null, createExactReviewGap: true);
 
