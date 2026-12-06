@@ -75,7 +75,7 @@ public sealed class AccessSecurityTests : IDisposable
     [Fact]
     public void Bootstrap_password_session_and_runner_secrets_are_hashed_at_rest()
     {
-        var (store, _, _) = NewStore();
+        var (store, _, _) = NewStore(productionHash: true);
         var password = "correct horse battery staple!";
         var owner = store.Bootstrap(new BootstrapRequest("first.owner", password, "First Owner"));
         var enrollment = store.CreateEnrollment(new RunnerEnrollmentRequest("build-runner-01", null, null, null));
@@ -88,6 +88,10 @@ public sealed class AccessSecurityTests : IDisposable
         Assert.DoesNotContain(enrollment.Code, persisted);
         Assert.DoesNotContain(runner.Secret, persisted);
         Assert.Contains("pbkdf2-sha512$600000$", persisted);
+        // Keep a round trip through the production default hasher and real verifier.
+        Assert.Equal(owner.User.Id, store.Login("first.owner", password, "at-rest-owner").User.Id);
+        Assert.Equal(401, Assert.Throws<SecurityOperationException>(() =>
+            store.Login("first.owner", password + "-wrong", "at-rest-wrong")).Status);
         Assert.NotNull(store.AuthenticateSession(owner.SessionToken));
         Assert.NotNull(store.AuthenticateRunner(runner.Secret));
     }
@@ -822,8 +826,11 @@ public sealed class AccessSecurityTests : IDisposable
     }
 
     private (AccessSecurityStore Store, IConfiguration Configuration, MutableTimeProvider Clock) NewStore(
-        Dictionary<string, string?>? overrides = null, Func<string, string, bool>? verifyPassword = null)
+        Dictionary<string, string?>? overrides = null, Func<string, string, bool>? verifyPassword = null,
+        bool productionHash = false)
     {
+        // State files stay atomic; these cases do not simulate power loss.
+        AgentStudio.Persistence.AtomicJsonFileWriter.SuspendDiskFlushForTests();
         Directory.CreateDirectory(_root);
         var values = new Dictionary<string, string?>
         {
@@ -834,7 +841,9 @@ public sealed class AccessSecurityTests : IDisposable
         var config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
         var clock = new MutableTimeProvider(DateTimeOffset.Parse("2026-07-13T12:00:00Z"));
         return (new AccessSecurityStore(config, NullLogger<AccessSecurityStore>.Instance, clock,
-            verifyPassword ?? PasswordSecretHasher.VerifyPassword), config, clock);
+            // State and authorization cases still use the real verifier. The at-rest case keeps production cost.
+            verifyPassword ?? PasswordSecretHasher.VerifyPassword,
+            productionHash ? null : LowCostPasswordHashes.Hash), config, clock);
     }
 
     private static async Task<(DefaultHttpContext Context, BoolBox Called)> Invoke(

@@ -309,6 +309,7 @@ public sealed class BoardSourceIntegrationTests : IDisposable
                     ["WatchPaths:0:Path"] = _watchPath,
                     ["WatchPaths:0:RootPath"] = _watchPath,
                     ["TaskIndexCache:SafetyTtlSeconds"] = "3600",
+                    ["TaskIndexCache:RefreshCoalesceMilliseconds"] = "0",
                     ["GitStateIndex:SweepIntervalSeconds"] = "3600",
                     ["GitStateIndex:MaxRetries"] = "0",
                     [BoardSourceSetting.SectionKey] = source,
