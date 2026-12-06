@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 
 using AgentStudio.Cli;
+using AgentStudio.Pipeline;
 using AgentStudio.Projects;
 using AgentStudio.Runner;
 
@@ -80,7 +81,8 @@ public sealed class BoardReadSignatureSource(
     AutoReviewPostProcessingQueue reviewQueue,
     AttemptAuthorityService attemptAuthority,
     IConfiguration configuration,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    DeliveryIntegrationQueueBoard? integrationQueue = null)
 {
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
 
@@ -246,6 +248,9 @@ public sealed class BoardReadSignatureSource(
             if (job.State == TaskStates.AutoReview)
             {
                 hash.Add(reviewQueue.PositionOf(job.ProjectName, job.Id));
+                var deliveryPosition = integrationQueue?.PositionOf(job.ProjectName, job.Id);
+                hash.Add(deliveryPosition?.IsHeld);
+                hash.Add(deliveryPosition?.Describe(), StringComparer.Ordinal);
                 // AGT-3094: the queue line names the review's lease holder or
                 // its terminal outcome, which change without the position
                 // moving. Fold exactly the snapshot fields the mapper reads.
