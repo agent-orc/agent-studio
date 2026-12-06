@@ -3120,6 +3120,11 @@ comparison before Quality Studio's verdict contract can decide a review.
   `ReviewInfra / PreparationFailed` retry rebuilds the plan from the current
   registered source instead of inheriting the failed preparation layout; other
   infrastructure retries retain the frozen plan.
+- AGT-4720: gates and build-profile dry runs read stage declarations at the
+  pinned commit. Command lists retain command order and verification coverage.
+  [Stage fields and precedence](../../operations/setup/onboard-a-project.md#declare-gate-stage-resources)
+  and [host admission and receipts](../../operations/remote-hosts.md#gate-stage-memory-agt-4698)
+  describe the contract and the central fallback retained during rollout.
 - AGT-2827: a project's build profile or a review pipeline-step edit only
   reaches a ReviewAttempt that is still queued (`Pending`, unclaimed) for that
   project - `AttemptAuthorityService.ReplanPendingReview`, driven by

@@ -384,10 +384,13 @@ public static class IntegrationGateReceipts
             (result.BackendGuards is { } guards
                 ? "--- backend-guards.json ---\n" + System.Text.Json.JsonSerializer.Serialize(guards) + "\n"
                 : "") +
+            (result.ProjectDefinitionIssues.Count > 0
+                ? "--- project-definition-issues.json ---\n" + System.Text.Json.JsonSerializer.Serialize(result.ProjectDefinitionIssues) + "\n"
+                : "") +
             "--- resource-evidence.json ---\n" +
             System.Text.Json.JsonSerializer.Serialize(result.Processes.Select(process => new
             {
-                process.Command, process.Phase, process.Resources, process.OriginalBudgetMs,
+                process.Command, process.Phase, process.Stage, process.Resources, process.OriginalBudgetMs,
                 process.BudgetExtension, process.ViolatedBudget, process.FailedTestsObserved,
             }), new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n" +
             SlowTestReport(result) +

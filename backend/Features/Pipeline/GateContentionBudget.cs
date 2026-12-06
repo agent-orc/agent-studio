@@ -27,6 +27,8 @@ internal sealed class GateContentionBudget(TimeSpan originalLimit)
     private bool _failedTestsObserved;
     private GateBudgetExtensionEvidence? _extension;
 
+    internal GateStageContext? Stages { get; init; }
+
     internal TimeSpan OriginalLimit { get; } = originalLimit;
     internal TimeSpan Limit { get { lock (_sync) return _limit; } }
     internal bool FailedTestsObserved

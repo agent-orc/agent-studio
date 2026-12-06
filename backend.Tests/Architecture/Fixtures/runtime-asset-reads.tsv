@@ -15,6 +15,7 @@
 .agent-studio/project.yml	GitBlob	backend/Features/Deploy/Runbooks/RunbookService.cs:ReadDefinition	GetFileAtCommit
 .agent-studio/project.yml	GitBlob	backend/Features/Git/GitService.cs:IsVerificationNeutralCommit	GetFileAtCommit
 .agent-studio/project.yml	GitBlob	backend/Features/Pipeline/GateSharding/ShardedRemoteGateTransport.cs:SubjectSuitesAsync	"show"
+.agent-studio/project.yml	GitBlob	backend/Features/Pipeline/VerifyCommandPlanner.cs:PlanAtRevision	"cat-file"
 .agent-studio/project.yml	GitBlob	backend/Features/Projects/ProjectEnvironmentService.cs:DeclarationsAtCommit	GetFileAtCommit
 .agent-studio/project.yml	GitBlob	backend/Features/Projects/ProjectSettingsEndpoints.cs:ReadExecutionDefinitionAtBranchTip	GetFileAtCommit
 .agent-studio/project.yml	GitBlob	backend/Features/Publishing/ProjectReleaseExecution.cs:Execute	"show"

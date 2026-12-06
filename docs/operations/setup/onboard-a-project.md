@@ -283,6 +283,53 @@ grace run. A matching green local validation or remote Review clears the flag;
 if all three runs are consumed first, the build-profile gate blocks further
 pickup and surfaces that reason on Ready cards and the workspace banner.
 
+### Declare gate-stage resources
+
+In `.agent-studio/project.yml`, the optional top-level `stages` list binds
+stable stage IDs to verification commands. The existing `commands` lists
+continue to determine what runs and in what order. Preparation is outside
+this schema.
+
+| Field | Contract |
+|---|---|
+| `id` | Required and unique. Use 1 to 63 lowercase ASCII letters, digits or hyphens, beginning with a letter or digit. |
+| `kind`, `command` | Required. Use `build`, `test` or `lint` and the matching command text from that list. Each kind and command pair must appear exactly once in the command list and can bind to one stage. |
+| `memory` | Startup reservation in whole `MiB` or `GiB`, from 1 MiB to 1024 GiB inclusive. Required when a cap or measurement field is set. |
+| `maxPerHost` | Optional integer from 1 to 64. Limits simultaneous instances of this project and stage across gate workers on the same host. |
+| `measuredFloor`, `peakMarginPercent` | Optional pair. The floor uses the same units as `memory` and ranges from 1 MiB to the startup reservation. The margin is an integer from 0 to 100. A warm reservation uses the greater of the floor and the recorded peak plus the margin, rounded up to a byte and then charged in host lease units. |
+| `measurementGroup` | Optional ID in the same format as `id`. Requires the measurement pair. Compatible stages sharing the group share peak evidence, including suite and shard invocations. |
+| `timeoutSeconds` | Optional integer from 1 to 43,200. Limits execution within the remaining gate-run budget, which also includes time waiting for admission. |
+| `environment` | Optional indented mapping of non-secret scalar strings. Names have 1 to 64 ASCII letters, digits or underscores and start with a letter or underscore. Names are unique regardless of case, and values are at most 4,096 characters with no control characters. Credential names, executor-owned variables and loader injection variables are reserved. |
+
+A valid repository definition takes precedence over the central build
+profile. If the repository definition is absent, a central build profile can
+supply build and test commands with typed stage declarations. Stage
+environment overrides project environment, and the executor still applies its
+sanitized environment and cache bindings. A malformed declaration reports
+`stage-invalid` before commands launch. An explicit effective memory request
+that exceeds the selected host's admissible capacity returns
+`stage-capacity` with the requested bytes and capacity.
+
+During rollout, projects with no stage declarations keep their current
+admission. The existing central defaults still reserve 16 GiB and set
+`GOMEMLIMIT=8GiB` for classified frontend builds. Classified .NET test
+invocations keep a 16 GiB startup reservation, a 4 GiB measured floor and a
+25% peak margin. Central requests still clamp to host capacity. The 1 GiB
+shared default still applies to preparation and lint without a classified
+or declared reservation. In a plan that opts into stage declarations, a
+build or test with neither an explicit reservation nor a classified
+fallback takes exclusive host-memory admission (GP-D7 B).
+
+Both `GET /api/projects/{project}/build-profile` and
+`POST /api/projects/{project}/build-profile/validate` accept an optional
+`revision` query parameter containing the gate's full commit SHA. Preview
+reports the resolved stage plan and any capacity issues for the local host.
+Pinned validation runs install and build in an isolated checkout of that
+commit and leaves the current onboarding status in place. Without the
+parameter, validation uses the registered checkout and resolves the plan
+from its HEAD. Gates resolve the tested commit on the selected gate host,
+whose capacity can differ from the preview host.
+
 ## Configure staged test execution
 
 The build profile declares the complete test inventory. The separate staged
