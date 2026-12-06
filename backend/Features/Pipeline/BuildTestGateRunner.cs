@@ -381,7 +381,9 @@ public sealed record BuildTestGateResult(
     /// <summary>AGT-3232: every suite this gate ran in shards, with shards, hosts, durations and test counts.</summary>
     public IReadOnlyList<GateShardSuiteEvidence> TestShards { get; init; } = [];
 
-    public bool IsInfrastructureFailure => FailureKind is not BuildTestGateFailureKind.None
+    public bool ProjectDefinitionIncompatible => ProjectDefinitionIssues.Any(ProjectDefinitionIssueText.IsCompatibilityIssue);
+
+    public bool IsInfrastructureFailure => !ProjectDefinitionIncompatible && FailureKind is not BuildTestGateFailureKind.None
         and not BuildTestGateFailureKind.Code;
 }
 
@@ -706,6 +708,17 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             {
                 workspace = repositoryPath;
                 testedSha = await ReadHeadShaAsync(repositoryPath, infrastructureTimeout, ct).ConfigureAwait(false);
+            }
+
+            if (completed is null)
+            {
+                var definition = ProjectDefinitionReader.ReadWorkspace(workspace!, strict: true);
+                if (definition.Issues.Any(ProjectDefinitionIssueText.IsCompatibilityIssue))
+                    completed = WithFailure(new BuildTestGateResult(BuildTestGateVerdict.Fail, null, 0,
+                        string.Empty, ProjectDefinitionIssueText.RefusalReason(definition.Issues), false, false)
+                    {
+                        ProjectDefinitionIssues = definition.Issues,
+                    }, BuildTestGateFailureKind.Code);
             }
 
             var resolvedPlan = completed is not null ? null : request.RequireExactSubject && testedSha is { } revision
@@ -1067,7 +1080,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 && completed.TerminationSignal != GateEnvironmentKinds.OomKilled
                 && !string.IsNullOrWhiteSpace(request.JobId)
                 && completed.FailureKind is not (BuildTestGateFailureKind.InvalidStageDeclaration or BuildTestGateFailureKind.StageCapacity)
-                && !IsDefinitionFailure(projectPreparation) && completed.BackendGuards?.TestMs is null
+                && completed.ProjectDefinitionIssues.Count == 0 && completed.BackendGuards?.TestMs is null
                 && (request.BackendGuardTree is null || completed.FailedStepKind == VerifyCommandKind.Build))
             {
                 completed = await DiagnoseGateFailureAsync(
@@ -1257,9 +1270,6 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             .ToLowerInvariant()[..24];
         return Path.Combine(cacheRoot, "manifests", key, "latest.json");
     }
-
-    private static bool IsDefinitionFailure(ProjectPreparationResult? preparation)
-        => preparation is { Configured: true, Succeeded: false, FailureKind: PreparationFailureKind.Definition };
 
     private static bool HasHealthContext(BuildTestGateRequest request)
         => !string.IsNullOrWhiteSpace(request.Project)

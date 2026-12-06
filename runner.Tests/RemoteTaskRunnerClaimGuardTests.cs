@@ -1,5 +1,7 @@
 using System.Net;
+using System.Net.Http.Json;
 using AgentRunner;
+using AgentStudio.TaskServer.Contracts;
 using Xunit;
 
 namespace AgentRunner.Tests;
@@ -120,6 +122,61 @@ public sealed class RemoteTaskRunnerClaimGuardTests : IDisposable
         Assert.False(Directory.Exists(Path.Combine(_workDir, "work", "PROJ-016")));
     }
 
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Incompatible_continuation_releases_with_a_delivery_finding_before_launch()
+    {
+        var source = Path.Combine(_workDir, "repository");
+        Directory.CreateDirectory(Path.Combine(source, ".agent-studio"));
+        async Task<string> Git(params string[] args)
+        {
+            var result = await ProcessRunner.RunAsync("git", args, workingDirectory: source);
+            Assert.True(result.Success, result.StdErr);
+            return result.StdOut.Trim();
+        }
+        await Git("init", "-b", "main");
+        await Git("config", "user.name", "Test");
+        await Git("config", "user.email", "test@example.invalid");
+        var definition = Path.Combine(source, ProjectPreparationPaths.Definition);
+        File.WriteAllText(definition, "schemaVersion: 1\nstack: [shell]\ncommands:\n  prepare: .agent-studio/prepare\n");
+        File.WriteAllText(Path.Combine(source, ProjectPreparationPaths.Script), "#!/bin/sh\nexit 99\n");
+        await Git("add", ".");
+        await Git("commit", "-m", "supported definition");
+        await Git("checkout", "-b", "delivery");
+        File.AppendAllText(definition, "stages: []\n");
+        await Git("commit", "-am", "definition needs a newer reader");
+        var delivery = await Git("rev-parse", "HEAD");
+        await Git("checkout", "main");
+
+        var handler = new RecordingHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://task-server") };
+        using var client = new TaskServerClient(http, "runner-test");
+        var logs = new List<string>();
+        var options = new RunnerOptions
+        {
+            ServerUrl = "http://task-server", RunnerId = "runner-test", RunnerName = "runner-test",
+            Hostname = "test-host", BackendName = "test", WorkDir = Path.Combine(_workDir, "work"),
+            StateDir = Path.Combine(_workDir, "state"), BaseBranch = "main", ClaudeCliBin = "unused",
+        };
+        var state = new RunnerStateStore(options.StateDir);
+        var runner = new RemoteTaskRunner(options, client, logs.Add, state);
+        var lease = new RunLeaseInfoDto(
+            "QS-45", "runner-test", "runner-test", "test-host", 123, "test",
+            "lease-4", 10, DateTime.UnixEpoch, DateTime.MaxValue);
+
+        var exit = await runner.RunClaimedAsync(lease.TaskKey, lease, CancellationToken.None,
+            projectId: "PROJ-016", repositoryUrl: source, defaultBranch: "main",
+            continuationBaseRef: "refs/heads/delivery", continuationBaseSha: delivery);
+
+        Assert.True(exit == 1, string.Join(Environment.NewLine, logs));
+        var release = Assert.Single(handler.Releases);
+        Assert.Equal(ProjectDefinitionIssueText.Incompatibility, release.Outcome);
+        Assert.Contains("stages (line 5) [unknown-field]", release.Detail);
+        Assert.Contains(ProjectDefinitionIssueText.CompatibilityRecovery, release.Detail);
+        Assert.DoesNotContain(logs, line => line.Contains("remote-claim-environment-failed"));
+        Assert.Empty(state.LoadAll());
+    }
+
     public void Dispose()
     {
         try { Directory.Delete(_workDir, recursive: true); }
@@ -129,17 +186,25 @@ public sealed class RemoteTaskRunnerClaimGuardTests : IDisposable
     private sealed class RecordingHandler : HttpMessageHandler
     {
         public List<string> Paths { get; } = [];
+        public List<RunLeaseReleaseRequest> Releases { get; } = [];
 
-        protected override Task<HttpResponseMessage> SendAsync(
+        protected override async Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
-            Paths.Add(request.RequestUri?.AbsolutePath ?? "");
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK)
+            var path = request.RequestUri?.AbsolutePath ?? "";
+            lock (Paths) Paths.Add(path);
+            if (path == "/api/runner/lease/release")
+                Releases.Add((await request.Content!.ReadFromJsonAsync<RunLeaseReleaseRequest>(cancellationToken))!);
+            return new HttpResponseMessage(HttpStatusCode.OK)
             {
-                Content = new StringContent(
-                    """{"outcome":"Released","granted":false,"lease":null}"""),
-            });
+                Content = new StringContent(path switch
+                {
+                    "/api/runner/artifacts/limits" => """{"maxRequestBodyBytes":1048576,"maxFileBytes":1048576,"maxTotalBytes":1048576}""",
+                    "/api/runner/lease/renew" => """{"outcome":"Renewed","granted":true,"lease":null}""",
+                    _ => """{"outcome":"Released","granted":false,"lease":null}""",
+                }),
+            };
         }
     }
 }

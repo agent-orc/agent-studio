@@ -3388,6 +3388,14 @@
           <td>The per-task fallback escalated every non-green gate result. A budget spent waiting for a slot was treated like a red suite, although the gate never ran.</td>
           <td>The observed terminal was <span class="lane">5e-escalated</span> with blocker <code>operator-decision</code>. A queue-phase overrun now keeps the card in <span class="lane">4-auto-review</span> and returns its request to the batch queue; one stall event is raised per queue episode, and a backlogged queue makes the planners prefer batches. An execution-phase overrun still escalates. Parked cards return to the queue by one release action in the escalation summary. Follow-up of 20.10.: the summed queue wait of a review generation is capped at four queue budgets, after which the card reaches <span class="lane">5e-escalated</span> with blocker <code>gate-capacity</code>; the stall episode is durable and re-raised every four hours while it stays open; cards deferred behind a backlog age out to a per-task gate after two batch deadlines. Follow-up of 20.10. (19./20.10. incident): a gate result that returned after a person moved the card, a follow-up was queued or a newer review generation started had parked the card in <span class="lane">5e-escalated</span> from <span class="lane">2-ready</span>, <span class="lane">3-progress</span> or <span class="lane">5-human-review</span>, because the escalation named no source lane. Such a result, of any verdict, now resolves as superseded and the card keeps its lane; the escalation requires <span class="lane">4-auto-review</span> as its source, and the release refuses cards parked from another lane or with a pending follow-up. A batch gate queue overrun requeues its members for the next batch instead of a same-candidate retry and a GateInfra pause.</td>
         </tr>
+        <tr id="case-agt-4722-project-definition-incompatible">
+          <td>2026-12-06</td>
+          <td><code>AGT-4722</code><br><span class="small">project-definition-incompatible</span></td>
+          <td>No CLI started. A follow-up to AGT-4714 checked out a definition with an unknown <code>stages</code> field.</td>
+          <td>Three preparation refusals parked the card in <code>5e-escalated</code> as <code>runner-environment-broken</code>.</td>
+          <td>Preparation now parks on the first incompatibility without spending the host budget. Gate refusals charge the delivery. Publication validates the exact Git definition with deployed readers, and a newer schema returns <code>requires-platform</code> with the required schema version.</td>
+        </tr>
+
         <tr id="case-verify-definition-missing">
           <td>2026-11-02</td>
           <td><code>AOW-15 / AGT-3428</code><br><span class="small">verify-definition-missing</span></td>

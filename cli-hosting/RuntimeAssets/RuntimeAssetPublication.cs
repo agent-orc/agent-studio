@@ -11,11 +11,13 @@ namespace AgentStudio.CliHosting.RuntimeAssets;
 
 public sealed record RuntimeAssetPublicationResult(RuntimeAssetPublicationAction Action, string? Detail, string? Receipt)
 {
+    public bool ProjectDefinitionIncompatible { get; init; }
     public bool Allowed => Action == RuntimeAssetPublicationAction.Publish;
     public string Status => Action switch
     {
         RuntimeAssetPublicationAction.EvidenceUnavailable => "runtime-compatibility-unavailable",
-        RuntimeAssetPublicationAction.Incompatible => "runtime-compatibility-incompatible",
+        RuntimeAssetPublicationAction.Incompatible => ProjectDefinitionIncompatible
+            ? ProjectDefinitionIssueText.Incompatibility : "runtime-compatibility-incompatible",
         RuntimeAssetPublicationAction.EvidenceChanged => "runtime-compatibility-changed",
         _ => "runtime-compatible",
     };
@@ -28,7 +30,7 @@ public sealed record RuntimeAssetPublicationResult(RuntimeAssetPublicationAction
 public sealed class RuntimeAssetPublication(string? artifactRoot, string receiptRoot,
     Func<CancellationToken, Task<RuntimeReaderCohort>> observe, Assembly probeHost)
 {
-    private const int ReceiptVersion = 1;
+    private const int ReceiptVersion = 2;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private sealed record Artifact(string Role, string Release, string Revision, string? Integrity,
         string Archive, string Sha256, string EntryPoint);
@@ -64,7 +66,12 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
                     var verdict = await ProbeAsync(artifact, change, fixture.Path, check);
                     if (!verdict.Compatible)
                         return Result(readersCompatible: false, detail:
-                            $"{artifact.Role} {artifact.Release} ({artifact.Revision}): {verdict.Detail}");
+                            $"{artifact.Role} {artifact.Release} ({artifact.Revision}): {verdict.Detail}")
+                            with { ProjectDefinitionIncompatible = verdict.ProjectDefinitionIncompatible };
+                    if (change.CheckProject && change.Entries.ContainsKey(RuntimeAssetTree.Definition)
+                        && !verdict.ProjectCheckedStrictly)
+                        return Result(evidenceAvailable: false, detail:
+                            $"{artifact.Role} {artifact.Release} ({artifact.Revision}) did not attest strict project definition validation.");
                 }
                 await WriteReceiptAsync(receiptPath, new Receipt(key, subject, DateTimeOffset.UtcNow), check);
             }

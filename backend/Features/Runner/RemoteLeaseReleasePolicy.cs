@@ -9,6 +9,8 @@ public enum RemoteLeaseReleaseRoute
     /// <summary>The required reviewed base cannot be used; escalate without an automatic retry.</summary>
     ContinuationBaseUnavailable,
 
+    ProjectDefinitionIncompatible,
+
     /// <summary>A started detached worker disappeared; the AGT-2870 continuation applies.</summary>
     LostWorker,
 
@@ -32,6 +34,8 @@ public static class RemoteLeaseReleasePolicy
 
     public static RemoteLeaseReleaseRoute Classify(string? outcome)
     {
+        if (MonolithTransitionAdapter.ParksIncompatibleProjectDefinition(outcome))
+            return RemoteLeaseReleaseRoute.ProjectDefinitionIncompatible;
         if (AgentStudio.TaskServer.Contracts.ContinuationBaseReasons.IsUnavailable(outcome))
             return RemoteLeaseReleaseRoute.ContinuationBaseUnavailable;
         if (outcome is EnvironmentPreparationFailed or SalvageFailed or ResultsHandlingFailed)

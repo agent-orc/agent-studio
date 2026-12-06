@@ -26,7 +26,7 @@ For example, a major 2 review document can contain the following fields.
 
 ## Rollout and rollback
 
-Deploy dual readers first. Continue publishing the existing array and project versions while older readers are in service. Introduce an envelope, extension field or required capability only after every affected reader supports it. During rollback, finish or park work with outstanding proof obligations, then restore the last compatible asset bytes before reverting binaries. In particular, a reader predating `requiredClasses` needs the earlier array bytes. Removing requirements from an in-flight plan would discard its proof obligations.
+Deploy dual readers first. Continue publishing the existing array and project versions while older readers are in service. A project field that requires a new schema must be introduced under a supported new `schemaVersion`. An earlier reader refuses that version with `requires-platform` and names the requested schema. Integrate and deploy platform support to the runner and gate hosts before delivering the new project definition. During rollback, finish or park work with outstanding proof obligations, then restore the last compatible asset bytes before reverting binaries. In particular, a reader predating `requiredClasses` needs the earlier array bytes. Removing requirements from an in-flight plan would discard its proof obligations.
 
 The [historical fixture runner](../../../scripts/test-historical-runtime-assets.sh) builds the pre-AGT-4483 reader from its pinned Git revision. It uses the same matrix as the current reader, including the actual policy blobs on both sides of that change. The [architecture guard](../../../backend.Tests/Architecture/RuntimeAssetReadGuardTests.cs) inventories raw C# read sites in the asset owners and identifiable policy paths in consuming hosts. Register a new read with its source and path pattern in the [read-site manifest](../../../backend.Tests/Architecture/Fixtures/runtime-asset-reads.tsv).
 
@@ -61,9 +61,20 @@ probe holds publication. Only trusted deployment tooling or operators can write 
 catalog, archives and receipt directory.
 
 The probe uses candidate Git bytes in a private fixture. The released project
-reader parses the definition, and the Studio reader exercises review planning and
-quality selection when affected. For required review classes, the resulting plan
-must carry test receipt obligations. Probes do not run project commands.
+reader validates the definition with its strict parser, and the Studio reader
+exercises review planning and quality selection when affected. For required
+review classes, the resulting plan must carry test receipt obligations.
+Probes run only readers. They execute no project commands. Executable probe
+results must attest strict validation when project files change. If an older
+executable cannot provide that evidence, use its trusted managed assembly
+with the isolated assembly probe.
+
+A deployed reader's refusal of an unsupported project field, schema or reader
+capability returns `project-definition-incompatible` with its issue and release
+identity. Single and standalone integration report the finding on the card.
+A batch refusal sends members through per-task fallback to attribute the
+finding to the responsible delivery. Unavailable compatibility evidence continues
+to hold publication.
 
 ### Reader-cohort API
 

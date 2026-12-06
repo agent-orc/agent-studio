@@ -14,6 +14,7 @@ public static class AcceptedIntegrationFailureCodes
     public const string MergeConflict = "merge-conflict";
     public const string DeliveryGateFailed = "delivery-gate-failed";
     public const string BuildGateFailed = "build-gate-failed";
+    public const string ProjectDefinitionIncompatible = ProjectDefinitionIssueText.Incompatibility;
     public const string GateEvidenceUndecidable = "gate-evidence-undecidable";
     public const string SourceNeedsRebase = "source-needs-rebase";
     public const string ReviewedAttributionPending = "reviewed-attribution-pending";
@@ -139,7 +140,7 @@ public static class AcceptedIntegrationFailureCodes
                 result.FailureCode ?? AcceptedIntegrationFailurePolicy.InferErrorCode(result.Error),
             MergeIntoIntegrationOutcome.Conflict => MergeConflict,
             MergeIntoIntegrationOutcome.AgentRoundRequired => DeliveryAttributionAmbiguous,
-            MergeIntoIntegrationOutcome.GateFailed => BuildGateFailed,
+            MergeIntoIntegrationOutcome.GateFailed => result.FailureCode ?? BuildGateFailed,
             MergeIntoIntegrationOutcome.GateEnvironmentFailure => GateEnvironmentFailure,
             MergeIntoIntegrationOutcome.NoTaskBranch => NoTaskBranch,
             _ => null,
@@ -236,6 +237,10 @@ public static class AcceptedIntegrationFailurePolicy
                     verdictSummary,
                     "The build gate rejected the merged result."),
                 RebaseRecoveryAvailable: false),
+            AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible => new(
+                code, "Project definition incompatible",
+                FirstNonBlank(reason, verdictSummary, ProjectDefinitionIssueText.CompatibilityRecovery),
+                RebaseRecoveryAvailable: false, FailureClass: RunFailureClass.Product, FailureSignature: code),
             AcceptedIntegrationFailureCodes.GateEvidenceUndecidable => new AcceptedIntegrationFailure(
                 code,
                 "Merge gate evidence inconclusive",
@@ -445,7 +450,8 @@ public static class AcceptedIntegrationFailurePolicy
                 RunFailureSignatures.GatePreparationCacheTorn,
                 "The gate's private NuGet preparation cache was torn before verification completed.");
         }
-        return code == AcceptedIntegrationFailureCodes.GitCommandTimeout ? failure : failure with
+        return code is AcceptedIntegrationFailureCodes.GitCommandTimeout
+            or AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible ? failure : failure with
         {
             FailureClass = classified.Class,
             FailureSignature = classified.Signature,
@@ -454,6 +460,8 @@ public static class AcceptedIntegrationFailurePolicy
 
     private static string InferCode(string? verdict, string? reason)
     {
+        if (string.Equals(verdict, AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible, StringComparison.OrdinalIgnoreCase))
+            return AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible;
         if (string.Equals(verdict, "conflict", StringComparison.OrdinalIgnoreCase))
             return AcceptedIntegrationFailureCodes.MergeConflict;
         if (string.Equals(verdict, "gate-failed", StringComparison.OrdinalIgnoreCase))
@@ -514,6 +522,7 @@ public static class AcceptedIntegrationFailurePolicy
             AcceptedIntegrationFailureCodes.MergeConflict => AcceptedIntegrationFailureCodes.MergeConflict,
             AcceptedIntegrationFailureCodes.DeliveryGateFailed => AcceptedIntegrationFailureCodes.DeliveryGateFailed,
             AcceptedIntegrationFailureCodes.BuildGateFailed => AcceptedIntegrationFailureCodes.BuildGateFailed,
+            AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible => AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible,
             AcceptedIntegrationFailureCodes.GateEvidenceUndecidable => AcceptedIntegrationFailureCodes.GateEvidenceUndecidable,
             AcceptedIntegrationFailureCodes.SourceNeedsRebase => AcceptedIntegrationFailureCodes.SourceNeedsRebase,
             AcceptedIntegrationFailureCodes.ReviewedAttributionPending => AcceptedIntegrationFailureCodes.ReviewedAttributionPending,
