@@ -65,9 +65,19 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
                     if (artifact.Role != RuntimeReaderRoles.Studio && !change.CheckProject) continue;
                     var verdict = await ProbeAsync(artifact, change, fixture.Path, check);
                     if (!verdict.Compatible)
+                    {
+                        // Older executable probes report a refused project
+                        // parser through its file prefix, without issue codes.
+                        var legacyProjectRefusal = change.CheckProject
+                            && !verdict.ProjectCheckedStrictly
+                            && verdict.Detail?.StartsWith(RuntimeAssetTree.Definition + ":", StringComparison.Ordinal) == true;
+                        var finding = legacyProjectRefusal
+                            ? $"{ProjectDefinitionIssueText.CompatibilityRecovery} {verdict.Detail}"
+                            : verdict.Detail;
                         return Result(readersCompatible: false, detail:
-                            $"{artifact.Role} {artifact.Release} ({artifact.Revision}): {verdict.Detail}")
-                            with { ProjectDefinitionIncompatible = verdict.ProjectDefinitionIncompatible };
+                            $"{artifact.Role} {artifact.Release} ({artifact.Revision}): {finding}")
+                            with { ProjectDefinitionIncompatible = verdict.ProjectDefinitionIncompatible || legacyProjectRefusal };
+                    }
                     if (change.CheckProject && change.Entries.ContainsKey(RuntimeAssetTree.Definition)
                         && !verdict.ProjectCheckedStrictly)
                         return Result(evidenceAvailable: false, detail:

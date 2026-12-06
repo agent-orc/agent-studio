@@ -394,7 +394,7 @@ public sealed class MonolithOrchestrationApplier(
             // The gate payload already carries the typed park reason. Preserve
             // it when the engine applies the escalation, even if the batch
             // member receipt was cleared before this decision arrived.
-            var gateReason = GateReason(occurrence.Run.PayloadJson);
+            var gateReason = target == TaskStates.Escalated ? GateReason(occurrence.Run.PayloadJson) : "";
             var batchParkCategory = target == TaskStates.Escalated
                 ? new[] { HumanReviewEscalationCategories.GateInfrastructure, ProjectDefinitionIssueText.Incompatibility }
                     .FirstOrDefault(category => gateReason.StartsWith(
