@@ -1,0 +1,225 @@
+{
+  "schemaVersion": 1,
+  "id": "codex-only-installation",
+  "title": "Codex-only installation",
+  "summary": "Inventory of model execution and host requirements, a portable Codex review boundary, capability-aware defaults and a live delivery proof for supported deployment types.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-06T18:04:32Z",
+  "sourceTaskKeys": [
+    "AGT-4729"
+  ],
+  "relatedTaskKeys": [
+    "AGT-4429",
+    "AGT-4652",
+    "AGT-4710"
+  ],
+  "openDecisions": [
+    {
+      "id": "CO-D1",
+      "decisionId": "CO-D1",
+      "title": "Review isolation",
+      "question": "Which boundary should the product ship for Codex review containers?",
+      "options": {
+        "A": "Require an approved nested namespace profile",
+        "B": "Use a proven container boundary with a separate authenticated transport",
+        "C": "Use only brokered evidence tools with an isolated authenticated client"
+      },
+      "recommended": "B",
+      "recommendation": "B. Use a proven container boundary with a separate authenticated transport",
+      "rationale": "Use the container boundary on qualified images, with C if the pinned client cannot prove separation. Keep native sandbox support and qualify A only under Owner-approved site policy.",
+      "status": "open"
+    },
+    {
+      "id": "CO-D2",
+      "decisionId": "CO-D2",
+      "title": "Provider defaults and holds",
+      "question": "How should a fresh install and an unsatisfied step select execution?",
+      "options": {
+        "A": "Keep static provider defaults and require manual rerouting",
+        "B": "Resolve verified installation providers and use capability-aware placement with a typed hold"
+      },
+      "recommended": "B",
+      "recommendation": "B. Resolve verified installation providers and use capability-aware placement with a typed hold",
+      "rationale": "Keep quality and modality floors, preserve explicit pins, and recover the same immutable subject on fresh capability evidence.",
+      "status": "open"
+    },
+    {
+      "id": "CO-D3",
+      "decisionId": "CO-D3",
+      "title": "Background transport",
+      "question": "How should optional advice and personas run with only a Codex login?",
+      "options": {
+        "A": "Require separate service API credentials for direct adapters",
+        "B": "Use admission-backed native Codex jobs and keep service API adapters optional"
+      },
+      "recommended": "B",
+      "recommendation": "B. Use admission-backed native Codex jobs and keep service API adapters optional",
+      "rationale": "Use the existing worker execution and accounting rails while preserving authority, budgets and schema validation.",
+      "status": "open"
+    },
+    {
+      "id": "CO-D4",
+      "decisionId": "CO-D4",
+      "title": "Release proof",
+      "question": "What evidence qualifies a supported deployment type as Codex-only?",
+      "options": {
+        "A": "Use the existing fake-CLI scenario and installed binary checks",
+        "B": "Require deterministic coverage and a live Codex-only run per supported target"
+      },
+      "recommended": "B",
+      "recommendation": "B. Require deterministic coverage and a live Codex-only run per supported target",
+      "rationale": "A real login, file and image access, worker claims and exact-tree integration receipts prove separate parts of the delivery.",
+      "status": "open"
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "boundary-probe",
+      "title": "Qualify Codex review isolation",
+      "dependsOn": [],
+      "section": "alternatives",
+      "decisionId": "CO-D1",
+      "promptMarkdown": "Read docs/codex-only-installation/index.html and the active AGENTS.md. Use the Dossier recommendation unless the recorded decision selects another option, and report the choice implemented.\n\nRead the Dossier and follow CO-D1 B. Qualify the exact candidate Codex CLI and image versions in disposable default-seccomp Docker, rootless Docker and restricted Kubernetes. Use the existing native sandbox command as a negative or comparison control. Test a dedicated semantic workload with read-only exact-SHA source and images, private scratch and an authenticated transport outside the reviewer tool UID, mount and environment scope. Demonstrate a native sign-in and image receipt while inert credential markers, source writes and forbidden egress are denied through the actual execution boundary. Capture effective runtime policy and an authorized model call with a bounded billable budget. If the pinned client lacks a supported separation, qualify CO-D1 C with bounded Read/List/Search and image evidence, with coverage of full Dossier reads and unchanged-source citations. Produce a reproducible verification fixture and a capability contract for the qualified path. Fail qualification if neither path meets the boundary. Keep site-specific profile choices and live KORI changes with the deployment Owner.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "boundary-probe",
+        "criteria": [
+          "Each target records the candidate digest, actual boundary, observed namespace behavior and allowed and denied access results.",
+          "A Codex native sign-in and screenshot receipt pass through a qualified path without raw credentials or a reusable proxy in reviewer tool reach."
+        ]
+      }
+    },
+    {
+      "id": "review-worker",
+      "title": "Run Codex review in a qualified container",
+      "dependsOn": [
+        "boundary-probe"
+      ],
+      "section": "recommendation",
+      "decisionId": "CO-D1",
+      "promptMarkdown": "Read docs/codex-only-installation/index.html and the active AGENTS.md. Use the Dossier recommendation unless the recorded decision selects another option, and report the choice implemented.\n\nImplement the qualified CO-D1 boundary through the existing review executor and job launchers. Mount a sanitized immutable repository and admitted images read-only. Keep deterministic commands on their writable exact-subject tool workspace and retain the runner-owned attempt materialization and report paths. Bind capabilities to current instance, digest, policy, probe generation and CLI version. Retain the native sandbox path with its current challenge. Add equivalent fresh positive and negative checks to container launch and re-probe, preserving the existing ReviewInfra outcome, lease fencing, reversible cleanup and per-attempt limit. Run combined and separated Review Plane claim, report, restart and retry tests. Verify old version-one plans and legacy capability advertisements can be read under their existing rules. Publish candidate setup defaults and matrices for role containers, rootless and Kubernetes. Keep existing-host settings under Owner control.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "review-worker",
+        "criteria": [
+          "Coding and gate workspaces retain their required write access. Semantic review can read only the intended repository and evidence inputs and its private scratch stays bounded.",
+          "Concept-fit and visual review qualify on the new boundary with same-subject receipts. Missing or stale proof refuses a lease, and cancellation or report failure cannot leave a writable review target or privileged residue."
+        ]
+      }
+    },
+    {
+      "id": "capability-routing",
+      "title": "Route model work by verified capabilities",
+      "dependsOn": [],
+      "section": "recommendation",
+      "decisionId": "CO-D2",
+      "promptMarkdown": "Read docs/codex-only-installation/index.html and the active AGENTS.md. Use the Dossier recommendation unless the recorded decision selects another option, and report the choice implemented.\n\nImplement CO-D2 B in the canonical model selection, review claim and one-shot admission paths. Add a verified installation provider set, including a Codex-only fixture with zero other providers. Match required auth, model and reasoning acceptance, repo grant, tool mode, image capability and fresh checkout-read proof against the same eligible executor, including secondary reviewers. Try eligible same-Codex placement and equivalent same-provider routes before the existing allowed cross-provider fallbacks. Preserve authored pins, immutable plans, fences and correctness floors. If no eligible route remains, persist or project an immediate typed hold with stable reason and missing facts, no lease or product retry, bounded reevaluation and deduplicated escalation. Use the orchestration decision library for transition rules. Keep migrations additive and cover older records, duplicate/stale evidence, simultaneous claims, quota and no-capacity cases, revoked auth and corrected capability arrival. Use both authority paths and include focused guard checks.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "capability-routing",
+        "criteria": [
+          "Selection preview and launch preserve compatible pairs, capabilities and authored pins across combined and separated paths.",
+          "The first exhaustive eligible-pool scan returns either a correct claim candidate or a typed hold, and fresh evidence resumes the same subject safely."
+        ]
+      }
+    },
+    {
+      "id": "pipeline-defaults",
+      "title": "Apply Codex-only pipeline defaults",
+      "dependsOn": [
+        "capability-routing"
+      ],
+      "section": "recommendation",
+      "decisionId": "CO-D2",
+      "promptMarkdown": "Read docs/codex-only-installation/index.html and the active AGENTS.md. Use the Dossier recommendation unless the recorded decision selects another option, and report the choice implemented.\n\nImplement the Dossier\u0027s fresh-install defaults through the shared runtime and preview resolvers and every affected task creation path, including concept promotion. Cover the core modes, ordinary and secondary aspects, concept-fit, visual review, deep review, grade, summary, review decisions, abort, intervention, spawner, commit assistance, drift, UI verdict and conflict continuation. Preserve each declared input modality and existing quality floor. Derive absent CLI, model and effort together, and keep explicit operator pins visible. Verify remote visual screenshot opening separately from attachment-driven UI visual QA. Preserve separated deterministic finalization without fabricating a usage receipt. Test existing project settings, Codex-only fresh defaults, dual-provider behavior and absent-model or bad-image diagnostics.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "pipeline-defaults",
+        "criteria": [
+          "All enabled stages resolve admitted Codex pairs on a fresh Codex-only installation, including the former Claude summary and verifier defaults.",
+          "Both visual routes prove image input, and optional steps that are configured off produce their normal explicit skip evidence."
+        ]
+      }
+    },
+    {
+      "id": "studio-one-shots",
+      "title": "Route Studio ad hoc work through Codex",
+      "dependsOn": [
+        "capability-routing"
+      ],
+      "section": "inventory",
+      "decisionId": "CO-D3",
+      "promptMarkdown": "Read docs/codex-only-installation/index.html and the active AGENTS.md. Use the Dossier recommendation unless the recorded decision selects another option, and report the choice implemented.\n\nUse the Dossier inventory of Studio callers. Migrate legacy orchestration boot/resume and turn defaults, title generation, prompt enhancement, auto-tag, proposals, recut, Wiki grading and expansion, tag maintenance and golden-set evaluation, watcher, soft reasoning, optional code-pattern verdicts, magazine and presenter to the shared admission-backed login route. Keep typed fallback and output caps, separate Codex session IDs from Claude IDs, and preserve draft validation and deterministic degraded behavior. Verify local and networked registrations with real entry points and fixture responses, plus bounded live text, image and multi-turn checks. Assert no Claude process or API credential is required in the Codex-only mode.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "studio-one-shots",
+        "criteria": [
+          "Every named caller has a verified Codex route through its normal entry point with caller-specific parse and failure tests.",
+          "Codex chat or boot never resumes a Claude session ID, and a fallback or unavailable result remains distinguishable from a successful model call."
+        ]
+      }
+    },
+    {
+      "id": "engine-advisor",
+      "title": "Broker Engine advice through a Codex runner",
+      "dependsOn": [
+        "capability-routing"
+      ],
+      "section": "inventory",
+      "decisionId": "CO-D3",
+      "promptMarkdown": "Read docs/codex-only-installation/index.html and the active AGENTS.md. Use the Dossier recommendation unless the recorded decision selects another option, and report the choice implemented.\n\nImplement a login-backed batch advisor transport using the existing admitted one-shot and Engine occurrence contracts. Preserve explicit opt-in for API-backed advisors. Keep deterministic BatchPlan ownership and valid no-advice continuation. Preserve timeout, budget, cancellation, exact occurrence attribution and validated proposal parsing. Reuse the existing worker-backed shadow decision route and verify both use Codex-only fixture credentials and reject inadmissible alternates.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "engine-advisor",
+        "criteria": [
+          "Engine advice completes with a native Codex login on an eligible worker and no direct provider API key on the Engine.",
+          "On missing capability, malformed advice or duplicate delivery, the canonical plan, receipt and budget are consistent."
+        ]
+      }
+    },
+    {
+      "id": "persona-routes",
+      "title": "Enable Codex-only persona calls",
+      "dependsOn": [
+        "capability-routing"
+      ],
+      "section": "inventory",
+      "decisionId": "CO-D3",
+      "promptMarkdown": "Read docs/codex-only-installation/index.html and the active AGENTS.md. Use the Dossier recommendation unless the recorded decision selects another option, and report the choice implemented.\n\nImplement a Codex-only route for scheduled and evidence-only persona leases, Fleet Operator, line guardian and installation assignment generation. Resolve route at lease admission and parse each provider\u0027s output through the authorized common contract. Replace the direct installation API-only requirement with a bounded runner option and a conservative input-token estimate that fails closed at the limit. Keep explicit service-key configuration available. Prove role and evidence scope, grant and approval checks, quota, timeout, malformed reply, duplicate receipt, revocation and no-tool isolation. Preserve any currently active Claude persona pins as explicit choices.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "persona-routes",
+        "criteria": [
+          "Persona scheduling, claiming, validating and reporting work with only a Codex login.",
+          "Bounded persona evidence cannot expand available tools or authority, and retries never duplicate a downstream mutation."
+        ]
+      }
+    },
+    {
+      "id": "acceptance-proof",
+      "title": "Verify Codex-only delivery on candidate images",
+      "dependsOn": [
+        "review-worker",
+        "pipeline-defaults",
+        "studio-one-shots",
+        "engine-advisor",
+        "persona-routes"
+      ],
+      "section": "proof",
+      "decisionId": "CO-D4",
+      "promptMarkdown": "Read docs/codex-only-installation/index.html and the active AGENTS.md. Use the Dossier recommendation unless the recorded decision selects another option, and report the choice implemented.\n\nImplement the full acceptance proof and target matrix in the Dossier on the existing installation-scenario verification rail. Add a deterministic companion and a protected live scenario with only a native Codex login, per-target image and policy provenance, typed skip or failure, bounded budget and isolated resources. Drive the normal API from card creation through coding, all five standard review aspects, Integration check and fixture remote integration. Add concept-fit and conditional review and auxiliary caller coverage as specified. Check verified screenshot pixel observation, exact-SHA checkout read, role custody and zero gate model calls. Test no eligible review host, eventual healthy same-provider retry, revoked credential and containment failures. Publish a redacted report and fail supported-target verification on an unproven required capability. Record the legacy KORI baseline and prove candidate replacement digests in disposable infrastructure. Keep deployment authorization outside the harness.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "acceptance-proof",
+        "criteria": [
+          "Every supported target records an isolated live end-to-end pass or an explicit unverified result. Only the pass qualifies that target.",
+          "The report binds actual Codex calls, verdict and image evidence to candidate digests and the checked integration subject, with cleanup and negative cases verified."
+        ]
+      }
+    }
+  ],
+  "key": "AGT-W3477"
+}
