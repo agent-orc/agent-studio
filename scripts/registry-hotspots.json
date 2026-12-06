@@ -304,6 +304,13 @@
       "bytes": 122320
     },
     {
+      "path": "docs/system/domains/magazine.md",
+      "status": "measured-backlog",
+      "strategy": "Move workspace editions, installation issue evidence, and model-call reporting into feature-owned contract pages. Keep the scope and access contract and links to the existing section anchors in the Magazine domain map.",
+      "lines": 590,
+      "bytes": 36994
+    },
+    {
       "path": "docs/system/domains/pipeline.md",
       "status": "measured-backlog",
       "strategy": "Split feature sections into linked domain pages with stable anchors.",
