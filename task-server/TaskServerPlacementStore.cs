@@ -242,7 +242,7 @@ public sealed partial class TaskServerStore
     {
         await using var command = Command(connection, """
             SELECT t.id, t.project_id, t.task_key, t.title, t.state, t.version, t.created_at, t.updated_at, t.body,
-                   t.archive_state, t.archived_at
+                   t.archive_state, t.archived_at, t.summary
               FROM tasks t
              WHERE t.state = '2-ready'
                AND NOT EXISTS (

@@ -12,6 +12,42 @@ namespace TaskServer.Tests;
 public sealed class StudioTaskLifecycleExtrasTests(StudioClassFixture fixture) : IClassFixture<StudioClassFixture>
 {
     [Fact]
+    public async Task Studio_summary_is_persisted_versioned_and_shared_by_task_and_board_reads()
+    {
+        using var client = StudioTestClient.Create(fixture.Factory);
+        var store = fixture.Factory.Services.GetRequiredService<TaskServerStore>();
+        var project = await SeedProjectAsync(store, "Summary");
+        var projectTasks = $"/api/v1/projects/{project.ProjectId}/tasks";
+        using var created = await client.PostAsJsonAsync("/api/v1/studio/tasks",
+            new StudioCreateTaskRequest(project.ProjectId, "Summary example", Body: "Full brief")
+            { Summary = " Summary for people. " });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var task = (await created.Content.ReadFromJsonAsync<TaskDto>())!;
+        Assert.Equal("Summary for people.", task.Summary);
+        var path = $"{projectTasks}/{task.TaskId}";
+        Assert.Equal(task.Summary, (await client.GetFromJsonAsync<TaskDto>(path))!.Summary);
+        var board = (await client.GetFromJsonAsync<StudioBoardResponse>("/api/v1/studio/board"))!;
+        Assert.Equal(task.Summary, Assert.Single(board.Backlog, card => card.TaskId == task.TaskId).Summary);
+
+        var before = await store.GetBoardReadModelAsync(project.ProjectId, default);
+        Assert.Equal(task.Summary, Assert.Single(before.Lanes.SelectMany(lane => lane.Cards)).Summary);
+
+        using var refused = await client.PutAsJsonAsync(path, new UpdateTaskRequest(null, null, null, task.Version)
+            { Summary = new string('x', 1001) });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        Assert.Equal("summary-too-long", (await refused.Content.ReadFromJsonAsync<ApiError>())!.Code);
+        using var cleared = await client.PutAsJsonAsync(path, new UpdateTaskRequest(null, null, null, task.Version)
+            { Summary = "" });
+        cleared.EnsureSuccessStatusCode();
+        var updated = (await cleared.Content.ReadFromJsonAsync<TaskDto>())!;
+        Assert.Null(updated.Summary);
+        Assert.Equal("Full brief", updated.Body);
+        var after = await store.GetBoardReadModelAsync(project.ProjectId, default);
+        Assert.NotEqual(before.ETag, after.ETag);
+        Assert.Null(Assert.Single(after.Lanes.SelectMany(lane => lane.Cards)).Summary);
+    }
+
+    [Fact]
     public async Task Create_task_resolves_project_from_body_and_delegates_to_CreateTaskAsync()
     {
         var factory = fixture.Factory;

@@ -82,6 +82,7 @@ public static class PersonaOutputValidator
                 item.Kind != PersonaItemKinds.ReportLine && item.Evidence.Count == 0 ||
                 item.Area is { Length: > 100 } || item.DossierKey is { Length: > 100 } ||
                 item.DossierSection is { Length: > 100 } ||
+                AgentStudio.TaskServer.Contracts.TaskSummaryText.IsTooLong(item.Summary) ||
                 item.DraftTitle is { Length: > 120 } || item.DraftPrompt is { Length: > 4_000 } ||
                 item.Impact is < 1 or > 5 || item.Urgency is < 1 or > 5 ||
                 !double.IsFinite(item.Confidence) || item.Confidence is < 0 or > 1)
@@ -91,7 +92,7 @@ public static class PersonaOutputValidator
                 item.Evidence.Any(e => !grounds.Sources.Any(source => source.Ref == e?.Ref && source.Area == item.Area)) ||
                 item.Options is not null || item.RecommendedOption is not null || item.DeadlineUtc is not null ||
                 item.DraftCard || item.DossierKey is not null || item.DossierSection is not null ||
-                item.DraftTitle is not null || item.DraftPrompt is not null))
+                item.DraftTitle is not null || item.DraftPrompt is not null || item.Summary is not null))
                 return "fleet-diagnosis-only";
             if (item.Evidence.Any(e => e is null || !refs.Contains(e.Ref)))
                 return "reference-unresolvable";

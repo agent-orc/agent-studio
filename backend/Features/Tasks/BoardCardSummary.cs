@@ -165,6 +165,7 @@ internal static class BoardCardSummary
             ["taskKey"] = job.TaskKey,
             ["key"] = job.Key,
             ["title"] = job.Title,
+            ["summary"] = job.Summary,
             ["state"] = job.State,
             ["order"] = job.Order,
             ["agent"] = job.Agent,
@@ -482,7 +483,7 @@ internal static class BoardCardSummary
 
     private static readonly string[] CompletedFields =
     [
-        "id", "key", "title", "state", "order", "createdAt", "watchPath", "projectName", "enteredLaneAt", "tags",
+        "id", "key", "title", "summary", "state", "order", "createdAt", "watchPath", "projectName", "enteredLaneAt", "tags",
     ];
 
     /// <summary>
@@ -492,9 +493,9 @@ internal static class BoardCardSummary
     public static byte[] SerializeCompleted(TaskInfo job)
         => JsonSerializer.SerializeToUtf8Bytes(new
         {
-            job.Id, job.Key, job.Title, job.State, job.Order,
+            job.Id, job.Key, job.Title, job.Summary, job.State, job.Order,
             createdAt = WholeSeconds(job.CreatedAt), job.WatchPath, job.ProjectName,
-            job.EnteredLaneAt, job.Tags, summary = true,
+            job.EnteredLaneAt, job.Tags, completedSummary = true,
         }, Json);
 
     /// <summary>The identical summary shape from a restored, already serialized card.</summary>
@@ -506,12 +507,13 @@ internal static class BoardCardSummary
         {
             writer.WriteStartObject();
             foreach (var name in CompletedFields)
-                if (document.RootElement.TryGetProperty(name, out var value))
+                if (document.RootElement.TryGetProperty(name, out var value)
+                    && (name != "summary" || value.ValueKind == JsonValueKind.String))
                 {
                     writer.WritePropertyName(name);
                     value.WriteTo(writer);
                 }
-            writer.WriteBoolean("summary", true);
+            writer.WriteBoolean("completedSummary", true);
             writer.WriteEndObject();
         }
         return stream.ToArray();

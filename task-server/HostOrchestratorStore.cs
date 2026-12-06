@@ -698,7 +698,7 @@ public sealed partial class TaskServerStore
         await using var command = Command(connection, """
             SELECT p.id, p.policy_version, p.expires_at,
                    t.id, t.project_id, t.task_key, t.title, t.state,
-                   t.version, t.created_at, t.updated_at, t.body
+                   t.version, t.created_at, t.updated_at, t.body, t.summary
               FROM work_permits p
               JOIN tasks t ON t.id = p.task_id
              WHERE p.status = 'available' AND p.expires_at > $now AND t.state = '2-ready'
@@ -730,7 +730,8 @@ public sealed partial class TaskServerStore
                 reader.GetInt64(8),
                 Parse(reader.GetString(9)),
                 Parse(reader.GetString(10)),
-                reader.IsDBNull(11) ? null : reader.GetString(11));
+                reader.IsDBNull(11) ? null : reader.GetString(11))
+            { Summary = reader.IsDBNull(12) ? null : reader.GetString(12) };
             result.Add(new WorkPermitDto(
                 reader.GetString(0),
                 task,
@@ -759,7 +760,7 @@ public sealed partial class TaskServerStore
                    t.archive_state, t.archived_at,
                    r.status, r.runner_id, r.fence, r.created_at, r.started_at, r.finished_at,
                    COALESCE(s.physical_host_id, r.coding_host_id), r.reservation_version, r.reservation_half_cores,
-                   r.status_command_interval_seconds
+                   r.status_command_interval_seconds, t.summary
               FROM runs r JOIN tasks t ON t.id = r.task_id
               LEFT JOIN physical_host_siblings s ON s.host_id = r.coding_host_id
              WHERE r.id = $run;

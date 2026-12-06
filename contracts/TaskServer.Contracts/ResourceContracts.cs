@@ -61,6 +61,8 @@ public sealed record TaskDto(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Id { get; init; }
 
+    public string? Summary { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? Mode { get; init; }
 
@@ -104,6 +106,7 @@ public sealed record CreateProjectRequest(string WorkspaceId, string Name, strin
 public sealed record CreateTaskRequest(string Title, string? Body = null, string State = "0-backlog", string? TaskId = null, string? TaskKey = null)
 {
     public string? CliType { get; init; }
+    public string? Summary { get; init; }
     public string? Mode { get; init; }
     public string? CreationCorrelationId { get; init; }
     public IReadOnlyList<string>? InitialTagIds { get; init; }
@@ -115,7 +118,10 @@ public sealed record CreateTaskRequest(string Title, string? Body = null, string
 }
 public sealed record UpdateTaskRequest(
     string? Title, string? Body, string? State, long ExpectedVersion,
-    MechanicalRoundDelta? MechanicalDelta = null);
+    MechanicalRoundDelta? MechanicalDelta = null)
+{
+    public string? Summary { get; init; }
+}
 
 public sealed record EventIngestRequest(
     string EventId,

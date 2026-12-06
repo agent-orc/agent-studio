@@ -97,6 +97,12 @@
       </div>
     }
     <h3 class="create-dialog__section-title">Description</h3>
+    <label class="field">
+      <span class="field__label">Summary (optional)</span>
+      <textarea class="field__input create-dialog__summary-input" data-testid="create-summary" rows="3"
+                [attr.maxlength]="summaryMaxLength" [(ngModel)]="newSummary"></textarea>
+    </label>
+
     <div class="field create-dialog__prompt-field">
       <div class="create-dialog__prompt-label">
         <span class="field__label">Prompt</span>

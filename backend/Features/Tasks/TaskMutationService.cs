@@ -1823,7 +1823,10 @@ public partial class TaskMutationService
         return WriteTaskText(jobId, watchPath, "title", title.Trim());
     }
 
-    private TaskTextMutationResult WriteTaskText(string jobId, string? watchPath, string field, string value)
+    internal TaskTextMutationResult WriteJobSummary(string jobId, string? summary, string? watchPath)
+        => WriteTaskText(jobId, watchPath, "summary", TaskSummaryText.Normalize(summary));
+
+    private TaskTextMutationResult WriteTaskText(string jobId, string? watchPath, string field, string? value)
     {
         var info = _scanner.FindJob(jobId, watchPath);
         if (info is null) return new(TaskJsonWriteStatus.Missing);
@@ -1833,7 +1836,7 @@ public partial class TaskMutationService
         using var lane = _laneMutex.Acquire(info.WatchPath);
         lock (TaskJsonFile.SyncRoot(info.FolderPath))
         {
-            var receipt = TaskJsonFile.UpdateFieldWithReceipt(info.FolderPath, field, value, _logger, _keyFileWriter);
+            var receipt = TaskJsonFile.UpdateFieldWithReceipt(info.FolderPath, field, value is null ? JsonSerializer.SerializeToElement<string?>(null) : value, _logger, _keyFileWriter);
             if (receipt.Status != TaskJsonWriteStatus.Persisted)
             {
                 InvalidateUnconfirmedWrite(info, receipt.Status);
@@ -1850,7 +1853,7 @@ public partial class TaskMutationService
                     {
                         At = DateTime.UtcNow,
                         OldTitle = previous,
-                        NewTitle = value,
+                        NewTitle = value ?? "",
                         Source = "api",
                     }, _logger);
                     _logger.LogInformation("title-changed jobId={JobId} old={Old} new={New}", jobId, previous, value);
@@ -2556,6 +2559,7 @@ public partial class TaskMutationService
         bool authenticatedPersona = false, MagazineDeliverableDeclaration? declaration = null, WatchPathEntry? destination = null,
         bool createExactReviewGap = false)
     {
+        if (TaskSummaryText.IsTooLong(req.Summary)) return null;
         var entry = destination ?? ResolveCreationProject(req);
         if (entry == null) return null;
         if (!authenticatedPersona && (req.CreationSource?.Trim().StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
@@ -2779,6 +2783,8 @@ public partial class TaskMutationService
             ["agent"] = effectiveAgent,
             ["ownerClientId"] = ownerClientId
         };
+        if (TaskSummaryText.Normalize(req.Summary) is { } summary)
+            jobJson["summary"] = summary;
         if (initialReferences is not null)
             jobJson["references"] = initialReferences;
         if (acceptanceScope is not null)

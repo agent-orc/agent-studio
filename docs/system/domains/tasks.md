@@ -171,6 +171,40 @@ confirmed coverage before enrolment.
 
 ## Board read contract
 
+### Card summary
+
+`POST /api/tasks` and each entry in `POST /api/tasks/batch` accept an optional
+`summary` string of up to 1,000 characters, measured before trimming. The task
+stores the trimmed plain text alongside its title. Missing, null, and
+whitespace-only summaries represent an absent summary. Existing task records
+without the field continue to load. `GET /api/tasks`, `GET /api/tasks/grouped`,
+`GET /api/tasks/{id}` (in `info`), and `GET /api/tasks/{id}/core` return it.
+
+`PUT /api/tasks/{id}/summary?watchPath=<project path>` accepts `{ "summary": "…" }`.
+Pass null or a blank string to clear the field. A successful response returns
+`summary` and `revision`, with the revision also in the ETag. The route has
+the same task-scoped write permission and live-run restriction as brief editing.
+Create and update return HTTP 400 with `error: "summary-too-long"` and
+`field: "summary"` if the limit is exceeded. A batch reports this error under
+`failure` and retains any cards created before the failed entry.
+
+The opt-in compact completed-card response (`completedSummary=true`) marks its
+rows with `completedSummary: true`. The previous boolean marker at `summary`
+moves to that key so card text keeps a consistent string type.
+
+The standalone Task Server accepts the same field on its project task and
+Studio create routes and includes it in task reads and both board projections.
+On the versioned task update, provide `summary` with `expectedVersion` to
+replace it or use an empty string to clear it. An omitted or null summary
+preserves the current value on that update. An over-limit value returns
+HTTP 400 with `code: "summary-too-long"`.
+
+The board and Overview display the summary as plain text. Overview places the
+agent brief below it and opens the brief by default for cards without a summary.
+The runner prepends `## Summary` and the summary to the launch prompt. If the
+authored brief already opens with that heading, its section is reused. The
+stored brief stays in `prompt.md`.
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update
@@ -3017,12 +3051,13 @@ every byte of it is a byte the client already holds.
 `GET /api/tasks/grouped?completedSummary=true` is an opt-in small completed
 lane. Active lanes retain the normal card contract. A completed summary carries
 `id`, `key` (when present), `title`, `state`, `order`, `createdAt`, `watchPath`,
-`projectName`, `enteredLaneAt`, `tags`, and `summary: true`. Its metadata comes
+`projectName`, `enteredLaneAt`, `tags`, optional card `summary` text, and
+`completedSummary: true`. Its metadata comes
 from the pinned task publication. Runtime overlays, model routing, commit
 summaries, token breakdowns, dependency badges and evidence stay on the existing
 full-detail and detail-resource routes. The same summary shape applies to a
-restored board. The default grouped response and the frontend remain unchanged.
-Completed ordering uses the lane sorter on resident task facts; projected runtime
+restored board. The default grouped response continues to use the full card
+projection. Completed ordering uses the lane sorter on resident task facts; projected runtime
 and token values are intentionally unavailable to that variant's completed lane.
 
 The summary flag participates in the response signature and content ETag.

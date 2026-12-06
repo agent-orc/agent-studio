@@ -83,7 +83,7 @@ public sealed class BoardReadMutationTests : IClassFixture<BoardReadMutationTest
         using var summary = await client.GetAsync("/api/tasks/grouped?completedSummary=true");
         using var summaryJson = JsonDocument.Parse(await summary.Content.ReadAsStringAsync());
         var card = Assert.Single(summaryJson.RootElement.GetProperty("completed").EnumerateArray());
-        Assert.True(card.GetProperty("summary").GetBoolean());
+        Assert.True(card.GetProperty("completedSummary").GetBoolean());
         Assert.Equal("done", card.GetProperty("id").GetString());
         Assert.Equal("TEST-3", card.GetProperty("key").GetString());
         Assert.False(card.TryGetProperty("model", out _));

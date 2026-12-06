@@ -458,6 +458,7 @@ public sealed class ConceptPromotionService
     private static CreateTaskRequest CodingRequest(ConceptSourceDocument source, ConceptImplementationTask item) => new()
     {
         Title = item.Title.Trim(),
+        Summary = item.Summary,
         PromptMarkdown = BuildPrompt(source, item),
         AcceptanceScope = DossierImplementationCardPolicy.AcceptanceScopeFor(item),
         Mode = TaskModes.Coding,
@@ -506,6 +507,7 @@ public sealed class ConceptPromotionService
         Title = item.Title.Trim(),
         Kind = TaskKinds.Decision,
         Decision = item.Decision,
+        Summary = item.Summary,
         PromptMarkdown = BuildDecisionPrompt(source, item),
         TargetState = TaskStates.Preparation,
     };

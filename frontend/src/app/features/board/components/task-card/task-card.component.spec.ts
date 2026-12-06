@@ -48,6 +48,23 @@ import {
  * stable across template tweaks.
  */
 describe('TaskCardComponent (smoke)', () => {
+  it('renders a summary as plain text and omits the row for older cards', async () => {
+    await TestBed.configureTestingModule({
+      imports: [TaskCardComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(TaskCardComponent);
+    fixture.componentRef.setInput('job', makeJob({ summary: 'Include **review evidence**.' }));
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const text = host.querySelector('[data-testid="task-card-summary"]');
+    expect(text?.textContent).toBe('Include **review evidence**.');
+    expect(text?.children.length).toBe(0);
+    fixture.componentRef.setInput('job', makeJob());
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="task-card-summary"]')).toBeNull();
+  });
+
   it('shows creator display names to a signed-in viewer', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],

@@ -91,7 +91,7 @@ public sealed partial class TaskServerStore
         }
         return await CreateTaskAsync(project.ProjectId,
             new CreateTaskRequest(request.Title, request.PromptMarkdown ?? request.Body, state, request.TaskId, request.TaskKey)
-            { CreationCorrelationId = request.CreationCorrelationId, InitialTagIds = request.InitialTagIds },
+            { CreationCorrelationId = request.CreationCorrelationId, InitialTagIds = request.InitialTagIds, Summary = request.Summary },
             actorId, ct, mode, request.MagazineDeliverable, scope);
     }
 
@@ -320,7 +320,7 @@ public sealed partial class TaskServerStore
             ("$offset", (long)offset),
         };
         await using var command = Command(connection, $"""
-            SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json
+            SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json, summary
               FROM tasks
              WHERE {where}
              ORDER BY archived_at DESC, updated_at DESC

@@ -21,8 +21,10 @@ public sealed class TaskMutationServiceTests(TaskMutationServiceTests.Host host)
     [Theory]
     [InlineData("title", "title", false)]
     [InlineData("task-type", "taskType", false)]
+    [InlineData("summary", "summary", false)]
     [InlineData("title", "title", true)]
     [InlineData("task-type", "taskType", true)]
+    [InlineData("summary", "summary", true)]
     public async Task Route_reports_write_failure_without_successful_history_or_notification(
         string route, string field, bool uncertain)
     {
@@ -77,6 +79,7 @@ public sealed class TaskMutationServiceTests(TaskMutationServiceTests.Host host)
     [Theory]
     [InlineData("title", "title", "  New title  ", "New title")]
     [InlineData("task-type", "taskType", " USER-STORY ", "feature")]
+    [InlineData("summary", "summary", "  Plain **summary**  ", "Plain **summary**")]
     public async Task Route_returns_stored_value_and_revision(string route, string field, string requested, string stored)
     {
         var endpoints = host.Services.GetRequiredService<EndpointDataSource>().Endpoints;
@@ -223,6 +226,66 @@ public sealed class TaskMutationServiceTests(TaskMutationServiceTests.Host host)
             Assert.Equal(3, flushes);
             Assert.Equal(replacement, File.ReadAllText(path));
         }
+    }
+
+    [Fact]
+    public async Task Summary_round_trips_in_create_update_detail_core_and_grouped_board()
+    {
+        using var client = host.CreateClient();
+        var legacy = host.CreateCard();
+        Assert.Null(legacy.Summary);
+        using (var json = JsonDocument.Parse(File.ReadAllText(Path.Combine(legacy.FolderPath, "task.json"))))
+            Assert.False(json.RootElement.TryGetProperty("summary", out _));
+
+        var summary = new string('s', 1000);
+        using var created = await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest
+        {
+            Title = "Summary API proof", WatchPath = host.WatchPath,
+            Summary = summary, PromptMarkdown = "Original agent brief.",
+        });
+        Assert.Equal(HttpStatusCode.OK, created.StatusCode);
+        using var receipt = await ReadResponse(created);
+        var id = receipt.RootElement.GetProperty("id").GetString()!;
+        var task = host.Services.GetRequiredService<TaskScannerService>().FindJob(id, host.WatchPath)!;
+        var detailUrl = $"/api/tasks/{id}?watchPath={Uri.EscapeDataString(host.WatchPath)}";
+        var updateUrl = host.Route(task, "summary");
+        using var detail = await client.GetFromJsonAsync<JsonDocument>(detailUrl);
+        Assert.Equal(summary, detail!.RootElement.GetProperty("info").GetProperty("summary").GetString());
+        Assert.Equal("Original agent brief.", detail.RootElement.GetProperty("promptMarkdown").GetString());
+        using var core = await client.GetFromJsonAsync<JsonDocument>($"/api/tasks/{id}/core?project=mutations");
+        Assert.Equal(summary, core!.RootElement.GetProperty("summary").GetString());
+        using var board = await client.GetFromJsonAsync<JsonDocument>("/api/tasks/grouped");
+        var card = Assert.Single(board!.RootElement.GetProperty("backlog").EnumerateArray(),
+            item => item.GetProperty("id").GetString() == id);
+        Assert.Equal(summary, card.GetProperty("summary").GetString());
+
+        using var refused = await client.PutAsJsonAsync(updateUrl, new { summary = summary + "!" });
+        Assert.Equal(HttpStatusCode.BadRequest, refused.StatusCode);
+        using var validation = await ReadResponse(refused);
+        Assert.Equal("summary-too-long", validation.RootElement.GetProperty("error").GetString());
+        Assert.Equal("summary", validation.RootElement.GetProperty("field").GetString());
+        Assert.Equal(summary, ReadField(Path.Combine(task.FolderPath, "task.json"), "summary"));
+
+        using var cleared = await client.PutAsJsonAsync(updateUrl, new { summary = (string?)null });
+        Assert.Equal(HttpStatusCode.OK, cleared.StatusCode);
+        Assert.Null(host.Services.GetRequiredService<TaskScannerService>().FindJob(id, host.WatchPath)!.Summary);
+        using var after = await client.GetFromJsonAsync<JsonDocument>(detailUrl);
+        Assert.Equal("Original agent brief.", after!.RootElement.GetProperty("promptMarkdown").GetString());
+    }
+
+    [Fact]
+    public async Task Overlong_summary_is_rejected_before_create()
+    {
+        using var client = host.CreateClient();
+        var title = "Invalid summary " + Guid.NewGuid().ToString("N");
+        using var response = await client.PostAsJsonAsync("/api/tasks", new CreateTaskRequest
+        {
+            Id = title, Title = title, WatchPath = host.WatchPath, Summary = new string(' ', 1001),
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var body = await ReadResponse(response);
+        Assert.Equal("summary-too-long", body.RootElement.GetProperty("error").GetString());
+        Assert.Null(host.Services.GetRequiredService<TaskScannerService>().FindJob(title, host.WatchPath));
     }
 
     private static string? ReadField(string path, string field)
