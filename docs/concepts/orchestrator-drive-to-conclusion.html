@@ -237,6 +237,10 @@
           partial work is not thrown away.</li>
     </ol>
     <p>For a sleeping runner host, resume is admitted only by a fresh fenced Task Server confirmation. The persisted stop-before deadline also gates result replay; a wake after that deadline stops the worker generation before another offline retry. A restarted Windows workstation kills the proven expired worker tree by persisted PID and start time. This is a synthetic sleep contract, not an observed incident. See the <a href="../operations/setup/workstation-runner-host.md">workstation runner-host runbook</a>.</p>
+    <p>A detached Linux review records its command cgroup hierarchy before launch. Recovery releases
+      the prior worker and removes its owned command hierarchy before spending a relaunch attempt.
+      A failed removal retains the slot for reconciliation. Planned handoff keeps the active hierarchy
+      available to the adopted worker.</p>
 
     <p>A claimed work container has a durable launch handle before start. A replacement coding or review daemon renews the exact lease, fence and authority epoch before it observes the existing container or publishes its result. An interrupted launch settles through the role's lost-attempt path. Authority loss ends that generation and leaves any already-spooled result in local custody. A drain closes claim admission while active attempts renew through reporting and cleanup.</p>
 
@@ -400,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4215-review-command-cgroup-ownership">
+          <td>2026-12-06</td>
+          <td><code>AGT-4215</code><br><span class="small">review-command-cgroup-ownership</span></td>
+          <td>The AGT-4088 source audit traced a detached review worker crash that could strand a reparented command helper with a working directory outside the review workspace.</td>
+          <td>Random command cgroup siblings could only be identified by the worker that created them.</td>
+          <td>The modeled recovery keeps the slot when an owned leaf cannot be removed and permits relaunch after teardown. The audit observed no production crash or terminal outcome for this path.</td>
+        </tr>
         <tr id="case-agt-4652-review-checkout-host-exclusion">
           <td>2026-11-30</td>
           <td><code>AGT-4652</code><br><span class="small">review-checkout-host-exclusion</span></td>

@@ -164,10 +164,8 @@ internal sealed class DurableAgentProcess
             throw new InvalidOperationException("Cannot resolve the runner executable for detached job launch.");
         var managedHost = string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase)
                           || executable.Contains("testhost", StringComparison.OrdinalIgnoreCase);
-        var attachmentReceipt = physicalGrant is null ? null
-            : Path.Combine(workerDirectory, $"cgroup-attached-{Guid.NewGuid():N}");
         var cgroup = preparedCgroup ?? WorkerCgroup.TryPrepare(options, workerDirectory, log ?? (_ => { }), physicalGrant);
-        var launch = WorkerCgroup.LaunchDetached(
+        var launch = WorkerCgroup.LaunchWorker(
             managedHost ? "dotnet" : executable,
             managedHost
                 ? [typeof(DurableAgentProcess).Assembly.Location, "--detached-worker", specPath]
@@ -175,7 +173,7 @@ internal sealed class DurableAgentProcess
             // AGT-2866: the worker joins its own cgroup and then execs, so this
             // pid is still the worker's pid and every reattachment proof holds.
             cgroup,
-            attachmentReceipt);
+            workerDirectory);
         var start = new ProcessStartInfo
         {
             FileName = launch.FileName,
@@ -188,7 +186,7 @@ internal sealed class DurableAgentProcess
         if (physicalGrant is not null) cgroup!.VerifyEffective(physicalGrant);
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Failed to start the detached runner worker.");
-        WorkerCgroup.ConfirmDetachedAttachment(process, physicalGrant, attachmentReceipt);
+        WorkerCgroup.ConfirmWorkerAttachment(process, physicalGrant, workerDirectory);
         var started = process.StartTime.ToUniversalTime();
         var handle = new DurableAgentProcess(workerDirectory, process.Id, started);
         return handle;

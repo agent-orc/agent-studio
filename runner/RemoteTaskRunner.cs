@@ -2239,15 +2239,12 @@ public sealed class RemoteTaskRunner
     private void ReportWorkerEnvelope(PersistedRunnerSlot slot, LogShipper shipper)
     {
         var envelope = WorkerResourceEnvelope.FromOptions(_options);
-        var usage = WorkerCgroup.ReadUsageFor(slot.WorkerDirectory);
+        var observation = WorkerCgroup.ObserveWorker(slot.WorkerDirectory, slot.ProcessId);
         // AGT-2868: the release kills whatever the run left behind in its own
         // cgroup, so the count has to be taken before the line is composed.
         var leftovers = ReleaseWorkerCgroup(slot);
-        var line = usage is null
-            ? $"[runner] worker-envelope attempt={slot.AttemptId} applied=no {envelope.Describe()}; "
-              + "no per-worker cgroup on this host, so CPU seconds and peak tasks were not measured"
-            : $"[runner] worker-envelope attempt={slot.AttemptId} applied=yes "
-              + $"{envelope.Describe()} {usage.Describe()} killedLeftovers={leftovers}";
+        var line = $"[runner] worker-envelope attempt={slot.AttemptId} "
+            + $"{observation.Describe()} {envelope.Describe()} killedLeftovers={leftovers}";
         _log(line);
         shipper.Add("system", line);
     }
