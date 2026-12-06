@@ -1138,12 +1138,19 @@ public sealed class RemoteReviewWorkspaceTests : IDisposable
         await File.WriteAllTextAsync(fakeCodex, $$$"""
             #!/bin/sh
             if [ "$3" = sandbox ]; then
+                if [ "$4" = --help ]; then
+                    printf '%s\n' 'Usage: codex sandbox [OPTIONS] [COMMAND]...'
+                    exit 0
+                fi
+                [ "$#" -eq 6 ] && [ "$4" = -- ] && [ "$5" = /bin/cat ] && [ "$6" = probe.txt ] || exit 64
                 if [ "{{{(sandboxReady ? "yes" : "no")}}}" = yes ]; then
-                    exec /bin/cat probe.txt
+                    exec "$5" "$6"
                 fi
                 printf '%s\n' '{{{failure}}}' >&2
                 exit 1
             fi
+            [ "$1" = exec ] || exit 64
+            case " $* " in *" --sandbox read-only "*) ;; *) exit 64 ;; esac
             printf '%s\n' '{"type":"item.completed","item":{"type":"command_execution","command":"cat README.md","exit_code":1,"aggregated_output":"{{{failure}}}"}}'
             printf '%s\n' '{"type":"item.completed","item":{"type":"agent_message","text":"[[ASPECT_VERDICT: status=approve; summary=Reviewed README.md; evidence_checked=README.md; missing=none]]"}}'
             """);
