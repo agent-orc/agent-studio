@@ -160,6 +160,20 @@ test('an expired code ends login with its own exit code', async () => {
   assert.match(result.stderr, /sign-in-expired/);
 });
 
+test('login without --agent names the operator agent prerequisite before the code', async () => {
+  const studio = await signInStudio([{ status: 'expired', interval: 1 }]);
+  const result = await run(['login', '--no-qr'], makeHome(), studio.url);
+  const hint = result.stderr.indexOf('Settings > Access > Operator agents');
+  assert.ok(hint >= 0, result.stderr);
+  assert.match(result.stderr, /studio-op login --agent "<name>"/);
+  assert.ok(hint < result.stderr.indexOf('Code:   WDJB-MJHT'), 'the hint comes before the code');
+  assert.equal(studio.requests[0].body.operatorAgent, null);
+
+  const named = await run(['login', '--no-qr', '--agent', 'ops console'], makeHome(), (await signInStudio([{ status: 'expired', interval: 1 }])).url);
+  assert.equal(named.code, 14);
+  assert.doesNotMatch(named.stderr, /Operator agents/);
+});
+
 test('login refuses plain HTTP to another host and retires the ES-3 disk key', async () => {
   const home = makeHome();
   const remote = await run(['login', '--no-qr'], home, 'http://studio.example.test');
