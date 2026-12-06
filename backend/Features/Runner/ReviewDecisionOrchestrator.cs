@@ -3728,7 +3728,7 @@ public sealed partial class ReviewDecisionOrchestrator : BackgroundService
             foreach (var verdict in report.Verdicts.Where(verdict =>
                          budget.DegradedAspects.Contains(verdict.Aspect, StringComparer.OrdinalIgnoreCase)
                          // Content dispositions are recorded separately; preserve their original evidence.
-                         && verdict.Aspect is not ("requirement-fit" or "concept-fit")))
+                         && !ContentVerdictPolicy.IsContentAspect(verdict.Aspect)))
             {
                 var jsonPath = Path.Combine(folderPath, $"aspect-{verdict.Aspect}.json");
                 var previous = File.Exists(jsonPath)

@@ -39,6 +39,7 @@ export class RunnerSetupDialogComponent implements OnInit, OnDestroy {
   readonly clientId = signal('');
   readonly gitRemote = signal('');
   readonly gitPushRemote = signal('');
+  readonly requestedProjects = signal('');
   readonly providerAuthEnvironmentVariable = signal<ProviderAuthEnvironmentVariable>('CLAUDE_CODE_OAUTH_TOKEN');
   readonly providerAuthSecret = signal('');
   readonly providerAuthPhase = signal<ProvisioningPhase>('idle');
@@ -64,6 +65,7 @@ export class RunnerSetupDialogComponent implements OnInit, OnDestroy {
     clientId: this.clientId(),
     gitRemote: this.gitRemote(),
     gitPushRemote: this.gitPushRemote(),
+    requestedProjects: this.requestedProjects(),
   }));
   readonly issues = computed(() => runnerSetupIssues(this.config()));
   readonly currentProviderAuth = computed(() => {

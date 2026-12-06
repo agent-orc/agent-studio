@@ -23,6 +23,7 @@ const VALID: RunnerSetupConfig = {
   connectionMode: 'central',
   clientId: 'runner-client-01',
   gitRemote: 'https://github.com/example/agent-studio.git',
+  requestedProjects: 'PROJ-001, PROJ-002',
   gitPushRemote: 'git@github.com:example/agent-studio.git',
 };
 
@@ -70,7 +71,9 @@ describe('runner setup model', () => {
     expect(request.prompt).toContain('[0.5.0,)');
     expect(request.prompt).toContain('systemd');
     expect(request.prompt).toContain('agent-host.service');
-    expect(request.prompt).toContain('Preserve the existing runner identity `agent-runner-01`');
+    expect(request.command).toContain("--project 'PROJ-001' --project 'PROJ-002'");
+    expect(request.prompt).toContain('waits for the Owner to approve in Studio Access');
+    expect(buildRunnerSetupRequest(HOST, { ...VALID, connectionMode: 'tunnel' }).command).not.toContain('--project');
     expect(request.prompt).toContain('/etc/agent-runner/provider-auth.env');
     expect(request.prompt).toContain('root:agent');
     expect(request.prompt).toContain('Provider credentials were already delivered by Studio through SSH stdin');

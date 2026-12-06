@@ -1000,21 +1000,27 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             if (enrollment is null || enrollment.UsedAt is not null || enrollment.ExpiresAt <= Now
                 || !PasswordSecretHasher.VerifySecret(code, enrollment.CodeHash))
                 throw new SecurityOperationException(401, "invalid-enrollment", "Enrollment code is invalid, expired, or already used.");
-            var runnerId = enrollment.Scopes.Contains(RunnerScopes.Orchestration, StringComparer.Ordinal)
-                ? "engine_" + Guid.NewGuid().ToString("N")
-                : "runner_" + Guid.NewGuid().ToString("N");
-            var made = NewRunnerCredential(runnerId, enrollment.Scopes,
-                enrollment.CredentialExpiresAt ?? DefaultRunnerCredentialExpiry());
-            var runner = new RunnerServiceIdentity
-            {
-                Id = runnerId, Name = enrollment.Name, CreatedAt = Now, Credentials = [made.Credential],
-                Projects = enrollment.Projects
-            };
-            state.Runners.Add(runner);
-            state.Enrollments[state.Enrollments.IndexOf(enrollment)] = enrollment with { UsedAt = Now };
-            SaveLocked(state);
-            return (runner, made.Credential, made.Secret);
+            var next = Copy(state);
+            var runnerId = (enrollment.Scopes.Contains(RunnerScopes.Orchestration, StringComparer.Ordinal) ? "engine_" : "runner_")
+                + Guid.NewGuid().ToString("N");
+            var made = AddEnrolledRunner(next, runnerId, enrollment.Name, enrollment.Scopes, enrollment.Projects,
+                enrollment.CredentialExpiresAt);
+            next.Enrollments[state.Enrollments.IndexOf(enrollment)] = enrollment with { UsedAt = Now };
+            SaveLocked(next);
+            return made;
         }
+    }
+
+    private (RunnerServiceIdentity Runner, RunnerCredential Credential, string Secret) AddEnrolledRunner(
+        SecurityState state, string runnerId, string name, List<string> scopes, List<string>? projects, DateTime? credentialExpiresAt = null)
+    {
+        var made = NewRunnerCredential(runnerId, scopes, credentialExpiresAt ?? DefaultRunnerCredentialExpiry());
+        var runner = new RunnerServiceIdentity
+        {
+            Id = runnerId, Name = name, CreatedAt = Now, Credentials = [made.Credential], Projects = projects
+        };
+        state.Runners.Add(runner);
+        return (runner, made.Credential, made.Secret);
     }
 
     /// <summary>

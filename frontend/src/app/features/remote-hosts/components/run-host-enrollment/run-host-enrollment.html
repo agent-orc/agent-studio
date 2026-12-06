@@ -4,7 +4,7 @@
   @if (access.error(); as message) { <p class="run-host__error" role="alert" data-testid="run-host-error">{{ message }}</p> }
   @if (command(); as command) {
     <div class="run-host__issued" role="status" data-testid="run-host-issued">
-      <p>Run these commands on the run host within 15 minutes; the code works once. Enrollment prints the runner id (<code>runner_…</code>). The deploy service claims with it, and each environment this host serves names it as its <code>targetHostId</code>.</p>
+      <p>Run these commands on the host. Compare its request code in Studio Access and approve within 15 minutes. Enrollment prints the runner ID. Use that ID as the environment’s <code>targetHostId</code>.</p>
       <pre class="run-host__command" data-testid="run-host-command">{{ command }}</pre>
       <p class="run-host__hint">The host appears in this list after its first claim.</p>
       <div class="run-host__actions"><button type="button" class="button button--primary" data-testid="run-host-done" (click)="done.emit()">Done</button></div>
@@ -27,7 +27,7 @@
     </fieldset>
     <div class="run-host__actions">
       <button type="button" class="button button--primary" data-testid="run-host-create"
-        [disabled]="!name().trim() || !selected().length || access.busy()" (click)="create()">Create enrollment code</button>
+        [disabled]="!name().trim() || !selected().length" (click)="prepare()">Prepare host commands</button>
     </div>
   }
 </section>

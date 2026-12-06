@@ -103,6 +103,13 @@ whose evidence is not green). The authoritative list and the tiers are in the
 When a step needs one of these, stop and ask; exit 12 (`approval-required`)
 means Studio already opened an approval for the Owner.
 
+For a networked Studio host, prepare the service and run
+`agent-host --request-enrollment <https-installation-url> --name <host> --purpose coding|review|deploy`
+on that host, with one `--project <id>` per requested project. Leave it waiting
+while the Owner compares the displayed request code and approves in Studio
+Access. The host writes its credential directly to its private configuration
+directory. See [Enroll a Runner](../../../docs/operations/setup/networked-task-server.md#enroll-a-runner).
+
 ## Owner-confirmed override batches
 
 When the Owner asks for override acceptances or archive overrides, read

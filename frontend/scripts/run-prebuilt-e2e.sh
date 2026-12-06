@@ -67,6 +67,9 @@ fi
 if [[ "${PW_E2E_PROFILE}" == first-run || "${PW_E2E_PROFILE}" == concept-remote || "${PW_E2E_PROFILE}" == networked-checkout || "${PW_E2E_PROFILE}" == one-box-publication ]]; then
   dotnet publish "${REPO_ROOT}/runner/AgentRunner.csproj" --configuration Release \
     --output "${REPO_ROOT}/runner/bin/e2e-publish" -p:UseSharedCompilation=false
+elif [[ "${PW_E2E_PROFILE}" == run-host ]]; then
+  dotnet publish "${REPO_ROOT}/runner/AgentRunner.csproj" --configuration "${PUBLISH_CONFIGURATION}" \
+    --output "${REPO_ROOT}/runner/bin/e2e-publish" -p:UseSharedCompilation=false "${PUBLISH_BUILD_ARGS[@]}"
 fi
 if [[ "${PW_E2E_PROFILE}" == project-registration || "${PW_E2E_PROFILE}" == one-box-publication ]]; then
   dotnet build "${REPO_ROOT}/task-server/TaskServer.csproj" --configuration Debug

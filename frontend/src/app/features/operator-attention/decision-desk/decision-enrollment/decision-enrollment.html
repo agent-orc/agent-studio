@@ -1,0 +1,11 @@
+<p class="question-context">{{ reason() }}</p>
+<dl class="enrollment-facts">
+  <dt>Request code</dt><dd><code>{{ request().comparisonCode }}</code></dd>
+  <dt>Purpose</dt><dd>{{ enrollmentPurpose[request().purpose] }}</dd>
+  <dt>Reported host</dt><dd>{{ request().cores }} cores · {{ enrollmentMemory(request().memoryBytes) }} · {{ request().operatingSystem }}</dd>
+  <dt>Requested projects</dt><dd>{{ request().projects.join(', ') || 'None requested' }}</dd>
+  <dt>Expires</dt><dd><time [attr.datetime]="request().expiresAt">{{ enrollmentTime(request().expiresAt) }}</time></dd>
+</dl>
+<div class="sheet-actions">
+  <button type="button" class="btn btn--primary" data-testid="decision-owner-action" (click)="review.emit()">{{ actionLabel() }}</button>
+</div>
