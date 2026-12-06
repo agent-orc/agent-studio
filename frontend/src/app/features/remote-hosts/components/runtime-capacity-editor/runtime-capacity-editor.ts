@@ -53,6 +53,8 @@ const SUGGESTED_TARGET_LOAD = 80;
 })
 export class RuntimeCapacityEditorComponent {
   readonly host = input.required<RemoteHost>();
+  readonly postMergeRefusal = computed(() =>
+    this.host().capabilityHealth?.find(item => item.key === 'coding:post-merge')?.detail);
   /**
    * Slots this host holds according to the board's lease truth. The single
    * source for both the ledger and {@link projectSlots}: the panel derives both

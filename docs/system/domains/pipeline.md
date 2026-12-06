@@ -471,6 +471,12 @@ When placement sends a due window back to coding capacity, an active local
 nightly yields its slot. The next poll handles windows before recovering the
 nightly from its journal. Placement on a connected gate lets the nightly
 continue.
+A failed envelope canary or a host report of an unavailable worker envelope
+makes the entire receipt inconclusive. Triage records the reason without
+starting a repair or stopping integration. Planning rechecks historical
+line stops against their retained receipt evidence and withdraws stops based
+only on runs without the reference envelope.
+
 See the [after-merge API contract](../contracts/post-merge-api.md).
 The window still closes on its merge-count
 or age threshold. The fallback runs sequentially inside the existing worker

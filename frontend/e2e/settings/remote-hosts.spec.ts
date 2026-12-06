@@ -121,7 +121,9 @@ async function stubOnlineJobsHub(page: Page) {
   });
 }
 
-async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute = false, postMergeStatus?: string) {
+async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute = false,
+  postMerge?: { status: string; detail: string },
+) {
   const now = new Date();
   const observed = now.toISOString();
   const codingObserved = new Date(now.getTime() - 1_000).toISOString();
@@ -226,7 +228,7 @@ async function stubGroupedHostApis(page: Page, claimGate = false, oneShotRoute =
         hostAdmission: admission,
         capabilities: [
           capability('executor:coding'),
-          ...(postMergeStatus ? [{ ...capability('coding:post-merge'), advertisedStatus: postMergeStatus }] : []),
+          ...(postMerge ? [{ ...capability('coding:post-merge'), advertisedStatus: postMerge.status, detail: postMerge.detail }] : []),
           ...Array.from({ length: 13 }, (_, index) => capability(`tool:${index + 1}`)),
         ],
         telemetry: {
@@ -383,23 +385,30 @@ test.describe('Execution Hosts settings section', () => {
     await panel.screenshot({ path: join(output, 'fresh-environment--390px.png') });
   });
 
-  test('shows whether the coding role accepts after-merge work', async ({ page }) => {
-    await stubGroupedHostApis(page, false, false, 'disabled');
-    await page.goto('/#/workspace/settings/environment');
-    const panel = page.getByTestId('remote-hosts-panel');
-    const coding = panel.getByRole('button', { name: /^Coding · agent-runner-01 / });
-    await expect(coding).toBeVisible({ timeout: 60_000 });
-    await coding.click();
-    await expect(coding).toHaveAttribute('aria-current', 'true');
-    const detail = panel.getByTestId('remote-host-detail-row');
-    await expect(detail.getByTestId('remote-host-post-merge')).toHaveText('Excluded');
-    const output = process.env.JOB_RESULTS_DIR ?? SHOT_DIR;
-    mkdirSync(output, { recursive: true });
-    for (const theme of ['light', 'dark'] as const) {
-      await setTheme(page, theme);
-      await detail.screenshot({ path: join(output, `after-merge-host-${theme}.png`) });
-    }
-  });
+  for (const { status, label, reason } of [
+    { status: 'unavailable', label: 'Excluded', reason: 'Worker resource envelope unavailable.' },
+    { status: 'ready', label: 'Enabled', reason: 'PROJ-002 grant renewal (409): Window grant expired.' },
+  ]) {
+    test(`shows after-merge capacity reason when coding status is ${status}`, async ({ page }) => {
+      await stubGroupedHostApis(page, false, false, { status, detail: reason });
+      await page.goto('/#/workspace/settings/environment');
+      const panel = page.getByTestId('remote-hosts-panel');
+      const coding = panel.getByRole('button', { name: /^Coding · agent-runner-01 / });
+      await expect(coding).toBeVisible({ timeout: 60_000 });
+      await coding.click();
+      const detail = panel.getByTestId('remote-host-detail-row');
+      await expect(detail.getByTestId('remote-host-post-merge')).toHaveText(label);
+      await detail.getByTestId('remote-host-detail-toggle-capacity').click();
+      const capacity = detail.getByTestId('remote-host-detail-section-capacity');
+      await expect(capacity.getByTestId('remote-host-post-merge-refusal')).toContainText(reason);
+      const output = process.env.JOB_RESULTS_DIR ?? SHOT_DIR;
+      mkdirSync(output, { recursive: true });
+      for (const theme of ['light', 'dark'] as const) {
+        await setTheme(page, theme);
+        await capacity.screenshot({ path: join(output, `after-merge-${status}-${theme}.png`) });
+      }
+    });
+  }
 
   test('hosts, topology, installation and history render at readable sizes in both themes', async ({ page }) => {
     await stubGroupedHostApis(page);

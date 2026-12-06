@@ -141,7 +141,9 @@ internal static class RunnerCapabilityProbe
         TimeProvider? clock = null,
         string? hostBootId = null,
         CodexReviewSandboxProbe? codexReviewSandbox = null,
-        string? repositoryAccessRefusal = null)
+        string? repositoryAccessRefusal = null,
+        string? postMergeEnvelopeRefusal = null,
+        string? postMergeAdmissionRefusal = null)
     {
         var list = new List<AdvertisedCapabilityDto>
         {
@@ -202,7 +204,8 @@ internal static class RunnerCapabilityProbe
         if (options.Role == "coding")
         {
             list.Add(Capability(CapabilityProtocol.CodingPostMerge, "executor", null, null,
-                options.PostMergeEnabled ? "ready" : "disabled"));
+                postMergeEnvelopeRefusal is not null ? "unavailable" : options.PostMergeEnabled ? "ready" : "disabled",
+                postMergeEnvelopeRefusal ?? postMergeAdmissionRefusal));
             // The advertised status is the only lever that keeps a card away from
             // a host whose provider login is gone: the task server admits a claim
             // only while every required capability reads exactly "ready"

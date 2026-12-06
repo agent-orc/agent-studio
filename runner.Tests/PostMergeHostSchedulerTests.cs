@@ -82,6 +82,31 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         Assert.False(Directory.Exists(state));
     }
 
+    [Fact]
+    public async Task ClaimConflictReportsTheOperationAndReasonToHostLogAndCapacityAdvertisement()
+    {
+        var target = (await CreateProjectsAsync())[0];
+        using var host = new FakeHost([target]) { ClaimConflict = true };
+        var logs = new List<string>();
+        string? refusal = null;
+        var scheduler = new PostMergeHostScheduler(() => Client(host), _root, () => 1, [], new Clock(),
+            () => new(0.1, 0), logs.Add) { AdmissionChanged = reason => refusal = reason };
+        await scheduler.TickAsync(default);
+        await scheduler.TickAsync(default);
+
+        const string message = "claim (409): Window grant belongs to another runner instance.";
+        Assert.Equal($"post-merge project={target.ProjectId}: {message}", Assert.Single(logs));
+        var options = new RunnerOptions
+        {
+            ServerUrl = "http://fake/", RunnerId = "runner", RunnerName = "fixture",
+            Hostname = "host", BackendName = "fixture", WorkDir = _root, BaseBranch = "main",
+        };
+        var advertisement = RunnerCapabilityProbe.Advertise(options, gitPushReady: false, postMergeAdmissionRefusal: refusal);
+        var capability = Assert.Single(advertisement, item => item.Key == CapabilityProtocol.CodingPostMerge);
+        Assert.Equal("ready", capability.Status);
+        Assert.Equal($"{target.ProjectId} {message}", capability.Detail);
+    }
+
     [Theory]
     [InlineData(false, 0, 0.1, false, false)]
     [InlineData(true, 1, 0.1, false, false)]
@@ -358,6 +383,7 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
         public TaskCompletionSource OtherProjectReleased { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool GateConnected { get; init; }
         public bool DenyPrimaryClaim { get; init; }
+        public bool ClaimConflict { get; init; }
         public bool PrimaryPlacementOnly { get; init; }
         public ConcurrentQueue<(string ProjectId, string Kind)> Placements { get; } = new();
         public bool AllowManual { get; set; }
@@ -372,6 +398,12 @@ public sealed class PostMergeHostSchedulerTests : IDisposable
             var project = path.Split('/')[5];
             if (path.EndsWith("/claim", StringComparison.Ordinal))
             {
+                if (ClaimConflict)
+                {
+                    var denied = new HttpResponseMessage(HttpStatusCode.Conflict);
+                    denied.Headers.Add(PostMergeClaimProtocol.RefusalHeader, "Window grant belongs to another runner instance.");
+                    return denied;
+                }
                 var primary = !request.Headers.Contains("X-Client-Id");
                 var claim = (await request.Content!.ReadFromJsonAsync<PostMergeClaimRequest>(ct))!;
                 var lease = new PostMergeGrant(Guid.NewGuid().ToString("N"), Now.AddMinutes(3))

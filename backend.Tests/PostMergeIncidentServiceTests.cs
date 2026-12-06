@@ -537,6 +537,35 @@ public sealed partial class PostMergeIncidentServiceTests : IDisposable
         Assert.Contains(Quarantines(store).Read(project.Id).IncidentLog, log => log.Actions.Contains("LineStop"));
     }
 
+    [Theory]
+    [InlineData("command")]
+    [InlineData("per-test")]
+    [InlineData("failure-list")]
+    [InlineData("host-report")]
+    public void Missing_reference_envelope_disqualifies_the_whole_receipt(string source)
+    {
+        const string canary = "OrchestratorApi.Tests.TestEnvelopeCanaryTests.Test_process_has_the_declared_envelope";
+        var (project, _, _, _, _, store, service) = Setup();
+        var red = TypedRed(category: "base");
+        red = source switch
+        {
+            "command" => red with { Verdicts = [new("dotnet test", 1, false, FailedTests: [canary])] },
+            "per-test" => red with { TestVerdicts = [.. red.TestVerdicts!, TypedRed("base", canary).TestVerdicts![0]] },
+            "failure-list" => red with { Failure = red.Failure! with { FailingTests = [canary] }, TestVerdicts = null },
+            _ => red with { EnvelopeCanaryPassed = false },
+        };
+        Record(store, service, project, red);
+        var state = store.Read(project.Id);
+        Assert.Equal("inconclusive", state.DevelopState);
+        Assert.Equal("Run had no reference envelope.", state.InconclusiveReason);
+        Assert.Null(state.LineStop);
+        Assert.Null(state.LastWindowTipSha);
+        Assert.Empty(state.Incidents!);
+        Assert.Empty(service.ActiveQuarantines(project));
+        Assert.False(new AgentStudio.OrchestrationDecisions.PostMergeVerification(Tip, "window").IsMeasuredBy(red));
+        Assert.Null(PostMergeCoveragePolicy.LastMeasurement(state));
+    }
+
     [Fact]
     public void Flaky_third_distinct_run_starts_report_only_and_environment_remains_inconclusive()
     {

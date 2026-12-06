@@ -7,10 +7,15 @@ sends `X-Post-Merge-Instance` with the instance ID from its Runner registration
 on discovery and all subsequent requests. Studio checks that registration and
 the project's binding before offering custody.
 
-The coding role advertises `coding:post-merge` with status `ready` or
-`disabled`. Claim admission requires a fresh `ready` advertisement, the
-coding executor role, and open host admission. The Studio host view displays
-this capability as **After-merge work**. See the
+The coding role advertises `coding:post-merge` with status `ready`,
+`disabled`, or `unavailable`. The latter reports a missing worker resource
+envelope in the capability's `detail`. A coding role with an unavailable
+envelope skips polling and is ineligible for discovery, execution and
+placement-only claims, and renewal. Claim admission requires a fresh
+`ready` advertisement, the coding executor role, and open host admission.
+Existing agents continue to use their advertised status during rollout.
+The Studio host view displays the setting under **After-merge work** and
+shows capability detail under **Capacity and leases**. See the
 [coding role setting and rollout](../../operations/setup/linux-runner-host.md#post-merge-develop-checks).
 
 ## Discovery and custody
@@ -22,7 +27,7 @@ Use the returned stable `projectId` as `{project}`.
 |---|---|---|
 | `GET` (prefix itself) | `runner.claim` | No body. `200` with an array of `{projectId, project, repositoryUrl, branch}`, where `project` is the display name. Only bound, non-archived fast or balanced projects with a repository locator are offered. An ineligible coding instance receives an empty array. |
 | `POST /{project}/claim` | `runner.claim` | Send `{repositoryUrl, branch, readTip, occupiedSlots, loadPerCore, recoveryOwner?, placementOnly?}`. The locator and branch must match discovery, `readTip` is the 40-hex commit from a successful authenticated branch probe, `occupiedSlots` is a nonnegative integer, and `loadPerCore` is a nonnegative number or null. Supply `recoveryOwner` only when resuming a local receipt journal. The optional boolean `placementOnly` defaults to false. `200` returns `{id, expiresAtUtc, placementOnly}`. `204` means no grant, including contention or failed admission. `404` means the project is unavailable to the caller or has no eligible target. |
-| `POST /{project}/grant` | `runner.lease` | No body. `200` returns the same grant ID and permissions with a renewed expiry. A stale or missing grant returns `409`. |
+| `POST /{project}/grant` | `runner.lease` | No body. `200` returns the same grant ID and permissions with a renewed expiry. A stale or missing grant, stale registration or an unavailable envelope returns `409`. |
 | `POST /{project}/grant?release=true` | `runner.lease` | No body. `204` releases the current grant or acknowledges a stale or repeated release without affecting its successor. |
 | `GET /{project}` | `runner.claim` | `200` returns `PostMergeProjectState`, including pending window, active and historical receipts, test selection, quarantines and holds. A coding instance without current custody receives `409`. |
 
@@ -36,6 +41,15 @@ ID out of logs and UI responses. A repeated eligible claim preserves the ID
 and permissions. A placement-only request for a project on which the instance
 already holds an execution grant receives `204`. A drain stops new claims.
 The current owner may finish its work and release the grant.
+
+Claim refusals with `204` and grant conflicts with `409` carry the
+`X-Post-Merge-Refusal` header. The text identifies failed admission, capacity
+or competing custody without exposing grant IDs. Studio also supplies the
+header on coding state and write conflicts involving window or run custody.
+The daemon logs the project, operation and reason, and publishes an outstanding
+refusal in its next capability advertisement. With an older server
+that omits the header, a `409` still identifies the operation in the daemon
+log and capability detail.
 
 With free coding capacity the server can grant execution custody. When coding
 capacity is unavailable and a connected post-merge gate is available, Studio
@@ -67,10 +81,24 @@ the coding role's claim protocol for scheduled execution.
 | `POST /{project}/placement?kind=window` | `runner.completion` | Same observation body. `kind` is `window` by default or `nightly`. `200` returns `{executor, reason, subjectId}`. The executor is `gate` for a queued or existing gate subject, `run` for coding fallback, or `closed` for a closed obligation. The subject ID is set for gate placement. Invalid tip or kind returns `400`. |
 | `POST /{project}/close-window` | `runner.completion` | `{tipSha, closedAtUtc, reason}`. `204` closes the matching pending tip. A stale tip or invalid reason returns `409`. |
 | `POST /{project}/escalation-check` | `runner.completion` | No body. `204` acknowledges the overdue-window check. |
-| `POST /{project}/runs` | `runner.completion` | A `PostMergeRunRecord`. Existing `X-Post-Merge-Owner`, `X-Post-Merge-Fence`, and renew/recover headers still apply to exact-tip receipt custody. `200` returns project state after recording, or custody for renewal or recovery. `400` marks invalid evidence or headers and `409` marks stale or competing custody. For coding grants Studio records the registered host ID as `executionHost`. |
+| `POST /{project}/runs` | `runner.completion` | A `PostMergeRunRecord`. Existing `X-Post-Merge-Owner`, `X-Post-Merge-Fence`, and renew/recover headers still apply to exact-tip receipt custody. `200` returns project state after recording, or custody for renewal or recovery. `400` marks invalid evidence or headers and `409` marks stale or competing custody. For coding grants Studio records the registered host ID as `executionHost`. Studio also sets the optional `hostEnvelopeUnavailable` field on a terminal receipt when the registered host reports an unavailable envelope. The accepted receipt retains this observation across retries. |
 
 Studio's project read `GET /api/projects/{project}/post-merge-runs` requires
 project read access. It returns `200` with newest-first summaries
 `{id, kind, status, tipSha, startedAtUtc, executionHost}`, including the active
 run when present. Older receipts can have null `executionHost`. An
 unavailable, archived or inaccessible project returns `404`.
+
+## Develop disposition
+
+A failed test-envelope canary in command, failure-list or per-test evidence,
+an explicit failed envelope check, or a terminal host observation of an
+unavailable envelope makes the receipt inconclusive. Such a receipt cannot
+satisfy measurement coverage, advance the window, open a repair card or add
+a line stop. Runner state and run summaries return `inconclusive` for this
+evidence. The stored receipt keeps its original verdict for replay and
+historical stop recovery.
+`GET /api/develop-states` and the runner state read expose the optional
+`inconclusiveReason` value `Run had no reference envelope.` when it is the
+recorded reason. A planning tick clears a stored stop whose supporting
+incidents have only this evidence, so the tip can be measured again.

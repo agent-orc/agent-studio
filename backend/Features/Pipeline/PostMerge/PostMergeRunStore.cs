@@ -40,7 +40,40 @@ public sealed class PostMergeRunStore
         }
     }
 
+    internal void WithdrawEnvelopeLineStop(string projectId, PostMergeProjectState state,
+        PostMergeRunRecord missingEnvelope, string? inconclusiveRunId, IReadOnlySet<PostMergeIncident> unsupported,
+        DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            WriteLocked(projectId, state with
+            {
+                DevelopState = inconclusiveRunId is null ? "green" : "inconclusive",
+                LineStop = null,
+                InconclusiveRunId = inconclusiveRunId,
+                LastWindowTipSha = state.Runs.LastOrDefault(run =>
+                    MonolithTransitionAdapter.PostMergeCustodyAdvancesWindow(run.Status, run.Kind)
+                    && !run.HasMissingEnvelopeEvidence())?.TipSha ?? missingEnvelope.WindowFromSha ?? state.LastGreenSha,
+                Incidents = (state.Incidents ?? []).Select(incident => unsupported.Contains(incident)
+                    ? incident with { ResolvedAtUtc = now } : incident).ToArray(),
+            });
+        }
+    }
+
     public PostMergeProjectState Read(string projectId)
+    {
+        var state = ReadReceiptEvidence(projectId);
+        return state with
+        {
+            Runs = state.Runs.Select(run => run.Status is "red" or "green" && run.HasMissingEnvelopeEvidence()
+                ? run with { Status = "inconclusive", Reason = PostMergeRunRecord.MissingEnvelopeReason }
+                : run).ToArray(),
+        };
+    }
+
+    // Recovery needs the originally reported disposition to identify historical
+    // red evidence. Record also compares the original receipt on replay.
+    internal PostMergeProjectState ReadReceiptEvidence(string projectId)
     {
         lock (_gate) return ReadLocked(projectId);
     }
@@ -56,7 +89,7 @@ public sealed class PostMergeRunStore
                 return cached.Evidence;
             var json = File.ReadAllText(file.FullName);
             var state = ParseState(json, projectId);
-            var receipts = state.Runs.Where(run => run.Status == "green" && run.FinishedAtUtc.HasValue)
+            var receipts = state.Runs.Where(run => run.Status == "green" && run.FinishedAtUtc.HasValue && !run.HasMissingEnvelopeEvidence())
                 .Reverse().Select(run => new PostMergeLastReport(run.TipSha, run.FinishedAtUtc!.Value)).ToArray();
             var window = state.PendingWindow;
             var waitingSince = window?.AdmissionReason is { Length: > 0 }
@@ -172,7 +205,7 @@ public sealed class PostMergeRunStore
     }
 
     public PostMergeProjectState? Record(string projectId, PostMergeRunRecord run,
-        string? owner = null, long fence = 0, DateTimeOffset? observedAt = null)
+        string? owner = null, long fence = 0, DateTimeOffset? observedAt = null, bool hostEnvelopeUnavailable = false)
     {
         PostMergeProjectState state;
         lock (_gate)
@@ -181,7 +214,8 @@ public sealed class PostMergeRunStore
                 return null;
             state = ReadLocked(projectId);
             if (state.Runs.FirstOrDefault(item => item.Id == run.Id) is { } recorded)
-                return JsonSerializer.Serialize(recorded, Json) == JsonSerializer.Serialize(run, Json) ? state : null;
+                return JsonSerializer.Serialize(recorded with { HostEnvelopeUnavailable = null }, Json)
+                    == JsonSerializer.Serialize(run, Json) ? state : null;
             // Historical receipts may predate command evidence validation.
             if (HasBlankCommandEvidence(run)
                 || run.Commands.Distinct(StringComparer.Ordinal).Count() != run.Commands.Count)
@@ -230,13 +264,17 @@ public sealed class PostMergeRunStore
                         || run.Verdicts.Any(verdict => verdict.ExitCode != 0)
                         && run.Failure?.AllFailuresQuarantined != true))
                     return null;
+                if (hostEnvelopeUnavailable) run = run with { HostEnvelopeUnavailable = true };
+                var missingEnvelope = run.HasMissingEnvelopeEvidence();
+                var status = missingEnvelope ? "inconclusive" : run.Status;
                 state = state with
                 {
-                    DevelopState = run.Status,
-                    AttributionEscalatedTaskId = run.Status == "green"
+                    DevelopState = state.LineStop is not null && missingEnvelope ? "red" : status,
+                    InconclusiveRunId = missingEnvelope ? run.Id : state.InconclusiveRunId,
+                    AttributionEscalatedTaskId = status == "green"
                         ? null : state.AttributionEscalatedTaskId,
-                    LastGreenSha = run.Status == "green" ? run.TipSha : state.LastGreenSha,
-                    LastWindowTipSha = MonolithTransitionAdapter.PostMergeCustodyAdvancesWindow(run.Status, run.Kind)
+                    LastGreenSha = status == "green" ? run.TipSha : state.LastGreenSha,
+                    LastWindowTipSha = MonolithTransitionAdapter.PostMergeCustodyAdvancesWindow(status, run.Kind)
                         ? run.TipSha : state.LastWindowTipSha,
                     NightlyRequiredTipSha = state.NightlyRequiredTipSha is { } requiredTip
                         && new PostMergeVerification(requiredTip, "nightly").IsMeasuredBy(run)
@@ -244,7 +282,7 @@ public sealed class PostMergeRunStore
                     ActiveRun = null,
                     FlakyHistory = [.. (state.FlakyHistory ?? [])
                         .Where(item => item.AtUtc >= run.FinishedAtUtc.Value.AddDays(-14)),
-                        .. run.FlakyTests.Select(test => new PostMergeFlakyOccurrence(test, run.Id,
+                        .. (missingEnvelope ? [] : run.FlakyTests).Select(test => new PostMergeFlakyOccurrence(test, run.Id,
                             run.FinishedAtUtc.Value))],
                     Runs = [.. state.Runs.TakeLast(511), run],
                 };
@@ -252,7 +290,7 @@ public sealed class PostMergeRunStore
             else return null;
             WriteLocked(projectId, state, custody, replaceCustody: true);
         }
-        if (run.Status == "green") GreenRecorded?.Invoke(projectId);
+        if (run.Status == "green" && !run.HasMissingEnvelopeEvidence()) GreenRecorded?.Invoke(projectId);
         return state;
     }
 
