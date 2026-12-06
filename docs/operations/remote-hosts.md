@@ -415,9 +415,13 @@ directly to `5e-escalated` in the same transaction. The response has
 returns the released lease without another transition.
 The `runner.project-definition.incompatible` event carries the cause, diagnostic,
 and recovery instruction to integrate and deploy platform support first, then
-deliver the project definition. This outcome spends no runner infrastructure
-budget and clears the previous failure count on the durable Task Server. The
-legacy runner API likewise escalates a matching in-progress card under this cause.
+deliver the project definition. The Task Server flattens the diagnostic to one
+line and keeps its first 1000 characters. This outcome spends no runner
+infrastructure budget and clears the previous failure count on the durable Task
+Server. The legacy runner API likewise escalates a matching in-progress card
+under this cause. Deploy the receiving API before the runner so the new outcome
+parks the card on its first refusal. Existing runners can keep sending their
+current outcomes.
 
 Other release outcomes retain their existing handling. For infrastructure
 failures, `Detail` is an optional single-line diagnostic. The

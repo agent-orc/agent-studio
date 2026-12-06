@@ -1266,11 +1266,13 @@ identity and finding in `detail` and omits `integratedSha`. The integration ref
 stays at its current tip. The Task Server applies `IntegrationResultPolicy` to
 release the publication lease, set `command.status` to `escalated`, and record
 `command.lastOutcome` as `project-definition-incompatible`. It moves a card
-still in Auto Review to `5e-escalated`, returned as `taskState`. The response
-`reason` includes the finding and instructs the operator to integrate and
-deploy platform support first, then deliver the definition. Repeating the
-report with the same idempotency key returns the stored response. Existing
-outcomes retain their wire values and routing, including
+still in Auto Review to `5e-escalated` and returns that lane as `taskState`.
+If the card has already left Auto Review, `taskState` is null. The response
+`reason` includes the finding and instructs the operator to integrate and deploy
+platform support first, then deliver the definition. Repeating the report with
+the same idempotency key returns the stored response. Deploy the Task Server
+before the integration executor so the report endpoint accepts the new outcome.
+Existing executors can keep sending their current outcomes, including
 `runtime-compatibility-held` for unavailable compatibility evidence.
 
 The command always names the registered project repository. A passed delivery
