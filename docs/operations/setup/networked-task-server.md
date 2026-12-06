@@ -119,6 +119,9 @@ and session storage contain no password, session token, or Runner bearer.
 
 ## Enroll a Runner
 
+For request and response schemas, see the
+[host enrollment API](../../system/contracts/host-enrollment-api.md).
+
 Start enrollment on the host using the account that will run the service. Set
 `--purpose` to `coding`, `review`, or `deploy` and repeat `--project` for
 each requested project ID:
