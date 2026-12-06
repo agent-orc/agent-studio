@@ -143,7 +143,7 @@ public sealed class RemoteTaskRunnerClaimGuardTests : IDisposable
         await Git("add", ".");
         await Git("commit", "-m", "supported definition");
         await Git("checkout", "-b", "delivery");
-        File.AppendAllText(definition, "stages: []\n");
+        File.AppendAllText(definition, "futureStageResources: []\n");
         await Git("commit", "-am", "definition needs a newer reader");
         var delivery = await Git("rev-parse", "HEAD");
         await Git("checkout", "main");
@@ -171,7 +171,7 @@ public sealed class RemoteTaskRunnerClaimGuardTests : IDisposable
         Assert.True(exit == 1, string.Join(Environment.NewLine, logs));
         var release = Assert.Single(handler.Releases);
         Assert.Equal(ProjectDefinitionIssueText.Incompatibility, release.Outcome);
-        Assert.Contains("stages (line 5) [unknown-field]", release.Detail);
+        Assert.Contains("futureStageResources (line 5) [unknown-field]", release.Detail);
         Assert.Contains(ProjectDefinitionIssueText.CompatibilityRecovery, release.Detail);
         Assert.DoesNotContain(logs, line => line.Contains("remote-claim-environment-failed"));
         Assert.Empty(state.LoadAll());

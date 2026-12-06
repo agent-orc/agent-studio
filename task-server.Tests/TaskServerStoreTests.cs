@@ -1168,7 +1168,7 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
         var run = claim.Run!.RunId;
         var release = new LeaseReleaseRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
-            claim.Lease.Fence, ProjectDefinitionIssueText.Incompatibility, Detail: "stages [unknown-field]");
+            claim.Lease.Fence, ProjectDefinitionIssueText.Incompatibility, Detail: "futureStageResources [unknown-field]");
         Assert.Equal("released", (await store.ReleaseLeaseAsync(run, release, "runner-a", default)).Status);
 
         var restarted = Store(temp.Path);

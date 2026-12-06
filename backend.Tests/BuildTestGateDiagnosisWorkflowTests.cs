@@ -191,7 +191,7 @@ public sealed class BuildTestGateDiagnosisWorkflowTests : IDisposable
               build: []
               test: []
               lint: []
-            stages: []
+            futureStageResources: []
             """);
         Write(".agent-studio/prepare", "#!/bin/sh\nexit 99\n");
         Git("add", ".");

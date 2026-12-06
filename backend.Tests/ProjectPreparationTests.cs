@@ -241,7 +241,7 @@ public sealed class ProjectPreparationTests : IDisposable
     {
         var v3Definition = Definition(".agent-studio/prepare")
             .Replace("schemaVersion: 1", "schemaVersion: 3", StringComparison.Ordinal)
-            + "\nstages: []\n";
+            + "\nfutureStageResources: []\n";
         var parsed = ProjectDefinitionReader.Parse(v3Definition);
 
         Assert.False(parsed.IsValid);
