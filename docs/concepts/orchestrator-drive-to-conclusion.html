@@ -4354,6 +4354,13 @@
           <td>Overlapping workloads exhausted the gate container's memory, leaving Angular waiting after esbuild was killed.</td>
           <td>The delivery parked after one replay and kori-gate was quarantined. Verified OOM kills now trigger one memory-admitted replay and do not quarantine the host.</td>
         </tr>
+        <tr id="case-agt-4720-stage-reader-rollout">
+          <td>2026-12-06</td>
+          <td><code>AGT-4720</code><br><span class="small">stage declaration rollout</span></td>
+          <td>AGT-4714 follow-up runs failed in repository preparation. The deployed reader reported <code>unknown-field</code> for <code>stages</code> before the CLI launched.</td>
+          <td>The candidate added project data before the reader was deployed to the execution hosts.</td>
+          <td>The platform delivery keeps the live definition compatible and tests the declaration as a fixture. The project declaration follows the reader deployment.</td>
+        </tr>
         <tr id="case-agt-4700-applying-integration-stall">
           <td>2026-12-02</td>
           <td><code>AGT-4700</code><br><span class="small">applying-integration-stall</span></td>

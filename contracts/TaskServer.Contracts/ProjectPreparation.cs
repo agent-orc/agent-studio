@@ -289,6 +289,7 @@ public sealed record ProjectExecutionDefinition(
     ProjectDefinition? Project,
     QualityDefinition? Quality)
 {
+    public IReadOnlyList<ProjectExecutionStage> Stages { get; init; } = [];
     public ProjectDeploymentDefinition? Deployment { get; init; }
     public ProjectStructureDefinition? Structure { get; init; }
     public IReadOnlyList<ProjectTestSelectionArea> TestSelection { get; init; } = [];
@@ -389,7 +390,7 @@ public static partial class ProjectDefinitionReader
         {
             "schemaVersion", "requiredCapabilities", "extensions", "stack", "toolVersions", "commands", "testSuites",
             "cachePaths", "capabilities", "environment", "devServer", "image", "release",
-            "project", "quality", "pipeline", "artifacts", "environments", "lifecycles", "deploy",
+            "project", "quality", "stages", "pipeline", "artifacts", "environments", "lifecycles", "deploy",
             "variables", "tenants", "channels", "runbooks", "databases", "delivery", "structure", "testSelection", "integrationBuild",
         };
         foreach (var line in lines.Where(line => line.Indent == 0))
@@ -443,6 +444,7 @@ public static partial class ProjectDefinitionReader
             version, stack, tools, commands, suites, caches, capabilities,
             environment, devServer, NullIfBlank(image), release, project, quality)
         {
+            Stages = ParseStages(lines, issues),
             Deployment = ParseDeployment(lines, issues, structure ?? ProjectStructureDefinition.Empty),
             Structure = structure,
             TestSelection = ParseTestSelection(lines, issues),
@@ -1014,6 +1016,8 @@ public static partial class ProjectDefinitionValidator
             else if (repositoryFileExists is not null && !repositoryFileExists(tool.Value))
                 issues.Add(new($"toolVersions.{tool.Key}", "tool-manifest-missing", "The referenced tool manifest does not exist in the subject checkout."));
         }
+
+        issues.AddRange(ProjectExecutionStagePolicy.Validate(definition.Stages, definition.Commands));
 
         var suiteIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var error in ProjectTestSelectionPolicy.Validate(definition))

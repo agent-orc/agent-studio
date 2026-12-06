@@ -112,12 +112,6 @@ public sealed partial class BuildTestGateRunner
         return new GateShardLanes(1 + borrowed.Count, borrowed);
     }
 
-    private static IReadOnlyList<ProjectTestSuite> ShardSuites(string repositoryPath)
-    {
-        var read = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
-        return read.IsValid && read.Definition is { } definition ? definition.TestSuites : [];
-    }
-
     /// <summary>
     /// The shard plan of <paramref name="command"/>, or null when the step is
     /// not one of the project's declared suites, not a single <c>dotnet test</c>
@@ -303,7 +297,8 @@ public sealed partial class BuildTestGateRunner
             ShardCompletedGraceForTesting ?? GateShardHangPolicy.CompletedGrace);
         var process = await RunShellAsync(
             workingDirectory, GateShardCommand.ShardInvocation(planned.Command, settings), command.Shell,
-            budget, gateClock.Elapsed, shardOutput, ct, TestShardPhase, projectPreparation, watch, command.Command).ConfigureAwait(false);
+            budget, gateClock.Elapsed, shardOutput, ct, TestShardPhase, projectPreparation, watch, command,
+            shardMeasurementCommand: command.Command).ConfigureAwait(false);
         var processes = new List<BuildTestGateProcessEvidence> { process };
         var report = process.TestReport;
         var processOutput = $"{process.StandardOutput}\n{process.StandardError}";
@@ -394,7 +389,8 @@ public sealed partial class BuildTestGateRunner
 
         var rerun = await RunShellAsync(
             workingDirectory, decision.Command!, command.Shell, budget, gateClock.Elapsed, shardOutput, ct,
-            FlakyRerunPhase, projectPreparation, measuredCommand: command.Command).ConfigureAwait(false);
+            FlakyRerunPhase, projectPreparation, verification: command, useMeasurement: false,
+            shardMeasurementCommand: command.Command).ConfigureAwait(false);
         processes.Add(rerun);
         if (rerun.OomKilled)
             return Infrastructure(BuildTestGateFailureKind.Environment, GateEnvironmentKinds.OomKilled,
@@ -465,6 +461,7 @@ public sealed partial class BuildTestGateRunner
                        || kind == BuildTestGateFailureKind.Timeout && leadProcess?.TimedOut == true,
             Cancelled = kind == BuildTestGateFailureKind.Cancellation && leadProcess?.Cancelled == true,
             LaunchError = kind == BuildTestGateFailureKind.ProcessLaunch ? leadProcess?.LaunchError : null,
+            AdmissionError = kind == BuildTestGateFailureKind.StageCapacity ? leadProcess?.AdmissionError : null,
             TerminationSignal = kind == BuildTestGateFailureKind.None ? null : leadProcess?.TerminationSignal,
             ViolatedBudget = kind == BuildTestGateFailureKind.None ? null : leadProcess?.ViolatedBudget,
             StandardOutput = string.Join('\n', red.Select(process => process.StandardOutput)),
