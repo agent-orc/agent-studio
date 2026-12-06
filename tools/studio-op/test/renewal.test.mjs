@@ -96,7 +96,9 @@ test('resident renews with the memory key when Studio confirms memory binding af
     `studio-op-session-renewal-v1\nsession\n${keyThumbprint(newPublicKey)}\n${issuedAt}`, signature));
 });
 
-test('resident binds and cleans up with a 120-byte temp directory', { skip: process.platform === 'win32' }, async t => {
+const unixSocketOnly = process.platform === 'win32' && 'POSIX only: exercises the Unix socket transport';
+
+test('resident binds and cleans up with a 120-byte temp directory', { skip: unixSocketOnly }, async t => {
   const root = fs.mkdtempSync('/tmp/studio-op-test-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const deep = path.join(root, 'd'.repeat(119 - Buffer.byteLength(root)));
@@ -122,7 +124,7 @@ test('resident binds and cleans up with a 120-byte temp directory', { skip: proc
   assert.equal(fs.existsSync(directory), false);
 });
 
-test('resident releases its directory and propagates a failed bind', { skip: process.platform === 'win32' }, async t => {
+test('resident releases its directory and propagates a failed bind', { skip: unixSocketOnly }, async t => {
   let directory;
   const failure = new Error('bind refused by host');
   t.mock.method(net.Server.prototype, 'listen', function (endpoint) {
@@ -134,7 +136,7 @@ test('resident releases its directory and propagates a failed bind', { skip: pro
   assert.equal(fs.existsSync(directory), false);
 });
 
-test('socket directory choice budgets the complete UTF-8 path', { skip: process.platform === 'win32' }, t => {
+test('socket directory choice budgets the complete UTF-8 path', { skip: unixSocketOnly }, t => {
   const root = fs.mkdtempSync('/tmp/studio-op-choice-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const runtime = path.join(root, 'runtime');

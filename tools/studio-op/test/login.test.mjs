@@ -13,8 +13,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fakeToken } from './fake-studio.mjs';
-import { keyThumbprint } from '../src/login.mjs';
-import { stopAgent } from '../src/agent.mjs';
+import { keyThumbprint, writePrivateFile } from '../src/login.mjs';
+import { AGENT_FILE, stopAgent } from '../src/agent.mjs';
 
 const bin = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'studio-op.mjs');
 const posix = process.platform !== 'win32';
@@ -78,7 +78,7 @@ function run(args, home, url) {
   }));
 }
 
-test('login writes the confirmed session to operator-session with mode 600 and never prints it', async () => {
+test('login writes a private operator-session and never prints it', async () => {
   const session = fakeToken('oas');
   const studio = await signInStudio([
     { status: 'pending', interval: 1 },
@@ -125,6 +125,9 @@ test('login writes the confirmed session to operator-session with mode 600 and n
   assert.equal(status.code, 0, status.stderr);
   assert.equal(status.json.credential.name, 'operator-session');
   assert.equal(status.json.credential.prefix, 'oas');
+  assert.equal(status.json.credential.mode, posix ? '600' : null);
+  assert.equal(status.json.credential.ownerOnly, true);
+  assert.equal(status.json.credential.ownedByUser, true);
   assert.equal(status.json.server.authenticated, true);
   assert.ok(studio.requests.find(request => request.authorization)?.proof, 'CLI commands carry DPoP');
   assert.ok(studio.requests.filter(request => request.path === '/api/auth/operator-sign-in/poll').every(request => request.proof));
@@ -137,6 +140,16 @@ test('login writes the confirmed session to operator-session with mode 600 and n
   assert.equal(denied.json.error, 'sign-in-denied');
   assert.notDeepEqual(again.requests[0].body.publicKey, start.body.publicKey);
   assert.equal(fs.readFileSync(file, 'utf8').trim(), session, 'a denied login keeps the earlier session file');
+
+  const metadataFile = path.join(folder, AGENT_FILE);
+  const metadata = fs.readFileSync(metadataFile, 'utf8');
+  const refused = await signInStudio([{ status: 'session', token: fakeToken('oas'), expiresAt: new Date(0).toISOString() }]);
+  const resultAfterRefusal = await run(['login', '--no-qr', '--json'], home, refused.url);
+  assert.notEqual(resultAfterRefusal.code, 0);
+  assert.match(resultAfterRefusal.json.message, /Signer refused/);
+  assert.equal(fs.readFileSync(file, 'utf8').trim(), session, 'a refused attach keeps the earlier session file');
+  assert.equal(fs.readFileSync(metadataFile, 'utf8'), metadata, 'a refused attach keeps the earlier signer metadata');
+  assert.equal((await run(['auth', 'status', '--json'], home, studio.url)).code, 0);
 });
 
 for (const bindingKind of ['memory', 'tpm', 'secure-enclave']) test(`auth status labels ${bindingKind} binding`, async () => {
@@ -144,7 +157,7 @@ for (const bindingKind of ['memory', 'tpm', 'secure-enclave']) test(`auth status
   const home = makeHome();
   const folder = path.join(home, '.config', 'agent-studio');
   fs.writeFileSync(path.join(folder, 'studio-op.json'), JSON.stringify({ credential: 'operator-session' }));
-  fs.writeFileSync(path.join(folder, 'operator-session'), fakeToken('oas'), { mode: 0o600 });
+  writePrivateFile(path.join(folder, 'operator-session'), fakeToken('oas'));
 
   const status = await run(['auth', 'status'], home, studio.url);
   assert.equal(status.code, 0, status.stderr);
@@ -165,7 +178,6 @@ test('login refuses plain HTTP to another host and retires the ES-3 disk key', a
   const remote = await run(['login', '--no-qr'], home, 'http://studio.example.test');
   assert.equal(remote.code, 3);
   assert.match(remote.stderr, /token-requires-https/);
-  if (!posix) return;
   const keyFile = path.join(home, '.config', 'agent-studio', 'operator-device-key.json');
   fs.writeFileSync(keyFile, '{}', { mode: 0o644 });
   fs.chmodSync(keyFile, 0o644);
