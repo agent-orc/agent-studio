@@ -1,6 +1,6 @@
 import { stepUpMessage } from '../../../services/step-up-error';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
-import { Injectable, inject, signal } from '@angular/core';
+import { Injectable, computed, inject, signal } from '@angular/core';
 import { firstValueFrom } from 'rxjs';
 import type { OperatorApproval } from '../models/operator-approval.model';
 
@@ -11,9 +11,8 @@ export type ApprovalDecision = 'approve' | 'reject';
 
 /**
  * The Owner's approval requests (SM-5). Approving and rejecting each need a
- * fresh step-up. The
- * server takes the deciding actor from the session; nothing here names it.
- * A read refusal hides the section.
+ * fresh step-up. The server takes the deciding actor from the session.
+ * A read refusal clears the protected list.
  */
 @Injectable({ providedIn: 'root' })
 export class OperatorApprovalsService {
@@ -21,42 +20,59 @@ export class OperatorApprovalsService {
 
   readonly approvals = signal<readonly OperatorApproval[]>([]);
   readonly state = signal<LoadState>('idle');
-  readonly busy = signal(false);
-  readonly error = signal<string | null>(null);
+  private readonly activeDecision = signal<{ id: string; decision: ApprovalDecision } | null>(null);
+  readonly pendingDecision = this.activeDecision.asReadonly();
+  readonly canDecide = computed(() => this.state() === 'ready' && !this.pendingDecision());
+  readonly readError = signal<string | null>(null);
+  readonly decisionErrors = signal<Readonly<Record<string, string>>>({});
 
   async load(): Promise<void> {
+    if (this.pendingDecision() || this.state() === 'loading') return;
+    await this.read();
+  }
+
+  private async read(): Promise<void> {
     this.state.set('loading');
-    this.error.set(null);
+    this.readError.set(null);
     try {
       this.approvals.set(await firstValueFrom(this.http.get<OperatorApproval[]>(APPROVALS)));
       this.state.set('ready');
     } catch (failure: unknown) {
       const status = failure instanceof HttpErrorResponse ? failure.status : 0;
+      this.readError.set(stepUpMessage(failure, 'Approval requests could not be loaded.'));
       if (status === 401 || status === 403 || status === 404) {
         this.approvals.set([]);
         this.state.set('denied');
         return;
       }
       this.state.set('error');
-      this.error.set(stepUpMessage(failure, 'Approval requests could not be loaded.'));
     }
   }
 
   async decide(approvalId: string, decision: ApprovalDecision, note: string): Promise<OperatorApproval | null> {
-    this.busy.set(true);
-    this.error.set(null);
+    if (!this.canDecide() || !this.approvals().some(approval => approval.id === approvalId && approval.state === 'pending')) return null;
+    this.activeDecision.set({ id: approvalId, decision });
+    this.decisionErrors.update(errors => {
+      const next = { ...errors };
+      delete next[approvalId];
+      return next;
+    });
     try {
-      const decided = await firstValueFrom(this.http.post<OperatorApproval>(
-        `${APPROVALS}/${encodeURIComponent(approvalId)}/${decision}`, note ? { note } : {}));
-      await this.load();
+      let decided: OperatorApproval | null = null;
+      try {
+        decided = await firstValueFrom(this.http.post<OperatorApproval>(
+          `${APPROVALS}/${encodeURIComponent(approvalId)}/${decision}`, note ? { note } : {}));
+        const confirmed = decided;
+        this.approvals.update(approvals => approvals.map(approval => approval.id === approvalId ? confirmed : approval));
+      } catch (failure: unknown) {
+        const action = decision === 'approve' ? 'approval' : 'rejection';
+        const reason = stepUpMessage(failure, 'Studio could not confirm the outcome.');
+        this.decisionErrors.update(errors => ({ ...errors, [approvalId]: `The ${action} attempt failed. ${reason}` }));
+      }
+      await this.read();
       return decided;
-    } catch (failure: unknown) {
-      await this.load();
-      this.error.set(stepUpMessage(failure, decision === 'approve' ? 'The approval was not recorded.' : 'The rejection was not recorded.'));
-      return null;
     } finally {
-      this.busy.set(false);
+      this.activeDecision.set(null);
     }
   }
-
 }

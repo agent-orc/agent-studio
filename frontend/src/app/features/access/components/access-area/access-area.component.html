@@ -67,7 +67,7 @@
               @defer (on immediate) { <app-access-operator-agents /> }
             </app-page-section>
 
-            @if (approvals.state() !== 'denied') {
+            @if (showApprovals()) {
               <app-page-section anchor="access-approvals" title="Approval requests"
                                 purpose="Operator sessions ask for your approval here. Typed batches lapse after 30 minutes; single requests after 15 minutes. Each confirmation is used once.">
                 @defer (on immediate) { <app-access-operator-approvals /><app-operator-batch-sheet /> }

@@ -1,5 +1,6 @@
 import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, DestroyRef, ElementRef, computed, effect, inject, signal } from '@angular/core';
+import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
 import { formatAccessTime } from '../../models/access.model';
 import {
@@ -28,7 +29,7 @@ import { OperatorApprovalsService, type ApprovalDecision } from '../../services/
 @Component({
   selector: 'app-access-operator-approvals',
   standalone: true,
-  imports: [OwnerStepUpComponent, StatusIndicatorComponent],
+  imports: [OwnerStepUpComponent, PendingButtonDirective, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './access-operator-approvals.component.html',
   styleUrl: './access-operator-approvals.component.scss',
@@ -53,6 +54,10 @@ export class AccessOperatorApprovalsComponent {
   readonly ordered = computed(() => orderedApprovals(this.approvalsService.approvals()));
   readonly pending = computed(() => this.ordered().pending);
   readonly decided = computed(() => this.ordered().decided);
+  readonly unlistedErrors = computed(() => {
+    const listed = new Set(this.approvalsService.approvals().map(approval => approval.id));
+    return Object.entries(this.approvalsService.decisionErrors()).filter(([id]) => !listed.has(id));
+  });
   /** The linked request when it is no longer waiting, so the Owner sees what became of it. */
   readonly focusedDecided = computed(() => {
     const id = this.focused();
@@ -87,7 +92,7 @@ export class AccessOperatorApprovalsComponent {
   }
 
   async decide(approval: OperatorApproval, decision: ApprovalDecision): Promise<void> {
-    if (this.approvalsService.busy()) return;
+    if (!this.approvalsService.canDecide()) return;
     const decided = await this.approvalsService.decide(approval.id, decision, this.note(approval).trim());
     if (decided) this.notes.update(current => Object.fromEntries(Object.entries(current).filter(([id]) => id !== approval.id)));
   }
