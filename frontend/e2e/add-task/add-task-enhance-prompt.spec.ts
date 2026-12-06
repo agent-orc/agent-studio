@@ -19,23 +19,6 @@ import * as path from 'path';
  * line; the same suggestions appear in the canned response below.
  */
 
-const RESULTS_CANDIDATES = [
-  'C:/Projects/agent-taskboard-workspace/projects/agent-taskboard/3-progress/enhance-task-dialog-with-auto-generation-and-lane-selection/results',
-  path.resolve(__dirname, '../../test-results')
-];
-
-async function ensureResultsDir(): Promise<string> {
-  for (const c of RESULTS_CANDIDATES) {
-    try {
-      await fs.promises.mkdir(c, { recursive: true });
-      return c;
-    } catch {
-      // try next
-    }
-  }
-  return path.resolve(__dirname, '../../test-results');
-}
-
 test.describe('Add Task - Enhance prompt button', () => {
   test('button is disabled until a prompt is typed', async ({ page }) => {
     await page.goto('/');
@@ -95,7 +78,8 @@ test.describe('Add Task - Enhance prompt button', () => {
       'Also, ich hätte gern einen Knopf der mein Prompt aufpoliert und mir die Tags und das Intent und den Title dazu liefert.'
     );
 
-    const resultsDir = await ensureResultsDir();
+    const resultsDir = process.env.JOB_RESULTS_DIR?.trim() || testInfo.outputPath('screenshots');
+    await fs.promises.mkdir(resultsDir, { recursive: true });
     const beforeBuf = await dialog.screenshot();
     await testInfo.attach('enhance-before', { body: beforeBuf, contentType: 'image/png' });
     await fs.promises.writeFile(path.join(resultsDir, 'enhance-before.png'), beforeBuf);
