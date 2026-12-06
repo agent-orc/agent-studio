@@ -14,7 +14,7 @@ using Xunit;
 
 namespace AgentStudio.Tests;
 
-public sealed class RuntimeAssetPublicationTests : IDisposable
+public sealed partial class RuntimeAssetPublicationTests : IDisposable
 {
     private readonly TempWorkspace _work = new("runtime-asset-publication");
     private const string Revision = "f2b1d3e8757e62c190c15a1eedbd812782ff2de8";

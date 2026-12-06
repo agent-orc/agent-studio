@@ -33,7 +33,7 @@ namespace AgentStudio.Tests;
 /// due time the scheduler found the card outside Auto Review and cleared the
 /// retry without a word. No review ran again.
 /// </summary>
-public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
+public sealed partial class ReviewInfrastructureRetryStrandingTests : IDisposable
 {
     private const string ProjectName = "agent-runner-01";
     private const string TaskKey = "AGT-STRANDED-RETRY";
