@@ -82,7 +82,13 @@ public sealed record DeployJob(string Id, string Project, string EnvironmentId, 
     public string? RunbookName { get; init; }
     public string? RunbookRunId { get; init; }
     public string? RunbookDefinitionCommit { get; init; }
+    // Bound jobs leave the legacy list empty so an old host cannot execute them after rollback.
     public IReadOnlyList<string> RunbookSteps { get; init; } = [];
+    public RunbookScriptPlan? RunbookScriptPlan { get; init; }
+    public IReadOnlyList<RunbookHostAttempt> RunbookHostAttempts { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<string> RunbookStepNames
+        => RunbookScriptPlan?.Scripts.Select(script => script.Name).ToArray() ?? RunbookSteps;
     public IReadOnlyDictionary<string, string> RunbookVariables { get; init; } = new Dictionary<string, string>();
     public IReadOnlyDictionary<string, string> RunbookSecretVariables { get; init; } = new Dictionary<string, string>();
     public IReadOnlyList<RunbookStepResult> RunbookResults { get; init; } = [];
@@ -126,7 +132,10 @@ public sealed record PreviewJobSpec(string Project, string CardKey, string Sourc
 }
 
 /// <param name="Output">The host's masked output tail of the step, bounded again by <see cref="RunbookStepOutput"/>.</param>
-public sealed record RunbookStepResult(int Index, bool Success, string? Output = null);
+public sealed record RunbookStepResult(int Index, bool Success, string? Output = null,
+    string? ScriptSha256 = null, string? ScriptError = null);
+
+public sealed record RunbookHostAttempt(int Claim, DateTime ClaimedAt, HostBinaryIdentity Binary);
 
 /// <summary>
 /// The control plane's bound on reported runbook output. The host masks the secret values it
@@ -174,7 +183,8 @@ public sealed record DeployReportRequest(string LeaseToken, bool Healthy, string
     IReadOnlyList<RunbookStepResult>? RunbookResults = null);
 public sealed record DeployStepLogRequest(string LeaseToken, string Step, string Message);
 public sealed record DeployLeaseRequest(string LeaseToken);
-public sealed record DeployClaimRequest(string HostId, string? JobId = null);
+public sealed record DeployClaimRequest(string HostId, string? JobId = null,
+    string? RunbookCapability = null, HostBinaryIdentity? HostBinary = null);
 public sealed record ReleaseArtifactRequest(string Artifact, string Commit, string? VersionTag = null,
     string? Branch = null, string? Channel = null);
 public sealed record PromotionDecisionRequest(string Artifact, bool ConfirmMissingSecrets = false);
@@ -893,9 +903,11 @@ public sealed partial class ProjectEnvironmentService
 
     public DeployJob? QueueRunbook(string project, EnvironmentDeclaration target, string runId,
         string definitionCommit, string name,
-        IReadOnlyList<string> steps, IReadOnlyDictionary<string, string> variables,
+        RunbookScriptPlan scriptPlan, IReadOnlyDictionary<string, string> variables,
         IReadOnlyDictionary<string, string> secretVariables, string actor)
     {
+        if (!scriptPlan.IsValid() || scriptPlan.RequiredCapability != PortableScriptCapabilities.BoundRunbook)
+            return null;
         lock (_gate)
         {
             var current = Declarations(project);
@@ -911,7 +923,7 @@ public sealed partial class ProjectEnvironmentService
                 declaration.ContainerPort, null, "queued", now, RequestedBy: actor)
             {
                 RunbookName = name, RunbookRunId = runId, RunbookDefinitionCommit = definitionCommit,
-                RunbookSteps = steps.ToArray(), RunbookVariables = variables,
+                RunbookScriptPlan = scriptPlan with { Scripts = scriptPlan.Scripts.ToArray() }, RunbookVariables = variables,
                 RunbookSecretVariables = secretVariables,
             };
             state.Jobs.Add(job);
@@ -1209,7 +1221,7 @@ public sealed partial class ProjectEnvironmentService
     /// </param>
     /// <param name="jobId">When supplied, only this job can receive a lease.</param>
     public DeployJob? Claim(string hostId, bool requireVerifiedRelease = false, Func<string, bool>? projectAllowed = null,
-        string? jobId = null)
+        string? jobId = null, string? runbookCapability = null, HostBinaryIdentity? hostBinary = null)
     {
         lock (_gate)
         {
@@ -1241,6 +1253,21 @@ public sealed partial class ProjectEnvironmentService
                     (!productionHost || item.Kind is not ("preview" or "preview-remove")) &&
                     (item.Status == "queued" || item.Status == "claimed" && item.ClaimedAt <= now - LeaseFor(item))).ToArray())
                 {
+                    if (job.RunbookName is not null)
+                    {
+                        if (job.RunbookScriptPlan is not { } scriptPlan || !scriptPlan.IsValid())
+                        {
+                            state.Jobs[state.Jobs.IndexOf(job)] = job with
+                            {
+                                Status = "failed", LeaseToken = null, FinishedAt = now,
+                                Evidence = "runbook-script-binding-required",
+                            };
+                            Save(project, state);
+                            continue;
+                        }
+                        if (scriptPlan.RequiredCapability != runbookCapability || hostBinary?.IsValid() != true)
+                            continue;
+                    }
                     if (job.Status == "claimed" && job.Claims >= MaxClaims)
                     {
                         state.Jobs[state.Jobs.IndexOf(job)] = job with
@@ -1294,6 +1321,8 @@ public sealed partial class ProjectEnvironmentService
                         Status = "claimed", ClaimedAt = now, LeaseToken = Guid.NewGuid().ToString("N"),
                         Claims = job.Claims + 1, ReservedSlot = job.ReservedSlot || reserved,
                         EnvironmentKind = SnapshotKind(verified, state),
+                        RunbookHostAttempts = verified.RunbookName is null ? verified.RunbookHostAttempts
+                            : [.. job.RunbookHostAttempts, new(job.Claims + 1, now, hostBinary!)],
                     };
                     state.Jobs[jobIndex] = claimed;
                     Save(project, state);
@@ -1557,12 +1586,28 @@ public sealed partial class ProjectEnvironmentService
                 Save(project, state);
                 return true;
             }
+            var scriptCount = job.RunbookStepNames.Count;
             var results = job.RunbookName is null ? Array.Empty<RunbookStepResult>() : report.RunbookResults?
-                .Take(job.RunbookSteps.Count).Where(item => item.Index >= 0 && item.Index < job.RunbookSteps.Count)
+                .Take(scriptCount).Where(item => item.Index >= 0 && item.Index < scriptCount)
                 .Select(item => item with { Output = item.Output is null ? null
                     : string.Join('\n', RunbookStepOutput.Lines(item.Output)) })
                 .ToArray() ?? [];
             var validResults = job.RunbookName is null || results.Select((item, index) => item.Index == index).All(value => value);
+            if (job.RunbookScriptPlan is { } bound)
+            {
+                var preflightFailure = results is [{ Success: false, ScriptError: { } error } failed]
+                    && !report.Healthy && error switch
+                    {
+                        "runbook-script-mismatch" => AuthorCheckProtocol.IsHex(failed.ScriptSha256, 64)
+                            && failed.ScriptSha256 != bound.Scripts[failed.Index].Sha256,
+                        "runbook-script-missing" or "runbook-script-unreadable" => failed.ScriptSha256 is null,
+                        _ => false,
+                    };
+                validResults = (report.RunbookResults?.Count ?? 0) == results.Length
+                    && (preflightFailure || validResults && results.All(item =>
+                        item.ScriptError is null && item.ScriptSha256 == bound.Scripts[item.Index].Sha256));
+                if (!validResults) return false;
+            }
             var expectedSteps = job.SshSteps.Select((step, index) => $"deploy[{index}]:{step.Step}").ToArray();
             var reportedSteps = report.Steps ?? [];
             if (job.RunbookName is null && (reportedSteps.Count > expectedSteps.Length || reportedSteps.Where((step, index) =>
@@ -1571,7 +1616,7 @@ public sealed partial class ProjectEnvironmentService
                     || reportedSteps.Any(step => !step.Succeeded))))
                 return false;
             var success = report.Healthy && validResults && (job.RunbookName is null
-                || results.Length == job.RunbookSteps.Count && results.All(item => item.Success));
+                || results.Length == scriptCount && results.All(item => item.Success));
             string? screenshotUrl = null;
             if (success && job.Kind == "preview")
             {
@@ -1581,9 +1626,10 @@ public sealed partial class ProjectEnvironmentService
             if (success && job.Kind == "preview-remove")
                 DeletePreviewScreenshot(project, job.CardKey!);
             // Host output is deliberately not accepted as an audit string. Keep a bounded status code only.
-            var evidence = !success && report.Healthy ? "deploy-step-failed"
+            var evidence = (job.RunbookScriptPlan is null ? null : results.FirstOrDefault()?.ScriptError)
+                ?? (!success && report.Healthy ? "deploy-step-failed"
                 : report.Evidence is "health-http-failed" or "deploy-step-failed" or "health-ok"
-                ? report.Evidence : success ? "health-ok" : "deploy-step-failed";
+                ? report.Evidence : success ? "health-ok" : "deploy-step-failed");
             // The report settles the reservation: a healthy deploy keeps its slot as a running
             // environment, a failed one returns it below. The reconciler only releases unsettled claims.
             state.Jobs[state.Jobs.IndexOf(job)] = job with

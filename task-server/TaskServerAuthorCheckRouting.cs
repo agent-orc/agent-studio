@@ -72,7 +72,9 @@ public sealed partial class TaskServerStore
                 if (reason == "remote" && !await AuthorCheckRouteHasCapacityAsync(connection, tx, pilot, profile, parent.TaskId, ct))
                     reason = "capacity-unavailable";
             }
-            route = reason == "remote" ? new(reason, Profile: profile) : new(reason, LocalPlan: plan);
+            route = reason == "remote"
+                ? new(reason, Profile: profile with { CommandCapability = PortableScriptCapabilities.NamedAuthorCheck })
+                : new(reason, LocalPlan: plan);
             await AuditAsync(connection, tx, principalId, "author-check.routed", AuthorCheckProtocol.Kind,
                 request.RequestId.ToString("N"), JsonSerializer.Serialize(new
                 {

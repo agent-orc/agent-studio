@@ -3,6 +3,7 @@
 
 import argparse
 from datetime import datetime, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -77,22 +78,14 @@ def main():
         "name": args.check,
         "additions": args.add,
         "reconnect": args.reconnect,
-        "testClass": {"fullyQualifiedName": args.test_class[0]} if args.test_class else None,
-        "timeoutSeconds": args.timeout_seconds,
     }
     if args.replaces_local:
         request["replacesLocal"] = True
     if not args.remote:
         request.update(mode="auto" if args.auto else "local", cacheBand=cache_band,
                        retryRequestId=str(args.retry_request_id) if args.retry_request_id else None)
-    request = json.dumps(request).encode()
     try:
-        with socket.socket(socket.AF_UNIX) as connection:
-            connection.settimeout(36 * 60)
-            connection.connect(address)
-            connection.sendall(struct.pack(">I", len(request)) + request)
-            with connection.makefile("rb") as response:
-                result = json.load(response)
+        result = submit(address, request, args.test_class, args.timeout_seconds)
     except (OSError, ValueError):
         if not args.local or args.retry_request_id:
             write_measurement(request_id, args.check, "unavailable", cache_band, started, reason="transport")
@@ -121,6 +114,40 @@ def main():
     for line in summary:
         print_line(line)
     return {"passed": 0, "failed": 1, "timed-out": 124}.get(receipt["status"], 2)
+
+
+def send(connection, message):
+    request = json.dumps(message).encode()
+    connection.sendall(struct.pack(">I", len(request)) + request)
+
+
+def submit(address, request, test_class, timeout):
+    capability = "named-author-check-v1"
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(5)
+        connection.connect(address)
+        send(connection, {"capabilities": True})
+        with connection.makefile("rb") as response:
+            probe = json.loads(response.readline(4096))
+            if isinstance(probe, dict) and probe.get("capability") == capability:
+                request["helperSha256"] = HELPER_SHA256
+                if test_class:
+                    request["testClass"] = {"fullyQualifiedName": test_class[0]}
+                if timeout is not None:
+                    request["timeoutSeconds"] = timeout
+                connection.settimeout(36 * 60)
+                send(connection, request)
+                return json.load(response)
+    if (request["name"] != "build" or test_class or timeout is not None
+            or "mode" in request or "replacesLocal" in request):
+        return {"error": f"command host lacks {capability}"}
+    # A build-only host sees exactly the legacy request shape.
+    with socket.socket(socket.AF_UNIX) as connection:
+        connection.settimeout(36 * 60)
+        connection.connect(address)
+        send(connection, request)
+        with connection.makefile("rb") as response:
+            return json.load(response)
 
 
 def run_local(argv, plan=None, measure=None):
@@ -153,6 +180,13 @@ def receipt_summary(receipt, requested_name):
              f"Input {receipt['inputBytes']} bytes | ignored and undeclared untracked files excluded"]
     if receipt.get("profileDigest"):
         lines.append(f"Plan {receipt['planDigest']} | profile {receipt['profileDigest']}")
+    if evidence := receipt.get("commandEvidence"):
+        binary = evidence["binary"]
+        lines.append(f"Command host {binary['releaseId']} ({binary['moduleVersionId']})")
+        if evidence.get("helperSha256"):
+            lines.append(f"Remote helper SHA-256 {evidence['helperSha256']}")
+    if binary := receipt.get("executionBinary"):
+        lines.append(f"Execution binary {binary['releaseId']} ({binary['moduleVersionId']})")
     if receipt.get("testClass"):
         lines.append(f"Test class {receipt['testClass']['fullyQualifiedName']}")
     if receipt.get("hostId"):
@@ -179,4 +213,10 @@ def receipt_summary(receipt, requested_name):
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    if "HELPER_SHA256" not in globals():
+        # Direct invocation also binds the exact bytes passed to the interpreter.
+        source = Path(__file__).read_bytes()
+        exec(compile(source, __file__, "exec"),
+             {"__name__": "__main__", "__file__": __file__, "HELPER_SHA256": hashlib.sha256(source).hexdigest()})
+    else:
+        raise SystemExit(main())
