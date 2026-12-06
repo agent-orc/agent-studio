@@ -245,7 +245,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
         // and send-back on Continue.
         // Commissioning a Ready research card also crosses Start admission.
         // AGT-4499 adds replanning of a queued review attempt on Review.
-        Assert.Equal(176, routes.Count);
+        // AGT-4308 adds two accept-and-move-gap actions on Start.
+        // AGT-4298 adds the failure recovery observation on PostStep.
+        // AGT-4440 adds the runner model invocation relay on Continue.
+        Assert.Equal(180, routes.Count);
         foreach (var (method, admissionPath) in new[]
         {
             ("GET", ExecutionAdmissionPath.Preview),
@@ -318,7 +321,10 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/tasks/{jobId}/review/retry", ExecutionAdmissionPath.Continue),
             ("/api/operator/attention/{project}/cards/{jobId}/accept", ExecutionAdmissionPath.Start),
             ("/api/operator/attention/{project}/cards/{jobId}/accept-with-reason", ExecutionAdmissionPath.Start),
+            ("/api/operator/attention/{project}/cards/{jobId}/accept-and-move-gap", ExecutionAdmissionPath.Start),
+            ("/api/operator/attention/{project}/cards/{jobId}/accept-and-move-gap-with-override", ExecutionAdmissionPath.Start),
             ("/api/operator/attention/{project}/cards/{jobId}/send-back", ExecutionAdmissionPath.Continue),
+            ("/api/projects/{project}/operator-recovery/observe", ExecutionAdmissionPath.PostStep),
             ("/api/orchestration/decision-receipts/{receiptId}/operator-intent", ExecutionAdmissionPath.Continue),
             ("/api/tasks/{jobId}/preview-feedback", ExecutionAdmissionPath.Continue),
             ("/api/workspaces/{workspaceId}/decision-rules/versions", ExecutionAdmissionPath.Continue),
@@ -327,6 +333,7 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             ("/api/v1/orchestration/host-decisions", ExecutionAdmissionPath.Start),
             ("/api/v1/orchestration/decision-jobs", ExecutionAdmissionPath.Start),
             ("/api/workspaces/{id}/personas/{personaId}/research-card", ExecutionAdmissionPath.Start),
+            ("/api/runner/model-calls/invocations", ExecutionAdmissionPath.Continue),
             ("/api/runner/personas/claim", ExecutionAdmissionPath.Claim),
             ("/api/runner/personas/complete", ExecutionAdmissionPath.Continue),
             ("/api/v1/one-shot-jobs", ExecutionAdmissionPath.Start),
@@ -380,12 +387,12 @@ public sealed class PublicDemoExecutionProfileTests(PublicDemoHostFixture shared
             new Dictionary<ExecutionAdmissionPath, int>
             {
                 [ExecutionAdmissionPath.Claim] = 15,
-                [ExecutionAdmissionPath.Start] = 43,
-                [ExecutionAdmissionPath.Continue] = 40,
+                [ExecutionAdmissionPath.Start] = 45,
+                [ExecutionAdmissionPath.Continue] = 41,
                 [ExecutionAdmissionPath.Review] = 11,
                 [ExecutionAdmissionPath.Chat] = 9,
                 [ExecutionAdmissionPath.Preview] = 33,
-                [ExecutionAdmissionPath.PostStep] = 25,
+                [ExecutionAdmissionPath.PostStep] = 26,
             },
             routes.GroupBy(route => route.Metadata.GetMetadata<ExecutionRouteMetadata>()!.Path)
                 .ToDictionary(group => group.Key, group => group.Count()));

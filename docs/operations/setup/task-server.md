@@ -592,10 +592,10 @@ that exercises the same signal `docker compose ps` and an operator both read:
 the open `/healthz` route for `agent-studio-api`, `agent-studio-web`,
 `agent-task-server`, and `agent-studio-bff`; the existing `--health-check`
 Task Server reachability probe for `agent-host` (it has no HTTP surface); and
-a loopback TCP accept for `agent-orchestrator-engine`, which has neither an
-HTTP surface nor filesystem access (it is a pure Task Server API client - see
-`EngineContractTests.Engine_project_is_a_pure_contract_api_client`). Its
-hosted `EngineHealthServer` listens on `HEALTH_PORT` and `--health-check`
+a loopback TCP accept for `agent-orchestrator-engine`. The engine has no HTTP
+listener and uses contract APIs for orchestration state. Its optional local
+model-call outbox buffers batch advisor usage for delivery to Task Server.
+The hosted `EngineHealthServer` listens on `HEALTH_PORT` and `--health-check`
 treats a successful connect as live.
 
 Each non-root user owns its data directories only inside the image; Docker

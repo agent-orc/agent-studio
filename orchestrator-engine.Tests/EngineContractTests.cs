@@ -13,6 +13,7 @@ using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using System.Xml.Linq;
 using Xunit;
 using TaskServerProgram = TaskServerAssembly::Program;
 
@@ -637,17 +638,27 @@ public sealed class EngineContractTests
     }
 
     [Fact]
+    [Trait("Category", "Guard")]
     public void Engine_project_is_a_pure_contract_api_client()
     {
-        var root = RepositoryRoot();
-        var project = File.ReadAllText(Path.Combine(root, "orchestrator-engine", "OrchestratorEngine.csproj"));
-        Assert.Contains("TaskServer.Contracts.csproj", project);
-        Assert.DoesNotContain("TaskServer.csproj", project);
-        Assert.DoesNotContain("OrchestratorApi.csproj", project);
-        Assert.DoesNotContain("Microsoft.Data.Sqlite", project);
+        var engineRoot = Path.Combine(RepositoryRoot(), "orchestrator-engine");
+        var project = XDocument.Load(Path.Combine(engineRoot, "OrchestratorEngine.csproj"));
+        string[] Includes(string element) => project.Descendants(element)
+            .Select(item => ((string?)item.Attribute("Include") ?? "").Replace('\\', '/'))
+            .Order(StringComparer.Ordinal)
+            .ToArray();
 
-        var sources = Directory.EnumerateFiles(
-            Path.Combine(root, "orchestrator-engine"), "*.cs", SearchOption.AllDirectories)
+        Assert.Equal([
+            "../cli-hosting/AgentStudio.CliHosting.csproj",
+            "../contracts/TaskServer.Contracts/TaskServer.Contracts.csproj",
+            "../orchestration-decisions/Orchestration.Decisions.csproj",
+        ], Includes("ProjectReference"));
+        // AGT-4440 uses the shared host outbox for outbound usage delivery.
+        // Orchestration state remains behind the Task Server contract.
+        Assert.Equal(["../cli-hosting/HostSources/ModelInvocationOutbox.cs"], Includes("Compile"));
+        Assert.Equal(["Anthropic", "Microsoft.Data.Sqlite", "SQLitePCLRaw.lib.e_sqlite3"], Includes("PackageReference"));
+
+        var sources = Directory.EnumerateFiles(engineRoot, "*.cs", SearchOption.AllDirectories)
             .Where(path => !path.Contains($"{Path.DirectorySeparatorChar}obj{Path.DirectorySeparatorChar}")
                            && !path.Contains($"{Path.DirectorySeparatorChar}bin{Path.DirectorySeparatorChar}"));
         foreach (var source in sources)
@@ -655,9 +666,14 @@ public sealed class EngineContractTests
             var text = File.ReadAllText(source);
             Assert.DoesNotContain("TaskScanner", text);
             Assert.DoesNotContain("TaskServerStore", text);
-            Assert.DoesNotContain("Microsoft.Data.Sqlite", text);
-            // EngineOptions reads one owner-only principal credential file at startup.
-            if (Path.GetFileName(source) != "EngineOptions.cs")
+            var relativePath = Path.GetRelativePath(engineRoot, source);
+            // The publisher handles outbox exceptions. SQLite access lives in the shared outbox.
+            if (relativePath == "EngineModelInvocationPublisher.cs")
+                text = text.Replace("using Microsoft.Data.Sqlite;", "", StringComparison.Ordinal)
+                    .Replace("SqliteException", "", StringComparison.Ordinal);
+            Assert.DoesNotContain("Sqlite", text, StringComparison.OrdinalIgnoreCase);
+            // EngineOptions reads owner-only credential files at startup.
+            if (relativePath != "EngineOptions.cs")
                 Assert.DoesNotContain("File.", text);
             Assert.DoesNotContain("Directory.", text);
         }
