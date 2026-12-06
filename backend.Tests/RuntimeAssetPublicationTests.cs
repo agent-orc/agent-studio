@@ -171,8 +171,10 @@ public sealed partial class RuntimeAssetPublicationTests : IDisposable
         Run(repo, "push", "origin", "develop");
         var baseline = Run(repo, "rev-parse", "HEAD");
         var yaml = File.ReadAllText(definition);
-        File.WriteAllText(definition, (newerSchema ? yaml.Replace("schemaVersion: 1", "schemaVersion: 3") : yaml)
-            + "stages: []\n");
+        var candidateYaml = (newerSchema ? yaml.Replace("schemaVersion: 1", "schemaVersion: 3") : yaml)
+            + (legacyProbe ? "stages: []\n" : "futureStageResources: []\n");
+        if (legacyProbe) Assert.True(ProjectDefinitionReader.Parse(candidateYaml, repo).IsValid);
+        File.WriteAllText(definition, candidateYaml);
         Run(repo, "commit", "-am", "definition needs a newer reader");
         var candidate = Run(repo, "rev-parse", "HEAD");
         File.WriteAllText(definition, yaml); // Only the candidate Git object carries the incompatibility.

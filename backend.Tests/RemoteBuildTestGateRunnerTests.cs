@@ -209,7 +209,7 @@ public sealed class RemoteBuildTestGateRunnerTests
                 Verdict = BuildTestGateVerdict.Fail,
                 FailureKind = BuildTestGateFailureKind.Environment,
                 Reason = "The gate response included a connection refused diagnostic.",
-                ProjectDefinitionIssues = [new("stages", "unknown-field", "Top-level field 'stages' is not supported.", 5)],
+                ProjectDefinitionIssues = [new("futureStageResources", "unknown-field", "Unsupported field.", 5)],
             },
         };
         var health = new GateHostOutageMonitor(new FakeTimeProvider(), unreachableAfter: 1);
@@ -222,7 +222,7 @@ public sealed class RemoteBuildTestGateRunnerTests
         Assert.Equal(1, transport.Calls);
         Assert.Equal(BuildTestGateFailureKind.Code, result.FailureKind);
         Assert.False(result.IsInfrastructureFailure);
-        Assert.Contains("stages (line 5) [unknown-field]", result.Reason);
+        Assert.Contains("futureStageResources (line 5) [unknown-field]", result.Reason);
         Assert.Null(health.Current);
         Assert.NotNull(health.LastReachableUtc);
     }

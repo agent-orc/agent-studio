@@ -42,7 +42,7 @@ public sealed class BatchGateProbeClassifierTests
         => Assert.Equal(BatchGateFailureClass.DeterministicSuiteRed, BatchGateProbeClassifier.Classify(
             Red(null, BuildTestGateFailureKind.Code) with
             {
-                ProjectDefinitionIssues = [new("stages", "unknown-field", "Unsupported field.", 5)],
+                ProjectDefinitionIssues = [new("futureStageResources", "unknown-field", "Unsupported field.", 5)],
             }, Sha));
 
     [Fact]
