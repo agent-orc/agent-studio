@@ -84,6 +84,7 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
         // This fixture registers a subset of sources. Acceptance candidates
         // are published by the acceptance observer and covered in the
         // acceptance integration round trips.
+        // IntegrationConflictRecoveryTests covers the conflict-hold source.
         var seededTypes = OperatorDecisionTypes.All
             .Where(type => type != OperatorDecisionTypes.DeployCompleted
                 && type != OperatorDecisionTypes.AcceptanceCandidateChanged
@@ -96,6 +97,7 @@ public sealed class OperatorDecisionPublisherTests : IDisposable
                 && type != OperatorDecisionTypes.ReviewHostDrift
                 && type != OperatorDecisionTypes.PostMergeRunsMissing
                 && type != OperatorDecisionTypes.PostMergeRedIncident
+                && type != OperatorDecisionTypes.IntegrationConflictHold
                 && type != OperatorDecisionTypes.CapacityUnderused
                 && type != OperatorDecisionTypes.OverlapStarved
                 && type != OperatorDecisionTypes.BatchRunningWithoutGate)
