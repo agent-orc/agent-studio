@@ -205,7 +205,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Operator decision surface for escalated tasks | [operations/decision-surface/README.md](../operations/decision-surface/README.md) |
 | Parked-card recall (machine-readable blocker, Wiedervorlage sweep, lane aging; AGT-2492) | [concepts/parked-card-recall.md](../concepts/parked-card-recall.md) |
 | Pickup holds (queued-but-unpickable cards, unsatisfiable release gates, dispatch rejections, `GET /api/pickup-holds`; AGT-2818) | [concepts/pickup-hold-visibility.md](../concepts/pickup-hold-visibility.md) |
-| Per-project cycle time by pipeline stage and lane transitions (queue wait, coding, gate, review, integration, human review; transition matrix and bounce causes; `GET /api/projects/{project}/cycle-time`) | [concepts/cycle-time-stage-model.md](../concepts/cycle-time-stage-model.md) |
+| Per-project cycle time by pipeline stage and lane transitions (queue wait, coding, gate, review, integration, human review; transition matrix and bounce causes; run time inside coding runs, reviews and integration checks with the check classifier; `GET /api/projects/{project}/cycle-time`, `.../cycle-time/run-time`) | [concepts/cycle-time-stage-model.md](../concepts/cycle-time-stage-model.md) |
 | Result view and case templates | [concepts/result-view-and-case-templates.md](../concepts/result-view-and-case-templates.md) |
 | Publishing workflows (publish-target derivation + pending badges; PUB-1) | [concepts/publishing-workflows.md](../concepts/publishing-workflows.md) |
 | Git-info performance measurements and cache invalidation (AGT-2007) | [reports/git-info-performance-agt-2007.md](../system/reports/git-info-performance-agt-2007.md) |

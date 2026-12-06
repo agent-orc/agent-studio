@@ -61,6 +61,8 @@
           </div>
         }
         <app-task-timeline-pane [job]="job()" />
+        @if (job(); as runTimeJob) { @if (runTimeJob.projectName && runTimeJob.taskKey) {
+          <app-cycle-time-task-run-time [projectName]="runTimeJob.projectName" [taskKey]="runTimeJob.taskKey" [collapsible]="true" /> } }
       }
 
       @case ('evidence') {
