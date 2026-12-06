@@ -105,6 +105,8 @@ public sealed record CreateTaskRequest(string Title, string? Body = null, string
 {
     public string? CliType { get; init; }
     public string? Mode { get; init; }
+    public string? CreationCorrelationId { get; init; }
+    public IReadOnlyList<string>? InitialTagIds { get; init; }
     public string? Kind { get; init; }
     public MagazineDeliverableRequest? MagazineDeliverable { get; init; }
 

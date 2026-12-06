@@ -17,7 +17,7 @@ public sealed partial class TaskServerStore
     }
 
     private static async Task<MechanicalRoundDelta?> ReadClaimedMechanicalDeltaAsync(
-        SqliteConnection connection, SqliteTransaction transaction, string taskId,
+        SqliteConnection connection, SqliteTransaction? transaction, string taskId,
         string runId, CancellationToken ct)
     {
         var json = Convert.ToString(await ScalarAsync(connection, """

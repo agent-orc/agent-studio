@@ -90,6 +90,8 @@ public sealed class KubernetesJobExecutor(IKubernetesJobRuntime runtime, Kuberne
     public async Task<KubernetesJobReceipt> RunAsync(WorkContainerAttempt attempt, string image,
         WorkContainerGrant grant, CancellationToken ct)
     {
+        if (attempt.ExportResult)
+            throw new InvalidOperationException("Typed result export requires the restricted local launcher.");
         settings.Validate();
         WorkContainerLaunchPlanner.Validate(attempt, image);
         if (!attempt.RepositorySource.StartsWith("https://github.com/", StringComparison.Ordinal)

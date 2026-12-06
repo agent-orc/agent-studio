@@ -75,9 +75,9 @@ internal static partial class CodexResponseParser
         var output = Counter(usage, "output_tokens", ref rejected);
         var reasoning = Counter(usage, "reasoning_output_tokens", ref rejected);
         if (cached > prompt || reasoning > output) rejected = true;
-        // This adapter covers OpenAI Codex input/cache-read semantics. A nonzero
-        // cache-write counter has no disjoint billing semantics in this schema.
-        if (Counter(usage, "cache_write_input_tokens", ref rejected) is > 0) rejected = true;
+        // Codex reports this counter without establishing how it relates to
+        // input or which retention tariff applies.
+        var cacheWrite = Counter(usage, "cache_write_input_tokens", ref rejected);
         if (rejected) return next;
 
         var response = Text(payload, "response_id");
@@ -96,7 +96,10 @@ internal static partial class CodexResponseParser
         var key = alias ?? Hash(FormattableString.Invariant(
             $"codex-position-v1:{session}:{position}:{Hash(frame.GetRawText())}"));
         call = new(sequence, key, alias, session, at, kindLabel, reason, sameTurn ? cursor.Model : null,
-            sameTurn ? cursor.Level : null, prompt, cached, output, reasoning);
+            sameTurn ? cursor.Level : null, prompt, cached, output, reasoning,
+            PricingFacts: cacheWrite is > 0 and { } written
+                ? new ModelCallPricingFacts(CacheWrite: new ModelCallCacheWrite(written, null, null))
+                : null);
         return next;
     }
 

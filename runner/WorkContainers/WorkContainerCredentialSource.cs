@@ -10,6 +10,12 @@ public sealed record WorkCredential(string IssuanceId, string Token, DateTime Ex
 public interface IWorkContainerCredentialSource
 {
     Task<WorkCredential> AcquireAsync(WorkContainerAttempt attempt, CancellationToken ct);
+    async Task<WorkCredential> AcquireAsync(WorkContainerAttempt attempt, Action<WorkCredential> record, CancellationToken ct)
+    {
+        var credential = await AcquireAsync(attempt, ct);
+        record(credential with { Token = "" });
+        return credential;
+    }
     Task<WorkCredential?> RenewAsync(WorkContainerAttempt attempt, WorkCredential current, CancellationToken ct);
     Task<string> RevokeAsync(WorkContainerAttempt attempt, WorkCredential current, CancellationToken ct);
     Task RecordDeletionAsync(WorkContainerAttempt attempt, WorkCredential current,
@@ -63,19 +69,32 @@ public sealed class TaskServerWorkCredentialSource : IWorkContainerCredentialSou
             ?? throw new InvalidDataException("Attempt credential broker returned an empty response.");
     }
 
-    public async Task<WorkCredential> AcquireAsync(WorkContainerAttempt attempt, CancellationToken ct)
+    public Task<WorkCredential> AcquireAsync(WorkContainerAttempt attempt, CancellationToken ct)
+        => AcquireCoreAsync(attempt, null, ct);
+
+    public Task<WorkCredential> AcquireAsync(WorkContainerAttempt attempt, Action<WorkCredential> record, CancellationToken ct)
+        => AcquireCoreAsync(attempt, record, ct);
+
+    private async Task<WorkCredential> AcquireCoreAsync(WorkContainerAttempt attempt,
+        Action<WorkCredential>? record, CancellationToken ct)
     {
         var identity = Identity(attempt);
         var capability = await SendAsync<CapabilityReply>(attempt, "capability", identity, ct);
+        var persisted = false;
         try
         {
+            if (record is not null)
+            {
+                record(new WorkCredential(capability.IssuanceId, "", capability.ExpiresAtUtc));
+                persisted = true;
+            }
             var material = await SendAsync<Material>(attempt, "exchange", new
             {
                 identity, capability.IssuanceId, capability.Capability,
             }, ct);
             return ReadMaterial(material, capability.IssuanceId);
         }
-        catch
+        catch when (!persisted)
         {
             // The exchange response can be lost after the server wrote the root.
             try { await CloseAsync(attempt, capability.IssuanceId, CancellationToken.None); }

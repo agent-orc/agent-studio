@@ -41,11 +41,24 @@ const rules = [
   },
 ];
 
+// The exact TokenEconomy pin, read from the projects that reference it so the
+// registry claim cannot drift from the package Studio actually builds against.
+function pinnedTokenEconomyVersion() {
+  const pins = ['backend/OrchestratorApi.csproj', 'task-server/TaskServer.csproj'].map((file) => {
+    const match = readFileSync(join(root, file), 'utf8')
+      .match(/<PackageReference\s+Include="TokenEconomy"\s+Version="\[([^\]]+)\]"/);
+    if (!match) throw new Error(`${file}: no exact TokenEconomy PackageReference pin found`);
+    return match[1];
+  });
+  if (new Set(pins).size !== 1) throw new Error(`TokenEconomy pins differ: ${pins.join(' vs ')}`);
+  return pins[0];
+}
+
 // Version claims made in public docs. The assertion is "this version is
 // published", not "this is the latest version", so a new release does not turn
 // the check red.
 const registryClaims = [
-  { registry: 'NuGet', id: 'TokenEconomy', version: '0.3.5' },
+  { registry: 'NuGet', id: 'TokenEconomy', version: pinnedTokenEconomyVersion() },
   { registry: 'NuGet', id: 'CodingAgentRunner', version: '0.7.0' },
   { registry: 'npm', id: 'coding-agent-chat', version: '0.3.2' },
 ];

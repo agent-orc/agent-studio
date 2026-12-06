@@ -84,6 +84,9 @@ public class TaskFolderAccessIsolationTest
             ["backend/Features/TaskAccess/TaskAccessService.cs"] =
                 "TaskAccess implementation: the one place that constructs lane folder paths.",
 
+            ["backend/Features/Magazine/MagazineStore.cs"] =
+                "Expires generated usage report directories under the separate .magazine store.",
+
             // Tier 2: current storage authority. TaskStateMachine is the
             // single owner of folder moves and deletes; TaskMutationService
             // owns folder creates and field edits; TaskScannerService owns

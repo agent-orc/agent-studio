@@ -5,7 +5,10 @@ using System.Text.Json;
 namespace AgentStudio.Tags;
 
 public sealed record TagMaintenanceItem(string Project, string Kind, string Id, string Title,
-    string[] Tags, string Text, bool Active, bool TerminologySource = false);
+    string[] Tags, string Text, bool Active, bool TerminologySource = false)
+{
+    internal AgentStudio.TaskServer.Contracts.OneShotLedgerContext? Creation { get; init; }
+}
 /// <summary>An inventory entry the capture could not read: an invalid Dossier or an unavailable inventory.</summary>
 public sealed record TagMaintenanceUnreadableItem(string Project, string Kind, string Id, string Error);
 public sealed record TagMaintenanceSnapshot(List<TagRegistryEntry> Registry, List<string> AreaIds,

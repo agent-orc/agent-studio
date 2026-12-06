@@ -24,6 +24,8 @@ public sealed record StudioCreateTaskRequest(
     public string? PromptMarkdown { get; init; }
     public string? TargetState { get; init; }
     public string? Mode { get; init; }
+    public string? CreationCorrelationId { get; init; }
+    public IReadOnlyList<string>? InitialTagIds { get; init; }
     public string? Kind { get; init; }
     public MagazineDeliverableRequest? MagazineDeliverable { get; init; }
 

@@ -20,6 +20,8 @@ public sealed class TaskServerBootstrapOptions
         string? bootstrapRunnerAuthenticationToken,
         string? bootstrapReviewRunnerId,
         string? bootstrapReviewRunnerAuthenticationToken,
+        string? bootstrapIntegrationRunnerId,
+        string? bootstrapIntegrationRunnerAuthenticationToken,
         string? legacyRunnerAuthenticationToken,
         bool usesLegacyRoleAuthentication,
         string? ownerBootstrapCode)
@@ -36,6 +38,8 @@ public sealed class TaskServerBootstrapOptions
         BootstrapRunnerAuthenticationToken = bootstrapRunnerAuthenticationToken;
         BootstrapReviewRunnerId = bootstrapReviewRunnerId;
         BootstrapReviewRunnerAuthenticationToken = bootstrapReviewRunnerAuthenticationToken;
+        BootstrapIntegrationRunnerId = bootstrapIntegrationRunnerId;
+        BootstrapIntegrationRunnerAuthenticationToken = bootstrapIntegrationRunnerAuthenticationToken;
         LegacyRunnerAuthenticationToken = legacyRunnerAuthenticationToken;
         UsesLegacyRoleAuthentication = usesLegacyRoleAuthentication;
     }
@@ -51,6 +55,8 @@ public sealed class TaskServerBootstrapOptions
     public string? BootstrapRunnerAuthenticationToken { get; }
     public string? BootstrapReviewRunnerId { get; }
     public string? BootstrapReviewRunnerAuthenticationToken { get; }
+    public string? BootstrapIntegrationRunnerId { get; }
+    public string? BootstrapIntegrationRunnerAuthenticationToken { get; }
     public string? LegacyRunnerAuthenticationToken { get; }
     /// <summary>
     /// I05 installer-armed one-time owner code, read from a restricted host
@@ -137,6 +143,20 @@ public sealed class TaskServerBootstrapOptions
             && string.Equals(bootstrapReviewRunnerToken, bootstrapRunnerToken, StringComparison.Ordinal))
             throw new InvalidOperationException("Coding and review runner credentials must be distinct.");
 
+        var bootstrapIntegrationRunnerId = FirstOrNull(configuration["BOOTSTRAP_INTEGRATION_RUNNER_ID"]);
+        var bootstrapIntegrationRunnerToken = ReadCredential(
+            configuration,
+            "BOOTSTRAP_INTEGRATION_RUNNER_AUTH_TOKEN",
+            $"{TaskServerOptions.SectionName}:BootstrapIntegrationRunnerAuthToken",
+            "BOOTSTRAP_INTEGRATION_RUNNER_AUTH_TOKEN_FILE",
+            $"{TaskServerOptions.SectionName}:BootstrapIntegrationRunnerAuthTokenFile");
+        if ((bootstrapIntegrationRunnerId is null) != (bootstrapIntegrationRunnerToken is null))
+            throw new InvalidOperationException(
+                "BOOTSTRAP_INTEGRATION_RUNNER_ID and BOOTSTRAP_INTEGRATION_RUNNER_AUTH_TOKEN(_FILE) must be configured together.");
+        if (bootstrapIntegrationRunnerId is not null
+            && (bootstrapIntegrationRunnerId == bootstrapRunnerId || bootstrapIntegrationRunnerId == bootstrapReviewRunnerId))
+            throw new InvalidOperationException("Integration runner id must be distinct from coding and review runner ids.");
+
         var ownerBootstrapCode = ReadCredential(
             configuration,
             "OWNER_BOOTSTRAP_CODE",
@@ -154,7 +174,10 @@ public sealed class TaskServerBootstrapOptions
             ? FirstOrNull(configuration[$"{TaskServerOptions.SectionName}:RunnerBearerToken"])
             : null;
 
-        foreach (var configuredToken in new[] { token, studioToken, engineToken, bootstrapRunnerToken, bootstrapReviewRunnerToken, legacyRunnerToken })
+        var otherTokens = new[] { token, studioToken, engineToken, bootstrapRunnerToken, bootstrapReviewRunnerToken, legacyRunnerToken };
+        if (bootstrapIntegrationRunnerToken is not null && otherTokens.Contains(bootstrapIntegrationRunnerToken, StringComparer.Ordinal))
+            throw new InvalidOperationException("Integration runner credential must be distinct from other service credentials.");
+        foreach (var configuredToken in otherTokens.Append(bootstrapIntegrationRunnerToken))
             if (configuredToken is not null && configuredToken.Length < 32)
                 throw new InvalidOperationException(
                     "Configured bearer credentials must contain at least 32 characters.");
@@ -166,7 +189,8 @@ public sealed class TaskServerBootstrapOptions
             && (studioToken is not null
                 || engineToken is not null
                 || bootstrapRunnerToken is not null
-                || bootstrapReviewRunnerToken is not null))
+                || bootstrapReviewRunnerToken is not null
+                || bootstrapIntegrationRunnerToken is not null))
             throw new InvalidOperationException(
                 "Principal bootstrap credentials are invalid when AUTH=none.");
         if (usesLegacyRoleAuthentication
@@ -206,6 +230,8 @@ public sealed class TaskServerBootstrapOptions
             bootstrapRunnerToken,
             bootstrapReviewRunnerId,
             bootstrapReviewRunnerToken,
+            bootstrapIntegrationRunnerId,
+            bootstrapIntegrationRunnerToken,
             legacyRunnerToken,
             usesLegacyRoleAuthentication,
             ownerBootstrapCode);

@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -75,6 +76,29 @@ internal static partial class ReviewTestFailureAttribution
             : candidate.Intersect(repeat, StringComparer.Ordinal).Except(baseline, StringComparer.Ordinal)
                 .Order(StringComparer.Ordinal).ToArray();
 
+    internal static bool TryObserveExactCandidateRepeat(
+        CommandExecution execution, bool blockedByBuild, [NotNullWhen(true)] ReviewCommandEvidenceDto? repeat,
+        bool required, string test, string fingerprint, string? repeatFingerprint, out string? refusalReason)
+    {
+        var process = execution.Process;
+        if (TestHostAborted(process.StdOut + process.StdErr))
+            refusalReason = "candidate exact-test repeat aborted its test host";
+        else if (blockedByBuild || repeat is null || execution.Signal is not null
+            || process.ExitCode is not (> 0 and < 124)
+            || (required ? !ReviewRequiredTestPolicy.ObservedExactCase(repeat, test, "Failed")
+                : !RemoteReviewWorkspace.ParsedTestFailures(process).SequenceEqual([test], StringComparer.Ordinal)))
+            refusalReason = "candidate exact-test repeat did not complete with only the selected failure";
+        else if (fingerprint != repeatFingerprint)
+            refusalReason = "candidate exact-test repeat has a different assertion fingerprint";
+        else
+        {
+            refusalReason = null;
+            return true;
+        }
+
+        return false;
+    }
+
     internal static string? AssertionFingerprint(
         string attemptRoot, string stepId, string test, ProcessResult process)
     {
@@ -83,11 +107,12 @@ internal static partial class ReviewTestFailureAttribution
         var streams = new[] { process.StdOut, process.StdErr }.Select(stream => stream.Split('\n')).ToArray();
         foreach (var vstest in new[] { true, false })
         {
-            var matches = streams.SelectMany(lines => lines.Select((line, index) => (lines, line, index)))
-                .Where(item => IsAssertionHeading(ConsoleHeading(item.line), test, vstest)).ToArray();
+            var matches = streams.SelectMany(lines => UncapturedConsoleLines(lines, 0)
+                .Where(item => IsAssertionHeading(item.Heading, test, vstest))
+                .Select(item => (lines, item.Index))).ToArray();
             if (matches.Length == 0) continue;
             if (matches.Length != 1) return null;
-            var (raw, _, start) = matches[0];
+            var (raw, start) = matches[0];
             var leading = LeadingAnsi().Match(raw[start]).Value;
             var trailing = TrailingAnsi().Match(raw[start]).Value;
             var xunit = XunitPrefix().IsMatch(AnsiEscape().Replace(raw[start], ""));
@@ -103,7 +128,7 @@ internal static partial class ReviewTestFailureAttribution
                 {
                     // Without a stack boundary, this could be text asserted by
                     // the test. A partial message cannot prove a reproduction.
-                    if (!stack || HasAmbiguousStackAfterBoundary(raw, index + 1, heading))
+                    if (!stack || HasAmbiguousStackAfterBoundary(raw, index, heading))
                         return null;
                     break;
                 }
@@ -166,6 +191,25 @@ internal static partial class ReviewTestFailureAttribution
 
         // A sibling's output can contain stack text. Keep looking at each
         // boundary so that a later bare stack cannot confirm a partial assertion.
+        foreach (var (_, line, heading) in UncapturedConsoleLines(lines, start).Skip(1))
+        {
+            if (TestRunSummary().IsMatch(heading))
+                afterSummary = true;
+            else if (!afterSummary && TestResultHeading().IsMatch(heading))
+            {
+                // A failed sibling has its own stack diagnostic.
+                if (!IsNonFailingResult(heading)) break;
+            }
+            else if (heading == "Stack Trace:" || StackSource().IsMatch(line) || StackFrame().IsMatch(line))
+                return true;
+        }
+        return false;
+    }
+
+    private static IEnumerable<(int Index, string Line, string Heading)> UncapturedConsoleLines(string[] lines, int start)
+    {
+        var afterSummary = false;
+        var nonFailingResult = false;
         var inSiblingOutput = false;
         for (var index = start; index < lines.Length; index++)
         {
@@ -176,26 +220,16 @@ internal static partial class ReviewTestFailureAttribution
             inSiblingOutput = false;
             line = XunitPrefix().Replace(line, "");
             var heading = line.Trim();
+            // A run summary closes sibling framing for the rest of the stream.
             if (TestRunSummary().IsMatch(heading))
-            {
                 afterSummary = true;
-            }
             else if (!afterSummary && TestResultHeading().IsMatch(heading))
-            {
-                // A failed sibling has its own stack diagnostic.
-                if (!IsNonFailingResult(heading)) break;
-            }
-            else if (!afterSummary && (heading is "Standard Output Messages:" or "Standard Error Messages:"
+                nonFailingResult = IsNonFailingResult(heading);
+            else if (!afterSummary && nonFailingResult && (heading is "Standard Output Messages:" or "Standard Error Messages:"
                 or "Debug Traces Messages:" or "Additional Information Messages:"))
-            {
                 inSiblingOutput = true;
-            }
-            else if (heading == "Stack Trace:" || StackSource().IsMatch(line) || StackFrame().IsMatch(line))
-            {
-                return true;
-            }
+            yield return (index, line, heading);
         }
-        return false;
     }
 
     private static bool IsNonFailingResult(string heading)

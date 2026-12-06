@@ -14,7 +14,7 @@ fi
 
 backend_started=0
 stop() {
-  if [[ "${PW_E2E_PROFILE:-}" == first-run || "${PW_E2E_PROFILE:-}" == concept-remote ]] && declare -F first_run_stop_runners >/dev/null; then
+  if declare -F first_run_stop_runners >/dev/null; then
     first_run_stop_runners
   fi
   if (( backend_started )); then
@@ -89,6 +89,10 @@ export WatchPaths__0__RepositoryPath="${PW_E2E_CHECKOUT}"
 
 case "${PW_E2E_PROFILE:-standard}" in
   standard|project-registration) ;;
+  one-box-publication)
+    source "${REPO_ROOT}/scripts/first-run-e2e-fixture.sh"
+    first_run_prepare
+    ;;
   # operator-cli: a fresh networked monolith of its own, so the studio-op spec
   # bootstraps its Owner and API token without sharing first-run state.
   # networked-checkout: a networked monolith whose project is URL-registered,
@@ -222,6 +226,9 @@ case "${PW_E2E_PROFILE:-standard}" in
   *) echo "Unknown PW_E2E_PROFILE: ${PW_E2E_PROFILE}" >&2; exit 2 ;;
 esac
 
+if [[ "${PW_E2E_PROFILE:-}" == one-box-publication ]]; then
+  first_run_start_runners
+fi
 "${REPO_ROOT}/api.sh" start
 backend_started=1
 if [[ "${PW_E2E_PROFILE:-}" == first-run || "${PW_E2E_PROFILE:-}" == concept-remote ]]; then

@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -17,21 +18,27 @@ public interface IBatchAdvisorModel
 {
     string CliType { get; }
     bool Configured { get; }
-    Task<string> AskAsync(string model, string prompt, CancellationToken ct);
+    Task<string> AskAsync(string model, string prompt, CancellationToken ct, ModelInvocationCapture? capture = null);
 }
 
-public sealed class AnthropicBatchAdvisorModel(EngineOptions options) : IBatchAdvisorModel
+public sealed class AnthropicBatchAdvisorModel : IBatchAdvisorModel
 {
-    private readonly AnthropicClient? _client = options.AdvisorAnthropicCredential is { } credential
-        ? new AnthropicClient { ApiKey = credential }
-        : null;
+    private readonly AnthropicClient? _client;
+
+    public AnthropicBatchAdvisorModel(EngineOptions options)
+        : this(options.AdvisorAnthropicCredential is { } credential ? new AnthropicClient { ApiKey = credential } : null)
+    {
+    }
+
+    internal AnthropicBatchAdvisorModel(AnthropicClient? client) => _client = client;
 
     public string CliType => "claude";
     public bool Configured => _client is not null;
 
-    public async Task<string> AskAsync(string model, string prompt, CancellationToken ct)
+    public async Task<string> AskAsync(string model, string prompt, CancellationToken ct, ModelInvocationCapture? capture = null)
     {
         if (_client is null) throw new InvalidOperationException("engine advisor credential is not configured");
+        capture?.Started();
         var response = await _client.Messages.Create(new MessageCreateParams
         {
             Model = model,
@@ -39,8 +46,11 @@ public sealed class AnthropicBatchAdvisorModel(EngineOptions options) : IBatchAd
             OutputConfig = new OutputConfig { Effort = Effort.Low },
             Messages = [new() { Role = Role.User, Content = prompt }],
         }, ct);
+        if (capture is not null)
+            capture.ObserveSingleResponse(JsonSerializer.SerializeToElement(response.RawData));
         if (response.StopReason == "refusal")
             throw new InvalidDataException("advisor model declined the request");
+        capture?.Finish(response.StopReason == "max_tokens" ? "failed" : "completed");
         return string.Concat(response.Content.Select(block => block.Value).OfType<TextBlock>()
             .Select(block => block.Text));
     }
@@ -64,7 +74,7 @@ public sealed class OpenAiBatchAdvisorModel : IBatchAdvisorModel
     public string CliType => "codex";
     public bool Configured => _credential is not null;
 
-    public async Task<string> AskAsync(string model, string prompt, CancellationToken ct)
+    public async Task<string> AskAsync(string model, string prompt, CancellationToken ct, ModelInvocationCapture? capture = null)
     {
         if (_credential is null) throw new InvalidOperationException("engine advisor credential is not configured");
         using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint)
@@ -75,12 +85,21 @@ public sealed class OpenAiBatchAdvisorModel : IBatchAdvisorModel
             }),
         };
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _credential);
+        capture?.Started();
         using var response = await _http.SendAsync(request, ct);
         if (!response.IsSuccessStatusCode)
             throw new InvalidDataException($"advisor provider returned HTTP {(int)response.StatusCode}");
         using var body = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        capture?.ObserveSingleResponse(body.RootElement);
         if (!body.RootElement.TryGetProperty("output", out var output) || output.ValueKind != JsonValueKind.Array)
             throw new InvalidDataException("advisor provider returned no output");
+        if (body.RootElement.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String)
+            capture?.Finish(status.GetString() switch
+            {
+                "completed" => "completed",
+                "cancelled" => "cancelled",
+                _ => "failed",
+            });
         return string.Concat(output.EnumerateArray()
             .Where(item => item.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
             .SelectMany(item => item.GetProperty("content").EnumerateArray())
@@ -94,7 +113,8 @@ public sealed class OpenAiBatchAdvisorModel : IBatchAdvisorModel
 /// decision and, when the library asks for it, the advisor model call. The
 /// authority validates the intent before it closes, holds or splits a batch.
 /// </summary>
-public sealed class BatchPlanLoop(IEnumerable<IBatchAdvisorModel> advisors, TimeProvider? time = null)
+public sealed class BatchPlanLoop(IEnumerable<IBatchAdvisorModel> advisors, TimeProvider? time = null,
+    EngineModelInvocationPublisher? publisher = null)
     : IOrchestrationStageHandler
 {
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
@@ -111,7 +131,7 @@ public sealed class BatchPlanLoop(IEnumerable<IBatchAdvisorModel> advisors, Time
         var decision = step.Decision;
         if (step.ConsultAdvisor && payload.Advisor is { } request)
             decision = BatchPlanDecisionPolicy.Advise(payload.Facts, decision,
-                await AskAsync(request, payload.Facts.Snapshot, decision, ct));
+                await AskAsync(run, request, payload.Facts.Snapshot, decision, ct));
         return new OrchestrationStageDecision(OrchestrationAction.Continue, JsonSerializer.Serialize(new
         {
             component = nameof(BatchPlanLoop),
@@ -126,7 +146,7 @@ public sealed class BatchPlanLoop(IEnumerable<IBatchAdvisorModel> advisors, Time
     /// Calls exactly the CLI type and model the occurrence names. A provider the engine
     /// cannot serve is a recorded fallback, never a silent switch to another model.
     /// </summary>
-    private async Task<BatchAdvisorReply> AskAsync(BatchAdvisorRequest request,
+    private async Task<BatchAdvisorReply> AskAsync(OrchestrationRunDto run, BatchAdvisorRequest request,
         BatchPlanInput snapshot, BatchPlanDecision deterministic, CancellationToken ct)
     {
         var model = request.Model ?? "unresolved";
@@ -141,15 +161,23 @@ public sealed class BatchPlanLoop(IEnumerable<IBatchAdvisorModel> advisors, Time
                 $"engine advisor credential for '{request.CliType}' is not configured");
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(request.TimeoutSeconds));
+        using var capture = publisher?.Capture(run, advisor.CliType, model);
         try
         {
             var prompt = request.Prompt.Replace(BatchPlanDecisionPolicy.EngineInputMarker,
                 BatchPlanDecisionPolicy.AdvisorInput(snapshot, deterministic), StringComparison.Ordinal);
-            var answer = await advisor.AskAsync(request.Model, prompt, deadline.Token);
+            var answer = await advisor.AskAsync(request.Model, prompt, deadline.Token, capture);
+            capture?.Finish("completed");
             return new(answer, model, _time.GetUtcNow());
         }
-        catch (Exception exception) when (exception is not OperationCanceledException || !ct.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
+            capture?.Finish("cancelled");
+            throw;
+        }
+        catch (Exception exception)
+        {
+            capture?.Finish(exception is OperationCanceledException ? "cancelled" : "failed");
             return new(null, model, _time.GetUtcNow(),
                 exception is OperationCanceledException ? "advisor deadline" : exception.Message);
         }

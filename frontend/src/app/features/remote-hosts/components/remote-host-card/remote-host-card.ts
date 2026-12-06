@@ -10,6 +10,7 @@ import { HostWorkloadSummaryComponent } from '../host-workload-summary/host-work
 import { HostTelemetryHistoryComponent } from '../host-telemetry-history/host-telemetry-history';
 import { HostFilesystemListComponent } from '../host-filesystem-list/host-filesystem-list';
 import { HostReleaseIdentityComponent } from '../host-release-identity/host-release-identity';
+import { CodingReadinessComponent } from '../coding-readiness/coding-readiness';
 import { RemoteHostDetailSummaryComponent } from '../remote-host-detail-summary/remote-host-detail-summary';
 import { HostCredentialsComponent } from '../host-credentials/host-credentials';
 import { ReviewRestartHistoryComponent } from '../review-restart-history/review-restart-history';
@@ -89,6 +90,7 @@ interface Meter {
     HostReleaseIdentityComponent,
     RuntimeCapacityEditorComponent,
     RemoteHostDetailSummaryComponent,
+    CodingReadinessComponent,
     HostCredentialsComponent,
     HostCredentialBadgeComponent,
     StatusIndicatorComponent,

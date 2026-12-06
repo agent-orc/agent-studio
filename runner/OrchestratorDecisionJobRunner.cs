@@ -74,7 +74,8 @@ internal sealed class OrchestratorDecisionJobAdmission
 }
 
 /// <summary>Runs one claimed decision job in an empty read-only working directory.</summary>
-internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskServerClient client, Action<string> log)
+internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskServerClient client, Action<string> log,
+    Func<string, ProviderAccountObservation>? observeAccount = null)
 {
     public async Task<int> RunAsync(OrchestratorDecisionJobWork work, CancellationToken shutdown)
     {
@@ -82,7 +83,7 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
         var cli = work.Cli;
         var refusal = cli is not ("claude" or "codex") || string.IsNullOrWhiteSpace(work.Model)
             || string.IsNullOrWhiteSpace(work.CredentialGeneration)
-            || HostQuotaIdentity.Observe(cli).Generation != work.CredentialGeneration
+            || (observeAccount?.Invoke(cli) ?? HostQuotaIdentity.Observe(cli)).Generation != work.CredentialGeneration
             ? "decision admission is missing or the provider credential changed"
             : PromptOverrunReason(work);
         if (refusal is not null)
@@ -95,6 +96,7 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
         var workingDirectory = Path.Combine(Path.GetTempPath(), "agent-decision", work.JobId);
         Directory.CreateDirectory(workingDirectory);
         OrchestratorDecisionJobCompletion completion;
+        using var capture = ClaimedInvocationCapture.Create(options, work.UsageGrant, cli, log);
         try
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
@@ -103,7 +105,7 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
                 workingDirectory, work.Model, work.ThinkingLevel, "agent-decision-car",
                 "orchestrator-decision", null, log, timeout.Token, shutdown,
                 work.MaxOutputTokens > 0 ? work.MaxOutputTokens : null,
-                work.MaxInputTokens > 0 ? work.MaxInputTokens : null);
+                work.MaxInputTokens > 0 ? work.MaxInputTokens : null, capture: capture);
             var parsed = cli == "claude"
                 ? RemoteProjectChatRunner.ParseClaude(process, work.Model)
                 : RemoteProjectChatRunner.ParseCodex(process, work.Model);
@@ -111,6 +113,7 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
+            capture?.Finish("cancelled");
             throw;
         }
         catch (OperationCanceledException)
@@ -127,6 +130,7 @@ internal sealed class OrchestratorDecisionJobRunner(RunnerOptions options, TaskS
         {
             DeleteWorkingDirectory(workingDirectory);
         }
+        capture?.Finish(completion.Success ? "completed" : "failed");
         return await CompleteAsync(work, completion, shutdown);
     }
 

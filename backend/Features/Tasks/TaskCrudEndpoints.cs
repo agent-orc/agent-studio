@@ -810,9 +810,13 @@ public static class TaskCrudEndpoints
             var currentBrief = BriefVersionStore.ReadCurrent(card.FolderPath);
             var repository = git.ResolveRepoRootForWatchPath(card.WatchPath);
             var settings = projectSettings.Get(card.ProjectName);
-            var oldPlan = authority.GetTaskProjection(taskKey).CurrentReviewAttempt?.Subject.Plan;
-            var plan = plans.Build(card, repository, settings, oldPlan?.IntegrationRef,
-                run.ResultSha, immutableResultRef: run.ResultEnvelope.ImmutableRemoteRef);
+            var projectRecord = projects.FindByStorageLocation(card.WatchPath)
+                ?? projects.FindByIdOrDisplayName(card.ProjectName);
+            var integrationRef = V1ReviewPlaneEndpoints.ResolveBaselineBranch(card, projectRecord, projectSettings).IntegrationRef;
+            var plan = plans.Build(card, repository, settings, integrationRef,
+                run.ResultSha, immutableResultRef: run.ResultEnvelope.ImmutableRemoteRef, ct: ct);
+            if (plan.PublishedPlanWaitReason is { } wait)
+                return Results.Conflict(new { code = AgentStudio.TaskServer.Contracts.ReviewClaimEmptyReasons.PublishedPlanUnavailable, error = wait });
             var full = string.Equals(scope, "full", StringComparison.OrdinalIgnoreCase);
             var commands = full ? plan.Commands.ToArray()
                 : plan.Commands.Where(command => command.Aspect == required).ToArray();

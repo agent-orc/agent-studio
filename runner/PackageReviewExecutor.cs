@@ -113,11 +113,7 @@ internal sealed class PackageReviewExecutor
             var process = new ProcessResult(run.ExitCode ?? 1, run.Output, run.Error);
             if (RemoteReviewWorkspace.AgentModelUnknownToCli(command, process))
             {
-                evidence.Add(new ReviewPackageCommandEvidenceDto(command.StepId, command.Aspect, command.CliType,
-                    run.Usage?.Model ?? command.Model, command.ThinkingLevel, run.StartedAt, run.FinishedAt,
-                    run.ExitCode, ReviewModelConfigurationPolicy.Classification,
-                    run.Usage?.InputTokens ?? 0, run.Usage?.OutputTokens ?? 0,
-                    run.Usage?.CacheReadTokens ?? 0, run.Usage?.CacheCreationTokens ?? 0, Sha256(run.Output)));
+                evidence.Add(CommandEvidence(command, run, ReviewModelConfigurationPolicy.Classification));
                 return Report(lease, ReviewPackageOutcomes.Infrastructure,
                     ReviewModelConfigurationPolicy.Summary(command.StepId, command.CliType, command.Model),
                     tip, stack.CandidateSha, stack.Steps, verdicts, findings, evidence, material.Files, material.Lines);
@@ -125,10 +121,7 @@ internal sealed class PackageReviewExecutor
             var refusal = ReviewCliRefusalPolicy.Classify(command, process, run.Usage is not null);
             if (refusal is not null)
             {
-                evidence.Add(new ReviewPackageCommandEvidenceDto(command.StepId, command.Aspect, command.CliType,
-                    run.Usage?.Model ?? command.Model, command.ThinkingLevel, run.StartedAt, run.FinishedAt,
-                    run.ExitCode, refusal, run.Usage?.InputTokens ?? 0, run.Usage?.OutputTokens ?? 0,
-                    run.Usage?.CacheReadTokens ?? 0, run.Usage?.CacheCreationTokens ?? 0, Sha256(run.Output)));
+                evidence.Add(CommandEvidence(command, run, refusal));
                 return Report(lease, ReviewPackageOutcomes.Infrastructure,
                     $"Package aspect '{command.StepId}' was refused before a model verdict: {refusal}. "
                     + (input.Report == "No review input omitted." ? string.Empty : "Input omissions: " + input.Report),
@@ -138,10 +131,7 @@ internal sealed class PackageReviewExecutor
             verdicts.AddRange(parsed.Verdicts);
             findings.AddRange(parsed.Findings.Select(finding =>
                 ReviewPackageFindingAttribution.Attribute(command.Aspect, finding, material.Ownership, members)));
-            evidence.Add(new ReviewPackageCommandEvidenceDto(command.StepId, command.Aspect, command.CliType,
-                run.Usage?.Model ?? command.Model, command.ThinkingLevel, run.StartedAt, run.FinishedAt, run.ExitCode,
-                Classification(run, parsed), run.Usage?.InputTokens ?? 0, run.Usage?.OutputTokens ?? 0,
-                run.Usage?.CacheReadTokens ?? 0, run.Usage?.CacheCreationTokens ?? 0, Sha256(run.Output)));
+            evidence.Add(CommandEvidence(command, run, Classification(run, parsed)));
             _log($"review_package_aspect package={subject.PackageId} aspect={command.Aspect} exit={run.ExitCode} "
                 + $"findings={parsed.Findings.Count} malformed={string.Join(",", parsed.Malformed.Distinct())}");
         }
@@ -234,13 +224,22 @@ internal sealed class PackageReviewExecutor
     {
         var commands = new RemoteReviewAgentCommandRunner(_options,
             new ReviewLeaseDto(lease.LeaseId, lease.AttemptId, lease.PackageId, _options.RunnerId, InstanceId,
-                System.Environment.MachineName, lease.Fence, _utcNow(), lease.ExpiresAt, "leased",
+                workspace.Subject.ModelCallHostId ?? System.Environment.MachineName, lease.Fence, _utcNow(), lease.ExpiresAt,
+                "leased",
                 PackageReviewWorkspace.AttemptPrefix + RemoteReviewWorkspace.SafeSegment(lease.AttemptId), 0),
-            workspace.RepositoryPath, workspace.ArtifactPath, workspace.HomePath, _log);
-        var execution = await commands.RunAsync(command, ct);
+            workspace.RepositoryPath, workspace.ArtifactPath, workspace.HomePath, _log,
+            workspace.Subject.ModelCallProjectId);
+        var execution = await commands.RunAsync(command,
+            ReviewAspectLaunch.Plain with { ReviewDeliverySha = workspace.CandidateSha }, ct);
         return new PackageAgentRun(execution.Process.StdOut, execution.Process.ExitCode, execution.Signal,
             execution.StartedAt, execution.FinishedAt, execution.AgentUsage, execution.Process.StdErr);
     }
+
+    private static ReviewPackageCommandEvidenceDto CommandEvidence(ReviewCommandDto command, PackageAgentRun run,
+        string classification) => new(command.StepId, command.Aspect, command.CliType, run.Usage?.Model ?? command.Model,
+        command.ThinkingLevel, run.StartedAt, run.FinishedAt, run.ExitCode, classification,
+        run.Usage?.InputTokens ?? 0, run.Usage?.OutputTokens ?? 0, run.Usage?.CacheReadTokens ?? 0,
+        run.Usage?.CacheCreationTokens ?? 0, Sha256(run.Output), run.Usage?.InputIncludesCached);
 
     private static string Sha256(string? text)
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text ?? ""))).ToLowerInvariant();

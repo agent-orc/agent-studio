@@ -117,10 +117,21 @@ public static class OrchestratorDecisionEndpoints
         app.MapPost("/api/runner/orchestrator-decisions/claim", (HttpContext context,
             OrchestratorDecisionJobClaimRequest request, OrchestratorDecisionStore store,
             V1ReviewExecutorRegistry hosts, HostQuotaCoordinator hostQuota, QuotaService quota,
-            IModelSelectionService selection, IConfiguration configuration, TimeProvider time) =>
-            RunnerMatches(context, request.RunnerId)
-                ? Wire(ClaimDecisionJob(request, store, hosts, hostQuota, quota, selection, configuration, time))
-                : Results.Unauthorized())
+            IModelSelectionService selection, IConfiguration configuration, TimeProvider time,
+            ModelInvocationPublisher modelCalls) =>
+        {
+            if (!RunnerMatches(context, request.RunnerId)) return Results.Unauthorized();
+            var claim = ClaimDecisionJob(request, store, hosts, hostQuota, quota, selection, configuration, time);
+            if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is not RunnerPrincipal ||
+                claim.Work is not { } work || store.GetJob(work.JobId) is not { } job ||
+                store.GetInputs(job.OccurrenceId) is not { } input) return Wire(claim);
+            var scope = input.Grounds.Scope;
+            var grant = modelCalls.Grant(request.RunnerId, request.RunnerId, work.Cli, work.Model,
+                work.ThinkingLevel, new("decision-job", scope.WorkspaceId, scope.ProjectId, scope.TaskId,
+                    job.OccurrenceId, ManifestId: DecisionReceiptPolicy.SchemaVersion, Mode: input.Mode == DecisionReceiptPolicy.ShadowMode ? "shadow" : "live",
+                    SelectionId: job.Admission?.LedgerId), work.Prompt);
+            return Wire(claim with { Work = work with { UsageGrant = grant } });
+        })
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim);
         app.MapPost("/api/runner/orchestrator-decisions/complete", async (HttpContext context,
             OrchestratorDecisionJobCompletion completion, OrchestratorDecisionStore store,

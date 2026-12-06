@@ -3,7 +3,7 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentStudio.TaskServer;
 
 internal sealed record CodexCallAuthority(
-    ProjectDto Project, string TaskId, string Card, string HostId, string RunnerId, long FromMs, long? UntilMs);
+    ProjectDto Project, string TaskId, string Card, string HostId, string RunnerId, long FromMs, long? UntilMs, ModelCallProvenance? Provenance = null);
 
 public sealed partial class TaskServerStore
 {
@@ -30,6 +30,20 @@ public sealed partial class TaskServerStore
         var from = new DateTimeOffset(Parse(row.GetString(3))).ToUnixTimeMilliseconds();
         long? until = row.IsDBNull(4) ? null : new DateTimeOffset(Parse(row.GetString(4))).ToUnixTimeMilliseconds();
         await row.DisposeAsync();
-        return new(await RequireProjectAsync(launch.ProjectId, ct), task, card, host, principal.RunnerId!, from, until);
+        var (trigger, conflict) = await ReadCodingModelCallTriggerAsync(connection, null, launch.RunId, ct);
+        if (launch.ConflictResolution && conflict is null
+            && await ReadClaimedMechanicalDeltaAsync(connection, null, task, launch.RunId, ct) is { } delta)
+            conflict = ConflictTrigger(delta);
+        var cause = launch.ConflictResolution ? conflict ?? new(ModelCallCause.Unknown) : trigger;
+        var provenance = cause is null && !launch.TechnicalRetry ? null : new ModelCallProvenance(
+            launch.TechnicalRetry ? new(ModelCallCause.TechnicalRetry) : cause!,
+            StepId: launch.ConflictResolution ? "integration-conflict" : "coding",
+            Round: trigger?.Round, DeliverySha: cause?.DeliverySha,
+            RetryOf: launch.TechnicalRetry ? launch.RunId : null,
+            ParentTrigger: launch.TechnicalRetry ? cause : launch.ConflictResolution ? trigger : null,
+            RetryReason: launch.TechnicalRetry ? "interrupted-worker" : null,
+            CoTrigger: launch.TechnicalRetry && launch.ConflictResolution ? trigger : null);
+        return new(await RequireProjectAsync(launch.ProjectId, ct), task, card, host,
+            principal.RunnerId!, from, until, provenance);
     }
 }

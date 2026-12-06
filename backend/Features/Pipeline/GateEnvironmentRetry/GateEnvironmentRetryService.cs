@@ -673,6 +673,14 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 .FirstOrDefault(section => !string.IsNullOrWhiteSpace(section["SshHost"])
                     && !string.Equals(section["SshHost"]!.Trim(), host.Host, StringComparison.OrdinalIgnoreCase)
                     && !GateEnvironmentHostRepairs.IsQuarantined(job.WatchPath, section["SshHost"]!.Trim()))?.Path;
+            // AGT-4694: without another configured gate host, the lane's own gate
+            // route (bridge or claimed) is the destination once it has passed an
+            // executed integration gate for another delivery after this failure.
+            // A reservation already pinned to the lane route keeps it.
+            if (host.Quarantined
+                && (relocationSection is null || reservation?.RelocationSection == GateEnvironmentLaneRoute.Section)
+                && LaneRoutePassedSince(job, AsOffset(mergeStep?.CompletedAt ?? mergeStep?.StartedAt)))
+                relocationSection = GateEnvironmentLaneRoute.Section;
             withoutReview = withoutReview with
             {
                 HostRelocationAvailable = relocationSection is not null && held,
@@ -685,10 +693,10 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 LastAttemptAt = host.LastAttemptAt ?? withoutReview.LastAttemptAt,
             };
         }
-        var blocker = ParkedBlockerMarker.TryRead(job.FolderPath);
         withoutReview = withoutReview with
         {
-            HumanHold = IsReplayHeld(blocker, withoutReview.GateEvidenceFailure),
+            HumanHold = IsReplayHeld(ParkedBlockerMarker.TryRead(job.FolderPath),
+                withoutReview.GateEvidenceFailure, status?.Failure?.Code),
         };
         return new GateEnvironmentRetryEvaluation(
             withoutReview with
@@ -748,6 +756,34 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 "gate-environment-retry passed-review lookup failed task={TaskKey} deliverySha={DeliverySha}",
                 taskKey, deliverySha);
             return new(false, null, $"Review lookup failed: {ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// AGT-4694: another delivery of the same project passed an executed
+    /// integration gate through the lane's own route after
+    /// <paramref name="since"/>. A replay relocated to a shard host proves
+    /// that host, not the lane route, so it does not count.
+    /// </summary>
+    private bool LaneRoutePassedSince(TaskInfo job, DateTimeOffset? since)
+    {
+        if (since is not { } from) return false;
+        try
+        {
+            return _scanner.ScanAllAutomationJobs().Any(card =>
+                card.Id != job.Id
+                && string.Equals(card.ProjectName, job.ProjectName, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(card.WatchPath, job.WatchPath, StringComparison.Ordinal)
+                && IntegrationGateReceipts.PassedSince(card.FolderPath, IntegrationGateJournal.PreDevelopBuildGateStep, from)
+                && !_timeline.ReadAll(card.FolderPath).Any(entry =>
+                    entry.Details?.GetValueOrDefault("source") == GateEnvironmentLaneRoute.ShardRelocationSource
+                    && Utc(entry.Ts) > from.UtcDateTime));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "gate-lane-route proof unreadable project={Project} job={JobId}",
+                job.ProjectName, job.Id);
+            return false;
         }
     }
 
@@ -864,7 +900,13 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         var repairState = code == GateEnvironmentRetryReasons.HostQuarantined ? evaluation.RepairCard?.State : null;
         return new(
             reviewRefused ? GateEnvironmentRetryStatus.NoPassedReview : GateEnvironmentRetryStatus.NotApplicable,
-            (reviewRefused ? lookup.FailureReason : null) ?? GateEnvironmentRetryReasons.Explain(code, repairKey, repairState),
+            (reviewRefused ? lookup.FailureReason : null)
+                ?? (code == GateEnvironmentRetryReasons.HostQuarantined && evaluation.Host is { } host
+                    ? $"Waiting for gate host {host.Host}: quarantined for gate-environment fault {host.Fingerprint} "
+                      + $"({host.Cause ?? QuarantineCause(evaluation.MergeStep?.Reason)}). "
+                      + "No other gate route can take the replay. "
+                      + GateEnvironmentRetryReasons.Explain(code, repairKey, repairState)
+                    : GateEnvironmentRetryReasons.Explain(code, repairKey, repairState)),
             evaluation.DeliverySha, evaluation.IntegrationBranch, Code: code,
             ComparedDeliverySha: evaluation.DeliverySha, LatestAttempt: lookup.LatestAttempt,
             AdmissionReceipt: lookup.Receipt, ReplayState: replayState,
@@ -926,7 +968,10 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         // section: a section whose SshHost was replaced is a different host and
         // must not run under the original reservation and budget charge. A
         // reservation saved before the pin names no host and cannot prove it.
-        var relocationHost = relocationSection is null ? null : _configuration[relocationSection + ":SshHost"]?.Trim();
+        var laneRoute = relocationSection == GateEnvironmentLaneRoute.Section;
+        var relocationHost = relocationSection is null ? null
+            : laneRoute ? GateEnvironmentLaneRoute.Host
+            : _configuration[relocationSection + ":SshHost"]?.Trim();
         if (relocationSection is not null && (relocationSection != evaluation.RelocationSection
             || string.IsNullOrEmpty(relocationHost)
             || reservation is not null && (reservation.RelocationHost is not { } pinnedHost
@@ -969,7 +1014,10 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             deliverySha,
             source,
             rung,
-            evidenceReplay
+            isOperator && evaluation.MergeStep?.FailureCode == AcceptedIntegrationFailureCodes.GitCommandTimeout
+                ? $"Operator retried integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} "
+                  + "after a Git command timeout, reusing review clearance."
+                : evidenceReplay
                 ? $"Replaying the integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} "
                   + "after inconclusive gate evidence, reusing the passed review."
                 : isOperator
@@ -997,7 +1045,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         IntegrationLaneEvents.Append(job.FolderPath, job.ProjectName, job.Id, "enqueued",
             deliveredAtUtc: deliveredAt, reason: "gate-environment-retry", atUtc: now);
         IntegrationLaneEvents.Append(job.FolderPath, job.ProjectName, job.Id, "dequeued", atUtc: now);
-        using var relocation = relocationSection is null ? null
+        // The lane route is the default gate transport: no placement scope.
+        using var relocation = relocationSection is null || laneRoute ? null
             : new GateEnvironmentRelocationScope(relocationSection, relocationHost!, job.ProjectName, job.Id);
         MergeIntoIntegrationResult result;
         try
@@ -1036,7 +1085,8 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             outcome: result.Outcome.ToString(), reason: result.Error,
             receipt: result.MergedSha, atUtc: _time.GetUtcNow());
 
-        if (relocationSection is not null && result.Outcome == MergeIntoIntegrationOutcome.GateEnvironmentFailure)
+        if (relocationSection is not null && !laneRoute
+            && result.Outcome == MergeIntoIntegrationOutcome.GateEnvironmentFailure)
         {
             var relocatedStatus = _integrationStatus.BuildLookup([job]).GetValueOrDefault(job.TaskKey);
             if (GateEnvironmentRetryFactsReader.IsPersistentHostFailure(relocatedStatus, result.Error))
@@ -1052,8 +1102,16 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         }
         if (relocationSection is not null)
             _timeline.Append(job.FolderPath, TimelineEventKinds.IntegrationRecoveryQueued, TimelineActors.System,
-                $"Relocated exact delivery {deliverySha} to {relocationHost}; passed review retained.",
-                details: new Dictionary<string, string> { ["source"] = "gate-host-relocation", ["deliverySha"] = deliverySha });
+                laneRoute
+                    ? $"Relocated exact delivery {deliverySha} from quarantined gate host {evaluation.Host?.Host} "
+                      + "to the gate route the integration lane currently uses; passed review retained."
+                    : $"Relocated exact delivery {deliverySha} to {relocationHost}; passed review retained.",
+                details: new Dictionary<string, string>
+                {
+                    ["source"] = laneRoute ? GateEnvironmentLaneRoute.RelocationSource
+                        : GateEnvironmentLaneRoute.ShardRelocationSource,
+                    ["deliverySha"] = deliverySha,
+                });
         var verifiedRepair = reservation is { Quarantined: true, RelocationSection: null, RepairGeneration: not null }
             && result.Outcome.IsSuccessfulIntegration() && !result.VerificationPending;
         try
@@ -1244,7 +1302,11 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
                 // A completed repair grants this held delivery one verification replay.
                 // Record the returning fault and completed repair on the delivery so the operator can see both.
                 var held = host.HeldDeliveries.Append(DeliveryIdentity(job, subject)).Distinct(StringComparer.Ordinal).ToArray();
-                var next = host with { Quarantined = true, RepairTaskId = repairCard?.Id, HeldDeliveries = held };
+                var next = host with
+                {
+                    Quarantined = true, RepairTaskId = repairCard?.Id, HeldDeliveries = held,
+                    Cause = host.Cause ?? QuarantineCause(step.Reason),
+                };
                 if (!GateEnvironmentHostRepairs.TryWrite(job.WatchPath, host, next)) return Task.FromResult(false);
                 repair = repairCard?.Key ?? repairCard?.Id
                     ?? "closed automatically: host quarantined; repair task creation unavailable in this storage layout";
@@ -1267,10 +1329,18 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         if (evaluation.Ledger.Parked) return Task.FromResult(false);
         var attempts = Math.Clamp(Math.Max(evaluation.Ledger.AttemptsSpent, evaluation.Host?.AttemptsSpent ?? 0),
             0, evaluation.Facts.Backoff.Count);
-        var reason = MonolithTransitionAdapter.GateEnvironmentRetryPolicyParkedReason(
+        // AGT-4694: the card names the host it waits for and why that host is quarantined.
+        var reason = (evaluation.Host is { } waitedHost
+                ? $"Waiting for gate host {waitedHost.Host}: quarantined for gate-environment fault "
+                  + $"{waitedHost.Fingerprint} ({waitedHost.Cause ?? QuarantineCause(step.Reason)}). "
+                : string.Empty)
+            + MonolithTransitionAdapter.GateEnvironmentRetryPolicyParkedReason(
             attempts, evaluation.IntegrationBranch, step.Reason)
             + (evaluation.RelocationSection is null
-                ? " No healthy alternative gate host is configured outside the quarantined failure domain; relocation is unavailable."
+                ? " No healthy alternative gate host is configured outside the quarantined failure domain, and the "
+                  + "lane's gate route has not passed an integration gate since this failure; relocation is unavailable."
+                : evaluation.RelocationSection == GateEnvironmentLaneRoute.Section
+                ? " Exact delivery relocation is available via the gate route the integration lane currently uses."
                 : $" Exact delivery relocation is available via {evaluation.RelocationSection}.")
             + $" Repair: {repair}. Gate evidence: post-steps/pre-develop-build-gate-*.log (resource measurements and slow tests).";
         _pipelineLog.RecordStep(job.FolderPath, step with { Reason = reason });
@@ -1280,11 +1350,24 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
         return Task.FromResult(true);
     }
 
-    private static bool IsReplayHeld(ParkedBlockerRecord? blocker, bool gateEvidenceFailure)
+    /// <summary>First sentence of the gate failure that quarantined the host, bounded for the card chip.</summary>
+    internal static string QuarantineCause(string? gateReason)
+    {
+        if (string.IsNullOrWhiteSpace(gateReason)) return "no gate reason was recorded";
+        var text = gateReason.Trim().ReplaceLineEndings(" ");
+        var end = text.IndexOf(". ", StringComparison.Ordinal);
+        if (end > 0) text = text[..end];
+        return text.Length <= 240 ? text.TrimEnd('.') : text[..237] + "...";
+    }
+
+    private static bool IsReplayHeld(ParkedBlockerRecord? blocker, bool gateEvidenceFailure, string? failureCode)
         => blocker is not null
            && blocker.BlockerType != GateFailureParkCategories.EnvironmentExhausted
            && !(gateEvidenceFailure && blocker.BlockerType == GateFailureParkCategories.Undecidable
-                && blocker.Cause == LaneChangeCauses.AcceptanceIntegrationFailed);
+                && blocker.Cause == LaneChangeCauses.AcceptanceIntegrationFailed)
+           && !(failureCode == AcceptedIntegrationFailureCodes.GitCommandTimeout
+                && blocker.BlockerType == AcceptedIntegrationFailureCodes.GitCommandTimeout
+                && blocker.Cause is LaneChangeCauses.AcceptanceIntegrationFailed or LaneChangeCauses.ReviewVerdict);
 
     private static string EvaluationSubjectKey(GateEnvironmentRetryEvaluation evaluation)
         => $"gate-environment:{evaluation.Subject?.RunAttemptId}:{evaluation.DeliverySha}:"
@@ -1380,6 +1463,22 @@ internal sealed record GateEnvironmentRetryEvaluation(
     TaskInfo? RepairCard = null,
     bool NeedsHostCustody = false);
 
+/// <summary>
+/// AGT-4694: the relocation destination that is no configured shard host but
+/// the gate route the integration lane itself uses (bridge or claimed).
+/// </summary>
+internal static class GateEnvironmentLaneRoute
+{
+    /// <summary>Stored as the reservation's section; never a configuration path.</summary>
+    internal const string Section = "gate-lane-route";
+
+    /// <summary>Pinned as the reservation's host so the reservation check stays exact.</summary>
+    internal const string Host = "integration-lane-gate-route";
+
+    internal const string RelocationSource = "gate-lane-route-relocation";
+    internal const string ShardRelocationSource = "gate-host-relocation";
+}
+
 internal sealed record GateEnvironmentReplayReservation(
     string Id, string SubjectKey, string Source, int Rung, bool Quarantined, string? RelocationSection,
     // Null on reservations written before the host pin; such a relocation replay is refused.
@@ -1397,6 +1496,8 @@ internal sealed record GateEnvironmentHostRepair(string Host, string Fingerprint
     public DateTimeOffset? LastAttemptAt { get; init; }
     public bool Quarantined { get; init; }
     public string? RepairTaskId { get; init; }
+    /// <summary>AGT-4694: the gate failure that quarantined the host; null on records written before it.</summary>
+    public string? Cause { get; init; }
     public string[] HeldDeliveries { get; init; } = [];
     public string[] RelocatedDeliveries { get; init; } = [];
     public string[] ReplayedDeliveries { get; init; } = [];

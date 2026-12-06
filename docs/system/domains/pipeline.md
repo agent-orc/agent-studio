@@ -1674,6 +1674,21 @@ net change against the merge base as one commit on the tip. The gate and push
 use that exact commit, and the card maps each delivery commit absent from the
 tip to it. A tree conflict names its files and starts an agent round.
 
+An integration conflict reservation blocks later overlapping deliveries while its
+owner has an integration request in flight or an active conflict round in
+Ready or Progress. If its owner has an admitted, current delivery waiting in
+Auto Review, the coordinator rebuilds that request from the delivery settlement
+before selecting the next delivery. The reservation retains its original queue
+priority. A receipt without either form of active work retains the conflict
+evidence and releases the hold.
+
+The coordinator logs each change to the set of held deliveries and their
+owners, with the time each hold began. Enqueue wakes a waiting drain immediately.
+The drain rechecks external changes every 30 seconds. Pipeline Health raises one
+`integration-conflict-hold-stalled` alarm per reserving card and target once a
+hold lasts 30 minutes. The alarm lists the held cards and clears when the hold
+resolves.
+
 Queued conflict precheck (AGT-4657). Every confirmed push of an integration
 branch (`MergeIntoDevelopRunner.Published`, inline or from the push worker)
 checks each delivery still waiting in `RemoteDeliveryIntegrationCoordinator`
@@ -4661,8 +4676,9 @@ broken. An operator had to requeue every one by hand.
   (`backend/Features/Git/GitService.cs`) retries a develop/delivery branch
   fetch exactly once at a longer, separately configured timeout
   (`GitNetwork:IntegrationFetchCatchUpTimeoutSeconds`, default 300s) when the
-  first attempt hits the flat 30-second `GitNetworkProcessRunner.DefaultTimeout`
-  - mirroring `WorkspaceArtifactPushWorker`'s push catch-up.
+  first attempt hits the installation's `GitNetwork:IntegrationCommandTimeoutSeconds`
+  limit (default 30s). The integration command timeout and replay behavior are
+  described in [Git command timeouts](../../concepts/task-integration-and-merge-workflow.md#git-command-timeouts-agt-4624).
 - **Live-CLI tests.** Tests that spawn a real CLI binary (`[Collection("LiveCli")]`)
   also carry `[Trait("Category", "MachineBound")]` so `TestSelectionPlanner`'s
   auto-generated `--filter Category!=MachineBound` excludes them from gate runs
@@ -5435,6 +5451,29 @@ runs and envelopes whose result equals their base, so an empty NeedsInput attemp
 cannot displace that delivery. Historical review rows and review-subject sidecars
 outlive integration and do not establish this protection on their own. Without a
 retained pin, newer salvage remains eligible for an operator continuation.
+
+AGT-4539: queuing a continuation prepares the ownership record before the
+original card becomes claimable. The quarantine attaches its explicit repair
+to that record before the repair becomes claimable. Both cards use the same
+record for the original review attempt, immutable result, target branch and
+conflict tip. The first admitted run owns the conflict, including a run
+admitted before the repair was linked. Its attempt and fence authorize recording the
+verified resolution. A later claim on the owner card resumes on the recorded
+resolution when one exists. The linked card waits and retains its lane. A
+different reviewed delivery goes through recovery on its own evidence. When a
+new target conflict for the same delivery changes a conflicting file, both cards
+follow the successor. The predecessor records the link under the same lock used
+for claims and publication approval. An unpublished owner carries forward to the
+successor, and its previous resolution and gate approval expire with the
+predecessor.
+
+The individual integration lane requires matching gate evidence and a durable
+candidate before it can publish the resolution. After a restart it can confirm
+that candidate from the remote target. An already contained resolution requires
+an explicit passing gate verdict on the matching tree to become a shared receipt.
+Batch release uses the batch's durable passing publication. Both cards project the same confirmed
+receipt while it still applies to their pinned delivery. Human Review and
+operator holds remain in force. A passing candidate alone grants no acceptance.
 
 Operators can read daily UTC counts through
 `GET /api/projects/{projectName}/token-usage/integration-conflict-rounds?day=YYYY-MM-DD`.

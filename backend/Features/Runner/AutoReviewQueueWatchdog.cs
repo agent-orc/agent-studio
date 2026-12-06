@@ -129,6 +129,7 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
     private readonly ILogger<AutoReviewQueueStagnationWatchdog> _logger;
     private readonly V1ReviewExecutorRegistry? _executors;
     private readonly ReviewClaimStallRecovery? _recovery;
+    private readonly ReviewQueueEvidence? _evidence;
     private readonly object _gate = new();
 
     private AutoReviewQueueSnapshot _current = new() { ObservedAt = DateTime.UtcNow };
@@ -145,10 +146,12 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
         IConfiguration configuration,
         ILogger<AutoReviewQueueStagnationWatchdog> logger,
         V1ReviewExecutorRegistry? executors = null,
-        ReviewClaimStallRecovery? recovery = null)
+        ReviewClaimStallRecovery? recovery = null,
+        ReviewQueueEvidence? evidence = null)
     {
         _executors = executors;
         _recovery = recovery;
+        _evidence = evidence;
         _queue = queue;
         _authority = authority;
         _unclaimable = unclaimable;
@@ -263,6 +266,7 @@ public sealed class AutoReviewQueueStagnationWatchdog : BackgroundService
 
             PublishLogTransition(_current, next, now);
             _current = next;
+            _evidence?.ObserveStall(next, claimStagnation.WaitingSince);
             return _current;
         }
     }

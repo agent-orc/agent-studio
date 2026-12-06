@@ -3,7 +3,8 @@ using AgentStudio.TaskServer.Contracts;
 namespace AgentRunner;
 
 internal sealed class CodexCallDelivery(string stateRoot, string runner,
-    Func<string, CodexCallBatch, CancellationToken, Task<CodexCallAck>> send, Action<string> log, TimeProvider? clock = null)
+    Func<string, CodexCallBatch, CancellationToken, Task<CodexCallAck>> send, Action<string> log,
+    TimeProvider? clock = null, bool review = false)
 {
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly CodexCallOutbox outbox = new(stateRoot);
@@ -38,7 +39,7 @@ internal sealed class CodexCallDelivery(string stateRoot, string runner,
 
     internal async Task<bool> FlushAsync(CancellationToken ct)
     {
-        foreach (var (launch, reader) in outbox.OpenCaptures(runner))
+        foreach (var (launch, reader) in outbox.OpenCaptures(runner, review))
         {
             ct.ThrowIfCancellationRequested();
             if (reader.PendingTerminal is not null || !CodexSessionCapture.WorkerAlive(reader))
@@ -49,7 +50,7 @@ internal sealed class CodexCallDelivery(string stateRoot, string runner,
         foreach (var expired in rejectedUntil.Where(pair => pair.Value <= now).Select(pair => pair.Key).ToArray())
             rejectedUntil.Remove(expired);
         var fastReplay = false;
-        foreach (var stream in outbox.PendingStreams(runner).Where(id => !rejectedUntil.ContainsKey(id)).Take(16))
+        foreach (var stream in outbox.PendingStreams(runner, review).Where(id => !rejectedUntil.ContainsKey(id)).Take(16))
         {
             ct.ThrowIfCancellationRequested();
             if (outbox.Batch(stream) is not { } batch) continue;

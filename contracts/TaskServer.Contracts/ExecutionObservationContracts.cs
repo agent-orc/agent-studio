@@ -10,4 +10,5 @@ public sealed record ExecutionLeaseObservation(DateTime ObservedAt, IReadOnlyLis
 }
 
 public sealed record ExecutionAttemptLease(string Kind, string AttemptId, string? ProjectId, string? CardId,
-    string CardKey, string ExecutorId, string? InstanceId, string? HostId, DateTime AcquiredAt, DateTime ExpiresAt);
+    string CardKey, string ExecutorId, string? InstanceId, string? HostId, DateTime AcquiredAt, DateTime ExpiresAt,
+    string? CardReference = null);

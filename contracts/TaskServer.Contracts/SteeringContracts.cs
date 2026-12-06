@@ -62,7 +62,9 @@ public sealed record ContinuationIntentProjection(
     string? RunId,
     long? Fence,
     DateTime? ConsumedAt,
-    ContinuationSelectionMask? Selection = null);
+    ContinuationSelectionMask? Selection = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ModelCallTrigger? ModelCallTrigger = null);
 
 /// <summary>Distinguishes explicit route fields from values snapshotted for the receipt.</summary>
 public sealed record ContinuationSelectionMask(bool Model, bool CliType, bool ThinkingLevel);
