@@ -15,6 +15,7 @@ public sealed record RunbookRun(
 {
     /// <summary>The definition's <c>verify</c> value; the run succeeds only when it passes.</summary>
     public string? Verify { get; init; }
+    public RunbookScriptPlan? ScriptPlan { get; init; }
     /// <summary>The state the host job reached. While it is succeeded and <see cref="Verify"/> is unchecked, the run is running.</summary>
     public string? HostState { get; init; }
     public RunbookVerificationResult? Verification { get; init; }
@@ -32,6 +33,7 @@ public sealed record RunbookRunResponse(
     public string? ApprovedByName { get; init; } = ApprovedBy;
     /// <summary>What the run verifies after its steps, for example "health check ready"; null without verify.</summary>
     public string? Verifies { get; init; }
+    public RunbookScriptPlan? ScriptPlan { get; init; }
     public RunbookVerificationResult? Verification { get; init; }
 }
 
@@ -115,6 +117,16 @@ public sealed class RunbookService
             if (view is null) return DeployOutcome<RunbookRunResponse>.Conflict("Environment state is unavailable.");
             if (view.Jobs.Any(job => job.EnvironmentId == environmentId && job.Status is "queued" or "claimed"))
                 return DeployOutcome<RunbookRunResponse>.Conflict("An operation is already active in this environment.");
+            var paths = definition.Steps.Select(step => $"deploy/runbooks/{step}.sh").ToArray();
+            var digests = _git.ReadFileDigestsAtRevision(source.Value.Repo, source.Value.Commit,
+                paths.Distinct(StringComparer.Ordinal).ToArray());
+            if (digests.Failure is not null)
+                return DeployOutcome<RunbookRunResponse>.Conflict("The runbook scripts could not be read at the definition commit.");
+            var missing = paths.FirstOrDefault(path => digests.Files[path] is null);
+            if (missing is not null)
+                return DeployOutcome<RunbookRunResponse>.Conflict($"Runbook script '{missing}' is missing at the definition commit.");
+            var scriptPlan = new RunbookScriptPlan(PortableScriptCapabilities.BoundRunbook,
+                definition.Steps.Select((step, index) => new RunbookScript(step, digests.Files[paths[index]]!)).ToArray());
             var variables = source.Value.Definition.Variables
                 .Where(item => item.Environments.Count == 0 || item.Environments.Contains(environment.Kind)).ToArray();
             var plain = variables.Where(item => item.Value is not null)
@@ -137,7 +149,7 @@ public sealed class RunbookService
             var run = new RunbookRun(id, name, environmentId,
                 protectedEnvironment ? DeploymentStates.AwaitingApproval : DeploymentStates.Queued,
                 actor.Id, null, now, null, null, steps, plain, secrets, null, source.Value.Commit)
-                { Verify = verification is null ? null : definition.Verify };
+                { Verify = verification is null ? null : definition.Verify, ScriptPlan = scriptPlan };
             var incident = _incidentActions?.Open(project, environmentId);
             var currentRelease = _store.ReadDeployments(project)
                 .Where(item => item.EnvironmentId == environmentId && item.State == DeploymentStates.Succeeded)
@@ -147,7 +159,7 @@ public sealed class RunbookService
             if (!protectedEnvironment)
             {
                 var job = _environments.QueueRunbook(project, declarations.First(item => item.Id == environmentId),
-                    id, source.Value.Commit, name, definition.Steps, plain, secrets, actor.Id);
+                    id, source.Value.Commit, name, scriptPlan, plain, secrets, actor.Id);
                 if (job is null) return DeployOutcome<RunbookRunResponse>.Conflict("The runbook job could not be queued.");
                 run = run with { JobId = job.Id };
             }
@@ -174,9 +186,10 @@ public sealed class RunbookService
                 : DeployOutcome<RunbookRunResponse>.Forbidden(rejection);
             var declaration = _environments.Declarations(project)?.FirstOrDefault(item => item.Id == run.EnvironmentId);
             if (declaration is null) return DeployOutcome<RunbookRunResponse>.Conflict("The environment is no longer declared.");
+            if (run.ScriptPlan is null)
+                return DeployOutcome<RunbookRunResponse>.Conflict("This run predates script binding. Request the runbook again.");
             var job = _environments.QueueRunbook(project, declaration, run.Id, run.DefinitionCommit, run.Name,
-                OperationSteps(run).Select(item => item.Name).ToArray(),
-                run.Variables, run.SecretVariables, actor.Id);
+                run.ScriptPlan, run.Variables, run.SecretVariables, actor.Id);
             if (job is null) return DeployOutcome<RunbookRunResponse>.Conflict("The environment is busy or unavailable.");
             var now = _clock.GetUtcNow().UtcDateTime;
             var approved = run with { State = DeploymentStates.Queued, ApprovedBy = actor.Id, JobId = job.Id,
@@ -252,7 +265,7 @@ public sealed class RunbookService
             var id = job.RunbookRunId ?? job.Id;
             var protectedEnvironment = _environments.Declarations(project)?.FirstOrDefault(item => item.Id == job.EnvironmentId)
                 ?.Kind == "production";
-            var steps = job.RunbookSteps.Select(step => new DeploymentStep(step, DeploymentStepStates.Pending,
+            var steps = job.RunbookStepNames.Select(step => new DeploymentStep(step, DeploymentStepStates.Pending,
                 null, null, LogRef(project, id, step))).ToArray();
             var approvedBy = protectedEnvironment ? job.RequestedBy : null;
             DeploymentStep[] plan = protectedEnvironment
@@ -262,7 +275,7 @@ public sealed class RunbookService
             runs.Add(new(id, job.RunbookName!, job.EnvironmentId, DeploymentStates.Queued,
                 job.RequestedBy ?? "deploy-host", approvedBy, job.CreatedAt, null, null,
                 plan, job.RunbookVariables, job.RunbookSecretVariables, job.Id,
-                job.RunbookDefinitionCommit ?? "unknown"));
+                job.RunbookDefinitionCommit ?? "unknown") { ScriptPlan = job.RunbookScriptPlan });
             log.Add(new(id, job.RunbookName!, job.CreatedAt, "Recovered runbook job from the host queue."));
             audit.Add(new(job.CreatedAt, job.RequestedBy ?? "deploy-host", "runbook-recovered", null,
                 id, job.EnvironmentId, $"Runbook {job.RunbookName} recovered from the host queue."));
@@ -308,7 +321,7 @@ public sealed class RunbookService
                 var at = finished ?? run.CreatedAtUtc;
                 foreach (var result in job.RunbookResults)
                 {
-                    var step = job.RunbookSteps[result.Index];
+                    var step = job.RunbookStepNames[result.Index];
                     log.AddRange(RunbookStepOutput.Lines(result.Output).Select(line => new DeploymentLogEntry(run.Id, step, at, line)));
                     log.Add(new(run.Id, step, at, result.Success ? "Operation succeeded." : "Operation failed."));
                 }
@@ -412,7 +425,7 @@ public sealed class RunbookService
 
     private string Name(string actor) => _names?.DisplayNameOf(actor) ?? actor;
 
-    private (ProjectDeploymentDefinition Definition, string Commit)? ReadDefinition(string project)
+    private (ProjectDeploymentDefinition Definition, string Commit, string Repo)? ReadDefinition(string project)
     {
         var repo = _git.ResolveRepoRootForProject(project);
         if (repo is null) return null;
@@ -422,7 +435,7 @@ public sealed class RunbookService
         var yaml = _git.GetFileAtCommit(repo, commit, ProjectPreparationPaths.Definition);
         if (yaml is null) return null;
         var parsed = ProjectDefinitionReader.Parse(yaml);
-        return parsed.IsValid && parsed.Definition?.Deployment is { } definition ? (definition, commit) : null;
+        return parsed.IsValid && parsed.Definition?.Deployment is { } definition ? (definition, commit, repo) : null;
     }
 
     private void Persist(string project, IReadOnlyList<RunbookRun> runs,
@@ -465,5 +478,6 @@ public sealed class RunbookService
             ApprovedByName = run.ApprovedBy is null ? null : Name(run.ApprovedBy),
             Verifies = ProjectRunbookVerification.Parse(run.Verify)?.Describe(),
             Verification = run.Verification,
+            ScriptPlan = run.ScriptPlan,
         };
 }

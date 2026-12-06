@@ -83,7 +83,8 @@ def build_inputs(manifest, manifest_sha, adapter, manifest_path, name, commit, p
     version = version_file.decode().strip()
     if not identifier(version):
         raise DeployError("build VERSION is invalid")
-    argv = ["python3", str(adapter), "--config", str(manifest_path),
+    # Each invocation uses a fresh snapshot directory. Bind the recipe to the script name and bytes.
+    argv = ["python3", adapter.name, "--config", str(manifest_path),
             "build-" + name.replace("_", "-"), commit]
     launcher = "docker" if name == "engine" else "dotnet"
     tools = {}
@@ -93,7 +94,9 @@ def build_inputs(manifest, manifest_sha, adapter, manifest_path, name, commit, p
             raise DeployError(f"build tool is unavailable: {tool}")
         tools[tool] = [executable, digest(Path(executable).read_bytes())]
     recipe = json_digest({"argv": argv, "adapter": digest(Path(adapter).read_bytes()),
-                          "contract": digest(Path(__file__).read_bytes()), "tools": tools})
+                          "contract": digest(Path(__file__).read_bytes()),
+                          "proof": digest(adapter.with_name("deploy_proof.py").read_bytes()),
+                          "tools": tools})
     return {"version": version, "recipe": recipe, "inputs": json_digest({
         "manifest": manifest_sha, "plan": plan_sha, "commit": commit, "version": digest(version_file),
         # Bash may set or remove its last-command marker when launching Python.

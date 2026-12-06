@@ -149,7 +149,7 @@ public sealed partial class TaskServerStore
             await CheckParentAsync(connection, tx, parent, principalId, pilot, ct);
             profile = RequirePilot(pilot, parent);
         }, ct);
-        return profile!;
+        return profile! with { CommandCapability = PortableScriptCapabilities.NamedAuthorCheck };
     }
 
     public async Task<AuthorCheckReceipt> SubmitAuthorCheckAsync(
@@ -159,7 +159,9 @@ public sealed partial class TaskServerStore
         var source = submission.Snapshot;
         if (submission.RequestId == Guid.Empty || !AuthorCheckProtocol.IsName(submission.Name)
             || !AuthorCheckProtocol.IsHex(source.Commit, 40) || !AuthorCheckProtocol.IsHex(source.Tree, 40)
-            || !AuthorCheckProtocol.IsHex(source.Sha256, 64) || source.Bytes is < 1 or > AuthorCheckProtocol.BundleLimit)
+            || !AuthorCheckProtocol.IsHex(source.Sha256, 64) || source.Bytes is < 1 or > AuthorCheckProtocol.BundleLimit
+            || submission.CommandEvidence is { } evidence && (evidence.Binary?.IsValid() != true
+                || evidence.HelperSha256 is not null && !AuthorCheckProtocol.IsHex(evidence.HelperSha256, 64)))
             throw new ArgumentException("The author-check snapshot or name is invalid.");
 
         var requestJson = JsonSerializer.Serialize(submission, PostWorkJson);
@@ -231,7 +233,8 @@ public sealed partial class TaskServerStore
                 for (var i = 0; i < cardChecks.Count; i++)
                     cardChecks[i] = await ReapCheckAsync(connection, tx, cardChecks[i], upload.Token);
                 bool SameKey(CheckRow item) => item.Submission.Parent == submission.Parent
-                    && item.Submission.Snapshot.Tree == source.Tree && item.ReuseKey == reuseKey;
+                    && item.Submission.Snapshot.Tree == source.Tree && item.ReuseKey == reuseKey
+                    && item.Submission.CommandEvidence == submission.CommandEvidence;
                 var matching = cardChecks.LastOrDefault(item => SameKey(item)
                     && (item.Receipt is not { } previous
                         || AuthorCheckPolicy.Reusable(previous.Status, item.SettledAt, now)
@@ -430,7 +433,7 @@ public sealed partial class TaskServerStore
                     BridgeSlots = bridge.ReservedSlots,
                 }, PostWorkJson), ct);
             return new("claimed", subject, lease,
-                AuthorCheck: new(check.Submission.Snapshot, check.Profile, ReceiptFor(check).PlanDigest, deadline, executionDeadline, plan),
+                AuthorCheck: new(check.Submission.Snapshot, check.Profile, ReceiptFor(check).PlanDigest, deadline, executionDeadline, plan, RecordExecutionBinary: true),
                 SourceGrant: grant);
         }
         return null;
@@ -591,17 +594,20 @@ public sealed partial class TaskServerStore
                 || steps.Any(step => step?.Id is not { Length: > 0 and <= 16 }
                     || !step.Id.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-')
                     || step.ExitCode is < 0 or > 255))
+            || report.ExecutionBinary is { } binary && !binary.IsValid()
             || (report.Status == "passed" && report.ExitCode != 0)
             || (report.Status == "failed" && report.ExitCode is null or 0))
             throw new ArgumentException("Author-check result is invalid.");
         AuthorCheckReceipt? result = null;
         // Replay identity covers the submitted report, including reports from older runners.
         var reportDigest = Hash(JsonSerializer.SerializeToUtf8Bytes(report, PostWorkJson));
-        var legacyReportDigest = report.Steps is null && report.WorkerTiming is null ? Hash(JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            report.Authority, report.Status, report.ExitCode, report.ElapsedMs, report.Log,
-            report.OmittedLogBytes, report.LogRedacted,
-        }, PostWorkJson)) : null;
+        var legacyReportDigest = report.Steps is null && report.WorkerTiming is null && report.ExecutionBinary is null
+            ? Hash(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                report.Authority, report.Status, report.ExitCode, report.ElapsedMs, report.Log,
+                report.OmittedLogBytes, report.LogRedacted,
+            }, PostWorkJson))
+            : null;
         await InWriteTransactionAsync(async (connection, tx) =>
         {
             var (check, attempt) = await ReadOwnedAuthorCheckAsync(connection, tx, attemptId, report.Authority, ct);
@@ -644,6 +650,7 @@ public sealed partial class TaskServerStore
                 QueueMs = (long)(attempt.AcquiredAt - check.Enqueued).TotalMilliseconds, LogPath = name,
                 LogBytes = log.Length, OmittedLogBytes = omitted, Diagnostics = diagnostics,
                 LogRedacted = report.LogRedacted || redacted, Steps = report.Steps, WorkerTiming = report.WorkerTiming,
+                ExecutionBinary = report.ExecutionBinary,
                 ReplacedLocal = check.Submission.ReplacesLocal && status is ("passed" or "failed"),
             };
             await CloseCheckAsync(connection, tx, check, result, ct, artifactId);
@@ -948,7 +955,8 @@ public sealed partial class TaskServerStore
             TimeoutSeconds: selection is null ? null : selection.TimeoutSeconds
                 ?? Math.Min(check.Profile.TimeoutSeconds, AuthorCheckProtocol.DefaultExecutionSeconds),
             TestClass: selection?.TestClass, ParentRunId: check.Submission.Parent.RunId, ParentFence: check.Submission.Parent.Fence,
-            RepositoryId: check.Profile.RepositoryId, Commit: check.Submission.Snapshot.Commit);
+            RepositoryId: check.Profile.RepositoryId, Commit: check.Submission.Snapshot.Commit,
+            CommandEvidence: check.Submission.CommandEvidence);
     }
 
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));

@@ -21,6 +21,9 @@ import uuid
 from artifact_retry import BUILD_ARTIFACTS, build_inputs, digest, json_digest, request_journal, retry_config
 from deploy_proof import DeployError, hex_value, identifier, load_plan, private_json, require
 
+ADAPTER_ROOT = Path(__file__).resolve().parent
+ADAPTER_FILES = ("host_adapter.py", "remote_host.py", "artifact_retry.py", "deploy_proof.py")
+
 ARTIFACTS = ("api", "web", *BUILD_ARTIFACTS)
 ARCHIVES = ("agent_host", "gate_worker")
 ROLES = ("server", "gate", "engine", "coding", "review")
@@ -142,7 +145,21 @@ def command(manifest, name, role=None):
         value = value.get(role) if isinstance(value, dict) else None
     if not isinstance(value, list) or not value or not all(isinstance(x, str) and x for x in value):
         raise DeployError(f"missing command: {name}{'.' + role if role else ''}")
-    return value
+    adapter = manifest.get("_boundAdapter")
+    return [part.replace("{adapter}", adapter) for part in value] if adapter else value
+
+
+def bind_adapter(manifest, directory):
+    if "{adapter}" not in json.dumps(manifest["commands"]):
+        return
+    bindings = {}
+    for name in ADAPTER_FILES:
+        source = (ADAPTER_ROOT / name).read_bytes()
+        (directory / name).write_bytes(source)
+        bindings[name] = hashlib.sha256(source).hexdigest()
+    (directory / "remote_host.sha256").write_text(bindings["remote_host.py"], encoding="ascii")
+    manifest["_boundAdapter"] = str(directory / "host_adapter.py")
+    manifest["_scriptBindings"] = bindings
 
 
 CODING_SERVICES = ("agent-runner.service", "agent-runner-review.service")
@@ -419,8 +436,7 @@ def values(state, host=None, **extra):
         raise DeployError("manifest changed during the release window")
     data = {"commit": state["commit"], "target_version": state["commit"],
             "built_at": state.get("builtAtUtc", ""),
-            "manifest": state["manifest"],
-            "adapter": str(Path(__file__).resolve().parent / "host_adapter.py")}
+            "manifest": state["manifest"]}
     for name, item in state.get("artifacts", {}).items():
         data[f"{name}_ref"] = item["ref"]
         data[f"{name}_sha256"] = item["sha256"]
@@ -435,8 +451,17 @@ def values(state, host=None, **extra):
     return data
 
 
+def invoke_host(argv, parameters, state, name, host, timeout=None):
+    result = invoke(argv, parameters, timeout=timeout)
+    if host and isinstance(result, dict) and (proof := result.get("remoteHelper")):
+        state.setdefault("remoteHelperAttempts", []).append(
+            {"action": name, "hostId": host["id"], **proof})
+    return result
+
+
 def execute(manifest, name, state, host=None, timeout=None, **extra):
-    return invoke(command(manifest, name), values(state, host, **extra), timeout=timeout)
+    return invoke_host(command(manifest, name), values(state, host, **extra),
+                       state, name, host, timeout=timeout)
 
 
 def snapshot(manifest, state):
@@ -446,8 +471,9 @@ def snapshot(manifest, state):
                 "coding": {"agentHostRelease"},
                 "review": {"agentHostRelease", "image"}}
     for host in manifest["hosts"]:
-        result = invoke(command(manifest, "snapshot", host["role"]),
-                        {**values(state), "host_id": host["id"], "host": host["target"]})
+        result = invoke_host(command(manifest, "snapshot", host["role"]),
+                             {**values(state), "host_id": host["id"], "host": host["target"]},
+                             state, "snapshot", host)
         value = result.get("value") if isinstance(result, dict) else None
         optional = {"gateSshHost", "workerPath", "switchOwner"} if host["role"] == "server" else set()
         if not isinstance(value, dict) or not required[host["role"]].issubset(value) \
@@ -466,12 +492,15 @@ def snapshot(manifest, state):
                                         "value": result["value"]}
 
 
-def initial_state(args):
-    return {"schema": 1, "id": uuid.uuid4().hex, "commit": args.commit,
-            "manifest": str(Path(args.manifest).resolve()), "manifestSha256": args.manifest_sha256,
-            "status": "running", "startedAtUtc": timestamp(),
-            "steps": [], "artifacts": {}, "previous": {}, "reviewPlanDigests": {}, "reviewImages": {},
-            "hostVersions": {}, "reviewHostsRolled": []}
+def initial_state(args, manifest):
+    state = {"schema": 1, "id": uuid.uuid4().hex, "commit": args.commit,
+             "manifest": str(Path(args.manifest).resolve()), "manifestSha256": args.manifest_sha256,
+             "status": "running", "startedAtUtc": timestamp(),
+             "steps": [], "artifacts": {}, "previous": {}, "reviewPlanDigests": {}, "reviewImages": {},
+             "hostVersions": {}, "reviewHostsRolled": []}
+    if bindings := manifest.get("_scriptBindings"):
+        state["scriptBindings"] = bindings
+    return state
 
 
 def read_plan(args, manifest, state):
@@ -491,7 +520,7 @@ def read_plan(args, manifest, state):
 
 
 def build_identity(manifest, state, name, build_values):
-    adapter = Path(build_values["adapter"])
+    adapter = Path(manifest.get("_boundAdapter", ADAPTER_ROOT / "host_adapter.py"))
     expected = ["python3", str(adapter), "--config", state["manifest"],
                 "build-" + name.replace("_", "-"), state["commit"]]
     if render(command(manifest, "build", name), build_values) != expected:
@@ -653,7 +682,7 @@ def retry_build(args, manifest, journal, state):
 
 
 def deploy(args, manifest, journal):
-    state = initial_state(args)
+    state = initial_state(args, manifest)
     build_complete = False
     if journal.exists():
         if retry_config(manifest) is None:
@@ -661,11 +690,16 @@ def deploy(args, manifest, journal):
         state, _ = private_json(journal)
         if state.get("status") != "build-ready" or state.get("artifactRetry", {}).get("status") != "passed":
             raise DeployError(f"journal already exists: {journal}")
-        verified = initial_state(args)
+        verified = initial_state(args, manifest)
         read_plan(args, manifest, verified)
         if any(state.get(key) != verified[key] for key in
                ("commit", "manifest", "manifestSha256", "planSha256", "requestId", "rollbackApproved")):
             raise DeployError("deployment requires the original approved plan")
+        bindings = verified.get("scriptBindings")
+        if state.get("scriptBindings", bindings) != bindings:
+            raise DeployError("deployment script bindings changed since the original build")
+        if bindings:
+            state["scriptBindings"] = bindings
         for name in ARTIFACTS:
             artifact(state["artifacts"][name], args.commit, name, require_local=name in ARCHIVES)
         build_complete = True
@@ -979,7 +1013,8 @@ def restore_failed_server(manifest, state, journal, server):
     name = f"rollback:{server['id']}"
 
     def restore():
-        result = invoke(command(manifest, "rollback", "server"), values(state, server), timeout=300)
+        result = invoke_host(command(manifest, "rollback", "server"), values(state, server),
+                             state, "rollback", server, timeout=300)
         if isinstance(result, dict) and result.get("owned") is False:
             state["rollbackState"] = "ownership-lost"
             raise DeployError("rollback stopped because server switch ownership changed")
@@ -1032,6 +1067,8 @@ def rollback(args, manifest, journal):
             or fence["previous"] != observed["liveIdentities"][server["id"]] \
             or any(fence[key] != observed["candidate"][key] for key in ("apiImage", "webImage", "commit")):
         raise DeployError("rollback needs human approval of the original exact plan")
+    if bindings := manifest.get("_scriptBindings"):
+        state.setdefault("rollbackScriptBindings", []).append(bindings)
     try:
         restore_failed_server(manifest, state, journal, server)
     finally:
@@ -1175,57 +1212,60 @@ def main():
         manifest = json.loads(payload)
         args.manifest_sha256 = hashlib.sha256(payload).hexdigest()
         validate(manifest)
-        if args.operation == "snapshot":
-            state = initial_state(args)
-            snapshot(manifest, state)
-            print(json.dumps({"manifestSha256": state["manifestSha256"],
-                              "environment": manifest.get("targetEnvironment"),
-                              "liveIdentities": {key: item["value"] for key, item in state["previous"].items()}}))
-        elif args.operation == "deploy" and args.dry_run:
-            print_dry_run(args.commit, manifest)
-        else:
-            if not args.journal:
-                raise DeployError("--journal is required")
-            journal = Path(args.journal).absolute()
-            config = retry_config(manifest)
-            if config is not None and args.operation in ("deploy", "retry-build"):
-                directory = Path(config["directory"]).resolve()
-                metadata = directory.stat()
-                if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
-                    raise DeployError("artifact retry directory must be owned by the operator and private")
-                if args.operation == "deploy":
-                    plan, _ = private_json(args.plan_file)
-                    request = plan.get("operatorRequest") if isinstance(plan, dict) else None
-                    request_id = request.get("requestId") if isinstance(request, dict) else None
-                    if not identifier(request_id) or journal.resolve() != request_journal(config, request_id):
-                        raise DeployError("deployment must use the canonical retry journal for the request")
-                elif journal.resolve().parent != directory:
-                    raise DeployError("retry journal must be in the configured directory")
-                journal = journal.resolve()
-            journal.parent.mkdir(parents=True, exist_ok=True)
-            with journal.with_name(journal.name + ".lock").open("a") as lock:
-                try:
-                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                except BlockingIOError as error:
-                    raise DeployError("the journal is in use") from error
-                if args.operation == "retry-build":
-                    state, _ = private_json(journal)
-                    retry_build(args, manifest, journal, state)
-                elif args.operation == "rollback":
-                    rollback(args, manifest, journal)
-                elif args.operation == "observe":
-                    state, _ = private_json(journal)
-                    state["manifest"] = str(Path(args.manifest).resolve())
-                    values(state)
-                    if args.dry_run:
-                        raise DeployError("observe refreshes the journal and does not have a dry run")
-                    if state.get("commit") != args.commit or state.get("status") != "passed":
-                        raise DeployError("observation needs the journal of a completed candidate rollout")
-                    observe_recovery(manifest, state)
-                    finish_record(state, journal, close=False)
-                    print(json.dumps(state["deployRecord"]))
-                else:
-                    deploy(args, manifest, journal)
+        with tempfile.TemporaryDirectory(prefix="networked-adapter-") as scratch:
+            if not args.dry_run or args.operation == "snapshot":
+                bind_adapter(manifest, Path(scratch))
+            if args.operation == "snapshot":
+                state = initial_state(args, manifest)
+                snapshot(manifest, state)
+                print(json.dumps({"manifestSha256": state["manifestSha256"],
+                                  "environment": manifest.get("targetEnvironment"),
+                                  "liveIdentities": {key: item["value"] for key, item in state["previous"].items()}}))
+            elif args.operation == "deploy" and args.dry_run:
+                print_dry_run(args.commit, manifest)
+            else:
+                if not args.journal:
+                    raise DeployError("--journal is required")
+                journal = Path(args.journal).absolute()
+                config = retry_config(manifest)
+                if config is not None and args.operation in ("deploy", "retry-build"):
+                    directory = Path(config["directory"]).resolve()
+                    metadata = directory.stat()
+                    if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.geteuid() or metadata.st_mode & 0o077:
+                        raise DeployError("artifact retry directory must be owned by the operator and private")
+                    if args.operation == "deploy":
+                        plan, _ = private_json(args.plan_file)
+                        request = plan.get("operatorRequest") if isinstance(plan, dict) else None
+                        request_id = request.get("requestId") if isinstance(request, dict) else None
+                        if not identifier(request_id) or journal.resolve() != request_journal(config, request_id):
+                            raise DeployError("deployment must use the canonical retry journal for the request")
+                    elif journal.resolve().parent != directory:
+                        raise DeployError("retry journal must be in the configured directory")
+                    journal = journal.resolve()
+                journal.parent.mkdir(parents=True, exist_ok=True)
+                with journal.with_name(journal.name + ".lock").open("a") as lock:
+                    try:
+                        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    except BlockingIOError as error:
+                        raise DeployError("the journal is in use") from error
+                    if args.operation == "retry-build":
+                        state, _ = private_json(journal)
+                        retry_build(args, manifest, journal, state)
+                    elif args.operation == "rollback":
+                        rollback(args, manifest, journal)
+                    elif args.operation == "observe":
+                        state, _ = private_json(journal)
+                        state["manifest"] = str(Path(args.manifest).resolve())
+                        values(state)
+                        if args.dry_run:
+                            raise DeployError("observe refreshes the journal and does not have a dry run")
+                        if state.get("commit") != args.commit or state.get("status") != "passed":
+                            raise DeployError("observation needs the journal of a completed candidate rollout")
+                        observe_recovery(manifest, state)
+                        finish_record(state, journal, close=False)
+                        print(json.dumps(state["deployRecord"]))
+                    else:
+                        deploy(args, manifest, journal)
     except (DeployError, OSError, ValueError, KeyError, TypeError) as error:
         print(f"deploy: {error}", file=sys.stderr)
         return 1

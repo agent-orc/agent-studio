@@ -13,7 +13,7 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
     [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
     private sealed record Command(Guid RequestId, string Name, string[] Additions, bool Reconnect,
         AuthorCheckTestClass? TestClass, int? TimeoutSeconds, string? Mode, string? CacheBand, Guid? RetryRequestId,
-        bool ReplacesLocal = false);
+        bool ReplacesLocal = false, bool Capabilities = false, string? HelperSha256 = null);
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly DirectoryInfo _directory;
     private readonly Socket _listener;
@@ -93,20 +93,25 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
         {
             using var inputTimeout = CancellationTokenSource.CreateLinkedTokenSource(_stop.Token);
             inputTimeout.CancelAfter(TimeSpan.FromSeconds(5));
-            var size = new byte[4];
-            await stream.ReadExactlyAsync(size, inputTimeout.Token);
-            var count = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(size);
-            if (count is < 1 or > 16 * 1024) return;
-            var payload = new byte[count];
-            await stream.ReadExactlyAsync(payload, inputTimeout.Token);
-            var command = JsonSerializer.Deserialize<Command>(payload, Json);
-            if (command is null || command.Additions is null
+            var command = await ReadCommandAsync(stream, inputTimeout.Token);
+            var negotiated = command is { Capabilities: true };
+            if (negotiated)
+            {
+                await JsonSerializer.SerializeAsync(stream, new { capability = PortableScriptCapabilities.NamedAuthorCheck },
+                    Json, inputTimeout.Token);
+                await stream.WriteAsync("\n"u8.ToArray(), inputTimeout.Token);
+                command = await ReadCommandAsync(stream, inputTimeout.Token);
+            }
+            if (command is null || command.Capabilities || command.Additions is null
                 || command.RequestId == Guid.Empty || command.Additions.Length > 64
                 || command.Additions.Any(path => string.IsNullOrWhiteSpace(path) || path.Length > 1024)
                 || (command.ReplacesLocal && (command.Reconnect || command.Mode == "local"))
                 || (command.Reconnect && (command.Additions.Length > 0 || command.TestClass is not null
                     || command.TimeoutSeconds is not null)))
                 throw new InvalidDataException("The author-check request or explicit file selection is invalid.");
+            // Legacy clients send the selection in the first frame and have no helper digest.
+            if (negotiated ? !AuthorCheckProtocol.IsHex(command.HelperSha256, 64) : command.HelperSha256 is not null)
+                throw new InvalidDataException("named-author-check-v1 is required for this request.");
             if (AuthorCheckProtocol.SelectionError(command.Name, command.TestClass, command.TimeoutSeconds) is { } error)
                 throw new InvalidDataException(error);
 
@@ -157,6 +162,20 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
         }
     }
 
+    private static bool RequiresNamedChecks(Command command)
+        => command.Name != AuthorCheckProtocol.Name || command.TestClass is not null || command.TimeoutSeconds is not null;
+
+    private static async Task<Command?> ReadCommandAsync(Stream stream, CancellationToken ct)
+    {
+        var size = new byte[4];
+        await stream.ReadExactlyAsync(size, ct);
+        var count = System.Buffers.Binary.BinaryPrimitives.ReadInt32BigEndian(size);
+        if (count is < 1 or > 16 * 1024) throw new InvalidDataException("Invalid author-check frame size.");
+        var payload = new byte[count];
+        await stream.ReadExactlyAsync(payload, ct);
+        return JsonSerializer.Deserialize<Command>(payload, Json);
+    }
+
     private static async Task<AuthorCheckRoute> RouteAsync(TaskServerClient client, AuthorCheckParent parent,
         Command command, string worktree, CancellationToken ct)
     {
@@ -191,6 +210,9 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
             if (command.Reconnect)
                 return (await client.AuthorCheckReceiptAsync(parent, requestKey, ct), null, null);
             var profile = routedProfile ?? await client.AuthorCheckProfileAsync(parent, ct);
+            var supportsEvidence = profile.CommandCapability == PortableScriptCapabilities.NamedAuthorCheck;
+            if (!supportsEvidence && RequiresNamedChecks(command))
+                throw new InvalidDataException("The Task Server lacks named-author-check-v1.");
             AuthorCheckSelection? selection = null;
             if (profile.PlanRevision is { } revision)
             {
@@ -200,15 +222,17 @@ internal sealed class AuthorCheckCommandHost : IAsyncDisposable
                 selection = new(AuthorCheckProtocol.PlanDigest(revision, command.Name),
                     AuthorCheckProtocol.ProfileDigest(profile), command.TestClass, command.TimeoutSeconds);
             }
-            else if (command.TestClass is not null || command.TimeoutSeconds is not null)
-                throw new InvalidDataException("A test class or timeout override requires an approved project definition.");
+            else if (RequiresNamedChecks(command))
+                throw new InvalidDataException("Named checks and execution overrides require an approved project definition.");
             var capture = Directory.CreateDirectory(Path.Combine(_directory.FullName, command.RequestId.ToString("N")));
             try
             {
                 var watch = Stopwatch.StartNew();
                 var snapshot = await AuthorCheckGit.CaptureAsync(worktree, capture.FullName, profile.Base, command.Additions, ct);
+                var evidence = supportsEvidence ? new AuthorCheckCommandEvidence(
+                    RunnerReleaseIdentity.CurrentBinary, command.HelperSha256) : null;
                 var submission = new AuthorCheckSubmission(parent, command.RequestId, command.Name, snapshot, selection,
-                    command.ReplacesLocal);
+                    ReplacesLocal: command.ReplacesLocal, CommandEvidence: evidence);
                 var bundle = Path.Combine(capture.FullName, "source.bundle");
                 var captureMs = watch.ElapsedMilliseconds;
                 watch.Restart();

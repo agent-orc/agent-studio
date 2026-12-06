@@ -19,12 +19,12 @@ public sealed class RuntimeAssetReadGuardTests
     };
 
     private static readonly Regex Reads = new(
-        """\b(?:File\.(?:ReadAll(?:Text|Bytes|Lines)|ReadLines|Open(?:Read|Text)?|Copy)(?:Async)?|new\s+(?:FileStream|StreamReader)|(?:Get|Read)FileAtCommit(?:Async)?|GetManifestResourceStream|Process\.Start)\s*\(|"(?:show|cat-file)"\s*,""");
+        """\b(?:File\.(?:ReadAll(?:Text|Bytes|Lines)|ReadLines|Open(?:Read|Text)?|Copy)(?:Async)?|new\s+(?:FileStream|StreamReader)|(?:Get|Read)FileAtCommit(?:Async)?|(?<=\.)ReadFileDigestsAtRevision|GetManifestResourceStream|Process\.Start)\s*\(|"(?:show|cat-file)"\s*,""");
 
     // A new file in either policy directory is visible even before it has a
     // contract. Include split path segments and repository path constants.
     private static readonly Regex PathReference = new(
-        """[":/](?:\.agent-studio|\.quality)(?:/|")|ProjectPreparationPaths\.Definition|ProjectDefinitionReader\.Parse|DefinitionPath\(|QualityAnalysisPolicyFiles\.RelativePath|ReviewBaseChecks\.InventoryPath|RuntimeAssetContracts\.(?:QualityPath|ReviewPath)|\.persona\.json|\b(?:ProjectDefinitionPath|scriptRoot)\b""");
+        """[":/](?:\.agent-studio|\.quality)(?:/|")|ProjectPreparationPaths\.Definition|ProjectDefinitionReader\.Parse|DefinitionPath\(|QualityAnalysisPolicyFiles\.RelativePath|ReviewBaseChecks\.InventoryPath|RuntimeAssetContracts\.(?:QualityPath|ReviewPath)|\.persona\.json|deploy/runbooks/|ReadFileDigestsAtRevision|\b(?:ProjectDefinitionPath|scriptRoot)\b""");
 
     private static readonly Regex StringConstant = new(@"\b(?:const|static\s+readonly)\s+string\s+(?<name>\w+)\s*=(?<value>[^;]+);");
 
@@ -189,8 +189,6 @@ public sealed class RuntimeAssetReadGuardTests
                 var end = body.IndexOf(';', read.Index);
                 var statement = body[statementStart..(end < 0 ? body.Length : end)];
                 var reference = statement;
-                if (operation == "Process.Start" && body.Contains("scriptRoot", StringComparison.Ordinal))
-                    reference = "scriptRoot";
                 if (owner is null && !PathReference.IsMatch(reference))
                 {
                     var bindings = Regex.Matches(body[..read.Index], @"\b(?:var|string)\s+(\w+)\s*=([^;]+);")
@@ -230,7 +228,7 @@ public sealed class RuntimeAssetReadGuardTests
                 {
                     "new StreamReader" when owner == RuntimeAssetContracts.Persona => RuntimeAssetSource.EmbeddedResource,
                     "GetManifestResourceStream" => RuntimeAssetSource.EmbeddedResource,
-                    "\"show\"" or "\"cat-file\"" => RuntimeAssetSource.GitBlob,
+                    "\"show\"" or "\"cat-file\"" or "ReadFileDigestsAtRevision" => RuntimeAssetSource.GitBlob,
                     _ when operation.Contains("FileAtCommit", StringComparison.Ordinal) => RuntimeAssetSource.GitBlob,
                     _ when type?.Name is "RunbookHostExecutor" or "AuthorCheckPlanResolver"
                         || reference.Contains("ProjectDefinitionPath", StringComparison.Ordinal)
@@ -312,6 +310,8 @@ public sealed class RuntimeAssetReadGuardTests
         if (body.Contains("agent-studio.json", StringComparison.Ordinal) || body.Contains("QualityAnalysisPolicyFiles.RelativePath", StringComparison.Ordinal)
             || body.Contains("RuntimeAssetContracts.QualityPath", StringComparison.Ordinal)) return RuntimeAssetContracts.QualityPath;
         if (body.Contains(".persona.json", StringComparison.Ordinal)) return RuntimeAssetContracts.PersonaPattern;
+        if (body.Contains("ReadFileDigestsAtRevision", StringComparison.Ordinal)
+            || body.Contains("deploy/runbooks/", StringComparison.Ordinal)) return RuntimeAssetContracts.RunbookSource.PathPattern;
         if (body.Contains("scriptRoot", StringComparison.Ordinal)) return RuntimeAssetContracts.Runbook.PathPattern;
         return "unregistered path";
     }
