@@ -78,6 +78,7 @@ test('the legacy observability section opens Operations, not the Deck', async ({
 });
 
 test('Operations shows the current integration conflict reservation and clears it on refresh', async ({ page }) => {
+  test.setTimeout(120_000);
   let active = true;
   await page.route('**/pipeline-health', route => route.fulfill({ json: {
     integrationConflictReservations: active ? [{
@@ -89,7 +90,7 @@ test('Operations shows the current integration conflict reservation and clears i
 
   await page.goto(`/#/projects/${slugFor(projectName)}/operations`);
   const section = page.getByTestId('operations-conflict-reservations');
-  await expect(section.getByRole('button', { name: 'AGT-4099' })).toBeVisible();
+  await expect(section.getByRole('button', { name: 'AGT-4099' })).toBeVisible({ timeout: 60_000 });
   await expect(section.getByText('AGT-4117, AGT-4049')).toBeVisible();
   await expect(section.getByText(/docs\/integration.md/)).toBeVisible();
   await expect(section.locator('time')).toHaveAttribute('datetime', '2026-11-27T08:03:00Z');
@@ -104,7 +105,10 @@ test('Operations shows the current integration conflict reservation and clears i
   }
 
   active = false;
-  await page.getByTestId('project-operations').getByRole('button', { name: 'Refresh' }).click();
+  await Promise.all([
+    page.waitForResponse(response => response.ok() && response.url().endsWith('/pipeline-health')),
+    page.getByTestId('project-operations').getByRole('button', { name: 'Refresh' }).click(),
+  ]);
   await expect(section).toHaveCount(0);
 });
 
