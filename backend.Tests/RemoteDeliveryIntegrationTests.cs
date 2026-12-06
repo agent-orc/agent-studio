@@ -24,6 +24,34 @@ namespace AgentStudio.Tests;
 public sealed class RemoteDeliveryIntegrationPolicyTests
 {
     [Fact]
+    public void Documentation_and_registered_append_only_files_hold_no_deliveries()
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        const string documentation = "docs/system/domains/pipeline.md";
+        const string registry = "shared/registry.md";
+        var paths = IntegrationConflictPolicy.ReservationPaths([documentation, registry], new HashSet<string> { registry });
+        Assert.Empty(paths);
+        Assert.Empty(IntegrationConflictPolicy.BlockingReservations("later", "develop", now.AddMinutes(1), now,
+            null, [new("recovery", "develop", now, [documentation])]));
+    }
+
+    [Fact]
+    public void Source_conflicts_hold_later_deliveries_until_the_limit_and_let_earlier_deliveries_pass()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var delivered = start.AddHours(-2);
+        var paths = new[] { "backend/Source.cs" };
+        var owner = new IntegrationRecoveryReservation("recovery", "develop", delivered, paths, ReservedAtUtc: start);
+        var deadline = start + IntegrationConflictPolicy.ReservationLimit;
+        Assert.Empty(IntegrationConflictPolicy.BlockingReservations("earlier", "develop", delivered.AddTicks(-1),
+            start, paths, [owner]));
+        Assert.Single(IntegrationConflictPolicy.BlockingReservations("later", "develop", delivered.AddTicks(1),
+            deadline.AddTicks(-1), paths, [owner]));
+        Assert.Empty(IntegrationConflictPolicy.BlockingReservations("later", "develop", delivered.AddTicks(1),
+            deadline, paths, [owner]));
+    }
+
+    [Fact]
     public void Decide_PassedBuildTestGate_IntegratesSettledEnvelope()
     {
         var decision = RemoteDeliveryIntegrationPolicy.Decide(
@@ -263,6 +291,64 @@ public sealed class RemoteDeliveryIntegrationPolicyTests
 
 public sealed class RemoteDeliveryIntegrationCoordinatorTests
 {
+    [Fact]
+    public void Expired_conflict_reservation_admits_waiting_deliveries_in_delivery_order()
+    {
+        using var root = new TemporaryConflictCard();
+        var clock = new FakeTimeProvider(DateTimeOffset.UnixEpoch.AddDays(1));
+        var holder = Request("holder", 0) with
+        {
+            JobFolderPath = root.Folder,
+            DeliveredAtUtc = clock.GetUtcNow().AddHours(-1),
+            ReviewedResultSha = new string('a', 40),
+        };
+        var oldest = Request("oldest", 1) with { DeliveredAtUtc = holder.DeliveredAtUtc.AddMinutes(1) };
+        var newest = Request("newest", 2) with { DeliveredAtUtc = holder.DeliveredAtUtc.AddMinutes(2) };
+        var card = new TaskInfo { Id = holder.JobId, Key = "AGT-4099", FolderPath = root.Folder,
+            State = TaskStates.AutoReview };
+        Assert.Null(IntegrationConflictRecovery.PrepareQueued(holder, holder.ReviewedResultSha!,
+            MergeIntoIntegrationResult.RequiresAgentRound(["shared.cs", "docs/system/domains/pipeline.md"], "conflict"),
+            clock.GetUtcNow()));
+        var log = new ReservationLog();
+        using var logger = new Serilog.LoggerConfiguration().WriteTo.Sink(log).CreateLogger();
+        var recovery = new IntegrationConflictRecovery(_ => null, (_, _, _) => false,
+            _ => ["shared.cs"], _ => [card], time: clock, logger: logger);
+        var observed = new List<string>();
+        var queue = new[] { newest, oldest };
+        Assert.Empty(recovery.Eligible(queue, (request, _) => observed.Add(request.JobId), active: [holder, .. queue],
+            recover: (_, _) => false, observeReservations: _ => { }));
+        Assert.Equal(2, observed.Count);
+
+        clock.Advance(IntegrationConflictPolicy.ReservationLimit - TimeSpan.FromTicks(1));
+        Assert.Empty(recovery.Eligible(queue, active: [holder, .. queue]));
+        clock.Advance(TimeSpan.FromTicks(1));
+        var repaired = holder with { DeliveredAtUtc = clock.GetUtcNow(), ReviewedResultSha = new string('b', 40) };
+        var results = recovery.Eligible([.. queue, repaired], recover: (_, _) => false, observeReservations: _ => { });
+        Assert.Equal([oldest, newest, repaired], results);
+        Assert.NotNull(IntegrationConflictRecovery.ReadReservation(card));
+        var entry = Assert.Single(log.Events);
+        Assert.Equal(new Serilog.Events.ScalarValue("AGT-4099"), entry.Properties["Card"]);
+        Assert.Equal(new Serilog.Events.ScalarValue("reservation-limit"), entry.Properties["Reason"]);
+        Assert.Equal(new Serilog.Events.ScalarValue(2), entry.Properties["HeldDeliveries"]);
+        Assert.Equal(new Serilog.Events.ScalarValue(1_800_000L), entry.Properties["LongestHoldMs"]);
+        var files = Assert.IsType<Serilog.Events.SequenceValue>(entry.Properties["Files"]);
+        Assert.Equal(new Serilog.Events.ScalarValue("shared.cs"), Assert.Single(files.Elements));
+    }
+
+    private sealed class ReservationLog : Serilog.Core.ILogEventSink
+    {
+        internal List<Serilog.Events.LogEvent> Events { get; } = [];
+
+        public void Emit(Serilog.Events.LogEvent logEvent) => Events.Add(logEvent);
+    }
+
+    private sealed class TemporaryConflictCard : IDisposable
+    {
+        internal string Folder { get; } = Directory.CreateTempSubdirectory("delivery-reservation-").FullName;
+
+        public void Dispose() => Directory.Delete(Folder, recursive: true);
+    }
+
     [Fact]
     public async Task Queue_names_the_conflict_hold_and_only_counts_deliveries_the_lane_can_take()
     {

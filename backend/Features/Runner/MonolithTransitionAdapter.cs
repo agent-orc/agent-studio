@@ -99,9 +99,12 @@ public static class MonolithTransitionAdapter
         => IntegrationConflictPolicy.Precheck(facts);
     public static bool IntegrationConflictRetry(bool deliveryChanged, bool targetChanged, bool pathsChanged)
         => IntegrationConflictPolicy.MayRetry(deliveryChanged, targetChanged, pathsChanged);
-    public static IEnumerable<IntegrationRecoveryReservation> IntegrationConflictBlockers(string card, string target, DateTimeOffset at,
+    public static IReadOnlyList<string> IntegrationConflictReservationPaths(IReadOnlyList<string> paths,
+        IReadOnlySet<string>? registeredPaths = null)
+        => IntegrationConflictPolicy.ReservationPaths(paths, registeredPaths);
+    public static IEnumerable<IntegrationRecoveryReservation> IntegrationConflictBlockers(string card, string target, DateTimeOffset at, DateTimeOffset now,
         IReadOnlyList<string>? paths, IReadOnlyList<IntegrationRecoveryReservation> reservations)
-        => IntegrationConflictPolicy.BlockingReservations(card, target, at, paths, reservations);
+        => IntegrationConflictPolicy.BlockingReservations(card, target, at, now, paths, reservations);
     public static DateTimeOffset IntegrationConflictOrder(string card, string target, DateTimeOffset at,
         IReadOnlyList<IntegrationRecoveryReservation> reservations)
         => IntegrationConflictPolicy.OrderAt(card, target, at, reservations);
