@@ -11,7 +11,7 @@ namespace AgentStudio.Pipeline;
 /// </summary>
 public static class PipelineHealthConventions
 {
-    public static readonly TimeSpan IntegrationConflictHoldBudget = TimeSpan.FromMinutes(30);
+    public static readonly TimeSpan IntegrationConflictHoldBudget = TimeSpan.FromMinutes(60);
     public const string IntegrationConflictHoldKind = "integration-conflict-hold-stalled";
     public static readonly TimeSpan GateCompletionBudget = TimeSpan.FromMinutes(30);
     public const int RepeatedFingerprintCount = 3;
@@ -54,7 +54,10 @@ public sealed record PipelineHealthAlert(
     string? JobId = null,
     string? Repository = null,
     AgentStudio.TaskServer.Contracts.ResultPushReceipt? ResultPush = null,
-    string? DeliveryId = null);
+    string? DeliveryId = null)
+{
+    internal string? ReservingCardKey { get; init; }
+}
 
 public sealed record PipelineActiveGateHealth(
     string GateRunId,
@@ -86,7 +89,10 @@ public sealed record PipelineHealthSnapshot(
     PipelineActiveGateHealth? ActiveGate,
     PipelineFingerprintHealth? Fingerprint,
     IReadOnlyList<PipelineLaneDrainHealth> Lanes,
-    IReadOnlyList<PipelineHealthAlert> Alerts);
+    IReadOnlyList<PipelineHealthAlert> Alerts)
+{
+    public IReadOnlyList<IntegrationConflictReservationStatus> IntegrationConflictReservations { get; init; } = [];
+}
 
 /// <summary>
 /// Pure, deterministic state machine shared by live sensing and log replay.
@@ -390,7 +396,10 @@ public sealed partial class PipelineHealthService
             activeGate,
             fingerprint,
             lanes,
-            alerts);
+            alerts)
+        {
+            IntegrationConflictReservations = IntegrationConflictReservations(project),
+        };
     }
 
     /// <summary>
@@ -679,6 +688,30 @@ public sealed partial class PipelineHealthService
         EvaluateReviewClaims(nowUtc);
     }
 
+    private IReadOnlyList<IntegrationConflictReservationStatus> IntegrationConflictReservations(string project)
+    {
+        var reservations = _deliveryQueue?.ReadProject(project)?.Reservations ?? [];
+        if (reservations.Count == 0 || _scanner.TryGetPublishedBoard()?.Live is not { } cards)
+            return reservations;
+        var keys = cards.Where(card => string.Equals(card.ProjectName, project, StringComparison.OrdinalIgnoreCase))
+            .ToLookup(card => card.Id, card => card.Key, StringComparer.OrdinalIgnoreCase);
+        return reservations.Select(reservation => reservation with
+        {
+            HeldDeliveries = reservation.HeldDeliveries.Select(id =>
+                keys[id].FirstOrDefault() is { Length: > 0 } key ? key : id).ToArray(),
+        }).ToArray();
+    }
+
+    internal IEnumerable<(string Project, string Occurrence, PipelineHealthAlert Alert)> ReadIntegrationConflictHoldAlerts()
+    {
+        foreach (var (key, alert) in _currentAlerts)
+        {
+            if (alert.Kind != PipelineHealthConventions.IntegrationConflictHoldKind) continue;
+            var separator = key.IndexOf('\0');
+            yield return (key[..separator], key[(separator + 1)..].Replace('\0', '/'), alert);
+        }
+    }
+
     private void EvaluateIntegrationConflictHolds(string project, string watchPath, DateTime nowUtc)
     {
         if (_deliveryQueue is null) return;
@@ -695,13 +728,15 @@ public sealed partial class PipelineHealthService
             if (nowUtc - since < PipelineHealthConventions.IntegrationConflictHoldBudget) continue;
 
             var (owner, target) = group.Key;
+            var cardKey = group.First().Hold.CardKey;
             var identity = PipelineHealthConventions.IntegrationConflictHoldKind + ":" + target + "\0" + owner;
             var key = project + "\0" + identity;
             active.Add(key);
             var held = string.Join(", ", group.Select(item => item.Card).Distinct().Order(StringComparer.Ordinal));
             var alert = new PipelineHealthAlert(PipelineHealthConventions.IntegrationConflictHoldKind, "high",
-                $"Integration reservation for {owner} is holding {held}",
-                $"The oldest hold on {target} began at {since:O}.", nowUtc, owner);
+                $"Integration reservation for {cardKey} is holding {held}",
+                $"The oldest hold on {target} began at {since:O}.", nowUtc, owner)
+            { ReservingCardKey = cardKey };
             if (_currentAlerts.TryGetValue(key, out var previous))
                 _currentAlerts[key] = alert with { DetectedAtUtc = previous.DetectedAtUtc };
             else

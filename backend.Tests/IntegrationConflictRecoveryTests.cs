@@ -209,12 +209,21 @@ public sealed class IntegrationConflictRecoveryTests : IDisposable
             Assert.Contains($"B held by A on develop since {heldAt:O}", laneLog.Changes.Last());
             Assert.Contains($"C held by A on develop since {heldAt:O}", laneLog.Changes.Last());
 
-            // The reservation itself is older than 30 minutes. The actual hold has just started.
+            // The reservation predates the hold. The alarm measures the time the deliveries were held.
             await health.EvaluateAsync(clock.GetUtcNow().UtcDateTime);
             Assert.Empty(health.Snapshot(owner.Project, clock.GetUtcNow().UtcDateTime)!.Alerts);
 
-            clock.Advance(TimeSpan.FromMinutes(31));
+            var facts = new AgentStudio.Operator.OperatorIntegrationConflictHoldFactSource(health);
+            clock.Advance(PipelineHealthConventions.IntegrationConflictHoldBudget - TimeSpan.FromMinutes(1));
             await health.EvaluateAsync(clock.GetUtcNow().UtcDateTime);
+            Assert.Empty(facts.Collect(clock.GetUtcNow().UtcDateTime));
+
+            clock.Advance(TimeSpan.FromMinutes(1));
+            await health.EvaluateAsync(clock.GetUtcNow().UtcDateTime);
+            var fact = Assert.Single(facts.Collect(clock.GetUtcNow().UtcDateTime));
+            Assert.Equal(AgentStudio.Operator.OperatorDecisionTypes.IntegrationConflictHold, fact.Type);
+            Assert.Equal(owner.Project, fact.Project);
+            Assert.Equal("A", fact.CardKey);
             clock.Advance(TimeSpan.FromHours(2));
             await health.EvaluateAsync(clock.GetUtcNow().UtcDateTime);
             var snapshot = health.Snapshot(owner.Project, clock.GetUtcNow().UtcDateTime)!;
@@ -233,6 +242,8 @@ public sealed class IntegrationConflictRecoveryTests : IDisposable
 
         await health.EvaluateAsync(clock.GetUtcNow().UtcDateTime);
         Assert.Empty(health.Snapshot(owner.Project, clock.GetUtcNow().UtcDateTime)!.Alerts);
+        Assert.Empty(new AgentStudio.Operator.OperatorIntegrationConflictHoldFactSource(health)
+            .Collect(clock.GetUtcNow().UtcDateTime));
         Assert.Equal(2, laneLog.Changes.Count);
         Assert.EndsWith("holds=none", laneLog.Changes.Last());
     }

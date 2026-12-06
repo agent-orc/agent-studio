@@ -13,6 +13,8 @@ internal sealed record ObservedConflictHold(string Holder, string Target, DateTi
     string? ReceiptDeliverySha, IReadOnlyList<string> OverlappingPaths)
 {
     internal DateTimeOffset HeldSinceUtc { get; init; }
+    internal string CardKey { get; init; } = Holder;
+    internal IReadOnlyList<string> ConflictPaths { get; init; } = OverlappingPaths;
 
     internal const int ReservationLimit = 8;
     internal const int FileLimit = 20;
@@ -185,12 +187,18 @@ public sealed class IntegrationConflictRecovery
         Action<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>>? observe = null,
         Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null,
         IReadOnlyList<RemoteDeliveryIntegrationRequest>? active = null,
-        Func<TaskInfo, string, bool>? recover = null)
+        Func<TaskInfo, string, bool>? recover = null,
+        Action<IReadOnlyList<IntegrationConflictReservationStatus>>? observeReservations = null)
     {
-        if (queue.Count == 0) return [];
-        var reservations = Reservations(queue[0], active ?? queue, recover, out var recovered);
+        var sample = queue.FirstOrDefault() ?? (observeReservations is null ? null : active?.FirstOrDefault());
+        if (sample is null) return [];
+        var cards = _cards(sample);
+        var reservations = Reservations(cards, active ?? queue, queue.Count == 0 ? null : recover, out var recovered);
         // Re-select from a fresh queue snapshot after admitting missing owners.
         if (recovered) return [];
+        observeReservations?.Invoke(reservations.Select(reservation => new IntegrationConflictReservationStatus(
+            reservation.Card, CardKey(cards, reservation.Card), reservation.Target, reservation.DeliveredAtUtc,
+            reservation.Paths.Distinct(StringComparer.Ordinal).ToArray(), [])).ToArray());
         if (reservations.Count == 0) return ByTier(queue, reservations, tier);
         return ByTier(queue.Where(request =>
             {
@@ -203,10 +211,7 @@ public sealed class IntegrationConflictRecovery
                 var blockers = MonolithTransitionAdapter.IntegrationConflictBlockers(request.JobId,
                     request.IntegrationBranch, order, paths, possible).ToArray();
                 if (observe is not null && blockers.Length > 0)
-                    observe(request, blockers.Select(reservation => new ObservedConflictHold(reservation.Card,
-                        reservation.Target, reservation.DeliveredAtUtc, reservation.ReceiptDeliverySha,
-                        paths is null ? [] : reservation.Paths.Intersect(paths, StringComparer.Ordinal)
-                            .Take(ObservedConflictHold.FileLimit + 1).ToArray())).ToArray());
+                    observe(request, blockers.Select(reservation => ObserveHold(reservation, cards, paths)).ToArray());
                 return blockers.Length == 0;
             }), reservations, tier);
     }
@@ -215,7 +220,27 @@ public sealed class IntegrationConflictRecovery
         Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null)
     {
         if (queue.Count == 0) return [];
-        return ByTier(queue, Reservations(queue[0], queue, null, out _), tier);
+        return ByTier(queue, Reservations(_cards(queue[0]), queue, null, out _), tier);
+    }
+
+    private static ObservedConflictHold ObserveHold(IntegrationRecoveryReservation reservation,
+        IReadOnlyList<TaskInfo> cards, IReadOnlyList<string>? changedPaths)
+    {
+        var files = (changedPaths is null ? reservation.Paths.Distinct(StringComparer.Ordinal)
+            : reservation.Paths.Intersect(changedPaths, StringComparer.Ordinal)).ToArray();
+        return new(reservation.Card, reservation.Target, reservation.DeliveredAtUtc, reservation.ReceiptDeliverySha,
+            changedPaths is null ? [] : files.Take(ObservedConflictHold.FileLimit + 1).ToArray())
+        {
+            CardKey = CardKey(cards, reservation.Card),
+            ConflictPaths = files,
+        };
+    }
+
+    private static string CardKey(IReadOnlyList<TaskInfo> cards, string id)
+    {
+        var card = cards.First(item => item.Id == id);
+        return !string.IsNullOrWhiteSpace(card.Key) ? card.Key
+            : !string.IsNullOrWhiteSpace(card.TaskKey) ? card.TaskKey : id;
     }
 
     // Stable: equal keys keep the caller's delivery order. Tiers apply only while a red repair waits;
@@ -241,14 +266,14 @@ public sealed class IntegrationConflictRecovery
         => card.State is TaskStates.Ready or TaskStates.Progress or TaskStates.AutoReview
             && Read(card.FolderPath) is { RecoveryQueued: true } receipt ? receipt : null;
 
-    private IReadOnlyList<IntegrationRecoveryReservation> Reservations(RemoteDeliveryIntegrationRequest request,
+    private IReadOnlyList<IntegrationRecoveryReservation> Reservations(IReadOnlyList<TaskInfo> cards,
         IReadOnlyList<RemoteDeliveryIntegrationRequest> active, Func<TaskInfo, string, bool>? recover, out bool recovered)
     {
         recovered = false;
         var owners = active.Select(item => (item.JobId, item.IntegrationBranch)).ToHashSet();
         var targets = active.Select(item => item.IntegrationBranch).ToHashSet(StringComparer.Ordinal);
         var reservations = new List<IntegrationRecoveryReservation>();
-        foreach (var card in _cards(request))
+        foreach (var card in cards)
         {
             if (ReadReservation(card) is not { } receipt || !targets.Contains(receipt.Target)
                 || _ownership?.ClaimHold(card, receipt.Target) is not null) continue;

@@ -29,6 +29,30 @@ describe('CardWaitingLineComponent', () => {
     expect(fixture.nativeElement.textContent.trim()).toBe('');
   });
 
+  it.each([false, true])('shows the conflict hold from live status (detail=%s)', detail => {
+    const fixture = TestBed.createComponent(CardWaitingLineComponent);
+    const reason = 'held by the conflict recovery of AGT-4099 for one.cs since 2026-11-27 08:00:00 UTC. '
+      + 'Released when AGT-4099 lands or leaves Ready, Progress and Auto Review.';
+    const task = {
+      state: '4-auto-review',
+      liveStatus: { attempt: 1, nextSteps: [], queue: {
+        kind: 'review', state: 'integration', reasonCode: 'integration-conflict-hold', reason,
+      } },
+    } satisfies Partial<TaskInfo>;
+    fixture.componentRef.setInput('detail', detail);
+    fixture.componentRef.setInput('task', task);
+    fixture.detectChanges();
+    const line = () => fixture.nativeElement.querySelector('[data-testid="card-waiting-reason"]');
+    expect(line()?.textContent.trim()).toBe(reason);
+    expect(line()?.title).toBe(reason);
+
+    fixture.componentRef.setInput('task', { ...task, liveStatus: { ...task.liveStatus, queue: {
+      kind: 'review', state: 'integration', reason: 'integration queue position 1 of 1; nothing in front',
+    } } });
+    fixture.detectChanges();
+    expect(line()).toBeNull();
+  });
+
   it('shows the same reason and navigable dependencies and transitive holders in detail', () => {
     const fixture = TestBed.createComponent(CardWaitingLineComponent);
     fixture.componentRef.setInput('detail', true);

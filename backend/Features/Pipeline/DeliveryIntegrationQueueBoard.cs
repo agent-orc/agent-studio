@@ -11,35 +11,60 @@ public sealed record DeliveryIntegrationQueueRow(string JobId, string Activity, 
     internal string? Target { get; init; }
     internal DateTimeOffset? HoldsObservedAtUtc { get; init; }
     internal IReadOnlyList<ObservedConflictHold> Holds { get; init; } = [];
+    internal string? WaitReason { get; init; }
+    internal bool InLane => Holds.Count == 0 && WaitReason is null;
 }
 
+public sealed record IntegrationConflictReservationStatus(
+    string JobId, string CardKey, string Target, DateTimeOffset SinceUtc,
+    IReadOnlyList<string> Paths, IReadOnlyList<string> HeldDeliveries);
+
 internal sealed record DeliveryIntegrationQueueSnapshot(
-    IReadOnlyList<DeliveryIntegrationQueueRow> Rows, DateTimeOffset PublishedAtUtc);
+    IReadOnlyList<DeliveryIntegrationQueueRow> Rows, DateTimeOffset PublishedAtUtc,
+    IReadOnlyList<IntegrationConflictReservationStatus> Reservations);
 
 /// <summary>Where one card stands in its project's delivery integration queue.</summary>
 public sealed record DeliveryIntegrationQueuePosition(
     int Position, int Total, IReadOnlyList<DeliveryIntegrationQueueRow> Ahead, string? PreviousFailure,
     string Activity = DeliveryIntegrationQueueBoard.Waiting)
 {
+    internal IReadOnlyList<ObservedConflictHold> Holds { get; init; } = [];
+    internal string? WaitReason { get; init; }
+    internal bool IsHeld => Holds.Count > 0;
+
     /// <summary>
     /// The queue sentence on the card (AGT-4020): its position, what is in
     /// front of it and, after a failed attempt, why that attempt failed.
     /// </summary>
     public string Describe()
     {
-        var text = Ahead.Count == 0
+        var text = IsHeld ? DescribeHold(Holds[0], Holds.Count > 1)
+            : WaitReason ?? (Ahead.Count == 0
             ? Activity == DeliveryIntegrationQueueBoard.Waiting
                 ? $"integration queue position 1 of {Total}; nothing in front"
                 : $"integration queue position 1 of {Total}; {Activity} now"
             : $"integration queue position {Position} of {Total}; in front: "
               + string.Join(", ", Ahead.Take(MaxNamed).Select(DescribeRow))
-              + (Ahead.Count > MaxNamed ? $" and {Ahead.Count - MaxNamed} more" : "");
+              + (Ahead.Count > MaxNamed ? $" and {Ahead.Count - MaxNamed} more" : ""));
         return string.IsNullOrWhiteSpace(PreviousFailure)
             ? text
             : $"{text}; previous attempt failed: {Trim(PreviousFailure)}";
     }
 
     private const int MaxNamed = 4;
+    private const int MaxHoldPaths = 3;
+
+    private static string DescribeHold(ObservedConflictHold hold, bool hasOtherHolders)
+    {
+        var files = string.Join(", ", hold.ConflictPaths.Take(MaxHoldPaths));
+        var remaining = hold.ConflictPaths.Count - MaxHoldPaths;
+        if (remaining > 0) files += $" and {remaining} more file{(remaining == 1 ? "" : "s")}";
+        var fileReason = files.Length == 0 ? "" : $" for {files}";
+        var since = hold.HeldSinceUtc.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture);
+        return $"held by the conflict recovery of {hold.CardKey}{fileReason} since {since}. "
+            + $"Released when {hold.CardKey} lands or leaves Ready, Progress and Auto Review."
+            + (hasOtherHolders ? " Other conflict recoveries also hold this delivery." : "");
+    }
 
     private static string DescribeRow(DeliveryIntegrationQueueRow row)
         => row.Activity == DeliveryIntegrationQueueBoard.Waiting
@@ -79,7 +104,18 @@ public sealed class DeliveryIntegrationQueueBoard(TimeProvider? time = null, Gat
     public int WaitingCount => _queues.Values.Sum(snapshot => snapshot.Rows.Count(row => row.Activity == Waiting));
 
     public void Publish(string project, IReadOnlyList<DeliveryIntegrationQueueRow> rows)
-        => _queues[project] = new(rows.ToArray(), ObservationTime);
+        => Publish(project, rows, []);
+
+    internal void Publish(string project, IReadOnlyList<DeliveryIntegrationQueueRow> rows,
+        IReadOnlyList<IntegrationConflictReservationStatus> reservations)
+    {
+        var held = rows.SelectMany(row => row.Holds.Select(hold => (hold.Holder, hold.Target, row.JobId)))
+            .ToLookup(item => (item.Holder, item.Target), item => item.JobId);
+        _queues[project] = new(rows.ToArray(), ObservationTime, reservations.Select(reservation => reservation with
+        {
+            HeldDeliveries = held[(reservation.JobId, reservation.Target)].Distinct(StringComparer.Ordinal).ToArray(),
+        }).ToArray());
+    }
 
     internal DeliveryIntegrationQueueSnapshot? ReadProject(string project)
         => _queues.GetValueOrDefault(project) is { } snapshot
@@ -128,16 +164,12 @@ public sealed class DeliveryIntegrationQueueBoard(TimeProvider? time = null, Gat
     {
         if (!_queues.TryGetValue(project, out var snapshot)) return null;
         var rows = WithGateOverrun(project, snapshot.Rows);
-        var index = -1;
-        for (var i = 0; i < rows.Count; i++)
-        {
-            if (!string.Equals(rows[i].JobId, jobId, StringComparison.OrdinalIgnoreCase)) continue;
-            index = i;
-            break;
-        }
-        if (index < 0) return null;
+        var row = rows.FirstOrDefault(item => string.Equals(item.JobId, jobId, StringComparison.OrdinalIgnoreCase));
+        if (row is null) return null;
+        var lane = rows.Where(item => item.InLane).ToArray();
+        var ahead = row.InLane ? lane.TakeWhile(item => !ReferenceEquals(item, row)).ToArray() : [];
         _failures.TryGetValue(project + "\0" + jobId, out var failure);
-        return new DeliveryIntegrationQueuePosition(index + 1, rows.Count, rows.Take(index).ToArray(), failure,
-            rows[index].Activity);
+        return new DeliveryIntegrationQueuePosition(row.InLane ? ahead.Length + 1 : 0, lane.Length, ahead, failure,
+            row.Activity) { Holds = row.Holds, WaitReason = row.WaitReason };
     }
 }
