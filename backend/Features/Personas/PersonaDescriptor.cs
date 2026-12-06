@@ -120,6 +120,9 @@ public static class PersonaAutonomy
             Propose => [.. ObserveOperations, .. ProposeOperations],
             _ => ObserveOperations,
         };
+        if (descriptor.Id == SteeringPolicy.Id && descriptor.Operations.Any(SteeringPolicy.Operations.Contains))
+            return descriptor.Operations.Where(op => SteeringPolicy.Operations.Contains(op)
+                && (autonomy == Propose || op is SteeringPolicy.Read or SteeringPolicy.Publish)).ToList();
         if (descriptor.Kind == PersonaKinds.Dispatcher)
             return descriptor.Operations.Where(op => op is "observe" or "dispatch.shadow.record").ToList();
         return descriptor.Operations.Where(allowed.Contains).ToList();
@@ -216,6 +219,7 @@ public static partial class PersonaDescriptorValidator
         ValidateAttributes(d.Kind, d.Attributes, errors);
         Check(d.Operations is { Count: > 0 } && d.Operations.Distinct().Count() == d.Operations.Count
               && d.Operations.All(op => PersonaAutonomy.AllOperations.Contains(op)
+                  || (d.Id == SteeringPolicy.Id && SteeringPolicy.Operations.Contains(op))
                   || (d.Kind == PersonaKinds.Dispatcher && AgentStudio.Dispatch.DispatcherCapabilities.Operations.Contains(op))), "operations must be distinct catalogued persona operations.");
         Check(d.Kind == PersonaKinds.Manager || d.Operations?.Any(PersonaAutonomy.ManagerOperations.Contains) != true,
             "only a manager holds manager operations.");
