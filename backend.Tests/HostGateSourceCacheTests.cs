@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Security.Cryptography;
 using AgentStudio.Pipeline;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -115,13 +116,13 @@ public sealed class HostGateSourceCacheTests
             await File.WriteAllTextAsync(requestPath,
                 JsonSerializer.Serialize(workerInvocation, RemoteBuildTestGateRunner.Json));
             Assert.Equal(0, await RemoteGateWorker.RunAsync(requestPath,
-                runnerFactory: logger => new BuildTestGateRunner(logger,
-                    BuildTestMachineGateMode.BypassForHermeticTest,
-                    Path.Combine(root, "preparation-cache"))));
+                runnerFactory: logger => CreateRunner(logger, root)));
             var response = JsonSerializer.Deserialize<RemoteGateResponse>(
                 await File.ReadAllTextAsync(Path.Combine(run, "response.json")),
                 RemoteBuildTestGateRunner.Json)!;
-            Assert.Equal(BuildTestGateVerdict.Ok, response.Result.Verdict);
+            Assert.True(response.Result.Verdict == BuildTestGateVerdict.Ok,
+                response.Result.Reason + "\n" + response.Result.Output);
+            Assert.Equal(0, Assert.Single(response.Result.Processes).ExitCode);
             Assert.Equal(sha, response.Result.TestedSha);
             Assert.Equal(digest, response.BundleSha256);
             Assert.All(new[] { "sourceLockWait", "sourceValidation", "sourceCopyImport", "sourceCheckout" },
@@ -200,13 +201,13 @@ public sealed class HostGateSourceCacheTests
             await File.WriteAllTextAsync(requestPath,
                 JsonSerializer.Serialize(invocation, RemoteBuildTestGateRunner.Json));
             Assert.Equal(0, await RemoteGateWorker.RunAsync(requestPath,
-                runnerFactory: logger => new BuildTestGateRunner(logger,
-                    BuildTestMachineGateMode.BypassForHermeticTest,
-                    Path.Combine(root, "preparation-cache"))));
+                runnerFactory: logger => CreateRunner(logger, root)));
             var response = JsonSerializer.Deserialize<RemoteGateResponse>(
                 await File.ReadAllTextAsync(Path.Combine(run, "response.json")),
                 RemoteBuildTestGateRunner.Json)!;
-            Assert.Equal(BuildTestGateVerdict.Ok, response.Result.Verdict);
+            Assert.True(response.Result.Verdict == BuildTestGateVerdict.Ok,
+                response.Result.Reason + "\n" + response.Result.Output);
+            Assert.Equal(0, Assert.Single(response.Result.Processes).ExitCode);
             Assert.Equal(sha, response.Result.TestedSha);
             Assert.False(File.Exists(Path.Combine(run, "source.bundle")));
 
@@ -256,6 +257,13 @@ public sealed class HostGateSourceCacheTests
         }
         finally { root.Delete(recursive: true); }
     }
+
+    private static BuildTestGateRunner CreateRunner(ILogger<BuildTestGateRunner> logger, string root)
+        => new(logger, BuildTestMachineGateMode.BypassForHermeticTest, Path.Combine(root, "preparation-cache"))
+        {
+            // Exercise the real stage with fixture-owned admission and no host cgroup readings.
+            HostMemory = new GateHostMemory(Path.Combine(root, "memory"), 4 * GateHostMemory.GiB, [], _ => []),
+        };
 
     private static Task Git(string cwd, IReadOnlyList<string> args)
         => RemoteGateProcess.RunAsync("git", args, cwd, TimeSpan.FromSeconds(30), CancellationToken.None);
