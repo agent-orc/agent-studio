@@ -48,8 +48,18 @@ File credentials retain the owner-only permission and ownership checks.
 
 The quickest way to an operator session is `studio-op login` (see
 [Login](#login)): you confirm the terminal's code in Studio with your second
-factor and the session lands in `operator-session` without being copied. The
-steps below set up a token by hand.
+factor and the session lands in `operator-session` without being copied. It
+needs one prerequisite: **an operator agent exists**. Create it first in
+**Settings > Access > Operator agents** ([operator agent setup](operator-agent.md),
+step 1); without one, Studio cannot confirm the sign-in. Then name it:
+
+```sh
+studio-op login --agent "<name>"
+# For archive or accept overrides, request the class as well:
+studio-op login --agent "<name>" --class cards.archive-override --class cards.accept-override
+```
+
+The steps below set up a token by hand.
 
 1. Create the credential in Studio, signed in as the Owner:
    - **API token** (available today): **Settings > Access**, section **Service accounts and API tokens**, role
@@ -285,6 +295,23 @@ requires for operator tokens. A 409 `attention-held` or 412
 
 `studio-op login` signs this terminal in as an operator agent (Dossier
 [elevated operator session](../../operator-elevated-session/index.html), ES-3).
+
+Prerequisite: **an operator agent exists.** Create it in **Settings > Access >
+Operator agents** ([operator agent setup](operator-agent.md), step 1). While no
+active operator agent exists, the confirmation page says so and offers that
+page instead of a Confirm button. Run the full command with the agent's name or
+id, and add `--class cards.archive-override` or `--class cards.accept-override`
+when the session must archive or accept a card with an override:
+
+```sh
+studio-op login --agent "<name>" --class cards.archive-override --class cards.accept-override
+```
+
+Without `--agent`, login prints one line before the code that names this
+prerequisite and the `--agent` form. The start route is anonymous, so Studio
+does not tell the terminal whether an operator agent exists; the line appears
+on every login without `--agent`.
+
 It:
 
 1. starts a resident `studio-op agent` under the same OS user and generates
