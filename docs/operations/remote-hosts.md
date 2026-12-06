@@ -404,8 +404,23 @@ and the legacy `POST /api/runner/lease/release` (`RunLeaseReleaseRequest`).
 | `runner-salvage-failed` | The prelaunch worktree salvage failed before an agent process started. |
 | `runner-results-handling-failed` | Preparing or repairing the task results directory failed before launch. |
 
-Any other `Outcome` keeps its previous meaning; on the durable Task Server it
-also clears the card's recorded infrastructure failure. `Detail` is an optional single-line diagnostic: the
+When the project reader refuses an unsupported field, schema version, or required
+capability during preparation, the runner sends
+`outcome: "project-definition-incompatible"` and includes the parser finding in
+the optional `detail` field. On the v1 route the request carries the current
+`runnerId`, `instanceId`, `leaseId`, and `fence` and requires `runs:write`.
+The Task Server releases the lease and moves a card still in `3-progress`
+directly to `5e-escalated` in the same transaction. The response has
+`status: "released"` and the released lease. Repeating the same fenced release
+returns the released lease without another transition.
+The `runner.project-definition.incompatible` event carries the cause, diagnostic,
+and recovery instruction to integrate and deploy platform support first, then
+deliver the project definition. This outcome spends no runner infrastructure
+budget and clears the previous failure count on the durable Task Server. The
+legacy runner API likewise escalates a matching in-progress card under this cause.
+
+Other release outcomes retain their existing handling. For infrastructure
+failures, `Detail` is an optional single-line diagnostic. The
 runner sends the error message plus `worktree=<path>` and `host=<runner host>`
 where known. The server replaces line breaks with spaces, trims it, and keeps
 the first 1000 characters. That text is the stored `lastError`, and the failure
