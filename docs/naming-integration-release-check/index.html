@@ -1,0 +1,514 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Integration check and Release check</title>
+  <style data-article-template="v2">
+    :root {
+      color-scheme: light;
+      --article-paper: #fcfcfb;
+      --article-surface: #f2f1ee;
+      --article-surface-strong: #e9e8e3;
+      --article-ink: #151515;
+      --article-muted: #5f5e59;
+      --article-faint: #696762;
+      --article-line: #d8d6cf;
+      --article-link: #1f67b2;
+      --article-link-soft: #eaf1fb;
+      --article-good: #18753a;
+      --article-good-soft: #eaf4ea;
+      --article-warn: #8b6100;
+      --article-warn-soft: #f8f0dd;
+      --article-bad: #b72f2f;
+      --article-bad-soft: #fbecec;
+      --article-serif: Georgia, "Times New Roman", serif;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --article-paper: #1a1a19;
+        --article-surface: #232322;
+        --article-surface-strong: #2c2c2a;
+        --article-ink: #f7f7f4;
+        --article-muted: #c3c2b7;
+        --article-faint: #9d9c94;
+        --article-line: #3d3d3a;
+        --article-link: #78aef0;
+        --article-link-soft: #1e2a3a;
+        --article-good: #67b867;
+        --article-good-soft: #1f2f1f;
+        --article-warn: #d9a63f;
+        --article-warn-soft: #33301e;
+        --article-bad: #e66767;
+        --article-bad-soft: #382222;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 17px/1.75 var(--article-serif);
+      text-rendering: optimizeLegibility;
+    }
+    main,
+    .article {
+      width: min(70ch, calc(100% - 48px));
+      margin: 0 auto;
+      padding: 0 0 80px;
+    }
+    header.page {
+      margin-bottom: 12px;
+      padding: 48px 0 28px;
+      border-bottom: 1px solid var(--article-line);
+    }
+    h1,
+    h2,
+    h3,
+    h4,
+    .kicker,
+    .meta,
+    .number,
+    nav,
+    table,
+    figcaption,
+    .box,
+    .callout,
+    .evidence-figure,
+    .variant-grid,
+    .evidence-list {
+      font-family: var(--article-sans);
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2.2rem, 6vw, 3.4rem);
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+    }
+    h2 {
+      margin: 56px 0 10px;
+      font-size: 1.55rem;
+      line-height: 1.25;
+    }
+    h3 { margin: 34px 0 8px; font-size: 1.08rem; line-height: 1.35; }
+    h4 { margin: 0 0 8px; font-size: 0.94rem; }
+    p { margin: 0 0 18px; }
+    p:last-child { margin-bottom: 0; }
+    .kicker,
+    .number {
+      margin: 0 0 12px;
+      color: var(--article-faint);
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      line-height: 1;
+      text-transform: uppercase;
+    }
+    .lede { margin: 0; color: var(--article-muted); font-size: 1.18rem; line-height: 1.6; }
+    .meta { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 20px; color: var(--article-faint); font-size: 0.78rem; }
+    .meta b { color: var(--article-muted); font-weight: 650; }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    a:focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 2px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.84em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 24px 0;
+      padding: 16px 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+    ul,
+    ol { margin: 0 0 18px; padding-left: 24px; }
+    li + li { margin-top: 6px; }
+    table { width: 100%; margin: 24px 0; border-collapse: collapse; font-size: 0.88rem; line-height: 1.5; }
+    th,
+    td { padding: 10px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    th { color: var(--article-faint); font-size: 0.74rem; letter-spacing: 0.06em; text-transform: uppercase; }
+    .box,
+    .callout {
+      margin: 24px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+      font-size: 0.92rem;
+      line-height: 1.65;
+    }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 30%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 30%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 30%, var(--article-line)); background: var(--article-bad-soft); }
+    figure { margin: 30px 0; }
+    figure > img,
+    figure > svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.8rem; line-height: 1.5; }
+    .evidence-figure { margin-top: 38px; margin-bottom: 38px; }
+    .evidence-captures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+      gap: 12px;
+    }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      line-height: 1.35;
+    }
+    .capture-theme {
+      top: 10px;
+      left: 10px;
+      padding: 3px 8px;
+      text-transform: uppercase;
+    }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+      letter-spacing: 0;
+      text-transform: none;
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.84rem; }
+    .figure-as-of {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 14px;
+      margin-top: 6px;
+      color: var(--article-faint);
+      font-size: 0.72rem;
+    }
+    .breakout,
+    .media-breakout {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+    }
+    .variant-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 24px 0; }
+    .variant {
+      min-width: 0;
+      padding: 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    [data-document-pattern="ui"] .mockup { width: min(1120px, calc(100vw - 48px)); margin-left: 50%; transform: translateX(-50%); }
+    .evidence-list { display: grid; gap: 10px; margin: 24px 0; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 9px;
+      background: var(--article-surface);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    .evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.88rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.78rem; line-height: 1.45; }
+    .dim { color: var(--article-muted); }
+
+    @media (max-width: 760px) {
+      main,
+      .article { width: min(100% - 28px, 70ch); padding-bottom: 52px; }
+      header.page { padding-top: 32px; }
+      .breakout,
+      .media-breakout,
+      [data-document-pattern="ui"] .variant-grid,
+      [data-document-pattern="ui"] .mockup { width: calc(100vw - 20px); }
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures { grid-template-columns: 1fr; }
+      table { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+
+    nav ul { display: flex; flex-wrap: wrap; gap: 5px 20px; margin: 22px 0; padding: 0; list-style: none; }
+    nav li + li { margin-top: 0; }
+    .table-scroll { overflow-x: auto; }
+    td, th { overflow-wrap: anywhere; }
+    .decision label { display: block; margin: 5px 0; }
+    .decision legend { font-weight: 650; }
+    .decision p { margin-top: 10px; }
+    .flow { display: grid; justify-items: center; gap: 5px; text-align: center; }
+    .flow .box { width: min(100%, 42ch); margin: 0; }
+    .flow svg { display: block; color: var(--article-link); }
+    .evidence-captures { grid-template-columns: repeat(auto-fit, minmax(min(465px, 100%), 1fr)); }
+  </style>
+</head>
+<body>
+<main>
+  <header class="page">
+    <h1>Integration check and Release check</h1>
+    <p class="lede">Check a reviewed delivery against the integration branch before publishing it. Verify the complete, exact integration commit before deploying or promoting it. Deploy readers for both vocabularies before any writer, delivery or project definition uses the new identifiers.</p>
+    <div class="meta"><span><b>Source card</b> AGT-4728</span><span><b>Owner decision</b> 6 December 2026</span><span><b>State</b> Decision pending</span></div>
+  </header>
+  <nav aria-label="Dossier sections"><ul>
+    <li><a href="#inventory">Inventory</a></li><li><a href="#release-check">Release check</a></li>
+    <li><a href="#compatibility">Compatibility</a></li><li><a href="#delivery">Delivery</a></li>
+    <li><a href="#alternatives">Alternatives</a></li><li><a href="#recommendation">Recommendation</a></li>
+    <li><a href="#evidence">Evidence</a></li><li><a href="#open-decisions">Open decisions</a></li>
+  </ul></nav>
+
+  <section id="inventory">
+    <h2>Inventory and mapping</h2>
+    <p><strong>A · Integration check.</strong> One reviewed delivery, a stack or a batch is combined with the current integration branch, usually <code>develop</code>. The check builds the combination and runs the tests selected by its strategy. A full test run on a pre-integration batch still belongs to A. <strong>B · Release check.</strong> The full verification plan for the exact integrated candidate, with evidence consumed by promotion and deployment. <strong>C · Other.</strong> Review, authorization, admission and shared execution each have their own vocabulary. Classify by subject and authority before replacing a word.</p>
+    <p>The <a href="repository-inventory.md">repository inventory</a> indexes 44,197 matching source lines and 578 matching filenames across 3,020 paths at <code>a0788816ee8f838ad5359a3cd2a0b9e5b85f0584</code>. Columns contain line numbers and ranges. A dash indicates no match. Some lines carry more than one class. The lexical scan includes tracked source, hidden config, docs, prompts, tests, fixtures, raw historical evidence, assets by filename and recognized Release check phrases that omit “gate.” It splits compound identifiers at capitalization, hyphens and underscores, so words such as “aggregate,” “delegate” and “gateway” stay outside the terminology review. C Context / other flags references whose local wording does not establish a class, including generic locks, historical text and bare “gate”; resolve these at the cited source before editing. The tables below specify the semantic mapping for live contracts, including those whose current names omit “gate.” Text inside raster images is covered by the docs and UI capture review, not the source-line scan. The source and deployment slices own the final contextual classification for files they change.</p>
+
+    <h3>Integration check vocabulary</h3>
+    <div class="table-scroll"><table>
+      <thead><tr><th scope="col">Current family</th><th scope="col">Destination and scope</th></tr></thead>
+      <tbody>
+        <tr><td><code>PreDevelopBuildGate</code>, <code>pre-develop-build-gate</code>, <code>merge-into-develop-build-gate</code>, <code>IntegrationGate*</code></td><td>Use <code>PreIntegrationCheck</code>, <code>pre-integration-check</code>, <code>merge-into-develop-integration-check</code> and <code>IntegrationCheck*</code>. The first ID is a history and receipt prefix. The second is a dispatch ID. Preserve both identities. Map journals, handoffs, recovery, cancellation, verification reuse, publication evidence, branch health, cache and exact-subject verdicts. The branch health store reports integration incidents. A complete branch verification remains B. <a href="../../backend/Features/Pipeline/IntegrationGateJournal.cs">Journal</a> · <a href="../../backend/Features/Pipeline/PreDevelopBuildGate.cs">Pre-develop runner</a></td></tr>
+        <tr><td><code>BuildTestGate*</code>, <code>post-build-test-gate</code>, <code>build-test-gate-*.log</code></td><td>Use <code>IntegrationCheck*</code>, <code>post-integration-check</code> and <code>integration-check-*.log</code> for the catalogue step, plan and short log prefix in the delivery path. Rename request/result/executor types to <code>Verification*</code> where both A and B use them. The generic claimed-wrapper plan currently also uses the catalogue ID. Give the wrapper a purpose-specific dispatch ID for new plans, and read old plans by subject kind. <a href="../../backend/Features/Pipeline/PipelineCatalogue.cs">Catalogue</a> · <a href="../../backend/Features/Pipeline/PostMerge/PostMergeGateScheduler.cs">Shared plan use</a></td></tr>
+        <tr><td><code>BatchGate*</code>, <code>batch-gate</code>, <code>batch-base</code>, <code>batch-pre-check</code>, <code>per-task-gate</code>, <code>regate</code></td><td>Use <code>BatchIntegrationCheck*</code>, <code>batch-integration-check</code>, <code>batch-base-integration-check</code>, <code>batch-integration-precheck</code>, <code>per-task-integration-check</code> and “rerun the Integration check.” Include queue, flight, isolation, formation, settle, exact-base verdict, pending push, exclusion, fallback and evidence. Keep batch, flight and ownership IDs. A check on the batch base diagnoses integration eligibility. <a href="../../backend/Features/Pipeline/BatchGate/BatchGateStore.cs">Batch store</a> · <a href="../../backend/Features/Pipeline/BatchGate/GateRunLedger.cs">Ledger</a></td></tr>
+        <tr><td><code>RemoteGate*</code>, <code>PullGate*</code>, <code>ClaimedGate*</code>, gate host, gate worker, gate slots</td><td>Use <code>RemoteIntegrationCheck*</code>, <code>PullIntegrationCheck*</code> and <code>ClaimedIntegrationCheck*</code> for A-specific adapters, and “Integration check host / worker / slots” for A-only resources. Generic host plumbing becomes “verification worker / host” where it also carries B or T3. Include SSH worker launch, pull queue, claimed adapter, run registry, source and dependency caches, disk pressure, restart fences, sharding, timing, host probes and cleanup. <a href="../../backend/Features/Pipeline/RemoteGateTransport.cs">SSH transport</a> · <a href="../../backend/Features/Pipeline/PullGateStore.cs">Pull store</a> · <a href="../../backend/Features/Pipeline/ClaimedGates/ClaimedGateTransport.cs">Claimed transport</a></td></tr>
+        <tr><td><code>GateHostMemory</code>, <code>MachineGateSlots</code>, gate evidence, gate-environment quarantine, gate-failure triage, gate economics</td><td>Use “Integration check evidence,” “Integration check environment quarantine,” “Integration check failure triage” and “Integration check economics.” Use <code>VerificationHostMemory</code> for a shared allocator and name lease pools by purpose. Map “release gate slots” interventions to “free Integration check slots.” Include operator attention topics, task reasons, receipt and evidence names, timelines, budget policy, <code>studio-op</code> watch output, repair sweeps and architecture guards. <a href="../../orchestration-decisions/StallInterventionPolicy.cs">Slot intervention</a> · <a href="../../backend/Features/Pipeline/GateEnvironmentRetry/GateEnvironmentRetryService.cs">Repair and quarantine</a></td></tr>
+        <tr><td><code>gate-receipt</code>, <code>gate-run</code>, <code>merge-gate</code>, <code>published-gate</code>, <code>gate-not-applicable</code></td><td>Use <code>integration-check-receipt</code>, <code>integration-check-run</code>, <code>merge-integration-check</code>, <code>published-integration-check</code>, <code>integration-check-not-applicable</code> in A. Use B-specific receipt and run sources in the promotion case. “External candidate verification” remains the provenance of an imported record. <a href="../../backend/Features/Pipeline/IntegrationVerification/IntegrationVerificationPolicy.cs">Evidence sources</a></td></tr>
+      </tbody>
+    </table></div>
+
+    <h3>Release and other collisions</h3>
+    <div class="table-scroll"><table>
+      <thead><tr><th scope="col">Current use</th><th scope="col">Destination and scope</th></tr></thead>
+      <tbody>
+        <tr><td>Promotion train “release gate,” <code>pre-main-test-gate</code>, <code>PreMainTestGate</code>, <code>promotion-full-gate.sh</code>, T4, PROD full suite, <code>ReleaseSuiteVerdict</code></td><td><strong>B.</strong> “Release check,” <code>pre-main-release-check</code>, <code>PreMainReleaseCheck</code>, <code>promotion-release-check.sh</code>, <code>ReleaseCheckVerdict</code>. The capacity helper <code>release-gate-window.sh</code> and <code>RELEASE_GATE_*</code> become <code>release-check-window.sh</code> and <code>RELEASE_CHECK_*</code> while the compatibility wrapper is needed. A docs-only light pre-main receipt stays a skipped Release check subject, with its original skip semantics. Exact-SHA legacy batch/pre-main receipts retain their source and may qualify only under the compatibility rules below. <a href="../operations/develop-main-promotion.md">Promotion runbook</a></td></tr>
+        <tr><td><code>ReleaseCandidateGate*</code>, deploy <code>/release-gate</code>, <code>/api/deploy/gate-releases</code>, <code>release-refusal.json</code>, actor <code>release-gate</code></td><td><strong>B/C.</strong> “Release check” for the verification status and verdict. “Release eligibility” for the rules combining verification and publication prerequisites. Use <code>ReleaseEligibilityPolicy</code>, <code>/deploy/release-eligibility</code>, <code>release-eligibility.json</code> and <code>release-publisher</code> for the combined decision, refusal and actor. The artifact POST becomes <code>/api/deploy/releases/from-verified-artifact</code>. The release record, artifact, <code>release/*</code> tag, promotion train, environments, rollout and human promotion approval keep their names and roles. <a href="../../backend/Features/Deploy/ReleaseCandidateGate.cs">Eligibility evaluation</a> · <a href="../../backend/Features/Projects/ProjectOperatorDashboardEndpoints.cs">Artifact and approval routes</a></td></tr>
+        <tr><td><code>PostMergeGateScheduler</code>, post-merge train, integration verification, nightly and Stage green-window exception</td><td><strong>C/B.</strong> “Post-merge verification” and <code>PostMergeVerificationScheduler</code> for T3 windows, attribution and line health. A nightly run may supply a B receipt only when it executes the approved complete Release check plan and matches its proof contract. “Integration verification” needs qualification: pre-publication/individual receipt A, post-merge branch health C, complete candidate result B. Keep <code>delivery.deployAfterGreenWindow</code> as explicit Staging eligibility policy. A green affected window or skipped check never supplies a B verdict. <a href="../system/domains/pipeline.md#stage-deploy-after-a-green-window">Stage exception</a></td></tr>
+        <tr><td>Task <code>releaseGate</code>, <code>ReleaseGateSection</code>, <code>drop-release-gate</code>; <code>post-ui-human-review-gate</code>; production approval</td><td><strong>C.</strong> Use “explicit task release” and <code>requiresExplicitRelease</code>, <code>ExplicitTaskReleaseSection</code>, <code>remove-explicit-release-requirement</code> for the dependency. Keep the existing task <code>/release</code> action and released state. “Human review gate” may keep its distinct name and step ID. Use “promotion approval” for the environment-level human decision. An in-process <code>_releaseGates</code> dictionary in publishing is a release lock. <a href="../../backend/Shared/Models/TaskReferences.cs">Dependency contract</a> · <a href="../../backend/Features/Publishing/PublishActionService.cs">Release locks</a></td></tr>
+        <tr><td><code>GateContracts</code>, <code>GateRules</code>, <code>gate-executor</code>, <code>gate:git</code>, <code>gate:source-bundle</code>, <code>gate:post-merge</code>, <code>gate</code> role</td><td><strong>C.</strong> “Verification execution” names the common subject / lease / fence / proof protocol. Use <code>Verification*</code>, <code>verification-executor</code>, <code>verification:git</code>, <code>verification:source-bundle</code>, <code>verification:post-merge</code> and role <code>verification</code> once compatible. Add purpose-specific Release check admission capability. Keep opaque IDs and the established <code>run</code>, <code>merge</code>, <code>batch</code>, <code>promotion</code>, <code>post-merge</code> subject meanings. Keep review sources and permissions separate from release qualification. <a href="../../contracts/TaskServer.Contracts/GateContracts.cs">Protocol vocabulary</a></td></tr>
+        <tr><td><code>ClaimLoadGate*</code>, project definition/build-profile gates, capacity/quota, demo and security admission</td><td><strong>C.</strong> Use “claim admission,” “load admission,” “project definition compatibility” and “build-profile validation” in overlapping copy. Their contracts and internal names may retain “gate.” They decide eligibility to start work or make a claim. Integration check slot and memory constraints are A resources, and B gets its own. AGT-4722’s incompatibility is a delivery refusal. <a href="../../backend/Features/Runner/ProjectDefinitionGate.cs">Definition validation</a> · <a href="../../task-server/TaskServerClaimGateHistory.cs">Claim admission history</a></td></tr>
+        <tr><td><code>CommitCandidateGate</code>, <code>commit-candidate-gate.json</code>, Git/branch guards and rollout preflights</td><td><strong>C.</strong> “Commit candidate validation” describes the pre-stage inventory and withheld-file decision. Its receipt and code may keep their distinct names. Use “rollout preflight” for server-switch admission. Base-verdict quarantine for an Integration check belongs to A. <a href="../../backend/Features/Git/CommitCandidateGate.cs">Commit custody</a> · <a href="../../deploy/networked/deploy.py">Rollout preflight</a></td></tr>
+        <tr><td>Review “tool gates,” evidence, completion, solution quality, compose render, lint, UI iteration, code review packages, security/CI policy and prompt “quality gates”</td><td><strong>C.</strong> Keep distinct names and IDs, or use “review checks” where bare “gate” could imply branch verification. Compose render and lint are checks in their own right when scheduled independently. Required CI proof for publishing binaries is “release workflow checks.” External quotations, historical plans, fixture originals, audit actor IDs and stable host identities such as <code>kori-gate</code> preserve provenance. Trace references to the retired name with an alias or dated note. <a href="../system/domains/review.md">Review checks</a> · <a href="../../.github/workflows/release.yml">CI workflow</a></td></tr>
+      </tbody>
+    </table></div>
+    <p>For Studio and operator clients, apply these names to the task pipeline, task timeline and escalation actions, project batch controls and state, Operations, attention topics, capacity panels, release/deploy refusal details, Structure role and placement projections, and CLI watch, inspect and recovery output. Preserve deep links and localization/search terms during transition. These are implementation targets from source, including the <a href="../../frontend/src/app/models/batch-gate.model.ts">batch model</a>, <a href="../../frontend/src/app/features/operator-attention/models/operator-attention.model.ts">attention registrations</a>, <a href="../../frontend/src/app/features/project-detail/components/project-deploy-area/project-deploy-area.ts">deploy adapter</a> and <a href="../../tools/studio-op/src/working-set.mjs">operator watch</a>.</p>
+  </section>
+
+  <section id="release-check">
+    <h2>Release check</h2>
+    <div class="table-scroll"><table>
+      <thead><tr><th scope="col">Current path</th><th scope="col">Authority and proposed role</th></tr></thead>
+      <tbody>
+        <tr><td>Integration verification, post-merge windows and nightly</td><td>Per-task publication records, branch health, post-merge store and runner plan cover different subjects. Affected/base windows help find and attribute regressions. Nightly runs the routine suites. A Release check can use the same dispatch and reporting machinery with its own complete plan and eligible worker placement. <a href="../system/domains/pipeline.md#post-merge-develop-checks-t3-agt-3311">Post-merge behavior</a> · <a href="../../runner/PostMergeRunPlan.cs">Runner plan</a></td></tr>
+        <tr><td>Promotion and PROD verification</td><td><code>ReleaseCandidateGate</code> reads <code>delivery.fullSuite</code>, candidate health and a Task Server T4 verdict keyed by project, commit and command digest. The promotion shell path may reuse a green matching T4 verdict, then runs the remaining build and packaging prerequisites and verifies the atomic Git publication. Use one Release check receipt contract at both consumers and retain the independent promotion checks. <a href="../../backend/Features/Deploy/ReleaseCandidateGate.cs">Candidate contract</a> · <a href="../../scripts/release/promotion-full-gate.sh">Promotion command</a></td></tr>
+        <tr><td>Operator full verification on <code>kori-gate</code></td><td><code>fastpath-verify-full.sh</code> invokes <code>verify_full.py</code>. It verifies a pinned checkout, runs builds, frontend unit tests in default order and two seeded orders, lint, backend/engine tests and selected guards, and writes <code>receipt.json</code>, the full log, raw reports and timing. <code>verify-loop.sh</code> was a host-side watcher of new candidates. Its work shares the host with Integration checks unless separately reserved. Preserve its useful evidence and compare coverage before replacing it. The script's specific suite list is only part of the Release check contract. <a href="../system/domains/review.md#operator-full-verification-receipts">Operator receipts</a> · <a href="../../scripts/operator/verify_full.py">Plan</a> · <a href="../operations/operator-handbuch.md">Loop history</a></td></tr>
+        <tr><td>External candidate and published verification</td><td>The operator import endpoints record provenance, coverage and exact commits. Containment can verify that a delivered card is present in a checked tree. Release qualification additionally needs its exact SHA, complete approved Release check plan, terminal evidence and a trusted producer. <a href="../../backend/Features/Pipeline/IntegrationVerification/OperatorCandidateVerificationEndpoints.cs">Candidate receipt</a> · <a href="../../backend/Features/Pipeline/IntegrationVerification/ExternalPublishedVerificationEndpoints.cs">Published receipt</a></td></tr>
+      </tbody>
+    </table></div>
+    <figure>
+      <div class="flow" aria-label="Proposed sequence from review to promotion">
+        <div class="box">Reviewed delivery and current integration tip</div>
+        <svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true"><path d="M10 1v18m-5-5 5 5 5-5" fill="none" stroke="currentColor"/></svg>
+        <div class="box"><strong>Integration check</strong><br>Build and selected tests on the combined tree</div>
+        <svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true"><path d="M10 1v18m-5-5 5 5 5-5" fill="none" stroke="currentColor"/></svg>
+        <div class="box">Published integration commit<br>Post-merge windows monitor branch health</div>
+        <svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true"><path d="M10 1v18m-5-5 5 5 5-5" fill="none" stroke="currentColor"/></svg>
+        <div class="box"><strong>Release check</strong><br>Complete plan and receipt for the exact commit</div>
+        <svg width="20" height="22" viewBox="0 0 20 22" aria-hidden="true"><path d="M10 1v18m-5-5 5 5 5-5" fill="none" stroke="currentColor"/></svg>
+        <div class="box">Promotion or deployment eligibility<br>Explicit approvals and publication rules apply</div>
+      </div>
+      <figcaption>Proposed execution order. Each check records the subject it tested, and promotion or deployment consumes the Release check for its candidate.</figcaption>
+    </figure>
+    <p>Run a Release check on demand for a pinned, published integration commit, with opt-in nightly scheduling through the same product service. Coalesce identical requests by project, SHA/tree, complete command plan and resource declaration digest. A newer branch tip can receive its own check. Apply the existing exact-candidate and branch-health prerequisites at promotion. Freeze the effective toolchain, policy mode and resource declaration on scheduling, including required stages, suites and filters. Cover the solution build and all declared release-blocking backend suites, frontend suites, lint, architecture guards and repo-specific requirements such as the tools contract. Resolve the command inventory against the promotion and PROD plans before cutover, including required frontend e2e scope and machine-bound exclusions. Record any omitted command and its policy reason.</p>
+    <p>Reuse the existing T4 verdict authority and shared verification execution envelope, with a Release check attempt and evidence projection. Bind each attempt to its lease, host generation, plan digest and exact checkout. Publish a green result only after every required stage passes and the expected artifacts, reports and digests are durable. Record red test failures, incomplete or timed-out jobs, infrastructure failures, canceled attempts and stale candidate views distinctly. Resume by settling the existing attempt or starting a fenced replay of the same subject. Preserve the first failure and repeat evidence. Feed terminal evidence to project deploy/promotion, with candidate SHA, suite coverage, capacity wait, origin and retry action. Absent, partial, red or stale evidence blocks required release qualification. Preserve explicit optional/off policies and Stage exceptions with clearly identified eligibility reasons. <a href="../../contracts/TaskServer.Contracts/ReleaseSuiteVerdict.cs">T4 result</a> · <a href="../../task-server/ReleaseSuiteVerdictEndpoints.cs">Verdict authority</a></p>
+    <p>Declare Release check resources in project data through the contract delivered by AGT-4720/4721. Give release stages separate execution-purpose IDs, measurement groups, CPU, memory, process environment, concurrency and timeout inputs where the deployed schema supports them. Reuse shared validation and the Steering proposal path from AGT-4710. Measure release-only reservations from complete runs. Place the initial canary on a dedicated host or in a capacity reservation with its own cgroup limits and slots. A colocated reservation must have non-overlapping capacity, enforce the parent envelope and leave Integration check reservations available even at release peak. Wait with a typed capacity reason if it cannot admit; avoid fallback into the Integration check pool. AGT-4698 gives the reason to measure per stage and attribute OOM correctly. Retain the operator path as recorded break-glass until matched plans prove evidence parity, promotion and deployment consume the product receipt, and capacity and restart drills pass. <a href="../global-personas/index.html">Steering resource decisions</a> · <a href="../operations/remote-hosts.md#gate-stage-memory-agt-4698">Host memory evidence</a></p>
+  </section>
+
+  <section id="compatibility">
+    <h2>Compatibility</h2>
+    <p>Use three named releases. The numbers are proposed against the checked-in <code>VERSION</code> of 0.9.5. If the release train has advanced, record replacement versions in the deployment receipt before scheduling the cutover. The same ordering applies to every identifier family.</p>
+    <ol>
+      <li><strong>0.10.0 · Reader release.</strong> Merge platform-only changes after AGT-4720, AGT-4721 and AGT-4722 are integrated. Install inactive dual readers and route aliases on Task Server/Engine, monolith/Studio API and BFF, frontend, coding and review runners, SSH, pull and claimed verification workers, post-merge runners, release/deploy consumers and operator tooling. Accept both inputs with the original permissions and write the old dialect; serve the dialect negotiated by the caller. Probe actual running generations and the fallback image, including a check on a frozen old-format attempt. The AGT-4722 pre-integration check must exercise the deployed definition reader on the exact candidate.</li>
+      <li><strong>0.11.0 · Canonical writes.</strong> Turn on new writes for one cohort after the operator records the deployed reader revisions and successful probes for every relevant role and version. Keep old route and payload adapters for old clients, and pin the dialect of an active request, lease, retry and signed plan until it settles. Move mutable data in a separate, restartable checkpoint and publish project declarations only after that installation accepts the new capability. Require a migration and rollback rehearsal on an installation copy before writable fleet rollout. Mixed installations without complete reader proof continue with old writes.</li>
+      <li><strong>0.12.0 · Alias retirement.</strong> Drop old live inputs, writes, CLI shims and API routes in this release only after a full intervening minor release of canonical writes, zero old-protocol use for 30 days including a rollback drill, no old live holds or claims, and verified migration or expiry of each old mutable store. Delay retirement if a consumer or backup still requires live aliases. Keep a versioned historical artifact reader or offline importer for retained originals and supported snapshots. Preserve redirects for durable Wiki links and the old vocabulary in historical receipts and citations.</li>
+    </ol>
+    <p>Each writer switch is off by default. Freeze mutation at the owning store and fence old writers during migration, with a snapshot, dry run and per-store counts. Use one authoritative write location and publish an atomic cutover marker; alias reads deduplicate by durable identity. A restart reruns or resumes from the marker. Prefer roll-forward on the reader baseline. For rollback, disable new declarations and new writes, keep the 0.10.0 readers, and reconcile attempts and receipts already written. Downgrading below that floor requires an offline verified down-conversion or snapshot restore and reconciliation of later accepted work. Pause a cohort on any parse refusal, missing evidence, double settlement or inconsistent replay. <a href="../operations/releases.md#version-matrix-and-compatibility">Release compatibility matrix</a> · <a href="../system/contracts/runtime-assets.md">Runtime asset contract</a></p>
+
+    <h3>Identifier families</h3>
+    <div class="table-scroll"><table>
+      <thead><tr><th scope="col">Persisted or external family</th><th scope="col">Reader release</th><th scope="col">Write switch and migration</th></tr></thead>
+      <tbody>
+        <tr><td>Catalogue and history. <code>post-build-test-gate</code>, <code>pre-develop-build-gate</code>, <code>pre-main-test-gate</code>, <code>PipelineSteps</code>, <code>PipelineStepsByType</code>, order, step overrides and runtime prompt reference files.</td><td>Resolve to canonical identities at catalogue/order/settings lookup, task folder and pipeline history readers, rerun/resume, review prompts, metrics and Studio rendering. Canonical and alias entries with equal normalized values coalesce. Conflicting entries produce a typed refusal with the project, type and key.</td><td>Write <code>post-integration-check</code>, <code>pre-integration-check</code> and <code>pre-main-release-check</code> by role. Migrate overrides and order atomically through the owning settings service, preserving disabled states, user payloads, per-type order, follow-up models and prompt references. New task folders write canonical IDs. Active and archived <code>pipeline-execution.json</code> and historic step snapshots retain original IDs with normalized projection. Probe old saved overrides and old tasks resumed after upgrade. <a href="../../backend/Features/Projects/ProjectSettingsEndpoints.cs">Settings API</a></td></tr>
+        <tr><td>Per-task receipts, evidence, recovery. <code>post-steps/*gate*.log</code>, <code>post-steps/integration-gate.inflight.json</code>, <code>gate-cancellation-retry.json</code>, <code>gate-triage.json</code>, <code>attachments/gate-failure.md</code>, <code>published-gate-evidence.json</code>, <code>logs/integration-gate-health/</code>.</td><td>Read both file names and the A/B prefixes, fields such as <code>gateStep</code>, <code>gateVerdict</code> and <code>gateLog</code>, evidence sources and artifact links. Probe numeric receipt suffix allocation across both names and stale receipts on different SHAs.</td><td>New write uses <code>integration-check.inflight.json</code>, <code>published-integration-check-evidence.json</code> and the corresponding check prefixes. Use <code>integration-check-cancellation-retry.json</code>, <code>integration-check-triage.json</code>, <code>attachments/integration-check-failure.md</code> and <code>logs/integration-check-health/</code> for A. Qualify generic receipt fields as <code>checkStep</code>, <code>checkVerdict</code> and <code>checkLog</code>. Drain or recover the old in-flight journal under its existing merge lock and preserve ownership. Move mutable sidecars once per task/project under existing authorities. Hold old immutable logs, evidence paths, hashes and attachment URLs with alias resolution. Upgrade retention, backfill, task-result upload and restore readers. <a href="../../backend/Features/Pipeline/IntegrationGateReceipts.cs">Receipt writer</a> · <a href="../../backend/Features/Pipeline/IntegrationVerification/PublishedGateEvidenceStore.cs">Published store</a></td></tr>
+        <tr><td>Batch stores and host state. <code>batch-gates/</code>, <code>batch-gate-ownership.json</code>, <code>gate-evidence.jsonl</code>, <code>gate-host-repairs.json</code>, <code>gate-results/</code>, <code>remote-gate-runs/</code>, <code>claimed-gate-canary.jsonl</code>, shard timings, duration histories, leases, pending pushes, restart fences and source/dependency caches.</td><td>Accept both state roots and discriminator sets for reads and retention. Normalize <code>BatchGate</code>, <code>BuildTestGateTimeoutSeconds</code>, <code>IntegrationGateReviewReuse</code> and <code>RemoteGate</code> config, env overrides and repair topics. Both dialects use one lease namespace and one cache authority. Probe capacity, repair/rearm, disk and quarantine paths.</td><td>Write canonical <code>batch-integration-checks/</code>, <code>batch-integration-check-ownership.json</code>, <code>integration-check-evidence.jsonl</code>, <code>integration-check-host-repairs.json</code>, <code>integration-check-results/</code>, <code>remote-integration-check-runs/</code> and <code>claimed-integration-check-canary.jsonl</code>. Move per-instance and per-project mutable roots with ledger, ownership, queue and pending-push reconciliation, preserving batch IDs, fenced workers, result ordering and repair state. Snapshot logs and keep their origin. Alias or rebuild disposable caches from verified inputs, and evict old roots only after a successful read/cleanup pass. Never reuse a new lock path while an old worker can hold the old lock. <a href="../../backend/Features/Pipeline/BatchGate/BatchGateStorageRoot.cs">Scoped roots</a> · <a href="../../backend/Features/Pipeline/GateEnvironmentRetry/GateEnvironmentRetryService.cs">Repair store</a></td></tr>
+        <tr><td>Shared subject protocol. <code>/api/v1/gates</code>, <code>gateId</code>, <code>GatePlan</code>, role/capability literals, <code>gate_subjects</code>, <code>gate_attempts</code>, <code>gate_events</code>, <code>gate_bundles</code>, <code>.gate-subjects</code> and <code>gate-workers/</code>.</td><td>Alias <code>/api/v1/verification</code> to the same handlers for claims, subjects, bundles, review sources, heartbeats, phases, reports, cleanup and cancellation, including connector and BFF paths. Also alias task read projections and any Review plane embedded fields. Negotiate version/capabilities before dispatch. Map old and new discriminators at admission and idempotency lookup. Verify original frozen plan/report hashes first. Permissions, role bindings, issuer and grant policy apply equally on both routes.</td><td>Write <code>verificationId</code>, canonical purpose and capability names for newly negotiated attempts, and honor the old subject's native plan/digest through claim, replay and report. Bind aliases to the same attempt/fence/repository proof. Add canonical SQL columns/indexes or a versioned projection first, with referential integrity and the same logical uniqueness; backfill side by side and reconcile counts. Rename internal SQL tables to <code>verification_*</code> after all owning binaries honor the shared migration version. Preserve bundle addresses and on-disk links. Do not construct a second subject because only its spelling changed. <a href="../../task-server/TaskServerGateStore.cs">Task Server migrations</a> · <a href="../../backend/Features/Runner/MonolithGateEndpoints.cs">Monolith protocol</a> · <a href="../../contracts/TaskServer.Contracts/GateRules.cs">Plan and proof validation</a></td></tr>
+        <tr><td>Host bridge and deployment vocabulary. <code>--remote-build-test-gate-worker</code>, <code>RemoteGate__*</code>, <code>STUDIO_GATE_*</code>, <code>gate_worker</code>, <code>gate_publish</code>, <code>gate_verify</code>, SSH request/response bundles, pull queue <code>request.json</code>, Git <code>refs/heads/gate-subject</code> and <code>refs/heads/gate-cache/</code>.</td><td>Dual flags/keys, route aliases and native worker generation selection. Aliases cover installer, Compose, systemd/sudoers, rollout manifests, artifact verification, fallback and restart scripts. Resolve conflicting old/new deployment settings explicitly. Accept the original ref/locator in in-flight artifacts, preserving authority.</td><td>Write <code>--remote-integration-check-worker</code> and <code>RemoteIntegrationCheck__*</code> where A-only. Use <code>verification_worker</code>, <code>verification_publish</code>, <code>verification_verify</code> in shared rollout data. Ship worker and verified artifact readers before updated manifests. Pin paths for open bundles and reservations. Retire old refs/caches and CLI wrappers after a generation-aware drain and checksum/rollback proof. A host identity or published immutable artifact locator can retain its original spelling. <a href="../../deploy/networked/deploy.py">Deployment controller</a> · <a href="../../runner/RemoteGateDaemon.cs">Worker</a></td></tr>
+        <tr><td>A API. <code>/api/pull-gates</code>, <code>/api/gate-artifacts</code>, <code>/api/system/gate-capacity</code>, <code>/api/system/gate-slots</code>, <code>/api/gate-economics</code>, and project <code>/batch-gate/*</code>, <code>/gate-result-cache</code>, <code>/integration-gate-review-reuse</code>.</td><td>Expose <code>/api/pull-integration-checks</code>, <code>/api/integration-check-artifacts</code>, <code>/api/system/integration-check-capacity</code>, <code>/api/system/integration-check-slots</code>, <code>/api/integration-check-economics</code> and project <code>/batch-integration-check/*</code>, <code>/integration-check-result-cache</code>, <code>/integration-check-review-reuse</code>. Preserve method, status/errors, auth, cursor or lease behavior and mutation idempotency on both spellings.</td><td>Update clients and canonical HATEOAS/links after the corresponding servers prove both vocabularies. Use the same handler for old and new paths, never redirect in-flight mutation requests across authority boundaries. Check authorization, public demo restrictions and route-permission catalog separately. <a href="../../backend/Features/Pipeline/PullGateEndpoints.cs">Pull and artifact routes</a> · <a href="../../backend/Features/Projects/ProjectSettingsEndpoints.cs">Project routes</a> · <a href="../../backend/Features/Security/Iam/RoutePermissionCatalog.cs">IAM catalog</a></td></tr>
+        <tr><td>B/eligibility API and store. <code>/api/v1/release-suite-verdicts</code>, <code>/api/runner/release-suite-verdicts</code>, deploy <code>/release-gate</code>, <code>/api/deploy/gate-releases</code>, release-suite verdicts, <code>release-refusal.json</code>, <code>waiting-for-gate</code>, <code>gate-artifacts/</code>, promotion records and operator receipt directories.</td><td>Expose <code>/api/v1/release-check-verdicts</code>, <code>/api/runner/release-check-verdicts</code> and eligibility/artifact routes in the mapping above. Read both stores for matching project, candidate SHA and command digest with original evidence sources. Keep old windows and external receipts readable. Verify historical hashes against native layouts. A boolean green or a containment match alone cannot qualify a new Release check.</td><td>Persist the first-class receipt with subject/tree and complete plan; migrate mutable refusal and deployment records to canonical vocabulary, including check evidence and <code>waiting-for-verification</code> with a typed reason distinguishing A, B and T3. Name new packaged evidence under <code>release-check-artifacts/</code> or <code>verified-artifacts/</code> by producer. Project a legacy verdict as B only when original evidence proves the same required coverage and plan; otherwise retain legacy authority until cutover and schedule a complete check for the new path. Keep historical promotion fields such as <code>gate=passed</code> with reader mappings. <a href="../../backend/Features/Deploy/DeployStore.cs">Deploy store</a> · <a href="../../backend/Features/Deploy/ReleaseCandidateEvidence.cs">Legacy exact-SHA evidence</a></td></tr>
+        <tr><td>Retained metrics, events and filters. <code>gate_verdict_cache_hit</code>, <code>remote_gate_*</code>, <code>integration_gate_environment_*</code>, <code>gate-host.unreachable</code>, <code>batch-gate.stuck</code>, <code>gate-failed</code>, ledger <code>type</code>, host series and review plan/status parsers.</td><td>Register old and new names for timeline, dashboards, logs, Prometheus/OTel queries and operator filters. Normalize at ingestion/projection, with purpose derived from actual subject when names were shared. Include alert and retention rules in reader deploy. Compare mixed-window counts, durations, ratios and alert transitions.</td><td>Write one canonical event per occurrence. Use <code>integration_check_verdict_cache_hit</code>, <code>remote_integration_check_*</code>, <code>integration_check_environment_*</code>, <code>integration-check-host.unreachable</code>, <code>batch-integration-check.stuck</code> and <code>integration-check-failed</code> in A. Use <code>verification_dispatched</code> with a check-purpose dimension when the dispatch spans multiple subjects. Route memory and attempt results by the same purpose. Union old and new series by labels and time with a cutoff or event/run ID where duplication is possible, without replaying duplicate alerts. Preserve immutable logs and historical metric series. Use a migration alias for dashboard joins and archive queries even after live writes and aliases end. <a href="../../contracts/TaskServer.Contracts/TimelineEventKinds.cs">Timeline identifiers</a></td></tr>
+        <tr><td>Project data and task dependency contract. <code>.agent-studio/project.yml</code>, templates, <code>stages</code>, <code>delivery.fullSuite</code>, <code>delivery.deployAfterGreenWindow</code>, and task <code>releaseGate</code>.</td><td>Use the actual post-AGT-4720/4721 schema. Preserve existing stage IDs unrelated to the rename, such as <code>frontend-build</code>. Only introduce a Release check selector or new stage shape with a deployed <code>requiredCapabilities</code> or schema contract backed by AGT-4722. Accept <code>delivery.releaseCheck</code> and old <code>delivery.fullSuite</code> with the same required/optional/off semantics. Read <code>releaseGate</code> and <code>requiresExplicitRelease</code> equivalently in dependency projection, pickup and mixed clients.</td><td>Write only the canonical policy field when every reader validates it. Enforce typed refusal for mixed conflicting declarations and ensure incompatible delivery leaves host failure counters and quarantine untouched. Add new release resource rows and new measurement groups in a separate project-data delivery. Set dependency edges through the owner API using the canonical field and preserve explicit task release, completion and dependency origin. Check that old live task folders retain their eligibility and metadata. <a href="../../.agent-studio/project.yml">Project definition</a> · <a href="../../contracts/TaskServer.Contracts/ProjectDefinitionCompatibility.cs">Compatibility validation</a></td></tr>
+      </tbody>
+    </table></div>
+    <p>Extend the same alias and migration sequence to every entry found in a refreshed identifier inventory, including backend exception and ingress labels, persisted step overrides in sibling projects, status filters and Dossier tag slugs. Keep append-only registries and preserved citations readable with the old spelling. Emit one migration record per schema and scope with commit, authority, original/checkpoint counts and restart outcome. <a href="../system/contracts/filesystem.md">Filesystem contract</a> · <a href="../system/contracts/orchestration-decisions.md">Decision boundary</a></p>
+  </section>
+
+  <section id="delivery">
+    <h2>Delivery slices</h2>
+    <p>The <a href="workbench.json">Workbench descriptor</a> carries both intra-Dossier dependencies and external card keys. Slices that touch check code or its data carry external edges to AGT-4720, AGT-4721 and AGT-4722. Merge dependencies address code overlap. Reader deployment, generation probes, optional proof and cutover are separate operator evidence requirements, so a merged card alone cannot activate new writes.</p>
+    <ol>
+      <li>Deliver compatible readers in sequenced slices for catalogue and records, verification authority, host clients, public routes, and presentation clients. Use no new project fields in these deliveries.</li>
+      <li>Introduce the inactive Release check executor and T4 evidence consumers. Deploy and prove the reader baseline using the normal server-first release and generation rollout.</li>
+      <li>Canary canonical writes, migrate stores and publish Agent Studio project declarations as separate deliveries. Turn on the first Release check reservation and verify the full candidate path.</li>
+      <li>Update docs and Wiki, then reconcile the open task cohort. Retire protocol aliases and stopgap scheduling on the evidence required for 0.12.0.</li>
+    </ol>
+    <h3>Open task snapshot</h3>
+    <p>On 6 December the Agent Studio <code>by-state.json</code> index listed 72 non-terminal cards outside Progress. Authored prompts were readable for 62. The following is the initial operator edit list, subject to a fresh task API state and prompt check. Preserve original log and command citations as literals when the surrounding prose changes. Completed and archived briefs stand as history.</p>
+    <div class="table-scroll"><table>
+      <thead><tr><th scope="col">Cards</th><th scope="col">Prompt edits</th></tr></thead>
+      <tbody>
+        <tr><td>AGT-3381, AGT-3427, AGT-3982, AGT-4057, AGT-4141</td><td>Use A for full work delegated to the integration batch, active build/test repair instructions and integration throughput. In AGT-3381, qualify verification evidence by the branch/tag publication rule that consumes it. Keep the review package concept and original log excerpts.</td></tr>
+        <tr><td>AGT-4039, AGT-4044</td><td>Update actionable references to renamed A classes and test paths. Preserve the original failing names in the recorded regression output. Name the B verification context if the repair specifies a full branch rerun.</td></tr>
+        <tr><td>AGT-4245, AGT-4246, AGT-4247, AGT-4335, AGT-4337, AGT-4338, AGT-4339, AGT-4354</td><td>Replace actionable “red gate transition” in the shared operator-watch instructions with purpose-qualified check wording. Preserve historical event names in examples and compatibility assertions.</td></tr>
+        <tr><td>AGT-4400, AGT-4408, AGT-4409, AGT-4454, AGT-4463, AGT-4543</td><td>Update fleet reserves, queues, role, adapter and host contract prose to A or shared verification according to the subject. Preserve recorded deployment strings as historical evidence.</td></tr>
+        <tr><td>AGT-4465, AGT-4544</td><td>Use B for promotion full verification and A for the first-run card's integrated delivery check. Keep brokered Git and exact-SHA publication terminology.</td></tr>
+        <tr><td>AGT-4709, AGT-4714, AGT-4715, AGT-4716, AGT-4717, AGT-4718, AGT-4721</td><td>Use A for stage resources, receipts, reversions, trials and rollout prose where the card is still editable. AGT-4721 is a prerequisite observed in Backlog and will ordinarily be out of this cohort after integration. Preserve incident identifiers and the legacy reader refusal quoted by the source cards.</td></tr>
+        <tr><td>AGT-4234, AGT-4723</td><td>Use “post-merge verification” or B for whole-branch work as appropriate, and A for “red gate,” integration evidence and per-card workload. Keep claim-load admission and Copilot “quality gate” references as C.</td></tr>
+        <tr><td>AGT-3116, AGT-2949, AGT-3029, AGT-3101, AGT-3117, AGT-3118, AGT-3188, AGT-3291, AGT-3292, AGT-3293</td><td>Fetch through the Task API. AGT-3116's title confirms a batch tag lead. The other nine formed the unreadable prompt cohort and need content triage before any edit. Check other projects from the API because local indexes only cover locally readable project folders.</td></tr>
+      </tbody>
+    </table></div>
+    <p>AGT-4719, AGT-4720, AGT-4722, AGT-4728 and AGT-4729 had matching running prompts. Exclude active attempts in every lane, including claimed/resuming work, plus terminal tasks. AGT-4216 concerns the claim-load gate and belongs to C. Recheck candidates with <code>GET /api/watch-paths</code>, <code>GET /api/tasks/grouped</code> and task detail/files. Preview the intended field edits and confirm current prompt and attempt authority immediately before <code>PUT /api/tasks/{jobId}/files/prompt.md</code> using the Task API and discovered <code>watchPath</code>. Skip API conflict or changed-state cases and record why. Preserve task IDs, references and authored acceptance criteria. Re-read the applied prompt and record keys, lanes and outcomes. <a href="../../.agents/skills/task-api/SKILL.md">Task API access</a> · <a href="../../backend/Features/Tasks/TaskFilesEndpoints.cs">Prompt file route</a></p>
+    <p>Wiki publication follows the accepted documentation revision and renders the repository tree. Update the index, runbooks, glossary, taxonomy, companion metadata, file/folder paths, assets and backlinks from the inventory. Keep previous Wiki paths resolvable by document aliases or deliberate redirects. Verify the served Wiki revision and representative links after publication. <a href="../start/README.md">Documentation index</a> · <a href="../operations/setup/hosted-wiki-publication.md">Hosted publication contract</a></p>
+  </section>
+
+  <section id="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <ol>
+      <li><strong>One rename and one deploy.</strong> A single vocabulary appears quickly, but an older reader can reject the candidate even before review. It also entangles deploy rollback with schema rollback.</li>
+      <li><strong>Names in copy only.</strong> Existing stores and clients remain compatible, but operators keep translating names across evidence, automation and the API indefinitely. The owner asked for canonical names across those contracts.</li>
+      <li><strong>Staged rename and product Release check.</strong> Add dual readers, then canonical writes and a bounded migration. Reuse shared execution and T4 evidence with independent release capacity. This carries temporary alias maintenance and makes fleet readiness verifiable.</li>
+      <li><strong>Separate verification system or permanent operator runner.</strong> Both preserve a distinct Release check scheduling path. A separate system would duplicate attempt authority and evidence, while the shell loop leaves scheduling, recovery and release qualification dependent on operator actions.</li>
+    </ol>
+  </section>
+
+  <section id="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <p>Adopt the staged rename and extend the existing verification and T4 services for Release check. Keep branch-health windows, card verification and promotion approvals identifiable in their own right. Coalesce complete exact-candidate verification, declare measured project-specific resources separately, and start with isolated Release check capacity. Retire the stopgap watcher when normal scheduling, receipts, capacity and recovery have been proven.</p>
+    <p>Use this Dossier's working options when no recorded decision selects another. Record choices and version substitutions on implementation cards. Before promotion of a writer slice, the deployment receipt must enumerate the installed readers, probe outputs and supported rollback floor for the complete writer cohort. <a href="workbench.json">Implementation handoff</a></p>
+  </section>
+
+  <section id="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <ol>
+      <li><strong>Reader failure.</strong> AGT-4714 commit <code>90102a2eba35c5195a3468cccb47832e6d496e4a</code> combined platform handling with a project <code>stages</code> declaration. The deployed reader refused <code>stages</code> as an unknown top-level field. AGT-4722 records a park as <code>runner-environment-broken</code> after three attempts and calls for a typed delivery refusal before integration. AGT-4720 separates the deployed reader from AGT-4721's project declaration. This is the rollout precedent, and AGT-4722's new validation is a dependency. <a href="../global-personas/index.html">Stage resource decisions</a> · <a href="../execution-patterns/index.html">Platform-first precedent</a></li>
+      <li><strong>Persisted observations.</strong> A read-only filesystem sample on 6 December found <code>post-build-test-gate</code> in the Agent Studio per-type pipeline overrides, four keys in <code>gate-host-repairs.json</code>, and 200 rows in <code>published-gate-evidence.json</code> with <code>gateStep=pre-develop-build-gate</code>. Readable Agent Studio task folders contained 2,257 <code>pre-develop-build-gate-*.log</code>, 1,433 <code>build-test-gate-*.log</code>, 33 <code>pre-main-test-gate-*.log</code> and 31 <code>gate-triage.json</code> files. Host telemetry included <code>gate-ssh_kori-gate.json</code> and disk purposes “gate work” and “gate evidence.” The operator promotion archive had 72 <code>promotion-record.json</code> files with native <code>gate</code> values of <code>passed</code> (45), <code>failed</code> (26) and <code>not-run</code> (1). These are observed counts and schema names at the sample cutoff. The read-only Task API request returned 401. The Task Server database and retired host stores were outside that read. Their contracts are indexed from source and the operator should inventory live and retained records before cutover. <a href="repository-inventory.md">Repository inventory</a></li>
+      <li><strong>Capacity and evidence.</strong> The AGT-4698 record specifies 16 GiB frontend reservation, 8 GiB Go memory limit, and 16 GiB initial .NET reservation with a 4 GiB measured floor and 25% margin. The operator verifier keeps attempt receipts and emits distinct complete green, red and incomplete results. The archived November loop summary includes failed tests, so periodic execution alone establishes neither complete coverage nor a green Release check. <a href="../operations/remote-hosts.md#gate-stage-memory-agt-4698">Host admission</a> · <a href="../system/domains/review.md#operator-full-verification-receipts">Verifier contract</a></li>
+    </ol>
+    <figure class="evidence-figure media-breakout">
+      <div class="evidence-captures">
+        <div class="evidence-capture"><img src="assets/human-release-decision-light.png" alt="Light theme pinned DEMO-9 result asks Release the reports export? and shows Request one assertion, Accept as-is and Abort release."></div>
+        <div class="evidence-capture"><img src="assets/human-release-decision-dark.png" alt="Dark theme pinned DEMO-9 result with the same release question and three operator choices."></div>
+      </div>
+      <figcaption>
+        <strong class="figure-claim">The DEMO-9 Result pane asks “Release the reports export?” and offers three human choices. This use of “release” belongs to a task approval decision.</strong>
+        <span class="figure-as-of"><span>Light · 10 August 2026 · pinned DEMO-9 Result crop from presentation still 08, 684688c92d.</span><span>Dark · 10 August 2026 · same pinned state, dark capture from the same revision.</span></span>
+        <a href="../../frontend/e2e/visual-evidence/presentation-capture.spec.ts">Capture spec</a> · <a href="../operations/setup/presentation-capture.md">Pinned capture runbook</a>
+      </figcaption>
+    </figure>
+  </section>
+
+  <section id="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+    <fieldset class="box decision" id="execution" data-decision-id="execution" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="reuse-t4" data-decision-label="Release check ownership">
+      <legend data-decision-question>Which service owns complete release evidence?</legend>
+      <label data-option-id="reuse-t4" data-option-label="Extend T4 and shared verification execution"><input type="radio" name="execution" value="reuse-t4"> Extend T4 and shared verification execution</label>
+      <label data-option-id="separate-service" data-option-label="Introduce a separate scheduler and verdict store"><input type="radio" name="execution" value="separate-service"> Introduce a separate scheduler and verdict store</label>
+      <p data-recommendation-reason>Reuse T4 and shared execution. One authority can prove which complete plan ran on the exact candidate and hand the same receipt to both release consumers.</p>
+    </fieldset>
+    <fieldset class="box decision" id="placement" data-decision-id="placement" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="isolated-reservation" data-decision-label="Release check capacity">
+      <legend data-decision-question>How is Release check capacity reserved?</legend>
+      <label data-option-id="isolated-reservation" data-option-label="Dedicated host or isolated reservation with project-declared stages"><input type="radio" name="placement" value="isolated-reservation"> Dedicated host or isolated reservation with project-declared stages</label>
+      <label data-option-id="separate-fleet" data-option-label="Require a separate physical fleet for every Release check"><input type="radio" name="placement" value="separate-fleet"> Require a separate physical fleet for every Release check</label>
+      <p data-recommendation-reason>Start with a dedicated canary worker or a provably isolated cgroup and slot reservation. This yields measured headroom before colocated capacity is offered.</p>
+    </fieldset>
+    <fieldset class="box decision" id="retirement" data-decision-id="retirement" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="named-release" data-decision-label="Alias retirement">
+      <legend data-decision-question>When do temporary protocol aliases expire?</legend>
+      <label data-option-id="named-release" data-option-label="0.12.0 after the migration and usage criteria pass"><input type="radio" name="retirement" value="named-release"> 0.12.0 after the migration and usage criteria pass</label>
+      <label data-option-id="longer-window" data-option-label="Keep live aliases through an additional minor release"><input type="radio" name="retirement" value="longer-window"> Keep live aliases through an additional minor release</label>
+      <p data-recommendation-reason>Target 0.12.0 after the reader and write releases, with archive readers retained for historical evidence. Upgrade or decommission any remaining live client before removal.</p>
+    </fieldset>
+  </section>
+</main>
+</body>
+</html>
