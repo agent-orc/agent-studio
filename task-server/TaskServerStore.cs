@@ -552,6 +552,8 @@ public sealed partial class TaskServerStore
         CancellationToken ct, string? mode, MagazineDeliverableRequest? magazine, string? scope)
     {
         RequireWritable();
+        if (TaskSummaryText.IsTooLong(request.Summary)) throw new TaskSummaryValidationException();
+        var summary = TaskSummaryText.Normalize(request.Summary);
         if (string.IsNullOrWhiteSpace(request.Title)) throw new ArgumentException("Task title is required.");
         if (request.CliType is not null && !ModelRoutingPolicyDocument.Value.ExplicitPinModels.ContainsKey(request.CliType))
             throw new ArgumentException("Unknown task CLI type.");
@@ -574,11 +576,11 @@ public sealed partial class TaskServerStore
             var body = declaration is null ? request.Body : MagazineDeliverableContract.Instructions(request.Body, declaration);
             await ExecuteAsync(connection, """
                 INSERT INTO tasks(id, project_id, task_key, title, body, state, version, created_at, updated_at,
-                    mode, magazine_deliverable_json)
-                VALUES ($id, $project, $key, $title, $body, $state, 1, $now, $now, $mode, $magazine);
+                    mode, magazine_deliverable_json, summary)
+                VALUES ($id, $project, $key, $title, $body, $state, 1, $now, $now, $mode, $magazine, $summary);
                 """, ct, transaction,
                 ("$id", taskId), ("$project", projectId), ("$key", taskKey), ("$title", request.Title.Trim()),
-                ("$body", body), ("$state", request.State), ("$now", now), ("$mode", mode),
+                ("$body", body), ("$state", request.State), ("$now", now), ("$mode", mode), ("$summary", summary),
                 ("$magazine", declaration is null ? null : JsonSerializer.Serialize(declaration, ExtrasJson)));
             if (creationId is not null)
             {
@@ -614,7 +616,7 @@ public sealed partial class TaskServerStore
             await AuditAsync(connection, transaction, actorId, "task.created", "task", taskId,
                 JsonSerializer.Serialize(new { projectId, taskKey, request.State }), ct);
             created = new TaskDto(taskId, projectId, taskKey, request.Title.Trim(), request.State, 1, createdAt, createdAt, body)
-            { Mode = mode, MagazineDeliverable = declaration };
+            { Mode = mode, MagazineDeliverable = declaration, Summary = summary };
         }, ct);
         return created!;
     }
@@ -624,13 +626,13 @@ public sealed partial class TaskServerStore
         await using var connection = await OpenReadyAsync(ct);
         var sql = projectId == UnscopedProjectToken
             ? """
-              SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json
+              SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json, summary
                 FROM tasks
                WHERE id = $identity OR task_key = upper($identity)
                ORDER BY CASE WHEN id = $identity THEN 0 ELSE 1 END LIMIT 1;
               """
             : $$"""
-              SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json
+              SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json, summary
                 FROM tasks
                WHERE project_id = {{ProjectIdentityToIdSql}} AND (id = $identity OR task_key = upper($identity));
               """;
@@ -648,7 +650,7 @@ public sealed partial class TaskServerStore
         await using var connection = await OpenReadyAsync(ct);
         TaskDto? task;
         await using (var taskCommand = Command(connection, """
-            SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json
+            SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json, summary
               FROM tasks
              WHERE project_id = $project AND (id = $identity OR task_key = upper($identity));
             """, ("$project", projectId), ("$identity", taskIdentity)))
@@ -756,7 +758,7 @@ public sealed partial class TaskServerStore
     {
         await using var connection = await OpenReadyAsync(ct);
         await using var command = Command(connection, """
-            SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json
+            SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json, summary
               FROM tasks WHERE project_id = $project ORDER BY created_at, task_key;
             """, ("$project", projectId));
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -829,6 +831,7 @@ public sealed partial class TaskServerStore
     public async Task<TaskDto?> UpdateTaskAsync(string projectId, string taskIdentity, UpdateTaskRequest request, string actorId, CancellationToken ct)
     {
         RequireWritable();
+        if (TaskSummaryText.IsTooLong(request.Summary)) throw new TaskSummaryValidationException();
         if (request.MechanicalDelta is not null && request.State != "2-ready")
             throw new ArgumentException("A mechanical continuation delta requires a Ready transition.");
         TaskDto? updated = null;
@@ -851,18 +854,19 @@ public sealed partial class TaskServerStore
             {
                 Title = request.Title?.Trim() ?? existing.Title,
                 Body = request.Body ?? existing.Body,
+                Summary = request.Summary is null ? existing.Summary : TaskSummaryText.Normalize(request.Summary),
                 State = request.State ?? existing.State,
                 Version = existing.Version + 1,
                 UpdatedAt = now,
             };
             await ExecuteAsync(connection, """
-                UPDATE tasks SET title = $title, body = $body, state = $state, version = $version, updated_at = $updated
+                UPDATE tasks SET title = $title, body = $body, summary = $summary, state = $state, version = $version, updated_at = $updated
                  WHERE id = $id AND version = $expected;
                 UPDATE orchestrator_contexts
                    SET hidden_at = CASE WHEN $state = '7-archive' THEN COALESCE(hidden_at, $updated) ELSE NULL END
                  WHERE task_id = $id;
                 """, ct, transaction,
-                ("$title", updated.Title), ("$body", updated.Body), ("$state", updated.State),
+                ("$title", updated.Title), ("$body", updated.Body), ("$summary", updated.Summary), ("$state", updated.State),
                 ("$version", updated.Version), ("$updated", Iso(now)), ("$id", updated.TaskId), ("$expected", request.ExpectedVersion));
             if (request.MechanicalDelta is not null)
                 await ExecuteAsync(connection, """
@@ -4920,6 +4924,7 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "artifacts", "source_path", "TEXT", ct);
         await EnsureColumnAsync(connection, "artifacts", "pointer_only", "INTEGER NOT NULL DEFAULT 0", ct);
         await RelaxArtifactContentConstraintAsync(connection, ct);
+        await EnsureColumnAsync(connection, "tasks", "summary", "TEXT", ct);
         await EnsureColumnAsync(connection, "tasks", "archive_state", "TEXT", ct);
         await EnsureColumnAsync(connection, "tasks", "archived_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "archive_runs", "counts_by_rule_json", "TEXT NOT NULL DEFAULT '{}'", ct);
@@ -5749,12 +5754,12 @@ public sealed partial class TaskServerStore
     {
         var sql = projectId == UnscopedProjectToken
             ? """
-              SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json
+              SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json, summary
                 FROM tasks WHERE id = $identity OR task_key = upper($identity)
                ORDER BY CASE WHEN id = $identity THEN 0 ELSE 1 END LIMIT 1;
               """
             : $$"""
-              SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json
+              SELECT id, project_id, task_key, title, state, version, created_at, updated_at, body, archive_state, archived_at, mode, magazine_deliverable_json, summary
                 FROM tasks WHERE project_id = {{ProjectIdentityToIdSql}} AND (id = $identity OR task_key = upper($identity));
               """;
         await using var command = Command(connection, sql, transaction, ("$project", projectId), ("$identity", identity));
@@ -5781,6 +5786,8 @@ public sealed partial class TaskServerStore
             archiveStateOrdinal is { } state && !reader.IsDBNull(state) ? reader.GetString(state) : null,
             archivedAtOrdinal is { } archivedAt && !reader.IsDBNull(archivedAt) ? Parse(reader.GetString(archivedAt)) : null)
         {
+            Summary = TryGetOrdinal(reader, "summary") is { } summary && !reader.IsDBNull(summary)
+                ? reader.GetString(summary) : null,
             Mode = modeOrdinal is { } mode && !reader.IsDBNull(mode) ? reader.GetString(mode) : null,
             MagazineDeliverable = magazineOrdinal is { } magazine && !reader.IsDBNull(magazine)
                 ? JsonSerializer.Deserialize<MagazineDeliverableDeclaration>(reader.GetString(magazine), ExtrasJson) : null,
@@ -6058,6 +6065,8 @@ public sealed partial class TaskServerStore
         return options;
     }
 }
+
+internal sealed class TaskSummaryValidationException() : ArgumentException(TaskSummaryText.TooLongMessage);
 
 public sealed class TaskServerConflictException(string code, string message) : Exception(message)
 {

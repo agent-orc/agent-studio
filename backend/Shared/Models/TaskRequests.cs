@@ -351,6 +351,7 @@ public record CreateTaskRequest
     /// server-side.
     /// </summary>
     public string WatchPath { get; init; } = "";
+    public string? Summary { get; init; }
     public string? PromptMarkdown { get; init; }
     public AgentStudio.TaskServer.Contracts.MagazineDeliverableRequest? MagazineDeliverable { get; init; }
     /// <summary>
@@ -443,6 +444,7 @@ public record PromoteToCodingResponse
     public string Title { get; init; } = "";
 
     /// <summary>Prompt body, extracted from the report's <c>## Proposed task prompt</c> section.</summary>
+    public string? Summary { get; init; }
     public string PromptMarkdown { get; init; } = "";
 
     /// <summary>Always <see cref="TaskModes.Coding"/> — the promotion target mode.</summary>
@@ -887,6 +889,8 @@ public record SetJobCliTypeRequest
     public bool? UseOwnSession { get; init; }
     public string PinMode { get; init; } = "preference";
 }
+
+public sealed record SetJobSummaryRequest(string? Summary);
 
 public record SetJobTitleRequest
 {

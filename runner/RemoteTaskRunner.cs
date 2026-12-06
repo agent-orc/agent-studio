@@ -1614,7 +1614,8 @@ public sealed class RemoteTaskRunner
                 followUpApplication.Prompt,
                 runSpec?.ModeFraming,
                 ResultsDir(taskKey),
-                artifactLimits);
+                artifactLimits,
+                runSpec?.TaskSummary);
             var attachments = await TaskAttachmentMaterializer.MaterializeAsync(
                 _client, taskKey, (runSpec?.FollowUp?.Prompt ?? "") + "\n" + runSpec?.ModeFraming,
                 workspace.RepoPath, artifactLimits.MaxRequestBodyBytes, shutdown);

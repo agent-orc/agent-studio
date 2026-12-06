@@ -317,6 +317,8 @@ function uniqueJobsFromGrouped(grouped: GroupedJobs): TaskInfo[] {
  * from the clicked card before its own resources load, on the full shape.
  */
 export function restoreBoardCardDefaults(job: TaskInfo): void {
+  // Older compact completed-card responses used a boolean at this key.
+  if (job.summary != null && typeof job.summary !== 'string') job.summary = null;
   const tokens = job.tokenSummary;
   if (tokens) {
     tokens.totalTokens ??= (tokens.inputTokens ?? 0) + (tokens.outputTokens ?? 0)
@@ -2394,6 +2396,14 @@ export class TaskService {
   // QuotaApiService (`features/quota/services/`). Caller migration:
   // `inject(QuotaApiService)` instead of `inject(TaskService)` + the
   // method names stay identical.
+
+  setJobSummary(jobId: string, summary: string | null, watchPath?: string) {
+    return this.http.put<{ summary: string | null; revision: string }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/summary`,
+      { summary },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
+  }
 
   setJobTitle(jobId: string, title: string, watchPath?: string) {
     return this.http.put(

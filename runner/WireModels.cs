@@ -281,7 +281,8 @@ public sealed record RunSpecDto(
     string? RunTimeoutSource = null,
     string? TaskTitle = null,
     bool AllowWebAccess = false,
-    int? StatusCommandIntervalSeconds = null, string? LedgerProjectId = null, string? CardMode = null);
+    int? StatusCommandIntervalSeconds = null, string? LedgerProjectId = null, string? CardMode = null,
+    string? TaskSummary = null);
 
 public sealed record RunnerClaimResponse(
     RunnerClaimStatus Status,

@@ -2,8 +2,10 @@
   <app-overview-title-block
     [job]="job()"
     [promptMarkdown]="promptMarkdown()"
+    [isRunning]="isRunning()"
     [nowMs]="now()"
     (titleSaved)="titleSaved.emit()"
+    (summarySaved)="referencesChanged.emit()"
     (referencesChanged)="referencesChanged.emit()" />
 
   <section class="ov-section studio-measure studio-measure--tabular" data-testid="overview-status">

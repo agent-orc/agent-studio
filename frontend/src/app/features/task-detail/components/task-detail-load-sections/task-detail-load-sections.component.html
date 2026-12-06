@@ -52,15 +52,23 @@
       @if (task.runtime.heartbeatAt) { <p>Heartbeat {{ task.runtime.heartbeatAt }}</p> }
       <p>Runtime {{ task.runtimeVersion }}</p>
     </section>
+    @if (task.summary; as summary) {
+      <section class="task-core__section" data-testid="task-core-summary">
+        <h2>Summary</h2>
+        <pre>{{ summary }}</pre>
+      </section>
+    }
     <section class="task-core__section" data-testid="task-core-status">
       <h2>Status summary</h2>
       <pre>{{ task.statusSummary.text || 'No status summary yet.' }}</pre>
     </section>
-    <section class="task-core__section" data-testid="task-core-prompt">
-      <h2>Prompt head</h2>
-      <pre>{{ task.prompt.text || 'No prompt yet.' }}</pre>
-      @if (task.prompt.cursor) { <p>More prompt content is available in Documents.</p> }
-    </section>
+    @if (!task.summary) {
+      <section class="task-core__section" data-testid="task-core-prompt">
+        <h2>Prompt head</h2>
+        <pre>{{ task.prompt.text || 'No prompt yet.' }}</pre>
+        @if (task.prompt.cursor) { <p>More prompt content is available in Documents.</p> }
+      </section>
+    }
     <section class="task-core__section" data-testid="task-core-timeline">
       <h2>Recent events</h2>
       @for (event of task.timeline.events; track event.sequence) {

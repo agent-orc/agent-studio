@@ -631,6 +631,7 @@ export interface TaskInfo {
   key?: string | null;
   displayKey?: string | null;
   title: string;
+  summary?: string | null;
   state: string;
   remoteClaimFailure?: {
     attempts: number;
@@ -1783,9 +1784,12 @@ export interface ArchivedTasksResponse {
   limit: number;
 }
 
+export const TASK_SUMMARY_MAX_LENGTH = 1000;
+
 export interface CreateTaskRequest {
   id?: string;
   title: string;
+  summary?: string;
   order?: number;
   agent: string;
   watchPath: string;
@@ -1823,6 +1827,7 @@ export interface CreateTaskRequest {
  */
 export interface PromoteToCodingResponse {
   title: string;
+  summary?: string | null;
   promptMarkdown: string;
   mode: TaskMode;
   targetState: string;

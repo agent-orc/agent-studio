@@ -8,6 +8,7 @@ public sealed record DecisionCardRequest
     public DecisionContent Content { get; init; } = new();
     /// <summary>The card the fork blocks; it becomes a dependant and the apply target.</summary>
     public TaskInfo? BlockedCard { get; init; }
+    public string? Summary { get; init; }
     public string? PromptMarkdown { get; init; }
     public string CreationSource { get; init; } = TimelineActors.Orchestrator;
     public string CreatedBy { get; init; } = "Orchestrator";
@@ -69,6 +70,7 @@ public sealed class DecisionCardRequests
             WatchPath = request.WatchPath,
             Kind = TaskKinds.Decision,
             Decision = content,
+            Summary = request.Summary,
             PromptMarkdown = request.PromptMarkdown,
             TargetState = TaskStates.Preparation,
             CreationSource = request.CreationSource,

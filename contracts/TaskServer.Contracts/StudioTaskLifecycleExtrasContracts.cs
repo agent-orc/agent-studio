@@ -21,6 +21,7 @@ public sealed record StudioCreateTaskRequest(
 {
     public string? Project { get; init; }
     public string? WatchPath { get; init; }
+    public string? Summary { get; init; }
     public string? PromptMarkdown { get; init; }
     public string? TargetState { get; init; }
     public string? Mode { get; init; }

@@ -71,10 +71,12 @@ public sealed partial class TaskServerStore
                 {{AdvanceBoardGenerationSql("NEW.project_id")}}
                 {{PruneBoardChangesSql}}
             END;
-            CREATE TRIGGER IF NOT EXISTS trg_tasks_board_update AFTER UPDATE ON tasks
+            DROP TRIGGER IF EXISTS trg_tasks_board_update;
+            CREATE TRIGGER trg_tasks_board_update AFTER UPDATE ON tasks
             WHEN NEW.project_id IS NOT OLD.project_id
               OR NEW.task_key IS NOT OLD.task_key
               OR NEW.title IS NOT OLD.title
+              OR NEW.summary IS NOT OLD.summary
               OR NEW.state IS NOT OLD.state
               OR NEW.rank IS NOT OLD.rank
               OR NEW.archive_state IS NOT OLD.archive_state
@@ -112,7 +114,7 @@ public sealed partial class TaskServerStore
             ct, transaction, ("$project", projectId));
         var cards = new List<BoardCardDto>();
         await using (var command = Command(connection, """
-            SELECT id, task_key, title, state, rank, version, archive_state, updated_at
+            SELECT id, task_key, title, state, rank, version, archive_state, updated_at, summary
               FROM tasks WHERE project_id = $project;
             """, transaction, ("$project", projectId)))
         await using (var reader = await command.ExecuteReaderAsync(ct))
@@ -127,7 +129,8 @@ public sealed partial class TaskServerStore
                     reader.GetInt64(4),
                     reader.GetInt64(5),
                     reader.IsDBNull(6) ? null : reader.GetString(6),
-                    Parse(reader.GetString(7))));
+                    Parse(reader.GetString(7)),
+                    reader.IsDBNull(8) ? null : reader.GetString(8)));
             }
         }
         await transaction.CommitAsync(ct);
@@ -220,6 +223,12 @@ public sealed partial class TaskServerStore
             {
                 var key = card.TaskKey.Trim().ToUpperInvariant();
                 var title = string.IsNullOrWhiteSpace(card.Title) ? key : card.Title.Trim();
+                if (TaskSummaryText.IsTooLong(card.Summary))
+                {
+                    rejected.Add(new BoardImportRejection(key, TaskSummaryText.TooLongCode, TaskSummaryText.TooLongMessage));
+                    continue;
+                }
+                var summary = TaskSummaryText.Normalize(card.Summary);
                 var existing = await ReadBoardRowAsync(connection, transaction, key, ct);
                 if (existing is { } row && !string.Equals(row.ProjectId, projectId, StringComparison.Ordinal))
                 {
@@ -230,23 +239,23 @@ public sealed partial class TaskServerStore
                 if (existing is null)
                 {
                     await ExecuteAsync(connection, """
-                        INSERT INTO tasks(id, project_id, task_key, title, body, state, version, created_at, updated_at, rank)
-                        VALUES ($id, $project, $key, $title, NULL, $state, 1, $now, $now, $rank);
+                        INSERT INTO tasks(id, project_id, task_key, title, body, state, version, created_at, updated_at, rank, summary)
+                        VALUES ($id, $project, $key, $title, NULL, $state, 1, $now, $now, $rank, $summary);
                         """, ct, transaction,
                         ("$id", DeterministicId("tsk", $"{projectId}:{key}")), ("$project", projectId),
-                        ("$key", key), ("$title", title), ("$state", card.State), ("$now", now), ("$rank", card.Rank));
+                        ("$key", key), ("$title", title), ("$state", card.State), ("$now", now), ("$rank", card.Rank), ("$summary", summary));
                     inserted++;
                     highestNumber = Math.Max(highestNumber, TaskNumber(key));
                     continue;
                 }
                 var changed = await ExecuteAsync(connection, """
                     UPDATE tasks
-                       SET title = $title, state = $state, rank = $rank,
+                       SET title = $title, state = $state, rank = $rank, summary = $summary,
                            version = version + 1, updated_at = $now
-                     WHERE id = $id AND (title IS NOT $title OR state IS NOT $state OR rank IS NOT $rank);
+                     WHERE id = $id AND (title IS NOT $title OR state IS NOT $state OR rank IS NOT $rank OR summary IS NOT $summary);
                     """, ct, transaction,
                     ("$id", existing.Value.TaskId), ("$title", title), ("$state", card.State),
-                    ("$rank", card.Rank), ("$now", now));
+                    ("$rank", card.Rank), ("$now", now), ("$summary", summary));
                 if (changed > 0) updated++;
                 else unchanged++;
             }

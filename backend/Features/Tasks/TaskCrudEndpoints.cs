@@ -2,6 +2,7 @@ using System.Diagnostics;
 
 using static AgentStudio.Tasks.TaskEndpointHelpers;
 using AgentStudio.Prompts;
+using TaskSummaryText = AgentStudio.TaskServer.Contracts.TaskSummaryText;
 using MagazineDeliverableContract = AgentStudio.TaskServer.Contracts.MagazineDeliverableContract;
 using MagazineDeliverableDeclaration = AgentStudio.TaskServer.Contracts.MagazineDeliverableDeclaration;
 namespace AgentStudio.Tasks;
@@ -1277,6 +1278,19 @@ public static class TaskCrudEndpoints
             return Results.Ok(new { title = result.Value, revision = result.Revision });
         }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
 
+        group.MapPut("/{jobId}/summary", (HttpContext context, string jobId, SetJobSummaryRequest req,
+            TaskMutationService mutations, TaskRunnerService runner) =>
+        {
+            if (TaskSummaryText.IsTooLong(req.Summary)) return SummaryTooLong();
+            var watchPath = AddressedTaskProject(context)?.WatchPath;
+            if (runner.IsJobLive(jobId, watchPath))
+                return Results.Conflict(new { error = "task-running", message = "Stop the run before editing the summary." });
+            var result = mutations.WriteJobSummary(jobId, req.Summary, watchPath);
+            if (result.Status != TaskJsonWriteStatus.Persisted) return TaskWriteError(result.Status);
+            context.Response.Headers.ETag = result.Revision;
+            return Results.Ok(new { summary = result.Value, revision = result.Revision });
+        }).WithTaskProjectAddress(IamPermissions.ProjectCardsWrite);
+
         group.MapPut("/{jobId}/task-type", (HttpContext context, string jobId, string? project, string? watchPath, SetJobTaskTypeRequest req, TaskMutationService mutations, AgentStudio.Registry.ProjectRegistry projects) =>
         {
             if (req is null || string.IsNullOrWhiteSpace(req.TaskType))
@@ -1841,6 +1855,11 @@ public static class TaskCrudEndpoints
         _ => Results.StatusCode(500),
     };
 
+    private static IResult SummaryTooLong() => Results.BadRequest(new
+    {
+        error = TaskSummaryText.TooLongCode, field = "summary", message = TaskSummaryText.TooLongMessage,
+    });
+
     internal static async Task<IResult> CreateTask(
         CreateTaskRequest req,
         HttpContext ctx,
@@ -1856,6 +1875,7 @@ public static class TaskCrudEndpoints
         IConfiguration configuration,
         CancellationToken ct)
     {
+        if (TaskSummaryText.IsTooLong(req.Summary)) return SummaryTooLong();
         if (req.CompatibilityFields?.Keys.Any(key =>
             string.Equals(key, "epicId", StringComparison.OrdinalIgnoreCase)) == true)
         {

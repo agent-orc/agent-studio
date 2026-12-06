@@ -231,6 +231,35 @@ public sealed class RunnerSlotWiringTests : IDisposable
         Assert.True(runs.Contains("live"));
     }
 
+    [Theory]
+    [InlineData("Implement the change.", "Card summary.", "Card summary.")]
+    [InlineData("## Summary\r\n\r\nAuthored summary.\r\n\r\n## Goal\r\nImplement the change.", "Card summary.", "Authored summary.")]
+    [InlineData("## Summary of requirements\nImplement the change.", "Card summary.", "Card summary.")]
+    [InlineData("Implement the change.", null, null)]
+    public void RenderPrompt_Puts_one_summary_at_the_top(string brief, string? summary, string? expected)
+    {
+        var (runner, _) = BuildRunner();
+        var folder = Path.Combine(_watchPath, TaskStates.Ready, "card-summary");
+        Directory.CreateDirectory(folder);
+        File.WriteAllText(Path.Combine(folder, "prompt.md"), brief);
+        var info = new TaskInfo { Id = "card-summary", Title = "Task", FolderPath = folder, Summary = summary };
+        var plan = new RunPlan(RuntimePromptService.RunnerFreshStart, new Dictionary<string, string?>(),
+            null, null, false, "start", null, null, false, false, false, null, null, false);
+
+        var launch = InvokeRenderPrompt(runner, plan, info, _repoRoot).Replace("\r\n", "\n");
+
+        Assert.Contains("Implement the change.", launch);
+        Assert.Contains("Context for this run", launch);
+        if (expected is null)
+        {
+            Assert.StartsWith("# Task", launch);
+            return;
+        }
+        Assert.StartsWith($"## Summary\n\n{expected}", launch);
+        Assert.Single(launch.Split('\n').Where(line => line == "## Summary"));
+        if (expected != summary) Assert.DoesNotContain(summary!, launch);
+    }
+
     [Fact]
     public void RenderPrompt_ForWorktreeRun_RewritesMainCheckoutPathsAndAddsContainmentNotice()
     {

@@ -124,6 +124,7 @@ public static class ContributorAccessPolicy
                 return cardState is (TaskStates.Backlog or TaskStates.Ready or TaskStates.HumanReview);
             if (cardState is not (TaskStates.Backlog or TaskStates.Ready)) return false;
             return path.EndsWith("/title", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith("/summary", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/tags", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/references", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/waits-on", StringComparison.OrdinalIgnoreCase)

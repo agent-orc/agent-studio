@@ -72,6 +72,9 @@
       <span class="task-card__compact-time" [cacTooltip]="'Last activity: ' + relativeActivity()">{{ relativeActivity() }}</span>
     }
   </h3>
+  @if (job().summary; as summary) {
+    <p class="task-card__summary" data-testid="task-card-summary">{{ summary }}</p>
+  }
   @if (!showManualPickupStatus()) {
     <app-card-waiting-line [task]="job()" />
   }

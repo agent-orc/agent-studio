@@ -970,6 +970,8 @@ public class TaskScannerService : ITaskScanner
                 Key = ReadReferenceKey(raw),
                 OwnerClientId = ownerClientId,
                 Title = raw.TryGetProperty("title", out var title) ? title.GetString() ?? "" : "",
+                Summary = raw.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.String
+                    ? summary.GetString() : null,
                 AcceptanceScope = ReadAcceptanceScope(raw),
                 MagazineDeliverable = ResearchMagazineDeliverable.Read(raw),
                 State = resolvedState,
@@ -1270,6 +1272,7 @@ public class TaskScannerService : ITaskScanner
         return new PromoteToCodingResponse
         {
             Title = PlanningPromotion.DeriveTitle(info.Title, statusMd, info.Id),
+            Summary = info.Summary,
             PromptMarkdown = PlanningPromotion.ExtractProposedTaskPrompt(statusMd),
             Mode = TaskModes.Coding,
             TargetState = TaskStates.Preparation,

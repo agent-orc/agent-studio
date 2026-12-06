@@ -49,6 +49,25 @@ afterEach(() => {
 });
 
 describe('OverviewTitleBlockComponent', () => {
+  it.each([null, 'A **plain-text** summary.'])('makes the agent brief disclosure match the summary (%s)', async summary => {
+    const fixture = await build(baseJob({ summary }));
+    fixture.componentRef.setInput('promptMarkdown', '## Run the focused checks');
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const disclosure = host.querySelector<HTMLButtonElement>('[data-testid="overview-agent-brief"]')!;
+    expect(disclosure.getAttribute('aria-expanded')).toBe(summary ? 'false' : 'true');
+    const summaryNode = host.querySelector('[data-testid="overview-summary"]');
+    expect(summaryNode?.textContent ?? null).toBe(summary);
+    if (summaryNode) {
+      expect(summaryNode.children.length).toBe(0);
+      expect(summaryNode.compareDocumentPosition(disclosure) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    disclosure.click();
+    fixture.detectChanges();
+    expect(disclosure.getAttribute('aria-expanded')).toBe(summary ? 'true' : 'false');
+    expect(!!host.querySelector('[data-testid="overview-agent-brief-body"]')).toBe(!!summary);
+  });
+
   it('keeps the server waiting reason visible in the loaded Overview title', async () => {
     const fixture = await build(baseJob({ waitingReason: 'waits for a free slot' }));
     expect(fixture.nativeElement.querySelector('[data-testid="card-waiting-reason"]')?.textContent)

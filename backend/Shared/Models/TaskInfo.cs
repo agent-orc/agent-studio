@@ -24,6 +24,7 @@ public record TaskInfo
     /// </summary>
     public string? Key { get; init; }
     public string Title { get; init; } = "";
+    public string? Summary { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AgentStudio.TaskServer.Contracts.MagazineDeliverableDeclaration? MagazineDeliverable { get; init; }
     /// <summary>

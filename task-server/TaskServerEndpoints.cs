@@ -401,7 +401,7 @@ public static class TaskServerEndpoints
                         new StudioCreateTaskRequest(projectId, request.Title, request.Body, request.State, request.TaskId, request.TaskKey)
                         { Mode = request.Mode, Kind = request.Kind, MagazineDeliverable = request.MagazineDeliverable,
                             CompatibilityFields = request.CompatibilityFields, CreationCorrelationId = request.CreationCorrelationId,
-                            InitialTagIds = request.InitialTagIds }, store, options, ct)
+                            InitialTagIds = request.InitialTagIds, Summary = request.Summary }, store, options, ct)
                     : await CreateTaskAsync(context, request.CompatibilityFields,
                         () => store.CreateTaskAsync(projectId,
                             StudioProductSession.IsProduct(context) ? request with { Mode = null, InitialTagIds = null } : request, Actor(context), ct)))
@@ -1739,6 +1739,8 @@ public static class TaskServerEndpoints
         TaskServerConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message)),
         ReviewPackageConflictException conflict => Results.Conflict(new ApiError(conflict.Code, conflict.Message)),
         KeyNotFoundException => Results.NotFound(new ApiError("not-found", exception.Message)),
+        TaskSummaryValidationException => Results.BadRequest(new ApiError(TaskSummaryText.TooLongCode,
+            TaskSummaryText.TooLongMessage, new { field = "summary" })),
         ArgumentException or FormatException => Results.BadRequest(new ApiError("invalid-request", exception.Message)),
         DirectoryNotFoundException => Results.BadRequest(new ApiError("legacy-root-not-found", exception.Message)),
         InvalidOperationException => Results.Json(new ApiError("not-ready", exception.Message), statusCode: StatusCodes.Status503ServiceUnavailable),

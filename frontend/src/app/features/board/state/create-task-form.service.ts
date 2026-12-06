@@ -50,6 +50,7 @@ export class CreateTaskFormService {
   newTitle = '';
   newWatchPath = '';
   newAgent: CliType = 'claude';
+  newSummary = '';
   newPrompt = '';
   newTargetState: string = TaskState.Preparation;
   newTaskType = 'chore';
@@ -172,7 +173,7 @@ export class CreateTaskFormService {
    * the card detail and promoted it. The agent is the stored default CLI.
    * Emits {@link submitted$} like the dialog, so the shell refreshes the board.
    */
-  createBacklogCard(draft: { watchPath: string; title: string; prompt: string; taskType: string }): Observable<{ jobId: string; watchPath: string }> {
+  createBacklogCard(draft: { watchPath: string; title: string; summary?: string; prompt: string; taskType: string }): Observable<{ jobId: string; watchPath: string }> {
     const cliType = readDefaultCliPref();
     return this.jobService.createJob({
       title: draft.title,
@@ -181,6 +182,7 @@ export class CreateTaskFormService {
       cliType,
       model: readDefaultModelPref(cliType).trim() || undefined,
       thinkingLevel: readDefaultThinkingLevelPref(cliType) || undefined,
+      summary: draft.summary,
       promptMarkdown: draft.prompt,
       targetState: TaskState.Backlog,
       taskType: draft.taskType,
@@ -297,6 +299,7 @@ export class CreateTaskFormService {
    */
   openPromotePlanning(payload: PromoteToCodingResponse, attachments: PendingAttachment[]): void {
     this.newTitle = payload.title;
+    this.newSummary = payload.summary ?? '';
     this.newPrompt = payload.promptMarkdown;
     this.newWatchPath = payload.watchPath;
     this.newMode = 'coding';
@@ -414,6 +417,7 @@ export class CreateTaskFormService {
     this.defaultsPending.set(false);
     this.defaultsError.set(null);
     this.newTitle = '';
+    this.newSummary = '';
     this.newPrompt = '';
     this.newAgent = 'claude';
     this.newTaskType = 'chore';
@@ -468,6 +472,7 @@ export class CreateTaskFormService {
       title,
       watchPath,
       agent: this.newCliType(),
+      summary: this.newSummary || undefined,
       promptMarkdown: initialPrompt,
       targetState: this.newTargetState,
       cliType: this.newCliType(),

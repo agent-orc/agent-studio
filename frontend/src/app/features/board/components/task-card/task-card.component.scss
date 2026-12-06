@@ -1471,3 +1471,15 @@
   background: var(--studio-error);
   flex: none;
 }
+
+.task-card__summary {
+  margin: 0 0 var(--studio-spacing-1);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-sm);
+  line-height: 1.4;
+}

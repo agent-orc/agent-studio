@@ -62,7 +62,7 @@ public static class TaskCoreEndpoints
                 ProjectId = projectRecord.Id, ProjectName = core.ProjectName,
                 Id = core.Id, TaskKey = core.TaskKey, Key = core.Key,
                 WatchPath = core.WatchPath, FolderPath = core.FolderPath,
-                Title = core.Title, Kind = core.Kind, TaskType = core.TaskType,
+                Title = core.Title, Summary = core.Summary, Kind = core.Kind, TaskType = core.TaskType,
                 MagazineDeliverable = core.MagazineDeliverable,
                 Lane = core.State, ArchiveState = core.ArchiveState,
                 EnteredLaneAt = core.EnteredLaneAt, Phase = core.Phase,

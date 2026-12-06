@@ -3825,7 +3825,8 @@ public static class LeaseEndpoints
             RunTimeoutSource: operatorLimit is null ? emergency.Item2 : "operator",
             TaskTitle: task.Title,
             AllowWebAccess: task.AllowWebAccess,
-            StatusCommandIntervalSeconds: projectSettings.StatusCommandIntervalSeconds);
+            StatusCommandIntervalSeconds: projectSettings.StatusCommandIntervalSeconds,
+            TaskSummary: task.Summary);
     }
 
     internal static string? BuildModeFraming(
