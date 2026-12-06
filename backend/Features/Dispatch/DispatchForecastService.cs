@@ -92,22 +92,32 @@ public sealed class DispatchForecastService(TaskScannerService scanner, TaskInde
             await foreach (var signal in _wake.Reader.ReadAllAsync(stoppingToken))
             {
                 var now = DateTimeOffset.UtcNow;
+                var repositories = new DispatchRepositoryRefresh(store, logger);
                 var cards = CollectRefreshCards(now, out var reconcile);
-                if (cards.Count == 0 && !reconcile) continue;
+                // Unavailable projects also need probes when their Ready lane is empty.
                 foreach (var project in scanner.GetWatchPaths())
                 {
                     var projectCards = cards.Where(entry => entry.Card.ProjectName.Equals(project.Name, StringComparison.OrdinalIgnoreCase)).ToArray();
-                    if (projectCards.Length == 0 && !reconcile) continue;
                     stoppingToken.ThrowIfCancellationRequested();
                     try
                     {
-                        var repo = git.ResolveRepositoryRoot(project);
-                        if (repo is null) throw new IOException("Dispatch repository is unavailable.");
-                        var branch = TaskIntegrationBranch.Name(settings.Get(project.Name).IntegrationBranch);
-                        var tip = TryRun(repo, stoppingToken, "rev-parse", "--verify", $"refs/remotes/origin/{branch}^{{commit}}")
-                            ?? TryRun(repo, stoppingToken, "rev-parse", "--verify", $"refs/heads/{branch}^{{commit}}");
-                        if (tip is null) throw new IOException("Dispatch integration tip is unavailable.");
-                        tip = tip.Trim();
+                        if (projectCards.Length == 0 && !reconcile && store.ReadRepositoryState(project.Name) is not { Available: false }) continue;
+                        var repository = repositories.Probe(project.Name, now, () =>
+                        {
+                            var root = git.ResolveRepositoryRoot(project);
+                            if (root is null) return null;
+                            var branch = TaskIntegrationBranch.Name(settings.Get(project.Name).IntegrationBranch);
+                            var sha = TryRun(root, stoppingToken, "rev-parse", "--verify", $"refs/remotes/origin/{branch}^{{commit}}")
+                                ?? TryRun(root, stoppingToken, "rev-parse", "--verify", $"refs/heads/{branch}^{{commit}}");
+                            return sha is null ? null : (root, sha.Trim());
+                        });
+                        if (repository is null)
+                        {
+                            foreach (var (card, enteredReady, _) in projectCards)
+                                _requested.AddOrUpdate(card.TaskKey, enteredReady, (_, ready) => ready || enteredReady);
+                            continue;
+                        }
+                        var (repo, tip) = repository.Value;
                         var index = store.IndexAsOf(project.Name, now);
                         if (index is null || index.AsOf.UtcDateTime.Date < now.UtcDateTime.Date)
                         {
@@ -137,15 +147,15 @@ public sealed class DispatchForecastService(TaskScannerService scanner, TaskInde
                                 {
                                     var promptPath = Path.Combine(card.FolderPath, "prompt.md");
                                     var prompt = File.Exists(promptPath) ? File.ReadAllText(promptPath) : "";
-                                    var text = card.Title + "\n" + prompt + "\n" + string.Join("\n", card.CitedPaths);
-                                    var revision = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+                                    var text = card.Title + "\n" + prompt;
+                                    var revision = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text + "\0" + string.Join("\n", card.CitedPaths))));
                                     if (previous is null || enteredReady || previous.PromptRevision != revision || !previous.HubFiles.SequenceEqual(hubs)
                                         || (card.State == TaskStates.Ready && previous.ReadyEntryAt != card.EnteredLaneAt))
                                     {
                                         // ls-tree reads exactly the integration tip's tracked inventory. The live index
                                         // may belong to a different branch and must not leak files into the forecast.
                                         tracked ??= Run(repo, stoppingToken, "ls-tree", "-r", "--name-only", "-z", tip).Split('\0', StringSplitOptions.RemoveEmptyEntries);
-                                        previous = TouchForecast.Compute(text, index with { IntegrationTip = tip, TrackedFiles = tracked }, hubs) with
+                                        previous = TouchForecast.Compute(text, index with { IntegrationTip = tip, TrackedFiles = tracked }, hubs, card.CitedPaths) with
                                         { PromptRevision = revision, ComputedAt = now, ReadyEntryAt = card.State == TaskStates.Ready ? card.EnteredLaneAt : previous?.ReadyEntryAt ?? default,
                                             Deliveries = previous?.Deliveries ?? [] };
                                         store.Write(project.Name, key, previous);

@@ -79,6 +79,29 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "runs", "continuation_base_reason", "TEXT", ct);
     }
 
+    private static async Task InitializeReviewedPublicationAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string projectId, string integrationRef,
+        string actorId, DateTime now, CancellationToken ct)
+    {
+        const string aspect = "code-quality";
+        var plan = new ReviewPlanDto(
+            [new ReviewCommandDto("aspect-code-quality", aspect, "codex", [],
+                ExecutionKind: ReviewCommandKinds.AgentAspect, CliType: "codex", Model: "gpt-5.4-mini",
+                Prompt: "Review the proposed delivery for correctness, regressions, and missing verification. "
+                    + "Use the supplied task and diff as evidence. Report blocking findings with file and line citations.")],
+            [aspect], IntegrationRef: integrationRef);
+        await ExecuteAsync(connection, """
+            INSERT INTO project_review_plans(project_id, version, review_policy_hash, plan_json, updated_at, updated_by)
+            VALUES ($project, 1, 'one-box-code-quality-v1', $plan, $now, $actor)
+            ON CONFLICT(project_id) DO NOTHING;
+            INSERT INTO flow_definitions(project_id, version, stages_json, max_reissue_attempts, updated_at)
+            VALUES ($project, 1, $stages, $max_reissues, $now)
+            ON CONFLICT(project_id) DO NOTHING;
+            """, ct, transaction, ("$project", projectId), ("$plan", JsonSerializer.Serialize(plan, ReviewJson)),
+            ("$stages", JsonSerializer.Serialize(new[] { OrchestrationStage.ReviewDecision })),
+            ("$max_reissues", OrchestrationDefaults.MaxReissueAttempts), ("$now", Iso(now)), ("$actor", actorId));
+    }
+
     public async Task<ProjectReviewPlanDto?> GetProjectReviewPlanAsync(string projectId, CancellationToken ct)
     {
         await using var connection = await OpenReadyAsync(ct);
@@ -189,6 +212,7 @@ public sealed partial class TaskServerStore
                 SELECT id FROM artifacts
                  WHERE run_id = $run AND lower(sha256) = lower($digest)
                    AND content IS NOT NULL AND archived = 0
+                   AND NOT EXISTS (SELECT 1 FROM author_checks c WHERE c.log_artifact_id = artifacts.id)
                  ORDER BY created_at, id LIMIT 1;
                 """, ct, transaction, ("$run", runId), ("$digest", envelope.SourceBundleDigest)),
                 CultureInfo.InvariantCulture);
@@ -361,6 +385,7 @@ public sealed partial class TaskServerStore
         SqliteTransaction transaction,
         OrchestrationRunDto run,
         TransitionDecision decision,
+        StagePayload? payload,
         long taskVersion,
         string actorId,
         DateTime now,
@@ -377,6 +402,14 @@ public sealed partial class TaskServerStore
             ct, transaction, ("$task", run.TaskId)) ?? 0L, CultureInfo.InvariantCulture) + 1;
         var submitted = new ContinuationIntentRequest(1, commandId, taskVersion, prompt, null, null, null,
             "continue", FixRoundContinuationReason);
+        var trigger = new ModelCallTrigger(
+            decision.Action == TransitionAction.ConcernRound ? ModelCallCause.Concern : ModelCallCause.BlockingFinding,
+            commandId, payload?.ReviewAttemptId ?? decision.Receipt.AttemptId, payload?.ReviewSubjectId,
+            decision.Findings.Select(finding => finding.FindingId).OfType<string>()
+                .Where(ReviewFindingIdentity.IsId).Distinct(StringComparer.Ordinal).ToArray(),
+            Round: round, DeliverySha: decision.ContinuationBase?.ResultSha ?? payload?.ResultSha);
+        var storedPayload = JsonSerializer.SerializeToNode(submitted)!.AsObject();
+        storedPayload["ModelCallTrigger"] = JsonSerializer.SerializeToNode(trigger);
         await ExecuteAsync(connection, """
             INSERT INTO continuation_intents(command_id, project_id, task_id, round,
                 expected_task_version, result_task_version, payload_json, prompt, model, cli_type,
@@ -386,7 +419,7 @@ public sealed partial class TaskServerStore
             """, ct, transaction,
             ("$command", commandId), ("$project", run.ProjectId), ("$task", run.TaskId), ("$round", round),
             ("$expected", taskVersion), ("$result", taskVersion + 1),
-            ("$payload", JsonSerializer.Serialize(submitted)), ("$prompt", prompt),
+            ("$payload", storedPayload.ToJsonString()), ("$prompt", prompt),
             ("$reason", FixRoundContinuationReason), ("$actor", actorId), ("$at", Iso(now)),
             ("$policy", ModelRoutingPolicyDocument.Value.Version));
         await AuditAsync(connection, transaction, actorId, "continuation.accepted", "task", run.TaskId,
@@ -520,6 +553,9 @@ public sealed partial class TaskServerStore
                 if (!capabilities.Contains(IntegrationCapabilities.Executor, StringComparer.Ordinal))
                     throw new TaskServerConflictException("integration-capability-required",
                         "Runner is not an integration executor.");
+                if (!capabilities.Contains(IntegrationCapabilities.RuntimeCompatibility, StringComparer.Ordinal))
+                    throw new TaskServerConflictException("runtime-compatibility-capability-required",
+                        "Upgrade the integration executor to the runtime compatibility publication protocol.");
                 hostId = reader.GetString(0);
             }
             var now = UtcNow;
@@ -548,13 +584,15 @@ public sealed partial class TaskServerStore
             IntegrationCommandDto? selected = null;
             await using (var command = Command(connection, IntegrationSelect + """
                  WHERE status = 'queued'
+                   AND (last_outcome IS NULL OR last_outcome <> $held OR updated_at <= $retryBefore)
                    AND NOT EXISTS (
                        SELECT 1 FROM publication_leases lease
                         WHERE lease.project_id = integration_commands.project_id
                           AND lease.integration_ref = integration_commands.integration_ref
                           AND lease.status = 'active')
                  ORDER BY updated_at, id;
-                """, transaction))
+                """, transaction, ("$held", IntegrationOutcomeKinds.RuntimeCompatibilityHeld),
+                    ("$retryBefore", Iso(now - IntegrationResultPolicy.HoldRecheckInterval))))
             await using (var reader = await command.ExecuteReaderAsync(ct))
             {
                 while (await reader.ReadAsync(ct))
@@ -714,7 +752,7 @@ public sealed partial class TaskServerStore
                     "The publication lease expired before the report.");
 
             var decision = IntegrationResultPolicy.Decide(outcome, command.Attempts);
-            var heldForRedDevelop = outcome == IntegrationOutcomeKinds.BlockedFailingArea;
+            var held = outcome is IntegrationOutcomeKinds.BlockedFailingArea or IntegrationOutcomeKinds.RuntimeCompatibilityHeld;
             var nextStatus = decision.Action switch
             {
                 IntegrationResultAction.HumanReview => IntegrationCommandStates.Integrated,
@@ -722,7 +760,7 @@ public sealed partial class TaskServerStore
                 _ => IntegrationCommandStates.Escalated,
             };
             string? taskState = null;
-            var reason = heldForRedDevelop && !string.IsNullOrWhiteSpace(request.Detail)
+            var reason = held && !string.IsNullOrWhiteSpace(request.Detail)
                 ? decision.Reason + " " + request.Detail : decision.Reason;
             if (decision.TaskState is not null)
             {
@@ -755,7 +793,7 @@ public sealed partial class TaskServerStore
             var updated = command with
             {
                 Status = nextStatus,
-                Attempts = heldForRedDevelop ? Math.Max(0, command.Attempts - 1) : command.Attempts,
+                Attempts = held ? Math.Max(0, command.Attempts - 1) : command.Attempts,
                 UpdatedAt = now,
                 IntegratedSha = request.IntegratedSha?.ToLowerInvariant() ?? command.IntegratedSha,
                 LastOutcome = outcome,
@@ -787,6 +825,7 @@ public sealed partial class TaskServerStore
                     nextState = taskState,
                     reason,
                     request.Detail,
+                    request.RuntimeCompatibilityReceipt,
                 }), ct);
         }, ct);
         return response!;

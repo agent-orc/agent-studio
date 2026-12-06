@@ -11,6 +11,25 @@ public sealed class DecisionGroundsPolicyTests
     // clock-independent: pure policy inputs; no rule here reads "now", every time is passed in as data.
     private static readonly DateTime At = new(2026, 10, 15, 8, 0, 0, DateTimeKind.Utc);
 
+    [Theory]
+    [InlineData(null, null, "medium")]
+    [InlineData("codex", null, "medium")]
+    [InlineData("codex", "high", "high")]
+    [InlineData("claude", null, null)]
+    public void ShadowDecisionAlternateUsesCodexWorkloadDefault(string? cli, string? pin, string? expected)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Orchestration:DecisionModel:AlternateCli"] = cli,
+            ["Orchestration:DecisionModel:AlternateModel"] = cli == "claude" ? "claude-sonnet-5" : CodexCliRelease.Gpt62Astra,
+            ["Orchestration:DecisionModel:AlternateThinkingLevel"] = pin,
+        }).Build();
+
+        var route = DecisionGroundsCollector.Route(config);
+
+        Assert.Equal(expected, route.AlternateThinkingLevel);
+    }
+
     [Fact]
     public void Verified_tree_checkpoint_is_selectable_but_A2_parking_is_floor_rejected()
     {

@@ -23,11 +23,12 @@ public sealed class TaskServerOperatorLogTests
                 new TaskServerOperatorLogWrite("*", "decided", "Wait for review.", [], []),
                 "operator-agent:fixture", CancellationToken.None);
             var restarted = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = root }), clock);
-            Assert.Equal([first.Cursor, second.Cursor], restarted.ReadOperatorLog("fixture-project", 0)
-                .Select(entry => entry.Cursor));
+            await restarted.InitializeAsync();
+            var entries = await restarted.ReadOperatorLogAsync("fixture-project", 0, allowedProjects: null, includeCases: true, default);
+            Assert.Equal([first.Cursor, second.Cursor], entries.Select(entry => entry.Cursor));
             Assert.DoesNotContain(secret, File.ReadAllText(Path.Combine(root, "operator", "operator-log.jsonl")));
             Assert.DoesNotContain(secretPart, File.ReadAllText(Path.Combine(root, "operator", "operator-log.jsonl")));
-            Assert.Contains("[redacted]", restarted.ReadOperatorLog("fixture-project", 0)[0].Text);
+            Assert.Contains("[redacted]", entries[0].Text);
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }

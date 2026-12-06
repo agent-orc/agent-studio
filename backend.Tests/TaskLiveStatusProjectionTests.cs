@@ -305,6 +305,32 @@ public sealed class TaskLiveStatusProjectionTests
         Assert.Null(queue.ExecutorId);
     }
 
+    [Theory]
+    [InlineData(-1)]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void ReviewQueue_PendingSuccessor_KeepsRecoveryDetailsAcrossEligibility(int minutesSinceEligibility)
+    {
+        var heartbeat = Now.AddMinutes(-5);
+        var current = new BoardReviewActivity(
+            AttemptLifecycleState.Pending, null, CreatedAt: Now.AddMinutes(-2), AttemptId: "review_successor",
+            LeaseExpiryRecovery: new ReviewLeaseExpiryRecovery(
+                "last-worker", "last-host", heartbeat, ["review_expired", "review_successor"],
+                NextEligibleAt: Now, Owner: "review-authority", RetrySlotsSpent: 1));
+        var queued = new ReviewQueueEntry("normal", minutesSinceEligibility >= 0 ? 2 : null);
+
+        var queue = TaskLiveStatusProjection.ReviewQueueFor(
+            true, current, queued, null, null, Now.AddMinutes(minutesSinceEligibility))!;
+
+        Assert.Equal(TaskLiveQueueStates.Queued, queue.State);
+        Assert.Contains("last-host (last-worker)", queue.Reason);
+        Assert.Contains("Last successful heartbeat at 2026-07-24 19:55 UTC.", queue.Reason);
+        Assert.Contains("Successor eligible at 2026-07-24 20:00 UTC.", queue.Reason);
+        Assert.Contains("Owner is review-authority.", queue.Reason);
+        Assert.Contains("Attempt chain review_expired → review_successor.", queue.Reason);
+        Assert.Null(queue.Position);
+    }
+
     [Fact]
     public void ReviewQueue_PendingReviewWithoutAnyRegisteredExecutor_KeepsTheRegistrationWait()
     {

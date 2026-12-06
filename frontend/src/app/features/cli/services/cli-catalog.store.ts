@@ -43,7 +43,12 @@ export class CliCatalogStore {
    * underlying map.
    */
   modelsFor(cliType: CliType): readonly CliModelInfo[] {
-    return this.entries().get(cliType)?.models ?? [];
+    return this.cachedModelsFor(cliType) ?? [];
+  }
+
+  /** Returns undefined until a catalogue is cached, and an empty list if it contains no models. */
+  cachedModelsFor(cliType: CliType): readonly CliModelInfo[] | undefined {
+    return this.entries().get(cliType)?.models;
   }
 
   /** Returns true when a fresh-enough entry is cached for the given CLI. */

@@ -2,7 +2,9 @@ import { HttpClient } from '@angular/common/http';
 import { DestroyRef, Injectable, effect, inject, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { timer } from 'rxjs';
+import type { GitHubOperationManifest } from './github-operation-manifest';
 import { AuthSessionState } from '../../services/auth.service';
+import type { RunnerCredentialRenewal } from '../../models/runner-credential-renewal';
 
 export interface CredentialInventoryItem {
   id: string;
@@ -23,11 +25,21 @@ export interface CredentialInventoryItem {
   binding?: string | null;
   storageMode?: string | null;
   revocationReceipt?: string | null;
+  lifetimeClass?: 'short-lived' | 'long-lived';
+  holder?: string | null;
+  target?: string | null;
+  createdAt?: string | null;
+  expiry?: string;
+  rotationIntervalDays?: number | null;
+  rotationDueAt?: string | null;
+  rotationPlanSource?: string;
+  renewal?: RunnerCredentialRenewal | null;
 }
 
 export interface CredentialInventory {
   generatedAt: string;
   items: readonly CredentialInventoryItem[];
+  gitHubOperations?: GitHubOperationManifest | null;
 }
 
 @Injectable({ providedIn: 'root' })

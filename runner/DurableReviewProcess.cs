@@ -22,7 +22,11 @@ internal sealed record DetachedReviewSpec(
     string? StateDir = null,
     // AGT-3424: null (spec written by an older daemon) falls back to the
     // worker's environment, like the hang detectors above.
-    int? ReviewAspectParallelism = null);
+    int? ReviewAspectParallelism = null,
+    // AGT-4654: null (spec written by an older daemon) falls back to the
+    // worker's environment, like the aspect parallelism above.
+    int? ReviewToolStepParallelism = null,
+    string? CommandCgroupParent = null);
 
 internal sealed record DetachedReviewIdentity(
     int ProcessId,
@@ -82,8 +86,11 @@ internal sealed class DurableReviewProcess
         Action<string>? log = null)
     {
         var claim = slot.Claim;
-        var spec = BuildSpec(options, claim);
         Directory.CreateDirectory(slot.WorkerDirectory);
+        var writeLog = log ?? (_ => { });
+        var commands = WorkerCgroup.PrepareReviewCommands(
+            slot.WorkerDirectory, WorkerCgroup.IsSupported ? WorkerCgroup.EnsureDelegationRoot(writeLog) : null, writeLog);
+        var spec = BuildSpec(options, claim) with { CommandCgroupParent = commands };
         var specPath = Path.Combine(slot.WorkerDirectory, "review-spec.json");
         File.WriteAllText(specPath, JsonSerializer.Serialize(spec, Json));
         // DP-S3: shadow evidence only; the detached worker keeps the process executor.
@@ -100,12 +107,13 @@ internal sealed class DurableReviewProcess
         // AGT-2866: a review worker carries the same per-slot envelope as a
         // coding worker. The shell wrapper execs, so the pid recorded below is
         // still the worker's pid and the reattachment proofs are unchanged.
-        var launch = WorkerCgroup.Launch(
+        var launch = WorkerCgroup.LaunchWorker(
             managedHost ? "dotnet" : executable,
             managedHost
                 ? [typeof(DurableReviewProcess).Assembly.Location, "--detached-review-worker", specPath]
                 : ["--detached-review-worker", specPath],
-            WorkerCgroup.TryPrepare(options, slot.WorkerDirectory, log ?? (_ => { })));
+            WorkerCgroup.TryPrepare(options, slot.WorkerDirectory, writeLog, claim.PhysicalGrant),
+            slot.WorkerDirectory);
         var start = new ProcessStartInfo
         {
             FileName = launch.FileName,
@@ -115,8 +123,9 @@ internal sealed class DurableReviewProcess
         };
         foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
         ApplyWorkerEnvironment(start.Environment);
-        var process = Process.Start(start)
+        using var process = Process.Start(start)
                       ?? throw new InvalidOperationException("Failed to start detached review worker.");
+        WorkerCgroup.ConfirmWorkerAttachment(process, claim.PhysicalGrant, slot.WorkerDirectory);
         var started = process.StartTime.ToUniversalTime();
         // The daemon launches its own executable, so its release is the worker's
         // release. Stamping it here means an attempt started by this build stays
@@ -127,7 +136,6 @@ internal sealed class DurableReviewProcess
             started,
             RunnerReleaseIdentity.Current,
             RunnerReleaseIdentity.CurrentBinaryPath);
-        process.Dispose();
         return handle;
     }
 
@@ -206,7 +214,8 @@ internal sealed class DurableReviewProcess
             slot.ProcessStartedAtUtc ?? DateTime.MinValue);
 
     public static bool HasCompleted(PersistedReviewSlot slot)
-        => File.Exists(Path.Combine(slot.WorkerDirectory, "review-result.json"));
+        => File.Exists(Path.Combine(slot.WorkerDirectory, "review-result.json"))
+           || WorkContainers.WorkContainerResultSpool.For(slot).IsExported;
 
     public static bool TryRecoverIdentity(
         PersistedReviewSlot slot,
@@ -393,7 +402,8 @@ internal sealed class DurableReviewProcess
             options.ReviewNoCpuProgressSeconds,
             options.ReviewGitCredentialsFile,
             options.StateDir,
-            options.ReviewAspectParallelism);
+            options.ReviewAspectParallelism,
+            options.ReviewToolStepParallelism);
 
     /// <summary>
     /// Options for the detached worker. Everything the workspace needs comes
@@ -428,6 +438,11 @@ internal sealed class DurableReviewProcess
                 ?? RunnerOptions.EnvInt(
                     "RUNNER_REVIEW_ASPECT_PARALLELISM",
                     ReviewAspectFanOut.MaximumParallelism)),
+            ReviewToolStepParallelism = RunnerOptions.NormalizeToolStepParallelism(
+                spec.ReviewToolStepParallelism
+                ?? RunnerOptions.EnvInt(
+                    "RUNNER_REVIEW_TOOL_STEP_PARALLELISM",
+                    RunnerOptions.DefaultReviewToolStepParallelism)),
         };
 
     public static async Task<int> RunWorkerAsync(string specPath, bool shutdownBuildServers = false)
@@ -462,7 +477,7 @@ internal sealed class DurableReviewProcess
         {
             await workspace.AdoptPreparedAsync(CancellationToken.None, relaunched);
             var resume = new DurableReviewProcess(directory, -1, DateTime.MinValue).ReadProgress();
-            var evidence = await workspace.ExecutePlanAsync(
+            var evidence = await WorkerCgroup.RunReviewCommandsAsync(spec.CommandCgroupParent, () => workspace.ExecutePlanAsync(
                 CancellationToken.None,
                 resume,
                 async (progress, _) =>
@@ -471,7 +486,7 @@ internal sealed class DurableReviewProcess
                             Path.Combine(directory, "review-progress.json"),
                             JsonSerializer.Serialize(progress, Json)))
                         throw new ReviewAttemptStateRemovedException();
-                });
+                }));
             result = new DetachedReviewResult(
                 evidence,
                 null,

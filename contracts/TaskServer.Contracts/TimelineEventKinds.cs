@@ -197,6 +197,13 @@ public static class TimelineEventKinds
     /// </summary>
     public const string ReviewSettlementRepairRequired = "review_settlement_repair_required";
     /// <summary>
+    /// AGT-4691: a remote review planned a content aspect (requirement-fit or
+    /// concept-fit) and returned no verdict for it, so it settled as
+    /// retryable review infrastructure instead of Pass. Details carry the
+    /// attempt and the missing aspect.
+    /// </summary>
+    public const string ReviewContentVerdictMissing = "review_content_verdict_missing";
+    /// <summary>
     /// AGT-3076: an operator override accepted a card whose RunAttempt the
     /// attempt authority store no longer holds. Details carry the authority
     /// epoch and the delivery evidence (integration status, ref, SHA, commits)
@@ -376,6 +383,10 @@ public static class TimelineEventKinds
     /// escalated this card without a session-bound orchestrator tick.
     /// </summary>
     public const string AcceptanceRailActed = "acceptance_rail_acted";
+
+    /// <summary>A corrective follow-up linked to the original acceptance receipt.</summary>
+    public const string AcceptanceCorrectionRecorded = "acceptance_correction_recorded";
+
     /// <summary>
     /// AGT-2824: the bounded gate-environment ladder replayed the integration
     /// for an unchanged delivery SHA, reusing its passed review instead of
@@ -502,6 +513,11 @@ public static class TimelineEventKinds
     /// executor, host, subject, and source run.
     /// </summary>
     public const string ReviewAttemptClaimed = "review_attempt_claimed";
+
+    /// <summary>First host refusal before delivery of this review lease.</summary>
+    public const string ReviewClaimDeferred = "review_claim_deferred";
+    public const string ReviewTargetMergeConflict = "review_target_merge_conflict";
+    public const string ReviewClaimPauseScoped = "review_claim_pause_scoped";
     /// <summary>
     /// AGT-2827: a project's build profile or a review pipeline step changed
     /// while this task's ReviewAttempt was still queued (Pending, unclaimed), so

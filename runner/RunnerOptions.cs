@@ -12,11 +12,15 @@ public sealed class RunnerOptions
 {
     public const int ProtocolVersion = AgentStudio.TaskServer.Contracts.TaskServerProtocol.Current;
 
+    internal IReadOnlySet<string> CodexImageTasks { get; private init; } = new HashSet<string>();
+    internal IReadOnlySet<string> CodexWebTasks { get; private init; } = new HashSet<string>();
+
     /// <summary>Central Task Server base URL, e.g. http://127.0.0.1:5030 or the reverse-proxied central URL.</summary>
     public required string ServerUrl { get; init; }
 
     /// <summary>Studio API URL for red-develop containment facts when integration claims use a direct Task Server URL.</summary>
     public string? PostMergeStateUrl { get; init; }
+    public bool PostMergeEnabled { get; init; } = true;
 
     /// <summary>Stable per-runner identity used as the lease owner (fencing is per task, not per pid).</summary>
     public required string RunnerId { get; init; }
@@ -71,6 +75,9 @@ public sealed class RunnerOptions
     /// <summary>Fallback git remote for one-shot runs and the daemon startup capability probe.</summary>
     public string? GitRemote { get; init; }
 
+    /// <summary>One task key selected for the fenced Git-read checkout canary.</summary>
+    public string? WorkContainerGitReadTask { get; init; }
+
     /// <summary>
     /// Optional write-only URL for the daemon startup capability probe and legacy
     /// one-shot runs. Project-scoped clones always use their registry URL for both
@@ -86,6 +93,9 @@ public sealed class RunnerOptions
 
     /// <summary>Directory the runner checks the repo out into on the runner host.</summary>
     public required string WorkDir { get; init; }
+
+    /// <summary>Host-wide ceiling for coding preparation copies, also limited by disk capacity.</summary>
+    public long PreparationCopiesMaxBytes { get; init; } = RunnerPreparationCopies.DefaultMaxBytes;
 
     /// <summary>Combined inactive attempt budget for the review root and its stale sibling.</summary>
     public long ReviewRetentionBytes { get; init; } = ReviewWorkspaceRetention.MaximumRetainedBytes;
@@ -149,6 +159,23 @@ public sealed class RunnerOptions
     /// more attempts on the host.
     /// </summary>
     public int ReviewAspectParallelism { get; init; } = ReviewAspectFanOut.MaximumParallelism;
+
+    /// <summary>
+    /// How many tool steps (build, test, lint) one Remote Review attempt runs at
+    /// the same time when its plan marks them independent
+    /// (<c>RUNNER_REVIEW_TOOL_STEP_PARALLELISM</c>, default 3, AGT-4654). The
+    /// steps share the attempt's test-envelope cores and its leased port range,
+    /// so the effective number is also capped by the envelope's cores and by
+    /// <see cref="ReviewToolStepLanes.MaximumLanes"/>. <c>1</c> restores the
+    /// serial loop and runs every focused test filter on its own.
+    /// </summary>
+    public int ReviewToolStepParallelism { get; init; } = DefaultReviewToolStepParallelism;
+
+    public const int DefaultReviewToolStepParallelism = 3;
+
+    /// <summary>Clamps a configured value to 1 (serial) through <see cref="ReviewToolStepLanes.MaximumLanes"/>.</summary>
+    public static int NormalizeToolStepParallelism(int configured)
+        => Math.Clamp(configured, 1, ReviewToolStepLanes.MaximumLanes);
 
     /// <summary>Durable daemon slot records and detached-worker logs.</summary>
     public string StateDir { get; init; } = "";
@@ -267,6 +294,7 @@ public sealed class RunnerOptions
 
     /// <summary>Hard cap on a single CLI run before the runner gives up and reports a blocked completion.</summary>
     public int RunTimeoutSeconds { get; init; }
+    public int ModelAcceptanceProbeTimeoutSeconds { get; init; } = RunnerModelAcceptanceProbe.DefaultTimeoutSeconds;
 
     /// <summary>
     /// Bootstrap/fallback host slot ceiling. A versioned Task Server persists
@@ -561,6 +589,7 @@ public sealed class RunnerOptions
             Hostname = Val("hostname", "RUNNER_HOSTNAME", Environment.MachineName),
             BackendName = Val("backend-name", "RUNNER_BACKEND_NAME", "remote-runner"),
             Role = Val("role", "RUNNER_ROLE", "coding").Trim().ToLowerInvariant(),
+            PostMergeEnabled = OptOut(Val("post-merge", "RUNNER_POST_MERGE_ENABLED")),
             HostAdapter = OptIn(Val("host-adapter", "RUNNER_HOST_ADAPTER")),
             AuthToken = authToken.Length > 0 ? authToken : null,
             AuthTokenFile = authTokenFile.Length > 0 ? authTokenFile : null,
@@ -570,11 +599,14 @@ public sealed class RunnerOptions
                     ? certificateSha
                     : null,
             GitRemote = Val("git-remote", "RUNNER_GIT_REMOTE").Trim() is { Length: > 0 } gitRemote ? gitRemote : null,
+            WorkContainerGitReadTask = Val("work-container-git-read-task", "RUNNER_WORK_CONTAINER_GIT_READ_TASK")
+                .Trim() is { Length: > 0 } gitReadTask ? gitReadTask : null,
             GitPushRemote = Val("git-push-remote", "RUNNER_GIT_PUSH_REMOTE").Trim() is { Length: > 0 } gitPushRemote ? gitPushRemote : null,
             WorkspaceGitRemote = Val("workspace-git-remote", "RUNNER_WORKSPACE_GIT_REMOTE").Trim() is { Length: > 0 } workspaceRemote ? workspaceRemote : null,
             WorkspaceGitRequiresPush = Val("workspace-git-requires-push", "RUNNER_WORKSPACE_GIT_REQUIRES_PUSH")
                 .Trim().ToLowerInvariant() is "1" or "true",
             WorkDir = Val("workdir", "RUNNER_WORKDIR", Path.Combine(Path.GetTempPath(), "agent-runner-work")),
+            PreparationCopiesMaxBytes = EnvInt("RUNNER_PREPARATION_COPIES_MAX_GB", 20) * 1_000_000_000L,
             ReviewRetentionBytes = (long)EnvInt("RUNNER_REVIEW_RETENTION_GIB", 20) * 1024 * 1024 * 1024,
             ReviewWorkDir = Val(
                 "review-workdir",
@@ -604,6 +636,12 @@ public sealed class RunnerOptions
                 && aspectParallelismValue > 0
                     ? aspectParallelismValue
                     : EnvInt("RUNNER_REVIEW_ASPECT_PARALLELISM", ReviewAspectFanOut.MaximumParallelism)),
+            ReviewToolStepParallelism = NormalizeToolStepParallelism(
+                overrides.TryGetValue("review-tool-step-parallelism", out var toolStepParallelism)
+                && int.TryParse(toolStepParallelism, out var toolStepParallelismValue)
+                && toolStepParallelismValue > 0
+                    ? toolStepParallelismValue
+                    : EnvInt("RUNNER_REVIEW_TOOL_STEP_PARALLELISM", DefaultReviewToolStepParallelism)),
             StateDir = stateDir,
             RequiredCapabilities = Val(
                     "required-capabilities",
@@ -625,6 +663,8 @@ public sealed class RunnerOptions
             BaseBranch = Val("base-branch", "RUNNER_BASE_BRANCH", "main"),
             CliType = Val("cli-type", "RUNNER_CLI_TYPE", CliSelection.ClaudeCli).Trim().ToLowerInvariant(),
             CodexCliBin = Val("codex-cli", "RUNNER_CODEX_CLI_BIN", "codex"),
+            CodexImageTasks = ParseToolTasks(Variable("RUNNER_CODEX_IMAGE_TASKS")),
+            CodexWebTasks = ParseToolTasks(Variable("RUNNER_CODEX_WEB_TASKS")),
             ClaudeCliBin = Val("claude-cli", "RUNNER_CLAUDE_CLI_BIN", "claude"),
             TtlSeconds = overrides.TryGetValue("ttl", out var ttl) && int.TryParse(ttl, out var ttlV) ? ttlV : EnvInt("RUNNER_TTL_SECONDS", 900),
             HeartbeatSeconds = EnvInt("RUNNER_HEARTBEAT_SECONDS", 30),
@@ -635,6 +675,8 @@ public sealed class RunnerOptions
                 ? drainTimeoutValue
                 : EnvInt("RUNNER_DRAIN_TIMEOUT_SECONDS", 3600),
             RunTimeoutSeconds = EnvInt("RUNNER_RUN_TIMEOUT_SECONDS", AgentStudio.TaskServer.Contracts.CodingEmergencyLimit.DefaultSeconds),
+            ModelAcceptanceProbeTimeoutSeconds = Math.Min(600, EnvInt("RUNNER_MODEL_ACCEPTANCE_PROBE_TIMEOUT_SECONDS",
+                RunnerModelAcceptanceProbe.DefaultTimeoutSeconds)),
             HostMaxParallelism = hostMaxParallelism,
             HostCodingSlots = EnvIntAllowingZero("RUNNER_HOST_CODING_SLOTS", hostMaxParallelism),
             HostReviewSlots = EnvIntAllowingZero("RUNNER_HOST_REVIEW_SLOTS", hostMaxParallelism),
@@ -750,6 +792,11 @@ public sealed class RunnerOptions
         var taskKey = positional ?? (overrides.TryGetValue("task", out var tk) ? tk : null);
         return (options, string.IsNullOrWhiteSpace(taskKey) ? null : taskKey.Trim(), once, help);
     }
+
+    private static IReadOnlySet<string> ParseToolTasks(string? value)
+        => (value ?? string.Empty)
+            .Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     internal static string ReadAuthTokenFile(string path)
         => ReadOwnerOnlySecretFile(path, "RUNNER_AUTH_TOKEN_FILE");

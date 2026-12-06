@@ -1,6 +1,7 @@
 extern alias Runner;
 
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using AgentStudio.Deploy;
 using AgentStudio.Pipeline;
@@ -9,11 +10,13 @@ using AgentStudio.Security;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Tasks;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
 
@@ -23,6 +26,107 @@ public sealed class TestQuarantineEndpointsTests : IDisposable
 {
     private readonly string _root = Path.Combine(Path.GetTempPath(), "quarantine-endpoints-" + Guid.NewGuid().ToString("N"));
     private readonly FakeTimeProvider _clock = new(new DateTimeOffset(2026, 11, 26, 12, 0, 0, TimeSpan.Zero));
+
+    [Fact]
+    public async Task Networked_runner_is_project_bound_and_still_needs_lifecycle_evidence()
+    {
+        using var factory = new TestHostFactory().WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Test");
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+            { ["TaskRepository"] = _root, ["Security:Profile"] = "networked", ["AllowedHosts"] = "studio.test" }));
+            builder.ConfigureTestServices(services =>
+            {
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.Replace(ServiceDescriptor.Singleton(new PostMergeRunStore(Path.Combine(_root, "post-merge"))));
+                services.Replace(ServiceDescriptor.Singleton<TimeProvider>(_clock));
+                services.Replace(ServiceDescriptor.Singleton(sp => new PostMergeIncidentService(
+                    sp.GetRequiredService<PostMergeRunStore>(), sp.GetRequiredService<TaskMutationService>(),
+                    sp.GetRequiredService<TaskScannerService>(), sp.GetRequiredService<TaskStateMachine>(),
+                    _clock, sp.GetRequiredService<ILogger<PostMergeIncidentService>>(),
+                    sp.GetRequiredService<TestQuarantineStore>(), containsRepair: (_, _, _) => true)));
+            });
+        });
+        var services = factory.Services;
+        var registry = services.GetRequiredService<ProjectRegistry>();
+        var store = services.GetRequiredService<TestQuarantineStore>();
+        var runs = services.GetRequiredService<PostMergeRunStore>();
+        var security = services.GetRequiredService<AccessSecurityStore>();
+        var now = _clock.GetUtcNow();
+        var (one, entry) = Seed("alpha");
+        var (two, foreignEntry) = Seed("beta");
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://studio.test") });
+        UseRunner("bound", [RunnerScopes.Claim, RunnerScopes.Completion]);
+        var allowed = $"/api/projects/{one.ShortCode}/test-quarantines";
+        var foreign = $"/api/projects/{two.Id}/test-quarantines";
+        var foreignState = JsonContentSnapshot(store.Read(two.Id));
+        var foreignRuns = JsonContentSnapshot(runs.Read(two.Id));
+        var lift = new LiftTestQuarantineRequest(["first", "second"]);
+        var start = new StartTestQuarantineRequest(entry.Test, entry.Card, entry.Kind, entry.IncidentFingerprint);
+        var foreignStart = new StartTestQuarantineRequest(foreignEntry.Test, foreignEntry.Card, foreignEntry.Kind,
+            foreignEntry.IncidentFingerprint, RunId: "first");
+
+        using (var response = await client.GetAsync(foreign))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await client.PostAsJsonAsync(foreign + "/start", foreignStart))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await client.PostAsync($"{foreign}/{foreignEntry.Id}/renew", null))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await client.PostAsJsonAsync($"{foreign}/{foreignEntry.Id}/lift", lift))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        Assert.Equal(foreignState, JsonContentSnapshot(store.Read(two.Id)));
+        Assert.Equal(foreignRuns, JsonContentSnapshot(runs.Read(two.Id)));
+
+        Assert.Equal(entry.Id, Assert.Single((await client.GetFromJsonAsync<ProjectTestQuarantine[]>(allowed))!).Id);
+        UseRunner("claim-only", [RunnerScopes.Claim]);
+        using (var response = await client.PostAsJsonAsync($"{allowed}/{entry.Id}/lift", lift))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        UseRunner("completion-only", [RunnerScopes.Completion]);
+        using (var response = await client.GetAsync(allowed))
+            Assert.Equal(HttpStatusCode.Forbidden, response.StatusCode);
+        using (var response = await client.PostAsJsonAsync(allowed + "/start", start))
+            Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using (var response = await client.PostAsync($"{allowed}/{entry.Id}/renew", null))
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        using (var response = await client.PostAsJsonAsync($"{allowed}/{entry.Id}/lift", new LiftTestQuarantineRequest(["second"])))
+            Assert.Equal(HttpStatusCode.Conflict, response.StatusCode);
+        Assert.Null(Assert.Single(store.Read(one.Id).Entries).LiftedAtUtc);
+        using (var response = await client.PostAsJsonAsync($"{allowed}/{entry.Id}/lift", lift))
+            response.EnsureSuccessStatusCode();
+        Assert.Equal(lift.EvidenceRunIds, Assert.Single(store.Read(one.Id).Entries).LiftEvidence);
+
+        void UseRunner(string name, string[] scopes)
+        {
+            var credential = security.EnrollRunner(security.CreateEnrollment(
+                new RunnerEnrollmentRequest(name, scopes, null, null, [one.Id])).Code);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential.Secret);
+        }
+
+        (ProjectRecord Project, ProjectTestQuarantine Entry) Seed(string name)
+        {
+            var path = Path.Combine(_root, name);
+            Directory.CreateDirectory(path);
+            var project = registry.EnsureProjectForStorage(path, name, DefaultWorkspace.Id, _clock);
+            var expires = now.AddDays(1);
+            var entry = store.Start(project.Id, new("held-test", "Tests.Flaky", "repair", DateOnly.FromDateTime(expires.UtcDateTime),
+                null, null, "held", "owner", now, expires, "fingerprint", [], []), []);
+            foreach (var (id, tip, finished) in new[] { ("first", new string('a', 40), now), ("second", new string('b', 40), now.AddMinutes(1)) })
+            {
+                var running = new PostMergeRunRecord(id, name, "window", tip, null, null, null, 1,
+                    ["test"], [], "running", finished, null);
+                Assert.NotNull(runs.Record(project.Id, running));
+                Assert.NotNull(runs.Record(project.Id, running with
+                {
+                    Status = "green", FinishedAtUtc = finished, Verdicts = [new("test", 0, false)],
+                    TestVerdicts = [new(entry.Test, "suite", "routine",
+                        [new(PostMergeRunPhases.Initial, PostMergeTestResults.Pass, null, tip)], PostMergeClassificationHints.Flaky)],
+                }));
+            }
+            return (project, entry);
+        }
+
+        static string JsonContentSnapshot<T>(T state) => System.Text.Json.JsonSerializer.Serialize(state);
+    }
 
     [Fact]
     [Trait("Category", "MachineBound")]

@@ -10,6 +10,22 @@ namespace AgentStudio.Tests;
 
 public sealed class BoardCardSummaryTests(ITestOutputHelper output)
 {
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Explain the completed work.")]
+    public void Completed_summary_is_identical_for_live_and_restored_cards(string? summary)
+    {
+        var job = Fixture() with { State = TaskStates.Completed, Summary = summary };
+        var live = BoardCardSummary.SerializeCompleted(job);
+        var restored = BoardCardSummary.SerializeCompleted(BoardCardSummary.Serialize(job));
+        Assert.Equal(live, restored);
+        using var json = JsonDocument.Parse(live);
+        Assert.True(json.RootElement.GetProperty("completedSummary").GetBoolean());
+        Assert.Equal(summary, json.RootElement.TryGetProperty("summary", out var text) ? text.GetString() : null);
+        Assert.False(json.RootElement.TryGetProperty("commitSummary", out _));
+        Assert.False(json.RootElement.TryGetProperty("executionLocation", out _));
+    }
+
     [Fact]
     public void Representative_card_stays_within_two_kilobytes_and_excludes_detail()
     {

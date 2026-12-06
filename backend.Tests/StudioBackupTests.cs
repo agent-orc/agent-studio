@@ -12,6 +12,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 using Xunit;
+using Xunit.Abstractions;
 
 namespace AgentStudio.Tests;
 
@@ -21,7 +22,7 @@ namespace AgentStudio.Tests;
 /// off-host copy through a fake target, the stale warning, and a restore onto
 /// an empty fake host.
 /// </summary>
-public sealed class StudioBackupTests : IDisposable
+public sealed class StudioBackupTests(ITestOutputHelper output) : IDisposable
 {
     private static readonly DateTimeOffset Start = new(2026, 11, 9, 6, 0, 0, TimeSpan.Zero);
     private readonly BackupFixture _fixture = new();
@@ -403,14 +404,107 @@ public sealed class StudioBackupTests : IDisposable
         }
 
         Assert.Equal(created.AsEnumerable().Reverse().Take(2), service.List().Select(record => record.Id));
-        Assert.False(File.Exists(_fixture.Catalog.ArchivePath(created[0])));
-        Assert.False(File.Exists(_fixture.Catalog.ChecksumPath(created[0])));
+        AssertLocalArchives([created[2], created[1]], [created[0]]);
 
-        var (matched, removed) = service.ApplyRetention(1, dryRun: true, "test");
-        Assert.Equal((1, 0), (matched, removed));
-        Assert.Equal(2, service.List().Count);
-        Assert.Equal((1, 1), service.ApplyRetention(1, dryRun: false, "test"));
-        Assert.Equal(created[2], Assert.Single(service.List()).Id);
+        Assert.Equal(new(1, 0, 1, 1, null), service.ApplyRetention(1, dryRun: true, "test"));
+        AssertLocalArchives([created[2], created[1]], [created[0]]);
+        Assert.Equal(new(1, 1, 1, 1, null), service.ApplyRetention(1, dryRun: false, "test"));
+        AssertLocalArchives([created[2]], [created[0], created[1]]);
+    }
+
+    [Fact]
+    public async Task Retention_preserves_the_verified_restore_point_until_a_newer_archive_verifies()
+    {
+        Directory.CreateDirectory(_fixture.OffHost);
+        var service = _fixture.Service(_clock, new DirectoryBackupTarget(_fixture.OffHost), retention: 1);
+        var catalog = _fixture.Catalog;
+
+        await service.RunDueAsync(CancellationToken.None);
+        var a = Assert.Single(catalog.List());
+        Assert.Equal("verified", a.Verification?.Outcome);
+        output.WriteLine($"A={a.Id}");
+
+        _clock.Advance(service.Options.Interval);
+        await service.RunDueAsync(CancellationToken.None);
+        var b = catalog.List()[0];
+        output.WriteLine($"B={b.Id}");
+        Assert.Null(b.Verification);
+        AssertLocalArchives([b.Id, a.Id], []);
+
+        File.AppendAllText(catalog.ArchivePath(b.Id), "corrupt");
+        Assert.Equal("failed", (await service.VerifyAsync(b.Id, "test", CancellationToken.None)).Outcome);
+        Assert.Equal(new(0, 0, 1, 2, a.Id), service.ApplyRetention(1, dryRun: true, "test"));
+        Assert.Equal(new(0, 0, 1, 2, a.Id), service.ApplyRetention(1, dryRun: false, "test"));
+        AssertLocalArchives([b.Id, a.Id], []);
+
+        _clock.Advance(service.Options.Interval);
+        var c = await service.CreateAsync("test", CancellationToken.None);
+        output.WriteLine($"C={c.Id}");
+        Assert.Null(catalog.Find(c.Id)?.Verification);
+        AssertLocalArchives([c.Id, a.Id], [b.Id]);
+        Assert.Equal(new(0, 0, 1, 2, a.Id), service.ApplyRetention(1, dryRun: true, "test"));
+        Assert.Equal(new(0, 0, 1, 2, a.Id), service.ApplyRetention(1, dryRun: false, "test"));
+        AssertLocalArchives([c.Id, a.Id], [b.Id]);
+
+        Assert.Equal("verified", (await service.VerifyAsync(c.Id, "test", CancellationToken.None)).Outcome);
+        Assert.Equal(new(1, 0, 1, 1, null), service.ApplyRetention(1, dryRun: true, "test"));
+        AssertLocalArchives([c.Id, a.Id], [b.Id]);
+        Assert.Equal(new(1, 1, 1, 1, null), service.ApplyRetention(1, dryRun: false, "test"));
+        AssertLocalArchives([c.Id], [b.Id, a.Id]);
+
+        foreach (var record in new[] { a, b, c })
+        {
+            Assert.True(File.Exists(Path.Combine(_fixture.OffHost, record.FileName)));
+            Assert.True(File.Exists(Path.Combine(_fixture.OffHost, record.FileName + ".sha256")));
+        }
+    }
+
+    [Fact]
+    public void Manual_retention_keeps_only_the_newest_present_verified_archive_outside_the_window()
+    {
+        var catalog = _fixture.Catalog;
+        var service = _fixture.Service(_clock, null, retention: 1);
+        var verified = new BackupVerificationRecord(Start.AddHours(1).ToString("O"), "verified", "", 1);
+        var older = Record("studio-backup-older", Start) with
+        {
+            Verification = verified with { At = Start.AddHours(2).ToString("O") },
+        };
+        var fallback = Record("studio-backup-fallback", Start.AddMinutes(1)) with { Verification = verified };
+        var missing = Record("studio-backup-missing", Start.AddMinutes(2)) with { Verification = verified };
+        var unverified = Record("studio-backup-unverified", Start.AddMinutes(3));
+        var newest = Record("studio-backup-newest", Start.AddMinutes(4));
+        catalog.EnsureCreated();
+        foreach (var record in new[] { older, fallback, missing, unverified, newest })
+        {
+            if (record != missing) File.WriteAllText(catalog.ArchivePath(record.Id), "");
+            catalog.WriteChecksum(record);
+            catalog.Save(record);
+        }
+        var unrelated = Path.Combine(catalog.Directory, "unrelated.txt");
+        File.WriteAllText(unrelated, "leave in place");
+
+        Assert.Equal(new(2, 0, 1, 2, fallback.Id), service.ApplyRetention(null, dryRun: true, "test"));
+        AssertLocalArchives([newest.Id, unverified.Id, fallback.Id, older.Id], []);
+        Assert.Equal(new(2, 2, 1, 2, fallback.Id), service.ApplyRetention(null, dryRun: false, "test"));
+        AssertLocalArchives([newest.Id, fallback.Id], [unverified.Id, older.Id]);
+        Assert.True(File.Exists(catalog.ChecksumPath(missing.Id)));
+        Assert.True(File.Exists(Path.Combine(catalog.Directory, missing.Id + ".json")));
+        Assert.Equal("leave in place", File.ReadAllText(unrelated));
+    }
+
+    private void AssertLocalArchives(string[] retained, string[] deleted)
+    {
+        var catalog = _fixture.Catalog;
+        var actual = catalog.List().Select(record => record.Id).ToArray();
+        output.WriteLine($"Retained IDs [{string.Join(", ", actual)}]");
+        Assert.Equal(retained, actual);
+        foreach (var id in retained.Concat(deleted))
+        {
+            var exists = retained.Contains(id);
+            Assert.Equal(exists, File.Exists(catalog.ArchivePath(id)));
+            Assert.Equal(exists, File.Exists(catalog.ChecksumPath(id)));
+            Assert.Equal(exists, File.Exists(Path.Combine(catalog.Directory, id + ".json")));
+        }
     }
 
     [Fact]

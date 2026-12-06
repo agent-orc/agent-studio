@@ -111,6 +111,9 @@ public sealed class MonolithOrchestrationApplier(
                 candidate.ProjectName == occurrence.Run.ProjectId
                 && (candidate.Id == occurrence.Run.TaskId || candidate.TaskKey == occurrence.Run.TaskId));
         if (task is null) throw new OrchestrationSourceStateMismatchException(null);
+        var deliverySettlement = RemoteDeliverySettlementStore.Read(task.FolderPath);
+        if (!RemoteDeliverySettlementStore.MatchesAttempt(deliverySettlement, occurrence.AuthorityAttemptId))
+            deliverySettlement = null;
         if (occurrence.Run.CurrentStage == OrchestrationStage.OperatorSweep)
         {
             await ApplySweepAsync(task, occurrence, completion, ct);
@@ -133,7 +136,26 @@ public sealed class MonolithOrchestrationApplier(
         if (decision?.Action is TransitionAction.AcceptAndIntegrate or TransitionAction.DegradeWithFollowUp
             && HandedToAgentRound(task, occurrence, firstPass: null))
         {
-            SettleAgentRoundHandoff(task, occurrence);
+            SettleAgentRoundHandoff(task, occurrence, deliverySettlement);
+            return;
+        }
+        if (decision?.Action == TransitionAction.IntegrationConflictRound)
+        {
+            var review = authority.GetReview(occurrence.AuthorityAttemptId)
+                ?? throw new InvalidDataException("The review that reported the conflict was not found.");
+            var entry = RemoteReviewSettlementJournal.Read(task.FolderPath, review.AttemptId).Entry
+                ?? throw new InvalidDataException("The review conflict settlement was not found.");
+            await services.GetRequiredService<ReviewTargetMergeConflictHandoff>()
+                .ApplyAsync(task, review, entry, () => true, ct);
+            task = scanner.FindJob(task.Id, task.WatchPath) ?? task;
+            if (!ReviewTargetMergeConflictHandoff.WasHandled(timeline.ReadAll(task.FolderPath), review.AttemptId))
+            {
+                if (task.State != occurrence.ExpectedSourceState)
+                    throw new OrchestrationSourceStateMismatchException(task.State);
+                throw new OrchestrationApplicationRefusedException("The review conflict handoff lost its delivery generation.");
+            }
+            EngineDecisionWaitMarker.Clear(task.FolderPath, occurrence.Run.RunId);
+            scanner.PublishCoreFromKnownFolder(task.FolderPath);
             return;
         }
         if (task.State != occurrence.ExpectedSourceState && !priorEngineMove)
@@ -221,23 +243,24 @@ public sealed class MonolithOrchestrationApplier(
         }
         if (decision?.Action == TransitionAction.DegradeWithFollowUp)
             EnsureLinkedFollowUp(task, occurrence, decision);
-        if (decision?.Action is TransitionAction.AcceptAndIntegrate
-            or TransitionAction.DegradeWithFollowUp)
+        if (decision is not null && MonolithTransitionAdapter.RemoteDeliveryEngineAdmits(decision.Action))
         {
             var review = authority.GetReview(occurrence.AuthorityAttemptId)
                 ?? throw new InvalidOperationException("The reviewed attempt was not found.");
+            if (authority.GetTaskProjection(review.TaskKey).CurrentReviewAttempt?.AttemptId != review.AttemptId)
+                throw new OrchestrationApplicationRefusedException("A successor review generation owns this task.");
             var project = settings.Get(task.ProjectName);
             var subject = ReviewSubjectStore.Read(task.FolderPath);
             var request = new RemoteDeliveryIntegrationRequest(task.ProjectName, task.Id,
                 task.FolderPath, task.WatchPath,
                 TaskIntegrationBranch.Resolve(task, project.IntegrationBranch),
                 project.IntegrationStrategy, PipelineTypes.Resolve(task),
-                subject?.CompletedAtUtc ?? DateTimeOffset.UtcNow,
+                subject?.CompletedAtUtc ?? new DateTimeOffset(review.TerminalAt ?? occurrence.Run.CreatedAt),
                 review.AttemptId, review.Subject.ExpectedResultSha);
             var journal = RemoteDeliverySettlementStore.Read(task.FolderPath);
             if (journal?.ReviewAttemptId != review.AttemptId)
             {
-                RemoteDeliverySettlementStore.Write(task.FolderPath,
+                deliverySettlement = RemoteDeliverySettlementStore.TryWrite(task.FolderPath, journal,
                     new RemoteDeliverySettlementRecord
                     {
                         TaskKey = review.TaskKey,
@@ -255,25 +278,40 @@ public sealed class MonolithOrchestrationApplier(
                         RecordedAtUtc = DateTimeOffset.UtcNow,
                     });
             }
-            var settlement = RemoteDeliverySettlementStore.Read(task.FolderPath);
+            else deliverySettlement = journal;
+            var settlement = deliverySettlement;
+            if (!RemoteDeliverySettlementStore.MatchesAttempt(settlement, review.AttemptId))
+                throw new OrchestrationApplicationRefusedException("The delivery settlement changed during engine application.");
             // AGT-3883: develop already carries this delivery, for example as a
             // net-change publication after develop moved on. Integrating it
             // again would publish a second, empty net change.
             if (settlement?.Stage < RemoteDeliverySettlementStage.IntegrationSettled
+                && !integration.HoldsDelivery(request.Project, request.JobId)
                 && services.GetService<TaskIntegrationStatusService>()?.BuildLookup([task])
                     .Values.FirstOrDefault()?.Status == IntegrationStatuses.Integrated)
-                RemoteDeliverySettlementStore.RecordIntegration(task.FolderPath,
-                    nameof(MergeIntoIntegrationOutcome.AlreadyMerged), null);
+            {
+                deliverySettlement = RemoteDeliverySettlementStore.RecordIntegration(task.FolderPath,
+                    settlement, nameof(MergeIntoIntegrationOutcome.AlreadyMerged), null);
+                if (deliverySettlement is null)
+                    throw new OrchestrationApplicationRefusedException("The delivery settlement changed during integration.");
+            }
             else if (settlement?.Stage < RemoteDeliverySettlementStage.IntegrationSettled)
             {
                 // A retry the stranding watchdog reopened must not get the
                 // failed result of the same delivery back from the replay cache.
-                var result = await integration.EnqueueAsync(request,
-                    discardCompletedReplay: settlement.DiscardCompletedReplay);
+                request = AutoReviewDeliveryResumeService.BuildIntegrationRequest(task, settlement, review,
+                    settings, monolithOwned: false);
+                var result = await WaitForIntegrationAsync(integration.EnqueueAsync(request,
+                    discardReplayCompletedBefore: settlement.DiscardCompletedReplay ? settlement.RecordedAtUtc : null),
+                    time, ct);
                 // The integration can move the card, an agent round to Ready,
                 // and its folder with it; read the card it left.
                 scanner.InvalidateCache();
                 task = scanner.FindJob(task.Id, task.WatchPath) ?? task;
+                deliverySettlement = RemoteDeliverySettlementStore.RecordIntegration(task.FolderPath,
+                    settlement, result.Outcome.ToString(), RemoteDeliveryParkReason.For(result));
+                if (deliverySettlement is null)
+                    throw new OrchestrationApplicationRefusedException("The delivery settlement changed during integration.");
                 var reviewInputs = services.GetRequiredService<ReviewInputDecisionGateway>();
                 if (reviewInputs.EngineDecides
                     && result.AutomaticRecoveryBudgetUsed is { } used
@@ -301,12 +339,9 @@ public sealed class MonolithOrchestrationApplier(
                         signal));
                     EngineDecisionWaitMarker.Write(task.FolderPath, pending.RunId);
                 }
-                RemoteDeliverySettlementStore.Advance(task.FolderPath,
-                    RemoteDeliverySettlementStage.IntegrationSettled,
-                    result.Outcome.ToString(), RemoteDeliveryParkReason.For(result));
                 if (HandedToAgentRound(task, occurrence, result))
                 {
-                    SettleAgentRoundHandoff(task, occurrence);
+                    SettleAgentRoundHandoff(task, occurrence, deliverySettlement);
                     return;
                 }
             }
@@ -328,6 +363,19 @@ public sealed class MonolithOrchestrationApplier(
                 DateTime.UtcNow);
             if (baseRecord is not null && !ContinuationBaseStore.Save(task.FolderPath, baseRecord))
                 throw new IOException("The reviewed continuation base could not be saved.");
+        }
+        var structuredFindingRound = decision?.Action == TransitionAction.FindingRound
+            && decision.Findings.Any(finding => ReviewFindingIdentity.IsId(finding.FindingId));
+        if (structuredFindingRound && task.State == occurrence.ExpectedSourceState)
+        {
+            var entry = RemoteReviewSettlementJournal.Read(task.FolderPath, occurrence.AuthorityAttemptId).Entry
+                ?? throw new IOException("The settled review for the finding round could not be read.");
+            var followUp = ReviewFindingRoundPrompt.Build(decision!.Findings, entry.AttemptId,
+                decision.ContinuationBase is not null);
+            RemoteReviewContinuationProjection.PrepareFindingRound(task, entry.AttemptId, followUp,
+                decision.Findings.Select(item => item.Aspect).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
+                entry.Report, settings.Get(task.ProjectName).MaxReviewConcernRounds,
+                services.GetRequiredService<ILogger<MonolithOrchestrationApplier>>());
         }
         if (task.State == occurrence.ExpectedSourceState)
         {
@@ -387,6 +435,10 @@ public sealed class MonolithOrchestrationApplier(
         else if (task.State != target)
             throw new OrchestrationSourceStateMismatchException(task.State);
 
+        if (deliverySettlement is not null && task.State != TaskStates.AutoReview)
+            RemoteDeliverySettlementStore.Advance(task.FolderPath,
+                deliverySettlement, RemoteDeliverySettlementStage.LaneSettled);
+
         if (target == TaskStates.HumanReview
             && HasPayloadProperty(occurrence.Run.PayloadJson, "reviewOutcome"))
         {
@@ -445,8 +497,8 @@ public sealed class MonolithOrchestrationApplier(
             }
         }
 
-        if (decision?.Action is TransitionAction.FindingRound or TransitionAction.ConcernRound
-            or TransitionAction.ReturnToReady)
+        if (!structuredFindingRound && decision?.Action is
+            (TransitionAction.FindingRound or TransitionAction.ConcernRound or TransitionAction.ReturnToReady))
         {
             var marker = $"<!-- engine-decision:{occurrence.Run.RunId} -->";
             var promptPath = Path.Combine(task.FolderPath, "prompt.md");
@@ -491,6 +543,18 @@ public sealed class MonolithOrchestrationApplier(
         scanner.PublishCoreFromKnownFolder(task.FolderPath);
     }
 
+    internal static async Task<MergeIntoIntegrationResult> WaitForIntegrationAsync(
+        Task<MergeIntoIntegrationResult> result, TimeProvider time, CancellationToken ct)
+    {
+        using var budget = new CancellationTokenSource(MonolithOrchestrationStore.IntegrationWaitBudget, time);
+        using var wait = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
+        try { return await result.WaitAsync(wait.Token); }
+        catch (OperationCanceledException) when (budget.IsCancellationRequested && !ct.IsCancellationRequested)
+        {
+            throw new OrchestrationIntegrationPendingException();
+        }
+    }
+
     private bool HandedToAgentRound(AgentStudio.Shared.TaskInfo task, MonolithOrchestrationOccurrence occurrence,
         AgentStudio.Git.MergeIntoIntegrationResult? firstPass)
         => authority.GetReview(occurrence.AuthorityAttemptId) is { } review
@@ -502,9 +566,10 @@ public sealed class MonolithOrchestrationApplier(
     /// journal settles and the wait marker clears, as at a review-input handoff.
     /// </summary>
     private void SettleAgentRoundHandoff(AgentStudio.Shared.TaskInfo task,
-        MonolithOrchestrationOccurrence occurrence)
+        MonolithOrchestrationOccurrence occurrence, RemoteDeliverySettlementRecord? settlement)
     {
-        RemoteDeliverySettlementStore.Advance(task.FolderPath, RemoteDeliverySettlementStage.LaneSettled);
+        if (settlement is not null)
+            RemoteDeliverySettlementStore.Advance(task.FolderPath, settlement, RemoteDeliverySettlementStage.LaneSettled);
         EngineDecisionWaitMarker.Clear(task.FolderPath, occurrence.Run.RunId);
         scanner.InvalidateCache();
     }
@@ -591,6 +656,8 @@ public sealed class MonolithOrchestrationApplier(
                 {
                     ["orchestrationRunId"] = occurrence.Run.RunId,
                     ["followUpTaskKey"] = followUpKey,
+                    ["reviewAttemptId"] = occurrence.AuthorityAttemptId,
+                    ["reason"] = decision.Reason,
                 }))
             throw new IOException("The engine follow-up routing receipt could not be written.");
     }
@@ -606,6 +673,15 @@ public sealed class MonolithOrchestrationApplier(
             throw new InvalidDataException("Engine sweep decision is missing.");
         var decision = element.Deserialize<OperatorSweepDecision>(Json)
             ?? throw new InvalidDataException("Engine sweep decision is invalid.");
+        if (decision.Action == OperatorSweepAction.Act && payload.Sweep == OperatorSweepKinds.FixRounds
+            && task.State == TaskStates.HumanReview && payload.ReviewAttemptId is { } reviewAttemptId
+            && payload.Trigger is { } fixTrigger
+            && OperatorSweepTriggers.ReadReviewBudgetReason(timeline.ReadAll(task.FolderPath), reviewAttemptId)
+                is { } budgetReason)
+        {
+            decision = MonolithTransitionAdapter.Sweep(payload.Sweep,
+                fixTrigger with { ReviewBudgetReason = budgetReason }, payload.Guard);
+        }
         if (decision.Action == OperatorSweepAction.Act)
         {
             var trigger = payload.Trigger

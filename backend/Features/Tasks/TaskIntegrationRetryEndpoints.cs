@@ -5,10 +5,9 @@ namespace AgentStudio.Tasks;
 
 /// <summary>
 /// Operator action for a delivery whose integration failed on the gate
-/// environment (AGT-2824), on a server checkout that now exists (AGT-3810), or
-/// on a refused concept Dossier placement (AGT-3964). It replays the integration of the unchanged delivery SHA and reuses the
-/// review that already passed for it, so recovering from a broken gate host
-/// or a missing checkout no longer costs a coding run or a review round.
+/// environment, inconclusive merge-gate evidence, a server checkout that now
+/// exists, or a refused concept Dossier placement. It replays the integration
+/// of the unchanged delivery SHA and reuses the review that already passed.
 /// </summary>
 public static class TaskIntegrationRetryEndpoints
 {
@@ -65,6 +64,9 @@ public static class TaskIntegrationRetryEndpoints
                     deliverySha = result.DeliverySha,
                     integrationBranch = result.IntegrationBranch,
                     reviewReused = true,
+                    latestAttempt = result.LatestAttempt,
+                    admissionReceipt = result.AdmissionReceipt,
+                    replayState = result.ReplayState,
                 }),
                 GateEnvironmentRetryStatus.AlreadyRunning => Results.Conflict(new
                 {
@@ -73,6 +75,8 @@ public static class TaskIntegrationRetryEndpoints
                     code = result.Code,
                     comparedDeliverySha = result.ComparedDeliverySha,
                     latestAttempt = result.LatestAttempt,
+                    admissionReceipt = result.AdmissionReceipt,
+                    replayState = result.ReplayState,
                 }),
                 GateEnvironmentRetryStatus.NoPassedReview => Results.Conflict(new
                 {
@@ -82,6 +86,8 @@ public static class TaskIntegrationRetryEndpoints
                     deliverySha = result.DeliverySha,
                     comparedDeliverySha = result.ComparedDeliverySha,
                     latestAttempt = result.LatestAttempt,
+                    admissionReceipt = result.AdmissionReceipt,
+                    replayState = result.ReplayState,
                 }),
                 _ => Results.Conflict(new
                 {
@@ -89,8 +95,12 @@ public static class TaskIntegrationRetryEndpoints
                     status = "not-applicable",
                     code = result.Code,
                     state = job.State,
+                    repairTaskKey = result.RepairTaskKey,
+                    repairTaskState = result.RepairTaskState,
                     comparedDeliverySha = result.ComparedDeliverySha,
                     latestAttempt = result.LatestAttempt,
+                    admissionReceipt = result.AdmissionReceipt,
+                    replayState = result.ReplayState,
                 }),
             };
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue);

@@ -67,6 +67,56 @@ public sealed class DurableLeaseAuthorityTests
     }
 
     [Fact]
+    public void Handoff_lease_written_before_the_authority_file_keeps_its_deadline()
+    {
+        using var temp = new TempDirectory();
+        var now = new DateTime(2026, 9, 27, 8, 0, 0, DateTimeKind.Utc);
+        var interval = TimeSpan.FromSeconds(15);
+        _ = DurableLeaseAuthority.Open(temp.Path, now.AddMinutes(1), interval, initiallyConfirmed: true, () => now);
+        var handoff = now.AddMinutes(3);
+
+        var restored = DurableLeaseAuthority.Open(temp.Path, handoff, interval, initiallyConfirmed: false,
+            () => now, honorHandoffRenewal: true);
+
+        Assert.Equal(handoff - interval, restored.StopBeforeUtc);
+        Assert.False(restored.ReplayAllowed);
+    }
+
+    [Fact]
+    public async Task Container_recovery_never_confirms_an_unreachable_or_superseded_lease()
+    {
+        using var temp = new TempDirectory();
+        var now = new DateTime(2026, 9, 27, 8, 0, 0, DateTimeKind.Utc);
+        var options = Options(temp.Path);
+        var lease = Lease(now, now.AddMinutes(5)) with { AttemptId = "container-attempt", AuthorityEpoch = 4 };
+        var authority = DurableLeaseAuthority.Open(temp.Path, lease.ExpiresAt, TimeSpan.FromMinutes(1),
+            initiallyConfirmed: false, () => now);
+        var calls = 0;
+        var handler = new CapturingRenewHandler(lease with { AuthorityEpoch = 5 }, () =>
+        {
+            if (++calls == 1) throw new HttpRequestException("Temporary loss of Task Server connectivity");
+        });
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
+        using var client = new TaskServerClient(http, options.RunnerId);
+        using var stop = new CancellationTokenSource();
+        var heartbeat = new LeaseHeartbeat(client, options, lease, _ => { }, (delay, _) =>
+        {
+            Assert.Equal("uncertain", authority.Snapshot.State);
+            Assert.False(authority.ReplayAllowed);
+            now += delay;
+            return Task.CompletedTask;
+        }, authority: authority, utcNow: () => now);
+
+        await heartbeat.RunAsync(stop, CancellationToken.None, exactContainerAuthority: true);
+
+        Assert.Equal(2, calls);
+        Assert.True(heartbeat.LeaseLost);
+        Assert.True(stop.IsCancellationRequested);
+        Assert.False(authority.ReplayAllowed);
+        Assert.Equal("rejected", authority.Snapshot.State);
+    }
+
+    [Fact]
     public async Task Controlled_time_keeps_the_generation_alive_for_ten_minutes_and_stops_before_expiry()
     {
         using var temp = new TempDirectory();

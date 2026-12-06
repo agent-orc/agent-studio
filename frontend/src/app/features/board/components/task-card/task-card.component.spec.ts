@@ -4,12 +4,14 @@ import { vi } from 'vitest';
 import { provideHttpClient } from '@angular/common/http';
 import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { provideRouter } from '@angular/router';
-import { provideZonelessChangeDetection } from '@angular/core';
+import { provideZonelessChangeDetection, signal } from '@angular/core';
+import { NowTickService } from '../../../../services/now-tick.service';
 import { TaskCardComponent } from './task-card.component';
 import { MODEL_IDS } from '../../../cli';
 import { ProviderAuthStatusService } from '../../../remote-hosts';
 import { TaskService } from '../../../../services/task.service';
 import { AuthService } from '../../../../services/auth.service';
+import { ErrorDialogService } from '../../../../services/error-dialog.service';
 import { BoardMutationsService } from '../../state/board-mutations.service';
 import { LaneCollapseService } from '../../state/lane-collapse.service';
 import { MOVE_BOTTOM_ID, MOVE_PREFIX, MOVE_TOP_ID } from './task-card-view-model';
@@ -46,6 +48,23 @@ import {
  * stable across template tweaks.
  */
 describe('TaskCardComponent (smoke)', () => {
+  it('renders a summary as plain text and omits the row for older cards', async () => {
+    await TestBed.configureTestingModule({
+      imports: [TaskCardComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const fixture = TestBed.createComponent(TaskCardComponent);
+    fixture.componentRef.setInput('job', makeJob({ summary: 'Include **review evidence**.' }));
+    fixture.detectChanges();
+    const host = fixture.nativeElement as HTMLElement;
+    const text = host.querySelector('[data-testid="task-card-summary"]');
+    expect(text?.textContent).toBe('Include **review evidence**.');
+    expect(text?.children.length).toBe(0);
+    fixture.componentRef.setInput('job', makeJob());
+    fixture.detectChanges();
+    expect(host.querySelector('[data-testid="task-card-summary"]')).toBeNull();
+  });
+
   it('shows creator display names to a signed-in viewer', async () => {
     await TestBed.configureTestingModule({
       imports: [TaskCardComponent],
@@ -352,7 +371,8 @@ describe('TaskCardComponent (smoke)', () => {
     const host = fixture.nativeElement.querySelector('[data-testid="task-card"]') as HTMLElement | null;
     expect(host).not.toBeNull();
     expect(findCssDeclaration('.task-card', 'border')).toContain('1px solid color-mix');
-    expect(findCssDeclaration('.task-card[data-task-type', '--task-card-type-color')).toContain('248,113,113');
+    expect(findCssDeclarationWithSelectorParts(['.task-card[data-task-type', 'bug'], '--task-card-type-color'))
+      .toBe('var(--studio-status-danger)');
     expect(hasExplicitCssDeclaration('.task-card', 'border-left')).toBe(false);
     expect(hasExplicitCssDeclaration('.task-card__progress', 'height')).toBe(false);
     expect(findCssDeclaration('.task-card', '--task-card-ring')).toBe('0 0 0 1px var(--studio-card-state-border)');
@@ -1138,32 +1158,130 @@ describe('TaskCardComponent (smoke)', () => {
 
   // ── Canonical execution-location badge ─────────────────────────────────
 
-  it('renders a remote runner badge next to the CLI badge for a leased run', async () => {
-    const fixture = await renderCard(makeJob({
-      state: '3-progress',
-      execution: {
-        jobId: 'task-1', taskKey: 'test::task-1', processId: 4242,
-        startedAt: '2026-07-09T10:00:00Z', status: 'running',
-        exitCode: null, durationSeconds: null, model: 'claude-sonnet-4.5', runOutcome: null,
-      },
-      executionLocation: {
-        state: 'remote-running', executionKind: 'remote', runnerId: 'agent-runner-01',
-        clientId: 'runner-client-01', hostDisplayName: 'linux-host', configuredRunnerId: 'agent-runner-02',
-        startedAt: '2026-07-09T10:00:00Z', lastHeartbeat: '2026-07-09T10:01:00Z',
-        lastActivityAt: '2026-07-09T10:01:02Z', processId: 4242, sessionId: 'session-remote',
-        branch: 'task/AGT-2158', worktreePath: '/worktrees/AGT-2158',
-        connectionState: 'connected', leaseState: 'active',
-        trustReason: 'The task server holds the fenced run lease.',
-      },
-    }));
+  it('AGT-4223: shows one dispatch-plan line with its position and retires it at the deadline without a new payload', async () => {
+    const now = signal(Date.parse('2026-11-27T10:00:00Z'));
+    TestBed.overrideProvider(NowTickService, { useValue: { now } });
+    const job = makeJob({
+      state: '2-ready',
+      waitingReason: 'dispatch rule: plan slot: waits for AGT-9 until 2026-11-27 10:05:00Z.',
+      dispatchPlanPosition: 4,
+      pickupHold: { classification: 'satisfiable-soon', mechanism: 'dispatch-plan', reason: 'plan slot',
+        sinceUtc: '2026-11-27T09:00:00Z', expiresAtUtc: '2026-11-27T10:05:00Z', unsatisfiable: false, resolutions: [] },
+    });
+    const fixture = await renderCard(job);
+    const card = fixture.nativeElement as HTMLElement;
+    expect(card.querySelectorAll('[data-testid="dispatch-plan-position"]').length).toBe(1);
+    expect(card.querySelectorAll('[data-testid="card-waiting-reason"]').length).toBe(1);
+    expect(card.textContent?.match(/dispatch rule: plan slot/g)?.length).toBe(1);
 
-    const pill = fixture.nativeElement.querySelector('[data-testid="execution-location-badge"]') as HTMLElement | null;
-    expect(pill).not.toBeNull();
-    expect(pill?.getAttribute('data-execution-state')).toBe('remote-running');
-    // AGT-4034: the status line names the host, so the badge does not repeat it.
-    expect(pill?.textContent).toContain('Host');
-    expect(pill?.textContent).not.toContain('agent-runner-01');
+    now.set(Date.parse('2026-11-27T10:06:00Z'));
+    fixture.detectChanges();
+    expect(card.querySelector('[data-testid="card-waiting-reason"]')?.textContent).toContain('awaiting refresh');
+    expect(card.textContent).not.toContain('dispatch rule: plan slot');
+    expect(card.querySelector('[data-testid="dispatch-plan-position"]')).toBeNull();
+    fixture.destroy();
   });
+
+  it('keeps the remote Manual pickup action when the server supplies a waiting reason', async () => {
+    const waitingReason = 'Auto-pickup is off; switch the project to auto to let its runner claim the card.';
+    const manual = makeJob({
+      state: '2-ready',
+      waitingReason,
+      executionLocation: {
+        state: 'no-active-execution', executionKind: 'none',
+        configuredRunnerId: 'coding-runner', hostDisplayName: 'coding-runner',
+      },
+      liveStatus: {
+        attempt: 1, nextSteps: [],
+        queue: { kind: 'runner', position: 1, reasonCode: 'manual-mode', reason: waitingReason },
+      },
+    });
+    const fixture = await renderCard(manual);
+    const card = fixture.nativeElement as HTMLElement;
+    const button = card.querySelector<HTMLButtonElement>('[data-testid="task-live-switch-auto"]');
+    expect(button?.textContent?.trim()).toBe('Switch to Auto');
+    expect(card.querySelector('[data-testid="task-live-headline"]')?.textContent)
+      .toContain('Pickup is Manual: switch to Auto to let coding-runner claim it');
+    expect(card.querySelector('[data-testid="card-waiting-reason"]')).toBeNull();
+    expect(card.querySelector('[data-testid="task-live-detail"]')).toBeNull();
+
+    const refresh = vi.spyOn(TestBed.inject(TaskService), 'refresh').mockReturnValue(undefined);
+    const http = TestBed.inject(HttpTestingController);
+    button!.click();
+    fixture.detectChanges();
+    const request = http.expectOne({ method: 'PUT', url: '/api/runner/Test/mode' });
+    expect(request.request.body).toEqual({ mode: 'auto-continuous' });
+    expect(button!.disabled).toBe(true);
+    expect(button!.textContent?.trim()).toBe('Switching…');
+
+    fixture.componentRef.setInput('job', { ...manual, waitingReason: null });
+    fixture.detectChanges();
+    expect(card.querySelector('[data-testid="task-live-switch-auto"]')).toBe(button);
+    expect(button!.disabled).toBe(true);
+
+    request.flush({ error: 'Pickup mode change refused.' }, { status: 409, statusText: 'Conflict' });
+    fixture.detectChanges();
+    expect(button!.disabled).toBe(false);
+    expect(button!.textContent?.trim()).toBe('Switch to Auto');
+    expect(refresh).not.toHaveBeenCalled();
+    expect(TestBed.inject(ErrorDialogService).activeError()).toMatchObject({
+      title: 'Failed to enable auto-pickup', message: 'Pickup mode change refused.',
+    });
+
+    button!.click();
+    http.expectOne({ method: 'PUT', url: '/api/runner/Test/mode' }).flush({});
+    fixture.detectChanges();
+    expect(button!.disabled).toBe(false);
+    expect(refresh).toHaveBeenCalledWith(true);
+
+    fixture.componentRef.setInput('job', {
+      ...manual, waitingReason: null,
+      liveStatus: { attempt: 1, nextSteps: [], queue: { kind: 'runner', position: 1 } },
+    });
+    fixture.detectChanges();
+    expect(card.querySelector('[data-testid="task-live-status"]')).toBeNull();
+    expect(card.querySelector('[data-testid="card-waiting-reason"]')).toBeNull();
+  });
+
+  for (const projection of ['absent', 'null', 'populated', 'active-step'] as const) {
+    it(`names the leased host exactly once with ${projection} live status`, async () => {
+      const fixture = await renderCard(makeJob({
+        state: '3-progress',
+        liveStatus: projection === 'absent' ? undefined : projection === 'null' ? null : {
+          attempt: 1, nextSteps: [], queue: null, latestEventAt: null,
+          activeStep: projection === 'active-step' ? {
+            stepId: 'core', kind: 'core', displayName: 'Implementation',
+            startedAt: '2026-07-09T10:00:00Z', cliType: 'codex', model: null,
+          } : null,
+        },
+        execution: {
+          jobId: 'task-1', taskKey: 'test::task-1', processId: 4242,
+          startedAt: '2026-07-09T10:00:00Z', status: 'running',
+          exitCode: null, durationSeconds: null, model: 'claude-sonnet-4.5', runOutcome: null,
+        },
+        executionLocation: {
+          state: 'remote-running', executionKind: 'remote', runnerId: 'runner_d9a38223247c41e4bab44778397c0794',
+          clientId: 'runner-client-01', hostDisplayName: 'linux-host', configuredRunnerId: 'agent-runner-02',
+          startedAt: '2026-07-09T10:00:00Z', lastHeartbeat: '2026-07-09T10:01:00Z',
+          lastActivityAt: '2026-07-09T10:01:02Z', processId: 4242, sessionId: 'session-remote',
+          branch: 'task/AGT-2158', worktreePath: '/worktrees/AGT-2158',
+          connectionState: 'connected', leaseState: 'active',
+          trustReason: 'The task server holds the fenced run lease.',
+        },
+      }));
+
+      await fixture.whenStable();
+      const pill = fixture.nativeElement.querySelector('[data-testid="execution-location-badge"]') as HTMLElement | null;
+      expect(pill).not.toBeNull();
+      expect(pill?.getAttribute('data-execution-state')).toBe('remote-running');
+      const hasStatus = projection === 'populated' || projection === 'active-step';
+      expect(pill?.textContent).toContain(hasStatus ? 'Host' : 'Host · linux-host');
+      expect(pill?.textContent?.includes('linux-host')).toBe(!hasStatus);
+      expect(fixture.nativeElement.textContent.match(/linux-host/g)?.length ?? 0).toBe(1);
+      expect(fixture.nativeElement.querySelector('[data-testid="task-live-status"]') !== null).toBe(hasStatus);
+      fixture.destroy();
+    });
+  }
 
   it('treats a live remote lease as running when no local execution exists', async () => {
     const acquiredAt = new Date().toISOString();
@@ -1521,6 +1639,49 @@ describe('buildTokenBubble', () => {
       'GPT-5 Codex',
       'Claude Haiku 4.5',
     ]);
+  });
+
+  it('keeps a run that ended without usage visible as an unpriced marker (AGT-4660)', () => {
+    const marker = {
+      ts: '2026-11-29T14:34:23Z',
+      model: 'gpt-6.2-sol',
+      participantId: 'agent:remote-runner:run_1',
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadTokens: 0,
+      cacheCreationTokens: 0,
+      estimatedApiCostUsd: 0,
+      modelPriced: false,
+      unpricedReason: 'no-usage-reported',
+    };
+    const onlyMarker = buildTokenBubble({
+      calls: 1, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0,
+      totalTokens: 0, estimatedApiCostUsd: 0, allModelsPriced: false,
+      lastModel: null, lastUpdate: '2026-11-29T14:34:23Z', entries: [marker],
+    });
+    expect(onlyMarker).not.toBeNull();
+    expect(onlyMarker?.costLine).toBe('no usage reported');
+    expect(onlyMarker?.costTooltip).toContain('Incomplete: 1 run without price.');
+    expect(onlyMarker?.entries[0].costLabel).toBe('no usage reported (no-usage-reported)');
+
+    const mixed = buildTokenBubble({
+      calls: 2, inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheCreationTokens: 0,
+      totalTokens: 1100, estimatedApiCostUsd: 0.5, allModelsPriced: false,
+      lastModel: 'GPT-6.2 Sol', lastUpdate: '2026-11-29T15:00:00Z',
+      entries: [marker, {
+        ts: '2026-11-29T15:00:00Z', model: 'gpt-6.2-sol', participantId: 'agent:remote-runner:run_2:usage:turn:1',
+        inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, cacheCreationTokens: 0,
+        estimatedApiCostUsd: 0.5, modelPriced: true,
+      }],
+    });
+    expect(mixed?.costTooltip).toContain('Incomplete: 1 run without price.');
+  });
+
+  it('still hides the bubble for an empty, fully priced summary', () => {
+    expect(buildTokenBubble({
+      calls: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheCreationTokens: 0,
+      totalTokens: 0, allModelsPriced: true, lastModel: null, lastUpdate: null, entries: [],
+    })).toBeNull();
   });
 });
 

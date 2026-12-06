@@ -1,18 +1,102 @@
 # Networked installation deploy
 
-`deploy/networked/deploy.sh` drives one server-first release window. It builds
-API, web, engine, agent-host, and gate-worker artifacts from one full Git commit
-in parallel. The repository-owned [`host_adapter.py`](../../../deploy/networked/host_adapter.py)
+`deploy/networked/deploy.sh` drives one server-first release window. It uses
+the approved API and web image digests and builds engine, agent-host, and gate-worker
+artifacts from the same full Git commit in parallel. The repository-owned [`host_adapter.py`](../../../deploy/networked/host_adapter.py)
 performs the artifact build, SSH transfer, host switch, health checks, and
 rollback. It sends [`remote_host.py`](../../../deploy/networked/remote_host.py)
-over SSH for each host action; no adapter is installed on the hosts. This
-implements the OP-6 Dossier's server-first, no-blocker-override option.
+over SSH for each host action. The deploy snapshots the adapter, its local
+dependencies, and its remote helper and records their SHA-256 digests in the
+journal. Manual rollback records its own binding. This implements the OP-6 Dossier's
+server-first order and the fleet operator Dossier's typed deploy proof (FO-D7 B).
+
+## Serving generation
+
+The networked monolith can transfer writer custody between API releases on the
+same Docker host. Install the current Compose file and first stage releases
+that both support serving generations. To enroll an existing installation,
+set `STUDIO_SERVING_GENERATION=1` in its Compose environment before the next
+networked deploy. The switch verifies the candidate and prepares its replacement container
+while the previous API serves. The first managed owner starts after the
+previous API exits. Enrollment is permanent
+for that workspace. Keep `workspace/.serving-authority/` and its lock file on
+the same local filesystem and bind them into every serving container through
+the existing workspace mount. Preserve them across restarts and replacement.
+
+The switch and rollback both boot the pinned API image in verification mode.
+That container has no network, mounts workspace and local state read-only, and
+runs only the authority readers. The probe checks the serving format, attempt
+snapshot, journal replay and archive schemas, and repository fence history.
+The current owner can continue serving during the probe. After it exits, the
+new API obtains the exclusive process lock, rechecks the formats and publishes
+the next generation before startup repairs, HTTP admissions or schedulers can
+run. Health checks confirm the reported generation. Restarts use the installed
+release and generation. Rollback verifies the earlier image against current
+state and activates it at a higher generation. Images without this contract
+cannot take custody of an enrolled workspace.
+
+The lock has no expiry. When the former API is unreachable, restore access to
+the Docker host and confirm the container has exited before transferring
+custody. A stopped or partitioned owner that still holds the lock blocks the
+transfer. The per-attempt and repository fences remain in place. New owners
+replay pending work from the existing attempt journal, integration phase and
+push markers.
+
+## Traffic switch behind the stable edge
+
+The stable edge routes API, hub, federation and health requests directly to
+the API. It routes the shell and static assets to the frontend. The Compose
+replacement creates the new API container before stopping the old writer.
+The adapter gives shutdown 10 seconds, waits up to 60 seconds for container
+health, and caps the entire API command at 75 seconds. The frontend stays up
+until the API passes that check. The edge retries failed dials for up to 85
+seconds on each route, independently, inside the 100 second Cloudflare origin
+deadline. Caddy retries a write only when it could not connect to the API.
+SignalR clients reconnect after the old API closes its streams.
+
+A replacement that misses the health window fails the deploy. Requests can
+still fail if the API remains unavailable beyond the edge retry window.
+Install the current `compose.yaml` and Caddyfiles of
+[`deploy/compose/monolith-networked/`](../../../deploy/compose/monolith-networked/).
+Pin Caddy 2.11.2 or newer in `STUDIO_EDGE_DIGEST` and recreate `edge` once
+before using this switch. The adapter checks the running edge version and
+reads the active routing configuration over Caddy's loopback admin endpoint.
+Later switches leave the edge running.
+
+After the Compose configuration passes validation, the adapter prepares an
+isolated snapshot under `<STUDIO_DATA_DIR>/web-assets/snapshots/`. It seeds
+the snapshot from the current frontend's mounted manifests, then checks the
+running and candidate bundles. Shared asset URLs must have identical bytes
+across both bundles and the retained releases. A conflict rejects the switch
+before either container is replaced. Give changed static assets new names.
+If the running bundle already conflicts with a legacy retained manifest, the
+adapter reports the conflicting path for the operator to resolve.
+
+Only the replacement frontend mounts the new snapshot at `/srv/retained`.
+It can serve the static files for the newest three retained releases,
+including lazy chunks needed by open tabs. `index.html` comes from the
+serving image. When the adapter publishes the candidate mount, it also records
+the prior mount in the server environment. A retry or rollback after a failed
+replacement seeds from that prior mount, even if the failed container already
+uses the candidate mount. The adapter clears the recorded path and removes
+obsolete snapshots after the replacement frontend passes its health check.
+Legacy `web-assets/files` and `web-assets/releases` remain readable for the
+first switch.
+
+To measure what clients saw, add an `availability_probe` command to the
+manifest `commands`: one argv that exits 0 when the public read path answers,
+for example a `curl -fsS` call with the operator's access credential. Set
+`availabilityIntervalSeconds` (0.2 to 30, default 1). The deploy runs it
+continuously across `server_switch` and `server_health`, and across the server
+rollback, and writes `externalAvailability` (samples, failures, longest
+failure) beside `hostConvergence` (switch start to confirmed health) into the
+journal. Report both on the [deploy record](../deploy-records.md).
 
 ## Private manifest
 
 Copy [`manifest.example.json`](../../../deploy/networked/manifest.example.json)
-to a private, owner-only path outside the checkout. Fill in the operator
-checkout, artifact directory, image repositories, host SSH targets, paths,
+to a private, owner-only path outside the checkout. Fill in the installation's
+`targetEnvironment`, operator checkout, artifact directory, image repositories, host SSH targets, paths,
 Compose project names and service names, and the site-specific command arrays. Use
 the names from the running containers' `com.docker.compose.project` labels for
 `composeProject` and `engineComposeProject`. Do not copy a guessed project name
@@ -37,8 +121,12 @@ contains `OrchestratorApi.dll`; the coding archive is staged into the existing
 `agent-runner-deploy` incoming directory, then the installed helper performs
 its guarded promotion and service restart. Buildx, Docker registry access,
 `dotnet`, `git`, `ssh`, `scp`, and `studio-op` must be available where the
-command runs. Remote hosts need Python 3, plus their existing Docker, Compose,
-service, and release tools.
+command runs. Remote hosts need a Python 3 with the tarfile data extraction
+filter (standard in 3.12 and available in earlier patched versions), plus
+their existing Docker, Compose, service, and release tools. The SSH bootstrap
+checks the filter and helper digest before executing the helper. The journal
+records the interpreter and effective helper digest returned by each
+successful SSH helper invocation.
 The coding SSH account must own the helper's incoming directory and have its
 documented sudo grant for `agent-runner-deploy`; other SSH accounts need write
 access to the configured environment and release paths and permission to run
@@ -68,6 +156,14 @@ scripts:
   an output marker. Every command must succeed and emit its marker before
   admission resumes. Execute the probes under the account that owns that
   model's credential.
+- Coding `services` lists the native systemd units the host runs. It defaults
+  to `["agent-runner.service", "agent-runner-review.service"]`, so manifests
+  without the field keep today's behaviour. A coding-only host whose review
+  work runs in separate containers declares `["agent-runner.service"]`:
+  install then runs the helper's plain promotion instead of
+  `--restart-review-drain`, and health and rollback check and restart only the
+  declared units. `agent-runner.service` is always required. Multiple coding
+  hosts are installed, checked, and rolled back one by one.
 - Coding and review hosts list `drainClients`: every runner identity the host
   runs, as shown on the Execution Hosts page (for example the coding runner and
   each review container). The deploy drains them first and resumes each one
@@ -94,7 +190,7 @@ pinned `ORCHESTRATOR_ENGINE_IMAGE_REF`. The review Compose file must read
 `REVIEW_IMAGE_REF` for every service named in `reviewServices`. Its pinned
 `reviewBaseImage` must contain the runner runtime, Node/npm, the review tools,
 and an `agent` runtime user. The repository-owned `review_dockerfile()` in
-`deploy/networked/remote_host.py` installs Codex 0.166.0 and Claude 2.1.305 as
+`deploy/networked/remote_host.py` installs Codex 0.172.0 and Claude 2.1.332 as
 root, verifies the versions, then returns to `agent`. These pins participate in
 the build-plan digest; an old base cannot silently retain old CLIs. The adapter
 copies the checked agent-host publish output into the review image, records a
@@ -113,52 +209,279 @@ role reports the image it runs; set `Release__ReviewImages__<hostId>` on the
 server to the expected `imageRef` from the deploy journal to show it next to the
 running one.
 
-## Run
+## Release startup preflight
+
+Before every release switch, stage the exact candidate API image on the target
+server and use its registry digest with the startup preflight from the installed
+stack directory.
 
 ```sh
-commit=$(git rev-parse develop)
-manifest=/private/networked-deploy.json
-journal=/private/deploy-$(date -u +%Y%m%dT%H%M%SZ).json
+sudo ./preflight-start.sh "${api_image##*@}" 240
+```
+
+Install `preflight-start.sh` and `studio-copy.py` from the release's
+`deploy/compose/monolith-networked/` directory. The tool starts the pinned API on
+a copy-on-write view of the production workspace, projects and home data, with
+disposable writes and no network beyond loopback. It prints the image reference,
+then the final health result and elapsed seconds after cleanup. Keep the exit
+status and digest of the private tool log. See the [preflight configuration and
+exit statuses](../studio-host-tools.md#release-preflight).
+
+## Prepare and approve one plan
+
+The operator persona can prepare the request and observe the outcome. The
+installation operator supplies the human confirmation from the private account
+that holds the deployment SSH access. Keep the manifest, plan, approval, and
+journal outside the persona's write scope.
+
+Capture the exact live release identities with the read-only snapshot command.
+
+```sh
+umask 077
+bash deploy/networked/deploy.sh snapshot "$commit" --manifest "$manifest" > "$snapshot"
+```
+
+Use the snapshot's `manifestSha256`, `environment` and `liveIdentities` in the
+operator request JSON. Set `requestId` to the operator request reference,
+`rollbackCommit` to the captured server commit, and `candidate` to an object
+with `commit`, `apiImage` and `webImage`. Both images must use immutable
+registry digests from the exact candidate build. Set `healthDeadlineSeconds`
+between 1 and 600 and record the expected `runnerMode`.
+
+The `verification` receipt carries `commit`, `checkedAtUtc`, `planDigest`,
+`logDigest`, `source` and `outcome`. The `preflight` receipt carries
+`environment`, `hostId`, the full `candidate` object, `checkedAtUtc`,
+`logDigest`, `source`, `result`, `seconds` and `exitCode`. Use lowercase
+SHA-256 digests, UTC timestamps, and `source: "observed"` for actual receipts.
+The coordinator requires a passed clean verification and an exit-zero healthy
+startup preflight from the target server, each no older than two hours. An
+unavailable upstream tool can supply a typed fixture with `source: "fixture"`
+for review. Fixture evidence keeps the live switch closed.
+
+```sh
+studio-op deploy plan --target-version "$commit" --operator-request "$request" --json > "$plan"
+sha256sum "$plan"
+```
+
+Review the plan ID, request ID, expiry, server-first steps, and evidence gaps.
+From the private operator account, write the approval JSON with the reviewed
+digest as `planSha256`, `switch: true`, and an explicit `rollback` boolean.
+Set `rollback: true` only if you approve restoring that captured server release
+after a failed switch. Keep the plan and approval files mode 0600. A normal
+`studio-op deploy plan` without evidence remains available for planning.
+
+## Switch and observe
+
+```sh
 bash deploy/networked/deploy.sh deploy "$commit" --manifest "$manifest" --journal "$journal" --dry-run
-bash deploy/networked/deploy.sh deploy "$commit" --manifest "$manifest" --journal "$journal"
+bash deploy/networked/deploy.sh deploy "$commit" --manifest "$manifest" --journal "$journal" \
+  --plan-file "$plan" --approval "$approval"
 ```
 
-Dry run validates the manifest and prints the plan without invoking a build,
-SSH, API, or journal command. The live run refuses an existing journal. It
-creates the first snapshot in that new journal from the containers already
-running under the configured Compose project labels. No earlier deploy journal
-or gate setting is needed. Missing or empty gate values in the old API are
-recorded as null for rollback.
-The live run first drains every `drainClients` identity through
-`studio-op host drain`, then waits for a quiet point: OP-6 preflight clear, no
-review running on a drained host, no batch in its first or last minutes, and no
-pending push. A missed deadline resumes the drained identities and stops before
-the plan. The same quiet rule is checked again after server admission closes
-and immediately before the server switch. Each host is resumed with
-`studio-op host resume` once its own update is verified. The server
-health check observes the running image revision before the engine and hosts
-change. The plan must
-stay within its expiry. Every step writes start/end UTC times, duration,
-status, and failure text into one owner-only JSON journal. The `steps` array
-supplies the deploy duration table. Keep the journal for recovery.
+The live run starts with a fresh journal, or continues a journal whose artifact
+retry completed. In the default quiet-point procedure it rechecks the approved live identities, drains the listed
+runner identities, waits for a quiet point, then checks pending pushes,
+publishing, active commits, integration gates, drain and review
+occupancy after server drain and immediately before the switch. The server lock
+fences activation against the captured release. Within the fixed deadline, the
+health reply must confirm the same switch owner, both pinned images and the
+candidate commit. A healthy reply for a different identity ends promotion.
+Engine and runner changes begin only after candidate readiness. An idle review
+host is counted as rolled after recreation and verification.
+
+If the switch fails, an approved rollback can restore the captured server after
+the fixed deadline and within the original plan window. The adapter checks
+ownership again under the same lock before replacing the environment. If another
+switch owns the server, it stops. To retry an unconfirmed restore or give
+separate approval to that exact rollback, use the same plan and journal.
 
 ```sh
-bash deploy/networked/deploy.sh rollback "$commit" --manifest "$manifest" --journal "$journal" --dry-run
-bash deploy/networked/deploy.sh rollback "$commit" --manifest "$manifest" --journal "$journal"
+bash deploy/networked/deploy.sh rollback "$commit" --manifest "$manifest" --journal "$journal" \
+  --plan-file "$plan" --approval "$approval"
 ```
 
-Rollback rechecks preflight and work state, drains admission, and restores only
-hosts whose release-changing step was reached, in review, coding, engine,
-server, gate order. It resumes every drained runner identity at the end. It restores the captured API/web image digests, engine image ref,
-gate SSH host, worker path, and agent-host release. Review replacement again requires an idle
-observation. The host adapter verifies the resulting health before reporting a
-restore. For a server container started from a tag, the snapshot resolves the
-tag's repository digest only while it still names the running image, then
-falls back to the running image ID. It records the image ID before any switch. Rollback
-pulls the captured digest and checks that the restored container has the same
-image ID. If Docker cannot resolve a unique repository digest, the deploy
-stops at snapshot. If the release changed on-disk formats, use the installation's backup
-restore procedure before a downgrade.
+The failed-switch recovery leaves admission drained and records any staged gate
+worker. Inspect the journal before reopening admission through the installation
+controls. A confirmed server switch followed by a host failure produces a
+partial rollout. Its recovery remains with the authorized operator.
+
+The journal includes a `deployRecord` object for the existing
+[deploy record consumer](../deploy-records.md), including duration, observed host
+versions, rollback state and fleet recovery. A manifest can supply an optional
+read-only `recovery_observation` command returning `source`, `commit`,
+`checkedAtUtc`, `runnerMode`, `strategy`, `dispatchRejections`, `reattachments`,
+`firstClaims`, current `hostVersions` keyed by manifest host ID, and a nullable
+`firstPostMergeReceipt` with `id`, `commit` and
+`checkedAtUtc`. Claims and reattachments are lists of receipt IDs. The observer
+checks the candidate identity and freshness and reports missing observations as
+pending or unverified. Run `observe` later against a completed rollout to refresh
+this record.
+
+```sh
+bash deploy/networked/deploy.sh observe "$commit" --manifest "$manifest" --journal "$journal"
+```
+
+
+### Rolling worker generations
+
+AGT-4549 implements the AGT-4527 D5 recommendation. Enable it for a known
+compatible release pair with `workerRollout` in the operator-owned manifest.
+The exact approval includes the manifest digest. Confirm the previous workers
+can claim, renew and settle against the candidate Task Server and decision
+plane. This includes any worker binary retained because its host has no
+capacity. The old and candidate hosts must already support role barriers.
+The API must use a serving authority initialized before this deployment.
+
+The regular preflight and fenced server switch still apply. The coordinator
+verifies the live previous worker slots before the switch. It then starts spare
+slots with admission closed, checks their exact revision and role acknowledgements,
+opens them, and closes admission on the corresponding previous slots. A claim
+already in flight at closure belongs to the previous slot. Its existing
+identity, fence and attempt resources stay with that slot through completion.
+The coordinator retires a previous slot after every role in it acknowledges
+zero outstanding work. Other slots can advance while a role drains.
+
+Use the same SSH target and rollout state directory for entries sharing a
+physical host. Use distinct slots with independent service units or Compose
+projects, runner and client identities, provider CLI homes and writable state
+directories. Keep both versions installed for the duration of the procedure.
+Point each control at the role's own `RUNNER_STATE_DIR`. For the engine, mount
+its control directory read-write and set `ENGINE_CONTROL_DIRECTORY` to that
+mount inside the container. A slot may host multiple roles when its start and
+stop commands operate on exactly those roles.
+
+Add this policy to the manifest. Each configured gate, engine, coding and
+review host needs a `workerGenerations` object. Include the `post` role on the
+host that provides it. This example shows a coding host with a post adapter.
+Use the full old and new release SHAs and the actual local command paths.
+
+```json
+{
+  "workerRollout": {
+    "previousServerCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "candidateCommit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "canarySeconds": 120,
+    "deadlineSeconds": 3600,
+    "pollSeconds": 10
+  },
+  "workerGenerations": {
+    "stateDirectory": "/var/lib/agent-host/rollout",
+    "capacity": ["/usr/local/libexec/studio-slot-capacity", "green"],
+    "previous": {
+      "id": "blue",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "controls": {
+        "coding": "/var/lib/agent-host/blue/coding",
+        "post": "/var/lib/agent-host/blue/post"
+      },
+      "health": ["/usr/local/libexec/studio-slot-health", "blue"],
+      "stop": ["/usr/local/libexec/studio-slot-stop", "blue"]
+    },
+    "candidate": {
+      "id": "green",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "controls": {
+        "coding": "/var/lib/agent-host/green/coding",
+        "post": "/var/lib/agent-host/green/post"
+      },
+      "start": ["/usr/local/libexec/studio-slot-start", "green"],
+      "health": ["/usr/local/libexec/studio-slot-health", "green"],
+      "stop": ["/usr/local/libexec/studio-slot-stop", "green"]
+    }
+  }
+}
+```
+
+Put `workerGenerations` inside the host record. Keep the existing manifest
+commands and add:
+
+```json
+"worker_roll": ["python3", "{adapter}", "--config", "{manifest}",
+                "worker-roll", "{host_id}", "{worker_rollout}", "{agent_host_ref}"]
+```
+
+The host commands are installation-owned argv arrays. Setup must provide these
+behaviors before enabling the policy.
+
+- **Capacity** reports `{"available":true}` only when the combined generations
+  fit the host's runtime and work-container allocations. It runs under the
+  shared host lock. Account for other slot reservations on the same host.
+- **Start** idempotently reserves the capacity and starts the exact installed
+  `STUDIO_WORKER_RELEASE` or pinned `STUDIO_ENGINE_IMAGE`. For supervised
+  adapters, call the candidate binary's `host-agent prepare-role` for each
+  role before starting its supervisor. This command requires the standby
+  marker that the deploy adapter has already installed. Leave that marker in
+  place. Use a generation-specific supervisor configuration and state directory.
+- **Health** observes the revision, process or container health and authority
+  compatibility for the requested slot. It returns an object with boolean
+  `healthy` and `compatible`, the observed full `commit`, the observed slot ID
+  as `generation`, and the sorted `roles` array. The commands receive
+  `STUDIO_WORKER_GENERATION` and `STUDIO_WORKER_COMMIT` as expected inputs.
+  The deploy helper also requires live standby acknowledgements from each
+  candidate role before opening admission.
+- **Stop** idempotently stops only the named slot and releases its capacity
+  reservation. The deploy adapter invokes it after a closed canary fails, or
+  after the previous roles acknowledge their work. Keep role state directories
+  and immutable attempt resources available to their owners.
+
+A host lacking capacity records `deferred` with its previous admission open.
+A canary that fails before admission opens records `rejected` and leaves the
+previous slot serving. If candidate health drops after opening and before
+retirement, the helper restores previous admission before it drains the
+candidate. The journal and deploy record contain per-role progress. When the
+convergence deadline passes, the journal retains the last observation and any
+unretired slot retains ownership of its attempts.
+
+Continue a partial rollout after freeing capacity or restoring reachability.
+Use the original manifest and journal. If the approval expired, use a fresh
+plan and approval for the same manifest, candidate and original fleet
+identities. The live server must still prove ownership of the same switch.
+
+```bash
+bash deploy/networked/deploy.sh resume-workers "$commit" --manifest "$manifest" \
+  --journal "$journal" --plan-file "$plan" --approval "$approval"
+```
+
+
+## Retry one artifact build
+
+FO-D7 option B allows a single retry of one failed engine, agent-host or
+gate-worker build. It is off by default. An installation can opt in with an
+`artifactRetry` manifest object containing `directory`, `workspace`, `project`,
+`host` (the registered build host), and `inputFiles` (absolute paths to the
+external build inputs such as package-source and builder configuration files).
+Use the repository-owned build commands and a dedicated mode-0700 directory on
+a local Linux filesystem. Point the backend's `OperatorArtifactRetry:Directory`
+at the same directory under the same trusted account. Keep this directory out of
+persona write access. Name the journal using the lowercase SHA-256 of the UTF-8
+request ID, followed by `.json`.
+
+The journal offers a retry only after exactly one build returns affirmative
+apt download transport evidence in a bounded log. It records the failure log
+digest, build duration, commit, committed VERSION, recipe and input digests.
+The other artifacts keep their original receipts. The coordinator compares the
+original manifest, verified plan, build tools, environment and declared input
+files before using the permission. It builds from the same commit using
+request-scoped staging references.
+
+Use a prospective `fleet.deploy` case with the request ID as
+`subjectGeneration` and the build host in the frozen facts. Use the journal's
+`artifactRetry.arguments` in advice for `operator-artifact.retry`. The Owner
+must qualify and enable the `artifact-retry` family for that scope and use the
+[OP-06 permit flow](../../system/contracts/orchestration-decisions.md#operator-family-admission-agt-4293)
+to issue a short-lived build permission.
+
+```sh
+bash deploy/networked/deploy.sh retry-build "$commit" --manifest "$manifest" --journal "$journal"
+```
+
+This command spends the permission in the journal before starting the builder
+and returns after recording the second result. If the result is unknown after
+a crash, the journal closes the retry without launching another build. Use
+`--cancel-retry` before the build starts to cancel an unused permission. The
+journal and staging references stay available for existing retention. To
+proceed with rollout after a successful retry, run the ordinary deploy command
+with the same journal, plan and human approval, within the original plan window.
 
 Run fake-host checks without contacting an installation:
 

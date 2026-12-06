@@ -19,6 +19,7 @@ import {
   RELEASE_2,
   RELEASE_3,
 } from '../../src/app/features/project-detail/testing/deploy-fixtures';
+import { FLOW_FIXTURE_NOW, flowHealthFixture } from '../../src/app/features/flow-health/testing/flow-health.fixtures';
 import { healthResponse } from '../../src/testing/environment-health';
 
 /**
@@ -921,6 +922,36 @@ test.describe('Project Deploy area (mocked)', () => {
     await panel.screenshot({ path: path.join(results, 'telemetry-tokens-production-dark--mocked.png') });
   });
 
+  test('Operations shows the host on each after-merge run', async ({ page }) => {
+    await openDeploy(page, fullMocks());
+    await page.route(`**${DEPLOY}/operations`, route => answer(route, {
+      project: PROJECT, since: '2026-09-20T00:00:00Z', until: '2026-10-20T00:00:00Z',
+      environments: [], dora: { successfulProductionDeploys: 0, deploysPerWeek: 0,
+        medianCardToProductionHours: null, cardsMeasured: 0, changeFailureRate: null,
+        medianRecoveryHours: null, recoveriesMeasured: 0 },
+    }));
+    await page.route(`**/api/projects/${PROJECT}/post-merge-runs`, route => answer(route, [
+      { id: 'current', kind: 'window', status: 'running', tipSha: 'a'.repeat(40),
+        startedAtUtc: '2026-10-20T01:00:00Z', executionHost: 'coding-host-02' },
+      { id: 'nightly', kind: 'nightly', status: 'green', tipSha: 'b'.repeat(40),
+        startedAtUtc: '2026-10-20T00:00:00Z', executionHost: 'gate-host-01' },
+      { id: 'legacy', kind: 'window', status: 'red', tipSha: 'c'.repeat(40),
+        startedAtUtc: '2026-10-19T00:00:00Z', executionHost: null },
+    ]));
+    await page.getByTestId('deploy-tab-operations').click();
+    const runs = page.getByTestId('after-merge-runs');
+    await expect(runs.getByRole('row').nth(1)).toContainText('coding-host-02');
+    await expect(runs.getByRole('row').nth(2)).toContainText('gate-host-01');
+    await expect(runs.getByRole('row').nth(3)).toContainText('Unknown');
+    await expect(page.getByTestId('operations-dora')).toBeVisible();
+    await expect(page.getByTestId('error-dialog-overlay')).toBeHidden();
+    fs.mkdirSync(results, { recursive: true });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await runs.screenshot({ path: path.join(results, `after-merge-runs-${theme}.png`) });
+    }
+  });
+
   test('Operations shows deploy markers, DORA and telemetry empty state in both themes', async ({ page }) => {
     await openDeploy(page, fullMocks());
     const release = deployReleasesFixture()[0];
@@ -1695,5 +1726,50 @@ test('Project Secrets shows approval for a custom-id Production environment and 
   for (const theme of ['light', 'dark'] as const) {
     await setTheme(page, theme);
     await capture(page, `deploy-secrets-${theme}`);
+  }
+});
+
+
+test('integration stage metrics show percentiles and unknowns in both themes and phone width', async ({ page }) => {
+  test.setTimeout(120_000);
+  await openDeploy(page, fullMocks());
+  const fixture = flowHealthFixture('healthyWeek', PROJECT, FLOW_FIXTURE_NOW);
+  const stages = [
+    { stage: 'queueWait', medianMs: 4000, p90Ms: 9000, samples: 50 },
+    { stage: 'bundleTransfer', medianMs: 120, p90Ms: 400, samples: 50 },
+    { stage: 'sourceCheckout', medianMs: 700, p90Ms: 1700, samples: 50 },
+    { stage: 'restore', medianMs: null, p90Ms: null, samples: 0 },
+    { stage: 'build', medianMs: 12000, p90Ms: 32000, samples: 50 },
+    { stage: 'releaseBuildCheck', medianMs: 6000, p90Ms: 14000, samples: 50 },
+    { stage: 'frontendBuild', medianMs: 0, p90Ms: 0, samples: 50 },
+    { stage: 'verdictHandBack', medianMs: 100, p90Ms: 300, samples: 50 },
+    { stage: 'merge', medianMs: 50, p90Ms: 150, samples: 50 },
+    { stage: 'push', medianMs: 1200, p90Ms: 2200, samples: 50 },
+  ];
+  await page.route('**/api/gate-economics**', route => route.fulfill(json({
+    ...fixture.economics['7d'], rows: [{ ...fixture.economics['7d'].rows[0], integrationStages: stages }],
+  })));
+  await page.route('**/api/projects/*/pipeline-health', route => route.fulfill(json(fixture.pipelineHealth)));
+  await page.route('**/api/projects/*/operator-sweeps', route => route.fulfill(json({ error: 'fixture' }, 404)));
+  await page.getByTestId('deploy-tab-steps').click();
+  const table = page.getByTestId('integration-stage-metrics');
+  await expect(table.locator('[data-stage="build"]')).toContainText('12 s');
+  await expect(table.locator('[data-stage="build"]')).toContainText('32 s');
+  await expect(table.locator('[data-stage="restore"]')).toContainText('Unknown');
+  await expect(table.locator('[data-stage="frontendBuild"]')).toContainText('0 s');
+  fs.mkdirSync(results, { recursive: true });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 1000 });
+    for (const theme of ['light', 'dark'] as const) {
+      await setTheme(page, theme);
+      await table.scrollIntoViewIfNeeded();
+      const scroll = table.locator('..');
+      await scroll.evaluate(element => { element.scrollLeft = 0; });
+      await scroll.screenshot({ path: path.join(results, `integration-stages-${width}-${theme}--mocked.png`) });
+      if (width === 390) {
+        await scroll.evaluate(element => { element.scrollLeft = element.scrollWidth; });
+        await scroll.screenshot({ path: path.join(results, `integration-stages-${width}-${theme}-right--mocked.png`) });
+      }
+    }
   }
 });

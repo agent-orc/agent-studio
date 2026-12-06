@@ -111,6 +111,7 @@ public sealed record TaskTestEvidenceSource
     /// (AGT-3812); null otherwise.
     /// </summary>
     public string? OutputRef { get; init; }
+    internal IReadOnlyList<string>? GuardFailures { get; init; }
 }
 
 public sealed record DeploymentTestRunReference

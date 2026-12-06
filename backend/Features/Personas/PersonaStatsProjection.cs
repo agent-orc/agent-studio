@@ -92,8 +92,8 @@ public static class PersonaStatsProjection
             select Math.Max(0, (item.FirstPublishedAtUtc.Value -
                 (receipt.FirstTriggerAtUtc ?? receipt.CreatedAtUtc)).TotalHours)).Order().ToArray();
         var due = receipts.Length;
-        var onTime = reports.Count(r => receipts.Any(receipt => receipt.Key == r.OccurrenceKey &&
-            r.PublishedAtUtc <= receipt.WindowEndUtc));
+        var onTime = receipts.Count(receipt => reports.Any(r => r.IsCompleted &&
+            receipt.Key == r.OccurrenceKey && r.PublishedAtUtc <= receipt.WindowEndUtc));
         var changes = items.SelectMany(i => i.History.Where(h => h.Reason is "manager-adjusted" or "owner-adjusted")
             .Select(h => Math.Abs(h.Importance - h.PreviousImportance))).ToArray();
         return new PersonaStatsWindowV1(name, revision, items.Length, accepted, rejected,

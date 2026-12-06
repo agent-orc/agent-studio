@@ -55,6 +55,8 @@ public class WorkContainerExecutorTests : IDisposable
             "2026-10-28T10:00:00.200000000Z AGENT_CACHE repo miss",
             "2026-10-28T10:00:01.000000000Z AGENT_SHA_VERIFIED " + WorkContainerPolicyTests.Sha,
             "2026-10-28T10:00:01.050000000Z AGENT_CACHE npm hit",
+            "2026-10-28T10:00:01.060000000Z AGENT_MIRROR_REJECTED old-generation.git",
+            "2026-10-28T10:00:01.070000000Z AGENT_ALLOCATED_BYTES checkout 4096",
             "2026-10-28T10:00:01.100123456Z AGENT_PHASE first-command",
             "2026-10-28T10:00:03.100123456Z AGENT_PHASE exit 0") };
         var executor = new WorkContainerExecutor(runtime, Settings, () => Memory);
@@ -67,6 +69,9 @@ public class WorkContainerExecutorTests : IDisposable
         Assert.True(receipt.CleanupVerified);
         Assert.Equal("miss", receipt.Cache["repo"]);
         Assert.Equal("hit", receipt.Cache["npm"]);
+        Assert.Equal(4096, receipt.AllocatedBytes!["checkout"]);
+        Assert.Equal("old-generation.git", receipt.RejectedMirrorGeneration);
+        Assert.Equal(Settings.CacheVersion, receipt.SeedVersion);
         Assert.Equal(1000.1, receipt.Timings.MaterializeMs!.Value, 1);
         Assert.Equal(2000, receipt.Timings.CommandMs!.Value, 1);
         Assert.NotNull(receipt.Timings.ImagePullMs);
@@ -133,6 +138,32 @@ public class WorkContainerExecutorTests : IDisposable
         Assert.True(receipt.CleanupVerified);
     }
 
+    [Theory]
+    [InlineData(88, true, true, "failed")]
+    [InlineData(86, true, true, "failed")]
+    [InlineData(88, true, false, "preparation-failed")]
+    [InlineData(88, false, false, "failed")]
+    public async Task Reserved_exit_codes_use_phase_evidence(
+        int exitCode, bool prepareFinished, bool commandStarted, string expected)
+    {
+        var log = new List<string> { "2026-10-28T10:00:00Z AGENT_PHASE prepare" };
+        if (prepareFinished) log.Add("2026-10-28T10:00:01Z AGENT_PHASE prepare-finished");
+        if (commandStarted)
+        {
+            log.Add("2026-10-28T10:00:02Z AGENT_PHASE first-command");
+            log.Add($"2026-10-28T10:00:03Z AGENT_PHASE exit {exitCode}");
+        }
+        var runtime = new FakeRuntime { ExitCode = exitCode, Log = string.Join('\n', log) };
+        var executor = new WorkContainerExecutor(runtime, Settings, () => Memory);
+
+        var receipt = await executor.RunAsync(WorkContainerPolicyTests.Attempt() with { PrepareProject = true },
+            WorkContainerPolicyTests.Digest, new WorkContainerGrant(1, 1, 2), CancellationToken.None);
+
+        Assert.Equal(expected, receipt.Outcome);
+        Assert.Equal(exitCode, receipt.ExitCode);
+        Assert.True(receipt.CleanupVerified);
+    }
+
     [Fact]
     public async Task Lease_loss_removes_the_running_container_after_flushing_its_log()
     {
@@ -194,6 +225,293 @@ public class WorkContainerExecutorTests : IDisposable
         Assert.True(File.Exists(Path.Combine(_state, "logs", "orphan-agent-work-fenced-f3.log")));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Replacement_reconciles_the_start_boundary_without_invoking_start_again(bool started)
+    {
+        var attempt = WorkContainerPolicyTests.Attempt() with { Role = "review", ExportResult = true };
+        var owner = WorkResultOwner.From(attempt);
+        var spool = new WorkContainerResultSpool(_state, owner);
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var confirm = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var runtime = new FakeRuntime
+        {
+            BeforeStart = () =>
+            {
+                Assert.Equal("agent-work-attempt-42-f7", spool.ReadIntent()!.ContainerName);
+                Assert.True(File.Exists(spool.StartedPath));
+                if (!started) throw new IOException("Lost start request.");
+            },
+            AfterStart = () => throw new IOException("Lost start response."),
+            WaitUntil = complete.Task,
+            OnExport = () => ReviewResult(attempt),
+            BeforeRemoveVolume = () => Assert.True(spool.IsExported || spool.IsMissing),
+        };
+        var image = WorkContainerPolicyTests.Digest;
+        await Assert.ThrowsAsync<IOException>(() =>
+            new WorkContainerExecutor(runtime, Settings, () => Memory).RunAsync(attempt, image, new(1, 1, 2), default));
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var confirmations = 0;
+        var resume = new WorkContainerExecutor(runtime, Settings, () => Memory).RecoverAsync(owner, attempt.ExactSha,
+            deadline.Token, async ct =>
+            {
+                confirmations++;
+                observed.TrySetResult();
+                await confirm.Task.WaitAsync(ct);
+            });
+        await observed.Task.WaitAsync(deadline.Token);
+        Assert.DoesNotContain(runtime.Calls, call => call.StartsWith("wait ", StringComparison.Ordinal));
+        confirm.SetResult();
+        if (started)
+        {
+            await runtime.WaitEntered.Task.WaitAsync(deadline.Token);
+            Assert.Equal("running", Assert.Single(runtime.Containers).State);
+            complete.SetResult();
+        }
+        await resume;
+
+        Assert.Equal(started ? 2 : 1, confirmations);
+        Assert.Equal(started, spool.IsExported);
+        Assert.Equal(!started, spool.IsMissing);
+        Assert.False(spool.IsPending);
+        Assert.Empty(runtime.Containers);
+        Assert.Empty(runtime.Volumes);
+        Assert.Single(runtime.Calls.Where(call => call.StartsWith("start ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Lost_observer_leaves_custody_and_supersession_cleans_only_the_old_generation()
+    {
+        var attempt = WorkContainerPolicyTests.Attempt() with
+        {
+            Role = "coding", ExportResult = true, RepositorySource = "https://github.com/example/one.git",
+            SourceLineage = new("task", "refs/heads/main", null, null),
+        };
+        var owner = WorkResultOwner.From(attempt);
+        var spool = new WorkContainerResultSpool(_state, owner);
+        var token = Guid.NewGuid().ToString("N");
+        var credentials = new FakeCredentials(token)
+        {
+            BeforeDeletion = () => throw new IOException("Deletion receipt did not reach the broker."),
+        };
+        var runtime = new FakeRuntime
+        {
+            BlockWait = true,
+            BeforeStart = () =>
+            {
+                var intent = spool.ReadIntent()!;
+                Assert.Equal("issuance", intent.CredentialIssuanceId);
+                Assert.DoesNotContain(token, System.Text.Json.JsonSerializer.Serialize(intent));
+            },
+        };
+        using var daemon = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var first = new WorkContainerExecutor(runtime, Settings, () => Memory, credentials: credentials)
+            .RunAsync(attempt, WorkContainerPolicyTests.Digest, new(1, 1, 2), daemon.Token);
+        var reachedWait = await Task.WhenAny(runtime.WaitEntered.Task, first).WaitAsync(daemon.Token);
+        if (reachedWait == first) await first;
+        Assert.Same(runtime.WaitEntered.Task, reachedWait);
+        await daemon.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => first);
+        Assert.True(spool.IsPending);
+        Assert.Equal("running", Assert.Single(runtime.Containers).State);
+        Assert.Equal(0, credentials.Revocations);
+
+        var newer = Assert.Single(runtime.Containers).Resource with
+        {
+            Name = "agent-work-attempt-42-f8", Fence = 8, AuthorityEpoch = 9, LeaseId = "new-lease",
+        };
+        runtime.Containers.Add(new(newer, 2, "running"));
+        runtime.Volumes.Add(newer with { Kind = "volume", Running = false });
+        var restarted = new WorkContainerExecutor(runtime, Settings, () => Memory, credentials: credentials);
+        await Assert.ThrowsAsync<IOException>(() =>
+            restarted.RecoverAsync(owner, attempt.ExactSha, default, confirm: null, abandon: true));
+        Assert.True(spool.IsPending);
+        Assert.True(spool.ReadIntent()!.RuntimeRemoved);
+        Assert.Equal(1, credentials.Revocations);
+        credentials.BeforeDeletion = null;
+        await restarted.RecoverAsync(owner, attempt.ExactSha, default, confirm: null, abandon: true);
+        await restarted.RecoverAsync(owner, attempt.ExactSha, default, confirm: null, abandon: true);
+
+        Assert.Equal(newer, Assert.Single(runtime.Containers).Resource);
+        Assert.Equal(newer.Name, Assert.Single(runtime.Volumes).Name);
+        Assert.False(spool.IsPending);
+        Assert.True(spool.IsMissing);
+        Assert.Equal(1, credentials.Revocations);
+        Assert.Equal(1, credentials.Deletions);
+        Assert.Single(runtime.Calls.Where(call => call.StartsWith("start ", StringComparison.Ordinal)));
+        Assert.Single(runtime.Calls.Where(call => call.StartsWith("wait ", StringComparison.Ordinal)));
+        Assert.DoesNotContain(runtime.Calls, call => call.StartsWith("export ", StringComparison.Ordinal));
+    }
+
+    private static WorkRuntimeResult ReviewResult(WorkContainerAttempt attempt) =>
+        new(true, System.Text.Json.JsonSerializer.Serialize(new WorkResultPayload(
+            attempt.ExactSha, null, null, null,
+            new DetachedReviewResult(null, "ExecutorFailure", "Fixture", DateTime.UnixEpoch), []),
+            WorkResultPayload.Json));
+
+    [Fact]
+    public async Task Export_replays_after_transport_loss_before_cleanup_and_never_reruns_after_acknowledgement()
+    {
+        var attempt = WorkContainerPolicyTests.Attempt() with
+        {
+            Role = "coding", ExportResult = true, SourceLineage = new("task", "refs/heads/main", null, null),
+        };
+        var spool = new WorkContainerResultSpool(_state, WorkResultOwner.From(attempt));
+        var payload = new WorkResultPayload(attempt.ExactSha, new string('b', 40), [],
+            new DetachedJobResult(0, "[[TASK_DONE]]", "", false, DateTime.UnixEpoch),
+            null, [new("nested/report.md", [1, 2, 3])]);
+        var calls = 0;
+        var runtime = new FakeRuntime
+        {
+            OnExport = () => ++calls == 1
+                ? throw new IOException("lost export response")
+                : new(true, System.Text.Json.JsonSerializer.Serialize(payload, WorkResultPayload.Json)),
+            BeforeRemoveVolume = () => Assert.True(spool.IsExported),
+        };
+        var grant = new WorkContainerGrant(1, 1, 2);
+        var digest = WorkContainerPolicyTests.Digest;
+
+        await Assert.ThrowsAsync<IOException>(() =>
+            new WorkContainerExecutor(runtime, Settings, () => Memory).RunAsync(attempt, digest, grant, default));
+        Assert.Single(runtime.Volumes);
+        Assert.True(spool.IsPending);
+        Assert.False(spool.IsExported);
+
+        var restarted = new WorkContainerExecutor(runtime, Settings, () => Memory);
+        var actions = await restarted.ReconcileAsync(attempt.HostId,
+            [new(attempt.AttemptId, attempt.LeaseId, attempt.Fence, true, attempt.AuthorityEpoch)], default);
+        Assert.All(actions, action => Assert.Equal("Keep", action.Action));
+        var receipt = await restarted.RunAsync(attempt, digest, grant, default);
+        Assert.True(receipt.CleanupVerified);
+        Assert.Empty(runtime.Volumes);
+        Assert.Equal("[[TASK_DONE]]", spool.ReadExport()!.Payload.Coding!.StdOut);
+        Assert.Equal(payload.OutputTree, spool.ReadExport()!.Payload.OutputTree);
+        Assert.Equal(new byte[] { 1, 2, 3 }, Assert.Single(spool.ReadExport()!.Payload.Files).Content);
+        Assert.False(new WorkContainerResultSpool(_state, WorkResultOwner.From(attempt with { AuthorityEpoch = 4 })).IsExported);
+
+        spool.Acknowledge();
+        Assert.Null(spool.ReadExport());
+        Assert.Equal("result-acknowledged", (await restarted.RunAsync(attempt, digest, grant, default)).Outcome);
+        Assert.Single(runtime.Calls.Where(call => call.StartsWith("start ", StringComparison.Ordinal)));
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task Exited_worker_without_staged_result_flushes_logs_and_cleans_up()
+    {
+        var attempt = WorkContainerPolicyTests.Attempt() with
+        {
+            Role = "coding", ExportResult = true, SourceLineage = new("task", "refs/heads/main", null, null),
+        };
+        var spool = new WorkContainerResultSpool(_state, WorkResultOwner.From(attempt));
+        var runtime = new FakeRuntime
+        {
+            ExitCode = 89,
+            OnExport = () => new(false, "") { ResultMissing = true },
+            BeforeRemoveVolume = () => Assert.True(spool.IsMissing),
+        };
+        var executor = new WorkContainerExecutor(runtime, Settings, () => Memory);
+
+        var receipt = await executor.RunAsync(attempt, WorkContainerPolicyTests.Digest, new(1, 1, 2), default);
+
+        Assert.Equal("runtime-lost", receipt.Outcome);
+        Assert.Equal(89, receipt.ExitCode);
+        Assert.Equal(WorkContainerResultSpool.MissingResultReason, receipt.Reason);
+        Assert.True(File.Exists(receipt.LogPath));
+        Assert.True(receipt.CleanupVerified);
+        Assert.False(spool.IsPending);
+        Assert.False(spool.IsExported);
+        Assert.Empty(runtime.Containers);
+        Assert.Empty(runtime.Volumes);
+    }
+
+    [Fact]
+    public async Task Missing_result_survives_interrupted_cleanup_and_is_acknowledged_without_reexport()
+    {
+        var attempt = WorkContainerPolicyTests.Attempt() with { Role = "review", ExportResult = true };
+        var spool = new WorkContainerResultSpool(_state, WorkResultOwner.From(attempt));
+        var calls = 0;
+        var runtime = new FakeRuntime
+        {
+            ExitCode = 137,
+            OnExport = () => ++calls == 1
+                ? new(false, "launcher unavailable")
+                : new(false, "") { ResultMissing = true },
+        };
+        var grant = new WorkContainerGrant(1, 1, 2);
+        var digest = WorkContainerPolicyTests.Digest;
+        Task<WorkContainerReceipt> Run() =>
+            new WorkContainerExecutor(runtime, Settings, () => Memory).RunAsync(attempt, digest, grant, default);
+
+        await Assert.ThrowsAsync<InvalidDataException>(Run);
+        Assert.True(spool.IsPending);
+        Assert.False(spool.IsMissing);
+        Assert.Single(runtime.Volumes);
+
+        runtime.BeforeRemoveVolume = () => throw new IOException("cleanup interrupted");
+        await Assert.ThrowsAsync<IOException>(Run);
+        Assert.True(spool.IsPending);
+        Assert.True(spool.IsMissing);
+        Assert.Single(runtime.Volumes);
+
+        runtime.BeforeRemoveVolume = null;
+        var receipt = await Run();
+        Assert.Equal("runtime-lost", receipt.Outcome);
+        Assert.Equal(137, receipt.ExitCode);
+        Assert.True(receipt.CleanupVerified);
+        Assert.Empty(runtime.Containers);
+        Assert.Empty(runtime.Volumes);
+        Assert.False(spool.IsPending);
+        Assert.Equal("runtime-lost", (await Run()).Outcome);
+
+        spool.Acknowledge();
+        Assert.Equal("result-acknowledged", (await Run()).Outcome);
+        Assert.False(spool.IsMissing);
+        Assert.Equal(2, calls);
+        Assert.Single(runtime.Calls.Where(call => call.StartsWith("start ", StringComparison.Ordinal)));
+    }
+
+    [Fact]
+    public async Task Crash_after_spooling_does_not_export_again_on_cleanup_replay()
+    {
+        var attempt = WorkContainerPolicyTests.Attempt() with { Role = "review", ExportResult = true };
+        var runtime = new FakeRuntime
+        {
+            OnExport = () => new(true, System.Text.Json.JsonSerializer.Serialize(new WorkResultPayload(
+                attempt.ExactSha, null, null, null, new DetachedReviewResult(null, "ExecutorFailure", "Fixture",
+                    DateTime.UnixEpoch), []), WorkResultPayload.Json)),
+            BeforeRemoveVolume = () => throw new IOException("cleanup interrupted"),
+        };
+        var digest = WorkContainerPolicyTests.Digest;
+        var grant = new WorkContainerGrant(1, 1, 2);
+        await Assert.ThrowsAsync<IOException>(() =>
+            new WorkContainerExecutor(runtime, Settings, () => Memory).RunAsync(attempt, digest, grant, default));
+        Assert.True(new WorkContainerResultSpool(_state, WorkResultOwner.From(attempt)).IsExported);
+        Assert.Single(runtime.Volumes);
+        runtime.BeforeRemoveVolume = null;
+        var receipt = await new WorkContainerExecutor(runtime, Settings, () => Memory).RunAsync(attempt, digest, grant, default);
+        Assert.True(receipt.CleanupVerified);
+        Assert.Empty(runtime.Volumes);
+        Assert.Single(runtime.Calls.Where(call => call.StartsWith("export ", StringComparison.Ordinal)));
+    }
+
+    [Theory]
+    [InlineData("../outside")]
+    [InlineData("nested/../../outside")]
+    [InlineData(".git/config")]
+    [InlineData("nested\\report")]
+    public void Invalid_artifact_path_cannot_enter_the_host_spool(string path)
+    {
+        var attempt = WorkContainerPolicyTests.Attempt() with { Role = "coding" };
+        var payload = new WorkResultPayload(attempt.ExactSha, attempt.ExactSha, [],
+            new DetachedJobResult(0, "[[TASK_DONE]]", "", false, DateTime.UnixEpoch), null, [new(path, [])]);
+        var wire = System.Text.Json.JsonSerializer.Serialize(payload, WorkResultPayload.Json);
+        Assert.Throws<InvalidDataException>(() => WorkResultPayload.Parse(wire, WorkResultOwner.From(attempt), attempt.ExactSha));
+    }
+
     [Fact]
     public void Log_markers_and_runtime_inventory_parse_for_docker_and_podman()
     {
@@ -219,35 +537,54 @@ public class WorkContainerExecutorTests : IDisposable
         public List<string> Calls { get; } = [];
         public List<ManagedWorkContainer> Containers { get; } = [];
         public List<ManagedWorkResource> Volumes { get; } = [];
-        public bool ImagePresent { get; init; } = true;
+        public bool ImagePresent { get; set; } = true;
         public int? ExitCode { get; init; } = 0;
         public string Log { get; init; } = "2026-10-28T10:00:00Z AGENT_PHASE exit 0";
         public bool BlockWait { get; init; }
+        public Task? WaitUntil { get; init; }
         public bool RemovalFails { get; init; }
+        public Action? OnPull { get; init; }
+        public Func<string, CancellationToken, Task<int?>>? OnWait { get; init; }
+        public Func<string, string>? OnLogs { get; init; }
+        public Action? BeforeStart { get; init; }
+        public Action? AfterStart { get; init; }
+        public Func<WorkRuntimeResult>? OnExport { get; init; }
+        public Action? BeforeRemoveVolume { get; set; }
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource WaitEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public string? InjectedToken { get; private set; }
+        public Action<string>? OnTokenInjected { get; init; }
+        public IReadOnlyList<string>? CreateArguments { get; private set; }
         private readonly Lock _gate = new();
 
         private void Call(string text) { lock (_gate) Calls.Add(text); }
 
         public Task<bool> IsAvailableAsync(CancellationToken ct) => Task.FromResult(true);
         public Task<bool> ImagePresentAsync(string image, CancellationToken ct) { Call($"image-inspect {image}"); return Task.FromResult(ImagePresent); }
-        public Task<WorkRuntimeResult> PullAsync(string image, CancellationToken ct) { Call($"pull {image}"); return Task.FromResult(WorkRuntimeResult.Success); }
+        public Task<WorkRuntimeResult> PullAsync(string image, CancellationToken ct)
+        {
+            Call($"pull {image}");
+            OnPull?.Invoke();
+            return Task.FromResult(WorkRuntimeResult.Success);
+        }
 
         public Task<WorkRuntimeResult> CreateVolumeAsync(string name, IReadOnlyDictionary<string, string> labels, CancellationToken ct)
         {
             Call($"create-volume {name}");
             Volumes.Add(new("volume", name, labels[WorkContainerLaunchPlanner.AttemptLabel], labels[WorkContainerLaunchPlanner.LeaseLabel],
-                long.Parse(labels[WorkContainerLaunchPlanner.FenceLabel]), false));
+                long.Parse(labels[WorkContainerLaunchPlanner.FenceLabel]), false,
+                long.Parse(labels[WorkContainerLaunchPlanner.EpochLabel])));
             return Task.FromResult(WorkRuntimeResult.Success);
         }
 
         public Task<WorkRuntimeResult> CreateContainerAsync(IReadOnlyList<string> args, CancellationToken ct)
         {
             Call("create-container");
+            CreateArguments = args;
             string Label(string name) => args.First(value => value.StartsWith(name + "=", StringComparison.Ordinal))[(name.Length + 1)..];
             Containers.Add(new(new("container", args[args.ToList().IndexOf("--name") + 1], Label(WorkContainerLaunchPlanner.AttemptLabel),
-                Label(WorkContainerLaunchPlanner.LeaseLabel), long.Parse(Label(WorkContainerLaunchPlanner.FenceLabel)), false),
+                Label(WorkContainerLaunchPlanner.LeaseLabel), long.Parse(Label(WorkContainerLaunchPlanner.FenceLabel)), false,
+                long.Parse(Label(WorkContainerLaunchPlanner.EpochLabel))),
                 int.Parse(Label(WorkContainerLaunchPlanner.GrantLabel)), "created"));
             return Task.FromResult(WorkRuntimeResult.Success);
         }
@@ -261,7 +598,11 @@ public class WorkContainerExecutorTests : IDisposable
         public Task<WorkRuntimeResult> StartAsync(string container, CancellationToken ct)
         {
             Call($"start {container}");
+            BeforeStart?.Invoke();
+            var index = Containers.FindIndex(item => item.Resource.Name == container);
+            Containers[index] = Containers[index] with { State = "running", Resource = Containers[index].Resource with { Running = true } };
             Started.TrySetResult();
+            AfterStart?.Invoke();
             return Task.FromResult(WorkRuntimeResult.Success);
         }
 
@@ -269,17 +610,34 @@ public class WorkContainerExecutorTests : IDisposable
         {
             InjectedToken = token;
             Call("inject-secret");
+            OnTokenInjected?.Invoke(token);
             return Task.FromResult(WorkRuntimeResult.Success);
         }
 
         public async Task<int?> WaitAsync(string container, CancellationToken ct)
         {
             Call($"wait {container}");
+            WaitEntered.TrySetResult();
+            if (WaitUntil is not null) await WaitUntil.WaitAsync(ct);
             if (BlockWait) await Task.Delay(Timeout.Infinite, ct);
-            return ExitCode;
+            var exitCode = OnWait is null ? ExitCode : await OnWait(container, ct);
+            var index = Containers.FindIndex(item => item.Resource.Name == container);
+            Containers[index] = Containers[index] with { State = "exited", Resource = Containers[index].Resource with { Running = false } };
+            return exitCode;
         }
 
-        public Task<WorkRuntimeResult> LogsAsync(string container, CancellationToken ct) { Call($"logs {container}"); return Task.FromResult(new WorkRuntimeResult(true, Log)); }
+        public Task<WorkRuntimeResult> ExportResultAsync(string container, CancellationToken ct)
+        {
+            Call($"export {container}");
+            Assert.Contains(Volumes, volume => volume.Name == container);
+            return Task.FromResult(OnExport!());
+        }
+
+        public Task<WorkRuntimeResult> LogsAsync(string container, CancellationToken ct)
+        {
+            Call($"logs {container}");
+            return Task.FromResult(new WorkRuntimeResult(true, OnLogs?.Invoke(container) ?? Log));
+        }
 
         public Task<WorkRuntimeResult> RemoveContainerAsync(string container, CancellationToken ct)
         {
@@ -290,6 +648,7 @@ public class WorkContainerExecutorTests : IDisposable
 
         public Task<WorkRuntimeResult> RemoveVolumeAsync(string volume, CancellationToken ct)
         {
+            BeforeRemoveVolume?.Invoke();
             Call($"volume-rm {volume}");
             if (!RemovalFails) Volumes.RemoveAll(item => item.Name == volume);
             return Task.FromResult(WorkRuntimeResult.Success);
@@ -303,15 +662,25 @@ public class WorkContainerExecutorTests : IDisposable
 
     private sealed class FakeCredentials(string token) : IWorkContainerCredentialSource
     {
-        public bool Revoked { get; private set; }
+        public bool Revoked => Revocations > 0;
+        public int Revocations { get; private set; }
+        public int Deletions { get; private set; }
+        public Action? BeforeDeletion { get; set; }
         public Task<WorkCredential> AcquireAsync(WorkContainerAttempt attempt, CancellationToken ct)
             => Task.FromResult(new WorkCredential("issuance", token, DateTime.SpecifyKind(DateTime.MaxValue, DateTimeKind.Utc)));
         public Task<WorkCredential?> RenewAsync(WorkContainerAttempt attempt, WorkCredential current, CancellationToken ct)
             => Task.FromResult<WorkCredential?>(null);
         public Task<string> RevokeAsync(WorkContainerAttempt attempt, WorkCredential current, CancellationToken ct)
         {
-            Revoked = true;
+            Revocations++;
             return Task.FromResult("revoked");
+        }
+        public Task RecordDeletionAsync(WorkContainerAttempt attempt, WorkCredential current,
+            string deletionStatus, CancellationToken ct)
+        {
+            BeforeDeletion?.Invoke();
+            Deletions++;
+            return Task.CompletedTask;
         }
     }
 }

@@ -22,6 +22,8 @@ public static class TaskServerScopes
     public const string ReviewsWrite = "reviews:write";
     public const string OrchestrationClaim = "orchestration:claim";
     public const string OrchestrationWrite = "orchestration:write";
+    public const string ModelCallsPublish = "model-calls:publish";
+    public const string ModelCallsImport = "model-calls:import";
     public const string Management = "management";
     public const string EventsSubscribe = "events:subscribe";
     public const string EventsWrite = "events:write";
@@ -31,7 +33,8 @@ public sealed record CreatePrincipalRequest(
     string PrincipalId,
     string Kind,
     IReadOnlyList<string>? Scopes = null,
-    string? RunnerId = null);
+    string? RunnerId = null,
+    string? HostId = null);
 
 public sealed record RotatePrincipalRequest(
     int? OverlapSeconds = null,
@@ -61,7 +64,7 @@ public sealed record PrincipalRotationAcknowledgement(string ConsumerId);
 
 /// <summary>
 /// <paramref name="Role"/> and <paramref name="BoundHostId"/> are the SM-9
-/// binding of a runner credential: its coding or review role and the host its
+/// binding of a runner credential: its coding, review or gate role and the host its
 /// first registration (or the host enrolment) pinned.
 /// </summary>
 public sealed record PrincipalDto(

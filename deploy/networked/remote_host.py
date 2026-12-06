@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Remote half of host_adapter.py. Sent over SSH, never installed on a host."""
 
+from contextlib import contextmanager
 import datetime as dt
+import fcntl
 import hashlib
 import json
 import os
@@ -12,14 +14,22 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import time
+import uuid
+
+
+CODEX_CLI_VERSION = "0.172.0"
+CLAUDE_CLI_VERSION = "2.1.332"
+SERVER_OWNER = "STUDIO_NETWORKED_SWITCH_OWNER"
+IMAGE_REVISION = '{{index .Config.Labels "org.opencontainers.image.revision"}}'
 
 
 def fail(message):
     raise RuntimeError(message)
 
 
-def run(argv, cwd=None):
-    result = subprocess.run(argv, cwd=cwd, text=True, capture_output=True)
+def run(argv, cwd=None, timeout=None):
+    result = subprocess.run(argv, cwd=cwd, text=True, capture_output=True, timeout=timeout)
     if result.returncode:
         fail(f"{argv[0]} exited {result.returncode}: {result.stderr.strip()}")
     return result.stdout.strip()
@@ -72,6 +82,12 @@ def env_read(path):
 
 
 def env_set(path, changes):
+    with staged_env(path, changes) as staged:
+        os.replace(staged, path)
+
+
+@contextmanager
+def staged_env(path, changes):
     source = Path(path)
     lines = source.read_text().splitlines()
     for value in changes.values():
@@ -93,7 +109,7 @@ def env_set(path, changes):
         with os.fdopen(descriptor, "w") as stream:
             stream.write("\n".join(output) + "\n")
         os.chmod(temporary, source.stat().st_mode & 0o777)
-        os.replace(temporary, source)
+        yield temporary
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)
@@ -103,8 +119,297 @@ def compose(directory, env_file, *args):
     run(["docker", "compose", "--env-file", env_file, "up", "-d", "--no-build", "--no-deps", *args], cwd=directory)
 
 
-def compose_ps(directory, env_file, service):
-    return run(["docker", "compose", "--env-file", env_file, "ps", "-q", service], cwd=directory)
+def compose_ps(directory, env_file, service, *, include_stopped=False):
+    options = ["--all"] if include_stopped else []
+    return run(["docker", "compose", "--env-file", env_file, "ps", "-q", *options, service], cwd=directory)
+
+
+def verify_serving_candidate(image, workspace, home):
+    if any(not path.is_absolute() or "," in str(path) for path in (workspace, home)):
+        fail("serving candidate requires absolute workspace and home mount paths without commas")
+    name = f"studio-serving-candidate-{uuid.uuid4().hex}"
+    argv = ["docker", "run", "--rm", "--name", name, "--network", "none", "--read-only",
+            "--user", "10001:1654", "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+            "--env", "DOTNET_EnableDiagnostics=0",
+            "--mount", f"type=bind,src={workspace},dst=/data/workspace,readonly",
+            "--mount", f"type=bind,src={home},dst=/data/home,readonly",
+            image, "--verify-serving-generation", "/data/workspace", "/data/home/.local/share"]
+    try:
+        probe = json.loads(run(argv, timeout=180))
+    except subprocess.TimeoutExpired:
+        subprocess.run(["docker", "rm", "-f", name], capture_output=True, timeout=30)
+        fail("serving candidate verification timed out")
+    except json.JSONDecodeError:
+        fail("image did not report serving candidate compatibility")
+
+    revision = run(["docker", "image", "inspect", "--format",
+                    '{{index .Config.Labels "org.opencontainers.image.revision"}}', image])
+    if (not isinstance(probe, dict) or probe.get("formatVersion") != 1
+            or type(probe.get("currentGeneration")) is not int or probe["currentGeneration"] < 0
+            or type(probe.get("nextGeneration")) is not int
+            or probe["nextGeneration"] != probe["currentGeneration"] + 1
+            or not re.fullmatch(r"[0-9a-f]{40}", revision) or probe.get("releaseSha") != revision):
+        fail("image did not verify the serving generation contract")
+    return probe["nextGeneration"]
+
+
+RETAINED_WEB_RELEASES = 3
+# The stable edge retries failed dials for 85 seconds. Bound Docker's complete
+# API replacement below that, allowing for the next dial and the public deadline.
+EDGE_HOLD_SECONDS = 85
+API_STOP_SECONDS = 10
+API_WAIT_SECONDS = 60
+API_SWITCH_SECONDS = 75
+WEB_ASSET_PATH = "STUDIO_WEB_ASSET_PATH"
+WEB_ASSET_BASE_PATH = "STUDIO_WEB_ASSET_BASE_PATH"
+
+
+def has_edge_api_hold(config):
+    if isinstance(config, list):
+        return any(has_edge_api_hold(item) for item in config)
+    if not isinstance(config, dict):
+        return False
+    if config.get("handler") == "reverse_proxy" and any(
+            upstream.get("dial") == "api:5031" for upstream in config.get("upstreams", [])):
+        return config.get("load_balancing", {}).get("try_duration") == EDGE_HOLD_SECONDS * 1_000_000_000
+    return any(has_edge_api_hold(value) for value in config.values())
+
+
+def verify_edge_proxy(directory, env_file):
+    edge = compose_ps(directory, env_file, "edge")
+    if not edge:
+        fail("networked switch needs a running edge container")
+    version = run(["docker", "exec", edge, "caddy", "version"], timeout=10)
+    parsed = re.match(r"v(\d+)\.(\d+)\.(\d+)(?:\s|$)", version)
+    # Earlier versions can close a streaming request body on a failed dial.
+    if not parsed or tuple(map(int, parsed.groups())) < (2, 11, 2):
+        fail("networked switch needs Caddy 2.11.2 or newer on the edge")
+    servers = run(["docker", "exec", edge, "wget", "-qO-",
+                   "http://127.0.0.1:2019/config/apps/http/servers/"], timeout=10)
+    if not has_edge_api_hold(json.loads(servers)):
+        fail("running edge needs the direct API retry configuration")
+
+
+def copy_web_assets(root, staged, release):
+    """Claim the entire static bundle, using identical bytes at shared URLs."""
+    root, staged = Path(root), Path(staged)
+    files = root / "files"
+    if not re.fullmatch(r"[0-9a-f]{12,64}", release):
+        fail("retained web release needs a hex image identity")
+    files.mkdir(parents=True, exist_ok=True)
+    names = []
+    for source in sorted(staged.rglob("*")):
+        relative = source.relative_to(staged)
+        if source.is_symlink():
+            fail(f"web bundle contains a symbolic link: {relative}")
+        if not source.is_file() or relative.as_posix() == "index.html":
+            continue
+        target = files / relative
+        if target.is_file():
+            if digest(target) == digest(source):
+                names.append(relative.as_posix())
+                continue
+            fail(f"web bundle changes the bytes of retained asset {relative.as_posix()}; "
+                 "give changed static files a new name")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        descriptor, temporary = tempfile.mkstemp(prefix=".retain-", dir=target.parent)
+        try:
+            with os.fdopen(descriptor, "wb") as stream, source.open("rb") as content:
+                shutil.copyfileobj(content, stream)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.chmod(temporary, 0o644)
+            os.replace(temporary, target)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+        names.append(relative.as_posix())
+    return names
+
+
+def record_web_releases(root, staged_releases):
+    """Keep the newest releases and their files in a private snapshot."""
+    root = Path(root)
+    files, releases = root / "files", root / "releases"
+    files.mkdir(parents=True, exist_ok=True)
+    releases.mkdir(parents=True, exist_ok=True)
+    manifests = {path.stem: json.loads(path.read_text()) for path in releases.glob("*.json")}
+    for release, names in staged_releases:
+        sequence = max((value["sequence"] for value in manifests.values()), default=0) + 1
+        manifests[release] = {"sequence": sequence, "files": names}
+        descriptor, temporary = tempfile.mkstemp(prefix=".release-", dir=releases)
+        with os.fdopen(descriptor, "w") as stream:
+            json.dump(manifests[release], stream)
+        os.replace(temporary, releases / f"{release}.json")
+
+    kept = sorted(manifests, key=lambda key: manifests[key]["sequence"])[-RETAINED_WEB_RELEASES:]
+    referenced = {name for key in kept for name in manifests[key]["files"]}
+    for key in set(manifests) - set(kept):
+        (releases / f"{key}.json").unlink()
+    files.chmod(0o755)
+    for path in sorted(files.rglob("*"), reverse=True):
+        relative = path.relative_to(files).as_posix()
+        if path.is_file() and relative not in referenced:
+            path.unlink()
+        elif path.is_dir():
+            if any(path.iterdir()):
+                path.chmod(0o755)
+            else:
+                path.rmdir()
+
+
+def stage_web_assets(root, source, release, from_image):
+    """Copy /srv/studio out of a web image or running container into the retained set."""
+    created = run(["docker", "create", source]) if from_image else None
+    with tempfile.TemporaryDirectory(prefix="studio-web-") as staged:
+        try:
+            run(["docker", "cp", f"{created or source}:/srv/studio/.", staged], timeout=300)
+        finally:
+            if created:
+                subprocess.run(["docker", "rm", "-f", created], capture_output=True, timeout=60)
+        return release, copy_web_assets(root, staged, release)
+
+
+def seed_web_snapshot(previous, snapshot):
+    """Import only claimed files. Legacy staging could leave unclaimed files live."""
+    for manifest in sorted((previous / "releases").glob("*.json")):
+        for name in json.loads(manifest.read_text())["files"]:
+            source = previous / "files" / name
+            if (not source.resolve().is_relative_to((previous / "files").resolve())
+                    or not source.is_file() or source.is_symlink()):
+                fail(f"retained asset manifest references an invalid file: {name}")
+            target = snapshot / "files" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if not target.exists():
+                os.link(source, target)
+        releases = snapshot / "releases"
+        releases.mkdir(exist_ok=True)
+        shutil.copyfile(manifest, releases / manifest.name)
+
+
+def stage_switch_web_assets(directory, env_file, retained, snapshot, web_image):
+    """Build the next mount without changing any file the current frontend can see."""
+    running_web = compose_ps(directory, env_file, "frontend", include_stopped=True)
+    mounted = retained
+    if running_web:
+        mounts = json.loads(run(["docker", "inspect", "--format", "{{json .Mounts}}", running_web]))
+        for mount in mounts:
+            if mount["Destination"] == "/srv/retained":
+                files = Path(mount["Source"])
+                if (files.name != "files" or
+                        (files.parent != retained and files.parent.parent != snapshot.parent)):
+                    fail("frontend has an unexpected retained assets mount")
+                mounted = files.parent
+                break
+    previous = mounted
+    base_path = env_read(env_file).get(WEB_ASSET_BASE_PATH)
+    if base_path is not None:
+        # A failed replacement can already own the Compose service and its mount.
+        if base_path != "files" and not re.fullmatch(r"snapshots/[0-9a-f]{32}/files", base_path):
+            fail("invalid retained web assets base path")
+        base_files = retained / base_path
+        if base_path != "files" and not base_files.is_dir():
+            fail("retained web assets base snapshot is missing")
+        previous = base_files.parent
+    seed_web_snapshot(previous, snapshot)
+    staged = []
+    if running_web and mounted == previous:
+        running_image = run(["docker", "inspect", "--format", "{{.Image}}", running_web]).removeprefix("sha256:")
+        staged.append(stage_web_assets(snapshot, running_web, running_image, from_image=False))
+    staged.append(stage_web_assets(snapshot, web_image, image_identity(web_image), from_image=True))
+    record_web_releases(snapshot, staged)
+    return (previous / "files").relative_to(retained).as_posix()
+
+
+def image_identity(reference):
+    return run(["docker", "image", "inspect", "--format", "{{.Id}}", reference]).removeprefix("sha256:")
+
+
+@contextmanager
+def server_switch_lock(host):
+    env_file = Path(host["envFile"]).resolve()
+    # Keep one lock inode across environment replacements and release changes.
+    with env_file.with_name(env_file.name + ".networked-switch.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail("another server switch is in progress")
+        yield str(env_file)
+
+
+def switch_server(host, api_image, web_image, changes, check=None):
+    with server_switch_lock(host) as env_file:
+        if check:
+            check(env_file)
+        else:
+            changes = {**changes, SERVER_OWNER: None}
+        switch_server_locked(host, api_image, web_image, changes, env_file, check)
+
+
+def switch_server_locked(host, api_image, web_image, changes, env_file, check=None):
+    directory = host["composeDir"]
+    env = env_read(env_file)
+    data = Path(env.get("STUDIO_DATA_DIR", ""))
+    workspace = data / "workspace"
+    try:
+        (workspace / ".serving-authority").stat()
+        managed = True
+    except FileNotFoundError:
+        managed = False
+    managed = managed or bool(env.get("STUDIO_SERVING_GENERATION"))
+    if not data.is_absolute():
+        fail("server switch needs an absolute STUDIO_DATA_DIR")
+    generation = verify_serving_candidate(api_image, workspace, data / "home") if managed else None
+    if generation is not None:
+        changes = {**changes, "STUDIO_SERVING_GENERATION": str(generation)}
+
+    retained = data / "web-assets"
+    snapshots = retained / "snapshots"
+    snapshot = snapshots / uuid.uuid4().hex
+    files = snapshot / "files"
+    changes = {**changes, WEB_ASSET_PATH: files.relative_to(retained).as_posix()}
+    published = False
+    try:
+        with staged_env(env_file, changes) as staged:
+            rendered = json.loads(run(["docker", "compose", "--env-file", staged, "config", "--format", "json"],
+                                      cwd=directory))["services"]
+            if generation is not None and rendered["api"]["environment"].get("ServingGeneration__Requested") != str(generation):
+                fail("installed Compose file does not configure the verified serving generation")
+            if not any(volume.get("target") == "/srv/retained" and volume.get("source") == str(files)
+                       and volume.get("type") == "bind" and volume.get("read_only") is True
+                       for volume in rendered["frontend"].get("volumes", [])):
+                fail("installed Compose file does not isolate the retained web assets")
+            verify_edge_proxy(directory, staged)
+            base_path = stage_switch_web_assets(directory, env_file, retained, snapshot, web_image)
+            env_set(staged, {WEB_ASSET_BASE_PATH: base_path})
+            if check:
+                check(env_file)
+            os.replace(staged, env_file)
+            published = True
+
+        # Compose creates the replacement before stopping the old container.
+        # The writer lock still serializes API startup and shutdown. Keep the
+        # frontend available throughout the API replacement.
+        run(["docker", "compose", "--env-file", env_file, "up", "-d", "--no-build",
+             "--no-deps", "--pull", "never", "--timeout", str(API_STOP_SECONDS),
+             "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "api"],
+            cwd=directory, timeout=API_SWITCH_SECONDS)
+        compose(directory, env_file, "--wait", "--wait-timeout", str(API_WAIT_SECONDS), "frontend")
+        env_set(env_file, {WEB_ASSET_BASE_PATH: None})
+        for old in snapshots.iterdir():
+            if old != snapshot and re.fullmatch(r"[0-9a-f]{32}", old.name):
+                shutil.rmtree(old)
+    finally:
+        if not published and snapshot.exists():
+            shutil.rmtree(snapshot)
+
+
+def check_serving_generation(container, generation):
+    headers = run(["docker", "exec", container, "sh", "-ec",
+                   'curl -fsS -o /dev/null -D - -H "Host: ${STUDIO_DOMAIN}" '
+                   'http://127.0.0.1:5031/healthz/container'])
+    if not any(line.lower() == f"x-agent-studio-serving-generation: {generation}" for line in headers.splitlines()):
+        fail(f"API has not confirmed serving generation {generation}")
 
 
 def running_compose_service(project, service):
@@ -173,8 +478,10 @@ def review_dockerfile(base, commit, plan, release_id, built_at):
     # "0.9.5+sha.unknown", and Execution Hosts called an old build current (AGT-3689).
     return (f"FROM {base}\n"
             "USER root\n"
-            "RUN npm install --global @openai/codex@0.166.0 @anthropic-ai/claude-code@2.1.305 "
-            "&& codex --version | grep -F 0.166.0 && claude --version | grep -F 2.1.305\n"
+            f"RUN npm install --global @openai/codex@{CODEX_CLI_VERSION} "
+            f"@anthropic-ai/claude-code@{CLAUDE_CLI_VERSION} "
+            f'&& test "$(codex --version)" = "codex-cli {CODEX_CLI_VERSION}" '
+            f'&& test "$(claude --version)" = "{CLAUDE_CLI_VERSION} (Claude Code)"\n'
             "USER agent\n"
             "COPY publish/ /opt/agent-host/\n"
             f"ENV RUNNER_RELEASE_ID={release_id} RUNNER_RELEASE_COMMIT={commit} "
@@ -230,6 +537,471 @@ def running_image(container, repository):
     return {"image": original, "digest": pinned.rsplit("@sha256:", 1)[1], "imageId": image_id}
 
 
+CODING_SERVICES = ("agent-runner.service", "agent-runner-review.service")
+CODING_REVIEW_SERVICE = "agent-runner-review.service"
+
+
+def coding_services(host):
+    """Native systemd units the coding host runs; defaults to the runner pair."""
+    services = host.get("services", list(CODING_SERVICES))
+    if not isinstance(services, list) or not all(isinstance(item, str) for item in services) \
+            or "agent-runner.service" not in services \
+            or not set(services) <= set(CODING_SERVICES) or len(set(services)) != len(services):
+        fail("coding services must list agent-runner.service and optionally agent-runner-review.service")
+    return services
+
+
+def require_active(services):
+    for service in services:
+        run(["systemctl", "is-active", "--quiet", service])
+
+
+
+def server_snapshot(host, config):
+    images = {}
+    revisions = set()
+    for service, key in (("api", "api"), ("frontend", "web")):
+        container = running_compose_service(host["composeProject"], service)
+        image = running_image(container, config["images"][key])
+        images.update({key + "Image": image["image"], key + "Digest": image["digest"],
+                       key + "ImageId": image["imageId"]})
+        revisions.add(run(["docker", "inspect", "--format", IMAGE_REVISION, container]))
+        if service == "api":
+            running_env = run(["docker", "inspect", "--format", '{{range .Config.Env}}{{println .}}{{end}}',
+                               container]).splitlines()
+            values = dict(line.split("=", 1) for line in running_env if "=" in line)
+            images.update(workerPath=values.get("RemoteGate__WorkerPath") or None,
+                          gateSshHost=values.get("RemoteGate__SshHost") or None)
+    if len(revisions) != 1 or not re.fullmatch(r"[a-f0-9]{40}", next(iter(revisions))):
+        fail("running API and web need the same exact commit")
+    return {**images, "commit": revisions.pop(), "switchOwner": env_read(host["envFile"]).get(SERVER_OWNER)}
+
+
+def lease_path(env_file):
+    return Path(env_file).with_name(Path(env_file).name + ".networked-switch.lease")
+
+
+def require_no_foreign_lease(env_file, owner):
+    # A confirmed candidate keeps the server until its plan expires so that its
+    # downstream host installs never run against a different server release.
+    try:
+        lease = json.loads(lease_path(env_file).read_text())
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        fail("server candidate lease is unreadable")
+    if not isinstance(lease, dict):
+        fail("server candidate lease is unreadable")
+    if lease.get("owner") != owner and time.time() < float(lease.get("untilUtc", 0)):
+        fail("a confirmed candidate still holds the server")
+
+
+def candidate_settings(host, fence):
+    return {"STUDIO_API_DIGEST": fence["apiImage"].rsplit("@sha256:", 1)[1],
+            "STUDIO_WEB_DIGEST": fence["webImage"].rsplit("@sha256:", 1)[1],
+            "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
+            "STUDIO_GATE_WORKER_PATH": fence["workerPath"], SERVER_OWNER: fence["owner"]}
+
+
+def owns_candidate(host, fence, env_file):
+    env = env_read(env_file)
+    return all(env.get(key) == value for key, value in candidate_settings(host, fence).items())
+
+
+def observe_candidate(host, fence):
+    # The same lock covers environment activation, readiness, and any competing rollback.
+    with server_switch_lock(host) as env_file:
+        if not owns_candidate(host, fence, env_file):
+            return {"owned": False, "healthy": False, "matched": False}
+        generation = env_read(env_file).get("STUDIO_SERVING_GENERATION")
+        result = {"owned": True, "healthy": False, "matched": False}
+        try:
+            run(["curl", "-fsS", "--max-time", "5", host["healthUrl"]])
+            for service, image in (("api", fence["apiImage"]), ("frontend", fence["webImage"])):
+                container = running_compose_service(host["composeProject"], service)
+                revision = run(["docker", "inspect", "--format", IMAGE_REVISION, container])
+                if revision != fence["commit"] or image_identity(image) != run(
+                        ["docker", "inspect", "--format", "{{.Image}}", container]).removeprefix("sha256:"):
+                    return {"owned": True, "healthy": True, "matched": False, "commit": revision}
+                if run(["docker", "inspect", "--format", "{{.State.Health.Status}}", container]) != "healthy":
+                    return result
+                if service == "api" and generation:
+                    check_serving_generation(container, generation)
+        except RuntimeError:
+            return result
+        lease = lease_path(env_file)
+        staged = lease.with_name(lease.name + ".tmp")
+        staged.write_text(json.dumps({"owner": fence["owner"], "untilUtc": fence["expiresUtc"]}))
+        os.replace(staged, lease)
+        return {"owned": True, "healthy": True, "matched": True, "commit": fence["commit"]}
+
+
+def running_images_allow_restore(host, fence):
+    # A failed switch may leave the old container running, or either service
+    # stopped. An unrelated running image belongs to a different intervention.
+    for service, key in (("api", "api"), ("frontend", "web")):
+        running = run(["docker", "ps", "--filter", f"label=com.docker.compose.project={host['composeProject']}",
+                       "--filter", f"label=com.docker.compose.service={service}", "--format", "{{.ID}}"]).splitlines()
+        if len(running) > 1:
+            return False
+        if running:
+            observed = run(["docker", "inspect", "--format", "{{.Image}}", running[0]])
+            if observed not in (fence["previous"][key + "ImageId"],
+                                "sha256:" + image_identity(fence[key + "Image"])):
+                return False
+    return True
+
+
+def restore_server(host, config, fence):
+    previous = fence["previous"]
+    api = previous["apiDigest"]
+    web = previous["webDigest"]
+    if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (api, web)):
+        fail("server rollback snapshot has invalid image digests")
+    api_image = f'{config["images"]["api"]}@sha256:{api}'
+    web_image = f'{config["images"]["web"]}@sha256:{web}'
+
+    def verify(env_file):
+        run(["curl", "-fsS", "--max-time", "5", host["healthUrl"]])
+        generation = env_read(env_file).get("STUDIO_SERVING_GENERATION")
+        for service, expected in (("api", previous["apiImageId"]), ("frontend", previous["webImageId"])):
+            container = compose_ps(host["composeDir"], env_file, service)
+            if run(["docker", "inspect", "--format", "{{.Image}}", container]) != expected:
+                fail(f"{service} rollback image mismatch")
+            if run(["docker", "inspect", "--format", "{{.State.Health.Status}}", container]) != "healthy":
+                fail(f"{service} rollback container is not healthy")
+            if service == "api" and generation:
+                check_serving_generation(container, generation)
+
+    changes = {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
+               "STUDIO_GATE_SSH_HOST": previous["gateSshHost"], "STUDIO_GATE_WORKER_PATH": previous["workerPath"]}
+    with server_switch_lock(host) as env_file:
+        def check(path):
+            if not fence["deadlineUtc"] <= time.time() < fence["expiresUtc"]:
+                fail("server rollback is outside its approved window")
+            if not owns_candidate(host, fence, path) or not running_images_allow_restore(host, fence):
+                fail("server switch ownership changed before rollback activation")
+
+        if not fence["deadlineUtc"] <= time.time() < fence["expiresUtc"]:
+            fail("server rollback is outside its approved window")
+        env = env_read(env_file)
+        restored_owner = "rollback:" + fence["owner"]
+        if env.get(SERVER_OWNER) == restored_owner:
+            if not all(env.get(key) == value for key, value in changes.items()):
+                return {"owned": False, "restored": False}
+            try:
+                verify(env_file)
+                return {"restored": True}
+            except RuntimeError:
+                pass
+
+            # An interrupted rollback wrote the environment but may not have
+            # activated it: reconcile the captured release again.
+            def check(path):
+                if not fence["deadlineUtc"] <= time.time() < fence["expiresUtc"]:
+                    fail("server rollback is outside its approved window")
+                current = env_read(path)
+                if current.get(SERVER_OWNER) != restored_owner \
+                        or not all(current.get(key) == value for key, value in changes.items()):
+                    fail("server switch ownership changed before rollback activation")
+
+            for image, key in ((api_image, "apiImageId"), (web_image, "webImageId")):
+                run(["docker", "pull", image])
+                if "sha256:" + image_identity(image) != previous[key]:
+                    fail("rollback digest does not identify the captured image")
+            switch_server_locked(host, api_image, web_image, {**changes, SERVER_OWNER: restored_owner},
+                                 env_file, check)
+        elif not owns_candidate(host, fence, env_file) or not running_images_allow_restore(host, fence):
+            return {"owned": False, "restored": False}
+        else:
+            for image, key in ((api_image, "apiImageId"), (web_image, "webImageId")):
+                run(["docker", "pull", image])
+                if "sha256:" + image_identity(image) != previous[key]:
+                    fail("rollback digest does not identify the captured image")
+            switch_server_locked(host, api_image, web_image, {**changes, SERVER_OWNER: restored_owner},
+                                 env_file, check)
+        verify(env_file)
+    return {"restored": True}
+
+
+
+def write_worker_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            # Controls may be read by a service account with access to the slot.
+            os.fchmod(stream.fileno(), 0o644)
+            json.dump(value, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    sync_worker_directory(path.parent)
+
+
+def sync_worker_directory(directory):
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+def read_worker_json(path):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+
+
+def worker_controls(slot, suffix):
+    return {role: Path(directory) / f"host-{role}-drain-{suffix}.json"
+            for role, directory in slot["controls"].items()}
+
+
+def worker_acknowledgements(slot, token):
+    return {role: ack for role, path in worker_controls(slot, "acknowledged").items()
+            if isinstance(ack := read_worker_json(path), dict) and ack.get("id") == token
+            and type(ack.get("activeSlots")) is int and ack["activeSlots"] >= 0}
+
+
+def worker_hold(slot, token, standby, replace=None):
+    controls = {path: read_worker_json(path) for path in worker_controls(slot, "requested").values()}
+    if any(item and item["id"] not in (token, replace) for item in controls.values()):
+        fail("worker slot has a foreign admission barrier")
+    for path, existing in controls.items():
+        if existing and existing["id"] == token:
+            continue
+        write_worker_json(path, {"id": token, "standby": standby,
+                                 "requestedAtUtc": dt.datetime.now(dt.timezone.utc).isoformat()})
+
+
+def worker_open(slot, token, deadline):
+    controls = {path: read_worker_json(path) for path in worker_controls(slot, "requested").values()}
+    if any(item and item["id"] != token for item in controls.values()):
+        fail("worker slot has a foreign admission barrier")
+    for path, existing in controls.items():
+        if existing is None:
+            continue
+        if time.time() >= deadline:
+            fail("worker rollout window expired")
+        path.unlink()
+        sync_worker_directory(path.parent)
+
+
+def worker_roll(host, config, payload):
+    """Advance one physical host under its rollout lock. All mutations are replayable."""
+    rollout = host["workerGenerations"]
+    old = rollout["previous"]
+    candidate = rollout["candidate"]
+    owner = payload["owner"]
+    commit = payload["commit"]
+    deadline = payload["expiresUtc"]
+    policy = config["workerRollout"]
+    if not re.fullmatch(r"[a-f0-9]{32}", owner) or commit != candidate["commit"] \
+            or commit != policy["candidateCommit"]:
+        fail("worker rollout identity differs from the manifest")
+    image = payload["engineImage"]
+    if not re.fullmatch(re.escape(config["images"]["engine"]) + r"@sha256:[a-f0-9]{64}", image):
+        fail("worker rollout requires an engine image pinned in the manifest repository")
+    expected = payload["agentHostSha256"]
+    if not re.fullmatch(r"[a-f0-9]{64}", expected):
+        fail("worker rollout requires a pinned agent host archive")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", host["id"]):
+        fail("invalid worker host id")
+    controls = set()
+    for entry in config["hosts"]:
+        if entry["target"] != host["target"] or "workerGenerations" not in entry:
+            continue
+        for slot in ("previous", "candidate"):
+            for value in entry["workerGenerations"][slot]["controls"].values():
+                control = Path(value).resolve()
+                try:
+                    metadata = control.stat()
+                    identity = (metadata.st_dev, metadata.st_ino)
+                except FileNotFoundError:
+                    identity = control
+                if identity in controls:
+                    fail("worker slots on the same host share a control directory")
+                controls.add(identity)
+    directory = Path(rollout["stateDirectory"])
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / "worker-rollout.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return advance_worker_roll(host, rollout, old, candidate, directory / f"{host['id']}.json",
+                                   owner, expected, image, deadline, policy["canarySeconds"], payload["verify"])
+
+
+def worker_command(slot, operation, deadline, release=None, image=None):
+    if (seconds := deadline - time.time()) <= 0:
+        fail("worker rollout window expired")
+    values = {**os.environ,
+              "STUDIO_WORKER_GENERATION": slot["id"], "STUDIO_WORKER_COMMIT": slot["commit"]}
+    if image:
+        values.update(STUDIO_WORKER_RELEASE=str(release or ""), STUDIO_ENGINE_IMAGE=image)
+    completed = subprocess.run(slot[operation], env=values, text=True, capture_output=True,
+                               timeout=min(20, seconds))
+    if completed.returncode:
+        fail(f"worker {operation} failed for slot {slot['id']} (exit {completed.returncode})")
+    return json.loads(completed.stdout) if operation in ("health", "capacity") else None
+
+
+def worker_healthy(slot, deadline, release=None, image=None):
+    observed = worker_command(slot, "health", deadline, release, image)
+    return (isinstance(observed, dict) and observed.get("healthy") is True
+            and observed.get("compatible") is True
+            and observed.get("commit") == slot["commit"]
+            and observed.get("generation") == slot["id"]
+            and observed.get("roles") == sorted(slot["controls"]))
+
+
+def advance_worker_roll(host, rollout, old, candidate, path, owner, expected, image,
+                        deadline, canary_seconds, verify):
+    commit = candidate["commit"]
+    standby, draining, reverse = (f"{owner}-{kind}" for kind in ("standby", "previous", "candidate"))
+    state = read_worker_json(path)
+
+    def remaining():
+        seconds = deadline - time.time()
+        if seconds <= 0:
+            fail("worker rollout window expired")
+        return seconds
+
+    def phase(value):
+        state["phase"] = value
+        write_worker_json(path, state)
+
+    def result(value=None, roles=None):
+        value = value or state["phase"]
+        return {"owner": owner, "commit": commit, "phase": value,
+                "roles": {role: (roles or {}).get(role, value) for role in candidate["controls"]}}
+
+    def command(slot, operation):
+        return worker_command(slot, operation, deadline, release, image if slot is candidate else None)
+
+    def healthy(slot):
+        return worker_healthy(slot, deadline, release, image if slot is candidate else None)
+
+    def try_health(slot):
+        try:
+            return healthy(slot)
+        except (RuntimeError, ValueError, OSError, TypeError, subprocess.TimeoutExpired):
+            return False
+
+    def acknowledged(slot, token):
+        acks = worker_acknowledgements(slot, token)
+        return {role: "acknowledged" if acks.get(role, {}).get("activeSlots") == 0 else "draining"
+                for role in slot["controls"]}
+
+    release = None
+    if set(candidate["controls"]) != {"engine"}:
+        release = Path(host["runnerReleaseRoot"]) / expected
+    remaining()
+    if verify or not state or state["owner"] != owner:
+        prior_barrier = None
+        if state and state["phase"] != "deferred":
+            if state["phase"] == "completed" and state["previous"] == candidate["id"] \
+                    and state["candidate"] == old["id"]:
+                prior_barrier = state["owner"] + "-previous"
+            elif state["phase"] in ("restored", "rejected") and state["candidate"] == candidate["id"] \
+                    and state["previous"] == old["id"]:
+                suffix = "candidate" if state["phase"] == "restored" else "standby"
+                prior_barrier = state["owner"] + "-" + suffix
+            else:
+                fail("worker host has an unfinished or different rollout")
+        if not healthy(old) or any(read_worker_json(p) is not None
+                                   for p in worker_controls(old, "requested").values()):
+            fail("previous worker generation is not serving with open admission")
+        if verify:
+            return result("verified")
+        state = {"owner": owner, "commit": commit, "previous": old["id"], "candidate": candidate["id"],
+                 "agentHostSha256": expected, "engineImage": image, "priorBarrier": prior_barrier}
+        phase("deferred")
+    elif (state["commit"], state["previous"], state["candidate"], state["agentHostSha256"],
+          state["engineImage"]) != (commit, old["id"], candidate["id"], expected, image):
+        fail("worker rollout inputs changed")
+
+    if state["phase"] == "deferred":
+        capacity = command({**candidate, "capacity": rollout["capacity"]}, "capacity")
+        if not isinstance(capacity, dict) or type(capacity.get("available")) is not bool:
+            fail("worker capacity check requires an explicit availability result")
+        if not capacity["available"]:
+            return result()
+        if release is not None and (not (release / "COMMIT").is_file() or installed_commit(release) != commit):
+            archive = Path(f"/tmp/networked-{owner}-{expected}.tar.gz")
+            if not archive.exists():
+                return result("needs-artifact")
+            install_archive(archive, expected, host["runnerReleaseRoot"], commit)
+            archive.unlink(missing_ok=True)
+        remaining()
+        state["canaryDeadline"] = min(deadline, time.time() + canary_seconds)
+        phase("staging")
+
+    if state["phase"] == "staging":
+        remaining()
+        # Persist intent before startup. A lost SSH reply can only leave a closed candidate.
+        worker_hold(candidate, standby, True, state["priorBarrier"])
+        if try_health(candidate) and all(value == "acknowledged"
+                                         for value in acknowledged(candidate, standby).values()):
+            phase("opening")
+        elif time.time() >= state["canaryDeadline"]:
+            phase("rejecting")
+        else:
+            try:
+                command(candidate, "start")
+            except (RuntimeError, subprocess.TimeoutExpired):
+                phase("rejecting")
+            else:
+                return result()
+
+    if state["phase"] == "rejecting":
+        command(candidate, "stop")
+        phase("rejected")
+
+    if state["phase"] == "opening":
+        if not try_health(candidate):
+            phase("recovering")
+        else:
+            worker_open(candidate, standby, deadline)
+            # Opening the candidate may have succeeded before a reply was lost.
+            # From here it must drain even if the old role has never closed.
+            phase("draining")
+
+    if state["phase"] == "draining":
+        if not try_health(candidate):
+            phase("recovering")
+        else:
+            remaining()
+            worker_hold(old, draining, False)
+            roles = acknowledged(old, draining)
+            if any(value != "acknowledged" for value in roles.values()):
+                return result(roles=roles)
+            phase("retiring")
+
+    if state["phase"] == "retiring":
+        # Retirement is irrevocable once stop starts. A replay may finish it
+        # only while the replacement still passes the live check.
+        if not try_health(candidate):
+            fail("candidate health unconfirmed during previous generation retirement")
+        command(old, "stop")
+        phase("completed")
+
+    if state["phase"] == "recovering":
+        worker_open(old, draining, deadline)
+        # Keep the candidate serving until the previous slot is ready again.
+        if not try_health(old):
+            return result()
+        remaining()
+        worker_hold(candidate, reverse, False, standby)
+        roles = acknowledged(candidate, reverse)
+        if any(value != "acknowledged" for value in roles.values()):
+            return result(roles=roles)
+        command(candidate, "stop")
+        phase("restored")
+
+    return result()
+
 def main(request):
     action = request["action"]
     host = request["host"]
@@ -239,26 +1011,13 @@ def main(request):
     if action == "snapshot":
         role = host["role"]
         if role == "server":
-            images = {}
-            containers = {}
-            for service, repository in (("api", config["images"]["api"]),
-                                        ("frontend", config["images"]["web"])):
-                container = running_compose_service(host["composeProject"], service)
-                containers[service] = container
-                images[service] = running_image(container, repository)
-            running_env = run(["docker", "inspect", "--format", '{{range .Config.Env}}{{println .}}{{end}}',
-                               containers["api"]]).splitlines()
-            worker = next((line.split("=", 1)[1] for line in running_env
-                           if line.startswith("RemoteGate__WorkerPath=")), None) or None
-            gate_host = next((line.split("=", 1)[1] for line in running_env
-                              if line.startswith("RemoteGate__SshHost=")), None) or None
-            return {"value": {"apiImage": images["api"]["image"],
-                              "webImage": images["frontend"]["image"],
-                              "apiDigest": images["api"]["digest"],
-                              "webDigest": images["frontend"]["digest"],
-                              "apiImageId": images["api"]["imageId"],
-                              "webImageId": images["frontend"]["imageId"],
-                              "gateSshHost": gate_host, "workerPath": worker}}
+            return {"value": server_snapshot(host, config)}
+        if config.get("workerRollout"):
+            slot = host["workerGenerations"]["previous"]
+            if not worker_healthy(slot, time.time() + 20):
+                fail("worker snapshot requires a healthy previous generation")
+            return {"value": {"workerGeneration": slot["id"], "commit": slot["commit"],
+                              "roles": sorted(slot["controls"])}}
         if role == "engine":
             container = running_compose_service(host["engineComposeProject"], "orchestrator-engine")
             return {"value": {"engineVersion": run(["docker", "inspect", "--format",
@@ -270,6 +1029,8 @@ def main(request):
         if role == "review":
             return {"value": {"agentHostRelease": str(Path(host["runnerCurrent"]).resolve()),
                               "image": env_read(host["reviewEnvFile"])["REVIEW_IMAGE_REF"]}}
+    if action == "worker_roll":
+        return worker_roll(host, config, json.loads(fields[0]))
     if action == "drain":
         check_command(host, "admissionDrainCommand")
         return {"drained": True}
@@ -291,29 +1052,39 @@ def main(request):
             fail("gate worker verification failed")
         return {"sha256": expected}
     if action == "server_switch":
-        api, web, worker = fields
-        api_digest = api.rsplit("@sha256:", 1)[1]
-        web_digest = web.rsplit("@sha256:", 1)[1]
-        if not all(re.fullmatch(r"[0-9a-f]{64}", x) for x in (api_digest, web_digest)):
-            fail("server images must be pinned digests")
+        api, web, worker, guard = fields
+        fence = json.loads(guard)
+        if (api, web, worker) != (fence["apiImage"], fence["webImage"], fence["workerPath"]):
+            fail("switch inputs differ from the approved fence")
         if not host.get("gateSshHost") or not os.path.isabs(worker):
             fail("server switch needs a gate SSH host and absolute worker path")
-        run(["docker", "pull", api])
-        run(["docker", "pull", web])
-        env_set(host["envFile"], {"STUDIO_API_DIGEST": api_digest, "STUDIO_WEB_DIGEST": web_digest,
-                                   "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
-                                   "STUDIO_GATE_WORKER_PATH": worker})
-        compose(host["composeDir"], host["envFile"], "api", "frontend")
+        for key, image in (("api", api), ("web", web)):
+            repository = config["images"][key]
+            if not re.fullmatch(re.escape(repository) + r"@sha256:[0-9a-f]{64}", image):
+                fail("candidate image must be pinned in the target manifest repository")
+            run(["docker", "pull", image])
+            if run(["docker", "image", "inspect", "--format", IMAGE_REVISION, image]) != fence["commit"]:
+                fail("candidate image revision differs from the approved commit")
+
+        def check(env_file):
+            require_no_foreign_lease(env_file, fence["owner"])
+            if config.get("workerRollout"):
+                data = Path(env_read(env_file).get("STUDIO_DATA_DIR", ""))
+                if not data.is_absolute() or not (data / "workspace" / ".serving-authority").exists():
+                    fail("worker overlap requires an initialized serving authority")
+            if server_snapshot(host, config) != fence["previous"]:
+                fail("live server differs from the approved rollback identity")
+            if time.time() >= fence["deadlineUtc"]:
+                fail("server health deadline expired before activation")
+
+        switch_server(host, api, web, candidate_settings(host, fence), check)
         return {"switched": True}
     if action == "server_health":
-        expected = fields[0]
-        run(["curl", "-fsS", host["healthUrl"]])
-        for service in ("api", "frontend"):
-            container = compose_ps(host["composeDir"], host["envFile"], service)
-            revision = run(["docker", "inspect", "--format", '{{index .Config.Labels "org.opencontainers.image.revision"}}', container])
-            if revision != expected:
-                fail(f"{service} running revision {revision}, expected {expected}")
-        return {"healthy": True, "commit": expected}
+        expected, guard = fields
+        fence = json.loads(guard)
+        if expected != fence["commit"]:
+            fail("health target differs from the approved commit")
+        return observe_candidate(host, fence)
     if action == "engine_switch":
         image = fields[0]
         if not re.search(r"@sha256:[0-9a-f]{64}$", image):
@@ -333,6 +1104,7 @@ def main(request):
         return {"healthy": True, "commit": expected}
     if action == "coding_install":
         archive, original, expected, commit = fields
+        services = coding_services(host)
         incoming = Path(host["runnerIncoming"])
         if not re.fullmatch(r"[0-9a-f]{64}", expected) or digest(archive) != expected:
             fail("transferred coding release digest mismatch")
@@ -356,14 +1128,16 @@ def main(request):
                 stream.extractall(incoming, filter="data")
             (incoming / "COMMIT").write_text(commit + "\n")
             (incoming / "release-id").write_text(release_id + "\n")
-        run(["sudo", "/usr/local/sbin/agent-runner-deploy", "--restart-review-drain"])
+        if CODING_REVIEW_SERVICE in services:
+            run(["sudo", "/usr/local/sbin/agent-runner-deploy", "--restart-review-drain"])
+        else:
+            run(["sudo", "/usr/local/sbin/agent-runner-deploy"])
         return {"installed": True}
     if action == "coding_health":
         expected = fields[0]
         if installed_commit(host["runnerCurrent"]) != expected:
             fail("coding release commit mismatch")
-        run(["systemctl", "is-active", "--quiet", "agent-runner.service"])
-        run(["systemctl", "is-active", "--quiet", "agent-runner-review.service"])
+        require_active(coding_services(host))
         return {"healthy": True, "commit": expected}
     if action == "model_probe":
         probes = host.get("modelProbes")
@@ -390,10 +1164,9 @@ def main(request):
             fail("review base image must be pinned")
         built_at = review_built_at(rest[0] if rest else "")
         release_id = review_release_id(expected_commit, built_at)
-        recipe = ("review-copy-v3:FROM base;pin codex 0.166.0 claude 2.1.305;COPY publish /opt/agent-host;"
-                  "ENV release identity;labels revision and plan")
-        plan = hashlib.sha256(
-            f"{recipe}\n{base}\n{agent_sha}\n{expected_commit}\n{release_id}\n{built_at}\n".encode()).hexdigest()
+        # Hash the generated recipe before filling in its plan label.
+        recipe = review_dockerfile(base, expected_commit, "", release_id, built_at)
+        plan = hashlib.sha256(f"{agent_sha}\n{recipe}".encode()).hexdigest()
         image = host["reviewImageRepository"]
         with tempfile.TemporaryDirectory(prefix="networked-review-") as scratch:
             root = Path(scratch)
@@ -472,28 +1245,17 @@ def main(request):
             release = Path(previous["agentHostRelease"])
             if not release.is_dir() or not release.is_relative_to(host["runnerReleaseRoot"]):
                 fail("coding rollback release is outside the release root")
+            services = coding_services(host)
             run(["sudo", "ln", "-sfnT", str(release), host["runnerCurrent"]])
-            run(["sudo", "/usr/local/sbin/agent-runner-deploy", "restart-review"])
+            if CODING_REVIEW_SERVICE in services:
+                run(["sudo", "/usr/local/sbin/agent-runner-deploy", "restart-review"])
             run(["sudo", "systemctl", "restart", "agent-runner.service"])
-            run(["systemctl", "is-active", "--quiet", "agent-runner.service"])
-            run(["systemctl", "is-active", "--quiet", "agent-runner-review.service"])
+            require_active(services)
         elif role == "server":
-            api = previous["apiDigest"]
-            web = previous["webDigest"]
-            if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (api, web)):
-                fail("server rollback snapshot has invalid image digests")
-            run(["docker", "pull", f'{config["images"]["api"]}@sha256:{api}'])
-            run(["docker", "pull", f'{config["images"]["web"]}@sha256:{web}'])
-            env_set(host["envFile"], {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
-                                       "STUDIO_GATE_SSH_HOST": previous["gateSshHost"],
-                                       "STUDIO_GATE_WORKER_PATH": previous["workerPath"]})
-            compose(host["composeDir"], host["envFile"], "api", "frontend")
-            run(["curl", "-fsS", host["healthUrl"]])
-            for service, expected in (("api", previous["apiImageId"]),
-                                      ("frontend", previous["webImageId"])):
-                container = compose_ps(host["composeDir"], host["envFile"], service)
-                if run(["docker", "inspect", "--format", "{{.Image}}", container]) != expected:
-                    fail(f"{service} rollback image mismatch")
+            fence = json.loads(fields[1])
+            if fence["previous"] != previous:
+                fail("rollback differs from the approved snapshot")
+            return restore_server(host, config, fence)
         elif role == "engine":
             env_set(host["engineEnvFile"], {"ORCHESTRATOR_ENGINE_IMAGE_REF": previous["engineVersion"]})
             compose(host["engineComposeDir"], host["engineEnvFile"], "orchestrator-engine")
@@ -513,6 +1275,6 @@ def main(request):
 if __name__ == "__main__":
     try:
         print(json.dumps(main(json.load(sys.stdin)), separators=(",", ":")))
-    except (RuntimeError, OSError, ValueError, KeyError, IndexError, TypeError) as error:
+    except (RuntimeError, OSError, ValueError, KeyError, IndexError, TypeError, subprocess.TimeoutExpired) as error:
         print(f"remote-host: {error}", file=sys.stderr)
         sys.exit(1)

@@ -32,7 +32,9 @@ future Dossier selection role.
 | `resolution`, `resolutionAtUtc` | Latest handling route and its timestamp: `pending`, `union`, `mechanical`, `agent-round`, `parked`, or `deferred`. Handling routes do not prove successful publication. An agent round is a queued recovery route, not proof of successful final integration. Union preserves both additions; mechanical denotes other automatic recovery. Deferred denotes a sibling collision waiting for another batch. |
 
 Capture covers the individual integration runner, batch assembly, formation
-admission and per-task fallback candidate probes. The agent-round service updates
+admission, per-task fallback candidate probes and the queued-delivery conflict
+precheck at each publication (AGT-4657; it reads the hunks from the
+`git merge-tree` result and records only a conflict verdict). The agent-round service updates
 the record after queueing or parking. Every resolution update must name the exact
 integration tip as well as the delivery and target. Missing tips leave the record
 unchanged; updates never select the latest collision as a substitute. Batch sibling
@@ -82,3 +84,97 @@ The project Pipeline panel shows the last seven days, daily rates, top five file
 and top five pairs. Missing history, loading, errors and zero denominators have
 explicit states. History begins when capture is deployed, so the absence of old
 records cannot validate a historical conflict-rate claim.
+
+## Automatic individual integration recovery (AGT-4048)
+
+Both direct-merge recovery and net-change replay return the exact delivery SHA,
+target tip and conflicting files. The latter uses `merge-tree`, so its files have
+no index markers and their hunk counts can be null. The automatic round includes
+the target's commit subjects, owning card keys and changed paths since the
+delivery's leased base. The target patch starts at that base's common ancestor
+with the target, so an unintegrated continuation base does not show the delivery's
+own changes as reversals. Missing legacy bases use the Git merge base.
+Context beyond 48,000 characters carries an explicit truncation notice and the
+range to inspect.
+
+The shared decision library allows two automatic conflict rounds per card and
+target, counted across new deliveries and reviews. The third conflict escalates
+with the prior rounds' files and cards. Each collision records one handling row
+in the card timeline, with delivery SHA, target tip, files and involved cards.
+The follow-up retains the source run's CLI and model from its session ledger
+(with the existing card route as the legacy fallback), selects medium reasoning,
+and moves to the front of Ready after persisting the route and session delta.
+The runner owns merging develop into the delivery branch; the agent resolves
+conflicts keeping both sides, runs focused verification and delivers again.
+
+Individual integration also saves `integration-conflict-recovery.json` in the
+application-owned task folder. It moves with the card and has no expiry. Review
+id changes, explicit integration retries and process restarts cannot erase the
+failed collision. Integration can run again only when the delivery SHA changes,
+or when a changed target tip includes commits or a tree change on the conflicting
+paths. Missing delivery identity or unknown Git evidence retains the collision.
+
+Receipt reads catch filesystem and JSON failures, including missing required
+fields. A missing receipt is normal. An unreadable receipt is logged and leaves
+the affected delivery with an explicit integration error before Git is invoked;
+it is retained for diagnosis. Other cards can still drain. Its reservation cannot
+be reconstructed until the receipt is readable again. Retry and changed-path Git
+facts are read outside the coordinator's queue lock. A queue change during those
+reads causes selection to restart; a cached replay can be discarded only if it is
+still the completed replay that was inspected.
+
+These retry receipts control admission. The collision-ledger evidence above
+remains optional. Receipt writes catch filesystem failures and clean up their
+temporary file on a failed atomic replacement. If a conflict receipt cannot be saved, that
+delivery returns an explicit integration error and other deliveries can drain.
+Preparing a recovery saves its queued receipt in one replacement before changing
+the pending intent, delivery subject, route or session delta. A persistence
+failure leaves the reviewed delivery intact and records the failed preparation.
+Failure to delete an old receipt after successful publication is logged without
+changing the successful result or preventing branch reclamation. The receipt
+may remain until filesystem access is repaired.
+
+Board publication also reads task folders and conflict receipts outside that
+shared lock. It captures the queue, orders that snapshot using recovery
+reservations, and publishes only if the queue identity and revision still match.
+Concurrent enqueue, dequeue, hold or activity changes require a new snapshot;
+removing or replacing the queue discards an old publication. This can repeat
+reservation reads when the queue changes, without blocking other projects on
+filesystem I/O.
+
+A queued recovery reserves its conflicting paths and original delivery time.
+The individual integration queue holds later overlapping deliveries while the
+recovery is in Ready, Progress or Auto Review. A repaired delivery retains that
+original time when it re-enters the queue; unrelated deliveries can pass. A
+successful integration removes the reservation, and parking or moving out of
+those active lanes stops it applying. Holds and infrastructure errors retain the
+receipt. The cost is waiting on shared files for the recovery and its review,
+plus repeated receipt and Git reads while waiting. Reservation-wait sleeps are
+capped at one second. An already running merge
+cannot be preempted. Batch formation, gates and review verdicts are unchanged.
+
+## Red-develop repair priority (AGT-4656)
+
+While a red-develop repair is waiting, the individual integration queue orders
+waiting deliveries in three tiers, decided by `IntegrationQueuePriorityPolicy`
+in the decision library. A delivery whose card holds a queued conflict-recovery
+reservation on its target comes first, at its reserved original time. A
+delivery whose card is the registered repair card of an open post-merge
+incident comes next, while the project's post-merge record shows develop as
+`red` or records a line stop (`running` or `inconclusive` alone is no evidence
+of a red develop). Every other delivery follows. When no such repair is
+waiting, the tiers do not apply: reservation holders and ordinary deliveries
+keep the reservation-time and delivery-time order described above. Within a tier the delivery order holds, so two repairs
+keep their delivery order. A running merge is never preempted, and a repair
+whose paths overlap an older reservation is still held by it.
+
+The host reads the facts from the project's post-merge record
+(`PostMergeRunStore`): develop state, line stop, and each incident's repair
+card and resolution. It never reads card titles. The record is read again at
+each selection, so a restarted coordinator orders the same way, and a repair
+whose incident is resolved or whose develop is green is ordered normally. If
+the record cannot be read, the lane keeps delivery order. When a repair is
+dequeued ahead of older waiting deliveries, its `dequeued` lane event carries
+the reason `red-develop-repair: ...` with the incident fingerprint and the
+number of deliveries it passed. The board and the post-merge train use the
+same order.

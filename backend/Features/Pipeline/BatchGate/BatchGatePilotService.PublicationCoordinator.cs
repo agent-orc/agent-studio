@@ -65,6 +65,16 @@ public sealed partial class BatchGatePilotService
             "publication-remote-proof-ambiguous", state.BatchRunId, state.RefMutationFence);
     }
 
+    private bool HoldForRuntimeCompatibility(BatchGateManifest manifest, BatchGateRunRecord run,
+        long fence, long refFence, GitPushResult result)
+    {
+        if (!result.Status.StartsWith("runtime-compatibility-", StringComparison.Ordinal)) return false;
+        var reason = $"{result.Status}: {result.Error}";
+        if (_store.LatestState(manifest.BatchId).Reason != reason)
+            State(manifest, BatchPhase.Publishing, run.CandidateSha, fence, reason, run.BatchRunId, refFence);
+        return true;
+    }
+
     private async Task RecoverPublishedAsync(CancellationToken ct)
     {
         var settled = SettledMembers();
@@ -76,15 +86,19 @@ public sealed partial class BatchGatePilotService
             ct.ThrowIfCancellationRequested();
             try
             {
-            // Older recovery marked Paused terminal. A pause remains resumable,
-            // so that marker must not suppress a later publication flight.
-            if (_store.ReadPublicationRecovery(manifest.BatchId) is { Settled: true } recovery
-                && recovery.Reason != "terminal-paused") continue;
+            var recovery = _store.ReadPublicationRecovery(manifest.BatchId);
+            if (recovery?.IsFinal == true) continue;
+            if (recovery is { Attempts: >= PublicationRecoveryAttempts })
+            {
+                SettlePublicationRecovery(manifest, recovery.Attempts, recovery.Reason);
+                continue;
+            }
+            var failures = recovery?.Attempts ?? 0;
             var phase = _store.LatestState(manifest.BatchId).Phase;
             if (phase is BatchPhase.Abandoned
                 || phase is (BatchPhase.Published or BatchPhase.Red) && manifest.Members.All(settled))
             {
-                SettlePublicationRecovery(manifest, 0, "terminal-" + phase.ToString().ToLowerInvariant());
+                SettlePublicationRecovery(manifest, failures, "terminal-" + phase.ToString().ToLowerInvariant());
                 continue;
             }
             if (phase is not (BatchPhase.Publishing or BatchPhase.Published)) continue;
@@ -95,7 +109,7 @@ public sealed partial class BatchGatePilotService
                     && released.BatchRunId == publication.BatchRunId
                     && released.CandidateSha == publication.VerifiedRemoteSha))
             {
-                SettlePublicationRecovery(manifest, 0, "terminal-published");
+                SettlePublicationRecovery(manifest, failures, "terminal-published");
                 continue;
             }
             if (phase == BatchPhase.Publishing)
@@ -152,6 +166,7 @@ public sealed partial class BatchGatePilotService
                         PublicationStep(manifest, recoveredRun, "publishing");
                         var remote = _git.FetchBatchIntegrationTip(pendingRepo.RepositoryPath,
                             manifest.Scope.IntegrationBranch, ct);
+                        string? compatibilityReceipt = null;
                         if (string.Equals(remote, manifest.BaseSha, StringComparison.OrdinalIgnoreCase))
                         {
                             var admitted = manifest.Members.Where(member =>
@@ -172,6 +187,9 @@ public sealed partial class BatchGatePilotService
                                 recoveredRun.CandidateSha, ct,
                                 () => _leases.IsCurrent(lease)
                                     && RefMutationLeaseService.IsCurrent(refLease));
+                            if (HoldForRuntimeCompatibility(manifest, recoveredRun, lease.Fence, refLease.Fence, pushed))
+                                continue;
+                            compatibilityReceipt = pushed.RuntimeCompatibilityReceipt;
                             remote = pushed.Success ? pushed.Sha : _git.FetchBatchIntegrationTip(
                                 pendingRepo.RepositoryPath, manifest.Scope.IntegrationBranch, ct);
                         }
@@ -190,7 +208,7 @@ public sealed partial class BatchGatePilotService
                             recoveredRun.CandidateSha, recoveredRun.CandidateSha,
                             recoveredRun.CoordinatorFence,
                             state.RefMutationFence ?? refLease.Fence,
-                            _time.GetUtcNow());
+                            _time.GetUtcNow()) { RuntimeCompatibilityReceipt = compatibilityReceipt };
                         _store.RecordPublication(publication);
                         PublicationStep(manifest, recoveredRun, "receipt");
                     }
@@ -285,15 +303,17 @@ public sealed partial class BatchGatePilotService
             catch (Exception ex)
             {
                 var attempts = (_store.ReadPublicationRecovery(manifest.BatchId)?.Attempts ?? 0) + 1;
-                // Stop automatic retries after the durable budget, preserving any
-                // fenced Publishing hold until remote attribution is resolved.
-                if (attempts >= PublicationRecoveryAttempts)
-                    SettlePublicationRecovery(manifest, attempts,
-                        ex is InvalidDataException or FileNotFoundException or DirectoryNotFoundException
-                            ? "batch-gate-evidence-missing" : "publication-recovery-attempts-exhausted");
-                else
-                    _store.RecordPublicationRecovery(manifest.BatchId,
-                        new(attempts, ex.GetType().Name, _time.GetUtcNow(), false));
+                var exhausted = attempts >= PublicationRecoveryAttempts;
+                var reason = ex.GetType().Name;
+                if (exhausted)
+                    reason = ex is InvalidDataException or FileNotFoundException or DirectoryNotFoundException
+                        ? "batch-gate-evidence-missing" : "publication-recovery-attempts-exhausted";
+                // Checkpoint the spent budget before attempting its receipt. A
+                // failed receipt write can then retry without releasing the hold.
+                var recorded = _store.RecordPublicationRecovery(manifest.BatchId,
+                    new(attempts, reason, _time.GetUtcNow(), false));
+                if (exhausted && recorded is not null)
+                    SettlePublicationRecovery(manifest, recorded.Attempts, recorded.Reason);
             }
         }
     }
@@ -402,6 +422,7 @@ public sealed partial class BatchGatePilotService
                 assembly.CandidateSha, ct,
                 () => _leases.IsCurrent(lease) && RefMutationLeaseService.IsCurrent(refLease)
                     && FlightClaimLive(manifest));
+            if (HoldForRuntimeCompatibility(manifest, run, lease.Fence, refLease.Fence, published)) return;
             if (!published.Success)
             {
                 if (published.Status is "integration-unverified" or "lease-lost" or "stale-base")
@@ -428,7 +449,10 @@ public sealed partial class BatchGatePilotService
             _store.RecordPublication(new BatchGatePublication(
                 manifest.BatchId, manifest.MembershipDigest, run.BatchRunId,
                 manifest.BaseSha, assembly.CandidateSha, published.Sha,
-                lease.Fence, refLease.Fence, _time.GetUtcNow()));
+                lease.Fence, refLease.Fence, _time.GetUtcNow())
+            {
+                RuntimeCompatibilityReceipt = published.RuntimeCompatibilityReceipt,
+            });
             PublicationStep(manifest, run, "receipt");
             RecordPublishedBaseVerdict(manifest, run);
             State(manifest, BatchPhase.Published, assembly.CandidateSha, lease.Fence);
@@ -595,6 +619,19 @@ public sealed partial class BatchGatePilotService
         catch (Exception ex) when (ex is IOException or System.Text.Json.JsonException)
         {
             _logger.LogWarning(ex, "batch-suite-coverage-unavailable batch={BatchId}", manifest.BatchId);
+        }
+        if (_store.ReadPublication(manifest.BatchId) is { } publication
+            && publication.BatchRunId == run.BatchRunId && publication.VerifiedRemoteSha == run.CandidateSha
+            && publication.MembershipDigest == manifest.MembershipDigest
+            && _scanner.FindJob(member.TaskKey) is { } card && card.FolderPath == folder)
+        {
+            var conflicts = new IntegrationConflictOwnership(_scanner);
+            if (conflicts.ForDelivery(card, manifest.Scope.IntegrationBranch) is { Resolution: { } resolution } conflict
+                && conflicts.IsResolution(card, conflict) && resolution.AttemptId == member.RunAttempt
+                && string.Equals(resolution.CommitSha, replay.OriginalResultSha, StringComparison.OrdinalIgnoreCase)
+                && !conflicts.Confirm(card, conflict,
+                    new ConflictPublication(run.CandidateSha, run.BatchRunId, "Batch gate passed on the published candidate.")))
+                throw new IOException("The linked conflict publication could not be recorded.");
         }
         var mapping = new TaskIntegrationRecord
         {

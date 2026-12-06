@@ -1,5 +1,7 @@
 # Operator agent
 
+<!-- append-only:operator-agent:start -->
+
 The operator agent is the interactive coding agent session you run on your own
 machine to operate Studio. It gets its own identity in Studio and its own OS
 user on your machine, so its actions are never recorded as yours and it cannot
@@ -162,6 +164,8 @@ use the resident's fresh memory key, so TPM latency does not affect commands.
 The device key is reused for the same device and OS user. A hardware device
 can be known across logins with different session keys. A failed certification
 is unknown and memory-bound, even when the supplied hardware public key is known.
+The resident uses Studio's returned binding kind to select the device key for
+renewal, including when hardware certification fell back to memory binding.
 
 | Platform | Setup under the agent's OS user | Persistent state |
 |---|---|---|
@@ -591,8 +595,8 @@ SM-5 approval for the exact strategy request. After the Owner approves with
 step-up, repeat the same request with `X-Operator-Approval`; it runs once.
 Send `X-Operator-Reason` with the stated reason, percent-encoded when needed.
 The operator-agent role does not hold `project.settings.write`; this narrow
-approval path does not grant that permission to other requests. The named
-`project.testing` elevated class remains future ES-7 work.
+approval path does not grant that permission to other requests. The armed
+`project.testing` class can also admit this request, as described below.
 
 Each strategy change writes one `project.testing.set` control plane audit
 entry with actor, project, old and new strategy, and the stated reason for an
@@ -626,7 +630,8 @@ that instruction after renewal refusal; the resident writes the same quiet
 instruction to `operator-session-ended` beside the session file.
 
 `studio-op auth status` shows chosen end, idle end and binding kind for an
-operator session. The resident's health checks and renewal do not count as
+operator session. It marks hardware binding as not yet verified on real
+hardware. The resident's health checks and renewal do not count as
 use. Other authenticated requests reset the idle clock. A session left unused
 ends after 24 hours by default even if the resident keeps renewing it.
 Signing out of the confirming browser, or letting that browser session expire,
@@ -652,3 +657,97 @@ the next request and live operator connections recheck within 15 seconds.
 After upgrading from a bound session without hourly certification, run a new
 `studio-op login`: Studio accepts that old key for at most 60 minutes from
 its confirmation. The kill switch also invalidates uncollected sign-in codes.
+
+## Use elevated classes and re-arm testing (ES-7)
+
+At terminal confirmation leave only the requested classes you want the
+session to carry. The implemented choices are ES-D6 A, ES-D9 A and ES-D16 A.
+`project.testing` lets the session call `PUT /api/projects/{project}/testing`
+without a separate approval for 24 hours from confirmation. Send a nonempty
+`X-Operator-Reason`; `X-Operator-Instruction-Source` records the source as the
+agent states it. Your project bindings still apply. There is no 60-minute
+elevation window, and the session's chosen end always wins.
+
+The header's Elevated control opens the session controls on desktop and
+phone. On phones it sits above the existing header actions to keep it reachable.
+Its Settings link opens and focuses the Elevated sessions list after it loads.
+Settings > Access > Elevated sessions shows classes, hourly uses by
+project and remaining arming time. In the last hour a quiet reminder offers
+Re-arm. Choose **Re-arm project.testing**, then enter an authenticator or
+recovery code, or leave it empty for a passkey. Only an Owner can confirm.
+That grants another 24 hours, never past the session end. The agent cannot
+re-arm, add a class, or extend your session. Re-arming keeps rate history.
+
+Each direct change appears in the project Activity feed with **Undo**.
+Undo restores the previous strategy as you, with an audit entry, once. It
+also performs the normal queued review replanning and testing-mode handoff.
+The agent cannot invoke it. Settings > Access > Operator activity filters
+by agent, session or **Elevated actions only** and shows class, reason,
+stated source, device thumbprint and arming id.
+
+Six testing requests per project per rolling hour are allowed; the seventh
+returns `elevation-rate-exceeded`. Admitted requests consume a slot even if
+invalid parameters fail later. Three rate refusals within ten minutes end all
+classes and add a Needs you row. Ordinary session access stays available.
+Review the activity, end or acknowledge the elevation, and sign in again if
+you need new classes. Without the class, or after its arming lapses, testing
+returns `approval-required` and you can use the ordinary exact-request
+approval flow.
+
+The two override classes last for the session: `cards.accept-override` has a
+30-item hourly limit and `cards.archive-override` a 10-item limit. Their batch
+confirmation is ES-8; until then each override still needs its own approval.
+End elevation removes all classes without a second factor, End session ends
+the session, and the kill switch ends every elevation and session. Secrets,
+production deployment and approval, access and session management, grants,
+break-glass management, catalogue, audit and installation administration
+remain hard refusals for the agent regardless of class or approval.
+<!-- append-only:operator-agent:end -->
+
+## Confirm a batch in Needs you (ES-8)
+
+Request `cards.accept-override` or `cards.archive-override` at terminal sign-in.
+Prepare a JSON array with up to 25 items. Each item has `card`, `project` and
+`reason`; acceptances also have `reservation`, the review's concern in one line.
+For example:
+
+```json
+[
+  { "card": "DEMO-12", "project": "Demo", "reason": "Accept the reviewed naming tradeoff", "reservation": "One helper name remains broad" }
+]
+```
+
+Run `studio-op accept --batch items.json --source owner-chat` or
+`studio-op archive --batch items.json --source owner-chat`. The CLI prints the
+confirmation link and waits for Studio's per-item results. It never replays
+moves. The low-level routes are `POST /api/auth/operator-session/batches` and
+`GET /api/auth/operator-session/batches/{id}`; both require a live operator
+session and, for a bound session, its device proof.
+
+Open Needs you, then the operator approval row. The phone-sized sheet shows the
+card key and title, recorded reservation, agent's reason and card link. Card links open in another tab and preserve the selected set. Items
+that fail qualification are disabled with their reason. Qualifying items start selected. Deselect any others,
+then confirm once with a passkey or authenticator code. Acceptances must still
+be in Human review with an integrated delivery and a review that ran; an archive
+override requires a completed card with no delivery on a protected integration or release branch. Existing
+completion and archive guards also apply. Studio runs selected items in order
+as the operator session, recording the Owner approver and batch id on each
+card's timeline. Operator activity also lists each item under elevated actions
+with its class, batch id, device, reason and result. Changed cards and refused
+items are skipped with a result.
+
+A batch lapses 30 minutes after submission and can be decided only once.
+Rejection and lapse execute nothing. The Needs you approval count includes
+single SM-5 approvals as well as batches, and clears when they stop waiting.
+Feed and optional push notifications link to the same sheet and grant no
+authority. Hourly limits count individual items: 30 acceptances or 10 archives.
+If execution is interrupted, inspect the batch result and card timelines before
+submitting another batch; Studio will not replay the original confirmation.
+A failed batch-item audit append leaves the saved move result intact and
+Studio continues with the remaining items. Do not resubmit an executed item
+because its audit entry is missing; reconcile its timeline with the server
+error log, which records the batch id and item index.
+
+Batch submission accepts at most 64 KiB and 20 pending batches per session.
+Stored batches older than 30 days are pruned when another batch is submitted;
+card timelines and security audit records retain their existing retention policy.

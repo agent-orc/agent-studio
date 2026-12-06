@@ -4,7 +4,7 @@ The [model-selection Dossier](../../model-selection-and-fallback/index.html) def
 
 ## Access
 
-`GET` routes require `workspace.operate`, except `GET /api/model-selection/policy`, which requires `workspace.read`. Policy mutations require `workspace.settings.write`. Both `POST /api/model-selection/events` and `POST /api/model-selection/plan` require a runner service principal with the `Events` runner scope; a normal user session cannot call them. The Task Server uses the plan route as the installation's routing authority and remote execution hosts report completion through the events route.
+Reading `/api/model-selection/policy` requires `workspace.read`. Reading the quota pace inventory and changing policy settings require `workspace.settings.write`. The ledger, active routes, effective settings and routing drill require `workspace.operate`. The Task Server uses the installation service identity for `GET /api/model-selection/plan` (identity check), `POST /api/model-selection/plan` (admission), and `POST /api/model-selection/executions` (completed assignments). Runner credentials with the Events scope can use `POST /api/model-selection/events` to submit waiting and health events within their host and project binding.
 
 ## Read routes
 
@@ -20,11 +20,64 @@ The events route sorts by `at` descending, then `id` descending. Pages contain u
 
 Each effective route has `consumer`, nullable `stepId`, `configured` (`cliType`, nullable `model`, nullable `thinkingLevel`), nullable `effective` with the same shape, `rule`, and nullable `reason`. `effective: null` means admission would wait. An unknown `pipelineType` returns HTTP 400 with `{ "error": "Unknown pipelineType." }`. This is a read-only projection and does not create a ledger event.
 
+## Execution-host model catalogue
+
+`GET /api/cli/codex/models` returns a `CliModelCatalog` with `models`,
+`source: "execution-hosts"`, and `fetchedAt` (the time the projection was built).
+Each request reads the latest coding and review host advertisements already
+recorded by the installation. In a split installation the API reads Task
+Server's host inventory with a five-second deadline.
+
+`?refresh=true` lets the picker bypass its own cache. The API uses the same
+host-inventory read for both request forms. Probe schedules and CLI process
+state are independent of this read. Callers with project access can read the
+catalogue. A request with `refresh=true` requires
+workspace-wide `workspace.operate` and returns HTTP 403 for scoped callers.
+
+A model is available when at least one active host seen within the last
+three minutes has fresh, usable Codex execution evidence and either advertises
+the model or has fresh, usable acceptance for it. Fresh model-specific
+acceptance evidence takes precedence over that host's CLI model list.
+If no qualifying host advertises a known model, or the host inventory cannot
+be read, the API returns HTTP 200 with the relevant registry entries marked
+`available: false`. `isDefault` identifies the policy default independently
+of `available`. Pickers use both fields when preselecting a model. The create
+form also reevaluates its automatic selection when a refreshed catalogue
+omits the selected model or marks it unavailable. If no available policy
+default is listed, the form delegates the selection to the server and omits the model
+and thinking level from the create request. Explicit selections remain
+visible with their availability status.
+
 ## Reserve setting
 
 `PUT /api/model-selection/policy/reserve` accepts `{ "points": 10 }` and returns the full updated policy. `shortStepReservePoints` defaults to 10 and accepts integers from 0 through 50. An out-of-range value returns HTTP 400 with `{ "error": "Reserve must be between 0 and 50 percentage points." }`.
 
 The reserve subtracts percentage points from the configured quota cap for new long work. Review aspects, grade, summary, enrichment and bounded decisions may use that headroom up to the cap; an available same-session continuation may also use it. For example, a 95% cap with a 10-point reserve switches new coding work at 85%. Saving this setting affects later admission decisions and does not interrupt running work. Other policy fields and consumer mutations are documented in the [domain API table](../domains/model-routing-policy.md#model-selection-api-contract).
+
+`GET /api/model-selection/policy/pace` lists reported and configured provider windows. Each row includes the saved `pace`, the reading time, usage and the percentage available to new long work after the reserve. `suspicious` means a confirmation is required.
+
+`PUT /api/model-selection/policy/pace/{cliType}/{windowLabel}` accepts `{"mode":"steady"}`, `{"mode":"useBy","useBy":"2026-11-28T21:49:00Z"}` or `{"mode":"unpaced"}` and returns the updated row. The endpoint requires a known provider and window and an ISO date and time with an offset for `useBy`. A successful write is recorded on the operator audit stream. Both pace routes require `workspace.settings.write`.
+
+Steady is the default for existing policies. Use by moves the end of the allowance line to the requested instant, capped at reset. Once the instant passes, the whole effective cap is available. The absolute deadline stays configured until edited. Unpaced removes the projection for that window. Both settings retain strict caps, reserve and reading validation. Each fresh admission decision reads the current policy.
+
+
+## Confirmed quota changes
+
+The quota change routes require installation authority. In the networked profile, a human Owner with workspace settings access previews and acknowledges the exact request. In the local profile, the trusted direct loopback operator may do both and sends a registered `X-Client-Id` for writes. Persona principals, operator-agent sessions and callers restricted to a project have no settings authority.
+
+| Route | Request and result |
+|---|---|
+| `POST /api/cli/quota/changes` | Send a new `requestId` (UUID), `field`, `window` with `provider`, `subscriptionKey`, `window` (the probe label) and `resetAt`, plus `deadline`, `reason` and optional `plannedStarts`. The response contains the frozen `plan` and `approvalDigest`. |
+| `POST /api/cli/quota/changes/{id}/acknowledge` | Send the exact `approvalDigest`. A successful acknowledgement returns the receipt and commits one policy revision. Replaying a committed acknowledgement returns its recorded mutation. |
+| `GET /api/cli/quota/changes/{id}` | Read the request, committed revision or refusal, and the measured receipt to date. |
+| `GET /api/cli/quota/changes/restore-requests` | List due requests named `quota-restore:<change-id>`, their required authority and any reason restoration is blocked. |
+| `POST /api/cli/quota/changes/{id}/restore` | After the deadline, send a new `requestId` and `reason` to preview restoration of the saved baseline. Acknowledge the returned restoration's own ID and digest. A refusal returns the original change and its named restore request. |
+
+Use `field: "reserve"` with `points` from 0 through 50, `field: "cap"` with `points` from 1 through 100, or `field: "pace-target"` with the AGT-4248 absolute `useBy` instant. Provide dates and times with UTC offsets. Omit the value for the other fields. A reserve is installation-wide and its window anchors the trial's evidence. A cap applies to the reported subscription and window label, or to the provider and window label for a local unkeyed probe. A confirmed subscription cap records the approved `resetAt` and applies only to that reset identity: once the window resets, the next window with the same label falls back to the provider default and does not inherit the cap. The reset boundary is the exact approved `resetAt`: admission applies the cap only to a reading whose window reports that same `resetAt`, and the trial stops fencing other changes from that instant on. A keyed cap takes precedence over that provider's default. The policy read exposes these entries as `subscriptionCaps` alongside the provider defaults in `caps` and the shared `revision`. A use-by deadline follows AGT-4248's provider-and-label scope. It needs a supported duration and evidence from a single reported subscription for that provider.
+
+A fresh, confirmed probe with the requested reset is required. An acknowledgement binds the exact evidence and entire policy revision for up to ten minutes, bounded by the change deadline. Recollect evidence and preview with a new request ID after a refusal. A global reserve trial overlaps every other trial. A cap or pace trial overlaps another trial when it affects the same provider, account and window label, accounting for provider-wide effects. Ordinary settings edits advance the shared revision and invalidate older acknowledgements; an applied change keeps fencing and stays restorable until its own setting is edited away or its window resets.
+
+The deadline makes restoration due. Repeat the acknowledgement flow for the saved baseline while the changed setting still holds the approved value and the quota window still matches. If the deadline falls at reset, a new window requires a new request. An expired or superseded request cannot change the active policy. Each receipt reports the reference window, before and after caps and reserve, and the existing pacing projection. Planned starts are optional and supplied by the requester. Observed starts count matching local coding process-start receipts during the trial, with an unknown count when no matched starts are reported. Remote claim and completion timestamps are not used as process starts.
 
 ## Routing authority
 
@@ -39,7 +92,9 @@ The reserve subtracts percentage points from the configured quota cap for new lo
     "pipelineType": "task",
     "stepId": "aspect-code-quality",
     "taskKey": "EXAMPLE-1",
-    "attemptId": "attempt-1",
+    "attemptId": "planning-decision-1",
+    "executorId": "review-executor",
+    "host": { "hostId": "review-host" },
     "pins": {
       "cliType": "claude",
       "model": "configured-model-id",
@@ -84,9 +139,9 @@ Each missing-equivalence entry has `consumer`, nullable `stepId`, `preferred` (a
 
 `POST /api/model-selection/events` accepts one `ModelSelectionEvent` JSON object. `id`, `kind`, and `consumer` must be nonempty; otherwise the route returns HTTP 400 with `{ "error": "Missing selection event fields." }`. On a valid request it returns HTTP 200 with `{ "added": boolean, "id": string }`. A repeated `id` returns `added: false`, including an ID absorbed into a collapsed waiting event. Identical waiting events for one card on the same UTC day collapse into one stored event with an incremented `count` and `collapsedIds`.
 
-The base event fields are `id`, `at` (UTC timestamp), `kind`, `consumer`, optional `host`, `project`, `pipelineType`, `stepId`, `taskKey`, `attemptId`, `round`, `from`, `to`, `rule`, `reason`, `evidence`, `quota`, `equivalence`, `returnToPrimaryAt`, `closesId`, `pricePerMTok`, and `count`. `from` and `to` each contain `cliType`, `model`, and `thinkingLevel`. `evidence` contains `excerpt` and `classifierKind`; the writer redacts secrets and truncates the excerpt to 300 characters. `quota` contains `provider`, `window`, `usedPct`, `capPct`, `projectedPct`, `resetAt`, and `snapshotAgeSeconds`. `equivalence` contains `capabilityClass`, `catalogueVersion`, and `source`. `pricePerMTok` contains `from` and `to`. The kinds are `switched`, `waiting`, `refused`, `returned`, `health-marked`, `health-cleared`, and `operator-switch`. A closing event identifies the open event with `closesId`.
+The base event fields are `id`, `at` (UTC timestamp), `kind`, `consumer`, optional `host`, `project`, `pipelineType`, `stepId`, `taskKey`, `attemptId`, `round`, `from`, `to`, `rule`, `reason`, `evidence`, `quota`, `equivalence`, `returnToPrimaryAt`, `closesId`, `pricePerMTok`, and `count`. `from` and `to` each contain `cliType`, `model`, and `thinkingLevel`. `evidence` contains `excerpt` and `classifierKind`; the writer redacts secrets and truncates the excerpt to 300 characters. `quota` contains `provider`, `window`, `usedPct`, `capPct`, `projectedPct`, `resetAt`, `snapshotAgeSeconds`, and the `windowPaces` map for the primary provider. `equivalence` contains `capabilityClass`, `catalogueVersion`, and `source`. `pricePerMTok` contains `from` and `to`. The kinds are `switched`, `waiting`, `refused`, `returned`, `health-marked`, `health-cleared`, and `operator-switch`. A closing event identifies the open event with `closesId`.
 
-Execution tracking adds `selected` and `executed` kinds and these fields:
+Execution tracking adds `selected`, `started` and `executed` kinds and these fields:
 
 | Field | Meaning |
 |---|---|
@@ -96,7 +151,16 @@ Execution tracking adds `selected` and `executed` kinds and these fields:
 | `nearbyResetWait` | Boolean, default false; marks opted-in reset waits for attention filtering. |
 | `collapsedIds` | IDs absorbed into a collapsed waiting event, when present. |
 
-To report completion, post an event with nonempty `id`, `consumer`, `kind: "executed"`, `executionId` set to the selection's `ledgerId`, and optional `executionProvider` and `providerFailure`. The service derives the stored receipt from the original `selected`, `switched` or `returned` event, retaining the actual `to` route and switch reason. The supplied `executionProvider` feeds health observation; the stored provider comes from the original selection. Its stored ID is `executed:<selectionId>`; a retry returns `added: false`. An unknown selection ID also returns `added: false`. The response `id` echoes the submitted ID. An `executed` event without `executionId` follows normal append behavior rather than this completion path. Ordinary selection IDs are ULIDs; execution receipt IDs use the prefix above.
+The Task Server publishes `{ assignment, providerFailure }` after accepting completion
+under the run or review lease. The assignment comes from the committed claim
+and identifies the selection, planning decision, issued attempt, executor,
+host, project, card, step, and selected route. Studio validates the assignment
+against the stored planning receipt and records the issued attempt ID on the
+execution row. Both the row and the provider circuit use the selected route.
+The stored ID is `executed:<selectionId>`. A replay returns `{ "added": false }`
+and a mismatched assignment returns HTTP 422. The Task Server keeps a rejected
+receipt pending for retry. The general event ingestion route refuses process-start and completed
+execution events.
 
 The usage cockpit response (`GET /api/usage/cockpit`) adds `shortStepReservePoints` and `routingUsage`, an array of `{ "provider": string, "executions": number, "switchExecutions": number }`. It counts `executed` receipts for the current usage-calendar week in visible projects; unscoped receipts require permission to see unattributed usage. A switched execution has different `from.cliType` and `to.cliType`. Return receipts use the returned route as `from`, so they do not count as switches. Historical calls without execution receipts are not inferred.
 

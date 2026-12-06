@@ -138,7 +138,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
     [Fact]
     public async Task Claim_keeps_a_class_project_sequential_until_parallelism_is_configured()
     {
-        SeedTask(TaskStates.Ready, "LP-SEQ-1", order: 1);
+        SeedTask(TaskStates.Ready, "LP-SEQ-1", order: 1, allowWebAccess: true);
         SeedTask(TaskStates.Ready, "LP-SEQ-2", order: 2);
         using var factory = BuildFactory();
         using var http = factory.CreateClient();
@@ -148,6 +148,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         await AddRepositoryUrlAsync(http, "https://github.com/example/lease-placement.git");
         var first = await ClaimWithSuccessfulPreflightAsync(client, Claim("sequential-1"));
         Assert.Equal(RClaimStatus.Claimed, first.Status);
+        Assert.True(first.RunSpec?.AllowWebAccess);
 
         var held = await client.ClaimAsync(Claim("sequential-2"), CancellationToken.None);
         Assert.Equal(RClaimStatus.Empty, held.Status);
@@ -198,6 +199,47 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         // A class project is shared by every matching host, so its project
         // limit neither seeds nor narrows one host's ceiling.
         Assert.Equal(3, poll.DesiredMaxParallelism);
+    }
+
+    [Fact]
+    public async Task Two_linux_runners_share_a_class_project_up_to_its_parallelism()
+    {
+        // AGT-4664: "Any Linux host" lets two coding hosts serve one project.
+        const string second = "lease-placement-runner-b";
+        const string plain = "lease-placement-runner-plain";
+        SeedTask(TaskStates.Ready, "LP-SHARE-1", order: 1);
+        SeedTask(TaskStates.Ready, "LP-SHARE-2", order: 2);
+        SeedTask(TaskStates.Ready, "LP-SHARE-3", order: 3);
+        using var factory = BuildFactory();
+        using var httpA = factory.CreateClient();
+        using var httpB = factory.CreateClient();
+        using var httpPlain = factory.CreateClient();
+        using var clientA = new RClient(httpA, RunnerId);
+        using var clientB = new RClient(httpB, second);
+        using var clientPlain = new RClient(httpPlain, plain);
+        await RegisterCodingRunnerAsync(clientA, httpA, platformClass: "platform:linux");
+        await RegisterCodingRunnerAsync(clientB, httpB, platformClass: "platform:linux", runnerId: second);
+        await RegisterCodingRunnerAsync(clientPlain, httpPlain, platformClass: null, runnerId: plain);
+        await AssignAsync(httpA, "class:linux");
+        await SetMaxParallelismAsync(httpA, 2);
+        await AddRepositoryUrlAsync(httpA, "https://github.com/example/lease-placement.git");
+
+        var first = await ClaimWithSuccessfulPreflightAsync(clientA, Claim("share-a"));
+        // The delivery preflight is recorded per client identity; the second
+        // runner may already be covered by it and then claims directly.
+        var other = await clientB.ClaimAsync(Claim("share-b", second), CancellationToken.None);
+        if (other.Status == RClaimStatus.PreflightRequired)
+            other = await ClaimWithSuccessfulPreflightAsync(clientB, Claim("share-b-2", second));
+        Assert.Equal(RClaimStatus.Claimed, first.Status);
+        Assert.Equal(RClaimStatus.Claimed, other.Status);
+        Assert.NotEqual(first.JobId, other.JobId);
+
+        var held = await clientA.ClaimAsync(Claim("share-a-2"), CancellationToken.None);
+        Assert.Equal(RClaimStatus.Empty, held.Status);
+
+        var denied = await AcquireAsync(httpPlain, clientPlain, "LP-SHARE-3", plain);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.Status);
+        Assert.Equal("ProjectDenied", denied.Body.Outcome);
     }
 
     // DS-0 (decision DS-D10 B of docs/dispatcher-personas/index.html): the
@@ -314,21 +356,21 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         }, CancellationToken.None);
     }
 
-    private static RClaim Claim(string idempotencyKey) =>
-        new(RunnerId, ProjectName, "host", 1, "remote-runner", IdempotencyKey: idempotencyKey);
+    private static RClaim Claim(string idempotencyKey, string runnerId = RunnerId) =>
+        new(runnerId, ProjectName, "host", 1, "remote-runner", IdempotencyKey: idempotencyKey);
 
     private static async Task<(HttpStatusCode Status, RLease Body)> AcquireAsync(
-        HttpClient http, RClient client, string taskKey)
+        HttpClient http, RClient client, string taskKey, string runnerId = RunnerId)
     {
         using var response = await http.PostAsJsonAsync("/api/runner/lease/acquire",
-            new RAcquire(taskKey, RunnerId, ProjectName, "host", Environment.ProcessId,
+            new RAcquire(taskKey, runnerId, ProjectName, "host", Environment.ProcessId,
                 "remote-runner", LeaseInstanceId: client.RunnerInstanceId));
         var body = await response.Content.ReadFromJsonAsync<RLease>();
         return (response.StatusCode, body!);
     }
 
     private static async Task RegisterCodingRunnerAsync(
-        RClient client, HttpClient http, string? platformClass, int? hostCeiling = 4)
+        RClient client, HttpClient http, string? platformClass, int? hostCeiling = 4, string runnerId = RunnerId)
     {
         var clientId = await client.RegisterAsync(ProjectName, "service", CancellationToken.None);
         // The host has room for more runs than one project may use, so only
@@ -340,15 +382,16 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
             capacity.EnsureSuccessStatusCode();
         }
         var registration = await http.PutAsJsonAsync(
-            $"/api/v1/runners/{RunnerId}",
+            $"/api/v1/runners/{runnerId}",
             new Contract.RegisterRunnerRequest(
                 ProjectName, "test-host", client.RunnerInstanceId, "1.0.0", Contract.TaskServerProtocol.Current,
                 [Contract.ReviewCapabilities.CodingExecutor]));
         registration.EnsureSuccessStatusCode();
-        await AdvertiseAsync(http, client, platformClass);
+        await AdvertiseAsync(http, client, platformClass, runnerId);
     }
 
-    private static async Task AdvertiseAsync(HttpClient http, RClient client, string? platformClass)
+    private static async Task AdvertiseAsync(
+        HttpClient http, RClient client, string? platformClass, string runnerId = RunnerId)
     {
         var capabilities = new List<Contract.AdvertisedCapabilityDto>
         {
@@ -364,9 +407,9 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         if (platformClass is not null)
             capabilities.Add(new Contract.AdvertisedCapabilityDto(platformClass, "platform", "ready"));
         var advertised = await http.PutAsJsonAsync(
-            $"/api/v1/runners/{RunnerId}/capabilities",
+            $"/api/v1/runners/{runnerId}/capabilities",
             new Contract.CapabilityAdvertisementRequest(
-                RunnerId, client.RunnerInstanceId, Contract.CapabilityProtocol.CurrentSchemaVersion,
+                runnerId, client.RunnerInstanceId, Contract.CapabilityProtocol.CurrentSchemaVersion,
                 DateTime.UtcNow, 180, DateTime.UtcNow.Ticks, capabilities));
         advertised.EnsureSuccessStatusCode();
     }
@@ -393,7 +436,8 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
         response.EnsureSuccessStatusCode();
     }
 
-    private void SeedTask(string state, string key, int order = 1, string prompt = "Do the placed work.")
+    private void SeedTask(
+        string state, string key, int order = 1, string prompt = "Do the placed work.", bool allowWebAccess = false)
     {
         var dir = Path.Combine(_watchPath, state, key);
         Directory.CreateDirectory(dir);
@@ -406,6 +450,7 @@ public sealed partial class LeasePlacementEndpointsTests : IDisposable
             agent = "claude",
             kind = TaskKinds.Task,
             cliType = CliTypes.Claude,
+            allowWebAccess,
         }));
         File.WriteAllText(Path.Combine(dir, "prompt.md"), prompt);
         File.WriteAllText(Path.Combine(dir, "status.md"), "Result: pending.");

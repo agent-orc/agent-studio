@@ -75,6 +75,8 @@ public sealed partial class TaskServerStore
             var freshUntil = advertisedAt.AddSeconds(request.FreshForSeconds);
             var carriesCredentialObservation = request.SchemaVersion != CapabilityProtocol.LegacySchemaVersion;
             var now = Iso(UtcNow);
+            var claudeVersion = request.Capabilities.FirstOrDefault(capability =>
+                NormalizeCapability(capability.Key) == CapabilityProtocol.CliExecution("claude"))?.Version;
             foreach (var capability in request.Capabilities)
             {
                 ValidateCredentialCapability(request, capability);
@@ -99,8 +101,26 @@ public sealed partial class TaskServerStore
                                        string.Equals(capability.Status, "ready", StringComparison.OrdinalIgnoreCase)
                     ? ModelRefusedDetail
                     : capability.Detail;
+                const string claudeModelPrefix = "model-acceptance:claude:";
+                if (advertisedStatus == "ready" && key.StartsWith(claudeModelPrefix, StringComparison.Ordinal)
+                    && ClaudeCliRelease.MinimumVersionForModel(key[claudeModelPrefix.Length..]) is { } minimum)
+                {
+                    var version = claudeVersion ?? await ReadReadyClaudeVersionAsync(
+                        connection, transaction, request.RunnerId, ct);
+                    if (!InstalledCliVersionPolicy.IsAtLeast(version, minimum))
+                    {
+                        advertisedStatus = "unavailable";
+                        advertisedDetail = $"Model acceptance requires a reported Claude Code version of {minimum} or newer.";
+                    }
+                }
                 var tracksProbeHistory = key.StartsWith("provider-auth:", StringComparison.Ordinal);
-                var positiveRecovery = request.CredentialHealthVersion != 2 && tracksProbeHistory
+                var positiveRecovery = key == ReviewCapabilities.CodexCheckoutRead && advertisedStatus == "ready"
+                    && await ScalarAsync(connection, """
+                        SELECT advertised_instance_id FROM runner_capabilities
+                         WHERE runner_id = $runner AND capability_key = $key;
+                        """, ct, transaction, ("$runner", request.RunnerId), ("$key", key)) is string oldInstance
+                    && oldInstance != request.InstanceId;
+                positiveRecovery |= request.CredentialHealthVersion != 2 && tracksProbeHistory
                                        && advertisedStatus == ProviderAuthProbeStatuses.Ready
                                        && capability.Signal is ProviderAuthProbeSignals.Ok
                                            or ProviderAuthProbeSignals.CredentialsExpiring;
@@ -435,16 +455,18 @@ public sealed partial class TaskServerStore
             var wholeHost = WholeHostCapabilities.Contains(capability.Key);
             var unauthorizedProvider = capability.Key.StartsWith("provider-auth:", StringComparison.Ordinal)
                 && request.Classification == "ProviderUnauthorized";
+            var sandboxUnavailable = capability.Key == ReviewCapabilities.CodexCheckoutRead
+                && request.Classification == ReviewCheckoutReadPolicy.FailureClassification;
             var failures = capability.ConsecutiveFailures + 1;
             var nextState = capability.HealthState switch
             {
-                _ when unauthorizedProvider => CapabilityHealthStates.Draining,
+                _ when unauthorizedProvider || sandboxUnavailable => CapabilityHealthStates.Draining,
                 CapabilityHealthStates.HalfOpen => CapabilityHealthStates.Draining,
                 CapabilityHealthStates.Draining => CapabilityHealthStates.Draining,
                 _ when wholeHost || failures >= CapabilityFailureThreshold => CapabilityHealthStates.Draining,
                 _ => CapabilityHealthStates.Suspect,
             };
-            DateTime? cooldownUntil = unauthorizedProvider ? DateTime.MaxValue
+            DateTime? cooldownUntil = unauthorizedProvider || sandboxUnavailable ? DateTime.MaxValue
                 : nextState == CapabilityHealthStates.Draining
                 ? UtcNow.AddSeconds(CapabilityBaseCooldownSeconds * (1 << Math.Min(Math.Max(0, failures - 2), 4)))
                 : null;
@@ -592,15 +614,23 @@ public sealed partial class TaskServerStore
                     ReadReleaseIdentity(reader, 13)));
         }
 
+        var vetoes = new List<(string HostId, string Provider)>();
+        await using (var command = Command(connection, $"""
+            SELECT DISTINCT failed.host_id, capability.capability_key
+            {ActiveProviderAuthorizationVetoSql}
+            ORDER BY failed.host_id, capability.capability_key;
+            """, ("$now", Iso(UtcNow))))
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+            while (await reader.ReadAsync(ct))
+                vetoes.Add((reader.GetString(0), reader.GetString(1)["provider-auth:".Length..]));
+        var vetoesByHost = vetoes.ToLookup(veto => veto.HostId, veto => veto.Provider, StringComparer.Ordinal);
+
         var result = new List<RunnerCapabilitySnapshotDto>();
         foreach (var runner in runners)
         {
             var hostAdmission = await ReadHostAdmissionAsync(connection, null, runner.HostId, ct);
-            var runtimeCapacity = await ReadRuntimeCapacitySettingsAsync(
-                connection,
-                null,
-                runner.HostId,
-                ct);
+            var runtimeCapacity = CapacityForRoleHost(
+                await ReadPhysicalCapacityAsync(connection, null, runner.HostId, ct), runner.HostId);
             var projectPolicy = await ReadHostProjectPolicyAsync(
                 connection,
                 null,
@@ -620,8 +650,9 @@ public sealed partial class TaskServerStore
                        failure_since, http_status, request
                   FROM runner_capabilities
                  WHERE runner_id = $runner
+                   AND (capability_key NOT LIKE 'model-acceptance:%' OR advertised_instance_id = $instance)
                  ORDER BY category, capability_key;
-                """, ("$runner", runner.Id)))
+                """, ("$runner", runner.Id), ("$instance", runner.InstanceId)))
             await using (var reader = await command.ExecuteReaderAsync(ct))
             {
                 while (await reader.ReadAsync(ct))
@@ -725,8 +756,12 @@ public sealed partial class TaskServerStore
             }
             HostTelemetrySnapshotDto? telemetry = null;
             await using (var telemetryCommand = Command(connection, """
-                SELECT payload_json FROM runner_telemetry_latest WHERE runner_id = $runner;
-                """, ("$runner", runner.Id)))
+                SELECT t.payload_json
+                  FROM runner_telemetry_latest t
+                  JOIN runners r ON r.id = t.runner_id
+                 WHERE t.runner_id = $runner AND r.instance_id = $instance
+                   AND (r.instance_started_at IS NULL OR t.observed_at >= r.instance_started_at);
+                """, ("$runner", runner.Id), ("$instance", runner.InstanceId)))
             {
                 var json = Convert.ToString(await telemetryCommand.ExecuteScalarAsync(ct), CultureInfo.InvariantCulture);
                 if (!string.IsNullOrWhiteSpace(json))
@@ -757,6 +792,15 @@ public sealed partial class TaskServerStore
                  WHERE host_id = $host
                    AND state IN ('claimed','materializing','running','reporting','cleaning');
                 """, ct, ("$host", runner.HostId)) ?? 0);
+            PinnedCodingProviderReadinessDto[] pinnedCodingProviders;
+            using (var transaction = connection.BeginTransaction(deferred: true))
+            {
+                pinnedCodingProviders =
+                [
+                    await ReadPinnedCodingProviderReadinessAsync(connection, transaction, runner.Id, "claude", ct),
+                    await ReadPinnedCodingProviderReadinessAsync(connection, transaction, runner.Id, "codex", ct),
+                ];
+            }
             result.Add(new RunnerCapabilitySnapshotDto(
                 runner.Id,
                 runner.Name,
@@ -785,7 +829,9 @@ public sealed partial class TaskServerStore
                 CliUpdate: await ReadHostCliUpdateAsync(connection, null, runner.HostId, ct),
                 Release: runner.Release,
                 ActiveGateCount: activeGateCount,
-                Containers: telemetry?.Containers));
+                Containers: telemetry?.Containers,
+                ProviderAuthorizationVetoes: vetoesByHost[runner.HostId].ToArray(),
+                PinnedCodingProviders: pinnedCodingProviders));
         }
         return result;
     }
@@ -878,8 +924,15 @@ public sealed partial class TaskServerStore
         string runnerId,
         string hostId,
         IReadOnlyList<string>? requested,
-        CancellationToken ct)
+        CancellationToken ct,
+        bool healthyOnly = false)
     {
+        if (await CodingRoleRemovalStateAsync(connection, transaction, runnerId, ct) is { } removal)
+            return CapabilityAdmission.Blocked(
+                removal == CodingRoleRemovalStates.Draining
+                    ? HostAdmissionReasons.CodingRoleDraining
+                    : HostAdmissionReasons.CodingRoleRemoved,
+                $"Coding role '{runnerId}' is {removal}; it takes no new claims.");
         var host = await ReadHostAdmissionAsync(connection, transaction, hostId, ct);
         if (host.AutomaticDrainAt is not null)
             return CapabilityAdmission.Blocked(
@@ -931,6 +984,9 @@ public sealed partial class TaskServerStore
                 return CapabilityAdmission.Blocked(
                     HostAdmissionReasons.ForCapability(key, HostAdmissionReasons.CapabilityUnavailable),
                     CapabilityMismatchMessage(key, capability));
+            if (healthyOnly && capability.HealthState != CapabilityHealthStates.Healthy)
+                return CapabilityAdmission.Blocked(HostAdmissionReasons.CapabilityDraining,
+                    $"Required capability '{key}' is not healthy.");
             if (capability.HealthState == CapabilityHealthStates.Draining)
             {
                 if (capability.CooldownUntil is null || capability.CooldownUntil > UtcNow)

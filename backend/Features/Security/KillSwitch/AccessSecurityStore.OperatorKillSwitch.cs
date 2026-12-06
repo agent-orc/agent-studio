@@ -33,10 +33,7 @@ public sealed partial class AccessSecurityStore
             var next = Copy(StateLocked());
             if (actor.OwnerId is not null) RequireActiveOwnerLocked(next, actor.OwnerId);
             var now = Now;
-            if (agentIds is null)
-                for (var index = 0; index < next.OperatorSignIns.Count; index++)
-                    if (IsOpenSignIn(next.OperatorSignIns[index]))
-                        next.OperatorSignIns[index] = next.OperatorSignIns[index] with { State = OperatorSignInStates.Denied, DecidedAt = now };
+            if (agentIds is null) DenyOpenSignInsLocked(next, now);
             var targets = next.ServiceAccounts.Where(account => IsOperatorPrincipal(account)
                 && (agentIds is null || agentIds.Contains(account.Id, StringComparer.Ordinal))).ToList();
             if (agentIds is not null && targets.Count != agentIds.Distinct(StringComparer.Ordinal).Count())
@@ -78,7 +75,7 @@ public sealed partial class AccessSecurityStore
             next.ServiceAccounts[next.ServiceAccounts.IndexOf(agent)] = agent with
             {
                 Sessions = agent.Sessions!.Select(candidate => candidate.Id == sessionId
-                    ? candidate with { RevokedAt = now, RevokedBy = ownerId } : candidate).ToList(),
+                    ? candidate with { RevokedAt = now, RevokedBy = ownerId, Classes = [], Elevation = null } : candidate).ToList(),
             };
             var approvals = CancelOpenApprovalsLocked(next,
                 approval => approval.PrincipalId == agentId && approval.SessionId == sessionId, now, KillSwitchCancelReason);
@@ -103,6 +100,7 @@ public sealed partial class AccessSecurityStore
         {
             var next = Copy(StateLocked());
             var now = Now;
+            var deniedSignIns = DenyOpenSignInsLocked(next, now, requestedAt);
             var targets = next.ServiceAccounts.Where(account => IsOperatorPrincipal(account) && account.CreatedAt <= requestedAt
                 && (account.DisabledAt is null || account.Sessions?.Any(session => session.RevokedAt is null) == true
                     || next.StandingGrants.Any(grant => grant.PrincipalId == account.Id && grant.RevokedAt is null)
@@ -110,7 +108,11 @@ public sealed partial class AccessSecurityStore
                         && OperatorApprovalPolicy.IsOpen(approval, now)))).ToList();
             var sessions = targets.SelectMany(account => (account.Sessions ?? [])
                 .Where(session => session.RevokedAt is null && session.ExpiresAt > now).Select(session => session.Id)).ToList();
-            if (targets.Count == 0) return new OperatorAccessEnded(now, [], []);
+            if (targets.Count == 0)
+            {
+                if (deniedSignIns) SaveLocked(next);
+                return new OperatorAccessEnded(now, [], []);
+            }
             foreach (var account in targets)
                 next.ServiceAccounts[next.ServiceAccounts.IndexOf(account)] = DisabledLocked(account, now, OperatorKillActors.OutOfBand);
             var grants = RevokeKilledGrantsLocked(next, targets, now, OperatorKillActors.OutOfBand);
@@ -124,6 +126,19 @@ public sealed partial class AccessSecurityStore
                 ApprovalIds = approvals.Select(approval => approval.Id).ToList(),
             };
         }
+    }
+
+    private static bool DenyOpenSignInsLocked(SecurityState state, DateTime now, DateTime? cutoff = null)
+    {
+        var changed = false;
+        for (var index = 0; index < state.OperatorSignIns.Count; index++)
+        {
+            var signIn = state.OperatorSignIns[index];
+            if (!IsOpenSignIn(signIn) || (cutoff is { } boundary && signIn.CreatedAt > boundary)) continue;
+            state.OperatorSignIns[index] = signIn with { State = OperatorSignInStates.Denied, DecidedAt = now };
+            changed = true;
+        }
+        return changed;
     }
 
     /// <summary>

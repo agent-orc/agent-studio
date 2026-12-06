@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentStudio.Pipeline;
 using Xunit;
 
@@ -142,9 +143,15 @@ public sealed class BatchGateFailureRankingTests
             store.RecordExecution(first with { BatchId = "two", BatchRunId = "two-run",
                 StartedAtUtc = Now, CompletedAtUtc = Now, MemberKeys = ["AGT-2"],
                 EvidenceGateRunId = "two-run" });
-            var rank = Assert.Single(store.FailedTestRanking("Project", Now).Tests);
+            var ranking = store.FailedTestRanking("Project", Now);
+            var rank = Assert.Single(ranking.Tests);
             Assert.Equal(2, rank.Batches);
             Assert.Equal(2, rank.Runs);
+            Assert.Equal(2, rank.Failures.Count);
+
+            var reopened = new BatchGateStore(root);
+            Assert.Equal(JsonSerializer.Serialize(ranking),
+                JsonSerializer.Serialize(reopened.FailedTestRanking("Project", Now)));
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -185,16 +192,16 @@ public sealed class BatchGateFailureRankingTests
     {
         var root = Path.Combine(Path.GetTempPath(), "failure-ranking-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        using var initialReadStarted = new ManualResetEventSlim();
+        var initialReadStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var allowInitialRead = new ManualResetEventSlim();
-        using var writerStarted = new ManualResetEventSlim();
+        var writerStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         try
         {
             var store = new BatchGateStore(root, fact =>
             {
                 if (fact.BatchId == "one")
                 {
-                    initialReadStarted.Set();
+                    initialReadStarted.TrySetResult();
                     if (!allowInitialRead.Wait(TimeSpan.FromSeconds(10)))
                         throw new TimeoutException("Initial evidence read was not released.");
                 }
@@ -205,28 +212,31 @@ public sealed class BatchGateFailureRankingTests
                 Now, Now, 0, 0, "evidence", MemberKeys: ["AGT-1"], EvidenceGateRunId: "one-run");
             store.RecordExecution(first);
 
-            var initialization = Task.Run(() => store.FailedTestRanking("Project", Now));
-            Assert.True(initialReadStarted.Wait(TimeSpan.FromSeconds(10)));
-            var recording = Task.Run(() =>
+            var initialization = Task.Run(() => store.RunFailures("Project", "one", "one-run"));
+            var recording = Task.Run(async () =>
             {
-                writerStarted.Set();
+                await initialReadStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                writerStarted.SetResult();
                 store.RecordExecution(first with { BatchId = "two", BatchRunId = "two-run",
                     MemberKeys = ["AGT-2"], EvidenceGateRunId = "two-run" });
             });
-            Assert.True(writerStarted.Wait(TimeSpan.FromSeconds(10)));
-            allowInitialRead.Set();
+            try
+            {
+                await writerStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            finally
+            {
+                allowInitialRead.Set();
+                await Task.WhenAll(initialization, recording);
+            }
 
-            Assert.Single(Assert.Single((await initialization).Tests).Failures);
-            await recording;
+            Assert.Equal("one-run", Assert.Single(await initialization).RunId);
+            Assert.Equal("two-run", Assert.Single(store.RunFailures("Project", "two", "two-run")).RunId);
             var failures = Assert.Single(store.FailedTestRanking("Project", Now).Tests).Failures;
             Assert.Equal(2, failures.Count);
             Assert.Equal(["one-run", "two-run"], failures.Select(failure => failure.RunId).Order());
         }
-        finally
-        {
-            allowInitialRead.Set();
-            Directory.Delete(root, recursive: true);
-        }
+        finally { Directory.Delete(root, recursive: true); }
     }
 
     [Fact]
@@ -234,18 +244,15 @@ public sealed class BatchGateFailureRankingTests
     {
         var root = Path.Combine(Path.GetTempPath(), "failure-ranking-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var failNextRead = false;
+        var secondEvidenceAvailable = false;
         var reads = new Dictionary<string, int>(StringComparer.Ordinal);
         try
         {
             var store = new BatchGateStore(root, fact =>
             {
                 reads[fact.BatchId!] = reads.GetValueOrDefault(fact.BatchId!) + 1;
-                if (failNextRead)
-                {
-                    failNextRead = false;
+                if (fact.BatchId == "two" && !secondEvidenceAvailable)
                     throw new IOException("Evidence is temporarily unavailable.");
-                }
                 return [new BatchTestFailure("Product.Tests.Unstable", fact.BatchId!, fact.BatchRunId!,
                     fact.MemberKeys ?? [], fact.CompletedAtUtc, "Error Message: timed out", false)];
             });
@@ -254,15 +261,24 @@ public sealed class BatchGateFailureRankingTests
             store.RecordExecution(first);
             Assert.Equal(1, Assert.Single(store.FailedTestRanking("Project", Now).Tests).Batches);
 
-            failNextRead = true;
             store.RecordExecution(first with { BatchId = "two", BatchRunId = "two-run",
                 StartedAtUtc = Now, CompletedAtUtc = Now, MemberKeys = ["AGT-2"],
                 EvidenceGateRunId = "two-run" });
 
             Assert.Equal(2, store.ListExecutions("Project").Count);
-            Assert.Equal(2, Assert.Single(store.FailedTestRanking("Project", Now).Tests).Batches);
+            Assert.Empty(store.RunFailures("Project", "two", "two-run"));
+            Assert.Equal(1, reads["two"]);
+            var pending = store.FailedTestRanking("Project", Now);
+            Assert.Equal(1, pending.PendingEvidenceRuns);
+            Assert.Single(Assert.Single(pending.Tests).Failures);
+
+            secondEvidenceAvailable = true;
+            var recovered = store.FailedTestRanking("Project", Now);
+            Assert.Equal(0, recovered.PendingEvidenceRuns);
+            Assert.Equal(2, Assert.Single(recovered.Tests).Failures.Count);
+            Assert.Equal("two-run", Assert.Single(store.RunFailures("Project", "two", "two-run")).RunId);
             Assert.Equal(1, reads["one"]);
-            Assert.Equal(2, reads["two"]);
+            Assert.Equal(3, reads["two"]);
         }
         finally { Directory.Delete(root, recursive: true); }
     }
@@ -317,6 +333,9 @@ public sealed class BatchGateFailureRankingTests
             var recovered = store.FailedTestRanking("Project", Now);
             Assert.Equal(0, recovered.PendingEvidenceRuns);
             Assert.Equal(1, Assert.Single(recovered.Tests).Batches);
+            Assert.Equal("one-run", Assert.Single(store.RunFailures("Project", "one", "one-run")).RunId);
+            Assert.Equal(JsonSerializer.Serialize(recovered),
+                JsonSerializer.Serialize(new BatchGateStore(root).FailedTestRanking("Project", Now)));
             Assert.Equal(0, store.FailedTestRanking("Project", Now.AddDays(8)).PendingEvidenceRuns);
         }
         finally { Directory.Delete(root, recursive: true); }
@@ -409,6 +428,11 @@ public sealed class BatchGateFailureRankingTests
             var recovered = store.FailedTestRanking("Project", Now);
             Assert.Equal(0, recovered.PendingEvidenceRuns);
             Assert.Empty(recovered.Tests);
+            var reopened = new BatchGateStore(root);
+            Assert.Empty(reopened.RunFailures("Project", "one", "one-run"));
+            var replayed = reopened.FailedTestRanking("Project", Now);
+            Assert.Equal(0, replayed.PendingEvidenceRuns);
+            Assert.Empty(replayed.Tests);
         }
         finally { Directory.Delete(root, recursive: true); }
     }

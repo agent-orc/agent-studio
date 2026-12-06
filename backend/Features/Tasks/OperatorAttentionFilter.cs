@@ -1,5 +1,7 @@
 using AgentStudio.Operator;
+using AgentStudio.Registry;
 using AgentStudio.Security;
+using static AgentStudio.Tasks.TaskEndpointHelpers;
 
 namespace AgentStudio.Tasks;
 
@@ -11,6 +13,31 @@ public sealed class OperatorAttentionFilter : IEndpointFilter
     {
         var context = invocation.HttpContext;
         var request = context.Request;
+        var addressed = context.GetEndpoint()?.Metadata.GetMetadata<TaskProjectAddress>();
+        ResolvedTaskProject? project = null;
+        if (addressed is not null)
+        {
+            var projectValues = request.Query["project"];
+            var pathValues = request.Query["watchPath"];
+            if (projectValues.Count > 1 || pathValues.Count > 1)
+                return ProjectSelectorConflict();
+
+            if (projectValues.Count > 0 || pathValues.Count > 0)
+            {
+                var projects = context.RequestServices.GetRequiredService<ProjectRegistry>();
+                var selection = ResolveTaskProject(projects,
+                    context.RequestServices.GetRequiredService<TaskScannerService>(),
+                    projectValues.FirstOrDefault(), pathValues.FirstOrDefault());
+                if (selection.Error is { } error) return error;
+                project = selection.Project!;
+                var permission = (context.Items[AccessSecurityMiddleware.RequestAccessItem] as RequestAccess)?.Permission
+                    ?? addressed.Permission;
+                if (!ProjectAccessAuthorization.AllowsTasks(context, [project.Id], permission, projects))
+                    return Results.StatusCode(StatusCodes.Status403Forbidden);
+                context.Items[typeof(ResolvedTaskProject)] = project;
+            }
+        }
+
         if (HttpMethods.IsGet(request.Method) || HttpMethods.IsHead(request.Method)
             || HttpMethods.IsOptions(request.Method)
             || request.Path.Value?.EndsWith("/attention", StringComparison.OrdinalIgnoreCase) == true
@@ -19,11 +46,15 @@ public sealed class OperatorAttentionFilter : IEndpointFilter
             return await next(invocation);
 
         var scanner = context.RequestServices.GetRequiredService<TaskScannerService>();
-        var watchPath = request.Query["watchPath"].FirstOrDefault();
-        if (string.IsNullOrWhiteSpace(watchPath)
-            && request.Query["project"].FirstOrDefault() is { Length: > 0 } project)
-            watchPath = context.RequestServices.GetRequiredService<AgentStudio.Registry.ProjectRegistry>()
-                .FindByIdOrDisplayName(project)?.StorageLocation;
+        var watchPath = project?.WatchPath;
+        if (addressed is null)
+        {
+            watchPath = request.Query["watchPath"].FirstOrDefault();
+            if (string.IsNullOrWhiteSpace(watchPath)
+                && request.Query["project"].FirstOrDefault() is { Length: > 0 } legacyProject)
+                watchPath = context.RequestServices.GetRequiredService<ProjectRegistry>()
+                    .FindByIdOrDisplayName(legacyProject)?.StorageLocation;
+        }
         var card = scanner.FindJob(jobId, watchPath);
         if (card is null) return await next(invocation);
         var store = context.RequestServices.GetRequiredService<OperatorCoordinationStore>();
@@ -49,7 +80,7 @@ public sealed class OperatorAttentionFilter : IEndpointFilter
         if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal human
             && human.User.Role == StudioRoles.Owner
             && (result as IStatusCodeHttpResult)?.StatusCode is null or < 400)
-            await store.OwnerActionAsync(card.TaskKey, card.ProjectName,
+            await store.OwnerActionAsync(card.TaskKey, project?.Id ?? card.ProjectName,
                 OperatorEndpoints.Actor(context), context.RequestAborted);
         return result;
     }

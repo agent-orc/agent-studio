@@ -76,6 +76,44 @@ public sealed class OneShotJobStoreTests
     }
 
     [Fact]
+    public async Task Haiku55_queue_checks_the_cli_floor_at_submission_and_claim()
+    {
+        using var temp = new TempDirectory();
+        var clock = new ManualTimeProvider(Start);
+        var store = await StoreAsync(temp.Path, clock);
+        await RegisterAsync(store, clock);
+        var request = Request(ClaudeCliRelease.Haiku55) with { Cli = "claude", ThinkingLevel = "low" };
+        var claim = new OneShotJobClaimRequest("runner-a", "instance-a");
+
+        Task Advertise(string version, long generation, bool includesAcceptance)
+        {
+            List<AdvertisedCapabilityDto> capabilities =
+                [new(CapabilityProtocol.CliExecution("claude"), "cli-execution", Version: version)];
+            if (includesAcceptance)
+                capabilities.Add(new(CapabilityProtocol.ModelAcceptance("claude", request.Model),
+                    "model-acceptance", "ready", CredentialGeneration: "login-1",
+                    CredentialObservedAt: clock.GetUtcNow().UtcDateTime, ProbeSequence: generation));
+            return store.AdvertiseCapabilitiesAsync(new CapabilityAdvertisementRequest("runner-a", "instance-a",
+                CapabilityProtocol.CurrentSchemaVersion, clock.GetUtcNow().UtcDateTime, 300, generation,
+                capabilities), "test", default);
+        }
+
+        await Advertise("2.1.292", 2, includesAcceptance: true);
+        Assert.Equal("waiting", (await store.CreateOneShotJobAsync(request, default)).Status);
+        await Advertise("2.1.293", 3, includesAcceptance: true);
+        var queued = await store.CreateOneShotJobAsync(request, default);
+        Assert.Equal("pending", queued.Status);
+
+        await Advertise("2.1.292", 4, includesAcceptance: false);
+        Assert.Equal("waiting", (await store.CreateOneShotJobAsync(request, default)).Status);
+        Assert.Null(await store.ClaimOneShotJobAsync(claim, default));
+        Assert.Equal("pending", (await store.GetOneShotJobAsync(queued.JobId, default))?.Status);
+
+        await Advertise("2.1.293", 5, includesAcceptance: true);
+        Assert.Equal(queued.JobId, (await store.ClaimOneShotJobAsync(claim, default))?.JobId);
+    }
+
+    [Fact]
     public async Task Old_instance_cannot_claim_or_complete_after_runner_restarts()
     {
         using var temp = new TempDirectory();

@@ -47,7 +47,7 @@ Without an endpoint, for example in local runs, the service starts without telem
 | `restart` | `deploy/runbooks/restart.sh` | Restarts the service container with `docker compose restart` and prints its state. |
 | `disk-cleanup` | `deploy/runbooks/disk-cleanup.sh` | Removes stopped containers, unused images and build cache older than a week, vacuums the journal, and prints disk usage before and after. Volumes are never touched. |
 
-Studio never sends script text to the deploy host. Each runbook step names a script that an operator installs on the host, under `/etc/agent-host/runbooks/<project>/<step>.sh`, where `<project>` is the project name Studio shows. Install both scripts once per deploy host, as root:
+Studio binds each runbook request to the SHA-256 of the script at the definition commit. The operator installs matching script bytes on the host under `/etc/agent-host/runbooks/<project>/<step>.sh`, where `<project>` is the project name Studio shows. Install both scripts on each deploy host as root. Repeat the installation from the approved revision when the script bytes change.
 
 ```sh
 project=container-service   # the project name in Studio

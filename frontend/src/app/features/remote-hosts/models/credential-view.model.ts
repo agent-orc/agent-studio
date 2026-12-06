@@ -81,6 +81,14 @@ export interface CredentialView {
   role: 'owner' | 'operator' | 'contributor' | 'viewer';
   generatedAt: string;
   rows: readonly CredentialViewRow[];
+  accountNotices?: readonly CredentialAccountNotice[] | null;
+}
+
+export interface CredentialAccountNotice {
+  hostId: string;
+  runnerId: string;
+  provider: string;
+  status: 'confirmation-required' | 'recheck-unavailable';
 }
 
 const KIND_LABELS: Readonly<Record<string, string>> = {
@@ -224,11 +232,17 @@ export function credentialDocHref(path: string | null | undefined): string | nul
 }
 
 /** Registry host IDs are Task Server host IDs; match every alias the host card knows. */
-export function credentialRowsForHost(view: CredentialView | null, host: RemoteHost): CredentialViewRow[] {
-  if (!view) return [];
-  const aliases = new Set([host.id, host.clientId, host.capacityHostId ?? '', host.name]
+export function credentialHostAliases(host: RemoteHost): Set<string> {
+  return new Set([host.id, host.clientId, host.capacityHostId ?? '', host.name]
     .filter(Boolean).map(alias => alias.toLowerCase()));
-  return view.rows.filter(row => aliases.has(row.hostId.toLowerCase()));
+}
+
+export function credentialAccountNoticeLabel(notice: CredentialAccountNotice): string {
+  const provider = notice.provider === 'codex' ? 'Codex' : notice.provider === 'claude' ? 'Claude' : notice.provider;
+  const detail = notice.status === 'confirmation-required'
+    ? 'Provider account changed. Owner confirmation required.'
+    : 'Account could not be re-checked. Owner confirmation retained.';
+  return `${provider} (${notice.runnerId}) · ${detail}`;
 }
 
 /** One count per credential: an open reminder, an open renewal/diagnosis item or a confirmed failure. */

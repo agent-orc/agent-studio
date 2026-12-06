@@ -7,8 +7,9 @@ export interface StudioReleaseCard {
 export interface StudioCardLiveState { state: string; revision: string | null; sinceUtc: string | null; }
 export interface StudioReleasesView {
   project: string; runningRevision: string; computedAtUtc: string; detail: string | null;
+  availability?: 'complete' | 'partial' | 'warming' | 'unavailable';
   pending: StudioReleaseCard[];
-  releases: { revision: string; atUtc: string; observed: boolean; timeBasis?: string | null; running: boolean; cards: StudioReleaseCard[] }[];
+  releases: { occurrenceId: string; revision: string; atUtc: string; observed: boolean; timeBasis?: string | null; running: boolean; cards: StudioReleaseCard[] }[];
 }
 @Injectable({ providedIn: 'root' })
 export class StudioReleasesService {

@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Security;
 
@@ -281,6 +282,7 @@ public static class AccessSecurityEndpoints
                 RequireOwner(context, store);
                 RequireKnownProjects(request.Projects, projects);
                 var created = store.CreateEnrollment(request);
+                context.Response.Headers.CacheControl = "no-store";
                 return Results.Ok(new OneTimeEnrollmentResponse(created.Code, created.Enrollment.Name, created.Enrollment.Scopes,
                     created.Enrollment.ExpiresAt, created.Enrollment.Projects));
             }));
@@ -324,6 +326,8 @@ public static class AccessSecurityEndpoints
                 return Results.NoContent();
             }));
 
+        MapRunnerEnrollmentRequests(app, auth);
+
         auth.MapPost("/runner-enroll", (RunnerEnrollRequest request, AccessSecurityStore store,
             AgentStudio.Clients.ClientIdentityStore clients) =>
             Execute(() =>
@@ -338,7 +342,7 @@ public static class AccessSecurityEndpoints
             Execute(() =>
             {
                 RequireOwner(context, store);
-                return Results.Ok(store.ListRunners().Select(ToRunnerResponse));
+                return Results.Ok(store.ListRunners().Select(runner => ToRunnerResponse(runner, store)));
             }));
 
         // Provisioning can prove the authenticated service identity without
@@ -356,11 +360,32 @@ public static class AccessSecurityEndpoints
             });
         });
 
+        app.MapPost(RunnerCredentialRenewalProtocol.Path, (RunnerCredentialRenewalRequest request,
+            HttpContext context, AccessSecurityStore store) => Execute(() =>
+        {
+            if (context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is not RunnerPrincipal runner)
+                return Results.Json(new { error = "runner-authentication-required" }, statusCode: StatusCodes.Status401Unauthorized);
+            store.RenewRunnerCredential(runner, request);
+            if (request.SuccessorId is { } id)
+                context.Response.Headers[RunnerCredentialRenewalProtocol.StagedHeader] = id;
+            return Results.NoContent();
+        })).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024));
+
+        auth.MapPut("/runners/{id}/renewal", (string id, RunnerRenewalPolicyRequest request,
+            HttpContext context, AccessSecurityStore store) => Execute(() =>
+        {
+            RequireOwner(context, store);
+            var enabled = request.Enabled
+                ?? throw new SecurityOperationException(400, "renewal-policy-required", "Set automatic renewal to on or off.");
+            return Results.Ok(ToRunnerResponse(store.SetRunnerRenewal(id, enabled), store));
+        }));
+
         auth.MapPost("/runners/{id}/credentials", (string id, RunnerRotateRequest request, HttpContext context, AccessSecurityStore store) =>
             Execute(() =>
             {
                 RequireOwner(context, store);
                 var rotated = store.RotateRunner(id, request);
+                context.Response.Headers.CacheControl = "no-store";
                 return Results.Ok(new OneTimeSecretResponse(rotated.Runner.Id, rotated.Runner.Name, rotated.Credential.Id,
                     rotated.Secret, rotated.Credential.Scopes, rotated.Credential.ExpiresAt));
             }));
@@ -371,7 +396,7 @@ public static class AccessSecurityEndpoints
             {
                 RequireOwner(context, store);
                 RequireKnownProjects(request.Projects, projects);
-                return Results.Ok(ToRunnerResponse(store.UpdateRunnerProjects(id, request.Projects)));
+                return Results.Ok(ToRunnerResponse(store.UpdateRunnerProjects(id, request.Projects), store));
             }));
 
         auth.MapDelete("/runners/{id}/credentials/{credentialId}", (string id, string credentialId, HttpContext context, AccessSecurityStore store) =>
@@ -402,6 +427,64 @@ public static class AccessSecurityEndpoints
         try { return operation(); }
         catch (SecurityOperationException ex) { return Results.Json(new { error = ex.Code, message = ex.Message }, statusCode: ex.Status); }
     }
+
+    private static void MapRunnerEnrollmentRequests(WebApplication app, RouteGroupBuilder auth)
+    {
+        app.MapPost(RunnerEnrollmentRequestProtocol.StartPath,
+            (StartRunnerEnrollmentRequest request, HttpContext context, AccessSecurityStore store) => Execute(() =>
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                return Results.Ok(store.RequestRunnerEnrollment(request));
+            })).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(16 * 1024));
+
+        app.MapPost(RunnerEnrollmentRequestProtocol.StatusPath,
+            (ReadRunnerEnrollmentRequest request, HttpContext context, AccessSecurityStore store) => Execute(() =>
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                return Results.Ok(store.ReadRunnerEnrollmentStatus(request.Id));
+            })).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024));
+
+        app.MapPost(RunnerEnrollmentRequestProtocol.RedeemPath,
+            (RedeemRunnerEnrollmentRequest request, HttpContext context, AccessSecurityStore store,
+                AgentStudio.Clients.ClientIdentityStore clients) => Execute(() =>
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                var enrolled = store.RedeemRunnerEnrollment(request, clients);
+                return Results.Ok(new OneTimeSecretResponse(enrolled.Runner.Id, enrolled.Runner.Name, enrolled.Credential.Id,
+                    enrolled.Secret, enrolled.Credential.Scopes, enrolled.Credential.ExpiresAt));
+            })).WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(1024));
+
+        auth.MapGet("/runner-enrollment-requests", (HttpContext context, AccessSecurityStore store) => Execute(() =>
+        {
+            RequireOwner(context, store);
+            context.Response.Headers.CacheControl = "no-store";
+            return Results.Ok(store.PendingRunnerEnrollmentRequests());
+        }));
+
+        auth.MapPost("/runner-enrollment-requests/{id}/approve",
+            (string id, RunnerEnrollmentApproval request, HttpContext context, AccessSecurityStore store,
+                AgentStudio.Registry.ProjectRegistry projects) => Execute(() =>
+            {
+                var owner = RequireOwner(context, store);
+                if (request.Projects is null)
+                    throw new SecurityOperationException(400, "projects-required", "Specify the project IDs to approve. An empty list grants no projects.");
+                if (request.Projects.Any(project => string.IsNullOrWhiteSpace(project)
+                    || projects.FindByIdOrDisplayName(project.Trim()) is not { Archived: false } known
+                    || !string.Equals(known.Id, project.Trim(), StringComparison.OrdinalIgnoreCase)))
+                    throw new SecurityOperationException(400, "unknown-project", "Approve only active project IDs.");
+                store.DecideRunnerEnrollment(id, true, request.Projects, owner);
+                return Results.NoContent();
+            }));
+
+        auth.MapPost("/runner-enrollment-requests/{id}/reject",
+            (string id, HttpContext context, AccessSecurityStore store) => Execute(() =>
+            {
+                store.DecideRunnerEnrollment(id, false, null, RequireOwner(context, store));
+                return Results.NoContent();
+            }));
+    }
+
+    public sealed record RunnerEnrollmentApproval(IReadOnlyList<string>? Projects);
 
     private static ApiTokenResponse ToApiTokenResponse(StudioApiToken token)
         => new(token.Id, token.Name, token.Role, token.Projects, token.CreatedBy,
@@ -476,7 +559,8 @@ public static class AccessSecurityEndpoints
     internal static AuthUserResponse ToResponse(StudioUser user)
         => new(user.Id, user.Username, user.DisplayName, user.Role, user.Projects, user.Disabled, user.MustChangePassword,
             user.ProductionApprovalProjects, user.TotpSecret is not null || user.Passkeys.Count > 0,
-            user.FactorChangedAt ?? user.Passkeys.OrderByDescending(passkey => passkey.CreatedAt).FirstOrDefault()?.CreatedAt);
+            user.FactorChangedAt ?? user.Passkeys.OrderByDescending(passkey => passkey.CreatedAt).FirstOrDefault()?.CreatedAt,
+            HasPasskey: user.Passkeys.Count > 0);
 
     /// <summary>
     /// The signed-in user's own record, with the projects where it reviews
@@ -500,16 +584,18 @@ public static class AccessSecurityEndpoints
     internal const string RunnerProjectsNotice = "Enrolled before project binding: holds all projects until you choose its projects.";
     internal const string RunnerExpiryNotice = "No expiry: issued before the 30-day default. Rotate it to adopt the default.";
 
-    private static object ToRunnerResponse(RunnerServiceIdentity runner) => new
+    private static object ToRunnerResponse(RunnerServiceIdentity runner, AccessSecurityStore store) => new
     {
         runner.Id, runner.Name, runner.CreatedAt, runner.RevokedAt,
         runner.DrainRequestedAt, runner.RetireRequestedAt, runner.RetiredAt,
         runner.LastSeenAt, runner.LastClaimAt, runner.LastReportAt, runner.ActiveSlots, runner.AvailableSlots,
         projects = runner.Projects ?? [RunnerProjectBinding.AllProjects],
         projectsNotice = runner.Projects is null ? RunnerProjectsNotice : null,
-        credentials = runner.Credentials.Select(x => new
+        renewal = store.DescribeRunnerRenewal(runner),
+        credentials = runner.Credentials.Where(x => x.PredecessorId is null || x.RenewalProvenAt is not null).Select(x => new
         {
-            x.Id, x.Scopes, x.CreatedAt, x.ExpiresAt, x.LastUsedAt, x.RevokedAt,
+            x.Id, x.Scopes, x.CreatedAt, x.ExpiresAt, x.LastUsedAt,
+            revokedAt = x.RevokedAt ?? x.SupersededAt,
             expiryNotice = x.ExpiresAt is null && x.RevokedAt is null ? RunnerExpiryNotice : null,
         })
     };

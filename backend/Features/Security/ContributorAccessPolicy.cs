@@ -107,6 +107,10 @@ public static class ContributorAccessPolicy
                 || path.StartsWith("/api/magazine/", StringComparison.OrdinalIgnoreCase);
         }
 
+        if (HttpMethods.IsPost(method) && segments.Length == 5
+            && path.StartsWith("/api/magazine/", StringComparison.OrdinalIgnoreCase)
+            && segments[4].Equals(AgentStudio.Magazine.MagazineEndpoints.ReadStateSuffix, StringComparison.OrdinalIgnoreCase))
+            return true;
         if (HttpMethods.IsPost(method) && path == "/api/tasks/reference-status") return true;
         if (HttpMethods.IsPost(method) && path == "/api/tasks") return true;
         if (HttpMethods.IsPost(method) && path.StartsWith("/api/runner/", StringComparison.OrdinalIgnoreCase))
@@ -120,6 +124,7 @@ public static class ContributorAccessPolicy
                 return cardState is (TaskStates.Backlog or TaskStates.Ready or TaskStates.HumanReview);
             if (cardState is not (TaskStates.Backlog or TaskStates.Ready)) return false;
             return path.EndsWith("/title", StringComparison.OrdinalIgnoreCase)
+                || path.EndsWith("/summary", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/tags", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/references", StringComparison.OrdinalIgnoreCase)
                 || path.EndsWith("/waits-on", StringComparison.OrdinalIgnoreCase)

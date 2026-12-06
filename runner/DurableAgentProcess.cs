@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
@@ -29,7 +30,22 @@ internal sealed record DetachedJobSpec(
     // pre-TE-52 spec.json deserialises with null and simply binds nothing.
     IReadOnlyDictionary<string, string>? Environment = null,
     long? TokenCeiling = null,
-    long? TokenBaseline = null);
+    long? TokenBaseline = null,
+    DetachedMechanicalResume? MechanicalResume = null,
+    bool CodexImageEnabled = false,
+    bool CodexWebEnabled = false,
+    int StatusCommandIntervalSeconds = 0,
+    string? StatusGuardDirectory = null,
+    CodexCaptureRegistration? ModelCallCapture = null);
+
+internal sealed record DetachedMechanicalResume(string Prompt, int TimeoutSeconds);
+
+internal enum MechanicalContextFallback
+{
+    None,
+    FreshSession,
+    RequiresFreshClaim,
+}
 
 internal sealed record DetachedJobLogLine(long Sequence, DateTime Timestamp, string Stream, string Text);
 
@@ -40,7 +56,9 @@ internal sealed record DetachedJobResult(
     bool TimedOut,
     DateTime CompletedAtUtc,
     bool LaunchFailed = false,
-    int? Signal = null);
+    int? Signal = null,
+    MechanicalContextFallback ContextFallback = MechanicalContextFallback.None,
+    AgentStudio.TaskServer.Contracts.StatusCommandSummary? StatusCommands = null);
 
 internal sealed record DetachedJobProcessObservation(
     bool IsLive,
@@ -50,7 +68,8 @@ internal sealed record DetachedJobProcessObservation(
 internal sealed record DetachedWorkerIdentity(
     int ProcessId,
     DateTime ProcessStartedAtUtc,
-    string WorktreePath);
+    string WorktreePath,
+    HostBinaryIdentity? Binary = null);
 
 internal sealed class DetachedWorkerLostException(string message) : Exception(message);
 
@@ -110,7 +129,11 @@ internal sealed class DurableAgentProcess
         Action<string>? log = null,
         long? tokenCeiling = null,
         int? timeoutSeconds = null,
-        long? tokenBaseline = null)
+        long? tokenBaseline = null,
+        DetachedMechanicalResume? mechanicalResume = null,
+        string? statusGuardDirectory = null,
+        CodexCaptureRegistration? modelCallCapture = null,
+        AgentStudio.TaskServer.Contracts.PhysicalHostGrant? physicalGrant = null, WorkerCgroup? preparedCgroup = null)
     {
         Directory.CreateDirectory(workerDirectory);
         var specPath = Path.Combine(workerDirectory, "spec.json");
@@ -126,23 +149,31 @@ internal sealed class DurableAgentProcess
             environment,
             tokenCeiling,
             timeoutSeconds,
-            tokenBaseline);
+            tokenBaseline,
+            mechanicalResume) with
+        {
+            StatusGuardDirectory = statusGuardDirectory ?? Path.GetFullPath(Path.Combine(workerDirectory, "status-commands")),
+            ModelCallCapture = modelCallCapture,
+        };
         File.WriteAllText(specPath, JsonSerializer.Serialize(spec, Json));
         // DP-S3: shadow evidence only; the detached worker keeps the process executor.
         WorkContainers.WorkContainerShadow.Record(workerDirectory, "coding", options.StateDir, log);
 
-        var executable = Environment.ProcessPath
-            ?? throw new InvalidOperationException("Cannot resolve the runner executable for detached job launch.");
+        var executable = RunnerReleaseIdentity.CurrentBinaryPath;
+        if (executable == "unknown")
+            throw new InvalidOperationException("Cannot resolve the runner executable for detached job launch.");
         var managedHost = string.Equals(Path.GetFileNameWithoutExtension(executable), "dotnet", StringComparison.OrdinalIgnoreCase)
                           || executable.Contains("testhost", StringComparison.OrdinalIgnoreCase);
-        var launch = WorkerCgroup.Launch(
+        var cgroup = preparedCgroup ?? WorkerCgroup.TryPrepare(options, workerDirectory, log ?? (_ => { }), physicalGrant);
+        var launch = WorkerCgroup.LaunchWorker(
             managedHost ? "dotnet" : executable,
             managedHost
                 ? [typeof(DurableAgentProcess).Assembly.Location, "--detached-worker", specPath]
                 : ["--detached-worker", specPath],
             // AGT-2866: the worker joins its own cgroup and then execs, so this
             // pid is still the worker's pid and every reattachment proof holds.
-            WorkerCgroup.TryPrepare(options, workerDirectory, log ?? (_ => { })));
+            cgroup,
+            workerDirectory);
         var start = new ProcessStartInfo
         {
             FileName = launch.FileName,
@@ -152,11 +183,12 @@ internal sealed class DurableAgentProcess
         };
         foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
         ApplyWorkerEnvironment(start.Environment, spec.CliType);
-        var process = Process.Start(start)
+        if (physicalGrant is not null) cgroup!.VerifyEffective(physicalGrant);
+        using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Failed to start the detached runner worker.");
+        WorkerCgroup.ConfirmWorkerAttachment(process, physicalGrant, workerDirectory);
         var started = process.StartTime.ToUniversalTime();
         var handle = new DurableAgentProcess(workerDirectory, process.Id, started);
-        process.Dispose();
         return handle;
     }
 
@@ -203,7 +235,8 @@ internal sealed class DurableAgentProcess
         IReadOnlyDictionary<string, string>? environment = null,
         long? tokenCeiling = null,
         int? timeoutSeconds = null,
-        long? tokenBaseline = null)
+        long? tokenBaseline = null,
+        DetachedMechanicalResume? mechanicalResume = null)
     {
         var invocation = CliSelection.Resolve(options, runSpec);
         return new DetachedJobSpec(
@@ -224,8 +257,16 @@ internal sealed class DurableAgentProcess
             Environment: environment?.Where(entry => WorkerEdgeCredentialBoundary.IsCodingRuntimeName(entry.Key, invocation.CliType))
                 .ToDictionary(entry => entry.Key, entry => entry.Value, StringComparer.OrdinalIgnoreCase),
             TokenCeiling: tokenCeiling,
-            TokenBaseline: tokenBaseline);
+            TokenBaseline: tokenBaseline,
+            MechanicalResume: mechanicalResume,
+            CodexImageEnabled: IncludesTask(options.CodexImageTasks, cleanContextKey),
+            CodexWebEnabled: runSpec?.AllowWebAccess == true || IncludesTask(options.CodexWebTasks, cleanContextKey),
+            StatusCommandIntervalSeconds: runSpec?.StatusCommandIntervalSeconds
+                ?? AgentStudio.TaskServer.Contracts.StatusCommandInterval.DefaultSeconds);
     }
+
+    private static bool IncludesTask(IReadOnlySet<string> taskKeys, string? taskKey)
+        => taskKeys.Contains("*") || (taskKey is not null && taskKeys.Contains(taskKey));
 
     /// <summary>
     /// The preparation cache binding a worker was started with, or null when the
@@ -234,11 +275,14 @@ internal sealed class DurableAgentProcess
     /// the whole run.
     /// </summary>
     internal static IReadOnlyDictionary<string, string>? TryReadEnvironment(string workerDirectory)
+        => TryReadSpec(workerDirectory)?.Environment;
+
+    internal static DetachedJobSpec? TryReadSpec(string workerDirectory)
     {
         try
         {
             var path = Path.Combine(workerDirectory, "spec.json");
-            return File.Exists(path) ? ReadSpec(path).Environment : null;
+            return File.Exists(path) ? ReadSpec(path) : null;
         }
         catch (Exception ex) when (ex is IOException or JsonException or InvalidDataException)
         {
@@ -455,7 +499,8 @@ internal sealed class DurableAgentProcess
             var identity = new DetachedWorkerIdentity(
                 current.Id,
                 current.StartTime.ToUniversalTime(),
-                Path.GetFullPath(spec.WorkingDirectory));
+                Path.GetFullPath(spec.WorkingDirectory),
+                RunnerReleaseIdentity.CurrentBinary);
             await WriteAtomicAsync(
                 Path.Combine(directory, "worker.json"),
                 JsonSerializer.Serialize(identity, Json));
@@ -476,12 +521,16 @@ internal sealed class DurableAgentProcess
             lock (logGate) logWriter.WriteLine(json);
         }
 
+        var guard = StatusCommandGuard.Prepare(spec, spec.CliType ?? CliSelection.ClaudeCli, Append);
         ProcessResult processResult;
         bool timedOut;
         bool launchFailed;
+        var contextFallback = MechanicalContextFallback.None;
         try
         {
-            (processResult, timedOut, launchFailed) = await CarWorkerExecution.RunAsync(spec, directory, Append);
+            (processResult, timedOut, launchFailed) = await CarWorkerExecution.RunAsync(
+                spec, directory, Append, unattendedCoding: true,
+                onContextFallback: fallback => contextFallback = fallback, statusGuard: guard);
         }
         catch (Exception ex)
         {
@@ -504,7 +553,9 @@ internal sealed class DurableAgentProcess
             timedOut,
             DateTime.UtcNow,
             launchFailed,
-            processResult.Signal);
+            processResult.Signal,
+            contextFallback,
+            guard?.ReadSummary(Append));
         await WriteAtomicAsync(resultPath, JsonSerializer.Serialize(result, Json));
         return processResult.ExitCode;
     }

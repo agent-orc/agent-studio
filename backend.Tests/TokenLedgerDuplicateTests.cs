@@ -131,7 +131,9 @@ public sealed class TokenLedgerDuplicateTests : IDisposable
 
         var result = receipts.PersistFromLog(scanner.FindJob(JobId, _watchPath)!, LaterAttempt, "host");
 
-        Assert.False(result.Persisted);
+        // The Claude run reported no usage of its own: it leaves only the
+        // zero-token unpriced marker (AGT-4660), which no ledger reader counts.
+        Assert.Equal(TokenUsageUnpricedReasons.NoUsageReported, result.UnpricedReason);
         var read = new ProjectTokenReceiptReader().Read(_watchPath);
         var only = Assert.Single(read.Entries);
         Assert.Equal(at, only.Ts);
@@ -406,6 +408,47 @@ public sealed class TokenLedgerDuplicateTests : IDisposable
         var bytes = File.ReadAllText(TaskJsonPath());
         Assert.True(mutations.SetRemoteTokenSummaryOnFolder(folder, LaterAttempt, Summary(repeatedSession, codex)));
         Assert.Equal(bytes, File.ReadAllText(TaskJsonPath()));
+    }
+
+    [Fact]
+    public void Command_counters_survive_completion_replay_and_appear_in_card_usage_without_token_frames()
+    {
+        var (scanner, _, receipts) = BuildWriteServices();
+        WriteTask(tokenSummary: null);
+        var folder = Path.GetDirectoryName(TaskJsonPath())!;
+        var log = TaskPaths.CliOutputLog(folder);
+        Directory.CreateDirectory(Path.GetDirectoryName(log)!);
+        var first = new StatusCommandSummary(10, 3, 3);
+        var second = new StatusCommandSummary(20, 4, 5);
+        var timestamp = SessionAt.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+        File.WriteAllLines(log,
+        [
+            $"[{timestamp}] [system] {new StatusCommandRunSummary(Attempt, first).ToLogLine()}",
+            $"[{timestamp}] [system] {new StatusCommandRunSummary(LaterAttempt, second).ToLogLine()}",
+        ]);
+
+        var task = scanner.FindJob(JobId, _watchPath)!;
+        File.Delete(TaskJsonPath());
+        var failed = receipts.PersistFromLog(task, Attempt, "host");
+        Assert.False(failed.Persisted);
+        Assert.Equal(first, failed.StatusCommands);
+        Assert.Equal("The status command receipt could not be persisted.", failed.Warning);
+        WriteTask(tokenSummary: null);
+
+        var retried = receipts.PersistFromLog(task, Attempt, "host");
+        Assert.True(retried.Persisted);
+        Assert.Equal(first, retried.StatusCommands);
+        Assert.Equal(second, receipts.PersistFromLog(task, LaterAttempt, "host").StatusCommands);
+        var beforeReplay = File.ReadAllText(TaskJsonPath());
+        receipts.PersistFromLog(task, Attempt, "host");
+        Assert.Equal(beforeReplay, File.ReadAllText(TaskJsonPath()));
+
+        var summary = BuildProjectReader().WorkspacePerJob(ProjectName, _watchPath)[JobId];
+        Assert.Equal(0, summary.TotalTokens);
+        Assert.Equal(first, summary.StatusCommandsByRun![Attempt]);
+        Assert.Equal(second, summary.StatusCommandsByRun[LaterAttempt]);
+        Assert.Equal(new StatusCommandSummary(30, 7, 8), summary.StatusCommands);
+        Assert.Equal(8d / 30, summary.StatusCommands!.RepeatedStatusShare);
     }
 
     [Fact]

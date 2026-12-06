@@ -121,10 +121,12 @@ public static class RemoteQueueStarvationPolicy
                 EnteredLaneAt = candidate.Task.EnteredLaneAt,
                 LastRejection = candidate.Task.RemoteDispatchRejection,
                 BlockReasonCode = candidate.LocalPlacementBlocked ? RemoteExecutionRequirement.Code
-                    : candidate.Gate.AllowsPickup ? null : "build-profile-gate",
+                    : !candidate.Gate.AllowsPickup ? "build-profile-gate"
+                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } disk ? disk.Code : null,
                 BlockReason = candidate.LocalPlacementBlocked
                     ? $"Project {candidate.Task.ProjectName} is placed at local execution, but local agent execution is disabled on this orchestrator."
-                    : candidate.Gate.AllowsPickup ? null : candidate.Gate.Reason,
+                    : !candidate.Gate.AllowsPickup ? candidate.Gate.Reason
+                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } pressure ? pressure.Reason : null,
             })
             .ToList();
         var hasRejections = items.Any(item => item.LastRejection is not null);
@@ -381,11 +383,31 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
             next.OldestEnteredLaneAt,
             next.LastSuccessfulClaimAt,
             next.Items.Count(item => item.LastRejection is not null),
-            string.Join("; ", next.Items.Where(item => item.BlockReason is not null)
-                .Select(item => $"{item.TaskKey}: {item.BlockReason}")),
+            RemoteQueueStarvationCauses.Describe(next.Items),
             next.OperatorAction ?? "none");
         _warningSignature = signature;
         _lastWarningAt = now;
+    }
+}
+
+/// <summary>
+/// AGT-4692: the <c>causes=</c> field of the starvation line. Every waiting
+/// card names its cause: a block reason when one is set, otherwise the last
+/// runner refusal (for example <c>quota-wait codex Weekly</c>), otherwise that
+/// no claim has refused it yet, so a quiet stall no longer reads as a dead runner.
+/// </summary>
+public static class RemoteQueueStarvationCauses
+{
+    public const string NoRefusalRecorded = "no claim refusal recorded";
+
+    public static string Describe(IEnumerable<RemoteQueueStarvationItem> items)
+        => string.Join("; ", items.Select(item => $"{item.TaskKey}: {Cause(item)}"));
+
+    public static string Cause(RemoteQueueStarvationItem item)
+    {
+        if (item.BlockReason is not null) return item.BlockReason;
+        if (item.LastRejection is not { } rejection) return NoRefusalRecorded;
+        return rejection.IsQuotaWait ? $"{rejection.Cause} ({rejection.Reason})" : $"{rejection.Code}: {rejection.Reason}";
     }
 }
 

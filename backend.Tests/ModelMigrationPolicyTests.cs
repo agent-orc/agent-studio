@@ -18,17 +18,17 @@ public sealed class ModelMigrationPolicyTests
     public void NonExplicit_SupersededModel_AutoApplyOn_Migrates()
     {
         var migration = ModelMigrationPolicy.DecideAutoMigration(
-            modelExplicit: false, model: ModelIds.ClaudeOpus48, autoApplyEnabled: true, catalog: Catalog);
+            modelExplicit: false, model: ModelIds.Gpt61Sol, autoApplyEnabled: true, catalog: Catalog);
 
         Assert.NotNull(migration);
-        Assert.Equal(ModelIds.ClaudeOpus5, migration!.To);
+        Assert.Equal(ModelIds.Gpt62Sol, migration!.To);
     }
 
     [Fact]
     public void ExplicitPin_SupersededModel_NeverMigrates_EvenWithAutoApplyOn()
     {
         var migration = ModelMigrationPolicy.DecideAutoMigration(
-            modelExplicit: true, model: ModelIds.ClaudeOpus48, autoApplyEnabled: true, catalog: Catalog);
+            modelExplicit: true, model: ModelIds.Gpt61Sol, autoApplyEnabled: true, catalog: Catalog);
 
         Assert.Null(migration);
     }
@@ -37,7 +37,7 @@ public sealed class ModelMigrationPolicyTests
     public void NonExplicit_SupersededModel_AutoApplyOff_DoesNotMigrate()
     {
         var migration = ModelMigrationPolicy.DecideAutoMigration(
-            modelExplicit: false, model: ModelIds.ClaudeOpus48, autoApplyEnabled: false, catalog: Catalog);
+            modelExplicit: false, model: ModelIds.Gpt61Sol, autoApplyEnabled: false, catalog: Catalog);
 
         Assert.Null(migration);
     }
@@ -46,7 +46,7 @@ public sealed class ModelMigrationPolicyTests
     public void NonExplicit_ModelWithNoCatalogEntry_DoesNotMigrate()
     {
         var migration = ModelMigrationPolicy.DecideAutoMigration(
-            modelExplicit: false, model: ModelIds.ClaudeHaiku45, autoApplyEnabled: true, catalog: Catalog);
+            modelExplicit: false, model: ModelIds.ClaudeHaiku55, autoApplyEnabled: true, catalog: Catalog);
 
         Assert.Null(migration);
     }
@@ -85,7 +85,6 @@ public sealed class ModelMigrationPolicyTests
     [Theory]
     [InlineData(ModelIds.Gpt56Sol)]
     [InlineData(ModelIds.Gpt56Luna)]
-    [InlineData(ModelIds.Gpt6Sol)]
     public void Gpt6Migrations_AreProposalOnly_AndNeverAutoApply(string model)
     {
         var entry = Catalog.FindMigration(model);

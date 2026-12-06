@@ -63,15 +63,16 @@ public sealed class GitHubAppRouteTests
     public async Task Enrolment_decides_write_access_and_enrolling_again_can_change_it()
     {
         using var temp = new TempDirectory();
-        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }),
-            new ManualTimeProvider(new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero)));
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero));
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions { DataDirectory = temp.Path }), clock);
         await store.InitializeAsync();
+        var owner = await StudioFactorTestHelper.RegisterOwnerAsync(store, clock.GetUtcNow().UtcDateTime);
 
         async Task<bool> EnrolAsync(bool repositoryWrite)
         {
             var issued = await store.CreateEnrolmentAsync(
                 new CreateEnrolmentRequest("runner:host-a", TaskServerPrincipalKinds.Runner, "host-a", RepositoryWrite: repositoryWrite),
-                "owner", default);
+                "owner", default, await owner.VerifyAsync(store, clock));
             await store.ExchangeEnrolmentAsync(new ExchangeEnrolmentRequest(issued.EnrolmentCode, issued.InstallationId), default);
             return (await store.ListPrincipalsAsync(default)).Single(item => item.PrincipalId == "runner:host-a")
                 .Scopes.Contains(TaskServerScopes.RepositoriesWrite);

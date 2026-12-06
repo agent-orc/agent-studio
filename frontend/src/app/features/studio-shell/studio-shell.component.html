@@ -85,6 +85,7 @@
       </div>
     }
 
+    <app-elevation-control />
     <span class="studio-titlebar__spacer"></span>
 
     <button type="button" class="studio-titlebar__search" data-testid="studio-global-search-trigger"
@@ -128,7 +129,8 @@
         <app-studio-icon [name]="theme() === 'light' ? 'moon' : 'sun'" [size]="14"></app-studio-icon>
       </button>
       @if (headerCockpit.shellAccess.operator()) {
-        @defer (on immediate) { <app-attention-control /> }
+        @defer (on immediate) { <app-attention-control #attentionControl [deskActive]="activeTab()?.kind === 'decision-desk'"
+                                                       (deskOpened)="decisionDesk()?.focusSelection()" /> }
       }
       @if (headerCockpit.shellAccess.operator()) { <button type="button" class="studio-titlebar__chatbtn" data-testid="studio-titlebar-settings"
               aria-label="Settings" cacTooltip="Workspace settings" (click)="toggleSettings.emit()">
@@ -513,16 +515,23 @@
         @if (activeTab(); as tab) {
           @if (tab.kind === 'magazine') {
             @if (magazineComponent(); as component) {
-              <ng-container *ngComponentOutlet="component; inputs: { scope: tab.scope, label: tab.label, children: magazineChildren(tab.scope), projects: magazineProjects() }" />
+              <ng-container *ngComponentOutlet="component; inputs: { scope: tab.scope, label: magazineLabel(tab), slug: tab.slug, revision: tab.revision, fromIssue: tab.fromIssue, fromProjectHub: tab.fromProjectHub ?? false, children: magazineChildren(tab.scope), projects: magazineProjects() }" />
             }
           }
         }
         @if (activeTab(); as tab) {
           @if (tab.kind === 'team') {
             @if (teamComponent(); as component) {
-              <ng-container *ngComponentOutlet="component; inputs: { personaId: tab.personaId, workspaces: registryWorkspaces() }" />
+              <ng-container *ngComponentOutlet="component; inputs: { personaId: tab.personaId, requestedWorkspaceId: tab.workspaceId, issueId: tab.issueId, workspaces: registryWorkspaces() }" />
             }
           }
+        }
+        @if (activeTab()?.kind === 'decision-desk') {
+          <app-decision-desk #decisionDesk [allowed]="headerCockpit.shellAccess.operator()"
+                             (openShortcuts)="attentionControl()?.toggle()"
+                             (openOwner)="attentionControl()?.act($event.item, $event.spec, $event.task)"
+                             (openLinkedTask)="attentionControl()?.followDecisionTask($event.task, $event.event)"
+                             (openStandingGrants)="attentionControl()?.openStandingGrants()" />
         }
         @if (activeTab()?.kind === 'deployment-dashboard') {
           @defer (on idle) {
@@ -541,13 +550,15 @@
             }
           } @placeholder { <p>Loading structure…</p> }
         }
-        @if (activeTab() === null || productWithoutProject()) {
-          <app-studio-welcome
-            [projects]="projectRows()"
-            [emptyMessage]="productWithoutProject() ? productNoProjectMessage : null"
-            (boardOpened)="openBoard($event)"
-            (deploymentDashboardOpened)="openDeploymentDashboard()"
-            (chatOpened)="chatToggle.emit()" />
+        @if (activeTab() === null || (productWithoutProject() && activeTab()?.kind !== 'decision-desk')) {
+          @defer (on immediate) {
+            <app-studio-welcome
+              [projects]="projectRows()"
+              [emptyMessage]="productWithoutProject() ? productNoProjectMessage : null"
+              (boardOpened)="openBoard($event)"
+              (deploymentDashboardOpened)="openDeploymentDashboard()"
+              (chatOpened)="chatToggle.emit()" />
+          }
         }
         </div>
       </div>

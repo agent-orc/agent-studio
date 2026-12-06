@@ -17,6 +17,12 @@ public sealed record GateSlotBoardWaiter(string Project, string GateId, GateDura
 public sealed record GateSlotBoard(int Total, int? ShortSlot, string Rule,
     IReadOnlyList<GateSlotBoardSlot> Slots, IReadOnlyList<GateSlotBoardWaiter> Waiting);
 
+/// <summary>A running gate past its class budget (AGT-4696): the stage it is in and how long it has run.</summary>
+public sealed record GateRunOverrun(string Stage, int Minutes)
+{
+    public string Describe() => $"gate running longer than usual ({Stage}, {Minutes} min)";
+}
+
 /// <summary>Live slot use observed by this dispatching API process.</summary>
 public sealed class GateSlotUsageTracker
 {
@@ -26,6 +32,8 @@ public sealed class GateSlotUsageTracker
     private bool _restartFenced;
     private readonly TimeProvider _clock;
     private readonly GateCapacitySettings? _capacity;
+    private readonly ILogger<GateSlotUsageTracker>? _logger;
+    private readonly string? _authorCheckHost;
     private readonly object _reachabilityLock = new();
     private int _total;
     private DateTimeOffset? _lastReachedAt;
@@ -36,13 +44,15 @@ public sealed class GateSlotUsageTracker
 
     private sealed record GateRun(string Project, string GateId, GateDurationClass DurationClass,
         DateTimeOffset QueuedAt, int? Slot = null, DateTimeOffset? AcquiredAt = null,
-        DateTimeOffset? WaitingSince = null);
+        DateTimeOffset? WaitingSince = null, TimeSpan? ClassBudget = null, string? Stage = null);
 
     public GateSlotUsageTracker(IConfiguration? configuration = null, TimeProvider? clock = null,
-        GateCapacitySettings? capacity = null)
+        GateCapacitySettings? capacity = null, ILogger<GateSlotUsageTracker>? logger = null)
     {
         _clock = clock ?? TimeProvider.System;
         _capacity = capacity;
+        _logger = logger;
+        _authorCheckHost = configuration?["RemoteAuthorCheck:ExecutorHostId"];
         var configured = configuration?.GetValue("RemoteGate:GateSlots", 1) ?? 1;
         _total = configured is >= 1 and <= 64 ? configured : 1;
     }
@@ -156,15 +166,43 @@ public sealed class GateSlotUsageTracker
     /// <summary>The last remote slot count, or null when none was reported within <paramref name="maxAge"/>.</summary>
     public GateSlotUsage? RemoteSnapshot(TimeSpan maxAge)
     {
-        lock (_reachabilityLock)
-            return _remote is { } remote && _clock.GetUtcNow() - remote.At <= maxAge ? remote.Usage : null;
+        var observation = RemoteObservation();
+        return observation is { } remote && _clock.GetUtcNow() - remote.At <= maxAge ? remote.Usage : null;
+    }
+
+    internal (GateSlotUsage Usage, DateTimeOffset At)? RemoteObservation()
+    {
+        lock (_reachabilityLock) return _remote;
     }
 
     public void Configure(int total) => Volatile.Write(ref _total, total);
 
     /// <summary>A dispatched gate starts to queue for a slot of this host.</summary>
-    public void Queued(string runId, string project, string gateId, GateDurationClass durationClass)
-        => _runs[runId] = new GateRun(project, gateId, durationClass, _clock.GetUtcNow());
+    public void Queued(string runId, string project, string gateId, GateDurationClass durationClass,
+        TimeSpan? classBudget = null)
+        => _runs[runId] = new GateRun(project, gateId, durationClass, _clock.GetUtcNow(), ClassBudget: classBudget);
+
+    /// <summary>The gate host reported the stage the run is in (AGT-4696).</summary>
+    public void StageStarted(string runId, string stage)
+    {
+        if (_runs.TryGetValue(runId, out var run))
+            _runs.TryUpdate(runId, run with { Stage = stage }, run);
+    }
+
+    /// <summary>
+    /// The project's longest-running gate that holds a slot past its class
+    /// budget, or null when every running gate is inside it or has no budget.
+    /// </summary>
+    public GateRunOverrun? Overrun(string project)
+    {
+        var now = _clock.GetUtcNow();
+        return _runs.Values
+            .Where(run => run.AcquiredAt is { } at && run.ClassBudget is { } budget && now - at > budget
+                && string.Equals(run.Project, project, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(run => run.AcquiredAt)
+            .Select(run => new GateRunOverrun(run.Stage ?? "preparing", (int)(now - run.AcquiredAt!.Value).TotalMinutes))
+            .FirstOrDefault();
+    }
 
     public void Acquired(string runId, int total) => Acquired(runId, null, total);
 
@@ -172,8 +210,12 @@ public sealed class GateSlotUsageTracker
     {
         Configure(total);
         _active[runId] = 0;
-        if (_runs.TryGetValue(runId, out var run))
-            _runs.TryUpdate(runId, run with { Slot = slot, AcquiredAt = _clock.GetUtcNow() }, run);
+        var acquired = _clock.GetUtcNow();
+        if (_runs.TryGetValue(runId, out var run)
+            && _runs.TryUpdate(runId, run with { Slot = slot, AcquiredAt = acquired }, run)
+            && run.AcquiredAt is null && _authorCheckHost is { Length: > 0 })
+            _logger?.LogInformation("Bridge gate {RunId} acquired a slot on {HostId} after {QueueMs} ms",
+                runId, _authorCheckHost, (long)(acquired - run.QueuedAt).TotalMilliseconds);
     }
 
     public void Released(string runId)
@@ -185,6 +227,12 @@ public sealed class GateSlotUsageTracker
     /// <summary>How long the run held its slot so far, or null when it never held one.</summary>
     public TimeSpan? HeldFor(string runId)
         => _runs.TryGetValue(runId, out var run) && run.AcquiredAt is { } at ? _clock.GetUtcNow() - at : null;
+
+    internal (string GateId, DateTimeOffset SinceUtc)? ReadHolder(string project)
+        => _runs.Values.Where(run => run.AcquiredAt is not null
+                && string.Equals(run.Project, project, StringComparison.OrdinalIgnoreCase))
+            .MaxBy(run => run.AcquiredAt) is { AcquiredAt: { } since } holder
+            ? (holder.GateId, since) : null;
 
     public GateSlotBoard Board()
     {

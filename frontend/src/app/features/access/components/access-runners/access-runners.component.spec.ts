@@ -66,7 +66,7 @@ describe('AccessRunnersComponent', () => {
     const { text } = mount();
 
     expect(text('access-runners-error')).toContain('could not be loaded');
-    expect(text('access-enrolled-runners-empty')).toContain('once it has used an enrollment code');
+    expect(text('access-enrolled-runners-empty')).toContain('after it finishes enrollment');
     expect(text('access-enrollments-empty')).toContain('use it once on the host');
   });
 

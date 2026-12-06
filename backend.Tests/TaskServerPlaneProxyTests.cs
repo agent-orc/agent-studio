@@ -65,7 +65,7 @@ public sealed class TaskServerPlaneProxyTests
     }
 
     [Fact]
-    public void Proxy_maps_one_catch_all_v1_surface()
+    public void Proxy_maps_the_project_scoped_ledger_routes_card_writes_and_v1_fallback()
     {
         var builder = WebApplication.CreateBuilder();
         builder.Configuration["TaskServer:BaseUrl"] = "http://127.0.0.1:5071";
@@ -74,12 +74,26 @@ public sealed class TaskServerPlaneProxyTests
 
         Assert.True(app.MapTaskServerPlaneProxy());
 
-        var routes = ((IEndpointRouteBuilder)app).DataSources
+        const string scenarioPath = "/api/v1/projects/{project}/model-calls/what-if";
+        var endpoints = ((IEndpointRouteBuilder)app).DataSources
             .SelectMany(source => source.Endpoints)
             .OfType<RouteEndpoint>()
-            .Select(endpoint => endpoint.RoutePattern.RawText)
             .ToList();
-        Assert.Equal(["/api/v1/{**path}"], routes);
+        Assert.Equal(
+        [
+            "/api/v1/projects/{project}/model-calls/{segment}",
+            scenarioPath,
+            "/api/v1/studio/tasks",
+            "/api/v1/projects/{projectId}/tasks",
+            "/api/v1/projects/{projectId}/tasks/{taskId}/magazine-deliverable",
+            "/api/v1/projects/{projectId}/tasks/{taskId}/magazine-deliverable/preview",
+            "/api/v1/{**path}",
+        ], endpoints.Select(endpoint => endpoint.RoutePattern.RawText));
+
+        var scenario = Assert.Single(endpoints, endpoint => endpoint.RoutePattern.RawText == scenarioPath);
+        Assert.Equal([HttpMethods.Post], scenario.Metadata.GetRequiredMetadata<HttpMethodMetadata>().HttpMethods);
+        Assert.Equal(IamPermissions.ProjectRead, RoutePermissionCatalog.Resolve(scenario, HttpMethods.Post)?.Permission);
+        Assert.NotNull(scenario.Metadata.GetMetadata<TaskServerPlaneProxyEndpoint>());
     }
 
     [Fact]

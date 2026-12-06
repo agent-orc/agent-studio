@@ -7,6 +7,7 @@ import type { TaskReferenceStatus } from '../../../../components/task-reference-
 import { TaskReferenceNavigationService } from '../../../../services/task-reference-navigation.service';
 import { TaskService } from '../../../../services/task.service';
 import type { WorkbenchDocument } from '../../../../models/project-docs.model';
+import { LanePagerService } from '../../../task-detail/state/lane-pager.service';
 import { WorkbenchViewerHeaderComponent } from './workbench-viewer-header.component';
 import { conceptCardKeys, implementationStatusFor } from './workbench-viewer-header.util';
 
@@ -289,8 +290,19 @@ describe('WorkbenchViewerHeaderComponent', () => {
           getCliModelCatalog: () => of({ models: [] }),
           taskEvents: EMPTY,
         } },
+        { provide: TaskReferenceNavigationService, useValue: { openTaskKey: vi.fn() } },
       ],
     }).compileComponents();
+    // Simulate a browser tab with a restored lane-pager snapshot and a next task.
+    TestBed.inject(LanePagerService).snapshot.set({
+      lane: '2-ready',
+      jobs: [
+        { taskKey: 'wp::current', routeKey: 'AGT-1', id: 'current', watchPath: '/wp', title: null },
+        { taskKey: 'wp::next', routeKey: 'AGT-2', id: 'next', watchPath: '/wp', title: null },
+      ],
+      index: 0,
+      capturedAt: Date.now(),
+    });
     const fixture = TestBed.createComponent(WorkbenchViewerHeaderComponent);
     fixture.componentRef.setInput('projectName', 'Agent Studio');
     fixture.componentRef.setInput('document', DOCUMENT);

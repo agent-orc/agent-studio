@@ -1,4 +1,5 @@
 using System.Text.Json;
+using AgentStudio.Persistence;
 
 namespace AgentStudio.Pipeline;
 
@@ -67,12 +68,13 @@ public sealed record IntegrationVerificationRecord
 
 /// <summary>
 /// Reads and writes <see cref="IntegrationVerificationRecord"/> at the task
-/// folder root, beside <c>pipeline-execution.json</c>. Writes are atomic
-/// (temp file plus move); a missing or malformed file reads as "no record".
+/// folder root, beside <c>pipeline-execution.json</c>. Writes flush file contents
+/// and supported rename metadata; a missing or malformed file reads as "no record".
 /// </summary>
 public static class IntegrationVerificationStore
 {
     public const string FileName = "integration-verification.json";
+    private static readonly AgentStudio.Shared.FileVersionedReadCache<IntegrationVerificationRecord> ReadCache = new();
     private static readonly object PublicationGate = new();
     private const int PublicationLimit = 4096;
     private static readonly Queue<PublishedVerification> Publications = new();
@@ -117,26 +119,10 @@ public static class IntegrationVerificationStore
         ArgumentNullException.ThrowIfNull(record);
 
         var path = PathFor(taskFolder);
-        Directory.CreateDirectory(taskFolder);
-        var temporary = path + ".tmp-" + Guid.NewGuid().ToString("N");
-        try
-        {
-            File.WriteAllText(temporary, JsonSerializer.Serialize(record, Json));
-            File.Move(temporary, path, overwrite: true);
-            AgentStudio.Tasks.SidecarFileGeneration.Changed(path);
-            Publish(taskFolder, record.State == IntegrationVerificationStates.Verified);
-        }
-        finally
-        {
-            try
-            {
-                if (File.Exists(temporary)) File.Delete(temporary);
-            }
-            catch (Exception ex)
-            {
-                SilentCatch.Note(ex, "IntegrationVerificationStore: temporary file cleanup");
-            }
-        }
+        new AtomicJsonFileWriter().Write(path, JsonSerializer.Serialize(record, Json));
+        ReadCache.Invalidate(path);
+        AgentStudio.Tasks.SidecarFileGeneration.Changed(path);
+        Publish(taskFolder, record.State == IntegrationVerificationStates.Verified);
     }
 
     public static void Delete(string taskFolder)
@@ -144,6 +130,7 @@ public static class IntegrationVerificationStore
         ArgumentException.ThrowIfNullOrWhiteSpace(taskFolder);
         var path = PathFor(taskFolder);
         File.Delete(path);
+        ReadCache.Invalidate(path);
         AgentStudio.Tasks.SidecarFileGeneration.Changed(path);
         Publish(taskFolder, false);
     }
@@ -151,10 +138,15 @@ public static class IntegrationVerificationStore
     public static IntegrationVerificationRecord? Read(string taskFolder)
     {
         if (string.IsNullOrWhiteSpace(taskFolder)) return null;
-        var path = PathFor(taskFolder);
+        return ReadCache.Read(PathFor(taskFolder), ReadFile);
+    }
+
+    private static IntegrationVerificationRecord? ReadFile(string path)
+    {
         if (!File.Exists(path)) return null;
         try
         {
+            AgentStudio.Git.GitProcessTelemetry.RecordFileRead();
             var record = JsonSerializer.Deserialize<IntegrationVerificationRecord>(
                 File.ReadAllText(path), Json);
             return record is not null

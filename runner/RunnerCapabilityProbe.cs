@@ -40,7 +40,14 @@ internal static class RunnerCapabilityProbe
 
     internal static IReadOnlyList<(string Provider, string Model)> ModelCandidates(
         RunnerOptions options,
-        IReadOnlyList<(string Provider, string Model)>? configured = null)
+        IReadOnlyList<(string Provider, string Model)>? configured = null,
+        bool includeUnlisted = false)
+        => ModelCandidates(options, InspectCli(options.ClaudeCliBin), InspectCli(options.CodexCliBin),
+            configured, includeUnlisted);
+
+    private static IReadOnlyList<(string Provider, string Model)> ModelCandidates(
+        RunnerOptions options, CliInstallation? claude, CliInstallation? codex,
+        IReadOnlyList<(string Provider, string Model)>? configured = null, bool includeUnlisted = false)
     {
         // The server supplies routed models, including pending review plans.
         // Only a host without configured routes needs the built-in catalogue.
@@ -48,6 +55,9 @@ internal static class RunnerCapabilityProbe
         var routed = (configured ?? RunnerModelAcceptanceProbe.Shared.ConfiguredModels)
                 .Where(route => providers.Contains(route.Provider)
                     && RunnerModelAcceptanceProbe.IsProbeableModelId(route.Model))
+            .Select(route => (route.Provider, Model: route.Provider == CliSelection.ClaudeCli
+                && ClaudeCliRelease.MinimumVersionForModel(route.Model) is not null
+                    ? ExecutionModelIdentity.Normalize(route.Model) : route.Model))
             .Distinct()
             .ToArray();
         var baseline = routed.Length > 0 ? routed : BuiltInModelCandidates(options);
@@ -55,59 +65,67 @@ internal static class RunnerCapabilityProbe
         // A server-supplied primary list otherwise hides the built-in routes.
         var fallbackCandidates = options.Role == "coding" ? baseline.SelectMany(route => route switch
         {
-            (CliSelection.CodexCli, "gpt-6-sol") => new[]
-            {
-                (CliSelection.CodexCli, "gpt-5.6-sol"),
-                (CliSelection.ClaudeCli, "claude-sonnet-5"),
-                (CliSelection.ClaudeCli, "claude-opus-5"),
-            },
-            (CliSelection.CodexCli, "gpt-5.6-sol") => new[]
+            (CliSelection.CodexCli, CodexRoutingPolicy.StandardModel or CodexRoutingPolicy.StrongModel
+                or "gpt-6-sol" or "gpt-6.1-sol" or "gpt-5.6-sol") => new[]
             {
                 (CliSelection.ClaudeCli, "claude-sonnet-5"),
                 (CliSelection.ClaudeCli, "claude-opus-5"),
-            },
-            (CliSelection.CodexCli, "gpt-6-luna") => new[]
-            {
-                (CliSelection.CodexCli, "gpt-5.6-luna"),
             },
             _ => Array.Empty<(string, string)>(),
         }).Where(route => providers.Contains(route.Item1))
             : Enumerable.Empty<(string, string)>();
         baseline = baseline.Concat(fallbackCandidates).Distinct().ToArray();
+        if (claude is not null)
+            baseline = baseline.Concat([
+                (CliSelection.ClaudeCli, "claude-haiku-4-5"),
+                (CliSelection.ClaudeCli, "claude-fable-5-2"),
+            ]).Distinct().ToArray();
+        // Fleet Operator diagnosis can claim either route without a queued coding card.
+        if (claude is not null && options.Role == "coding")
+            baseline = baseline.Concat([
+                (CliSelection.ClaudeCli, "claude-sonnet-4-5"),
+                (CliSelection.ClaudeCli, "claude-opus-5"),
+            ]).Distinct().ToArray();
         // Include the version-gated models in cached host probes before routing
         // switches to them. Old CLIs cannot serve them, so skip the paid calls.
-        var codex = CodingCliBinaries(options).FirstOrDefault(item => item.CliType == CliSelection.CodexCli);
-        var installation = codex.Binary is null ? null : InspectCli(codex.Binary);
-        if (configured is null && installation is not null && CodexModels(installation) is not null
-            && CodexModelCatalogs.TryGetValue($"{installation.Path}\0{installation.Version}", out var catalogue))
+        var catalogue = codex is null ? null : CodexModels(codex);
+        if (configured is null && codex is not null && catalogue is not null)
             RunnerModelAcceptanceProbe.Shared.NoteCatalogueRefresh(
-                CliSelection.CodexCli, $"{installation.Version}:{catalogue.ObservedAt.Ticks}");
-        var offered = CodexCliRelease.VersionGatedModels
-            .Where(model => installation is not null && CodexCliRelease.Offers(model, installation.Version))
+                CliSelection.CodexCli, $"{codex.Version}:{string.Join(',', catalogue.Order(StringComparer.Ordinal))}");
+        if (configured is null && claude is not null)
+            RunnerModelAcceptanceProbe.Shared.NoteCatalogueRefresh(CliSelection.ClaudeCli, claude.Version);
+        var offeredCodex = CodexCliRelease.VersionGatedModels
+            .Where(model => codex is not null && CodexCliRelease.Offers(model, codex.Version))
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var offeredClaude = ClaudeCliRelease.VersionGatedModels
+            .Where(model => ClaudeCliRelease.Offers(model, claude?.Version))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         return baseline.Where(route => route.Provider != CliSelection.CodexCli
-                || CodexCliRelease.MinimumVersionForModel(route.Model) is null || offered.Contains(route.Model))
-            .Concat(CodexCliRelease.VersionGatedModels.Where(offered.Contains)
+                || CodexCliRelease.MinimumVersionForModel(route.Model) is null || offeredCodex.Contains(route.Model))
+            .Where(route => route.Provider != CliSelection.ClaudeCli
+                || ClaudeCliRelease.MinimumVersionForModel(route.Model) is null || offeredClaude.Contains(route.Model))
+            .Concat(ClaudeCliRelease.VersionGatedModels.Where(offeredClaude.Contains)
+                .Select(model => (CliSelection.ClaudeCli, model)))
+            .Concat(CodexCliRelease.VersionGatedModels.Where(offeredCodex.Contains)
                 .Select(model => (CliSelection.CodexCli, model)))
+            .Where(route => includeUnlisted || route.Item1 != CliSelection.CodexCli || catalogue is null
+                || catalogue.Contains(route.Item2, StringComparer.OrdinalIgnoreCase))
             .Distinct().ToArray();
     }
 
-    private static IReadOnlyList<(string Provider, string Model)> BuiltInModelCandidates(RunnerOptions options)
+    private static IReadOnlyList<(string Provider, string Model)> BuiltInModelCandidates(
+        RunnerOptions options)
         => CodingCliBinaries(options).SelectMany(item =>
         {
             if (item.CliType == CliSelection.CodexCli)
             {
-                var installation = InspectCli(item.Binary);
-                string[] routes = ["gpt-6-sol", "gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-5.6-sol",
+                string[] routes = [CodexRoutingPolicy.StandardModel, CodexRoutingPolicy.StrongModel,
+                    "gpt-6-sol", CodexCliRelease.Gpt61Sol, "gpt-5.6-sol",
                     "gpt-5.5", "gpt-6-luna", "gpt-5.6-terra", "gpt-5.6-luna",
                     "gpt-6-astra"];
-                var offered = installation is null ? null : CodexModels(installation);
-                return routes.Where(model => offered is null
-                        || offered.Contains(model, StringComparer.OrdinalIgnoreCase))
-                    .Select(model => (item.CliType, model));
+                return routes.Select(model => (item.CliType, model));
             }
-            return new[] { "claude-opus-5", "claude-sonnet-5", "claude-opus-5-5",
-                    "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-4-6",
+            return new[] { "claude-opus-5", "claude-sonnet-5", "claude-fable-5-2", "claude-fable-5-1", "claude-sonnet-4-6",
                     "claude-sonnet-4-5", "claude-opus-4-8", "claude-opus-4-7",
                     "claude-opus-4-6", "claude-opus-4-5", "claude-haiku-4-5" }
                 .Select(model => (item.CliType, model));
@@ -121,7 +139,9 @@ internal static class RunnerCapabilityProbe
         TaskServerConnectivitySnapshot? connectivity = null,
         ReviewRepositoryReadProbe? repositoryRead = null,
         TimeProvider? clock = null,
-        string? hostBootId = null)
+        string? hostBootId = null,
+        CodexReviewSandboxProbe? codexReviewSandbox = null,
+        string? repositoryAccessRefusal = null)
     {
         var list = new List<AdvertisedCapabilityDto>
         {
@@ -152,6 +172,9 @@ internal static class RunnerCapabilityProbe
             Capability($"platform:{Platform()}", "platform", RuntimeInformation.OSDescription, RuntimeInformation.ProcessArchitecture.ToString()),
             Capability($"platform:{PlatformClass()}", "platform", RuntimeInformation.OSDescription, RuntimeInformation.ProcessArchitecture.ToString()),
         };
+        if (options.Role is "coding" or "review")
+            list.Add(Capability(CapabilityProtocol.RepositoryCredentialAccess, "source", null, "GitHub App",
+                repositoryAccessRefusal is null ? "ready" : "unavailable", repositoryAccessRefusal));
         if (OperatingSystem.IsWindows())
         {
             AddToolchain(list, "toolchain:msbuild", "msbuild");
@@ -178,6 +201,8 @@ internal static class RunnerCapabilityProbe
         }
         if (options.Role == "coding")
         {
+            list.Add(Capability(CapabilityProtocol.CodingPostMerge, "executor", null, null,
+                options.PostMergeEnabled ? "ready" : "disabled"));
             // The advertised status is the only lever that keeps a card away from
             // a host whose provider login is gone: the task server admits a claim
             // only while every required capability reads exactly "ready"
@@ -219,12 +244,16 @@ internal static class RunnerCapabilityProbe
                 options,
                 providerAuth ?? ProviderAuthProbe.Shared);
             list.Add(Capability(CapabilityProtocol.Vision, "review", null, "remote-review"));
+            if (codexReviewSandbox is not null)
+                list.Add(Capability(ReviewCapabilities.CodexCheckoutRead, "review", null,
+                    options.CodexCliBin, codexReviewSandbox.Ready ? "ready" : "unavailable", codexReviewSandbox.Detail));
             list.Add(Capability(ReviewCapabilities.SemanticReview, "review", null, "remote-review"));
             list.Add(Capability(ReviewCapabilities.GitMaterialization, "review", ToolVersion("git"), "git"));
             list.Add(Capability(ReviewCapabilities.SourceBundleMaterialization, "review", null, "artifact"));
             list.Add(Capability(ReviewCapabilities.BaselineComparison, "review", null, "merge-base"));
             list.Add(Capability(ReviewCapabilities.DependencyPreparation, "review", null, "build-profile"));
             list.Add(Capability(ReviewCapabilities.LibraryStepV1, "review", "1", "review-library"));
+            list.Add(Capability(ReviewCapabilities.ToolStepDependencies, "review", null, "tool-step-scheduler"));
             // AGT-3077: the status is the last credentialed ls-remote, not the
             // presence of a line in the credentials file.
             foreach (var (key, proof) in (repositoryRead ?? ReviewRepositoryReadProbe.Shared).Proofs
@@ -247,6 +276,9 @@ internal static class RunnerCapabilityProbe
             list.Add(zonePolicy);
         list.Add(WorkContainers.AttemptContainmentCapability.Describe(
             WorkContainers.AttemptContainmentCapability.Decide(options, clock: clock)));
+        if (options.HostAdapter)
+            list.Add(Capability(CapabilityProtocol.HostAgentAdapter, "executor", null, options.Role));
+
         return list;
     }
 
@@ -304,6 +336,7 @@ internal static class RunnerCapabilityProbe
             ReviewCapabilities.BaselineComparison,
             ReviewCapabilities.DependencyPreparation,
             ReviewCapabilities.LibraryStepV1,
+            ReviewCapabilities.ToolStepDependencies,
         }
         .Concat(options.RequiredCapabilities)
         .Concat(WorkContainers.AttemptContainmentCapability.Requirement(options))
@@ -422,7 +455,8 @@ internal static class RunnerCapabilityProbe
                 Filesystems: sample.Filesystems,
                 Placement: sample.Placement,
                 NetworkReceiveBytesPerSecond: sample.NetworkReceiveBytesPerSecond,
-                NetworkTransmitBytesPerSecond: sample.NetworkTransmitBytesPerSecond);
+                NetworkTransmitBytesPerSecond: sample.NetworkTransmitBytesPerSecond,
+                SwapUsedBytes: sample.SwapUsedBytes, SwapTotalBytes: sample.SwapTotalBytes);
 
     /// <summary>A missing Docker daemon leaves the optional inventory absent for older hosts.</summary>
     public static async Task<IReadOnlyList<HostContainerSummaryDto>?> ContainersAsync(CancellationToken ct)
@@ -577,11 +611,18 @@ internal static class RunnerCapabilityProbe
         RunnerOptions options,
         ProviderAuthProbe providerAuth)
     {
-        foreach (var (cliType, binary) in CodingCliBinaries(options))
+        var installations = CodingCliBinaries(options).Select(item =>
+        {
+            var binaryAvailable = ProviderAuthProbe.ExecutableExists(item.Binary);
+            return (item.CliType, item.Binary, Available: binaryAvailable,
+                Installation: binaryAvailable ? InspectCli(item.Binary) : null);
+        }).ToArray();
+        var candidates = ModelCandidates(options,
+            installations.First(item => item.CliType == CliSelection.ClaudeCli).Installation,
+            installations.First(item => item.CliType == CliSelection.CodexCli).Installation, includeUnlisted: true);
+        foreach (var (cliType, binary, binaryAvailable, installation) in installations)
         {
             var auth = providerAuth.Current(binary);
-            var binaryAvailable = ProviderAuthProbe.ExecutableExists(binary);
-            var installation = binaryAvailable ? InspectCli(binary) : null;
             var supportedModels = string.Equals(cliType, CliSelection.CodexCli, StringComparison.OrdinalIgnoreCase)
                 && installation is not null
                 ? CodexModels(installation)
@@ -649,10 +690,30 @@ internal static class RunnerCapabilityProbe
                     StatusSessionActive = auth.StatusSessionActive,
                 });
             foreach (var modelCapability in RunnerModelAcceptanceProbe.Shared.Snapshot(
-                         cliType, ModelCandidates(options)
+                         cliType, candidates
                              .Where(candidate => candidate.Provider == cliType)
                              .Select(candidate => candidate.Model).ToArray()))
-                capabilities.Add(modelCapability);
+                capabilities.Add(supportedModels is not null && modelCapability.Identity is { } identity
+                    && !supportedModels.Contains(identity[(cliType.Length + 1)..], StringComparer.OrdinalIgnoreCase)
+                    ? modelCapability with
+                    {
+                        Status = "unknown",
+                        Detail = "The signed-in CLI does not list this model.",
+                        ExpiresAt = null,
+                    }
+                    : modelCapability);
+            if (cliType == CliSelection.ClaudeCli && installation is not null)
+            {
+                foreach (var model in ClaudeCliRelease.VersionGatedModels)
+                {
+                    var minimum = ClaudeCliRelease.MinimumVersionForModel(model);
+                    if (!InstalledCliVersionPolicy.IsBelow(installation.Version, minimum)) continue;
+                    capabilities.Add(new AdvertisedCapabilityDto(
+                        CapabilityProtocol.ModelAcceptance(cliType, model), "model-acceptance", "unavailable",
+                        Identity: $"{cliType}/{model}",
+                        Detail: $"Claude Code {installation.Version} requires an update to {minimum} or newer for {model}."));
+                }
+            }
             if (cliType == CliSelection.CodexCli && installation is not null)
             {
                 foreach (var model in CodexCliRelease.VersionGatedModels)
@@ -754,32 +815,63 @@ internal static class RunnerCapabilityProbe
     {
         var path = ResolveExecutable(executable);
         if (path is null) return null;
+        var result = ReadCliVersionOutput(path, 5_000);
+        if (result is null) return null;
+        var output = $"{result.StdOut} {result.StdErr}";
+        var match = Regex.Match(output, @"(?<!\d)(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)(?!\d)");
+        return match.Success ? new CliInstallation(match.Groups[1].Value, path) : null;
+    }
+
+    // Host-owned metadata probe. The execution layer still owns all agent turns.
+    internal static ProcessResult? ReadCliVersionOutput(
+        string executable, int timeoutMilliseconds, string? workingDirectory = null,
+        IDictionary<string, string?>? environment = null, bool firstStdoutLineOnly = false)
+    {
         try
         {
             using var process = new Process
             {
                 StartInfo = new ProcessStartInfo
                 {
-                    FileName = path,
+                    FileName = executable,
+                    WorkingDirectory = workingDirectory ?? string.Empty,
                     UseShellExecute = false,
                     RedirectStandardOutput = true,
                     RedirectStandardError = true,
                     CreateNoWindow = true,
                 }
             };
+            if (environment is not null)
+            {
+                process.StartInfo.Environment.Clear();
+                foreach (var entry in environment)
+                    process.StartInfo.Environment[entry.Key] = entry.Value;
+            }
             process.StartInfo.ArgumentList.Add("--version");
             if (!process.Start()) return null;
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            var stderr = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(5_000))
+            Task<string> stdout;
+            Task<string>? stderr = null;
+            if (firstStdoutLineOnly)
+            {
+                // Drain both streams while the command runs. A descendant may keep either pipe open.
+                var firstLine = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                process.OutputDataReceived += (_, data) => firstLine.TrySetResult(data.Data ?? string.Empty);
+                process.BeginOutputReadLine();
+                process.BeginErrorReadLine();
+                stdout = firstLine.Task;
+            }
+            else
+            {
+                stdout = process.StandardOutput.ReadToEndAsync();
+                stderr = process.StandardError.ReadToEndAsync();
+            }
+            if (!process.WaitForExit(timeoutMilliseconds))
             {
                 try { process.Kill(entireProcessTree: true); } catch { }
                 return null;
             }
-            Task.WaitAll([stdout, stderr], 1_000);
-            var output = $"{stdout.Result} {stderr.Result}";
-            var match = Regex.Match(output, @"(?<!\d)(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)(?!\d)");
-            return match.Success ? new CliInstallation(match.Groups[1].Value, path) : null;
+            if (!Task.WaitAll(stderr is null ? [stdout] : [stdout, stderr], 1_000)) return null;
+            return new ProcessResult(process.ExitCode, stdout.Result, stderr?.Result ?? string.Empty);
         }
         catch
         {
@@ -792,38 +884,28 @@ internal static class RunnerCapabilityProbe
 
     private static IReadOnlyList<string>? CodexModels(CliInstallation installation)
     {
-        var cacheKey = $"{installation.Path}\0{installation.Version}";
+        var generation = RunnerModelAcceptanceProbe.Shared.CredentialGeneration(CliSelection.CodexCli);
+        var cacheKey = installation.Path;
         if (CodexModelCatalogs.TryGetValue(cacheKey, out var cached)
-            && DateTime.UtcNow - cached.ObservedAt < TimeSpan.FromMinutes(60))
+            && cached.Version == installation.Version && cached.CredentialGeneration == generation
+            && DateTime.UtcNow - cached.ObservedAt < TimeSpan.FromMinutes(cached.Models is null ? 1 : 60))
             return cached.Models;
 
+        var models = ReadCodexModels(installation.Path);
+        CodexModelCatalogs[cacheKey] = new ModelCatalogCache(installation.Version, generation, DateTime.UtcNow, models);
+        return models;
+    }
+
+    private static IReadOnlyList<string>? ReadCodexModels(string binary)
+    {
         try
         {
-            using var process = new Process
-            {
-                StartInfo = new ProcessStartInfo
-                {
-                    FileName = installation.Path,
-                    UseShellExecute = false,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    CreateNoWindow = true,
-                }
-            };
-            process.StartInfo.ArgumentList.Add("debug");
-            process.StartInfo.ArgumentList.Add("models");
-            if (!process.Start()) return null;
-            var stdout = process.StandardOutput.ReadToEndAsync();
-            var stderr = process.StandardError.ReadToEndAsync();
-            if (!process.WaitForExit(10_000))
-            {
-                try { process.Kill(entireProcessTree: true); } catch { }
-                return null;
-            }
-            Task.WaitAll([stdout, stderr], 1_000);
-            if (process.ExitCode != 0) return null;
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var result = ProcessRunner.RunAsync(binary, ["debug", "models"], stdin: "",
+                isolateProcessGroup: OperatingSystem.IsLinux(), ct: deadline.Token).GetAwaiter().GetResult();
+            if (!result.Success) return null;
 
-            var output = stdout.Result;
+            var output = result.StdOut;
             var first = output.IndexOf('{');
             var last = output.LastIndexOf('}');
             if (first < 0 || last <= first) return null;
@@ -831,7 +913,7 @@ internal static class RunnerCapabilityProbe
             if (!document.RootElement.TryGetProperty("models", out var models)
                 || models.ValueKind != JsonValueKind.Array)
                 return null;
-            var result = models.EnumerateArray()
+            var offered = models.EnumerateArray()
                 .Where(item => item.ValueKind == JsonValueKind.Object
                                && item.TryGetProperty("visibility", out var visibility)
                                && string.Equals(visibility.GetString(), "list", StringComparison.OrdinalIgnoreCase))
@@ -840,9 +922,7 @@ internal static class RunnerCapabilityProbe
                 .Cast<string>()
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            if (result.Length == 0) return null;
-            CodexModelCatalogs[cacheKey] = new ModelCatalogCache(DateTime.UtcNow, result);
-            return result;
+            return offered.Length == 0 ? null : offered;
         }
         catch
         {
@@ -867,7 +947,8 @@ internal static class RunnerCapabilityProbe
     }
 
     private sealed record CliInstallation(string Version, string Path);
-    private sealed record ModelCatalogCache(DateTime ObservedAt, IReadOnlyList<string> Models);
+    private sealed record ModelCatalogCache(
+        string Version, string? CredentialGeneration, DateTime ObservedAt, IReadOnlyList<string>? Models);
 
     private static long? DiskFreeBytes()
     {
@@ -1161,6 +1242,18 @@ public sealed class ProviderAuthProbe
         if (!_indeterminateSince.TryGetValue(cliBinary, out var since))
             _indeterminateSince[cliBinary] = since = _clock();
         return status with { StatusSessionActive = true, IndeterminateSince = since };
+    }
+
+    internal void UsageWindowChanged(string binary, DateTime observedAt)
+    {
+        lock (_sync)
+        {
+            if (!_observed.TryGetValue(binary, out var entry) || entry.Status.Status != Limited
+                || entry.Status.ObservedAt > observedAt) return;
+            _observed[binary] = entry with { Status = entry.Status with { LimitedUntil = _clock() } };
+            _realPacing.Remove(binary);
+            _runEvidenceVersions[binary] = _runEvidenceVersions.GetValueOrDefault(binary) + 1;
+        }
     }
 
     private ProviderAuthStatus CurrentCore(string cliBinary)
@@ -1681,7 +1774,8 @@ public sealed class ProviderAuthProbe
         bool operatorStopped = false,
         int? signal = null,
         bool hostShutdown = false,
-        string? credentialGeneration = null)
+        string? credentialGeneration = null,
+        DateTimeOffset? usageRetry = null)
     {
         // A run that exited 0 reached the provider. Its output is agent content
         // (files and docs it read, rate_limit_event warnings), which can contain
@@ -1746,7 +1840,7 @@ public sealed class ProviderAuthProbe
                 ProviderAuthObservationKind.Limited,
                 $"'{RunnerCapabilityProbe.Provider(cliBinary)}' is rate-limited: {Excerpt(evidence.Detail)}",
                 SignalLimited,
-                LimitedUntil: evidence.ResetTimeReported ? evidence.LimitedUntil : null,
+                LimitedUntil: usageRetry ?? (evidence.ResetTimeReported ? evidence.LimitedUntil : null),
                 EvidenceId: SafeEvidenceId(evidenceId),
                 EvidenceExcerpt: Excerpt(evidence.Detail)),
             ProviderAccessEvidenceKind.TransientFailure => new ProviderAuthObservation(
@@ -1763,7 +1857,11 @@ public sealed class ProviderAuthProbe
         lock (_sync)
         {
             _observed.TryGetValue(cliBinary, out previous);
-            if (observation.Kind == ProviderAuthObservationKind.Limited
+            // Earlier requests can still be running when the provider refuses a new
+            // launch at the usage window. Keep the counter-evidence rule for ambiguous limits.
+            var windowRefused = usageRetry.HasValue
+                && ProviderRequestRejectionClassifier.IsUsageWindowRefusal(evidence.Detail);
+            if (observation.Kind == ProviderAuthObservationKind.Limited && !windowRefused
                 && _activeRuns.GetValueOrDefault(cliBinary) > 0)
             {
                 hasActiveCounterEvidence = true;

@@ -1,0 +1,60 @@
+.composition {
+  display: grid;
+  gap: var(--studio-spacing-2);
+  margin-block: var(--studio-spacing-3);
+}
+
+.composition div {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--studio-spacing-2);
+}
+
+.analysis-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: var(--studio-spacing-4);
+}
+
+.plot {
+  display: flex;
+  min-height: 7rem;
+  height: 7rem;
+  gap: var(--studio-spacing-1);
+  border-block-end: 1px solid var(--studio-border);
+  margin-block-start: var(--studio-spacing-3);
+}
+
+.plot-column {
+  display: flex;
+  flex: 1;
+  gap: 1px;
+  min-width: 0;
+  align-items: end;
+}
+
+.bar {
+  flex: 1;
+  background: var(--studio-accent-3-strong);
+}
+
+.bar span {
+  display: block;
+  background: var(--studio-bg-editor);
+  box-shadow: inset 0 0 0 1px var(--studio-fg-muted);
+}
+
+.secondary-bar {
+  background: var(--studio-text-secondary);
+}
+
+@media (max-width: 600px) {
+  .analysis-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .plot {
+    gap: 1px;
+  }
+}

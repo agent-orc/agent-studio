@@ -312,7 +312,7 @@ public sealed class SecondFactorSecurityTests
                 store.Login("owner", password, "client", code, requireSecondFactor: true));
             Assert.Equal((401, "invalid-second-factor"), (replay.Status, replay.Code));
             Assert.Equal(1, store.LoginStateCounts.Clients);
-            Assert.Equal("invalid-second-factor", Assert.Throws<SecurityOperationException>(() =>
+            Assert.Equal("totp-already-used", Assert.Throws<SecurityOperationException>(() =>
                 store.VerifyStepUp(store.AuthenticateSession(login.SessionToken)!, code)).Code);
 
             clock.Advance(TimeSpan.FromSeconds(30));

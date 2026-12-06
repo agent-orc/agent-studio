@@ -154,17 +154,44 @@ internal static class RemoteReviewReportEvidence
         }
         else
         {
-            text.AppendLine("| Aspect | Status | Classification | Evidence checked | Missing | Summary |");
-            text.AppendLine("| --- | --- | --- | --- | --- | --- |");
+            text.AppendLine("| Aspect | Status | Classification | Evidence checked | Missing | Summary | Reviewer |");
+            text.AppendLine("| --- | --- | --- | --- | --- | --- | --- |");
             foreach (var verdict in request.Verdicts)
             {
                 var displayedStatus = string.IsNullOrWhiteSpace(verdict.CarriedOverFrom)
                     ? verdict.Status
                     : $"{verdict.Status} (carried over from review {verdict.CarriedOverFrom})";
+                var additional = verdict.NonBlockingReview;
+                var primaryModel = additional is null ? null : request.Commands.FirstOrDefault(command =>
+                    command.Aspect == verdict.Aspect && Contract.ReviewCommandKinds.IsAgent(command.ExecutionKind))?.Model;
                 text.AppendLine(
                     $"| [{Cell(verdict.Aspect)}](aspect-{SafeFilePart(verdict.Aspect)}.md) | {Cell(displayedStatus)} | {Cell(verdict.Classification)} | " +
                     $"{Cell(verdict.EvidenceChecked ?? "not reported")} | {Cell(verdict.Missing ?? "not reported")} | " +
-                    $"{Cell(verdict.Summary)} |");
+                    $"{Cell(verdict.Summary)} | {Cell(primaryModel is null ? "" : $"Blocking reviewer · {primaryModel}")} |");
+                if (additional is not null)
+                    text.AppendLine($"| {Cell(verdict.Aspect)} | {Cell(additional.Status)} | {Cell(additional.Classification)} | " +
+                        $"{Cell(additional.EvidenceChecked ?? "not reported")} | {Cell(additional.Missing ?? "not reported")} | " +
+                        $"{Cell(additional.Summary)} | {Cell($"Non-blocking reviewer · {additional.Model}")} |");
+            }
+        }
+
+        if (request.FindingRound is { } round)
+        {
+            text.AppendLine();
+            text.AppendLine("## Code quality findings");
+            text.AppendLine();
+            text.AppendLine("| Finding ID | Subject | Contract | Violation | Evidence |");
+            text.AppendLine("| --- | --- | --- | --- | --- |");
+            foreach (var finding in request.Verdicts.SelectMany(verdict => verdict.FindingClaims ?? []))
+                text.AppendLine($"| {Cell(finding.Id!)} | {Cell(finding.Subject)} | {Cell(finding.Contract)} | {Cell(finding.Violation)} | {Cell(finding.Evidence)} |");
+
+            if (round.Rechecks.Count > 0)
+            {
+                text.AppendLine();
+                text.AppendLine("| Prior finding ID | Disposition | Evidence |");
+                text.AppendLine("| --- | --- | --- |");
+                foreach (var recheck in round.Rechecks)
+                    text.AppendLine($"| {Cell(recheck.Id)} | {Cell(recheck.Disposition)} | {Cell(recheck.Evidence ?? "")} |");
             }
         }
 

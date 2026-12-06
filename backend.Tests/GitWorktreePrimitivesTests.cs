@@ -1,8 +1,9 @@
-using System.Diagnostics;
+using AgentStudio.TestSupport;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 
 using Xunit;
+using static AgentStudio.Tests.WorktreeRepositorySeed;
 
 namespace AgentStudio.Tests;
 
@@ -15,33 +16,16 @@ namespace AgentStudio.Tests;
 /// </summary>
 public sealed class GitWorktreePrimitivesTests : IDisposable
 {
-    private readonly string _tempDir;
+    private readonly TempWorkspace _workspace = new("git-worktree-primitives");
 
-    public GitWorktreePrimitivesTests()
-    {
-        _tempDir = Path.Combine(Path.GetTempPath(), "git-worktree-primitives-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(_tempDir);
-    }
-
-    public void Dispose()
-    {
-        try
-        {
-            foreach (var f in Directory.EnumerateFiles(_tempDir, "*", SearchOption.AllDirectories))
-            {
-                try { File.SetAttributes(f, FileAttributes.Normal); } catch { }
-            }
-            Directory.Delete(_tempDir, recursive: true);
-        }
-        catch { /* best-effort */ }
-    }
+    public void Dispose() => _workspace.Dispose();
 
     [Fact]
     public void WorktreeAdd_CreatesIsolatedWorktreeOnNewBranch()
     {
         var repo = SeedRepo("add");
         var git = BuildGitService(("Fixture", repo));
-        var wtPath = Path.Combine(_tempDir, "wt-add");
+        var wtPath = _workspace.Combine("wt-add");
 
         var result = git.WorktreeAdd(repo, wtPath, "task/1", "main");
 
@@ -58,7 +42,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
     {
         var repo = SeedRepo("main-only");
         var git = BuildGitService(("Fixture", repo));
-        var wtPath = Path.Combine(_tempDir, "wt-main-only");
+        var wtPath = _workspace.Combine("wt-main-only");
 
         var resolved = git.ResolveIntegrationBranch(repo, "develop");
         var result = git.WorktreeAdd(repo, wtPath, "task/main-only", resolved);
@@ -76,7 +60,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
     {
         var repo = SeedRepo("configured-branch");
         var git = BuildGitService(("Fixture", repo));
-        var wtPath = Path.Combine(_tempDir, "wt-configured");
+        var wtPath = _workspace.Combine("wt-configured");
 
         RunGit(repo, "checkout -q -b integration");
         File.WriteAllText(Path.Combine(repo, "integration.txt"), "integration branch");
@@ -111,7 +95,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
     {
         var repo = SeedRepo("add-spaces");
         var git = BuildGitService(("Fixture", repo));
-        var wtPath = Path.Combine(_tempDir, "work tree with spaces");
+        var wtPath = _workspace.Combine("work tree with spaces");
 
         var result = git.WorktreeAdd(repo, wtPath, "task/2", "main");
 
@@ -128,7 +112,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
     {
         var repo = SeedRepo("add-invalid-" + Math.Abs(branch.GetHashCode()));
         var git = BuildGitService(("Fixture", repo));
-        var wtPath = Path.Combine(_tempDir, "wt-invalid");
+        var wtPath = _workspace.Combine("wt-invalid");
 
         var result = git.WorktreeAdd(repo, wtPath, branch, "main");
 
@@ -141,7 +125,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
     {
         var repo = SeedRepo("remove");
         var git = BuildGitService(("Fixture", repo));
-        var wtPath = Path.Combine(_tempDir, "wt-remove");
+        var wtPath = _workspace.Combine("wt-remove");
         Assert.True(git.WorktreeAdd(repo, wtPath, "task/3", "main").Success);
 
         var result = git.WorktreeRemove(repo, wtPath);
@@ -159,7 +143,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         var git = BuildGitService(("Fixture", repo));
 
         // main advances after the task branch was cut.
-        var wtPath = Path.Combine(_tempDir, "wt-rebase");
+        var wtPath = _workspace.Combine("wt-rebase");
         Assert.True(git.WorktreeAdd(repo, wtPath, "task/4", "main").Success);
         File.WriteAllText(Path.Combine(wtPath, "task.txt"), "task work");
         Commit(wtPath, "feat: task work");
@@ -181,7 +165,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         var repo = SeedRepo("rebase-conflict");
         var git = BuildGitService(("Fixture", repo));
 
-        var wtPath = Path.Combine(_tempDir, "wt-conflict");
+        var wtPath = _workspace.Combine("wt-conflict");
         Assert.True(git.WorktreeAdd(repo, wtPath, "task/5", "main").Success);
         File.WriteAllText(Path.Combine(wtPath, "shared.txt"), "task version");
         Commit(wtPath, "feat: task edits shared");
@@ -204,7 +188,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         var git = BuildGitService(("Fixture", repo));
 
         // Task branch is a pure descendant of main, so main can fast-forward.
-        var wtPath = Path.Combine(_tempDir, "wt-ff");
+        var wtPath = _workspace.Combine("wt-ff");
         Assert.True(git.WorktreeAdd(repo, wtPath, "task/6", "main").Success);
         File.WriteAllText(Path.Combine(wtPath, "task.txt"), "task work");
         Commit(wtPath, "feat: task work");
@@ -223,7 +207,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         var repo = SeedRepo("ff-no");
         var git = BuildGitService(("Fixture", repo));
 
-        var wtPath = Path.Combine(_tempDir, "wt-ff-no");
+        var wtPath = _workspace.Combine("wt-ff-no");
         Assert.True(git.WorktreeAdd(repo, wtPath, "task/7", "main").Success);
         File.WriteAllText(Path.Combine(wtPath, "task.txt"), "task work");
         Commit(wtPath, "feat: task work");
@@ -259,8 +243,8 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
     public async Task PushShaAsync_PushesToRequestedBranch(string targetBranch)
     {
         var repo = SeedRepo("push-" + targetBranch);
-        var bare = Path.Combine(_tempDir, "remote-" + targetBranch + ".git");
-        Assert.Equal(0, RunGit(_tempDir, $"init -q --bare \"{bare}\"").Code);
+        var bare = _workspace.Combine("remote-" + targetBranch + ".git");
+        Assert.Equal(0, RunGit(_workspace.Path, $"init -q --bare \"{bare}\"").Code);
         Assert.Equal(0, RunGit(repo, $"remote add origin \"{bare}\"").Code);
         var sha = RunGit(repo, "rev-parse HEAD").Out.Trim();
 
@@ -270,15 +254,15 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         Assert.True(result.Success, result.Error);
         // The remote is bare; safe.bareRepository=explicit means we must name
         // the git dir explicitly rather than cd into it.
-        Assert.Equal(sha, RunGit(_tempDir, $"--git-dir=\"{bare}\" rev-parse refs/heads/{targetBranch}").Out.Trim());
+        Assert.Equal(sha, RunGit(_workspace.Path, $"--git-dir=\"{bare}\" rev-parse refs/heads/{targetBranch}").Out.Trim());
     }
 
     [Fact]
     public async Task PushShaAsync_MainWithDevelop_BlocksRawCandidate()
     {
         var repo = SeedRepo("push-main-lineage-guard");
-        var bare = Path.Combine(_tempDir, "remote-main-lineage-guard.git");
-        Assert.Equal(0, RunGit(_tempDir, $"init -q --bare \"{bare}\"").Code);
+        var bare = _workspace.Combine("remote-main-lineage-guard.git");
+        Assert.Equal(0, RunGit(_workspace.Path, $"init -q --bare \"{bare}\"").Code);
         Assert.Equal(0, RunGit(repo, $"remote add origin \"{bare}\"").Code);
         Assert.Equal(0, RunGit(repo, "push -q -u origin main").Code);
         var publishedTip = RunGit(repo, "rev-parse HEAD").Out.Trim();
@@ -294,16 +278,16 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
 
         Assert.False(result.Success);
         Assert.Equal("lineage-blocked", result.Status);
-        Assert.Equal(publishedTip, RunGit(_tempDir, $"--git-dir=\"{bare}\" rev-parse refs/heads/main").Out.Trim());
-        Assert.Equal(publishedTip, RunGit(_tempDir, $"--git-dir=\"{bare}\" rev-parse refs/heads/develop").Out.Trim());
+        Assert.Equal(publishedTip, RunGit(_workspace.Path, $"--git-dir=\"{bare}\" rev-parse refs/heads/main").Out.Trim());
+        Assert.Equal(publishedTip, RunGit(_workspace.Path, $"--git-dir=\"{bare}\" rev-parse refs/heads/develop").Out.Trim());
     }
 
     [Fact]
     public async Task PushShaAsync_MainWithDevelop_AllowsExactPublishedDevelopTip()
     {
         var repo = SeedRepo("push-published-develop");
-        var bare = Path.Combine(_tempDir, "remote-published-develop.git");
-        Assert.Equal(0, RunGit(_tempDir, $"init -q --bare \"{bare}\"").Code);
+        var bare = _workspace.Combine("remote-published-develop.git");
+        Assert.Equal(0, RunGit(_workspace.Path, $"init -q --bare \"{bare}\"").Code);
         Assert.Equal(0, RunGit(repo, $"remote add origin \"{bare}\"").Code);
         Assert.Equal(0, RunGit(repo, "push -q -u origin main").Code);
         Assert.Equal(0, RunGit(repo, "checkout -q -b develop").Code);
@@ -316,7 +300,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         var result = await git.PushShaAsync(developTip, repo);
 
         Assert.True(result.Success, result.Error);
-        Assert.Equal(developTip, RunGit(_tempDir, $"--git-dir=\"{bare}\" rev-parse refs/heads/main").Out.Trim());
+        Assert.Equal(developTip, RunGit(_workspace.Path, $"--git-dir=\"{bare}\" rev-parse refs/heads/main").Out.Trim());
     }
 
     [Fact]
@@ -655,7 +639,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
 
         // The Studio-owned integration worktree is detached, so the release
         // merge never takes a branch away from the developer checkout.
-        var integration = Path.Combine(_tempDir, "integration-release-ff");
+        var integration = _workspace.Combine("integration-release-ff");
         Assert.Equal(0, RunGit(repo, $"worktree add -q --detach \"{integration}\" main").Code);
 
         var result = git.MergeBranchFastForward(integration, "develop", "main", developTip, mainTipBefore);
@@ -732,7 +716,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
     public void SyncDeveloperCheckout_ReportsObstaclesAndOnlyMovesCleanCheckout(string setup, string expected)
     {
         var repo = SeedRepo("sync-" + setup);
-        var bare = Path.Combine(_tempDir, "remote-" + setup + ".git");
+        var bare = _workspace.Combine("remote-" + setup + ".git");
         Directory.CreateDirectory(bare);
         Assert.Equal(0, RunGit(bare, "init -q --bare").Code);
         Assert.Equal(0, RunGit(repo, $"remote add origin \"{bare}\"").Code);
@@ -824,7 +808,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         Commit(repo, "published");
         var published = RunGit(repo, "rev-parse published").Out.Trim();
         RunGit(repo, "checkout -q main");
-        var slot = Path.Combine(_tempDir, "rollback-slot");
+        var slot = _workspace.Combine("rollback-slot");
         Assert.Equal(0, RunGit(repo, $"worktree add -q --detach \"{slot}\" main").Code);
         var git = BuildGitService(("Fixture", repo));
 
@@ -843,18 +827,7 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         Assert.Equal(string.Empty, RunGit(repo, "status --porcelain").Out.Trim());
     }
 
-    private string SeedRepo(string name)
-    {
-        var repo = Path.Combine(_tempDir, name);
-        Directory.CreateDirectory(repo);
-        RunGit(repo, "init -q -b main");
-        RunGit(repo, "config user.email test@example.com");
-        RunGit(repo, "config user.name test");
-        File.WriteAllText(Path.Combine(repo, "README.md"), "seed");
-        RunGit(repo, "add -A");
-        RunGit(repo, "commit -q -m seed");
-        return repo;
-    }
+    private string SeedRepo(string name) => CopySeedTo(_workspace.Combine(name));
 
     private static void Commit(string cwd, string message)
     {
@@ -876,24 +849,5 @@ public sealed class GitWorktreePrimitivesTests : IDisposable
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config);
         var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance, summary);
         return new GitService(NullLogger<GitService>.Instance, scanner, config);
-    }
-
-    private static (string Out, string Err, int Code) RunGit(string cwd, string args)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = "git",
-            Arguments = args,
-            WorkingDirectory = cwd,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true
-        };
-        using var p = Process.Start(psi)!;
-        var so = p.StandardOutput.ReadToEnd();
-        var se = p.StandardError.ReadToEnd();
-        p.WaitForExit(15_000);
-        return (so, se, p.ExitCode);
     }
 }

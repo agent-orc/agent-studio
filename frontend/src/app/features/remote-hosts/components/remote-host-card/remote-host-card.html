@@ -1,8 +1,7 @@
 @let h = host();
 <section class="host-detail" data-testid="remote-host-detail-row">
   <header class="host-detail__head">
-    <div><app-host-name-editor [hostId]="h.id" [name]="h.name" [role]="h.role" />
-      <span>{{ roleLabel() }}</span> <app-host-credential-badge [host]="h" /></div>
+    <div><app-host-name-editor [hostId]="h.id" [name]="h.name" [role]="h.role" /> <span>{{ roleLabel() }}</span> <app-host-credential-badge [host]="h" /></div>
     <div class="host-detail__actions">
       @if (retired()) {
         <button type="button" data-testid="remote-host-action-revive" (click)="emit('revive')" [disabled]="!!h.busyAction">Revive</button>
@@ -40,6 +39,9 @@
     <div><dt>Last contact</dt><dd data-testid="remote-host-heartbeat" [attr.title]="h.lastHeartbeatAt || 'No heartbeat reported'">{{ h.lastHeartbeatAt ? (h.lastHeartbeatAt | date:'short') : 'Unknown' }} · {{ heartbeatLabel() }}</dd></div>
     @if (h.taskServerConnection?.lastError; as failed) { <div><dt>Failed request</dt><dd>{{ failed }}</dd></div> }
     @if (latestRestart(); as r) { <div><dt>Restarted</dt><dd data-testid="remote-host-role-restart" [title]="r.restartedAt">{{ r.restartedAt | date:'short' }} · {{ r.reviewsLost ?? 0 }} {{ r.reviewsLost === 1 ? 'review' : 'reviews' }} lost</dd></div> }
+    @if (h.serviceRole === 'coding') {
+      <div><dt>After-merge work</dt><dd data-testid="remote-host-post-merge">{{ postMergeSetting() }}</dd></div>
+    }
     <div><dt>Repository access</dt><dd data-testid="environment-repository-access">{{ repositoryAccess() }}</dd></div>
     <div><dt>Release</dt><dd data-testid="remote-host-release"><app-host-release-identity [host]="h" [stableRelease]="stableRelease()" [now]="now()" testIdPrefix="remote-host-release" [showIdentity]="true" /></dd></div>
     @if (reviewImage(); as image) {
@@ -54,6 +56,7 @@
       @if (plane.sustainedThrottling) { <div><dt>Throttling</dt><dd data-testid="remote-host-review-plane-alarm"><app-status-indicator tone="warning" label="CPU throttling sustained" [detail]="plane.alarmSuggestion" [compact]="true" /> {{ plane.alarmSuggestion }}</dd></div> }
     }
   </dl>
+  @if (h.role === 'remote' && h.serviceRole !== 'deploy' && !retired()) { <app-coding-readiness [host]="h" [roles]="roles()" [now]="now()" /> }
   <app-review-host-update [target]="reviewUpdate()" />
   <app-review-restart-history [hosts]="restartHosts()" />
   <div class="host__details" data-testid="remote-host-detail-summaries">
@@ -122,7 +125,7 @@
                       [appTooltip]="auth.detail + ' Last checked: ' + (auth.advertisedAt || 'not checked')">
                   <app-status-indicator [tone]="providerAuthTone(auth.state)" [label]="auth.providerLabel + ': ' + providerLoginStateLabel(auth)" />
                 </span>
-                @if (auth.acceptedModels?.length) { <span class="provider-auth__models" [attr.data-testid]="'remote-host-models-' + auth.provider">Accepted models: {{ auth.acceptedModels?.join(', ') }}</span> }
+                @if (auth.acceptedModels?.length) { <span class="provider-auth__models" [attr.data-testid]="'remote-host-models-' + auth.provider">Accepted models: {{ auth.acceptedModels?.join(', ') }}</span> } @for (issue of auth.unprovenModels ?? []; track issue.model) { <span class="provider-auth__models" [attr.data-testid]="'remote-host-model-issue-' + auth.provider + '-' + issue.model">{{ issue.model }} {{ issue.status }}: {{ issue.detail }}</span> }
                 @if (signInLabel(auth); as label) { <button type="button" class="provider-auth__sign-in"
                   [attr.data-testid]="'remote-host-' + auth.provider + '-sign-in'" (click)="openSignIn(auth)">{{ label }}</button> }
                 @if (auth.expiresSoon && auth.expiryLabel) {

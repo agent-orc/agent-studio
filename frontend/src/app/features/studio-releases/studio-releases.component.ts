@@ -2,7 +2,7 @@ import { LoadingSurfaceComponent } from '../../components/async-feedback';
 import { StatusIndicatorComponent } from '../../components/status-indicator/status-indicator.component';
 import { EMPTY, catchError, switchMap, timer } from 'rxjs';
 import { DatePipe } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, afterNextRender, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, afterNextRender, computed, effect, inject, input, signal } from '@angular/core';
 import { StudioReleasesService, type StudioReleasesView } from './services/studio-releases.service';
 
 @Component({
@@ -15,6 +15,11 @@ export class StudioReleasesComponent {
   private readonly releases = inject(StudioReleasesService);
   readonly project = input.required<string>();
   readonly view = signal<StudioReleasesView | null>(null);
+  readonly complete = computed(() => {
+    const data = this.view();
+    // Older servers attach detail to every warming, unavailable, or partial snapshot.
+    return data?.availability === 'complete' || (data?.availability === undefined && data?.detail === null);
+  });
   readonly error = signal('');
   readonly loading = signal(true);
   constructor() {

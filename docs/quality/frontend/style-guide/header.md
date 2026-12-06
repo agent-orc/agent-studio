@@ -46,18 +46,19 @@ incident record and operator links. The task toolbar and phone lane primary are
 omitted for those cards because coding and lane actions do not apply. This is a
 conditional rendering of the existing task header slots, not a new slot.
 
-The global top row's child order is navigation, breadcrumb, project picker,
+The global top row's child order is navigation, breadcrumb, project picker, elevation,
 search, defaults, Environment, Project Chat, theme, Needs you, Settings, and
 account. Navigation is always available; the breadcrumb needs an active
 workspace, and the project picker and Needs you are always available. Search
 and the account/settings controls are buttons. Theme is an icon button.
-Needs you (`app-attention-control`, AGT-3576) owns the one "what needs me"
-count: it opens the attention list read from `GET /api/operator/attention`,
-with open operator facts and Dossier gates, plus backup and credential warnings
-from their installation reads. Rows show title, project, age, and reason, and
-its count is the number of rows that list renders (R3). Open stalls outside those classes
-stay in the Activity feed, which the list links to. Below 720 px the label
-hides and the bell icon and count stay. The workspace quota banner follows the top row and renders only
+Needs you (`app-attention-control`) counts open decisions, including Dossier
+gates. A quiet Notices count includes operational signals, backup warnings and
+credential warnings. Both counts equal the rows in their respective sections
+(R3). The button opens the Decision Desk editor tab. Its queue is ordered
+by known blocked cards, then occurrence age and identity. The selected decision
+reads its evidence separately from queue membership. Notices open on demand.
+Attention shortcuts retains the grouped list and its guarded actions. Below
+720 px the label hides and the bell icon and count stay. The workspace quota banner follows the top row and renders only
 when the workspace cap has an actionable finding (`a98537a193`). Usage totals
 belong in the footer (AGT-3356), not this row.
 
@@ -144,3 +145,17 @@ Add the child in the slot order above, register it once in `TASK_HEADER_SLOTS`,
 state its precise lane and phase relevance condition here, and extend the
 focused component and Playwright coverage. If it carries a fact already owned
 by a slot, extend that owner instead of adding a duplicate block.
+
+`app-elevation-control` owns live session classes in the global navigation row
+(AGT-4017). It renders only while a live session carries a class, uses the
+shared neutral status indicator, and discloses agent, session end and remaining
+direct arming time. The compact session end uses hours or days; ∞ means until revoked.
+The Elevated label and direct-action timer stay readable under compression.
+On phone the compact Elevated label and timer open the same
+responsive session controls. While elevated, the phone header places authority
+and More navigation above the existing action row, allowing that row to wrap
+without overlapping the chip. Its dialog reuses Access's Re-arm with step-up,
+End elevation and End session actions, links to and focuses Elevated sessions
+after its data renders, and shows
+a quiet last-hour arming notice. It is a global navigation child, so it does
+not belong in `TASK_HEADER_SLOTS`. No task header repeats this fact.

@@ -36,7 +36,7 @@ public sealed class AcceptanceRailHostedServiceTests : IDisposable
     {
         var stack = Build();
         var integratedSha = Git(_repo, "rev-parse", "develop");
-        SeedTask(stack, "integrated", integratedSha);
+        SeedVerifiedTask(stack, "integrated", integratedSha);
 
         var snapshot = await stack.Rail.RunOnceAsync();
 
@@ -57,7 +57,7 @@ public sealed class AcceptanceRailHostedServiceTests : IDisposable
         // word of who decided. At Manual autonomy the verdict stays with a person.
         var stack = Build(autonomyLevel: 0);
         var integratedSha = Git(_repo, "rev-parse", "develop");
-        SeedTask(stack, "autonomy", integratedSha);
+        SeedVerifiedTask(stack, "autonomy", integratedSha);
 
         var snapshot = await stack.Rail.RunOnceAsync();
 
@@ -77,7 +77,7 @@ public sealed class AcceptanceRailHostedServiceTests : IDisposable
         RunGit(_repo, "add", "-A");
         RunGit(_repo, "commit", "-q", "-m", "final generation");
         var finalSha = Git(_repo, "rev-parse", "HEAD");
-        var folder = SeedTask(stack, "reconciled", finalSha);
+        var folder = SeedVerifiedTask(stack, "reconciled", finalSha);
         TaskJsonFile.UpdateField(folder, "commits", new[]
         {
             new TaskCommitInfo { Sha = oldSha, FilesChanged = 1, DeliveryGeneration = 1, Branch = "agent-studio/results/old" },
@@ -765,8 +765,8 @@ public sealed class AcceptanceRailHostedServiceTests : IDisposable
     {
         var stack = Build();
         var integratedSha = Git(_repo, "rev-parse", "develop");
-        SeedTask(stack, "fenced", integratedSha, attributeCommits: false);
-        SeedTask(stack, "neighbour", integratedSha);
+        SeedVerifiedTask(stack, "fenced", integratedSha, attributeCommits: false);
+        SeedVerifiedTask(stack, "neighbour", integratedSha);
 
         var snapshot = await stack.Rail.RunOnceAsync();
 
@@ -960,6 +960,22 @@ public sealed class AcceptanceRailHostedServiceTests : IDisposable
                 new WorkspaceSettingsService(NullLogger<WorkspaceSettingsService>.Instance, configuration),
                 new ProjectRegistry(configuration, NullLogger<ProjectRegistry>.Instance)));
         return new Stack(scanner, timeline, pipeline, integration, recovery, rail, logs, states);
+    }
+
+    private string SeedVerifiedTask(Stack stack, string id, string sha, bool attributeCommits = true)
+    {
+        var folder = SeedTask(stack, id, sha, attributeCommits: attributeCommits);
+        CompletionContentFixture.RecordPassedReview(folder);
+        IntegrationVerificationStore.Write(folder, new IntegrationVerificationRecord
+        {
+            State = IntegrationVerificationStates.Verified,
+            Sha = sha,
+            IntegrationBranch = "develop",
+            Evidence = IntegrationVerificationEvidence.GateRun,
+            GateVerdict = nameof(BuildTestGateVerdict.Ok),
+            DeliveryShas = [sha],
+        });
+        return folder;
     }
 
     private string SeedTask(

@@ -1,8 +1,20 @@
+using AgentStudio.TaskServer.Contracts;
+
 namespace AgentStudio.OrchestrationDecisions;
 
 /// <summary>Post-merge admission facts, independent of host queues and transports.</summary>
 public static class PostMergeSchedulingPolicy
 {
+    public static bool CodingHostHasCapacity(int occupiedSlots, int slots, double? loadPerCore, double maxLoadPerCore)
+        => occupiedSlots >= 0 && occupiedSlots < slots
+           && (loadPerCore is null || double.IsFinite(loadPerCore.Value) && loadPerCore >= 0 && loadPerCore <= maxLoadPerCore);
+
+    public static bool MayClaimWindow(bool grantLive, bool ownsGrant, bool mayRecoverActiveRun, bool mayReplaceActiveRun,
+        bool codingHasCapacity, bool mayObserveAndPlace)
+        => (!grantLive || ownsGrant)
+           && (codingHasCapacity && (ownsGrant || mayRecoverActiveRun || mayReplaceActiveRun)
+               || mayObserveAndPlace && mayReplaceActiveRun);
+
     public static bool DeadlineReached(DateTimeOffset? opened, int minutes, DateTimeOffset now)
         => opened is { } at && now - at >= TimeSpan.FromMinutes(Math.Max(0, minutes));
 
@@ -15,5 +27,86 @@ public static class PostMergeSchedulingPolicy
     public static bool MayShareGateLane(string? active, string? candidate)
         => active == "post-merge" && candidate == "merge" || active == "merge" && candidate == "post-merge";
 
+    /// <summary>Two bounded flights allow the reserved lane to claim while another executes.</summary>
+    public static bool MayClaim(bool firstFlightActive, bool secondFlightActive)
+        => !firstFlightActive || !secondFlightActive;
+
+    /// <summary>Keep an integration grant free or held by an active merge.</summary>
+    public static bool MayReservePostMergeGrant(int maxParallelism, int occupiedGrants,
+        IReadOnlyCollection<string> activeKinds)
+        => occupiedGrants < maxParallelism && (maxParallelism == 1
+            || occupiedGrants < maxParallelism - 1
+            || activeKinds.Any(kind => MayShareGateLane(kind, "post-merge")));
+
+    /// <summary>Tie-breaker at the same creation instant, after age in PostMergeQueueOrder.</summary>
     public static int QueuePriority(string? kind) => kind == "post-merge" ? 1 : 0;
+}
+
+/// <summary>The exact tip and verification strength required of a post-merge measurement.</summary>
+public readonly record struct PostMergeVerification(string TipSha, string Kind)
+{
+    public string? NightlyTipSha => Kind == "nightly" ? TipSha : null;
+
+    public PostMergeVerification IncludeNightly(string? outstandingTipSha)
+        => outstandingTipSha is null ? this : this with { Kind = "nightly" };
+
+    public static PostMergeVerification? ForPlacement(PostMergeProjectState state, PostMergeVerification? requested,
+        DateTimeOffset now)
+    {
+        if (state.NightlyRequiredTipSha is { } requiredTip) return new(requiredTip, "nightly");
+        if (requested is not null) return requested;
+        return state.PendingWindow is { } window
+            && PostMergeSchedulingPolicy.DeadlineReached(window.OpenedAtUtc, window.WindowMinutes, now)
+            ? new(window.TipSha, "window") : null;
+    }
+
+    public static string? MissingNightlyFromGate(PostMergeProjectState state, GateSubject? subject, string? requestedTip)
+    {
+        if (state.NightlyRequiredTipSha is not null || subject is null || state.GateSubjectId != subject.SubjectId
+            || subject.Plan.PostMerge?.Kind != "nightly") return null;
+        var verification = new PostMergeVerification(subject.ExpectedSha, "nightly");
+        return state.Runs.Any(run => run.Id == subject.SubjectId && verification.IsMeasuredBy(run))
+            ? null : requestedTip ?? state.PendingWindow?.TipSha ?? verification.TipSha;
+    }
+
+    public bool IsCoveredBy(PostMergeVerification candidate)
+        => string.Equals(TipSha, candidate.TipSha, StringComparison.OrdinalIgnoreCase)
+           && (Kind == candidate.Kind || candidate.Kind == "nightly");
+
+    public bool IsMeasuredBy(PostMergeRunRecord run)
+        => run.Status is "green" or "red" && IsCoveredBy(new(run.TipSha, run.Kind));
+}
+
+/// <summary>
+/// FIFO admission key shared by the gate authorities. Age precedes kind so a
+/// finite prefix bounds either queue's wait across later creation instants.
+/// SQL authorities order the same tuple before applying their page limit.
+/// </summary>
+public readonly record struct PostMergeQueueOrder(DateTime CreatedAt, int Priority, long ArrivalOrder)
+    : IComparable<PostMergeQueueOrder>
+{
+    public int CompareTo(PostMergeQueueOrder other)
+    {
+        var age = CreatedAt.CompareTo(other.CreatedAt);
+        if (age != 0) return age;
+        var priority = Priority.CompareTo(other.Priority);
+        return priority != 0 ? priority : ArrivalOrder.CompareTo(other.ArrivalOrder);
+    }
+}
+
+/// <summary>Fenced post-merge custody and infrastructure settlement rules.</summary>
+public static class PostMergeCustodyPolicy
+{
+    public static readonly TimeSpan LeaseDuration = TimeSpan.FromMinutes(2);
+    public static bool MayWrite(string? owner, long fence, string currentOwner, long currentFence,
+        DateTimeOffset expires, DateTimeOffset now, bool acquiring, bool settling = false)
+        => owner == currentOwner && (fence == currentFence || acquiring && fence == 0) && (expires > now || settling || acquiring && fence == 0);
+    public static bool MayRecover(string owner, long fence, string currentOwner, long currentFence)
+        => owner == currentOwner && fence == currentFence;
+    public static bool MayReplace(DateTimeOffset started, string kind, DateTimeOffset? leaseExpires,
+        DateTimeOffset now)
+        => started.AddHours(kind == "nightly" ? 14 : 4) <= now && (leaseExpires is null || leaseExpires <= now);
+    public static bool NeedsVerdict(string status) => status != "inconclusive";
+    public static bool AdvancesWindow(string status, string kind)
+        => status == "green" || kind == "window" && status == "red";
 }

@@ -53,7 +53,12 @@ public sealed record PersistedRunnerSlot(
     string? ResumeDecision = null,
     string? ResumeRejectionReason = null,
     string? FreshRunReason = null,
-    int ModelCapacityRetryAttempts = 0);
+    int ModelCapacityRetryAttempts = 0,
+    Guid? PreparationCopyId = null,
+    string? ClaimSubjectId = null,
+    AgentStudio.TaskServer.Contracts.PhysicalHostGrant? PhysicalGrant = null,
+    RemoteRunCompletionRequest? PendingCompletion = null,
+    bool CompletionAcknowledged = false);
 
 /// <summary>Atomic JSON persistence under RUNNER_STATE_DIR.</summary>
 public sealed class RunnerStateStore
@@ -79,7 +84,8 @@ public sealed class RunnerStateStore
         string? repositoryUrl = null,
         string? defaultBranch = null,
         string? taskKind = null,
-        RunSpecDto? runSpec = null)
+        RunSpecDto? runSpec = null,
+        AgentStudio.TaskServer.Contracts.PhysicalHostGrant? physicalGrant = null)
     {
         var workerDirectory = Path.Combine(Root, GitWorkspace.SafeSegment(lease.LeaseId));
         Directory.CreateDirectory(workerDirectory);
@@ -100,7 +106,9 @@ public sealed class RunnerStateStore
             0,
             "claimed",
             DateTime.UtcNow,
-            RunSpec: runSpec);
+            RunSpec: runSpec,
+            PreparationCopyId: Guid.NewGuid(),
+            PhysicalGrant: physicalGrant);
         Save(slot);
         return slot;
     }

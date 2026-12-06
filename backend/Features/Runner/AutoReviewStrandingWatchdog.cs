@@ -11,6 +11,7 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
     public static readonly TimeSpan Interval = TimeSpan.FromSeconds(30);
     public const int DefaultThresholdMinutes = 30;
     public const int DefaultRetryOverdueMinutes = 5;
+    private const string TestReportUnavailable = "TestReportUnavailable";
 
     private readonly TaskScannerService _scanner;
     private readonly AttemptAuthorityService _authority;
@@ -32,6 +33,8 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
     private readonly EngineReportReviewService? _reportReviews;
     private readonly ILogger<AutoReviewStrandingWatchdog> _logger;
     private readonly TimeProvider _time;
+    private readonly TimelineLog? _timeline;
+    private readonly ReviewInfrastructureRetryScheduler? _retryScheduler;
 
     public AutoReviewStrandingWatchdog(TaskScannerService scanner, AttemptAuthorityService authority,
         ReviewAttemptTaskLifecycleService reviews, BatchGateStore batches, BatchGatePilotService batchPilot,
@@ -43,7 +46,8 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
         RemoteDeliveryIntegrationCoordinator? integration = null,
         V1ReviewExecutorRegistry? reviewExecutors = null, TimeProvider? time = null,
         IEngineDeliveryIntegration? engine = null,
-        EngineReportReviewService? reportReviews = null)
+        EngineReportReviewService? reportReviews = null, TimelineLog? timeline = null,
+        ReviewInfrastructureRetryScheduler? retryScheduler = null)
     {
         _scanner = scanner;
         _authority = authority;
@@ -65,6 +69,8 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
         _reportReviews = reportReviews;
         _logger = logger;
         _time = time ?? TimeProvider.System;
+        _timeline = timeline;
+        _retryScheduler = retryScheduler;
     }
 
     public async Task<int> RunOnceAsync(CancellationToken ct = default)
@@ -95,6 +101,9 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                 var projection = _authority.GetTaskProjection(key);
                 var run = projection.CurrentRunAttempt;
                 var currentReview = ReviewForCurrentDelivery(projection.CurrentReviewAttempt, run);
+                // Missing-attempt recovery already owns this run through its plan backoff and park.
+                if (currentReview is null && run is not null && _authority.PlanFailure(run.AttemptId) is not null)
+                    continue;
                 var hostCapacityHeld = (_queue.PositionOf(card.ProjectName, card.Id) is not null
                         || _queue.WaitStateOf(card.ProjectName, card.Id) is not null
                         || currentReview is { State: AttemptLifecycleState.Pending or AttemptLifecycleState.Leased })
@@ -128,6 +137,10 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                 var withoutOwner = TimeWithoutOwner(now, card.EnteredLaneAt, run, currentReview,
                     lastBatchEvent, latest?.DecidedAtUtc,
                     restoredOwnerLoss == default ? null : restoredOwnerLoss);
+                var gateJournal = IntegrationGateJournal.Read(card.FolderPath) is not null;
+                var gateHostWait = gateJournal ? null : GateHostWait(card, run);
+                if (gateHostWait is { } hostWait)
+                    withoutOwner = now - hostWait.Since.UtcDateTime;
                 var infraFailure = currentReview is
                     { State: AttemptLifecycleState.Failed, Outcome: ReviewTerminalOutcome.InfrastructureFailure };
                 var waitingCapability = TaskModes.IsReportOnly(card.Mode)
@@ -147,8 +160,10 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                 var facts = new AutoReviewStrandingFacts(withoutOwner, threshold,
                     _pipeline.Read(card.FolderPath)?.Steps.Any(step => step.Status == PipelineStepStatus.Running) == true
                         || _reportReviews?.IsRunning(card) == true
-                        || IntegrationGateJournal.Read(card.FolderPath) is not null
-                        || card.Phase == LifecyclePhases.Integrating
+                        || gateJournal
+                        // AGT-4694: a delivery parked on a quarantined gate host
+                        // keeps the integrating phase, but nothing integrates it.
+                        || card.Phase == LifecyclePhases.Integrating && gateHostWait is null
                         // AGT-3883: an engine decision that is still deciding or
                         // integrating owns the card, however long its gate runs.
                         || withoutOwner > threshold && EngineIntegration(card, currentReview) is
@@ -164,7 +179,7 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                     TaskModes.IsReportOnly(card.Mode),
                     run is { State: AttemptLifecycleState.Completed, ResultEnvelope: not null },
                     currentReview is not null,
-                    currentReview is { Outcome: ReviewTerminalOutcome.Pass },
+                    AutoReviewResumePolicy.IsAdmissibleOutcome(currentReview?.Outcome),
                     latest is null ? null : now - latest.DecidedAtUtc,
                     previous.Any(item => item.Action == AutoReviewStrandingAction.StartStep.ToString()),
                     previous.Any(item => item.Action == AutoReviewStrandingAction.ReenterBatch.ToString()),
@@ -180,7 +195,9 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                     waitingCapability is not null,
                     waitingHostAvailable,
                     RetryOverdueLimit(_configuration),
-                    lastUndo is null ? null : now - lastUndo.Value);
+                    lastUndo is null ? null : now - lastUndo.Value,
+                    GateHostWait: gateHostWait is not null,
+                    QueuedIntegration: _integration?.HoldsDelivery(card.ProjectName, card.Id) == true);
                 var action = MonolithTransitionAdapter.AutoReviewStranding(facts);
                 var route = new AutoReviewBatchRouteFacts(
                     currentReview?.Subject.Plan?.BuildTestDeferredToBatch == true,
@@ -196,7 +213,10 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                     && (facts.StartedStepBefore || facts.ReenteredBatchBefore);
                 repeated |= action == AutoReviewStrandingAction.Escalate && route.IntegratedPerTaskBefore
                     && facts.PassedReview && !route.BuildTestDeferredToBatch;
-                var (done, deferred, detail) = repeated
+                var (done, deferred, detail) = gateHostWait is { } waited
+                        && action == AutoReviewStrandingAction.Escalate
+                    ? (false, false, waited.Reason)
+                    : repeated
                     ? (false, false, "The previous automatic recovery did not keep an owner for this card."
                         + (EngineIntegration(card, currentReview) is { } engineState
                             ? $" Per-task integration owned by the engine is {engineState.Describe()}." : ""))
@@ -260,14 +280,18 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
         return new DateTime((parkAt.Ticks + minute - 1) / minute * minute, parkAt.Kind);
     }
 
-    /// <summary>Integrates the current run before exposing it to Remote Review.</summary>
-    public async Task<MergeIntoIntegrationResult?> IntegrateCurrentDeliveryAsync(TaskInfo card)
+    /// <summary>Refreshes the immutable subject before checking current delivery reachability.</summary>
+    internal bool PrepareCurrentDelivery(TaskInfo card)
     {
-        if (card.State != TaskStates.AutoReview || _integration is null) return null;
         var run = _authority.GetTaskProjection(CardKey(card)).CurrentRunAttempt;
         if (run is not { State: AttemptLifecycleState.Completed, ResultEnvelope: not null, ResultSha: not null })
-            return null;
+            return false;
         var previous = ReviewSubjectStore.Read(card.FolderPath);
+        if (previous?.RunAttemptId == run.AttemptId
+            && previous.TaskKey == CardKey(card)
+            && previous.ImmutableResultRef == run.ResultEnvelope.ImmutableRemoteRef
+            && previous.ResultRef == run.ResultEnvelope.ImmutableRemoteRef
+            && string.Equals(previous.ResultSha, run.ResultSha, StringComparison.OrdinalIgnoreCase)) return true;
         ReviewSubjectStore.Write(card.FolderPath, new ReviewSubjectRecord
         {
             TaskKey = CardKey(card), RunAttemptId = run.AttemptId,
@@ -281,6 +305,105 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
             IntegrationBranch = previous?.IntegrationBranch,
             CompletedAtUtc = run.TerminalAt ?? DateTimeOffset.UtcNow,
         });
+        _scanner.InvalidateCache();
+        return true;
+    }
+
+    /// <summary>
+    /// AGT-4693: rebuilds the delivery integration queue a restart lost, from
+    /// durable card state only: an Auto Review card whose current completed
+    /// delivery has a settled review that admits integration (Pass or
+    /// IntegrationBranchDefect) and whose delivery settlement still waits for
+    /// integration. Deliveries are enqueued oldest first, the order the lane
+    /// had before the restart. The enqueue does not wait for the integration;
+    /// the queued request owns the card, and the owner that settles the
+    /// result (the delivery resume, or the engine decision being applied)
+    /// coalesces onto the same delivery or reads its replay.
+    /// </summary>
+    /// <returns>The number of deliveries this call enqueued.</returns>
+    public int RebuildIntegrationQueue(CancellationToken ct = default)
+        => RebuildIntegrationQueue(ct, previouslyEnqueuedOnly: false);
+
+    internal int RecoverPreviouslyEnqueuedDeliveries(CancellationToken ct)
+        => RebuildIntegrationQueue(ct, previouslyEnqueuedOnly: true);
+
+    private int RebuildIntegrationQueue(CancellationToken ct, bool previouslyEnqueuedOnly)
+    {
+        if (_integration is null) return 0;
+        var monolithOwned = MonolithTransitionSwitch.OwnsAutoReview(_configuration);
+        var waiting = new List<(RemoteDeliveryIntegrationRequest Request, RemoteDeliverySettlementRecord Settlement, DateTime EnteredLaneAt)>();
+        foreach (var card in _scanner.ScanAllAutomationJobs().Where(item =>
+                     item.State == TaskStates.AutoReview && !item.Fixture))
+        {
+            ct.ThrowIfCancellationRequested();
+            try
+            {
+                if (_integration.HoldsDelivery(card.ProjectName, card.Id)
+                    || PendingIntegration(card, _authority, _batches, _settings, monolithOwned) is not { } pending)
+                    continue;
+                if (previouslyEnqueuedOnly)
+                {
+                    var last = IntegrationLaneEvents.Read(card.FolderPath)
+                        .LastOrDefault(entry => entry.Kind != RemoteDeliveryIntegrationCoordinator.ConflictPrecheckEvent);
+                    if (last is not { Kind: "enqueued" or "agent-round-re-entry" }
+                        || last.DeliveredAtUtc != pending.Settlement.DeliveredAtUtc) continue;
+                }
+                waiting.Add((pending.Request, pending.Settlement, card.EnteredLaneAt));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger.LogWarning(ex, "auto-review-integration-queue-rebuild-card-failed task={TaskKey}", card.TaskKey);
+            }
+        }
+
+        var count = 0;
+        foreach (var (request, settlement, _) in waiting
+                     .OrderBy(item => item.Request.DeliveredAtUtc)
+                     .ThenBy(item => item.EnteredLaneAt))
+        {
+            if (!_integration.TryEnqueueUnlessInFlight(request, discardCompletedReplay: false, out var started,
+                discardReplayCompletedBefore: settlement.DiscardCompletedReplay ? settlement.RecordedAtUtc : null))
+                continue;
+            count++;
+            _logger.LogInformation(
+                "auto-review-integration-queue-rebuilt project={Project} job={JobId} review={ReviewAttemptId} deliveredAt={DeliveredAt} outcome={Outcome}",
+                request.Project, request.JobId, request.ReviewAttemptId, request.DeliveredAtUtc, settlement.Outcome);
+            _ = started.ContinueWith(task => _logger.LogWarning(task.Exception,
+                    "auto-review-integration-queue-rebuild-integration-failed project={Project} job={JobId}",
+                    request.Project, request.JobId),
+                CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+        }
+        return count;
+    }
+
+    internal static (RemoteDeliveryIntegrationRequest Request, RemoteDeliverySettlementRecord Settlement)? PendingIntegration(
+        TaskInfo card, AttemptAuthorityService authority, BatchGateStore batches,
+        ProjectSettingsService settings, bool monolithOwned)
+    {
+        if (card.State != TaskStates.AutoReview || card.Fixture) return null;
+        var key = CardKey(card);
+        var projection = authority.GetTaskProjection(key);
+        var run = projection.CurrentRunAttempt;
+        var review = ReviewForCurrentDelivery(projection.CurrentReviewAttempt, run);
+        if (review is not { State: AttemptLifecycleState.Completed }
+            || !AutoReviewResumePolicy.IsAdmissibleOutcome(review.Outcome)) return null;
+        var settlement = RemoteDeliverySettlementStore.Read(card.FolderPath);
+        if (!RemoteDeliverySettlementStore.MatchesAttempt(settlement, review.AttemptId)
+            || settlement is not { ShouldIntegrate: true, Stage: RemoteDeliverySettlementStage.IntegrationPending })
+            return null;
+        // An open gate journal belongs to gate recovery, and a batch to the batch gate.
+        if (IntegrationGateJournal.Read(card.FolderPath) is not null
+            || IsBatchMember(batches, card.ProjectName, key, run, review.AttemptId)
+            || !authority.IsReviewedDeliveryCurrent(review.AttemptId)) return null;
+        return (AutoReviewDeliveryResumeService.BuildIntegrationRequest(card, settlement, review, settings, monolithOwned),
+            settlement);
+    }
+
+    public async Task<MergeIntoIntegrationResult?> IntegrateCurrentDeliveryAsync(TaskInfo card)
+    {
+        if (card.State != TaskStates.AutoReview || _integration is null
+            || !PrepareCurrentDelivery(card)) return null;
+        var run = _authority.GetTaskProjection(CardKey(card)).CurrentRunAttempt!;
         var project = _settings.Get(card.ProjectName);
         return await _integration.EnqueueAsync(new RemoteDeliveryIntegrationRequest(
             card.ProjectName, card.Id, card.FolderPath, card.WatchPath,
@@ -290,11 +413,46 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
             ReviewedResultSha: run.ResultSha), discardCompletedReplay: true);
     }
 
+    internal string? CurrentDeliveryIdentity(TaskInfo card)
+    {
+        var run = _authority.GetTaskProjection(CardKey(card)).CurrentRunAttempt;
+        return run is { State: AttemptLifecycleState.Completed, ResultSha: not null }
+            ? $"{run.AttemptId}:{run.ResultSha}" : null;
+    }
+
+    internal string CurrentVerdictIdentity(TaskInfo card)
+    {
+        var review = _authority.GetTaskProjection(CardKey(card)).CurrentReviewAttempt;
+        return review is null ? "unavailable"
+            : $"{review.AttemptId}:{review.Outcome}:{review.TestedResultSha ?? review.Subject.ExpectedResultSha}";
+    }
+
+    internal bool HasSupersededVerdict(TaskInfo card)
+    {
+        var projection = _authority.GetTaskProjection(CardKey(card));
+        return projection.CurrentRunAttempt is { State: AttemptLifecycleState.Completed, ResultSha: not null } run
+            && projection.CurrentReviewAttempt is
+                { State: AttemptLifecycleState.Completed or AttemptLifecycleState.Superseded } review
+            && (review.State == AttemptLifecycleState.Superseded
+                || ReviewForCurrentDelivery(review, run) is null);
+    }
+
     /// <summary>Requests review after the current delivery has integrated.</summary>
-    public bool RequestFreshReview(TaskInfo card)
+    public bool RequestFreshReview(TaskInfo card) => RequestFreshReview(card, null);
+
+    internal bool RequestFreshReview(TaskInfo card, string? expectedDeliveryIdentity)
     {
         if (card.State != TaskStates.AutoReview) return false;
         var projection = _authority.GetTaskProjection(CardKey(card));
+        if (expectedDeliveryIdentity is not null
+            && (projection.CurrentRunAttempt is not { } run
+                || expectedDeliveryIdentity != $"{run.AttemptId}:{run.ResultSha}")) return false;
+        if (ReviewForCurrentDelivery(projection.CurrentReviewAttempt, projection.CurrentRunAttempt) is
+            { State: AttemptLifecycleState.Pending or AttemptLifecycleState.Leased })
+        {
+            MarkAwaitingReview(card);
+            return true;
+        }
         return CreateReview(card, projection.CurrentReviewAttempt, projection.CurrentRunAttempt,
             "delivery-verdict-stale");
     }
@@ -528,6 +686,25 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
         return count;
     }
 
+    /// <summary>
+    /// AGT-4694: the current delivery's integration parked on a quarantined
+    /// gate host with no route to replay it. The wait starts at the later of
+    /// the park and the last replay, so a replay that failed again restarts it.
+    /// </summary>
+    private (DateTimeOffset Since, string Reason)? GateHostWait(TaskInfo card, RunAttemptDto? run)
+    {
+        if (_timeline is null) return null;
+        var deliverySha = ReviewSubjectStore.Read(card.FolderPath)?.ResultSha ?? run?.ResultSha;
+        var ledger = GateEnvironmentRetryReceipts.Read(_timeline, card.FolderPath, deliverySha);
+        if (!ledger.Parked || ledger.ParkedAt is not { } parkedAt) return null;
+        var since = ledger.LastAttemptAt is { } attempt && attempt > parkedAt ? attempt : parkedAt;
+        // A later integration that landed ends the wait, whichever path ran it.
+        if (_timeline.ReadAll(card.FolderPath).Any(entry => entry.Kind == TimelineEventKinds.IntegrationSucceeded
+                && new DateTimeOffset(entry.Ts.Kind == DateTimeKind.Utc ? entry.Ts : entry.Ts.ToUniversalTime()) > parkedAt))
+            return null;
+        return (since, ledger.ParkedReason ?? "The integration waits for a quarantined gate host.");
+    }
+
     /// <summary>A report review that waits for a model host is owned by the host-wait rule.</summary>
     private bool WaitsForModelHost(TaskInfo card)
         => _pipeline.Read(card.FolderPath)?.Steps.Any(step =>
@@ -543,6 +720,9 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
     internal static string ParkReason(AutoReviewStrandingFacts facts, RunAttemptDto? run,
         ReviewAttemptDto? review, string detail)
     {
+        if (review?.LeaseExpiryRecovery is { Held: true } held)
+            return ReviewAttemptChainSummary.DescribeLeaseRecovery(held);
+
         var runFact = run is { State: AttemptLifecycleState.Completed, TerminalAt: { } completed }
             ? $"Last run completed at {completed.ToUniversalTime():yyyy-MM-dd HH:mm} UTC."
             : "No completed run was recorded.";
@@ -596,10 +776,15 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
             ResultRef: run.ResultEnvelope.ImmutableRemoteRef,
             Plan: sameDelivery && !replan ? subject!.Plan : null));
         if (!result.Accepted) return false;
+        MarkAwaitingReview(card);
+        return true;
+    }
+
+    private void MarkAwaitingReview(TaskInfo card)
+    {
         TaskJsonFile.UpdateField(card.FolderPath, "phase", LifecyclePhases.AwaitingReview, _logger);
         _scanner.InvalidateCache();
         _scanner.PublishCoreFromKnownFolder(card.FolderPath);
-        return true;
     }
 
     internal static bool IsBatchMember(BatchGateStore batches, string project, string taskKey,
@@ -669,7 +854,7 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
             Why = review is not null && _authority.HasScheduledReviewInfrastructureRetry(review.AttemptId)
                 ? $"In {reviewMode} mode, the scheduled retry passed its overdue limit without the retry scheduler starting it."
                 : $"In {reviewMode} mode, no running step, review, scheduled retry, cause breaker wait, "
-                    + "batch gate entry, or queued round owned the card.",
+                    + "batch gate entry, queued delivery integration, or queued round owned the card.",
             Before = TaskStates.AutoReview, After = escalated ? TaskStates.Escalated : action.ToString(),
             Receipt = detail, DecidedAtUtc = now, ResolvedAtUtc = now,
             OwnerLostAtUtc = now - withoutOwner,
@@ -725,28 +910,91 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
         var record = _records.All().Where(item => item.Kind == "auto-review-stranded"
             && item.Project == card.ProjectName && item.AffectedCards.Contains(card.Id))
             .OrderByDescending(item => item.DecidedAtUtc).FirstOrDefault();
-        if (record is null || !MatchesPark(record, card)) return (false, "card-changed-since-park");
         var projection = _authority.GetTaskProjection(CardKey(card));
+        var watchdogPark = record is not null && MatchesPark(record, card) ? record : null;
+        if (watchdogPark is null && !MatchesReviewSettlementPark(card, projection.CurrentReviewAttempt))
+            return (false, "card-changed-since-park");
         var run = projection.CurrentRunAttempt;
         var review = projection.CurrentReviewAttempt;
+        if (review?.LeaseExpiryRecovery is { Held: true } && ReviewMatchesCurrentRun(review, run))
+            return (false, "review-lease-recovery-requires-new-delivery");
         if (run is not { State: AttemptLifecycleState.Completed, ResultEnvelope: not null, ResultSha: not null }
-            || review?.State is AttemptLifecycleState.Pending or AttemptLifecycleState.Leased)
+            || review?.State is AttemptLifecycleState.Pending or AttemptLifecycleState.Leased
+            || watchdogPark is null && !ReviewMatchesCurrentRun(review, run))
             return (false, "review-delivery-unavailable");
+        var fresh = review is { FailureClassification: TestReportUnavailable } && ReviewMatchesCurrentRun(review, run)
+            ? _retryScheduler?.PlanFreshSuccessor(review, card,
+                $"operator-review-retry:{review.AttemptId}:{card.EnteredLaneAt.Ticks}", linkTerminalReview: false)
+            : null;
         var moved = await _transitions.MoveAsync(card.Id, TaskStates.AutoReview, card.WatchPath, ct,
             cause: "system:auto-review-stranding-retry", expectedSourceState: TaskStates.Escalated,
-            expectedSourceEnteredLaneAt: record.ParkedAtUtc,
-            expectedSourceTaskJsonWriteTicks: record.ParkedTaskWriteTicks,
+            expectedSourceEnteredLaneAt: card.EnteredLaneAt,
+            expectedSourceTaskJsonWriteTicks: card.TaskJsonWriteTicks,
             transitionCause: LaneChangeCauses.Delivered, transitionDetail: "auto-review-stranding-retry");
         if (moved.Status != MoveJobStatus.Success) return (false, "card-changed-since-park");
         var current = _scanner.FindJob(card.Id, card.WatchPath);
-        var started = current is not null && CreateReview(current, review, run, "operator-review-retry");
-        var updated = record with { Undoable = false, RevertedBy = "review-retry",
-            Outcome = started
-                ? "A fresh review attempt was started for the unchanged delivery."
-                : "Auto Review was restored, but the new review attempt could not start." };
-        _records.Save(updated);
-        _receipts.Publish(updated, _records.All());
+        var started = current is not null && (fresh is null
+            ? CreateReview(current, review, run, "operator-review-retry")
+            : _reviews.CreateReviewAttemptInAutoReview(current, fresh).Accepted);
+        if (started && fresh is not null) MarkAwaitingReview(current!);
+        if (watchdogPark is not null)
+        {
+            var updated = watchdogPark with { Undoable = false, RevertedBy = "review-retry",
+                Outcome = started
+                    ? "A fresh review attempt was started for the unchanged delivery."
+                    : "Auto Review was restored, but the new review attempt could not start." };
+            _records.Save(updated);
+            _receipts.Publish(updated, _records.All());
+        }
         return started ? (true, "review-started") : (false, "review-attempt-could-not-start");
+    }
+
+    private bool MatchesReviewSettlementPark(TaskInfo card, ReviewAttemptDto? review)
+    {
+        if (card.State != TaskStates.Escalated
+            || review is not { State: AttemptLifecycleState.Failed, Outcome: ReviewTerminalOutcome.InfrastructureFailure })
+            return false;
+        var lastMove = _timeline?.ReadAll(card.FolderPath).LastOrDefault(entry => entry.Kind == TimelineEventKinds.LaneChanged);
+        if (lastMove?.Details is not { } details
+            || details.GetValueOrDefault("from") != TaskStates.AutoReview
+            || details.GetValueOrDefault("to") != TaskStates.Escalated
+            || lastMove.Ts < card.EnteredLaneAt)
+            return false;
+
+        var detail = details.GetValueOrDefault(LaneChangeCauses.DetailQualifierKey);
+        var fencedPark = details.GetValueOrDefault("attemptId") == review.AttemptId
+            && details.GetValueOrDefault("fence") == review.LastFence.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            && details.GetValueOrDefault("authorityEpoch") == review.AuthorityEpoch.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            && (lastMove.Actor == "engine-decision" && detail == nameof(TransitionAction.Escalate)
+                || lastMove.Actor == TimelineActors.System
+                && detail == AgentStudio.TaskServer.Contracts.ReviewCheckoutReadPolicy.FailureClassification);
+        // Older test-report parks used an unfenced system move after settlement.
+        // The accepted report and the unchanged lane entry identify that park.
+        var exhaustedTestReport = lastMove.Actor == TimelineActors.System
+            && detail == ParkedBlockerCatalog.ReviewInfrastructureExhausted
+            && review.FailureClassification == TestReportUnavailable
+            && review.Reports.Any(report => report.AuthorityStatus == AttemptWriteStatus.Accepted
+                && report.FailureClassification == TestReportUnavailable && report.ReceivedAt <= lastMove.Ts);
+        if (!fencedPark && !exhaustedTestReport)
+            return false;
+
+        var parkRecordedAt = lastMove.Ts;
+        if (exhaustedTestReport && _configuration["TaskRepository"] is { Length: > 0 } workspace
+            && details.GetValueOrDefault("reason") is { } reason)
+        {
+            // The monolith records provenance in task.json after the lane row.
+            // Its escalation receipt lands after that owned write.
+            var parkReason = HumanReviewEscalation.FormatReason(ParkedBlockerCatalog.ReviewInfrastructureExhausted, reason);
+            parkRecordedAt = ReviewDecisionLog.ReadAll(workspace, card.ProjectName)
+                .Where(record => record.JobId == card.Id && record.Kind == ReviewDecisionKind.Escalate
+                    && record.CreatedAt >= lastMove.Ts && record.Reason == parkReason)
+                .Min(record => (DateTime?)record.CreatedAt) ?? lastMove.Ts;
+        }
+        if (card.TaskJsonWriteTicks > parkRecordedAt.Ticks) return false;
+
+        // The frozen brief and card write fence protect the immutable delivery.
+        return review.Subject.Plan?.BriefSha256 is not { Length: > 0 } brief
+            || string.Equals(brief, BriefVersionStore.ReadCurrent(card.FolderPath), StringComparison.OrdinalIgnoreCase);
     }
 
     private bool MatchesPark(StallInterventionRecord record, TaskInfo? card)
@@ -767,12 +1015,34 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
         => !string.IsNullOrWhiteSpace(card.Key) ? card.Key :
             !string.IsNullOrWhiteSpace(card.TaskKey) ? card.TaskKey : card.Id;
 
+    /// <summary>Upper bound of the integration lane hold while the queue is rebuilt at boot.</summary>
+    internal static readonly TimeSpan StartupRecoveryHold = TimeSpan.FromMinutes(2);
+
+    public override Task StartAsync(CancellationToken cancellationToken)
+    {
+        // AGT-4693: hold the lane before anything else can enqueue after a
+        // restart, so the rebuilt queue starts with the oldest delivery.
+        _integration?.HoldForStartupRecovery(StartupRecoveryHold);
+        return base.StartAsync(cancellationToken);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await _scanner.WaitForFirstPublicationAsync(stoppingToken);
+        try
+        {
+            await _scanner.WaitForFirstPublicationAsync(stoppingToken);
+            // The first sweep must see the rebuilt queue as the owner.
+            try { RebuildIntegrationQueue(stoppingToken); }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
+            catch (Exception ex) { _logger.LogWarning(ex, "auto-review-integration-queue-rebuild-failed"); }
+        }
+        finally { _integration?.ReleaseStartupRecovery(); }
         using var timer = new PeriodicTimer(Interval);
         while (!stoppingToken.IsCancellationRequested)
         {
+            try { RecoverPreviouslyEnqueuedDeliveries(stoppingToken); }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
+            catch (Exception ex) { _logger.LogWarning(ex, "auto-review-integration-queue-rebuild-failed"); }
             try { await RunOnceAsync(stoppingToken); }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex) { _logger.LogWarning(ex, "auto-review-stranding-watchdog-failed"); }
@@ -855,10 +1125,13 @@ public sealed class AutoReviewStrandingWatchdog : BackgroundService
                 + $"no fresh engine decision started: {asked.Detail}");
     }
 
-    /// <summary>The engine's integration state for a passed review, when the engine owns delivery.</summary>
+    /// <summary>
+    /// The engine's integration state for a review that admits integration
+    /// (Pass or IntegrationBranchDefect), when the engine owns delivery.
+    /// </summary>
     private EngineDeliveryIntegrationStatus? EngineIntegration(TaskInfo card, ReviewAttemptDto? review)
     {
-        if (_engine is null || review is not { Outcome: ReviewTerminalOutcome.Pass }
+        if (_engine is null || !AutoReviewResumePolicy.IsAdmissibleOutcome(review?.Outcome)
             || MonolithTransitionSwitch.OwnsAutoReview(_configuration)) return null;
         try { return _engine.Read(card, review); }
         catch (Exception ex)

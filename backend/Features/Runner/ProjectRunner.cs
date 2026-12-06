@@ -127,6 +127,7 @@ public class ProjectRunner
     private readonly RemoteDispatchRejectionStore? _dispatchRejections;
     private readonly CliRouter _router;
     private readonly SummaryGenerationService _summaryService;
+    private readonly RemoteResultFinalizationService? _resultFinalization;
     private readonly RuntimePromptService _prompts;
 
     // Runtime prompt-registry template names. Every instruction/role prose
@@ -505,7 +506,8 @@ public class ProjectRunner
         IModelSelectionService? modelSelection = null,
         TaskIntegrationStatusService? dependencyIntegration = null,
         TaskListGitProjectionCache? dependencyGitProjection = null,
-        OverlapDispatchGuard? overlapGuard = null)
+        OverlapDispatchGuard? overlapGuard = null,
+        RemoteResultFinalizationService? resultFinalization = null)
     {
         ProjectName = projectName;
         Entry = entry;
@@ -520,6 +522,7 @@ public class ProjectRunner
         _sessions = sessions;
         _router = router;
         _summaryService = summaryService;
+        _resultFinalization = resultFinalization;
         _prompts = prompts;
         _transitions = transitions;
         _chatLog = chatLog;
@@ -2345,7 +2348,7 @@ public class ProjectRunner
         var resolverCliType = AgentStudio.Pipeline.PipelineStepConfigResolver.ResolveCliType(settings, step)
             ?? AgentStudio.Pipeline.PipelineStepModelDefaults.DefaultCli;
         var resolverModelResolution = AgentStudio.Pipeline.PipelineStepConfigResolver.ResolveModelWithSource(
-            settings, step, AgentStudio.Pipeline.PipelineStepModelDefaults.SupportModel);
+            settings, step, AgentStudio.Pipeline.PipelineStepModelDefaults.QualityModel);
         var resolverModel = resolverModelResolution.Model;
         var resolverModelSource = resolverModelResolution.Source;
         var resolverThinkingLevel = AgentStudio.Pipeline.PipelineStepConfigResolver.ResolveThinkingLevel(
@@ -2353,7 +2356,7 @@ public class ProjectRunner
             step,
             resolverCliType,
             resolverModel,
-            AgentStudio.Pipeline.PipelineStepModelDefaults.SupportThinkingLevel);
+            AgentStudio.Pipeline.PipelineStepModelDefaults.QualityThinkingLevel);
         var resolverAdmission = _modelSelection?.Select(new ModelSelectionCall(
             new AgentStudio.TaskServer.Contracts.SelectionRequest
             {
@@ -2732,6 +2735,11 @@ public class ProjectRunner
         {
             var info = _scanner.FindJob(jobId, Entry.Path);
             if (info == null) return RunOutcome.Reject(new RunRejection(RunRejectReason.TaskNotFound, "Job not found"));
+            using var cardAdmission = LeaseEndpoints.TryEnterCardAdmission(info, "local run claim", out _);
+            if (cardAdmission is null)
+                return RunOutcome.Reject(new RunRejection(RunRejectReason.ProjectBusy, "Card admission is busy."));
+            info = _scanner.FindJob(jobId, Entry.Path);
+            if (info is null) return RunOutcome.Reject(new RunRejection(RunRejectReason.TaskNotFound, "Job not found"));
             var location = ProjectExecutionPolicy.ResolveExecutionLocation(_projectSettings.Get(ProjectName));
             if (_networked && location != ExecutionLocations.Local)
                 return RunOutcome.Reject(new RunRejection(
@@ -3058,7 +3066,7 @@ public class ProjectRunner
                 {
                     try { _router.Get(info.CliType).Stop(GetJobKey(jobId), RunStopReason.Cancelled); }
                     catch (Exception exception) { _logger.LogWarning(exception, "Could not stop task after authority loss: {JobId}", jobId); }
-                });
+                }, info with { FolderPath = jobFolder }, _projectSettings.Get(ProjectName).IntegrationBranch);
                 if (!claim.Granted)
                 {
                     if (acquiredPickupLockFolder is not null)
@@ -3564,12 +3572,26 @@ public class ProjectRunner
                 ? null : _localRunClaims?.StopGate(localAuthorityTaskKey);
             if (startStopGate is not null) await startStopGate.WaitAsync(ct);
             var stoppedBeforeStart = false;
+            AutoCommitBaseline? autoCommitBaseline = null;
             (CliExecution? execution, string? cliError) startResult = default;
             try
             {
                 stoppedBeforeStart = localAuthorityTaskKey is not null
                     && _localRunClaims?.StopRequested(localAuthorityTaskKey) == true;
                 if (!stoppedBeforeStart)
+                {
+                    if (!isWorktreeRun && !TaskModes.IsReadOnly(info.Mode)
+                        && _git.ResolveRepositoryRoot(Entry) is { } checkout
+                        && WatchPathComparison.PathsEqual(checkout, GitService.ResolveToplevelOrNull(runWorkingDir))
+                        && CommitCandidateGate.ReadDirtyPaths(checkout) is { } dirty)
+                    {
+                        autoCommitBaseline = new(checkout, dirty.Select(entry => entry.Path).ToArray());
+                    }
+                    using var modelAttribution = ModelInvocationPublisher.Attribute(new(
+                        TaskModes.IsReadOnly(info.Mode) ? "research" : "coding", null, info.ProjectName, jobId,
+                        Guid.NewGuid().ToString("N"), plan.TriggerMetadata.TriggeredBy,
+                        plan.PromptTemplate, plan.PromptTemplate is { } template ? _prompts.TryGetEffectiveVersion(template) : null,
+                        SelectionId: admissionPlan.SelectionEventId));
                     startResult = await cli.StartAsync(
                         jobId, GetJobKey(jobId), prompt, runWorkingDir,
                         effSessionToResume, effResumeFlag, runModel, runThinkingLevel,
@@ -3578,6 +3600,7 @@ public class ProjectRunner
                         contextMode: contextMode,
                         environment: activeRunForSpawn?.Preparation?.Environment,
                         ct: ct);
+                }
             }
             finally { startStopGate?.Release(); }
             if (stoppedBeforeStart)
@@ -3676,6 +3699,7 @@ public class ProjectRunner
                 TriggeredBy = plan.TriggerMetadata.TriggeredBy,
                 TriggerReason = plan.TriggerMetadata.TriggerReason,
                 TriggerSource = plan.TriggerMetadata.TriggerSource,
+                ReviewFindingIds = plan.TriggerMetadata.ReviewFindingIds,
                 Cli = cli.CliType,
                 Model = execution.Model ?? runModel,
                 ThinkingLevel = execution.ThinkingLevel ?? runThinkingLevel,
@@ -3702,6 +3726,7 @@ public class ProjectRunner
                 InputSessionId = effSessionToResume,
                 CapturedSessionId = null,
                 Cwd = runWorkingDir,
+                AutoCommitBaseline = autoCommitBaseline,
                 Resumed = effResumeFlag,
                 Reason = admittedSessionReason,
                 HeadShaBefore = headShaBefore,
@@ -3758,6 +3783,16 @@ public class ProjectRunner
                 info.FolderPath,
                 execution.StartedAt,
                 _logger);
+
+            try
+            {
+                if (admissionPlan.CliType == cli.CliType)
+                    _modelSelection?.RecordCodingStart(admissionPlan.SelectionEventId, execution.StartedAt);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "Recording the quota start receipt failed for {JobId}", jobId);
+            }
 
             // Mirror run-start onto the bus. Existing canonical signals
             // (session-events.jsonl + cli-output.log "[taskboard] Started ..."
@@ -3840,12 +3875,18 @@ public class ProjectRunner
         bool explicitlyPinned,
         CancellationToken ct)
     {
-        if (!explicitlyPinned || string.IsNullOrWhiteSpace(model))
+        if (string.IsNullOrWhiteSpace(model))
+            return ModelPinAdmissionDecision.Allowed;
+
+        var isCodex = string.Equals(cli.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase);
+        var isVersionGatedClaude = string.Equals(cli.CliType, CliTypes.Claude, StringComparison.OrdinalIgnoreCase)
+            && ClaudeCliRelease.MinimumVersionForModel(model) is not null;
+        if (!explicitlyPinned && !isVersionGatedClaude)
             return ModelPinAdmissionDecision.Allowed;
 
         var probe = cli.TestCliPath();
         IReadOnlyCollection<string>? supportedModels = null;
-        if (string.Equals(cli.CliType, CliTypes.Codex, StringComparison.OrdinalIgnoreCase))
+        if (isCodex || isVersionGatedClaude)
         {
             try
             {
@@ -3855,11 +3896,8 @@ public class ProjectRunner
                     .Select(item => item.Id)
                     .ToArray();
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ct.IsCancellationRequested)
             {
-                // Discovery failures are already visible through the catalogue
-                // source. Fail open here and let post-run observation catch a
-                // provider substitution rather than falsely rejecting a pin.
                 SilentCatch.Note(ex, "ProjectRunner: model catalogue unavailable during pin admission");
             }
         }
@@ -4715,6 +4753,9 @@ public class ProjectRunner
         var bootPrompt = BuildOrchestratorBootPrompt(modelId);
 
         _logger.LogInformation("[orchestrator] booting session for {Project} on {Model}", ProjectName, modelId);
+        using var attribution = ModelInvocationPublisher.Attribute(new("orchestrator-session", null, ProjectName,
+            null, Guid.NewGuid().ToString("N"), ManifestId: ProjectBootTemplate,
+            ManifestRevision: _prompts.TryGetEffectiveVersion(ProjectBootTemplate)));
         var result = await _orchestratorRunner.DecideAsync(bootPrompt, modelId, Entry.RootPath, ct);
         if (!result.Success || string.IsNullOrWhiteSpace(result.CapturedSessionId))
         {
@@ -4850,7 +4891,8 @@ public class ProjectRunner
     /// errors), accept the NeedsInput state and notify the user via the
     /// chat - the same fallback the manual path uses.
     /// </summary>
-    private async Task RunOrchestratorDecisionAsync(TaskInfo info, string jobId, AgentOutcome outcome)
+    private async Task RunOrchestratorDecisionAsync(
+        TaskInfo info, string jobId, AgentOutcome outcome, IReadOnlyList<CliOutputLine> output)
     {
         try
         {
@@ -4918,10 +4960,9 @@ public class ProjectRunner
 
             var promptPath = Path.Combine(info.FolderPath, "prompt.md");
             var promptText = DeliveryFailureEvidence.Append(info.FolderPath, ReadPromptText(promptPath));
-            var lastAgentText = outcome.Summary ?? "(no agent summary captured)";
             var attachmentsList = BuildAttachmentsList(info.FolderPath);
 
-            var orchestratorPrompt = BuildOrchestratorPrompt(_prompts, info, promptText, lastAgentText, attachmentsList);
+            var orchestratorPrompt = BuildOrchestratorPrompt(_prompts, info, promptText, outcome, output, attachmentsList);
             // AGT-1812: project override -> workspace default; null keeps the
             // existing session-model / platform-default fallback chain below.
             var modelOverride = _orchestratorDefaults?.ResolveModelOverride(info.ProjectName)
@@ -4938,10 +4979,12 @@ public class ProjectRunner
                 "[orchestrator] auto-deciding for {JobId} on model {Model} (session={SessionId})",
                 jobId, modelToUse, session?.SessionId ?? "<one-shot>");
 
+            using var attribution = ModelInvocationPublisher.Attribute(new("orchestrator-decision", null,
+                info.ProjectName, jobId, Guid.NewGuid().ToString("N"), Mode: "live"));
             OrchestratorDecisionResult result;
             if (session != null && !string.IsNullOrWhiteSpace(session.SessionId))
             {
-                var resumePrompt = BuildOrchestratorResumePrompt(_prompts, info, lastAgentText, attachmentsList);
+                var resumePrompt = BuildOrchestratorResumePrompt(_prompts, info, outcome, output, attachmentsList);
                 // Rejection-recovery lives on the runner (ResumeWithFallbackAsync)
                 // so the per-job and global-chat orchestrator paths cannot drift
                 // apart again - see docs/system/contracts/code-patterns.md "orchestrator-resume-with-fallback".
@@ -5200,6 +5243,33 @@ public class ProjectRunner
         }
     }
 
+    internal static string BuildOrchestratorResumePrompt(
+        RuntimePromptService prompts, TaskInfo info, AgentOutcome outcome,
+        IReadOnlyList<CliOutputLine> output, string attachmentsList)
+        => BuildOrchestratorResumePrompt(
+            prompts, info, GetOrchestratorAssistantMessage(outcome, output), attachmentsList, outcome.Summary);
+
+    internal static string BuildOrchestratorPrompt(
+        RuntimePromptService prompts, TaskInfo info, string promptText, AgentOutcome outcome,
+        IReadOnlyList<CliOutputLine> output, string attachmentsList)
+        => BuildOrchestratorPrompt(
+            prompts, info, promptText, GetOrchestratorAssistantMessage(outcome, output), attachmentsList, outcome.Summary);
+
+    private static string? GetOrchestratorAssistantMessage(AgentOutcome outcome, IReadOnlyList<CliOutputLine> output)
+        => string.IsNullOrWhiteSpace(outcome.NeedsInputMessage)
+            ? AgentOutcomeAnalyzer.ExtractFinalAssistantMessage(output)
+            : outcome.NeedsInputMessage;
+
+    private static string FormatOrchestratorAssistantMessage(string? text)
+        => string.IsNullOrWhiteSpace(text)
+            ? "No assistant question was captured for this run."
+            : "> " + text.ReplaceLineEndings("\n").Replace("\n", "\n> ", StringComparison.Ordinal);
+
+    private static string FormatOrchestratorClassifierSummary(string? summary)
+        => string.IsNullOrWhiteSpace(summary)
+            ? "(none recorded)"
+            : summary.ReplaceLineEndings(" ");
+
     /// <summary>
     /// Tighter prompt for an orchestrator session that already has the
     /// project's boot context loaded. We only re-send the current
@@ -5212,7 +5282,9 @@ public class ProjectRunner
     /// context lives in an image.
     /// </para>
     /// </summary>
-    internal static string BuildOrchestratorResumePrompt(RuntimePromptService prompts, TaskInfo info, string lastAgentText, string attachmentsList)
+    internal static string BuildOrchestratorResumePrompt(
+        RuntimePromptService prompts, TaskInfo info, string? lastAgentText, string attachmentsList,
+        string? classifierSummary = null)
     {
         var attachmentsBlock = AttachmentsHasFiles(attachmentsList)
             ? "\n\n" + prompts.Render(DecisionAttachmentsResumeTemplate, new Dictionary<string, string?>
@@ -5223,7 +5295,8 @@ public class ProjectRunner
             ["task_title"] = info.Title,
             ["task_id"] = info.Id,
             ["attachments_block"] = attachmentsBlock,
-            ["last_agent_text"] = lastAgentText,
+            ["last_agent_text"] = FormatOrchestratorAssistantMessage(lastAgentText),
+            ["classifier_summary"] = FormatOrchestratorClassifierSummary(classifierSummary),
         }).TrimEnd('\r', '\n');
     }
 
@@ -5242,7 +5315,9 @@ public class ProjectRunner
     /// context lives in an image.
     /// </para>
     /// </summary>
-    internal static string BuildOrchestratorPrompt(RuntimePromptService prompts, TaskInfo info, string promptText, string lastAgentText, string attachmentsList)
+    internal static string BuildOrchestratorPrompt(
+        RuntimePromptService prompts, TaskInfo info, string promptText, string? lastAgentText,
+        string attachmentsList, string? classifierSummary = null)
     {
         var attachmentsBlock = AttachmentsHasFiles(attachmentsList)
             ? "\n\n" + prompts.Render(DecisionAttachmentsOneshotTemplate, new Dictionary<string, string?>
@@ -5254,7 +5329,8 @@ public class ProjectRunner
             ["task_title"] = info.Title,
             ["task_description"] = string.IsNullOrWhiteSpace(promptText) ? "(empty)" : promptText,
             ["attachments_block"] = attachmentsBlock,
-            ["last_agent_text"] = lastAgentText,
+            ["last_agent_text"] = FormatOrchestratorAssistantMessage(lastAgentText),
+            ["classifier_summary"] = FormatOrchestratorClassifierSummary(classifierSummary),
         }).TrimEnd('\r', '\n');
     }
 
@@ -5321,7 +5397,8 @@ public class ProjectRunner
     /// </summary>
     private TaskInfo ApplyAutoModelMigration(TaskInfo info)
     {
-        if (_modelMigrationCatalog == null) return info;
+        if (_modelMigrationCatalog == null || info.PinMode is "hard" or "strict"
+            || CodexRoutingPolicy.IsSupersededSolPreference(info.Model)) return info;
 
         var autoApplyEnabled = _orchestratorDefaults?.WorkspaceForProject(ProjectName).AutoApplyModelMigrations ?? true;
         var migration = AgentStudio.Pipeline.ModelMigrationPolicy.DecideAutoMigration(
@@ -7182,7 +7259,7 @@ public class ProjectRunner
             if (LocalStopRequested(jobId)) return;
             if (ShouldHandleNeedsInputUnattended(outcome.Kind, capturedIntent, _mode, activeInfo))
             {
-                _ = Task.Run(() => RunOrchestratorDecisionAsync(activeInfo!, jobId, outcome));
+                _ = Task.Run(() => RunOrchestratorDecisionAsync(activeInfo!, jobId, outcome, liveOutputSnapshot));
                 return;
             }
 
@@ -7227,10 +7304,10 @@ public class ProjectRunner
                     // summary-side failure retries only this application step;
                     // bounded exhaustion records Degraded and still permits the
                     // completed core run to enter review.
-                    await _summaryService.FinalizeAsync(
-                        activeInfo,
-                        terminalOutcome,
-                        CancellationToken.None);
+                    if (_resultFinalization is not null)
+                        await _resultFinalization.FinalizeLocalAsync(activeInfo, terminalOutcome);
+                    else
+                        await _summaryService.FinalizeAsync(activeInfo, terminalOutcome);
                 }
                 if (LocalStopRequested(jobId)) return;
                 // Drop a completion marker BEFORE the move so a crash between
@@ -8140,7 +8217,7 @@ public class ProjectRunner
         var modelResolution = AgentStudio.Pipeline.PipelineStepConfigResolver.ResolveModelWithSource(
             settings,
             AgentStudio.Pipeline.PipelineCatalogue.AbortReviewStep,
-            runtimeDefault: AgentStudio.Pipeline.PipelineStepModelDefaults.SupportModel);
+            runtimeDefault: AgentStudio.Pipeline.PipelineStepModelDefaults.QualityModel);
         var model = modelResolution.Model;
         var reviewCliType = AgentStudio.Pipeline.PipelineStepConfigResolver.ResolveCliType(
             settings,
@@ -8151,7 +8228,7 @@ public class ProjectRunner
             AgentStudio.Pipeline.PipelineCatalogue.AbortReviewStep,
             reviewCliType,
             model,
-            AgentStudio.Pipeline.PipelineStepModelDefaults.SupportThinkingLevel);
+            AgentStudio.Pipeline.PipelineStepModelDefaults.QualityThinkingLevel);
 
         var phase = _phaseByJob.TryGetValue(jobKey, out var snap) ? snap.Phase.ToString() : RunPhase.Unknown.ToString();
         var request = new PostAbortReviewRequest(
@@ -8828,9 +8905,12 @@ public class ProjectRunner
                 DeliveryFailureEvidence.Append(info.FolderPath, plan.PromptOverride), runWorkingDir, worktreeCheckout);
             if (dossierFraming.Length > 0)
                 rewrittenOverride = rewrittenOverride.TrimEnd() + "\n\n" + dossierFraming;
-            return IsWorktreePath(runWorkingDir)
-                ? BuildWorktreeContainmentNotice(runWorkingDir, worktreeCheckout) + rewrittenOverride
-                : rewrittenOverride;
+            var containment = IsWorktreePath(runWorkingDir)
+                ? BuildWorktreeContainmentNotice(runWorkingDir, worktreeCheckout)
+                : "";
+            return info.Summary is not null && TaskSummaryText.StartsWithSection(rewrittenOverride)
+                ? rewrittenOverride.TrimEnd() + (containment.Length == 0 ? "" : "\n\n" + containment)
+                : TaskSummaryText.PrependToLaunch(containment + rewrittenOverride, info.Summary);
         }
         if (string.IsNullOrWhiteSpace(plan.PromptTemplate))
             throw new InvalidOperationException("Run plan has neither a prompt template nor a prompt override.");
@@ -8839,6 +8919,13 @@ public class ProjectRunner
         var repositoryPath = string.IsNullOrWhiteSpace(Entry.RepositoryPath) ? Entry.RootPath : Entry.RepositoryPath;
         var effectiveRepositoryPath = IsWorktreePath(runWorkingDir) ? worktreeCheckout : repositoryPath;
         var promptText = DeliveryFailureEvidence.Append(info.FolderPath, ReadPromptText(promptPath));
+        // Transition cards already carry an authored summary. Keep that brief at
+        // the start of the actual launch, ahead of the generated title and framing.
+        var authoredSummaryBrief = info.Summary is not null && TaskSummaryText.StartsWithSection(promptText)
+            ? RewriteMainCheckoutPathsForRun(promptText, runWorkingDir, worktreeCheckout)
+            : null;
+        if (authoredSummaryBrief is not null)
+            promptText = "";
         if (ShouldForegroundIntakeEnrichment(plan) && preparedPromptEnrichment is null)
             promptText = PrependIntakeEnrichment(info.FolderPath, promptText);
 
@@ -8865,9 +8952,11 @@ public class ProjectRunner
             values,
             new PromptCallContext(info.ProjectName, "core", info.Model));
         rendered = RewriteMainCheckoutPathsForRun(rendered, runWorkingDir, worktreeCheckout);
-        return IsWorktreePath(runWorkingDir)
-            ? BuildWorktreeContainmentNotice(runWorkingDir, worktreeCheckout) + rendered
-            : rendered;
+        if (IsWorktreePath(runWorkingDir))
+            rendered = BuildWorktreeContainmentNotice(runWorkingDir, worktreeCheckout) + rendered;
+        return authoredSummaryBrief is not null
+            ? authoredSummaryBrief.TrimStart().TrimEnd() + "\n\n" + rendered
+            : TaskSummaryText.PrependToLaunch(rendered, info.Summary);
     }
 
     internal static RunPlan BuildReissueChangePlan(
@@ -8906,7 +8995,10 @@ public class ProjectRunner
                     : RunTriggers.ReviewFinding,
                 "pipeline",
                 decision.Note ?? "Review findings require another coding run.",
-                ReviewTriggerSource(decision.FollowUpText)),
+                ReviewTriggerSource(decision.FollowUpText))
+            {
+                ReviewFindingIds = AgentStudio.TaskServer.Contracts.ReviewFindingRoundPrompt.RoutedFindingIds(decision.FollowUpText),
+            },
             ReissuePromptAssignment = assignment,
         };
     }

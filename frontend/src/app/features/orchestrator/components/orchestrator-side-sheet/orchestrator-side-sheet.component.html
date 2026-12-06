@@ -25,6 +25,7 @@
     [active]="sending() || activeRun() !== null"
     (actionsToggle)="toggleContextActions()"
     (chatsPanelRequest)="openChatsPanel()" />
+  <app-assignment-panel />
 
   @if (contextKind() === 'task' && effectiveJobKey(); as taskKey) {
     <div class="sheet__task-context-note"

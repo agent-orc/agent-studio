@@ -112,12 +112,6 @@ public sealed partial class BuildTestGateRunner
         return new GateShardLanes(1 + borrowed.Count, borrowed);
     }
 
-    private static IReadOnlyList<ProjectTestSuite> ShardSuites(string repositoryPath)
-    {
-        var read = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
-        return read.IsValid && read.Definition is { } definition ? definition.TestSuites : [];
-    }
-
     /// <summary>
     /// The shard plan of <paramref name="command"/>, or null when the step is
     /// not one of the project's declared suites, not a single <c>dotnet test</c>
@@ -208,7 +202,8 @@ public sealed partial class BuildTestGateRunner
                         workingDirectory, budget, gateClock, projectPreparation, quarantine, quarantineDay, ct)
                         .ConfigureAwait(false);
                     runs[shard.Index] = run;
-                    if (run.Evidence.Outcome == GateShardOutcomes.Failed) Interlocked.Exchange(ref red, 1);
+                    if (run.Evidence.Outcome == GateShardOutcomes.Failed || run.Processes.Any(process => process.OomKilled))
+                        Interlocked.Exchange(ref red, 1);
                 }
             }
 
@@ -231,7 +226,8 @@ public sealed partial class BuildTestGateRunner
                 [], new RingOutput(1), [], [], new Dictionary<string, double>(StringComparer.Ordinal));
         var completed = runs.Where(run => run is not null).Select(run => run!).OrderBy(run => run.Evidence.Index).ToArray();
         var shards = completed.Select(run => run.Evidence).ToArray();
-        var kind = GateShardVerdictPolicy.MergeShards(shards);
+        var kind = completed.Any(run => run.Processes.Any(process => process.OomKilled))
+            ? BuildTestGateFailureKind.Environment : GateShardVerdictPolicy.MergeShards(shards);
         stepClock.Stop();
 
         foreach (var run in completed)
@@ -301,7 +297,8 @@ public sealed partial class BuildTestGateRunner
             ShardCompletedGraceForTesting ?? GateShardHangPolicy.CompletedGrace);
         var process = await RunShellAsync(
             workingDirectory, GateShardCommand.ShardInvocation(planned.Command, settings), command.Shell,
-            budget, gateClock.Elapsed, shardOutput, ct, TestShardPhase, projectPreparation, watch).ConfigureAwait(false);
+            budget, gateClock.Elapsed, shardOutput, ct, TestShardPhase, projectPreparation, watch, command,
+            shardMeasurementCommand: command.Command).ConfigureAwait(false);
         var processes = new List<BuildTestGateProcessEvidence> { process };
         var report = process.TestReport;
         var processOutput = $"{process.StandardOutput}\n{process.StandardError}";
@@ -392,8 +389,12 @@ public sealed partial class BuildTestGateRunner
 
         var rerun = await RunShellAsync(
             workingDirectory, decision.Command!, command.Shell, budget, gateClock.Elapsed, shardOutput, ct,
-            FlakyRerunPhase, projectPreparation).ConfigureAwait(false);
+            FlakyRerunPhase, projectPreparation, verification: command, useMeasurement: false,
+            shardMeasurementCommand: command.Command).ConfigureAwait(false);
         processes.Add(rerun);
+        if (rerun.OomKilled)
+            return Infrastructure(BuildTestGateFailureKind.Environment, GateEnvironmentKinds.OomKilled,
+                FailureReason(rerun.Command, rerun));
         var rerunPassed = GateShardRunChecks.RerunConfirmed(
             CompletedNormally(rerun) && rerun.ExitCode == 0, rerun.TestReport,
             $"{rerun.StandardOutput}\n{rerun.StandardError}", decision.FailedTests.Count);
@@ -440,7 +441,8 @@ public sealed partial class BuildTestGateRunner
         var lead = runs.FirstOrDefault(run => run.Evidence.Hang is not null)
             ?? runs.FirstOrDefault(run => run.Evidence.Outcome == GateShardOutcomes.Failed)
             ?? runs.FirstOrDefault(run => run.Evidence.Outcome == GateShardOutcomes.Infrastructure);
-        var leadProcess = lead?.Processes.FirstOrDefault();
+        var oomProcess = runs.SelectMany(run => run.Processes).FirstOrDefault(process => process.OomKilled);
+        var leadProcess = oomProcess ?? lead?.Processes.FirstOrDefault();
         var red = runs.Where(run => run.Evidence.Outcome is GateShardOutcomes.Failed or GateShardOutcomes.Infrastructure)
             .SelectMany(run => run.Processes.Take(1))
             .ToArray();
@@ -448,7 +450,7 @@ public sealed partial class BuildTestGateRunner
         return new BuildTestGateProcessEvidence
         {
             Phase = "verification",
-            Command = command.Command,
+            Command = oomProcess?.Command ?? command.Command,
             FileName = "test-shards",
             Arguments = [],
             WorkingDirectory = workingDirectory,
@@ -459,6 +461,7 @@ public sealed partial class BuildTestGateRunner
                        || kind == BuildTestGateFailureKind.Timeout && leadProcess?.TimedOut == true,
             Cancelled = kind == BuildTestGateFailureKind.Cancellation && leadProcess?.Cancelled == true,
             LaunchError = kind == BuildTestGateFailureKind.ProcessLaunch ? leadProcess?.LaunchError : null,
+            AdmissionError = kind == BuildTestGateFailureKind.StageCapacity ? leadProcess?.AdmissionError : null,
             TerminationSignal = kind == BuildTestGateFailureKind.None ? null : leadProcess?.TerminationSignal,
             ViolatedBudget = kind == BuildTestGateFailureKind.None ? null : leadProcess?.ViolatedBudget,
             StandardOutput = string.Join('\n', red.Select(process => process.StandardOutput)),

@@ -75,8 +75,9 @@ public sealed class PersonaSchedulingTests : IDisposable
 
         var all = descriptors.Select(Activate).ToArray();
         var triggers = all.ToDictionary(a => a.PersonaId,
-            a => (IReadOnlyList<PersonaTrigger>)[new(Now, PersonaSchedulingService.ManualRunTrigger,
-                "manual:" + a.PersonaId)]);
+            a => (IReadOnlyList<PersonaTrigger>)[new(Now,
+                FleetOperatorPolicy.Is(a) ? FleetOperatorPolicy.DiagnosisTrigger : PersonaSchedulingService.ManualRunTrigger,
+                "fixture:" + a.PersonaId)]);
         var refused = store.Sweep("main", Now, null, all, triggers, _ => Open);
         Assert.Equal(all.Length, refused.Count);
         Assert.All(refused, r => Assert.Equal("allowances-exceed-pool", r.Reason));

@@ -23,6 +23,118 @@ namespace AgentStudio.Tests;
 /// </summary>
 public class TaskRunnerPlanTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrchestratorDecisionPrompt_QuotesPreservedQuestionSeparatelyFromClassifier(bool resume)
+    {
+        const string question = "Which target should I update?\nA) Staging\nB) Production";
+        var output = DecisionOutput(
+            ("stdout", question),
+            ("stdout", "[[TASK_NEEDS_INPUT:clarify-target]]"),
+            ("system", "Runner process exited."));
+        var outcome = AgentOutcomeAnalyzer.Analyze(output, "completed", 20);
+        Assert.Equal(AgentOutcomeKind.NeedsInput, outcome.Kind);
+        Assert.Equal(question, outcome.NeedsInputMessage);
+
+        var prompt = RenderDecisionPrompt(resume, outcome, output);
+
+        Assert.Contains("> Which target should I update?\n> A) Staging\n> B) Production", prompt);
+        Assert.Contains("Runner classifier summary (diagnostic metadata)\n" + outcome.Summary, prompt);
+        Assert.DoesNotContain("> " + outcome.Summary, prompt);
+        Assert.DoesNotContain("Runner process exited.", prompt);
+    }
+
+    [Theory]
+    [InlineData(false, "[TASK_NEEDS_INPUT:choose-target]")]
+    [InlineData(true, "[TASK_NEEDS_INPUT:choose-target]")]
+    [InlineData(false, null)]
+    [InlineData(true, null)]
+    public void OrchestratorDecisionPrompt_UsesFinalAssistantMessageAsFallback(bool resume, string? sentinel)
+    {
+        var output = DecisionOutput(
+            ("stdout", "I can use either target."),
+            ("stdout", "Which target should I update?"),
+            ("stdout", sentinel ?? ""),
+            ("user", "Echoed user text."),
+            ("stderr", "Provider diagnostics."));
+        var outcome = AgentOutcomeAnalyzer.Analyze(output, "completed", 20);
+        Assert.Equal(AgentOutcomeKind.NeedsInput, outcome.Kind);
+        Assert.Null(outcome.NeedsInputMessage);
+
+        var prompt = RenderDecisionPrompt(resume, outcome, output);
+
+        Assert.Contains("> I can use either target.\n> Which target should I update?", prompt);
+        Assert.DoesNotContain("> " + outcome.Summary, prompt);
+        Assert.DoesNotContain("[TASK_NEEDS_INPUT:choose-target]", prompt);
+        Assert.DoesNotContain("Echoed user text.", prompt);
+        Assert.DoesNotContain("Provider diagnostics.", prompt);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrchestratorDecisionPrompt_ReportsMissingQuestionWithoutQuotingOlderEvidence(bool resume)
+    {
+        var output = DecisionOutput(
+            ("stdout", "Should I update the test target?"),
+            ("stdout", "[[TASK_DONE]]"),
+            ("user", "Use staging."),
+            ("stdout", "[[TASK_NEEDS_INPUT:clarify-target]]"));
+        var outcome = AgentOutcomeAnalyzer.Analyze(output, "completed", 20);
+        Assert.Equal(AgentOutcomeKind.NeedsInput, outcome.Kind);
+        Assert.Null(outcome.NeedsInputMessage);
+
+        var prompt = RenderDecisionPrompt(resume, outcome, output);
+
+        Assert.Contains("No assistant question was captured for this run.", prompt);
+        Assert.Contains("Runner classifier summary (diagnostic metadata)\n" + outcome.Summary, prompt);
+        Assert.DoesNotContain("> " + outcome.Summary, prompt);
+        Assert.DoesNotContain("test target?", prompt);
+        Assert.DoesNotContain("Use staging.", prompt);
+    }
+
+    [Fact]
+    public void OrchestratorDecisionPrompt_BoundsFallbackTextWithoutSplittingUnicode()
+    {
+        const string question = "Which target should I update? ";
+        var output = DecisionOutput(("stdout", question + string.Concat(Enumerable.Repeat("🙂", 5_000))));
+        var outcome = AgentOutcomeAnalyzer.Analyze(output, "completed", 20);
+        Assert.Equal(AgentOutcomeKind.NeedsInput, outcome.Kind);
+
+        var prompt = RenderDecisionPrompt(resume: false, outcome, output);
+        var quote = Assert.Single(prompt.Split('\n').Where(line => line.StartsWith("> ", StringComparison.Ordinal)));
+        var text = quote[2..];
+
+        Assert.StartsWith(question, text);
+        Assert.True(new System.Text.UTF8Encoding(false, throwOnInvalidBytes: true).GetByteCount(text)
+            <= AgentOutcomeAnalyzer.MaxNeedsInputMessageBytes);
+    }
+
+    private static CliOutputLine[] DecisionOutput(params (string Stream, string Text)[] lines)
+        => lines.Select(line => new CliOutputLine { Stream = line.Stream, Text = line.Text }).ToArray();
+
+    private static string RenderDecisionPrompt(bool resume, AgentOutcome outcome, CliOutputLine[] output)
+    {
+        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        while (root is not null && !Directory.Exists(Path.Combine(root.FullName, "prompts", "runtime")))
+            root = root.Parent;
+        Assert.NotNull(root);
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["PromptTemplates:RuntimePath"] = Path.Combine(root.FullName, "prompts", "runtime")
+            })
+            .Build();
+        var prompts = new RuntimePromptService(config,
+            Microsoft.Extensions.Logging.Abstractions.NullLogger<RuntimePromptService>.Instance);
+        var task = new TaskInfo { Id = "clarify-target", Title = "Update deployment", ProjectName = "demo" };
+
+        return resume
+            ? ProjectRunner.BuildOrchestratorResumePrompt(prompts, task, outcome, output, "(none)")
+            : ProjectRunner.BuildOrchestratorPrompt(prompts, task, "Update the deployment.", outcome, output, "(none)");
+    }
+
     // Claude's compat predicate: only true 8-4-4-4-12 UUIDs are accepted.
     // Anything else (placeholder slug, foreign-CLI handle, garbage) is rejected.
     private static readonly System.Text.RegularExpressions.Regex UuidRegex =

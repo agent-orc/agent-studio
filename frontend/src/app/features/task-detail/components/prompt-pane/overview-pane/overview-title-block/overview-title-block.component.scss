@@ -1,4 +1,5 @@
 @use '../../../../../../../styles/lane-tone';
+@use '../../../../../../../styles/mixins' as m;
 
 // The hero block sits inside the Overview pane's flex column, so the host has to
 // fill it the way the plain <section> it replaced did.
@@ -72,8 +73,9 @@
 }
 
 .ov-title {
-  margin: 0;
-  font-size: var(--studio-compat-type-99);
+  margin: var(--studio-spacing-0);
+  font-size: var(--studio-inspector-title);
+  font-family: var(--font-display, var(--font-ui));
   font-weight: 600;
   line-height: 1.3;
   color: var(--studio-fg-strong);
@@ -86,7 +88,7 @@
   outline: none;
 
   &:focus-visible {
-    box-shadow: 0 0 0 2px var(--studio-accent);
+    box-shadow: var(--studio-title-focus-ring);
     border-radius: var(--studio-compat-radius-6);
   }
 
@@ -124,9 +126,10 @@
 
 .ov-title-input {
   width: 100%;
-  margin: 0;
+  margin: var(--studio-spacing-0);
   font-family: inherit;
-  font-size: var(--studio-compat-type-99);
+  font-size: var(--studio-inspector-title);
+  font-family: var(--font-display, var(--font-ui));
   font-weight: 600;
   line-height: 1.3;
   color: var(--studio-fg-strong);
@@ -215,4 +218,56 @@
   font-weight: 500;
   background: var(--studio-bg-hover);
   color: var(--studio-fg-dim);
+}
+
+.ov-summary {
+  display: grid;
+  gap: var(--studio-spacing-2);
+
+  textarea {
+    width: 100%;
+    padding: var(--studio-spacing-2);
+    resize: vertical;
+    font: inherit;
+    color: var(--studio-fg);
+    background: var(--studio-bg-editor);
+    border: 1px solid var(--studio-border);
+    border-radius: var(--studio-radius-sm);
+  }
+}
+
+.ov-summary__text {
+  margin: var(--studio-spacing-2) 0 0;
+  color: var(--studio-fg-strong);
+  font-size: var(--studio-font-size-md);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.ov-summary__edit {
+  align-self: flex-start;
+}
+
+.ov-summary__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--studio-spacing-2);
+}
+
+.ov-brief__heading {
+  margin: 0;
+  font-size: var(--studio-font-size-sm);
+}
+
+.ov-brief__control {
+  @include m.disclosure-control;
+  width: 100%;
+}
+
+.ov-brief cac-markdown {
+  display: block;
+  max-block-size: min(45vh, 24rem);
+  overflow: auto;
+  overflow-wrap: anywhere;
 }

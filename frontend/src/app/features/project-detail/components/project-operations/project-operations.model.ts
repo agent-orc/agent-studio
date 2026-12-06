@@ -60,3 +60,12 @@ export function ratio(used: number | null, reserved: number | null, unit: string
   if (used === null) return 'No data';
   return reserved === null ? metric(used, unit) : `${metric(used, unit)} / ${metric(reserved, unit)}`;
 }
+
+export interface IntegrationConflictReservation {
+  readonly jobId: string;
+  readonly cardKey: string;
+  readonly target: string;
+  readonly sinceUtc: string;
+  readonly paths: readonly string[];
+  readonly heldDeliveries: readonly string[];
+}

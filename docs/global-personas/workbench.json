@@ -1,0 +1,178 @@
+{
+  "schemaVersion": 1,
+  "id": "global-personas",
+  "title": "Global personas",
+  "summary": "Four installation roles retain the AGT-4377 charter. A workspace Steering persona owns the versioned build and gate process of a named project through ordinary cards and measured outcomes.",
+  "entrypoint": "index.html",
+  "status": "decided",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-06T15:46:59Z",
+  "sourceTaskKeys": [
+    "AGT-4377",
+    "AGT-4710"
+  ],
+  "relatedTaskKeys": [
+    "AGT-3958",
+    "AGT-4260",
+    "AGT-4263",
+    "AGT-4269",
+    "AGT-4277",
+    "AGT-4278",
+    "AGT-4279",
+    "AGT-4293",
+    "AGT-4296",
+    "AGT-4304",
+    "AGT-4310",
+    "AGT-4351",
+    "AGT-4352",
+    "AGT-4056",
+    "AGT-4698",
+    "AGT-4706",
+    "AGT-4709"
+  ],
+  "openDecisions": [
+    {
+      "id": "GP-D7",
+      "decisionId": "GP-D7",
+      "title": "Undeclared stage resources",
+      "question": "How should the gate admit older projects without resource declarations?",
+      "options": {
+        "A": "Require declarations before the project can run",
+        "B": "Use exclusive host-memory admission for undeclared stages during migration",
+        "C": "Use a fixed shared reservation for undeclared stages"
+      },
+      "recommended": "B",
+      "recommendation": "B. Use exclusive host-memory admission for undeclared stages during migration",
+      "rationale": "Preserve legacy command resolution and serialize undeclared gate stages on the host. A malformed declaration gets a typed refusal. Migrate known declarations in the same release as the classifier removal.",
+      "status": "open"
+    },
+    {
+      "id": "GP-D8",
+      "decisionId": "GP-D8",
+      "title": "Steering grant",
+      "question": "What authority should the Owner be able to activate for a named project area?",
+      "options": {
+        "A": "Observation and human-authored cards only",
+        "B": "Scoped T1 card creation and steering through the normal pipeline",
+        "C": "Direct writes to project settings or repositories"
+      },
+      "recommended": "B",
+      "recommendation": "B. Scoped T1 card creation and steering through the normal pipeline",
+      "rationale": "Permit scoped card creation and feedback after Owner activation. Enforce path and budget limits, accountable authorship, ordinary gates and the prohibited action boundary.",
+      "status": "open"
+    },
+    {
+      "id": "GP-D9",
+      "decisionId": "GP-D9",
+      "title": "Outcome window",
+      "question": "What evidence should close the first build-process trial?",
+      "options": {
+        "A": "One successful gate",
+        "B": "A canary followed by comparable baseline and trial windows with stop criteria",
+        "C": "A fixed calendar window regardless of sample or coverage"
+      },
+      "recommended": "B",
+      "recommendation": "B. A canary followed by comparable baseline and trial windows with stop criteria",
+      "rationale": "Use adjacent seven-day windows with at least 30 eligible attempts per arm and predeclared regression tolerances. Treat insufficient evidence as inconclusive and contain attributable failures immediately.",
+      "status": "open"
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "steering-stage-resources",
+      "title": "Read gate stage resources from project data",
+      "dependsOn": [],
+      "section": "project-data-boundary",
+      "decisionId": "GP-D7",
+      "promptMarkdown": "Read docs/global-personas/index.html and the active AGENTS.md. Use the named recommendation unless a recorded Owner decision selects another option, and report the choice used. Keep normal delivery, verification and human approval in force. Use GP-D7 B. Extend the existing repository-first project execution definition and build-profile plan with stable stage IDs and typed resource declarations covering memory reservation and an optional per-host cap keyed by project and stage. Reuse shared slot leases for the cap across worker processes. Charge admission wait to the run ceiling and execution to the stage and run ceilings. Unwind partial lease acquisition before waiting. Follow VerifyCommandPlanner, BuildProfileGate, BuildProfileDryRun and BuildProfileContradictionPolicy through local verification and SSH/pull remote gate execution. Resolve and carry the pinned revision and effective stage resources to the gate. Dry-run the same resolution and validate supported stage environment, units, bounds and precedence before launch. Preserve legacy command lists and central profile fallback. Use conservative exclusive host-memory admission for undeclared gated stages. Refuse invalid declarations with typed evidence and refuse or bound the wait for declarations that do not fit an eligible host.\n\nMove AGT-4698\u0027s build reservation (16 GiB), build environment (GOMEMLIMIT=8GiB), test startup reservation (16 GiB), measured test floor (4 GiB) and peak margin (25%) into the project\u0027s repository build profile. Declare the suite-to-shard measurement grouping there. Remove Angular/npm command classification and hard-coded Go environment injection from GateHostMemory and BuildTestGateRunner. Keep cgroup/host capacity, generic host headroom, cross-worker memory leases via MachineGateSlots, process-tree RSS via GateProcessResources, cancellation, gate ceilings and generic OOM handling. Use revision-compatible project and stage/group measurement keys. Keep the existing replay authority and sanitized launch environment. Record effective reservation, admission delay, duration, peak RSS, budget and typed outcome with revision and stage identifiers.\n\nDeliver migration and consumer together. Prove a non-Angular project works with the same contract. Cover declared, absent, malformed and impossible requests, consistent revision and declaration resolution across the local and remote paths, a cross-worker stage cap, duplicates, cancellation and lease release on failed launch, and replay using the same pinned revision. Run focused build-profile/gate tests and both transition boundary guards if touched. Keep the generic cap at its declared or legacy behavior. The frontend cap value and fail-fast changes belong to the pilot slice.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "steering-stage-resources",
+        "criteria": [
+          "An effective pinned declaration reaches gate admission and launch, and dry run and execution agree on the declaration.",
+          "The project repository holds all four AGT-4698 constants, plus measured margin and grouping. The shared admission path works for a second toolchain.",
+          "Legacy, malformed and oversized inputs and concurrent/cancelled leases have the specified outcomes. Two workers respect a declared stage cap with other stages still eligible under host capacity."
+        ]
+      }
+    },
+    {
+      "id": "steering-role",
+      "title": "Register the Steering persona and scoped grants",
+      "dependsOn": [
+        "steering-stage-resources"
+      ],
+      "section": "steering-safety",
+      "decisionId": "GP-D8",
+      "promptMarkdown": "Read docs/global-personas/index.html and the active AGENTS.md. Use the named recommendation unless a recorded Owner decision selects another option, and report the choice used. Keep normal delivery, verification and human approval in force. Use GP-D8 B. Add steering.persona.json, steering.role.v1.json and steering.grants.v1.json under backend/Policies/personas and register the revisions and role in the existing catalogue and capability admission. Bind the persona to a workspace identity and named project/build area with approved paths, evidence permissions, allowance and current revisions. Grant observation and redacted publication plus conditional T1 card creation and steering in that area after activation. These grants authorize ordinary task APIs only. Define T2 as explicit and expiring and grant none to Steering for this area.\n\nEnforce denial of forbidden writes and of requests involving credentials, access roles, human gates, Owner-only routes, platform code and the public repository. Ship the Owner-only Studio activation preview via the existing workspace persona path with named scope, allowance, evidence and existing single-use step-up. Leave the entry inactive. Include permission checks for wrong workspace/project/path, missing or revoked grants, stop-all and inactive identities. Prove the existing Owner activation path is available in isolated verification, with Playwright evidence if a visible surface changes. The next slice wires case-driven card effects.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "steering-role",
+        "criteria": [
+          "The existing catalogue loads the inactive persona, role and grants with pinned revisions.",
+          "Owner activation preview and authorization work in isolated verification. No live workspace is activated.",
+          "Runtime admission denies scope expansion, forbidden operations and inactive or revoked grants."
+        ]
+      }
+    },
+    {
+      "id": "steering-cards",
+      "title": "Route gate evidence into scoped Steering cards",
+      "dependsOn": [
+        "steering-role"
+      ],
+      "section": "steering-loop",
+      "decisionId": "GP-D8",
+      "promptMarkdown": "Read docs/global-personas/index.html and the active AGENTS.md. Use the named recommendation unless a recorded Owner decision selects another option, and report the choice used. Keep normal delivery, verification and human approval in force. Use GP-D8 B. Reuse scoped persona occurrences and task APIs to map a Fleet operator case and Reliability engineer report to gate-stage and verification receipts produced by steering-stage-resources. Require project, stage, attempt and revision identity and retain unknowns when evidence is unavailable. Use the existing orchestrator admission boundary for new transitions. Implement the authorized case-to-card path with hypothesis, allowed paths, baseline, canary, stop criteria and revert target. Allow bounded updates through existing card feedback/continuation, and let the Dispatcher sequence eligible cards. Recheck identity, scope, authority and revision for each request. Preserve persona authorship and case linkage.\n\nEnforce the authorized diff before review and integration, including deletions and renames. Require human review of indirect effects and retain execution isolation and existing mandatory verifications. Coalesce repeats and allow one active experiment per project area. Reconcile card creation or feedback across restart and duplicate delivery with stable case and occurrence IDs. Retain fleet and reliability read roles. Keep all per-run decisions with the existing platform and delivery roles.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "steering-cards",
+        "criteria": [
+          "A scoped case with real stage evidence creates one linked card through the ordinary entry point and new evidence can steer it.",
+          "Replay and restart do not duplicate cards or feedback. Revocation and out-of-scope diffs prevent effects, including through renames.",
+          "The card reaches normal Dispatcher scheduling, review and gate paths under existing authority."
+        ]
+      }
+    },
+    {
+      "id": "steering-outcomes",
+      "title": "Measure Steering trials and route reverts",
+      "dependsOn": [
+        "steering-cards"
+      ],
+      "section": "steering-loop",
+      "decisionId": "GP-D9",
+      "promptMarkdown": "Read docs/global-personas/index.html and the active AGENTS.md. Use the named recommendation unless a recorded Owner decision selects another option, and report the choice used. Keep normal delivery, verification and human approval in force. Use GP-D9 B. Pin baseline, trial revision, host and stage cohorts, metric denominators, tolerances and stop rules in the experiment receipt. Start the window only on evidence of the deployed declaration. Compare adjacent seven-day windows with at least 30 eligible attempts per arm. Measure failures, timeouts, admissions, peak RSS, duration, red verifications and throughput with coverage. Keep low-coverage and incomparable outcomes inconclusive. Record results with exact evidence.\n\nStop on attributable safety or verification regression and use the same scoped card path to propose a revert of the tested change to the last known green declaration. Reconcile intervening edits and use existing red-tip recovery ownership if normal delivery is blocked. Require the standard reviewed and gated integration and verify the restored revision. Test improvements, regressions, missing and stale evidence, immediate stops and idempotent revert requests. Prepare activation readiness evidence and keep real activation with the Owner.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "steering-outcomes",
+        "criteria": [
+          "Comparable receipts support retain or revert and incomplete evidence remains inconclusive.",
+          "A stop criterion pauses the trial and yields one scoped revert request. A newer human revision cannot be overwritten.",
+          "A revert closes only after the combined delivery and restored-verification receipt matches the restored revision."
+        ]
+      }
+    },
+    {
+      "id": "steering-pilot",
+      "title": "Prepare the frontend gate hardening pilot",
+      "dependsOn": [
+        "steering-outcomes"
+      ],
+      "section": "esbuild-case",
+      "decisionId": "GP-D9",
+      "promptMarkdown": "Read docs/global-personas/index.html and the active AGENTS.md. Use the named recommendation unless a recorded Owner decision selects another option, and report the choice used. Keep normal delivery, verification and human approval in force. Prepare the first build-data pilot for the Owner. Use GP-D9 B and the migrated project declaration. Prepare a proposal that caps the frontend stage at one concurrent instance per gate host across workers while keeping overall capacity admission. Use the generic per-host stage cap from steering-stage-resources. Prepare a separate project-script change for a positive esbuild service-death signal that exits nonzero and preserves the error. Keep ordinary compiler failure and successful build behavior intact. Use fault injection in isolated verification and record the hypothesized effect, exact cohorts and guardrails before the first live comparison. Use the normal reviewed project card path in an authorized workspace repository, or leave a proposal for a separately authorized maintainer where the target is public.\n\nRecord a fixture or canary dry-run showing bounded exit and useful admissions. Prepare the real evidence, named scope and allowance up to the Owner activation click. Do not activate Steering, trigger a live trial or claim a measured improvement from fixture evidence. If later activated, the persona steers the project cards and measures the live outcome under the preceding slice\u0027s contract.",
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "steering-pilot",
+        "criteria": [
+          "A proposed cap and a separate affirmative service-death change have bounded, scoped card briefs and isolated validation.",
+          "Review evidence distinguishes prompt service failure, normal compiler failure, success and generic OOM evidence.",
+          "Owner readiness records the baseline plan, pilot and rollback evidence, with live activation pending."
+        ]
+      }
+    }
+  ],
+  "key": "AGT-W3473",
+  "editedBy": "AGT-4710"
+}

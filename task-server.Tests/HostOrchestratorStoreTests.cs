@@ -1,5 +1,6 @@
 using AgentStudio.TaskServer;
 using AgentStudio.TaskServer.Contracts;
+using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
 using Xunit;
 
@@ -8,10 +9,68 @@ namespace TaskServer.Tests;
 public sealed class HostOrchestratorStoreTests
 {
     [Fact]
-    public async Task Host_report_permit_queue_restart_reconcile_and_post_processing_form_one_fenced_flow()
+    public async Task Work_permit_requires_the_physical_allocation_and_retains_the_original_charge_and_principal()
     {
         using var temp = new TempDirectory();
-        var first = Store(temp.Path);
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var workspace = await store.CreateWorkspaceAsync(new("Workspace"), "test", default);
+        var project = await store.CreateProjectAsync(new(workspace.WorkspaceId, "Project", "TS"), "test", default);
+        var task = await store.CreateTaskAsync(project.ProjectId, new("Task", "Work", "2-ready"), "test", default);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "runner-a", default);
+        await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(store, task.CreatedAt);
+        var profile = new PhysicalReservationProfile(8, 0, ["host-a"]);
+        var capacity = await store.UpdateRuntimeCapacitySettingsAsync("parent", new(2, 80, "balanced", 0, profile),
+            "operator", default);
+        var available = await store.AcceptHostReportAsync("runner-a", Report(1, new HostCapacityDto(2, 2, 0, 0, 2)),
+            "runner-a", default);
+        var permit = Assert.Single(available.AvailableWork);
+        var request = new WorkPermitAcceptRequest(HostOrchestratorContract.Current, "host-a", "instance-a", "runner-a",
+            available.AcceptedSequence, available.PolicyVersion, "accept-once");
+        var stale = await Assert.ThrowsAsync<TaskServerConflictException>(() =>
+            store.AcceptWorkPermitAsync(permit.PermitId, request, "runner-a", default));
+        Assert.Equal("allocation-version-mismatch", stale.Code);
+        request = request with { RuntimeCapacityAppliedVersion = capacity.AllocationVersion };
+        var accepted = await store.AcceptWorkPermitAsync(permit.PermitId, request, "runner-a", default,
+            claimPrincipalId: "coding-principal");
+        Assert.Equal(new PhysicalHostGrant("parent", capacity.AllocationVersion, 4), accepted.PhysicalGrant);
+
+        await store.UpdateRuntimeCapacitySettingsAsync("parent",
+            new(2, 80, "balanced", capacity.Version, profile with { CpuHalfCores = 1, CodingHalfCores = 1 }),
+            "operator", default);
+        var replay = await store.AcceptWorkPermitAsync(permit.PermitId, request, "runner-a", default);
+        Assert.Equal("replayed", replay.Status);
+        Assert.Equal(accepted.Lease, replay.Lease);
+        Assert.Equal(accepted.PhysicalGrant, replay.PhysicalGrant);
+
+        await using var connection = new SqliteConnection(
+            new SqliteConnectionStringBuilder { DataSource = store.DatabasePath, Mode = SqliteOpenMode.ReadOnly }.ToString());
+        await connection.OpenAsync();
+        await using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT coding_host_id, claim_principal_id, reservation_half_cores, reservation_version
+              FROM runs WHERE id = $run;
+            """;
+        command.Parameters.AddWithValue("$run", replay.Run.RunId);
+        await using var reader = await command.ExecuteReaderAsync();
+        Assert.True(await reader.ReadAsync());
+        Assert.Equal("host-a", reader.GetString(0));
+        Assert.Equal("coding-principal", reader.GetString(1));
+        Assert.Equal(4, reader.GetInt32(2));
+        Assert.Equal(capacity.AllocationVersion, reader.GetInt64(3));
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task Host_report_permit_queue_restart_reconcile_and_post_processing_form_one_fenced_flow(
+        bool accountAdmission, bool handoffBeforeRestart)
+    {
+        using var temp = new TempDirectory();
+        var routing = accountAdmission ? new PermitRoutingAuthority() : null;
+        var first = Store(temp.Path, routing);
         await first.InitializeAsync();
         Assert.Contains("host-orchestrator", first.Status().Protocol.Capabilities ?? []);
         var workspace = await first.CreateWorkspaceAsync(new CreateWorkspaceRequest("Workspace"), "test", default);
@@ -31,12 +90,20 @@ public sealed class HostOrchestratorStoreTests
             new UpdateTaskRequest(null, null, "2-ready", task.Version, delta), "test", default);
         await first.RegisterRunnerAsync("runner-a", Runner("instance-a"), "runner-a", default);
         await ModelAcceptanceTestSupport.AcceptRoutedModelsAsync(first, task.CreatedAt);
+        if (routing is not null)
+        {
+            routing.ObservedAt = task.CreatedAt;
+            var digest = ProviderAccountDigest.Create("codex", "permit-fixture");
+            await first.ObserveProviderAccountAsync("runner-a",
+                new("instance-a", "codex", digest, new(digest, "native-cli-store:100")), default);
+        }
 
         var report1 = Report(
             sequence: 1,
             capacity: new HostCapacityDto(2, 2, 0, 0, 2));
         var available = await first.AcceptHostReportAsync("runner-a", report1, "runner-a", default);
         var permit = Assert.Single(available.AvailableWork);
+        await first.SetStatusCommandIntervalAsync(project.ProjectId, new(0), "test", default);
 
         var acceptance = await first.AcceptWorkPermitAsync(
             permit.PermitId,
@@ -51,17 +118,29 @@ public sealed class HostOrchestratorStoreTests
             "runner-a",
             default);
         Assert.Equal("accepted", acceptance.Status);
+        Assert.Equal(0, acceptance.StatusCommandIntervalSeconds);
         Assert.Equal(delta.DeliverySha, acceptance.MechanicalDelta?.DeliverySha);
         Assert.Equal("pending-mechanical-continuation", acceptance.MechanicalFreshRoute?.Reason);
-        Assert.Equal("gpt-5.6-terra", acceptance.MechanicalFreshRoute?.Model);
-        var replay = await first.AcceptWorkPermitAsync(
+        Assert.Equal(CodexRoutingPolicy.StandardModel, acceptance.MechanicalFreshRoute?.Model);
+        await first.SetStatusCommandIntervalAsync(project.ProjectId, new(60), "test", default);
+        var replayStore = Store(temp.Path);
+        await replayStore.InitializeAsync();
+        var replay = await replayStore.AcceptWorkPermitAsync(
             permit.PermitId,
             new WorkPermitAcceptRequest(
                 HostOrchestratorContract.Current, "host-a", "instance-a", "runner-a",
                 available.AcceptedSequence, available.PolicyVersion, "accept-once"),
             "runner-a", default);
+        Assert.Equal("replayed", replay.Status);
+        Assert.Equal(0, replay.StatusCommandIntervalSeconds);
         Assert.Equal(delta.DeliverySha, replay.MechanicalDelta?.DeliverySha);
         Assert.Equal(acceptance.MechanicalFreshRoute, replay.MechanicalFreshRoute);
+        if (accountAdmission)
+        {
+            Assert.True(acceptance.ModelSelection?.RequiresCleanContext);
+            Assert.Equal("codex", acceptance.ModelSelection?.AccountQuota?.Binding.Provider);
+            Assert.Equal(acceptance.ModelSelection?.AccountQuota, replay.ModelSelection?.AccountQuota);
+        }
         Assert.Equal(2, acceptance.PostProcessingPlan.Count);
         var postStep = Assert.Single(
             acceptance.PostProcessingPlan,
@@ -95,6 +174,28 @@ public sealed class HostOrchestratorStoreTests
             default));
         Assert.Equal("host-post-processing-incomplete", incomplete.Code);
 
+        var resultSha = new string('2', 40);
+        var envelope = new ImmutableResultEnvelope(
+            "project",
+            acceptance.Run.RunId,
+            new string('1', 40),
+            resultSha,
+            FencedGitRefs.ImmutableResult(acceptance.Run.RunId, acceptance.Lease.Fence, resultSha),
+            null,
+            new string('3', 64));
+        var envelopeDigest = ResultEnvelopeDigest.Compute(envelope);
+        var handoff = new ResultHandoffRequest(
+            "runner-a",
+            "instance-a",
+            acceptance.Lease.LeaseId,
+            acceptance.Lease.Fence,
+            1,
+            $"handoff:{acceptance.Run.RunId}:{envelopeDigest}",
+            envelopeDigest,
+            envelope);
+        if (handoffBeforeRestart)
+            await first.AcknowledgeResultHandoffAsync(acceptance.Run.RunId, handoff, "runner-a", default);
+
         // Simulate a central process restart while the host process continues.
         var restarted = Store(temp.Path);
         await restarted.InitializeAsync();
@@ -110,21 +211,24 @@ public sealed class HostOrchestratorStoreTests
             work: [runningWork],
             instanceId: "instance-replacement");
         await restarted.AcceptHostReportAsync("runner-a", report3, "runner-a", default);
-        var reconciled = await restarted.ReconcileRunAsync(
-            acceptance.Run.RunId,
-            new RunReconcileRequest(
-                HostOrchestratorContract.Current,
-                "host-a",
-                "instance-replacement",
+        if (!handoffBeforeRestart)
+        {
+            var reconciled = await restarted.ReconcileRunAsync(
+                acceptance.Run.RunId,
+                new RunReconcileRequest(
+                    HostOrchestratorContract.Current,
+                    "host-a",
+                    "instance-replacement",
+                    "runner-a",
+                    acceptance.Lease.LeaseId,
+                    acceptance.Lease.Fence,
+                    3,
+                    LeaseInstanceId: "instance-a"),
                 "runner-a",
-                acceptance.Lease.LeaseId,
-                acceptance.Lease.Fence,
-                3,
-                LeaseInstanceId: "instance-a"),
-            "runner-a",
-            default);
-        Assert.Equal("reconciled", reconciled.Status);
-        Assert.Equal(acceptance.Lease.Fence, reconciled.Lease.Fence);
+                default);
+            Assert.Equal("reconciled", reconciled.Status);
+            Assert.Equal(acceptance.Lease.Fence, reconciled.Lease.Fence);
+        }
 
         await restarted.RegisterRunnerAsync("runner-b", Runner("instance-b", "host-b"), "runner-b", default);
         var duplicate = await restarted.ClaimAsync(new ClaimRequest("runner-b", "instance-b"), "runner-b", default);
@@ -226,31 +330,8 @@ public sealed class HostOrchestratorStoreTests
             "runner-a",
             default);
 
-        var envelope = new ImmutableResultEnvelope(
-            "project",
-            acceptance.Run.RunId,
-            new string('1', 40),
-            new string('2', 40),
-            FencedGitRefs.ImmutableResult(
-                acceptance.Run.RunId,
-                acceptance.Lease.Fence,
-                new string('2', 40)),
-            null,
-            new string('3', 64));
-        var envelopeDigest = ResultEnvelopeDigest.Compute(envelope);
-        await restarted.AcknowledgeResultHandoffAsync(
-            acceptance.Run.RunId,
-            new ResultHandoffRequest(
-                "runner-a",
-                "instance-a",
-                acceptance.Lease.LeaseId,
-                acceptance.Lease.Fence,
-                1,
-                $"handoff:{acceptance.Run.RunId}:{envelopeDigest}",
-                envelopeDigest,
-                envelope),
-            "runner-a",
-            default);
+        if (!handoffBeforeRestart)
+            await restarted.AcknowledgeResultHandoffAsync(acceptance.Run.RunId, handoff, "runner-a", default);
         await restarted.CompleteRunAsync(
             acceptance.Run.RunId,
             new CompleteRunRequest(
@@ -290,7 +371,7 @@ public sealed class HostOrchestratorStoreTests
         var audit = await restarted.ListAuditAsync(0, default);
         Assert.Contains(audit, item => item.Action == "host.report.accepted");
         Assert.Contains(audit, item => item.Action == "work.permit.accepted");
-        Assert.Contains(audit, item => item.Action == "run.reconciled");
+        Assert.Equal(handoffBeforeRestart ? 0 : 1, audit.Count(item => item.Action == "run.reconciled"));
         Assert.Contains(audit, item => item.Action == "post-step.completed");
     }
 
@@ -520,7 +601,26 @@ public sealed class HostOrchestratorStoreTests
         Assert.Equal("project-concurrency-full", fullClaim.PlacementReason);
     }
 
-    private static TaskServerStore Store(string dataDirectory)
+    private sealed class PermitRoutingAuthority : IModelRouteAdmission
+    {
+        public DateTime ObservedAt { get; set; }
+
+        public Task<SelectionResult> SelectAsync(ModelRouteAdmissionRequest request, CancellationToken ct)
+        {
+            Assert.Equal(SelectionPinMode.Hard, request.Request.Pins.Mode);
+            var binding = Assert.Single(request.Request.AccountBindings!);
+            var route = new SelectionRoute(request.Request.Pins.CliType!, request.Request.Pins.Model,
+                request.Request.Pins.ThinkingLevel);
+            return Task.FromResult(new SelectionResult
+            {
+                Outcome = SelectionOutcome.Primary, Route = route, Primary = route,
+                Rule = SelectionRules.Pin, Reason = "Fixture route.",
+                AccountQuota = new(binding, ObservedAt, ObservedAt.AddMinutes(10)),
+            });
+        }
+    }
+
+    private static TaskServerStore Store(string dataDirectory, IModelRouteAdmission? modelRouteAdmission = null)
         => new(
             Options.Create(new TaskServerOptions
             {
@@ -528,7 +628,8 @@ public sealed class HostOrchestratorStoreTests
                 MinimumLeaseSeconds = 30,
                 MaximumLeaseSeconds = 600,
             }),
-            TimeProvider.System);
+            TimeProvider.System, new ApplicationResultFinalizationSummaryGenerator(), null, null,
+            modelRouteAdmission: modelRouteAdmission);
 
     private static RegisterRunnerRequest Runner(string instanceId, string hostId = "host-a")
         => new(

@@ -20,9 +20,8 @@ import {
 import { forkJoin } from 'rxjs';
 import {
   BoardFiltersService, ActiveBoardFiltersComponent,
-  DossierGroupBoardComponent,
   TaskColumnComponent,
-  KanbanFilterSidesheetComponent, TagFiltersComponent, TagChipsComponent,
+  TagFiltersComponent, TagChipsComponent,
   LaneCollapseService,
   TypeFilterOption,
   BoardDragStateService,
@@ -39,7 +38,7 @@ import {
   projectAutoInfo,
   projectRunnerIndicator,
 } from './features/board';
-import { CreateTaskDialogComponent, FiltersDropdownComponent, ProjectTabsComponent } from './features/board/lazy';
+import { CreateTaskDialogComponent, FiltersDropdownComponent, ProjectTabsComponent, DossierGroupBoardComponent, KanbanFilterSidesheetComponent } from './features/board/lazy';
 import { projectRunnerMode } from './features/studio-shell/studio-shell.auto-pickup';
 import {
   TaskDetailComponent,
@@ -103,8 +102,7 @@ import { UpdateBlockModalComponent } from './features/update';
 import { UpdateCenterComponent, UpdateVersionBadgeComponent } from './features/update/lazy';
 import { VerboseDebugHostComponent, type VerboseDebugContext } from './features/verbose-debug/lazy';
 import {
-  StudioShellComponent, TaskDefaultsControlComponent,
-  StudioTabActionsComponent,
+  StudioShellComponent,
   ProjectHubUrlService,
   StudioTabStateService,
   StudioPanelStateService,
@@ -125,7 +123,7 @@ import {
   type TaskInspectorRouteTab,
 } from './features/studio-shell';
 import { ProjectOverlaysComponent, ProjectUrlPreviewTabComponent, WorkbenchTabHostComponent } from './features/project-detail/lazy';
-import { ProjectHubViewComponent, StudioDiffViewComponent, StudioActivityViewComponent } from './features/studio-shell/lazy';
+import { ProjectHubViewComponent, StudioDiffViewComponent, StudioActivityViewComponent, StudioTabActionsComponent, TaskDefaultsControlComponent } from './features/studio-shell/lazy';
 import { TaskService } from './services/task.service';
 import { ClientService } from './services/client.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
@@ -149,6 +147,7 @@ import { TerminalSignInRouteService } from './features/access';
 import { TerminalSignInConfirmComponent } from './features/access/lazy';
 import { PublicDemoBannerComponent } from './components/public-demo-banner/public-demo-banner.component';
 import { UpdateClientService } from './services/update.service';
+import { MagazineOwnerNotificationService } from './features/magazine/magazine-owner-notification.service';
 import { UpdateNotificationBridge } from './services/update-notification-bridge.service';
 import { projectIdentity } from './services/project-identity.util';
 import { displayStateToLaneKey, allowsDragReorder } from './services/lane-sort.util';
@@ -267,6 +266,7 @@ export class App implements OnInit, OnDestroy {
   private readonly orchestratorFeedStore = inject(OrchestratorFeedStore);
   private readonly _completionSound = inject(TaskCompletionSoundService);
   readonly updateClient = inject(UpdateClientService);
+  private readonly _magazineOwnerNotifications = inject(MagazineOwnerNotificationService);
   private readonly _updateBridge = inject(UpdateNotificationBridge);
   readonly studioTabState = inject(StudioTabStateService);
   readonly pageContext = inject(PageContextService);
@@ -1978,6 +1978,15 @@ export class App implements OnInit, OnDestroy {
       case 'feed':
         this.studioTabState.open({ kind: 'feed' });
         break;
+      case 'decision-desk':
+        this.studioTabState.open({ kind: 'decision-desk' });
+        break;
+      case 'magazine': {
+        const canonical = studioRouteForTab(route);
+        if (canonical) replaceStudioRoute(canonical);
+        this.studioTabState.open(route);
+        break;
+      }
       case 'chat-history': {
         // Retired tab: the session list lives in the sidebar Chats panel.
         // Open it and put the URL back on the surface the editor shows.
@@ -2007,7 +2016,7 @@ export class App implements OnInit, OnDestroy {
         }
         break;
       case 'team':
-        this.studioTabState.open({ kind: 'team', personaId: route.personaId });
+        this.studioTabState.open(route);
         break;
       case 'deployment-dashboard':
         this.studioTabState.open({ kind: 'deployment-dashboard' });

@@ -1,4 +1,5 @@
-import { createHmac, X509Certificate } from 'node:crypto';
+import { totp } from '../helpers/totp';
+import { X509Certificate } from 'node:crypto';
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -8,35 +9,25 @@ import { setTheme } from '../helpers/theme';
 const results = join(process.env.JOB_RESULTS_DIR ?? 'test-results', 'networked-project-checkout');
 const originUrl = 'https://github.com/agent-studio/first-run-e2e.git';
 
-function totp(secret: string): string {
-  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
-  let bits = '';
-  for (const char of secret.replace(/=+$/, ''))
-    bits += alphabet.indexOf(char).toString(2).padStart(5, '0');
-  const bytes: number[] = [];
-  for (let i = 0; i + 8 <= bits.length; i += 8) bytes.push(parseInt(bits.slice(i, i + 8), 2));
-  const counter = Buffer.alloc(8);
-  counter.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30_000)));
-  const digest = createHmac('sha1', Buffer.from(bytes)).update(counter).digest();
-  const offset = digest[digest.length - 1] & 15;
-  return String((digest.readUInt32BE(offset) & 0x7fffffff) % 1_000_000).padStart(6, '0');
-}
-
 async function enroll(page: Page, workspace: string, role: 'coding' | 'review'): Promise<ChildProcess> {
   await page.goto('/#/workspace/settings/access');
   const access = page.getByTestId('access-area');
   await expect(access.getByTestId('access-runners')).toBeVisible();
   await access.getByTestId('access-enrollment-open').click();
   await access.getByTestId('access-enrollment-name').fill(`networked-${role}`);
+  await access.getByTestId('access-enrollment-kind').selectOption(role);
   await access.getByTestId('access-enrollment-projects').getByLabel('All projects').check();
   const created = page.waitForResponse(response => response.url().endsWith('/api/auth/runner-enrollments')
     && response.request().method() === 'POST');
   await access.getByTestId('access-enrollment-create').click();
-  const payload = await (await created).json() as { enrollmentCode: string };
+  const payload = await (await created).json() as { enrollmentCode: string; repositoryAccess: string };
+  expect(payload.repositoryAccess).toBe(role === 'coding' ? 'write' : 'read');
   const code = payload.enrollmentCode;
   expect(code).toMatch(/^enr\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
   const issued = access.getByTestId('access-enrollment-code');
   await expect(issued).toContainText(code);
+  await issued.getByTestId('access-enrollment-code-done').click();
+  await access.getByTestId('access-detail-panel').getByTestId('sidesheet-close').click();
 
   const repoRoot = resolve(__dirname, '../../..');
   const dll = join(repoRoot, 'runner/bin/e2e-publish/agent-host.dll');
@@ -88,6 +79,7 @@ async function enroll(page: Page, workspace: string, role: 'coding' | 'review'):
 
 test('URL project creates a server checkout and its first coding card integrates', async ({ page }) => {
   test.setTimeout(16 * 60_000);
+  page.setDefaultTimeout(30_000);
   const workspace = process.env.PW_E2E_WORKSPACE;
   expect(workspace).toBeTruthy();
   expect(existsSync(join(workspace!, 'first-run-origin.git'))).toBe(true);

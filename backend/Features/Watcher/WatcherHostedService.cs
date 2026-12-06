@@ -48,6 +48,9 @@ public sealed class WatcherHostedService : BackgroundService
     private readonly TimeProvider _time;
     private readonly PersonaSweepCoordinator? _personas;
     private readonly PersonaOccurrenceService? _occurrences;
+    private readonly InstallationModelWatch? _modelWatch;
+    private readonly InstallationChiefOfStaff? _chiefOfStaff;
+    private readonly InstallationDuties? _installationDuties;
     private readonly AgentStudio.Magazine.WeeklyIssueService? _weeklyIssues;
     private readonly AgentStudio.Magazine.PresenterDeckService? _presenterDecks;
 
@@ -68,7 +71,8 @@ public sealed class WatcherHostedService : BackgroundService
         TimeProvider? time = null,
         PersonaSweepCoordinator? personas = null, PersonaOccurrenceService? occurrences = null,
         AgentStudio.Magazine.WeeklyIssueService? weeklyIssues = null,
-        AgentStudio.Magazine.PresenterDeckService? presenterDecks = null)
+        AgentStudio.Magazine.PresenterDeckService? presenterDecks = null, InstallationModelWatch? modelWatch = null,
+        InstallationDuties? installationDuties = null, InstallationChiefOfStaff? chiefOfStaff = null)
     {
         _probes = probes;
         _engine = engine;
@@ -83,6 +87,9 @@ public sealed class WatcherHostedService : BackgroundService
         _logger = logger;
         _time = time ?? TimeProvider.System;
         _personas = personas;
+        _modelWatch = modelWatch;
+        _installationDuties = installationDuties;
+        _chiefOfStaff = chiefOfStaff;
         _occurrences = occurrences;
         _weeklyIssues = weeklyIssues;
         _presenterDecks = presenterDecks;
@@ -152,15 +159,32 @@ public sealed class WatcherHostedService : BackgroundService
         if (_personas is not null)
             try
             {
-                var receipts = _personas.Sweep(nowUtc, observations);
+                var receipts = await _personas.SweepAsync(nowUtc, observations, ct);
                 if (_occurrences is not null)
                 {
                     await _occurrences.PublishRefusalsAsync(receipts, nowUtc, ct);
+                    await _occurrences.ResumeReportPublicationsAsync(ct);
                     await _occurrences.RunWardenAsync(nowUtc, ct);
                     await _occurrences.RecomputeAllOpenAsync(nowUtc, ct);
                 }
             }
-            catch (Exception ex) { _logger.LogWarning(ex, "Persona admission sweep failed"); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            { _logger.LogWarning(ex, "Persona admission sweep failed"); }
+
+        if (_modelWatch is not null)
+            try { await _modelWatch.SweepAsync(nowUtc, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            { _logger.LogWarning(ex, "Installation model watch sweep failed"); }
+
+        if (_installationDuties is not null)
+            try { await _installationDuties.SweepAsync(nowUtc, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            { _logger.LogWarning(ex, "Installation duty sweep failed"); }
+
+        if (_chiefOfStaff is not null)
+            try { await _chiefOfStaff.SweepAsync(nowUtc, ct); }
+            catch (Exception ex) when (!ct.IsCancellationRequested)
+            { _logger.LogWarning(ex, "Installation Chief of staff sweep failed"); }
 
         if (_weeklyIssues is not null)
             try { await _weeklyIssues.ComposeDueAllAsync(nowUtc, ct); }

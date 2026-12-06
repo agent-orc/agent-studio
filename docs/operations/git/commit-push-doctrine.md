@@ -10,7 +10,7 @@
 - **The commit must align with the lifecycle transition.** A commit only makes sense at `3-progress -> 4-auto-review`, when the runner has *also* decided this run reached review. A CLI committing mid-run, on its own clock, breaks that alignment.
 - **The recorded SHA must be the one stamped on the job.** `JobInfo.Commit` (Sha, message, file list, timestamp) is the durable evidence the detail view, the run timeline, and the per-run change set all read. If the CLI commits and the runner later commits an empty diff, the stamp lands on the wrong SHA.
 - **Workers never own branches.** Coding tasks run in platform-owned `task/<id>` worktrees; only the platform creates, pushes, integrates, and cleans them up. A CLI that "tidies up" by branching, switching, or amending breaks the assumption every other layer was written against.
-- **Auditability for the user.** A deterministic candidate gate records the exact manifest and decision before staging. Codex `gpt-5.4-mini` then provides additive semantic review and the commit message through `prompts/runtime/commit-message.md`.
+- **Auditability for the user.** A deterministic candidate gate records the exact manifest and decision before staging. Codex `gpt-6.2-sol` at `low` then provides additive semantic review and the commit message through `prompts/runtime/commit-message.md`.
 - **Clean separation for marketing and onboarding.** "Models do work, the platform records work" is one sentence a new user can repeat back. Anything more nuanced is a leaky abstraction.
 
 ## How it works
@@ -26,7 +26,7 @@ The commit and push flow today lives in `TaskTransitionService.MoveAsync` ([back
    - High-confidence secret or private-key findings block. Root scratch and unrelated paths are recorded and excluded. Other suspicious artifacts pause unless the operation carries explicit operator review.
    - Evidence assets are the one narrow exception to the binary pause: a recognized asset type (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.avif`, `.pdf`) under a path the project declared in `ProjectSettings.EvidenceAssetPaths`, at or below 5 MiB, is recorded as an informational `evidence-asset` finding instead of a `binary-surprise` warning, so a screenshot the task was explicitly asked to produce commits without a manual step. A project that declares no asset paths admits nothing; an oversized or unrecognized binary under a declared path still pauses; and no declaration ever clears a block, so secret material stays refused (`EvidenceAssetPolicy`).
    - Coding-run add-all semantics are allowed only after the platform verifies the linked worktree and expected `task/<id>` branch. Direct develop, legacy, and unknown paths require explicit task-owned pathspecs.
-   - `GenerateCommitMessageAsync` runs Codex `gpt-5.4-mini` against the candidate manifest, diff summary, task intent, and scoped diff. `COMMIT_REVIEW: SUSPICIOUS` pauses the commit; model output never overrides a deterministic block.
+   - `GenerateCommitMessageAsync` runs Codex `gpt-6.2-sol` at `low` against the candidate manifest, diff summary, task intent, and scoped diff. `COMMIT_REVIEW: SUSPICIOUS` pauses the commit; model output never overrides a deterministic block.
    - Falls back to `chore: snapshot for review (<N> files changed)` if the LLM hiccups.
    - The platform stages only the inspected manifest paths, verifies staged blob IDs against the manifest, and commits with the same explicit path list. A concurrent file cannot ride along.
    - The commit body records task ID, runner ID, and gate decision provenance.

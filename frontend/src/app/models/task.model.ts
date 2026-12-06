@@ -279,6 +279,7 @@ export interface DecisionHistoryEntry {
   actor: string;
   at: string;
   note?: string | null;
+  applyOutcome?: string | null;
 }
 
 /**
@@ -630,6 +631,7 @@ export interface TaskInfo {
   key?: string | null;
   displayKey?: string | null;
   title: string;
+  summary?: string | null;
   state: string;
   remoteClaimFailure?: {
     attempts: number;
@@ -1063,6 +1065,10 @@ export interface RemoteDispatchRejection {
   runnerName: string;
   reason: string;
   rejectedAtUtc: string;
+  /** AGT-4692: provider a quota-admission wait waits for, e.g. `codex`. */
+  quotaCliType?: string | null;
+  /** AGT-4692: quota window that holds the card, e.g. `Weekly`. */
+  quotaWindow?: string | null;
 }
 
 export interface TaskExecutionLocation {
@@ -1589,6 +1595,8 @@ export interface ReviewEvidenceEntry {
   fileRefs: string[];
   acknowledged: boolean;
   followupJobId: string | null;
+  gapObligation?: object | null;
+  sourceTaskKey?: string | null;
 }
 
 export interface ContextUsageSnapshot {
@@ -1776,9 +1784,12 @@ export interface ArchivedTasksResponse {
   limit: number;
 }
 
+export const TASK_SUMMARY_MAX_LENGTH = 1000;
+
 export interface CreateTaskRequest {
   id?: string;
   title: string;
+  summary?: string;
   order?: number;
   agent: string;
   watchPath: string;
@@ -1816,6 +1827,7 @@ export interface CreateTaskRequest {
  */
 export interface PromoteToCodingResponse {
   title: string;
+  summary?: string | null;
   promptMarkdown: string;
   mode: TaskMode;
   targetState: string;
@@ -2657,6 +2669,7 @@ export type ReviewPlane = 'local' | 'remote';
 
 /** One row of a Remote Review attempt's aspect verdict table. */
 export interface ReviewAspectVerdict {
+  reviewer?: string | null;
   aspect: string;
   status: string;
   classification: string;

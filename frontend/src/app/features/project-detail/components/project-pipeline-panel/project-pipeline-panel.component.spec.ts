@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { Subject } from 'rxjs';
+import { of, Subject, throwError } from 'rxjs';
 import { TestBed } from '@angular/core/testing';
 import { provideHttpClient } from '@angular/common/http';
 import { provideHttpClientTesting } from '@angular/common/http/testing';
@@ -11,6 +11,37 @@ import type { ProjectPipelineCostTimeline } from '../../../project-token-usage';
 import { TaskService } from '../../../../services/task.service';
 
 describe('ProjectPipelinePanelComponent bulk aspect write', () => {
+  it('shows a host warning or rejection beside the step that was saved', async () => {
+    await TestBed.configureTestingModule({
+      imports: [ProjectPipelinePanelComponent],
+      providers: [provideZonelessChangeDetection(), provideHttpClient(), provideHttpClientTesting(), provideRouter([])],
+    }).compileComponents();
+    const stepId = 'aspect-visual-review';
+    const warning = 'Model acceptance is unknown on the review host.';
+    const rejection = 'No eligible host accepts this model.';
+    vi.spyOn(TestBed.inject(TaskService), 'setProjectPipelineStep').mockReturnValueOnce(of({
+      stepId, pipelineType: 'task', pipelineSteps: {}, pipelineStepsByType: {}, modelAcceptanceWarning: warning,
+    })).mockReturnValueOnce(throwError(() => ({ error: { error: rejection } })));
+    const fixture = TestBed.createComponent(ProjectPipelinePanelComponent);
+    fixture.componentRef.setInput('projectName', 'demo');
+    fixture.detectChanges();
+    const panel = fixture.componentInstance;
+    panel.catalogue.set([{ id: stepId, displayName: 'Visual review', kind: 'aspect', phase: 'aspect',
+      usesModel: true, defaultEnabled: true }] as PipelineCatalogueStep[]);
+    const feedback = () => (fixture.nativeElement as HTMLElement)
+      .querySelector(`[data-testid="pipeline-route-feedback-${stepId}"]`);
+
+    panel.writeStep(stepId, { model: 'claude-sonnet-5-5' });
+    fixture.detectChanges();
+    expect(feedback()?.getAttribute('role')).toBe('status');
+    expect(feedback()?.textContent).toContain(warning);
+
+    panel.writeStep(stepId, { model: 'claude-sonnet-5-5' });
+    fixture.detectChanges();
+    expect(feedback()?.getAttribute('role')).toBe('alert');
+    expect(feedback()?.textContent).toContain(rejection);
+  });
+
   it('keeps each saved entry and default from the starting type for delayed PUTs', async () => {
     interface StepResponse { stepId: string; pipelineType: string; pipelineSteps: Record<string, PipelineStepSetting>;
       pipelineStepsByType: Record<string, Record<string, PipelineStepSetting>> }

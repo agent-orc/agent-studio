@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text.Json;
+using AgentStudio.TaskServer.Contracts;
 using AgentStudio.Shared;
 using AgentStudio.Tasks;
 using AgentStudio.Registry;
@@ -10,7 +11,7 @@ namespace AgentStudio.Pipeline;
 
 public static class QualityAnalysisPolicyFiles
 {
-    public const string RelativePath = ".quality/agent-studio.json";
+    public const string RelativePath = RuntimeAssetContracts.QualityPath;
     public const string SchemaId = "https://agent.studio/schemas/quality-analysis-policy.v1.schema.json";
 }
 
@@ -68,24 +69,16 @@ public static class QualityAnalysisPolicy
 
         using var document = JsonDocument.Parse(File.ReadAllText(path), new JsonDocumentOptions
         {
-            AllowTrailingCommas = false,
+            AllowDuplicateProperties = false,
             CommentHandling = JsonCommentHandling.Disallow,
         });
         var root = document.RootElement;
-        if (root.ValueKind != JsonValueKind.Object
-            || root.EnumerateObject().Any(property => property.Name is not ("$schema" or "schemaVersion" or "steps"))
-            || !root.TryGetProperty("$schema", out var schema)
-            || schema.ValueKind != JsonValueKind.String
-            || !string.Equals(schema.GetString(), QualityAnalysisPolicyFiles.SchemaId, StringComparison.Ordinal)
-            || !root.TryGetProperty("schemaVersion", out var version)
-            || version.ValueKind != JsonValueKind.Number
-            || version.GetInt32() != 1
-            || !root.TryGetProperty("steps", out var steps)
-            || steps.ValueKind != JsonValueKind.Object)
-        {
-            throw new InvalidDataException(
-                $"{QualityAnalysisPolicyFiles.RelativePath} must be a v1 Quality Studio pipeline policy object.");
-        }
+        RuntimeAssetContracts.Quality.ValidateJsonObject(root, "$schema", "steps");
+        if (!root.TryGetProperty("$schema", out var schema) || schema.ValueKind != JsonValueKind.String
+            || schema.GetString() != QualityAnalysisPolicyFiles.SchemaId)
+            throw new InvalidDataException($"{QualityAnalysisPolicyFiles.RelativePath} $.$schema must identify the v1 quality analysis policy.");
+        if (!root.TryGetProperty("steps", out var steps) || steps.ValueKind != JsonValueKind.Object)
+            throw new InvalidDataException($"{QualityAnalysisPolicyFiles.RelativePath} $.steps must be an object.");
 
         var known = PipelineCatalogue.QualityAnalysisStepIds.ToHashSet(StringComparer.Ordinal);
         foreach (var step in steps.EnumerateObject())

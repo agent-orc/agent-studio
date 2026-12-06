@@ -261,6 +261,38 @@ public sealed class GateVerificationAuthorityTests
     }
 
     [Fact]
+    public async Task Physical_gate_keeps_its_six_core_grant_until_fenced_containment()
+    {
+        using var temp = new TempDirectory();
+        var clock = Clock();
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        await CreateMergeAsync(store, clock, 1, maxAttempts: 1);
+        await CreateMergeAsync(store, clock, 2);
+        await RegisterGateAsync(store, clock, "gate-a", "instance-a", "gate-container");
+        await RegisterGateAsync(store, clock, "gate-b", "instance-b", "other-container");
+        var profile = new PhysicalReservationProfile(16, 4, ["gate-container", "other-container"]);
+        var capacity = await store.UpdateRuntimeCapacitySettingsAsync("parent",
+            new(8, 80, "balanced", 0, profile), "operator", default);
+        var firstRequest = new GateClaimRequest("gate-a", "instance-a");
+        Assert.Equal("allocation-version-mismatch",
+            (await store.ClaimGateAsync(firstRequest, "gate-a", default)).AdmissionReason);
+        var first = await store.ClaimGateAsync(firstRequest with { RuntimeCapacityAppliedVersion = capacity.AllocationVersion },
+            "gate-a", default);
+        Assert.Equal("claimed", first.Status);
+        Assert.Equal(12, first.Lease!.GrantHalfCores);
+
+        clock.Advance(TimeSpan.FromSeconds(121));
+        var siblingRequest = new GateClaimRequest("gate-b", "instance-b",
+            RuntimeCapacityAppliedVersion: capacity.AllocationVersion);
+        Assert.Equal("host-grant-full", (await store.ClaimGateAsync(siblingRequest, "gate-b", default)).AdmissionReason);
+        await store.ConfirmGateContainmentAsync(first.Attempt!.AttemptId, new GateContainmentRequest(
+            "gate-a", "instance-a", "gate-container", first.Lease.Fence, first.Lease.ResourceNamespace,
+            NoProcesses: true, WorkspaceRemoved: true), "gate-a", default);
+        Assert.Equal("claimed", (await store.ClaimGateAsync(siblingRequest, "gate-b", default)).Status);
+    }
+
+    [Fact]
     public async Task Restarted_grant_holder_is_contained_and_its_grant_returns_to_the_host()
     {
         using var temp = new TempDirectory();
@@ -382,6 +414,9 @@ public sealed class GateVerificationAuthorityTests
         Assert.Equal(new PostMergeHostAvailability(true, false), await store.PostMergeHostsAsync(default));
         await store.RegisterRunnerAsync("coding", new RegisterRunnerRequest("coding", "run-host", "coding-instance",
             "1", TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor]), "coding", default);
+        Assert.Equal(new PostMergeHostAvailability(true, false), await store.PostMergeHostsAsync(default));
+        await store.RegisterRunnerAsync("coding", new RegisterRunnerRequest("coding", "run-host", "coding-instance",
+            "1", TaskServerProtocol.Current, [ReviewCapabilities.CodingExecutor, CapabilityProtocol.CodingPostMerge]), "coding", default);
         Assert.Equal(new PostMergeHostAvailability(true, true), await store.PostMergeHostsAsync(default));
         await CreateMergeAsync(store, clock, 1);
         var claim = await store.ClaimGateAsync(new("gate-a", "instance-a", RequestedTtlSeconds: 600), "gate-a", default);
@@ -417,6 +452,68 @@ public sealed class GateVerificationAuthorityTests
         Assert.Equal(GateStates.Running, (await store.GetGateStatusAsync(queued.Subject.SubjectId, default))!.Phase);
     }
 
+    [Theory]
+    [InlineData("slot", 12, 2)]
+    [InlineData("grant", 24, 1)]
+    public async Task Physical_post_merge_leaves_both_cpu_and_a_shared_slot_for_a_merge(
+        string mode, int cpuHalfCores, int totalSlots)
+    {
+        using var temp = new TempDirectory();
+        var clock = Clock();
+        var store = Store(temp.Path, clock, new TaskServerOptions
+        {
+            DataDirectory = temp.Path, GateAdmissionMode = mode,
+        });
+        await store.InitializeAsync();
+        var owner = await StudioFactorTestHelper.RegisterOwnerAsync(store, clock.GetUtcNow().UtcDateTime);
+        var ownerToken = await owner.VerifyAsync(store, clock);
+        await store.EnrolHostAsync("parent", new("linux", [new(HostRoles.Coding, "coder")],
+            new(totalSlots, 1, 0), 0), "owner", default, ownerToken);
+        await RegisterGateAsync(store, clock, "gate-a", "instance-a", "gate-container");
+        var capacity = await store.UpdateRuntimeCapacitySettingsAsync("parent", new(8, 80, "balanced", 0,
+            new(cpuHalfCores, 0, ["gate-container"])), "operator", default);
+        var request = new GateClaimRequest("gate-a", "instance-a",
+            RuntimeCapacityAppliedVersion: capacity.AllocationVersion);
+        var postMerge = await CreatePostMergeAsync(store, clock, "protected");
+        clock.Advance(TimeSpan.FromSeconds(1));
+
+        Assert.Equal("empty", (await store.ClaimGateAsync(request, "gate-a", default)).Status);
+        var merge = await CreateMergeAsync(store, clock, 1);
+        var claimed = await store.ClaimGateAsync(request, "gate-a", default);
+
+        Assert.Equal(merge.Subject.SubjectId, claimed.Subject!.SubjectId);
+        Assert.Equal(12, claimed.Lease!.GrantHalfCores);
+        Assert.Equal(GateStates.Queued, (await store.GetGateStatusAsync(postMerge.Subject.SubjectId, default))!.Phase);
+    }
+
+    [Fact]
+    public async Task Physical_post_merge_admits_when_a_sibling_already_holds_the_merge_reservation()
+    {
+        using var temp = new TempDirectory();
+        var clock = Clock();
+        var store = Store(temp.Path, clock, new TaskServerOptions
+        {
+            DataDirectory = temp.Path, GateAdmissionMode = "grant",
+        });
+        await store.InitializeAsync();
+        await RegisterGateAsync(store, clock, "gate-a", "instance-a", "gate-container");
+        await RegisterGateAsync(store, clock, "gate-b", "instance-b", "merge-container");
+        var capacity = await store.UpdateRuntimeCapacitySettingsAsync("parent", new(8, 80, "balanced", 0,
+            new(24, 0, ["gate-container", "merge-container"])), "operator", default);
+        var merge = await CreateMergeAsync(store, clock, 1);
+        var mergeClaim = await store.ClaimGateAsync(new("gate-b", "instance-b",
+            RuntimeCapacityAppliedVersion: capacity.AllocationVersion), "gate-b", default);
+        Assert.Equal(merge.Subject.SubjectId, mergeClaim.Subject!.SubjectId);
+        var postMerge = await CreatePostMergeAsync(store, clock, "sibling");
+
+        var postClaim = await store.ClaimGateAsync(new("gate-a", "instance-a",
+            RuntimeCapacityAppliedVersion: capacity.AllocationVersion), "gate-a", default);
+
+        Assert.Equal(postMerge.Subject.SubjectId, postClaim.Subject!.SubjectId);
+        Assert.Equal(capacity.AllocationVersion, postClaim.Lease!.AllocationVersion);
+        Assert.Equal(12, postClaim.Lease.GrantHalfCores);
+    }
+
     [Fact]
     public async Task Queued_post_merge_is_supersedable_and_merge_has_first_pick()
     {
@@ -437,6 +534,125 @@ public sealed class GateVerificationAuthorityTests
             "monolith", default, onlyBeforeRunning: true)).Phase);
     }
 
+    [Fact]
+    public async Task Cancelled_claim_leaves_work_beyond_a_capability_prefix_queued()
+    {
+        using var temp = new TempDirectory();
+        var clock = Clock();
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        await RegisterGateAsync(store, clock, "gate-a", "instance-a", "host-a");
+        GateStatus? selected = null;
+        for (var i = 0; i <= 32; i++)
+        {
+            var plan = Plan() with { RequiredCapabilities = i < 32 ? ["fixture:missing"] : [] };
+            selected = await store.CreateGateSubjectAsync(new("product", "paged:" + i, Repository,
+                "https://example.invalid/product.git", Sha, Sha, null, null, GateRules.PlanHash(plan),
+                "policy", "1", new string('a', 64), plan, clock.GetUtcNow().UtcDateTime.AddMinutes(15),
+                Kind: GateSubjectKinds.Merge), "monolith", default);
+            clock.Advance(TimeSpan.FromMilliseconds(1));
+        }
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => store.ClaimGateAsync(
+            new("gate-a", "instance-a"), "gate-a", cancellation.Token));
+        Assert.Equal(GateStates.Queued, (await store.GetGateStatusAsync(selected!.Subject.SubjectId, default))!.Phase);
+        var claim = await store.ClaimGateAsync(new("gate-a", "instance-a"), "gate-a", default);
+        Assert.Equal("claimed", claim.Status);
+        Assert.Equal(selected.Subject.SubjectId, claim.Subject!.SubjectId);
+    }
+
+    [Fact]
+    public async Task Verification_project_is_canonical_immutable_and_independent_of_a_colliding_task_id()
+    {
+        using var temp = new TempDirectory();
+        var clock = Clock();
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var workspace = await store.CreateWorkspaceAsync(new("Workspace"), "test", default);
+        var alpha = await store.CreateProjectAsync(new(workspace.WorkspaceId, "Alpha", "ALP"), "test", default);
+        var beta = await store.CreateProjectAsync(new(workspace.WorkspaceId, "Beta", "BET"), "test", default);
+        var task = await store.CreateTaskAsync(alpha.ProjectId, new("Collision", "body", "1-backlog"), "test", default);
+        var registered = await store.RegisterProjectRepositoryAsync(new(beta.ProjectId, workspace.WorkspaceId,
+            "Beta", "BET", "https://example.invalid/beta.git", "develop"), "test", default);
+        var plan = Plan();
+        var request = new CreateGateSubjectRequest(task.TaskId, "merge:collision", registered.Registration.RepositoryId,
+            registered.Registration.RepositoryUrl, Sha, Sha, null, null, GateRules.PlanHash(plan), "policy", "1", "audit",
+            plan, clock.GetUtcNow().UtcDateTime.AddMinutes(15), Kind: GateSubjectKinds.Merge);
+        var subject = await store.CreateGateSubjectAsync(request, "monolith", default);
+        Assert.Equal(beta.ProjectId, subject.Subject.ProjectId);
+        Assert.Equal(subject.Subject.SubjectId,
+            (await store.CreateGateSubjectAsync(request, "monolith", default)).Subject.SubjectId);
+        var mismatch = await Assert.ThrowsAsync<TaskServerConflictException>(() => store.CreateGateSubjectAsync(
+            request with { ProjectId = alpha.ProjectId }, "monolith", default));
+        Assert.Equal("gate-project-mismatch", mismatch.Code);
+
+        // A persisted pre-upgrade verification subject has no ProjectId. Its
+        // registered repository, never the colliding card ID, supplies scope.
+        await using (var connection = new SqliteConnection($"Data Source={store.DatabasePath};Pooling=False"))
+        {
+            await connection.OpenAsync();
+            await using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE gate_subjects SET subject_json = json_remove(subject_json, '$.projectId');";
+            await command.ExecuteNonQueryAsync();
+        }
+        await RegisterGateAsync(store, clock, "gate-a", "instance-a", "host-a");
+        var claimRequest = new GateClaimRequest("gate-a", "instance-a");
+        Assert.Equal("empty", (await store.ClaimGateAsync(claimRequest, "gate-a", default,
+            new(false, new HashSet<string> { alpha.ProjectId }))).Status);
+        var claim = await store.ClaimGateAsync(claimRequest, "gate-a", default,
+            new(false, new HashSet<string> { beta.ProjectId }));
+        Assert.Equal(subject.Subject.SubjectId, claim.Subject!.SubjectId);
+        Assert.Equal(beta.ProjectId, claim.Subject.ProjectId);
+    }
+
+    [Fact]
+    public async Task Unresolved_verification_project_fails_closed_even_for_an_all_projects_runner()
+    {
+        using var temp = new TempDirectory();
+        var clock = Clock();
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var subject = await CreateMergeAsync(store, clock, 1);
+        await RegisterGateAsync(store, clock, "gate-a", "instance-a", "host-a");
+        var request = new GateClaimRequest("gate-a", "instance-a");
+        Assert.Equal("empty", (await store.ClaimGateAsync(request, "gate-a", default,
+            new(true, new HashSet<string>()))).Status);
+        Assert.Equal(GateStates.Queued, (await store.GetGateStatusAsync(subject.Subject.SubjectId, default))!.Phase);
+        Assert.Equal(subject.Subject.SubjectId,
+            (await store.ClaimGateAsync(request, "monolith", default)).Subject!.SubjectId);
+    }
+
+    [Fact]
+    public async Task Explicit_verification_project_is_frozen_and_claimable_beyond_a_forbidden_queue_page()
+    {
+        using var temp = new TempDirectory();
+        var clock = Clock();
+        var store = Store(temp.Path, clock);
+        await store.InitializeAsync();
+        var workspace = await store.CreateWorkspaceAsync(new("Workspace"), "test", default);
+        var alpha = await store.CreateProjectAsync(new(workspace.WorkspaceId, "Alpha", "ALP"), "test", default);
+        var beta = await store.CreateProjectAsync(new(workspace.WorkspaceId, "Beta", "BET"), "test", default);
+        var plan = Plan();
+        CreateGateSubjectRequest Request(int i, string project) => new("opaque-job", "merge:" + i, Repository,
+            "https://example.invalid/product.git", Sha, Sha, null, null, GateRules.PlanHash(plan), "policy", "1", "audit",
+            plan, clock.GetUtcNow().UtcDateTime.AddMinutes(15), Kind: GateSubjectKinds.Merge, ProjectId: project);
+        for (var i = 0; i < 33; i++)
+            await store.CreateGateSubjectAsync(Request(i, beta.ProjectId), "monolith", default);
+        var request = Request(33, alpha.ProjectId);
+        var subject = await store.CreateGateSubjectAsync(request, "monolith", default);
+        var conflict = await Assert.ThrowsAsync<TaskServerConflictException>(() => store.CreateGateSubjectAsync(
+            request with { ProjectId = beta.ProjectId }, "monolith", default));
+        Assert.Equal("gate-subject-conflict", conflict.Code);
+        await Assert.ThrowsAsync<TaskServerConflictException>(() => store.CreateGateSubjectAsync(
+            Request(34, "not-a-project"), "monolith", default));
+        await RegisterGateAsync(store, clock, "gate-a", "instance-a", "host-a");
+        var claim = await store.ClaimGateAsync(new("gate-a", "instance-a"), "gate-a", default,
+            new(false, new HashSet<string> { alpha.ProjectId }));
+        Assert.Equal(subject.Subject.SubjectId, claim.Subject!.SubjectId);
+        Assert.Equal(alpha.ProjectId, claim.Subject.ProjectId);
+    }
+
     private static async Task<(GateClaimResponse Claim, byte[] Content)> ClaimMergeAsync(
         TaskServerStore store, ManualTimeProvider clock, string runner, string host)
     {
@@ -448,7 +664,7 @@ public sealed class GateVerificationAuthorityTests
         return (claim, content);
     }
 
-    private static async Task<GateStatus> CreateMergeAsync(TaskServerStore store, ManualTimeProvider clock,
+    internal static async Task<GateStatus> CreateMergeAsync(TaskServerStore store, ManualTimeProvider clock,
         int invocation, byte[]? content = null, int maxAttempts = 2)
     {
         content ??= RandomNumberGenerator.GetBytes(128 + invocation);
@@ -459,6 +675,15 @@ public sealed class GateVerificationAuthorityTests
         {
             MaxAttempts = maxAttempts,
         }, "monolith", default);
+    }
+
+    private static Task<GateStatus> CreatePostMergeAsync(TaskServerStore store, ManualTimeProvider clock, string window)
+    {
+        var plan = Plan() with { PostMerge = new("product", "develop", "window") };
+        return store.CreateGateSubjectAsync(new("product", "post-merge:" + window, Repository,
+            "https://example.invalid/product.git", Sha, Sha, null, null,
+            GateRules.PlanHash(plan), "policy", "1", new string('a', 64), plan,
+            clock.GetUtcNow().UtcDateTime.AddMinutes(15), Kind: GateSubjectKinds.PostMerge), "monolith", default);
     }
 
     private static CreateGateSubjectRequest MergeRequest(ManualTimeProvider clock, GateBundleLocator bundle,
@@ -525,7 +750,7 @@ public sealed class GateVerificationAuthorityTests
         await command.ExecuteNonQueryAsync();
     }
 
-    private static async Task RegisterGateAsync(TaskServerStore store, ManualTimeProvider clock,
+    internal static async Task RegisterGateAsync(TaskServerStore store, ManualTimeProvider clock,
         string id, string instance, string host)
     {
         string[] keys = [GateCapabilities.Executor, GateCapabilities.PostMerge, GateCapabilities.GitMaterialization,

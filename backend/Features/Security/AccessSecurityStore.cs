@@ -51,18 +51,20 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
     private static readonly string DummyPasswordHash = PasswordSecretHasher.HashPassword(PasswordSecretHasher.RandomToken());
     private SecurityState? _state;
     private readonly IKeyEncryptionKeySource _totpKeys;
+    private readonly SecretProjectKeys _secretProjectKeys;
     private bool _lastSeenDirty;
 
     public AccessSecurityStore(IConfiguration configuration, ILogger<AccessSecurityStore> logger, TimeProvider? clock = null,
-        IKeyEncryptionKeySource? keys = null)
-        : this(configuration, logger, clock, PasswordSecretHasher.VerifyPassword, keys: keys)
+        IKeyEncryptionKeySource? keys = null, SecretProjectKeys? projectKeys = null)
+        : this(configuration, logger, clock, PasswordSecretHasher.VerifyPassword, keys: keys, projectKeys: projectKeys)
     {
     }
 
     internal AccessSecurityStore(IConfiguration configuration, ILogger<AccessSecurityStore> logger,
         TimeProvider? clock, Func<string, string, bool> verifyPassword, Func<string, string>? hashPassword = null,
-        IKeyEncryptionKeySource? keys = null)
+        IKeyEncryptionKeySource? keys = null, SecretProjectKeys? projectKeys = null)
     {
+        _secretProjectKeys = projectKeys ?? SecretProjectKeys.Identity;
         _configuration = configuration;
         _totpKeys = keys ?? new ConfiguredKeyEncryptionKeySource(configuration);
         _logger = logger;
@@ -673,8 +675,8 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             throw new SecurityOperationException(403, "second-factor-required", "Register a second factor before signing in.");
         if (string.IsNullOrWhiteSpace(code))
             throw new SecurityOperationException(401, "second-factor-required", "A second factor is required.");
-        if (OpenTotp(user) is { } seed
-            && SecondFactorCodes.MatchTotpStep(seed, code, Now) is { } acceptedStep
+        var matchedStep = OpenTotp(user) is { } seed ? SecondFactorCodes.MatchTotpStep(seed, code, Now) : null;
+        if (matchedStep is { } acceptedStep
             && (user.LastAcceptedTotpStep is null || acceptedStep > user.LastAcceptedTotpStep))
         {
             state.Users[state.Users.IndexOf(user)] = user with { LastAcceptedTotpStep = acceptedStep };
@@ -696,6 +698,8 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             }
             return remaining;
         }
+        if (sessionId is not null && matchedStep is not null)
+            throw new SecurityOperationException(401, "totp-already-used", "This authenticator code has already been used. Wait for the next code.");
         throw new SecurityOperationException(401, "invalid-second-factor", "The second factor is invalid.");
     }
 
@@ -996,21 +1000,27 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             if (enrollment is null || enrollment.UsedAt is not null || enrollment.ExpiresAt <= Now
                 || !PasswordSecretHasher.VerifySecret(code, enrollment.CodeHash))
                 throw new SecurityOperationException(401, "invalid-enrollment", "Enrollment code is invalid, expired, or already used.");
-            var runnerId = enrollment.Scopes.Contains(RunnerScopes.Orchestration, StringComparer.Ordinal)
-                ? "engine_" + Guid.NewGuid().ToString("N")
-                : "runner_" + Guid.NewGuid().ToString("N");
-            var made = NewRunnerCredential(runnerId, enrollment.Scopes,
-                enrollment.CredentialExpiresAt ?? DefaultRunnerCredentialExpiry());
-            var runner = new RunnerServiceIdentity
-            {
-                Id = runnerId, Name = enrollment.Name, CreatedAt = Now, Credentials = [made.Credential],
-                Projects = enrollment.Projects
-            };
-            state.Runners.Add(runner);
-            state.Enrollments[state.Enrollments.IndexOf(enrollment)] = enrollment with { UsedAt = Now };
-            SaveLocked(state);
-            return (runner, made.Credential, made.Secret);
+            var next = Copy(state);
+            var runnerId = (enrollment.Scopes.Contains(RunnerScopes.Orchestration, StringComparer.Ordinal) ? "engine_" : "runner_")
+                + Guid.NewGuid().ToString("N");
+            var made = AddEnrolledRunner(next, runnerId, enrollment.Name, enrollment.Scopes, enrollment.Projects,
+                enrollment.CredentialExpiresAt);
+            next.Enrollments[state.Enrollments.IndexOf(enrollment)] = enrollment with { UsedAt = Now };
+            SaveLocked(next);
+            return made;
         }
+    }
+
+    private (RunnerServiceIdentity Runner, RunnerCredential Credential, string Secret) AddEnrolledRunner(
+        SecurityState state, string runnerId, string name, List<string> scopes, List<string>? projects, DateTime? credentialExpiresAt = null)
+    {
+        var made = NewRunnerCredential(runnerId, scopes, credentialExpiresAt ?? DefaultRunnerCredentialExpiry());
+        var runner = new RunnerServiceIdentity
+        {
+            Id = runnerId, Name = name, CreatedAt = Now, Credentials = [made.Credential], Projects = projects
+        };
+        state.Runners.Add(runner);
+        return (runner, made.Credential, made.Secret);
     }
 
     /// <summary>
@@ -1030,7 +1040,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
         }
     }
 
-    public RunnerPrincipal? AuthenticateRunner(string? bearer)
+    public RunnerPrincipal? AuthenticateRunner(string? bearer, bool renewalRequest = false)
     {
         if (!TryTokenParts(bearer, "rnr", out var credentialId)) return null;
         string secretHash;
@@ -1039,8 +1049,9 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var state = StateLocked();
             var runner = state.Runners.FirstOrDefault(r => r.Credentials.Any(c => c.Id == credentialId));
             var credential = runner?.Credentials.FirstOrDefault(c => c.Id == credentialId);
-            if (runner is null || credential is null || runner.RevokedAt is not null || runner.RetiredAt is not null
-                || credential.RevokedAt is not null || credential.ExpiresAt <= Now) return null;
+            if (runner is null || credential is null
+                || (!IsRunnerCredentialLive(runner, credential, Now)
+                    && !(renewalRequest && credential is { SupersededAt: not null, RenewalReplayAt: null }))) return null;
             secretHash = credential.SecretHash;
         }
         // PBKDF2 is deliberately outside the store gate: concurrent requests
@@ -1052,10 +1063,19 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var runner = state.Runners.FirstOrDefault(r => r.Credentials.Any(c => c.Id == credentialId));
             var credential = runner?.Credentials.FirstOrDefault(c => c.Id == credentialId);
             var now = Now;
-            if (runner is null || credential is null || runner.RevokedAt is not null || runner.RetiredAt is not null
-                || credential.RevokedAt is not null || credential.ExpiresAt <= now
-                || credential.SecretHash != secretHash) return null;
-            if (credential.LastUsedAt is null || now - credential.LastUsedAt >= TimeSpan.FromMinutes(1))
+            if (runner is null || credential is null || credential.SecretHash != secretHash) return null;
+            if (renewalRequest && credential.SupersededAt is not null)
+                RecordRunnerRenewalReplayLocked(state, runner, credential, now);
+            if (!IsRunnerCredentialLive(runner, credential, now)) return null;
+            if (IsPending(credential))
+            {
+                credential = credential with
+                {
+                    CreatedAt = now, ExpiresAt = now + RunnerCredentialLifetime, RenewalProvenAt = now, LastUsedAt = now,
+                };
+                runner = ProveRunnerSuccessorLocked(state, runner, credential, now);
+            }
+            else if (credential.LastUsedAt is null || now - credential.LastUsedAt >= TimeSpan.FromMinutes(1))
             {
                 var updatedCredential = credential with { LastUsedAt = now };
                 state.Runners[state.Runners.IndexOf(runner)] = runner with
@@ -1069,6 +1089,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             {
                 Projects = runner.Projects ?? [RunnerProjectBinding.AllProjects],
                 CredentialExpiresAt = credential.ExpiresAt,
+                CredentialRenewalState = RunnerRenewalState(runner, credential, now),
             };
         }
     }
@@ -1211,7 +1232,9 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
 
     /// <summary>SM-9, D7 A: a new runner credential lives 30 days unless configured otherwise.</summary>
     public TimeSpan RunnerCredentialLifetime
-        => TimeSpan.FromDays(Math.Clamp(_configuration.GetValue("Security:RunnerCredentialLifetimeDays", 30), 1, 365));
+        => _configuration.GetValue<int?>("Security:RunnerCredentialLifetimeMinutes") is { } minutes
+            ? TimeSpan.FromMinutes(Math.Clamp(minutes, 1, 365 * 24 * 60))
+            : TimeSpan.FromDays(Math.Clamp(_configuration.GetValue("Security:RunnerCredentialLifetimeDays", 30), 1, 365));
 
     private DateTime DefaultRunnerCredentialExpiry() => Now + RunnerCredentialLifetime;
 
@@ -1222,10 +1245,15 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var state = StateLocked();
             var runner = state.Runners.FirstOrDefault(x => x.Id == runnerId)
                 ?? throw new SecurityOperationException(404, "runner-not-found", "Runner not found.");
-            if (!runner.Credentials.Any(x => x.Id == credentialId)) throw new SecurityOperationException(404, "credential-not-found", "Credential not found.");
-            var updated = runner with { Credentials = runner.Credentials.Select(x => x.Id == credentialId ? x with { RevokedAt = Now } : x).ToList() };
-            state.Runners[state.Runners.IndexOf(runner)] = updated;
-            SaveLocked(state);
+            var credential = runner.Credentials.Find(item => item.Id == credentialId)
+                ?? throw new SecurityOperationException(404, "credential-not-found", "Credential not found.");
+            var rootId = RunnerChainRoot(runner, credential);
+            var now = Now;
+            SaveRunnerLocked(state, runner with
+            {
+                Credentials = runner.Credentials.Select(item => item.RevokedAt is null && RunnerChainRoot(runner, item) == rootId
+                    ? item with { RevokedAt = now } : item).ToList(),
+            });
         }
     }
 
@@ -1236,8 +1264,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
             var state = StateLocked();
             var runner = state.Runners.FirstOrDefault(x => x.Id == runnerId)
                 ?? throw new SecurityOperationException(404, "runner-not-found", "Runner not found.");
-            state.Runners[state.Runners.IndexOf(runner)] = runner with { RevokedAt = Now };
-            SaveLocked(state);
+            SaveRunnerLocked(state, runner with { RevokedAt = runner.RevokedAt ?? Now });
         }
     }
 
@@ -1357,7 +1384,12 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
 
     private SecurityState StateLocked()
     {
-        if (_state is not null) return _state;
+        FlushOperatorElevationAuditsLocked(_state ?? LoadStateLocked());
+        return _state!;
+    }
+
+    private SecurityState LoadStateLocked()
+    {
         Directory.CreateDirectory(SecurityFolder);
         RestrictDirectoryPermissions(SecurityFolder);
         var persisted = File.Exists(StatePath);
@@ -1405,6 +1437,7 @@ public sealed partial class AccessSecurityStore : IUserDisplayNames
 
     private void SaveLocked(SecurityState state)
     {
+        using var change = BeginAuthorityChange();
         var factorEnded = EndConfirmedOperatorSessionsLocked(state, (_, session) => !ConfirmingPersonHasFactor(state, session), Now, null);
         var factorCancelled = CancelEndedSessionApprovalsLocked(state, factorEnded, Now, "confirming person has no second factor");
         Directory.CreateDirectory(SecurityFolder);

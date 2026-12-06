@@ -87,7 +87,7 @@ public static class UsageCockpitProjection
             ToUtc(week, zone), ToUtc(week.AddDays(7), zone));
     }
 
-    private static DateTime ToUtc(DateTime local, TimeZoneInfo zone)
+    internal static DateTime ToUtc(DateTime local, TimeZoneInfo zone)
     {
         var wall = DateTime.SpecifyKind(local, DateTimeKind.Unspecified);
         while (zone.IsInvalidTime(wall)) wall = wall.AddMinutes(1);

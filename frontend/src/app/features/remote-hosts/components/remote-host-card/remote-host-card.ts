@@ -10,6 +10,7 @@ import { HostWorkloadSummaryComponent } from '../host-workload-summary/host-work
 import { HostTelemetryHistoryComponent } from '../host-telemetry-history/host-telemetry-history';
 import { HostFilesystemListComponent } from '../host-filesystem-list/host-filesystem-list';
 import { HostReleaseIdentityComponent } from '../host-release-identity/host-release-identity';
+import { CodingReadinessComponent } from '../coding-readiness/coding-readiness';
 import { RemoteHostDetailSummaryComponent } from '../remote-host-detail-summary/remote-host-detail-summary';
 import { HostCredentialsComponent } from '../host-credentials/host-credentials';
 import { ReviewRestartHistoryComponent } from '../review-restart-history/review-restart-history';
@@ -89,6 +90,7 @@ interface Meter {
     HostReleaseIdentityComponent,
     RuntimeCapacityEditorComponent,
     RemoteHostDetailSummaryComponent,
+    CodingReadinessComponent,
     HostCredentialsComponent,
     HostCredentialBadgeComponent,
     StatusIndicatorComponent,
@@ -173,6 +175,11 @@ export class RemoteHostCardComponent {
   /** AGT-3840: re-probe one held capability of this role. */
   readonly capabilityReprobe = output<{ id: string; capability: string }>();
   readonly capacityChange = output<RuntimeCapacityChange>();
+  readonly postMergeSetting = computed(() => {
+    const capability = this.host().capabilityHealth?.find(item => item.key === 'coding:post-merge');
+    if (!capability) return 'Unknown';
+    return capability.advertisedStatus === 'ready' ? 'Enabled' : 'Excluded';
+  });
   readonly projectPolicyChange = output<HostProjectPolicyChange>();
   readonly setup = output<RemoteHost>();
   readonly expandedChange = output<boolean>();
@@ -381,7 +388,8 @@ export class RemoteHostCardComponent {
     const failed = this.failedProjectPreflights().length;
     if (failed) return `${failed} ${failed === 1 ? 'project block' : 'project blocks'}`;
     const policy = this.host().projectPolicy;
-    if (!policy || policy.allowAllProjects) return 'All registered projects allowed';
+    if (!policy) return 'No project policy configured';
+    if (policy.allowAllProjects) return 'All registered projects allowed';
     return `${policy.allowedProjectIds.length} selected projects allowed`;
   });
   readonly hostWorkSummary = computed(() => this.runSlotsLabel());

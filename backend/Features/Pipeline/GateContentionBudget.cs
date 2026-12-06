@@ -11,7 +11,10 @@ public sealed record GateResourceEvidence(
     int Samples,
     bool MeasurementAvailable,
     int HostProcessorCount = 0,
-    double? AverageExternalCpuPercent = null);
+    double? AverageExternalCpuPercent = null)
+{
+    public long PeakProcessTreeRssBytes { get; init; }
+}
 
 public sealed record GateBudgetExtensionEvidence(long OriginalLimitMs, long EffectiveLimitMs, string Reason, GateResourceEvidence Resources);
 
@@ -23,6 +26,8 @@ internal sealed class GateContentionBudget(TimeSpan originalLimit)
     private TimeSpan _limit = originalLimit;
     private bool _failedTestsObserved;
     private GateBudgetExtensionEvidence? _extension;
+
+    internal GateStageContext? Stages { get; init; }
 
     internal TimeSpan OriginalLimit { get; } = originalLimit;
     internal TimeSpan Limit { get { lock (_sync) return _limit; } }

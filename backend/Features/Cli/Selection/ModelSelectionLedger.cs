@@ -6,6 +6,7 @@ public interface IModelSelectionLedger
 {
     void Record(SelectionLedgerEntry entry);
     bool RecordExecution(string id, bool providerFailure = false) => false;
+    void RecordCodingStart(string id, DateTime startedAt) { }
     SelectionLedgerEntry? GetActive(SelectionRequest request) => null;
     IReadOnlyList<SelectionLedgerEntry> Active() => [];
 }
@@ -35,6 +36,8 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
 
     public bool RecordExecution(string id, bool providerFailure = false) => _ledger.RecordExecution(id, providerFailure);
 
+    public void RecordCodingStart(string id, DateTime startedAt) => _ledger.RecordCodingStart(id, startedAt);
+
     public void Record(SelectionLedgerEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
@@ -47,6 +50,7 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
             Kind = entry.Kind,
             Consumer = entry.Consumer,
             Host = entry.Host,
+            ExecutorId = entry.ExecutorId,
             Project = entry.Project,
             PipelineType = entry.PipelineType,
             StepId = entry.StepId,
@@ -59,14 +63,17 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
             Rule = entry.Rule,
             Reason = entry.Reason,
             Quota = quota is null ? null : new ModelSelectionQuota(entry.From.CliType,
-                quota.Window, quota.UsedPct, projection?.CapPct, projection?.ProjectedUsedPct,
-                projection?.ResetAt is { } reset ? new DateTimeOffset(DateTime.SpecifyKind(reset, DateTimeKind.Utc)) : null, null),
+                quota.Window ?? projection?.WindowLabel, quota.UsedPct ?? projection?.CurrentUsedPct, projection?.CapPct, projection?.ProjectedUsedPct,
+                projection?.ResetAt is { } reset ? new DateTimeOffset(DateTime.SpecifyKind(reset, DateTimeKind.Utc)) : null, null, quota.WindowPaces)
+            { SubscriptionKey = entry.QuotaSubscriptionKey },
             Equivalence = entry.Equivalence is null ? null : new ModelSelectionEquivalence(
                 entry.Equivalence.CapabilityClass, entry.Equivalence.CatalogueVersion, entry.Equivalence.Source),
             ReturnToPrimaryAt = entry.ReturnToPrimaryAt is { } returnAt
                 ? new DateTimeOffset(DateTime.SpecifyKind(returnAt, DateTimeKind.Utc)) : null,
             ClosesId = entry.ClosesId,
             NearbyResetWait = entry.NearbyResetWait,
+            AdmissionOutcome = entry.AdmissionOutcome?.ToString().ToLowerInvariant(),
+            AccountQuota = entry.AccountQuota,
             PricePerMTok = entry.FromPricePerMTok is null && entry.ToPricePerMTok is null
                 ? null : new ModelSelectionPrice((double?)entry.FromPricePerMTok, (double?)entry.ToPricePerMTok),
         };
@@ -83,5 +90,9 @@ public sealed class LoggingModelSelectionLedger : IModelSelectionLedger
         entry.Rule, entry.Reason, null,
         entry.Equivalence is null ? null : new SelectionEquivalence(entry.Equivalence.CapabilityClass,
             entry.Equivalence.CatalogueVersion, null, entry.Equivalence.Source),
-        null, entry.ReturnToPrimaryAt?.UtcDateTime);
+        null, entry.ReturnToPrimaryAt?.UtcDateTime)
+    {
+        QuotaSubscriptionKey = entry.Quota?.SubscriptionKey,
+        AccountQuota = entry.AccountQuota
+    };
 }

@@ -510,18 +510,18 @@ public sealed class DeployServiceTests : IDisposable
         Assert.Equal("incident-stage", Assert.Single(store.ReadRunbookRuns("demo")).IncidentId);
         Assert.Equal(DeployOutcomeKind.Ok, requested.Kind);
         Assert.Equal(DeploymentStates.Queued, requested.Value!.State);
-        var job = environments.Claim("stage-host", requireVerifiedRelease: true)!;
+        var job = ClaimRunbook(environments, "stage-host", requireVerifiedRelease: true)!;
         Assert.Equal("restart", job.RunbookName);
         Assert.NotNull(environments.FindClaimedJob("demo", job.Id, job.LeaseToken!, requireVerifiedRelease: true));
-        Assert.Equal(["restart-container", "health"], job.RunbookSteps);
+        Assert.Equal(["restart-container", "health"], job.RunbookStepNames);
         Assert.Equal("8081", job.Destination);
         Assert.Equal("info", job.RunbookVariables["LOG_LEVEL"]);
         runbooks.SyncAfterHostCall("demo");
         Assert.Equal(DeploymentStates.Running, runbooks.Run("demo", requested.Value.Id)!.State);
         _clock.Advance(TimeSpan.FromMinutes(6));
-        Assert.Null(environments.Claim("stage-host"));
+        Assert.Null(ClaimRunbook(environments, "stage-host"));
         Assert.True(environments.Report("demo", job.Id, new(job.LeaseToken!, true, "health-ok",
-            RunbookResults: [new(0, true), new(1, true)]), requireVerifiedRelease: true));
+            RunbookResults: [new(0, true, ScriptSha256: RunbookDigest), new(1, true, ScriptSha256: RunbookDigest)]), requireVerifiedRelease: true));
         runbooks.SyncAfterHostCall("demo");
 
         var result = runbooks.Run("demo", requested.Value.Id)!;
@@ -556,12 +556,12 @@ public sealed class DeployServiceTests : IDisposable
         var approved = runbooks.Approve("demo", requested.Id, Owner).Value!;
         Assert.Equal(Owner.Id, approved.ApprovedBy);
         Assert.Equal("Oscar Owner", approved.ApprovedByName);
-        var job = environments.Claim("prod-host")!;
+        var job = ClaimRunbook(environments, "prod-host")!;
         var token = "ghp_" + new string('a', 36);
         var prune = string.Join('\n', Enumerable.Range(0, 250).Select(index => $"deleted layer {index}")
             .Append("Total reclaimed space: 1.2GB"));
         Assert.True(environments.Report("demo", job.Id, new(job.LeaseToken!, true, "health-ok",
-            RunbookResults: [new(0, true, prune), new(1, true, $"Vacuuming done with {token}\n" + new string('x', 900))])));
+            RunbookResults: [new(0, true, prune, RunbookDigest), new(1, true, $"Vacuuming done with {token}\n" + new string('x', 900), RunbookDigest)])));
         runbooks.SyncAfterHostCall("demo");
 
         var run = runbooks.Run("demo", requested.Id)!;
@@ -594,10 +594,10 @@ public sealed class DeployServiceTests : IDisposable
         var requested = runbooks.Request("demo", "stage", "restart", Operator).Value!;
         Assert.Equal("health check http", requested.Verifies);
         Assert.Equal(["restart-container", "verification"], requested.Steps.Select(step => step.Name));
-        var job = environments.Claim("stage-host")!;
-        Assert.Equal(["restart-container"], job.RunbookSteps);
+        var job = ClaimRunbook(environments, "stage-host")!;
+        Assert.Equal(["restart-container"], job.RunbookStepNames);
         Assert.True(environments.Report("demo", job.Id, new(job.LeaseToken!, true, "health-ok",
-            RunbookResults: [new(0, true, "Container demo restarted.")])));
+            RunbookResults: [new(0, true, "Container demo restarted.", RunbookDigest)])));
         runbooks.SyncAfterHostCall("demo");
         await runbooks.WaitForVerificationsAsync();
 
@@ -628,9 +628,9 @@ public sealed class DeployServiceTests : IDisposable
             new HealthSample(_clock.GetUtcNow(), true, 41, 200, null));
         var runbooks = Runbooks(environments, store, verifier: Verifier(environments, probe));
         var requested = runbooks.Request("demo", "stage", "restart", Operator).Value!;
-        var job = environments.Claim("stage-host")!;
+        var job = ClaimRunbook(environments, "stage-host")!;
         Assert.True(environments.Report("demo", job.Id, new(job.LeaseToken!, true, "health-ok",
-            RunbookResults: [new(0, true)])));
+            RunbookResults: [new(0, true, ScriptSha256: RunbookDigest)])));
 
         runbooks.SyncAfterHostCall("demo");
         await runbooks.WaitForVerificationsAsync();
@@ -657,7 +657,7 @@ public sealed class DeployServiceTests : IDisposable
 
         Assert.Equal(DeployOutcomeKind.Conflict, refused.Kind);
         Assert.Contains("declares no health check deep", refused.Error);
-        Assert.Null(environments.Claim("stage-host"));
+        Assert.Null(ClaimRunbook(environments, "stage-host"));
     }
 
     [Fact]
@@ -671,15 +671,15 @@ public sealed class DeployServiceTests : IDisposable
         Assert.Equal(DeployOutcomeKind.NotFound, runbooks.Request("demo", "stage", "rotate", Owner).Kind);
         var waiting = runbooks.Request("demo", "production", "rotate", Operator).Value!;
         Assert.Equal(DeploymentStates.AwaitingApproval, waiting.State);
-        Assert.Null(environments.Claim("prod-host"));
+        Assert.Null(ClaimRunbook(environments, "prod-host"));
         Assert.Equal(DeployOutcomeKind.Forbidden, runbooks.Approve("demo", waiting.Id, Operator).Kind);
         Assert.Equal(DeployOutcomeKind.Forbidden, runbooks.Reject("demo", waiting.Id, Operator).Kind);
         Assert.Equal(DeploymentStates.Queued, runbooks.Approve("demo", waiting.Id, Owner).Value!.State);
-        var job = environments.Claim("prod-host")!;
+        var job = ClaimRunbook(environments, "prod-host")!;
         Assert.Equal("prod-host", job.HostId);
         Assert.Contains("DATABASE_URL", job.SecretRefs);
         Assert.True(environments.Report("demo", job.Id, new(job.LeaseToken!, false, "deploy-step-failed",
-            RunbookResults: [new(0, false)])));
+            RunbookResults: [new(0, false, ScriptSha256: RunbookDigest)])));
         runbooks.SyncAfterHostCall("demo");
         Assert.Equal(DeploymentStates.Failed, runbooks.Run("demo", waiting.Id)!.State);
         Assert.Contains(store.ReadAudit("demo", 20), entry => entry.Action == "runbook-approved"
@@ -689,7 +689,7 @@ public sealed class DeployServiceTests : IDisposable
         var second = runbooks.Request("demo", "production", "rotate", Operator).Value!;
         Assert.Equal(DeploymentStates.Cancelled, runbooks.Reject("demo", second.Id, Owner).Value!.State);
         Assert.Contains(store.ReadAudit("demo", 20), entry => entry.Action == "runbook-rejected");
-        Assert.Null(environments.Claim("prod-host"));
+        Assert.Null(ClaimRunbook(environments, "prod-host"));
     }
 
     [Fact]
@@ -732,7 +732,7 @@ public sealed class DeployServiceTests : IDisposable
         Assert.Equal(requested.DefinitionCommit, recovered.DefinitionCommit);
         Assert.Contains(store.ReadAudit("demo", 20), entry => entry.Action == "runbook-recovered"
             && entry.DeploymentId == requested.Id);
-        Assert.NotNull(environments.Claim("stage-host"));
+        Assert.NotNull(ClaimRunbook(environments, "stage-host"));
     }
 
     [Fact]
@@ -757,12 +757,12 @@ public sealed class DeployServiceTests : IDisposable
         var file = Path.Combine(_root, "workspace", "deployments", "projects", "demo", "runbooks.json");
         File.WriteAllText(file, "{invalid-json");
 
-        using var claim = await client.PostAsJsonAsync("/api/deploy/jobs/claim", new DeployClaimRequest("stage-host"));
+        using var claim = await client.PostAsJsonAsync("/api/deploy/jobs/claim", new DeployClaimRequest("stage-host", RunbookCapability: PortableScriptCapabilities.BoundRunbook, HostBinary: RunbookBinary));
         Assert.Equal(HttpStatusCode.OK, claim.StatusCode);
         var claimed = (await claim.Content.ReadFromJsonAsync<DeployJob>())!;
         Assert.Equal(requested.Id, claimed.RunbookRunId);
         using var report = await client.PostAsJsonAsync($"/api/deploy/jobs/demo/{claimed.Id}/report",
-            new DeployReportRequest(claimed.LeaseToken!, true, "health-ok", RunbookResults: [new(0, true)]));
+            new DeployReportRequest(claimed.LeaseToken!, true, "health-ok", RunbookResults: [new(0, true, ScriptSha256: RunbookDigest)]));
         Assert.Equal(HttpStatusCode.OK, report.StatusCode);
         Assert.Equal("healthy", environments.Read("demo")!.Jobs.Single().Status);
 
@@ -812,11 +812,114 @@ public sealed class DeployServiceTests : IDisposable
         Assert.Null(security.DeployHostRunnerId("stage-host"));
     }
 
-    private static async Task<HttpResponseMessage> Claim(HttpClient client, string hostId, string bearer)
+    [Fact]
+    public async Task Targeted_host_claim_leases_only_the_requested_job_and_preserves_host_exclusivity()
+    {
+        var (_, environments, _) = Build();
+        WriteProduction("stage-host", "8082");
+        var declarations = environments.Declarations("demo")!;
+        var variables = new Dictionary<string, string>();
+        var older = environments.QueueRunbook("demo", declarations.Single(item => item.Id == "stage"),
+            "older-run", Head(), "backup", new(PortableScriptCapabilities.BoundRunbook, [new("backup", RunbookDigest)]), variables, variables, Owner.Id)!;
+        var requested = environments.QueueRunbook("demo", declarations.Single(item => item.Id == "production"),
+            "requested-run", Head(), "backup", new(PortableScriptCapabilities.BoundRunbook, [new("backup", RunbookDigest)]), variables, variables, Owner.Id)!;
+        await using var factory = LocalFactory();
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Client-Id", "local-default");
+        var security = factory.Services.GetRequiredService<AccessSecurityStore>();
+        var host = security.EnrollRunner(security.CreateEnrollment(
+            new RunnerEnrollmentRequest("stage-host", [RunnerScopes.Deploy], null, null)).Code);
+
+        using (var missing = await Claim(client, "stage-host", host.Secret, Guid.NewGuid().ToString("N")))
+        {
+            missing.EnsureSuccessStatusCode();
+            Assert.Contains(await missing.Content.ReadAsStringAsync(), new[] { "", "null" });
+        }
+        Assert.All(environments.Read("demo")!.Jobs, job => Assert.Equal("queued", job.Status));
+
+        using var claim = await Claim(client, "stage-host", host.Secret, requested.Id);
+        claim.EnsureSuccessStatusCode();
+        var leased = (await claim.Content.ReadFromJsonAsync<DeployJob>())!;
+        Assert.Equal(requested.Id, leased.Id);
+        using (var busy = await Claim(client, "stage-host", host.Secret, older.Id))
+        {
+            busy.EnsureSuccessStatusCode();
+            Assert.Contains(await busy.Content.ReadAsStringAsync(), new[] { "", "null" });
+        }
+        _clock.Advance(ProjectEnvironmentService.RunbookLeaseDuration);
+        Assert.Equal("claimed", environments.Read("demo")!.Jobs.Single(job => job.Id == requested.Id).Status);
+        using var reclaim = await Claim(client, "stage-host", host.Secret, requested.Id);
+        reclaim.EnsureSuccessStatusCode();
+        var reclaimed = (await reclaim.Content.ReadFromJsonAsync<DeployJob>())!;
+        Assert.Equal((requested.Id, 2), (reclaimed.Id, reclaimed.Claims));
+        Assert.NotEqual(leased.LeaseToken, reclaimed.LeaseToken);
+        Assert.Equal("queued", environments.Read("demo")!.Jobs.Single(job => job.Id == older.Id).Status);
+        Assert.False(environments.Report("demo", leased.Id, new(leased.LeaseToken!, true, "health-ok",
+            RunbookResults: [new(0, true, ScriptSha256: RunbookDigest)])));
+        Assert.True(environments.Report("demo", reclaimed.Id, new(reclaimed.LeaseToken!, true, "health-ok",
+            RunbookResults: [new(0, true, ScriptSha256: RunbookDigest)])));
+        using var legacy = await Claim(client, "stage-host", host.Secret);
+        legacy.EnsureSuccessStatusCode();
+        Assert.Equal(older.Id, (await legacy.Content.ReadFromJsonAsync<DeployJob>())!.Id);
+    }
+
+    private const string RunbookFixture = "#!/bin/sh\nexit 0\n";
+    private static readonly string RunbookDigest = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(RunbookFixture)));
+    private static readonly HostBinaryIdentity RunbookBinary = new("fixture-release", Guid.NewGuid());
+
+    private static DeployJob? ClaimRunbook(ProjectEnvironmentService environments, string host, bool requireVerifiedRelease = false)
+        => environments.Claim(host, requireVerifiedRelease,
+            runbookCapability: PortableScriptCapabilities.BoundRunbook, hostBinary: RunbookBinary);
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Runbook_approval_keeps_original_script_digest_and_requires_a_capable_host()
+    {
+        var (_, environments, store) = Build();
+        WriteProjectYml("runbooks:\n  - name: backup\n    steps: [backup]\n");
+        Commit("initial runbook");
+        var runbooks = Runbooks(environments, store);
+        var request = runbooks.Request("demo", "production", "backup", Operator).Value!;
+        var script = Path.Combine(_repo, "deploy", "runbooks", "backup.sh");
+        File.WriteAllText(script, "#!/bin/sh\nexit 1\n");
+        Commit("changed helper");
+
+        Assert.Equal(DeploymentStates.Queued, runbooks.Approve("demo", request.Id, Owner).Value!.State);
+        Assert.Null(environments.Claim("prod-host"));
+        var job = Assert.IsType<DeployJob>(ClaimRunbook(environments, "prod-host"));
+        Assert.Empty(job.RunbookSteps);
+        Assert.Equal(RunbookDigest, Assert.Single(job.RunbookScriptPlan!.Scripts).Sha256);
+        Assert.Equal(RunbookBinary, Assert.Single(job.RunbookHostAttempts).Binary);
+
+        var changed = Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(script)));
+        Assert.False(environments.Report("demo", job.Id, new(job.LeaseToken!, true, "health-ok",
+            RunbookResults: [new(0, true, ScriptSha256: changed)])));
+        Assert.True(environments.Report("demo", job.Id, new(job.LeaseToken!, false, "deploy-step-failed",
+            RunbookResults: [new(0, false, ScriptSha256: changed, ScriptError: "runbook-script-mismatch")])));
+        Assert.Equal(DeploymentStates.Failed, runbooks.Run("demo", request.Id)!.State);
+        Assert.Equal(changed, Assert.Single(environments.Read("demo")!.Jobs.Single().RunbookResults).ScriptSha256);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void Runbook_request_fails_when_the_commit_has_no_helper()
+    {
+        var (_, environments, store) = Build();
+        WriteProjectYml("runbooks:\n  - name: backup\n    steps: [backup]\n");
+        File.Delete(Path.Combine(_repo, "deploy", "runbooks", "backup.sh"));
+        Commit("runbook without helper");
+        var outcome = Runbooks(environments, store).Request("demo", "stage", "backup", Operator);
+        Assert.Equal(DeployOutcomeKind.Conflict, outcome.Kind);
+        Assert.Contains("deploy/runbooks/backup.sh", outcome.Error);
+        Assert.Empty(environments.Read("demo")!.Jobs);
+    }
+
+    private static async Task<HttpResponseMessage> Claim(HttpClient client, string hostId, string bearer,
+        string? jobId = null)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/deploy/jobs/claim")
         {
-            Content = JsonContent.Create(new DeployClaimRequest(hostId)),
+            Content = JsonContent.Create(new DeployClaimRequest(hostId, jobId, PortableScriptCapabilities.BoundRunbook, RunbookBinary)),
         };
         request.Headers.Authorization = new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", bearer);
         return await client.SendAsync(request);
@@ -2656,6 +2759,7 @@ public sealed class DeployServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task Routes_ServeTheSharedContract()
     {
         Build();
@@ -2682,6 +2786,11 @@ public sealed class DeployServiceTests : IDisposable
             {
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.RemoveAll<AgentStudio.Pipeline.PostMergeRunStore>();
+                services.AddSingleton(new AgentStudio.Pipeline.PostMergeRunStore(Path.Combine(_root, "post-merge")));
+                services.RemoveAll<AgentStudio.Pipeline.TestQuarantineStore>();
+                services.AddSingleton(new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
@@ -2933,6 +3042,7 @@ public sealed class DeployServiceTests : IDisposable
     [Theory]
     [InlineData("networked")]
     [InlineData("local")]
+    [Trait("Category", "MachineBound")]
     public async Task ArtifactRoute_RequiresDeployCredentialAndReturnsDigest(string profile)
     {
         Build();
@@ -2952,6 +3062,11 @@ public sealed class DeployServiceTests : IDisposable
             {
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.RemoveAll<AgentStudio.Pipeline.PostMergeRunStore>();
+                services.AddSingleton(new AgentStudio.Pipeline.PostMergeRunStore(Path.Combine(_root, "post-merge")));
+                services.RemoveAll<AgentStudio.Pipeline.TestQuarantineStore>();
+                services.AddSingleton(new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -2999,6 +3114,7 @@ public sealed class DeployServiceTests : IDisposable
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
     public async Task NetworkedArtifactRoute_RequiresDeployCredentialAndReturnsDigest()
     {
         Build();
@@ -3018,6 +3134,11 @@ public sealed class DeployServiceTests : IDisposable
             {
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.RemoveAll<AgentStudio.Pipeline.PostMergeRunStore>();
+                services.AddSingleton(new AgentStudio.Pipeline.PostMergeRunStore(Path.Combine(_root, "post-merge")));
+                services.RemoveAll<AgentStudio.Pipeline.TestQuarantineStore>();
+                services.AddSingleton(new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
@@ -3037,7 +3158,7 @@ public sealed class DeployServiceTests : IDisposable
         Assert.True(environments.RegisterGateArtifact("demo", Artifact('a'), commit));
         var created = factory.Services.GetRequiredService<DeployService>()
             .CreateRelease("demo", Artifact('a'), commit, "release-gate");
-        Assert.Equal(DeployOutcomeKind.Ok, created.Kind);
+        Assert.True(created.Kind == DeployOutcomeKind.Ok, created.Error);
         var job = environments.Claim(deployCredential.Runner.Id, requireVerifiedRelease: true)!;
         var url = $"/api/deploy/jobs/demo/{job.Id}/artifact";
 
@@ -3066,6 +3187,7 @@ public sealed class DeployServiceTests : IDisposable
     [Theory]
     [InlineData("approve")]
     [InlineData("reject")]
+    [Trait("Category", "MachineBound")]
     public async Task PromotionRoute_DecidesOnlyThePendingRegistryDigest(string action)
     {
         Build();
@@ -3087,6 +3209,11 @@ public sealed class DeployServiceTests : IDisposable
             {
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
+                TestHostFactory.RemoveBackgroundHostedServices(services);
+                services.RemoveAll<AgentStudio.Pipeline.PostMergeRunStore>();
+                services.AddSingleton(new AgentStudio.Pipeline.PostMergeRunStore(Path.Combine(_root, "post-merge")));
+                services.RemoveAll<AgentStudio.Pipeline.TestQuarantineStore>();
+                services.AddSingleton(new AgentStudio.Pipeline.TestQuarantineStore(Path.Combine(_root, "test-quarantines")));
             });
         });
         using var client = factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = true });
@@ -3714,6 +3841,15 @@ public sealed class DeployServiceTests : IDisposable
         if (sections.Split('\n').Any(line => line == "variables:"))
             yaml = yaml[..yaml.LastIndexOf("\nvariables:", StringComparison.Ordinal)];
         File.WriteAllText(Path.Combine(_repo, ".agent-studio", "project.yml"), yaml + "\n" + sections);
+        if (sections.StartsWith("runbooks:", StringComparison.Ordinal))
+        {
+            var scriptRoot = Directory.CreateDirectory(Path.Combine(_repo, "deploy", "runbooks")).FullName;
+            foreach (var line in sections.Split('\n').Where(line => line.StartsWith("    steps: [", StringComparison.Ordinal)))
+            {
+                foreach (var step in line["    steps: [".Length..^1].Split(',', StringSplitOptions.TrimEntries))
+                    File.WriteAllText(Path.Combine(scriptRoot, step + ".sh"), RunbookFixture);
+            }
+        }
     }
 
     private void WriteSshProjectYml() => WriteProjectYml(string.Empty);

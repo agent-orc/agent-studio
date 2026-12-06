@@ -11,7 +11,8 @@ namespace AgentStudio.Cli;
 public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
     IConfiguration configuration, AdHocUsageRecorder? usageRecorder = null,
     TimeProvider? timeProvider = null, TimeSpan? pollInterval = null,
-    CombinedOneShotJobs? combinedJobs = null) : ICliOneShot
+    CombinedOneShotJobs? combinedJobs = null, IHttpContextAccessor? requestContext = null,
+    ModelInvocationPublisher? modelCalls = null) : ICliOneShot
 {
     public string CliType => cliType;
 
@@ -33,9 +34,23 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
         if (!standalone && combinedJobs is null)
             return Failed("Combined one-shot job authority is unavailable.");
         var timeout = (int)Math.Clamp((request.Timeout ?? TimeSpan.FromMinutes(2)).TotalSeconds, 1, 300);
+        var step = request.StepId ?? request.Source ?? "one-shot";
+        var initiator = requestContext?.HttpContext?.Items[AgentStudio.Security.AccessSecurityMiddleware.HumanPrincipalItem]
+            as AgentStudio.Security.HumanPrincipal;
+        var context = ModelInvocationPublisher.Current;
+        if (context is null && !standalone && TaskServerPlaneProxy.ModelCallLedgerClient(configuration) is not null)
+            context = new("local-one-shot", request.WorkspaceId, request.Project, request.JobId,
+                Guid.NewGuid().ToString("N"), Actor: request.ActorId ?? initiator?.User.Id, ManifestId: request.TemplateRef);
+        var invocation = context is null ? null : modelCalls?.Canonicalize(context);
+        var ledger = standalone || invocation is not null ? new OneShotLedgerContext(step,
+            invocation?.Project ?? request.Project, invocation?.Task ?? request.JobId,
+            request.CreationCorrelationId, request.TemplateRef,
+            CliOneShotRegistry.SelectionCallFor(request, step).Request.Consumer, invocation?.Workspace ?? request.WorkspaceId,
+            invocation?.Actor ?? request.ActorId ?? initiator?.User.Id, request.CardClass, request.CardMode, invocation) : null;
         var jobRequest = new OneShotJobRequest(request.CliType, request.Model, request.Prompt,
             request.ThinkingLevel, timeout, 65_536,
-            request.InlineImages?.Select(image => new OneShotJobImage(image.Base64, image.MediaType)).ToArray());
+            request.InlineImages?.Select(image => new OneShotJobImage(image.Base64, image.MediaType)).ToArray(),
+            request.CliType == "claude" ? request.ClaudeMaxOutputTokens : null, ledger);
         try
         {
             var client = standalone ? clients.CreateClient(TaskServerPlaneProxy.ClientName) : null;
@@ -48,7 +63,9 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
             }
             else job = await combinedJobs!.CreateAsync(jobRequest, ct);
             if (job is null) return Failed("Task Server returned no one-shot job.");
-            if (job.Status == "waiting") return Failed(job.Error ?? $"waiting for a host with {job.Capability}");
+            if (job.Status == "waiting")
+                return Finish(CliOneShotResult.SpawnFailure(job.Error ?? $"waiting for a host with {job.Capability}",
+                    start, DateTime.UtcNow) with { HostWaiting = true });
             // The Task Server owns queue expiry and extends job expiry at claim.
             // Start the caller's run budget only after a poll observes that claim.
             using var runBudget = new CancellationTokenSource(Timeout.InfiniteTimeSpan,
@@ -76,11 +93,12 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
                     running = true;
                 }
                 if (current.Status is "pending" or "claimed") continue;
-                if (current.Status != "completed") return Failed(current.Error ?? "Remote one-shot job failed.");
+                var ok = current.Status == "completed";
                 var end = DateTime.UtcNow;
                 var usage = current.Usage;
-                return Finish(new CliOneShotResult(true, 0, current.Text ?? string.Empty, string.Empty,
-                    end - start, current.Text ?? string.Empty,
+                var text = ok ? current.Text ?? string.Empty : string.Empty;
+                return Finish(new CliOneShotResult(ok, ok ? 0 : -1, text, string.Empty,
+                    end - start, text,
                     usage is null ? null : new OrchestratorTokenUsage
                     {
                         Model = usage.Model ?? request.Model,
@@ -90,9 +108,11 @@ public sealed class RemoteCliOneShot(string cliType, IHttpClientFactory clients,
                         CacheCreationTokens = checked((int)usage.CacheCreationTokens),
                         CliType = request.CliType,
                         ThinkingLevel = request.ThinkingLevel,
+                        ReasoningTokens = usage.ReasoningTokens,
                     }, null,
                     new AgentMessageLatency(RequestedAt: start, CompletedAt: end,
-                        TotalMs: (long)(end - start).TotalMilliseconds), null));
+                        TotalMs: (long)(end - start).TotalMilliseconds),
+                    ok ? null : current.Error ?? "Remote one-shot job failed."));
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }

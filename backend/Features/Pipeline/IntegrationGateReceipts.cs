@@ -103,6 +103,7 @@ public static class IntegrationGateReceipts
                 var originPath = cached && !string.IsNullOrEmpty(encodedOriginPath)
                     ? System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(encodedOriginPath))
                     : null;
+                var body = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
                 return new BuildTestGateResult(
                     verdict,
                     exitCode,
@@ -125,7 +126,9 @@ public static class IntegrationGateReceipts
                         HeaderValue(provenanceLine, "pipelineDefinitionVersion="), out var definitionVersion)
                         ? definitionVersion : null,
                     ToolchainIdentity = HeaderValue(provenanceLine, "toolchainIdentity="),
-                    TestSelection = ReadSelection(path),
+                    TestSelection = ReadBlock<TestSelectionAudit>(body, "test-selection.json"),
+                    BackendGuards = ReadBlock<IntegrationBackendGuardEvidence>(body, "backend-guards.json"),
+                    IntegrationGateOwner = HeaderValue(provenanceLine, "integrationGateOwner="),
                 };
             }
             catch (Exception ex)
@@ -135,6 +138,41 @@ public static class IntegrationGateReceipts
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// AGT-4694: whether one card holds an executed (not cache-reused) gate
+    /// receipt with a passing verdict written after <paramref name="since"/>.
+    /// It is the durable proof that the lane's gate route ran a gate after a
+    /// host fault. Unreadable receipts prove nothing.
+    /// </summary>
+    internal static bool PassedSince(string jobFolderPath, string prefix, DateTimeOffset since)
+    {
+        var dir = Path.Combine(jobFolderPath, "post-steps");
+        if (!Directory.Exists(dir)) return false;
+        foreach (var path in Directory.GetFiles(dir, $"{prefix}-*.log"))
+        {
+            try
+            {
+                if (File.GetLastWriteTimeUtc(path) <= since.UtcDateTime) continue;
+                using var reader = new StreamReader(path);
+                var verdictLine = reader.ReadLine();
+                _ = reader.ReadLine();
+                _ = reader.ReadLine();
+                var provenanceLine = reader.ReadLine() ?? string.Empty;
+                if (verdictLine is null
+                    || !Enum.TryParse<BuildTestGateVerdict>(HeaderValue(verdictLine, "verdict="), true, out var verdict)
+                    || verdict is not (BuildTestGateVerdict.Ok or BuildTestGateVerdict.Warn)
+                    || HeaderValue(provenanceLine, "verdictSource=") != nameof(GateVerdictSource.Executed))
+                    continue;
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                SilentCatch.Note(ex, "IntegrationGateReceipts: an unreadable receipt proves no passed gate");
+            }
+        }
+        return false;
     }
 
     /// <summary>Only the latest environment failure may offer a candidate for a fresh gate.</summary>
@@ -162,15 +200,15 @@ public static class IntegrationGateReceipts
         }
     }
 
-    private static TestSelectionAudit? ReadSelection(string path)
+    private static T? ReadBlock<T>(string body, string name) where T : class
     {
-        const string marker = "--- test-selection.json ---\n";
-        var body = File.ReadAllText(path).Replace("\r\n", "\n", StringComparison.Ordinal);
+        var marker = $"--- {name} ---\n";
         var start = body.IndexOf(marker, StringComparison.Ordinal);
-        if (start < 0) return null;
+        var output = body.IndexOf("--- last-300-lines ---\n", StringComparison.Ordinal);
+        if (start < 0 || output >= 0 && start >= output) return null;
         start += marker.Length;
         var end = body.IndexOf("\n--- ", start, StringComparison.Ordinal);
-        return System.Text.Json.JsonSerializer.Deserialize<TestSelectionAudit>(
+        return System.Text.Json.JsonSerializer.Deserialize<T>(
             end < 0 ? body[start..] : body[start..end]);
     }
 
@@ -316,7 +354,8 @@ public static class IntegrationGateReceipts
             $"verdict={result.Verdict} exit={result.ExitCode?.ToString() ?? "n/a"} durationMs={result.DurationMs} failureKind={result.FailureKind}\n" +
             $"expectedSha={result.ExpectedSha ?? "n/a"} testedSha={result.TestedSha ?? "n/a"}\n" +
             $"reason={result.Reason}\n" +
-            $"verdictSource={result.VerdictSource} originalRunId={result.GateRunId ?? "n/a"} originalCompletedAtUtc={result.GateCompletedAtUtc?.ToString("O") ?? "n/a"} originalEvidencePathB64={Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(result.OriginEvidencePath ?? ""))} profileDigest={result.GateProfileDigest ?? "n/a"} pipelineDefinitionVersion={result.PipelineDefinitionVersion?.ToString() ?? "n/a"} toolchainIdentity={result.ToolchainIdentity ?? "n/a"}\n" +
+            $"verdictSource={result.VerdictSource} originalRunId={result.GateRunId ?? "n/a"} originalCompletedAtUtc={result.GateCompletedAtUtc?.ToString("O") ?? "n/a"} originalEvidencePathB64={Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(result.OriginEvidencePath ?? ""))} profileDigest={result.GateProfileDigest ?? "n/a"} pipelineDefinitionVersion={result.PipelineDefinitionVersion?.ToString() ?? "n/a"} toolchainIdentity={result.ToolchainIdentity ?? "n/a"}" +
+            (result.IntegrationGateOwner is { } owner ? $" integrationGateOwner={owner}" : "") + "\n" +
             $"testSelectionAuditDigest={result.TestSelectionAuditDigest ?? "n/a"}\n" +
             $"gateRung={GateRung(result, reuse)}\n" +
             $"testLevel={result.TestSelection?.Level ?? "unknown"}\n" +
@@ -332,25 +371,47 @@ public static class IntegrationGateReceipts
                 ? "none"
                 : string.Join(", ", result.QuarantinedFailures.Select(hit => $"{hit.Test}@{hit.Card}<={hit.ExpiresOn:yyyy-MM-dd}"))) +
             "\n" +
+            $"gateAttempts={result.GateAttempts} stageTimingsIncomplete={result.StageTimingsIncomplete.ToString().ToLowerInvariant()}\n" +
+            "gateRetryReasons=" + System.Text.Json.JsonSerializer.Serialize(result.GateRetryReasons) + "\n" +
+            "--- stage-durations-ms.json ---\n" +
+            System.Text.Json.JsonSerializer.Serialize(result.StageDurationsMs) + "\n" +
             "--- dependency-cache-decision.json ---\n" +
             dependencyCacheDecision + "\n" +
             "--- dependency-cache.json ---\n" +
             dependencyCache + "\n" +
             "--- test-selection.json ---\n" +
             selection + "\n" +
+            (result.BackendGuards is { } guards
+                ? "--- backend-guards.json ---\n" + System.Text.Json.JsonSerializer.Serialize(guards) + "\n"
+                : "") +
+            (result.ProjectDefinitionIssues.Count > 0
+                ? "--- project-definition-issues.json ---\n" + System.Text.Json.JsonSerializer.Serialize(result.ProjectDefinitionIssues) + "\n"
+                : "") +
             "--- resource-evidence.json ---\n" +
             System.Text.Json.JsonSerializer.Serialize(result.Processes.Select(process => new
             {
-                process.Command, process.Phase, process.Resources, process.OriginalBudgetMs,
+                process.Command, process.Phase, process.Stage, process.Resources, process.OriginalBudgetMs,
                 process.BudgetExtension, process.ViolatedBudget, process.FailedTestsObserved,
             }), new System.Text.Json.JsonSerializerOptions { WriteIndented = true }) + "\n" +
             SlowTestReport(result) +
             TestShardReport(result) +
             "--- last-300-lines ---\n" +
             result.Output;
-        File.WriteAllText(
-            Path.Combine(dir, $"{prefix}-{index}.log"),
-            body);
+        var path = Path.Combine(dir, $"{prefix}-{index}.log");
+        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(System.Text.Encoding.UTF8.GetBytes(body));
+                stream.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
         if (timeline is not null)
         {
             if (result.VerdictSource == GateVerdictSource.CacheHit)

@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Caching.Memory;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.Persistence;
 
 namespace AgentStudio.Tasks;
 
@@ -81,9 +82,12 @@ public sealed class TimelineLog : IDisposable
 
     private readonly ILogger<TimelineLog> _logger;
 
-    public TimelineLog(ILogger<TimelineLog> logger)
+    private readonly AgentStudio.Management.StructureHistoryBuffer? _structure;
+
+    public TimelineLog(ILogger<TimelineLog> logger, AgentStudio.Management.StructureHistoryBuffer? structure = null)
     {
         _logger = logger;
+        _structure = structure;
     }
 
     /// <summary>
@@ -113,6 +117,9 @@ public sealed class TimelineLog : IDisposable
     /// the event is attributed to that session (<see cref="OperatorActorScope"/>).
     /// </summary>
     public bool Append(string jobFolderPath, TimelineEvent evt)
+        => Append(jobFolderPath, evt, null);
+
+    internal bool Append(string jobFolderPath, TimelineEvent evt, Predicate<TimelineEvent>? matchesReceipt)
     {
         if (string.IsNullOrWhiteSpace(jobFolderPath) || evt == null) return false;
         evt = OperatorActorScope.Attribute(evt);
@@ -120,8 +127,15 @@ public sealed class TimelineLog : IDisposable
         {
             Directory.CreateDirectory(TaskPaths.LogsDir(jobFolderPath));
             var path = TaskPaths.TimelineLog(jobFolderPath);
-            var line = JsonSerializer.Serialize(evt, WriteOpts) + Environment.NewLine;
-            File.AppendAllText(path, line, Encoding.UTF8);
+            if (matchesReceipt is null)
+            {
+                var line = JsonSerializer.Serialize(evt, WriteOpts) + Environment.NewLine;
+                File.AppendAllText(path, line, Encoding.UTF8);
+            }
+            else
+                DurableJsonlProjection.AppendOnce(path, evt, matchesReceipt, WriteOpts, ReadOpts);
+            if (evt.Kind == TimelineEventKinds.IntegrationSucceeded)
+                _structure?.Add(new(evt.Ts, "task timeline", "delivery-integrated", Path.GetFileName(jobFolderPath)));
             return true;
         }
         catch (Exception ex)
@@ -144,13 +158,16 @@ public sealed class TimelineLog : IDisposable
     /// </para>
     /// </summary>
     public List<TimelineEvent> ReadAll(string jobFolderPath)
+        => ReadRecent(jobFolderPath, BoundedFileRead.LedgerBytes);
+
+    internal List<TimelineEvent> ReadRecent(string jobFolderPath, int maxBytes)
     {
         if (string.IsNullOrWhiteSpace(jobFolderPath)) return [];
         var path = TaskPaths.TimelineLog(jobFolderPath);
         if (!File.Exists(path)) return [];
         var result = new List<TimelineEvent>();
-        var lines = BoundedFileRead.ReadTailLines(path, BoundedFileRead.LedgerBytes, out var truncated);
-        if (truncated)
+        var lines = BoundedFileRead.ReadTailLines(path, maxBytes, out var truncated);
+        if (truncated && maxBytes == BoundedFileRead.LedgerBytes)
             _logger.LogWarning(
                 "TimelineLog: {Path} exceeds {MaxBytes} bytes; reading the newest events only",
                 path, BoundedFileRead.LedgerBytes);

@@ -22,16 +22,18 @@ public static class IntegrationOutcomeKinds
     /// <summary>A red develop incident covers paths changed by this delivery; keep it queued.</summary>
     public const string BlockedFailingArea = "blocked-failing-area";
 
+    public const string RuntimeCompatibilityHeld = "runtime-compatibility-held";
     public const string Failed = "failed";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(
-        [Integrated, AlreadyIntegrated, Conflict, StaleBase, BlockedFailingArea, Failed], StringComparer.Ordinal);
+        [Integrated, AlreadyIntegrated, Conflict, StaleBase, BlockedFailingArea, RuntimeCompatibilityHeld, Failed], StringComparer.Ordinal);
 }
 
 public static class IntegrationCapabilities
 {
     /// <summary>Registration capability of a runner host that executes integration commands.</summary>
     public const string Executor = "integration-executor";
+    public const string RuntimeCompatibility = "integration-runtime-compatibility-v1";
 }
 
 public static class IntegrationCommandStates
@@ -116,7 +118,8 @@ public sealed record IntegrationReportRequest(
     string IdempotencyKey,
     string Outcome,
     string? IntegratedSha = null,
-    string? Detail = null);
+    string? Detail = null,
+    string? RuntimeCompatibilityReceipt = null);
 
 public sealed record IntegrationReportResponse(
     IntegrationCommandDto Command,

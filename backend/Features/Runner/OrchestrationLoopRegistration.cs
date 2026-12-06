@@ -31,6 +31,7 @@ public static class OrchestrationLoopRegistration
         services.AddHostedService<AutoReviewPostProcessingRecoveryService>();
         services.AddHostedService<PostWorkSubjectReconcilerService>();
         services.AddHostedService<RemoteReviewEvidenceProjectionWorker>();
+        services.AddSingleton<ReviewTargetMergeConflictHandoff>();
         services.AddHostedService<RemoteReviewSettlementReconciler>();
         return services;
     }

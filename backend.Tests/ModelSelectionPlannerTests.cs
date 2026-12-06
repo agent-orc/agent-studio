@@ -19,6 +19,71 @@ public sealed class ModelSelectionPlannerTests
     private static readonly DateTime Now = new(2026, 11, 4, 12, 0, 0, DateTimeKind.Utc);
     private static readonly ModelRoutingPolicyRegistry Registry = new();
 
+    [Theory]
+    [InlineData(ModelIds.Gpt6Sol, "ultra", "ultra")]
+    [InlineData(ModelIds.Gpt61Sol, "minimal", "low")]
+    [InlineData(ModelIds.Gpt61Sol, null, "medium")]
+    public void Fresh_preference_routes_upgrade_and_hard_pins_keep_their_route(
+        string model, string? level, string upgradedLevel)
+    {
+        var request = Request() with
+        {
+            TaskKey = "AGT-4379",
+            Pins = new SelectionPins(CliTypes.Codex, model, level),
+            IsExplicitPin = true,
+        };
+        var facts = Facts(30) with { Routing = null, HostAccepts = (_, _) => true };
+        var preferred = ModelSelectionPlanner.Plan(request, facts);
+        Assert.Equal(new SelectionRoute(CliTypes.Codex, ModelIds.Gpt62Sol, upgradedLevel), preferred.Route);
+
+        var hard = ModelSelectionPlanner.Plan(request with
+        {
+            Pins = request.Pins with { Mode = SelectionPinMode.Hard },
+        }, facts);
+        Assert.Equal(new SelectionRoute(CliTypes.Codex, model, level), hard.Route);
+
+        var resumed = ModelSelectionPlanner.Plan(request with
+        {
+            Continuation = new(CliTypes.Codex, model, level),
+        }, facts);
+        Assert.Equal(new SelectionRoute(CliTypes.Codex, model, level), resumed.Route);
+    }
+
+    [Theory]
+    [InlineData("steady", 65, false, SelectionOutcome.Wait)]
+    [InlineData("useBy", 65, false, SelectionOutcome.Primary)]
+    [InlineData("steady", 65, true, SelectionOutcome.Primary)]
+    [InlineData("useBy", 65, true, SelectionOutcome.Primary)]
+    [InlineData("steady", 96, true, SelectionOutcome.Wait)]
+    [InlineData("useBy", 96, false, SelectionOutcome.Wait)]
+    [InlineData("unpaced", 94, false, SelectionOutcome.Primary)]
+    [InlineData("unpaced", 95, false, SelectionOutcome.Wait)]
+    public void Pace_only_changes_first_run_projection(string mode, double used, bool resume, SelectionOutcome expected)
+    {
+        var request = Request() with { Continuation = resume ? new(CliTypes.Claude, ModelIds.ClaudeOpus5) : null };
+        var facts = Facts(used) with { Routing = null, HostAccepts = (_, _) => true,
+            PaceFor = (_, _) => mode == "useBy" ? new(mode, Now.AddDays(1)) : new(mode) };
+        var result = ModelSelectionPlanner.Plan(request, facts);
+        Assert.Equal(expected, result.Outcome);
+        Assert.Equal(mode, result.Quota?.WindowPaces?["Weekly"].Mode);
+    }
+
+    [Fact]
+    public void Ahead_of_use_by_wait_names_the_line_and_retries_at_the_crossing()
+    {
+        var result = ModelSelectionPlanner.Plan(Request(), Facts(80) with
+        {
+            Routing = null,
+            PaceFor = (_, _) => new("useBy", Now.AddDays(1)),
+        });
+        Assert.Equal(SelectionOutcome.Wait, result.Outcome);
+        Assert.Contains("80% used, 76% allowed now", result.Reason);
+        Assert.Contains("use by 05 Nov 12:00 UTC", result.Reason);
+        Assert.Contains("or when the pace is changed", result.Reason);
+        Assert.Equal(result.Quota!.Projection!.FreeAt, result.RetryAt);
+        Assert.InRange(result.RetryAt!.Value, Now.AddHours(5), Now.AddHours(6));
+    }
+
     [Fact]
     public void Capped_primary_switches_to_the_profile_fallback_and_names_the_rule()
     {
@@ -144,20 +209,23 @@ public sealed class ModelSelectionPlannerTests
         Assert.Contains("hard pin", hardHold.Reason);
     }
 
-    [Fact]
-    public void Same_session_continuation_keeps_the_session_provider()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Same_session_continuation_keeps_the_session_provider(bool accountScoped)
     {
         var request = Request() with
         {
             Pins = new SelectionPins(CliTypes.Codex, ModelIds.Gpt6Sol, "high"),
             Continuation = new SelectionContinuation(CliTypes.Claude, ModelIds.ClaudeOpus5),
+            AccountBindings = accountScoped ? [] : null,
         };
 
         var capped = ModelSelectionPlanner.Plan(request, Facts(claudeUsed: 97));
         var healthy = ModelSelectionPlanner.Plan(request, Facts(claudeUsed: 30));
 
-        Assert.Equal(SelectionOutcome.Fallback, capped.Outcome);
-        Assert.Equal(CliTypes.Codex, capped.Route.CliType);
+        Assert.Equal(accountScoped ? SelectionOutcome.Wait : SelectionOutcome.Fallback, capped.Outcome);
+        Assert.Equal(accountScoped ? CliTypes.Claude : CliTypes.Codex, capped.Route.CliType);
         Assert.Equal(SelectionOutcome.Primary, healthy.Outcome);
         Assert.Equal(new SelectionRoute(CliTypes.Claude, ModelIds.ClaudeOpus5, "high"), healthy.Route);
     }
@@ -165,11 +233,15 @@ public sealed class ModelSelectionPlannerTests
     [Fact]
     public void Fallback_below_the_correctness_floor_waits_with_the_floor_rule()
     {
-        var floor = Registry.Policy.Tiers.Single(tier => tier.Id == "sol-xhigh");
+        var floor = Registry.Policy.Tiers.Single(tier => tier.Id == "sol-high");
         var floorReads = 0;
-        var facts = Facts(claudeUsed: 97) with
+        var baseline = Facts(claudeUsed: 97);
+        var routing = baseline.Routing!;
+        var facts = baseline with
         {
             Tiers = Registry.Policy.Tiers,
+            Routing = routing with { Profile = cli => routing.Profile(cli) is { } profile
+                ? profile with { FallbackThinkingLevel = "medium" } : null },
             NormalizeModelId = ModelMetadataRegistry.NormalizeId,
             CorrectnessFloor = () => { floorReads++; return floor; },
         };
@@ -262,6 +334,33 @@ public sealed class ModelSelectionPlannerTests
         Assert.Equal(
             [ModelIds.Gpt6Sol, ModelIds.Gpt56Sol],
             ModelSelectionPlanner.SiblingChain(rules, rule => (rule.From, rule.To), ModelIds.Gpt6Sol));
+    }
+
+    [Fact]
+    public void DisplayedProbeErrorReproducesTheLegacyWaitButAbsentQuotaDoesNot()
+    {
+        var old = Snapshot(CliTypes.Claude, 0) with
+        {
+            FetchedAt = Now.AddDays(-1),
+            ProbeFailedAt = Now.AddDays(-1),
+            Error = "A claude host quota probe failed.",
+        };
+        var facts = Facts(30) with
+        {
+            Routing = null,
+            SnapshotFor = _ => old,
+        };
+        var legacy = ModelSelectionPlanner.Plan(Request(), facts);
+        Assert.Equal(SelectionOutcome.Wait, legacy.Outcome);
+        Assert.Equal(Now.AddMinutes(2), legacy.RetryAt);
+        var retried = ModelSelectionPlanner.Plan(Request(), facts with { NowUtc = Now.AddMinutes(2) });
+        Assert.Equal(Now.AddMinutes(4), retried.RetryAt);
+
+        // The planner trusts its input. Admission must exclude display errors
+        // before supplying snapshots; absent quota is not a provider outage.
+        var withoutDisplayError = ModelSelectionPlanner.Plan(Request(), facts with { SnapshotFor = _ => null });
+        Assert.Equal(SelectionOutcome.Primary, withoutDisplayError.Outcome);
+        Assert.Null(withoutDisplayError.RetryAt);
     }
 
     private static SelectionRequest Request() => new()

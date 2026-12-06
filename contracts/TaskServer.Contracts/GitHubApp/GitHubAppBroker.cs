@@ -291,7 +291,18 @@ public sealed class GitHubAppBroker
         }
         return new GitHubAppStatus(true, connection.AppId, connection.Slug, connection.Name, connection.OwnerLogin,
             connection.HtmlUrl, InstallUrl(connection, null), connection.ConnectedAtUtc,
-            connection.Installations, repositories, hosts, problem);
+            connection.Installations, repositories, hosts, problem, AdoptedRepositoryCoverage(connection));
+    }
+
+    private GitHubRepositoryCoverageEntry[] AdoptedRepositoryCoverage(GitHubAppConnection connection)
+    {
+        lock (_cache)
+        {
+            return _visibility.Where(item => connection.Installations.Any(installation => installation.Id == item.Value.InstallationId))
+                .Select(item => new GitHubRepositoryCoverageEntry(item.Key, GitHubAppCoverageStates.Covered,
+                    item.Value.InstallationId))
+                .OrderBy(item => item.Repository, StringComparer.Ordinal).ToArray();
+        }
     }
 
     /// <summary>
@@ -629,6 +640,30 @@ public sealed class GitHubAppBroker
         if (access == RepositoryAccess.Write && connection.WritePermissions.Contains("workflows", StringComparer.Ordinal))
             permissions["workflows"] = RepositoryAccess.Write;
         return permissions;
+    }
+
+    /// <summary>Checks a new repository before it enters the registered repository catalog.</summary>
+    public async Task<GitHubAppProvisioningCoverage> CheckProvisioningCoverageAsync(
+        GitHubRepositoryName repository, bool personalOwner, CancellationToken ct)
+    {
+        var generation = CurrentGeneration();
+        var connection = await _vault.LoadConnectionAsync(ct);
+        var accountType = personalOwner ? "User" : "Organization";
+        var adopted = connection?.Installations.FirstOrDefault(item =>
+            string.Equals(item.Account, repository.Owner, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(item.AccountType, accountType, StringComparison.OrdinalIgnoreCase));
+        if (connection is null || adopted is null || await ReadSecretsAsync(ct) is not { } secrets)
+            return new(null, false);
+
+        // A prior repository at this name or a recently changed selection can make the cache stale.
+        var found = await _github.FindRepositoryInstallationAsync(connection.AppId, secrets.PrivateKeyPem, repository, ct);
+        lock (_cache)
+        {
+            if (generation != _generation || (found is not null && found != adopted.Id))
+                return new(null, false);
+            _coverage[repository.Canonical] = (found, Now);
+            return new(adopted.Id, found == adopted.Id);
+        }
     }
 
     private async Task<GitHubAppRepositoryCoverage> CoverageAsync(

@@ -8,9 +8,11 @@ public static class CapabilityProtocol
     public const int LegacySchemaVersion = 1;
 
     public const string CodingExecutor = "executor:coding";
+    public const string CodingPostMerge = "coding:post-merge";
     public const string ReviewExecutor = "executor:review";
     public const string GitFetch = "git:fetch";
     public const string GitPush = "git:push";
+    public const string RepositoryCredentialAccess = "repository:credential-access";
     public const string GitWorkflowPush = "git:workflow-push";
     public const string RepositoryAccess = "repository:access";
     public const string DotNet = "toolchain:dotnet";
@@ -27,6 +29,8 @@ public static class CapabilityProtocol
     public const string Disk = "host:disk";
     public const string TaskServerConnectivity = "task-server:connectivity";
     public const string LeaseAuthority = "task-server:lease-authority";
+    // Informational evidence that this role runs under the host agent.
+    public const string HostAgentAdapter = "host-agent:adapter";
     public const string HostNetwork = "host:network";
     public const string RepositoryFileSystem = "repository:filesystem";
     public const string TaskServerAuthority = "task-server:authority";
@@ -131,6 +135,8 @@ public sealed record CapabilityAdvertisementRequest(
     RunnerReleaseIdentityDto? Release = null,
     int? CredentialHealthVersion = null)
 {
+    public string? CheckoutReadProbeToken { get; init; }
+
     [JsonConstructor]
     public CapabilityAdvertisementRequest(
         string runnerId, string instanceId, int schemaVersion, DateTime advertisedAt,
@@ -182,7 +188,8 @@ public sealed record HostTelemetrySnapshotDto(
     HostPlacementDto? Placement = null,
     long? NetworkReceiveBytesPerSecond = null,
     long? NetworkTransmitBytesPerSecond = null,
-    double? TaskServerRoundTripMs = null);
+    double? TaskServerRoundTripMs = null, HostStructureReading? Structure = null, HeartbeatPeer? Peer = null,
+    long? SwapUsedBytes = null, long? SwapTotalBytes = null);
 
 /// <summary>
 /// The one-shot claim route as this runner observed it while it answered
@@ -445,7 +452,12 @@ public sealed record RunnerCapabilitySnapshotDto(
     IReadOnlyList<ConfiguredModelRouteDto>? ConfiguredModelRoutes = null,
     IReadOnlyList<HostContainerSummaryDto>? Containers = null,
     IReadOnlyList<ReviewDaemonRestartDto>? ReviewRestarts = null,
-    IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null);
+    IReadOnlyList<HeldCapabilityDto>? HeldCapabilities = null,
+    IReadOnlyList<string>? ProviderAuthorizationVetoes = null,
+    IReadOnlyList<PinnedCodingProviderReadinessDto>? PinnedCodingProviders = null);
+
+/// <summary>Admission evidence for an explicitly pinned CLI using its default model.</summary>
+public sealed record PinnedCodingProviderReadinessDto(string Provider, DateTime? ReadyUntil, string? Refusal);
 
 /// <summary>
 /// AGT-3840: a capability key this role cannot claim with right now, and why.
@@ -587,6 +599,9 @@ public static class InstalledCliProjection
 /// <summary>SemVer comparison shared by snapshot drift and host policy.</summary>
 public static class InstalledCliVersionPolicy
 {
+    public static bool IsAtLeast(string? installed, string? target)
+        => TryParse(installed, out var left) && TryParse(target, out var right) && Compare(left, right) >= 0;
+
     public static bool IsBelow(string? installed, string? target)
     {
         if (!TryParse(installed, out var left) || !TryParse(target, out var right)) return false;

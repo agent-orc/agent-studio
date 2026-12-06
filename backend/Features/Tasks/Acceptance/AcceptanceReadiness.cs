@@ -31,6 +31,8 @@ public sealed record CompletionAdmissionPreview(
     CompletionContentFacts? Content = null,
     TaskIntegrationVerification? Verification = null)
 {
+    internal TaskIntegrationStatus? Integration { get; init; }
+
     /// <summary>A written operator reason cannot bypass the batch gate or a required research report.</summary>
     public bool OverrideAllowed => Stage != CompletionAdmissionStages.BatchGate && Content?.MissingReport is null;
 
@@ -133,7 +135,8 @@ public static class AcceptanceReadinessPolicy
                 admission.Content?.RequiredAspect, admission.Content?.ContentStatus),
             CompletionAdmissionStages.IntegrationUnverified => new(AcceptanceReadinessClasses.IntegratedUnverified,
                 "Integrated, not verified",
-                "The delivery is on the integration branch, but no gate passed on the merged tree"
+                admission.Verification?.UncoveredPublication is not null ? admission.Message
+                : "The delivery is on the integration branch, but no gate passed on the merged tree"
                 + (string.IsNullOrWhiteSpace(admission.Verification?.Sha) ? "." : $" {Short(admission.Verification!.Sha)}.")
                 + (string.IsNullOrWhiteSpace(admission.Verification?.Reason) ? "" : " " + Sentence(admission.Verification!.Reason)),
                 admission.Content?.RequiredAspect, admission.Content?.ContentStatus),

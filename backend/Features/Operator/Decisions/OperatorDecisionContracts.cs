@@ -1,3 +1,5 @@
+using AgentStudio.Tasks;
+
 namespace AgentStudio.Operator;
 
 /// <summary>
@@ -9,6 +11,7 @@ public static class OperatorDecisionTypes
 {
     public const string EscalationOpened = "escalation.opened";
     public const string HumanReviewReady = "human-review.ready";
+    public const string AcceptanceCandidateChanged = "acceptance-rail.candidate-changed";
     public const string DecisionCardOpened = "decision-card.opened";
     public const string BackendStalled = "backend.stalled";
     public const string BatchGateStuck = "batch-gate.stuck";
@@ -21,8 +24,12 @@ public static class OperatorDecisionTypes
     public const string PushBlocked = "push.blocked";
     public const string QuotaExhausted = "quota.exhausted";
     public const string QuotaFallbackActive = "quota.fallback-active";
+    public const string IntegrationConflictHold = "integration.conflict-hold";
     public const string GateHostUnreachable = "gate-host.unreachable";
+    public const string OperatorApprovalPending = "operator-approval.pending";
+    public const string ElevationRateEnded = "elevation.rate-ended";
     public const string AuditAlert = "audit.alert";
+    public const string HostModelUnavailable = "host.model-unavailable";
     public const string HostDiskPressure = "host.disk-pressure";
     public const string ReviewHostDrift = "review-host.drift";
     public const string ReviewRetrySchedulerStalled = "review-retry.scheduler-stalled";
@@ -34,15 +41,16 @@ public static class OperatorDecisionTypes
     public const string CapacityUnderused = "capacity.underused";
     public const string OverlapStarved = "dispatch.overlap-starved";
     public const string DeployCompleted = "deploy.completed";
+    public const string WardenHandoff = "operations-warden.handoff";
     public const string WatcherHeartbeat = "watcher.heartbeat";
 
     public static readonly IReadOnlyList<string> All =
     [
-        EscalationOpened, HumanReviewReady, DecisionCardOpened, BackendStalled, BatchGateStuck, ProgressIdleWithReady,
+        EscalationOpened, HumanReviewReady, AcceptanceCandidateChanged, DecisionCardOpened, BackendStalled, BatchGateStuck, ProgressIdleWithReady,
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
-        GateHostUnreachable, AuditAlert, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
+        IntegrationConflictHold, GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
         PostMergeRedIncident,
-        CapacityUnderused, OverlapStarved, DeployCompleted, WatcherHeartbeat,
+        CapacityUnderused, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
     ];
 
     /// <summary>The type a fact key names: every key starts with its type and a <c>|</c>.</summary>
@@ -78,6 +86,7 @@ public static class OperatorOperations
     {
         OperatorDecisionTypes.EscalationOpened => [CardInspect, CardContinue, CardMove],
         OperatorDecisionTypes.HumanReviewReady => [CardInspect, CardContinue],
+        OperatorDecisionTypes.AcceptanceCandidateChanged => [CardInspect],
         // Decision cards stay with the owner (OA-D5).
         OperatorDecisionTypes.DecisionCardOpened => [CardInspect, OwnerDecide],
         OperatorDecisionTypes.BackendStalled => [StallsInspect, CapacityRead],
@@ -95,9 +104,13 @@ public static class OperatorOperations
         OperatorDecisionTypes.QuotaExhausted => [CapacityRead, RoutingChange],
         OperatorDecisionTypes.QuotaFallbackActive => [CapacityRead, RoutingChange],
         // The repair is the gate host itself or the RemoteGate:SshHost setting (AGT-3792).
+        OperatorDecisionTypes.IntegrationConflictHold => [CardInspect],
         OperatorDecisionTypes.GateHostUnreachable => [StallsInspect, BatchTriage],
         OperatorDecisionTypes.AuditAlert => [OwnerDecide],
-        OperatorDecisionTypes.HostDiskPressure => [StallsInspect],
+        OperatorDecisionTypes.OperatorApprovalPending => [OwnerDecide],
+        OperatorDecisionTypes.ElevationRateEnded => [OwnerDecide],
+        OperatorDecisionTypes.HostModelUnavailable => [CapacityRead, RoutingChange],
+        OperatorDecisionTypes.HostDiskPressure or OperatorDecisionTypes.WardenHandoff => [StallsInspect],
         OperatorDecisionTypes.ReviewHostDrift => [StallsInspect],
         OperatorDecisionTypes.ReviewRetrySchedulerStalled => [StallsInspect, CardInspect],
         OperatorDecisionTypes.EnvironmentIncidentOpen => [CardInspect],
@@ -131,7 +144,12 @@ public sealed record OperatorDecisionFact(
     IReadOnlyList<OperatorEvidenceLink> Evidence,
     IReadOnlyList<string>? Cards = null,
     string? Title = null,
-    IReadOnlyList<OperatorOwnerOption>? OwnerOptions = null);
+    IReadOnlyList<OperatorOwnerOption>? OwnerOptions = null)
+{
+    public string? BatchId { get; init; }
+    internal bool RequiresPersonalApproval { get; init; }
+    public AcceptanceCandidate? AcceptanceCandidate { get; init; }
+}
 
 /// <summary>
 /// One published event. <see cref="Cursor"/> is the decimal sequence of the
@@ -153,6 +171,8 @@ public sealed record OperatorDecisionEvent(
     string Fact,
     DateTime ObservedAt)
 {
+    public AcceptanceCandidate? AcceptanceCandidate { get; init; }
+
     [System.Text.Json.Serialization.JsonIgnore]
     public long Sequence => long.TryParse(Cursor, System.Globalization.NumberStyles.None,
         System.Globalization.CultureInfo.InvariantCulture, out var value) ? value : 0;

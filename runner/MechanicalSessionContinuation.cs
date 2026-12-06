@@ -5,23 +5,26 @@ namespace AgentRunner;
 
 internal static class MechanicalSessionContinuation
 {
+    internal const string SessionLostBeforeLaunch = "clean-context-session-lost-before-launch";
+
     internal static async Task<(string? SessionId, string? Reason, string? DeltaPrompt)> DecideAsync(
         PersistedRunnerSlot slot,
         GitWorkspace workspace,
         string provider,
         string? contextMode,
         string host,
-        CancellationToken ct)
+        CancellationToken ct,
+        string? cleanContextRoot = null,
+        MechanicalRoundDelta? diagnostic = null)
     {
-        var delta = slot.MechanicalDelta is null ? null
-            : slot.MechanicalDelta with
-            { BaseSha = workspace.BaseSha ?? slot.MechanicalDelta.BaseSha };
+        var delta = diagnostic ?? slot.MechanicalDelta;
+        if (delta is not null) delta = delta with { BaseSha = workspace.BaseSha ?? delta.BaseSha };
         if (delta is null) return (null, null, null);
         if (!string.Equals(contextMode, "clean", StringComparison.OrdinalIgnoreCase))
             return (null, "context-mode-mismatch", null);
         bool homeExists;
         string? home;
-        try { homeExists = TaskCleanContextStore.TryGetExistingHome(provider, slot.TaskKey, out home); }
+        try { homeExists = TaskCleanContextStore.TryGetExistingHome(provider, slot.TaskKey, out home, rootOverride: cleanContextRoot); }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             return (null, "clean-context-unavailable", null);
@@ -56,6 +59,7 @@ internal static class MechanicalSessionContinuation
             : null;
         if (!string.Equals(remoteSha, delta.DeliverySha, StringComparison.OrdinalIgnoreCase))
             return (null, "branch-lineage-mismatch", null);
+        if (diagnostic is not null) return (sessionId, null, null);
         var prompt = $"Continue the same task's integration recovery. Current base SHA: {delta.BaseSha}. "
             + $"Delivery: {delta.DeliveryRef} at {delta.DeliverySha}. "
             + $"Conflict paths: {(delta.ConflictPaths.Count == 0 ? "none recorded" : string.Join(", ", delta.ConflictPaths))}.\n\n"
@@ -64,7 +68,7 @@ internal static class MechanicalSessionContinuation
         return (sessionId, null, prompt);
     }
 
-    private static bool SessionExists(string home, string? sessionId)
+    internal static bool SessionExists(string home, string? sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionId)
             || sessionId.Length > 128
@@ -72,7 +76,8 @@ internal static class MechanicalSessionContinuation
             return false;
         try
         {
-            return Directory.EnumerateFiles(home, "*", SearchOption.AllDirectories)
+            return Directory.EnumerateFiles(home, "*", new EnumerationOptions
+                { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint })
                 .Any(path => Path.GetFileName(path).Contains(sessionId, StringComparison.Ordinal));
         }
         catch (IOException) { return false; }

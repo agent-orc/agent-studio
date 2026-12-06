@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text.Json;
 using AgentStudio.Runner;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentStudio.Pipeline;
 
@@ -8,11 +9,17 @@ public sealed record PullGateHost(string Id, string Name, int Slots, int Process
     DateTimeOffset LastHeartbeat, string? CurrentRun)
 {
     public int Busy { get; init; }
+    public RuntimeReaderIdentity? RuntimeReader { get; init; }
 }
 public sealed record PullGateClaim(string RunId, string Lease, DateTimeOffset ExpiresAt);
 internal sealed record PullGateJob(string RunId, string BundleSha256, string State,
     string? HostId, string? Lease, DateTimeOffset ExpiresAt, string? Progress,
-    DateTimeOffset? EnqueuedAt = null);
+    DateTimeOffset? EnqueuedAt = null, bool IntegrationPriority = false, DateTimeOffset? ClaimedAtUtc = null,
+    RuntimeReaderIdentity? RuntimeReader = null, bool StackedIntegration = false)
+{
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool UsesReservedIntegrationSlot => IntegrationPriority && !StackedIntegration;
+}
 
 /// <summary>Durable bundle and result authority. Every mutation is serialized and lease fenced.</summary>
 public sealed class PullGateStore
@@ -51,6 +58,11 @@ public sealed class PullGateStore
     {
         lock (_gate) return _hosts.Values.Select(SnapshotHost).OrderBy(host => host.Name).ToArray();
     }
+    public int QueuedCount
+    {
+        get { lock (_gate) return _jobs.Values.Count(job => job.State == "queued"); }
+    }
+
     public bool HasHealthyHost
     {
         get { lock (_gate) return _hosts.Values.Any(host => Now - host.LastHeartbeat < HealthyTime); }
@@ -77,6 +89,16 @@ public sealed class PullGateStore
     {
         lock (_gate) return _jobs.Values.Where(job => job.State == "queued" && job.EnqueuedAt is not null)
             .Select(job => (DateTime?)job.EnqueuedAt!.Value.UtcDateTime).OrderBy(value => value).FirstOrDefault();
+    }
+
+    internal (int Count, DateTime? OldestAt) QueueObservation()
+    {
+        lock (_gate)
+        {
+            var queued = _jobs.Values.Where(job => job.State == "queued").ToArray();
+            return (queued.Length, queued.All(job => job.EnqueuedAt is not null)
+                ? queued.Min(job => job.EnqueuedAt?.UtcDateTime) : null);
+        }
     }
 
     public IDisposable? TryFenceHostClaims(string hostId)
@@ -166,7 +188,21 @@ public sealed class PullGateStore
         return host with { Busy = active.Length, CurrentRun = active.FirstOrDefault()?.RunId };
     }
 
-    public PullGateHost Register(string id, string name)
+    internal IReadOnlyList<RuntimeReaderIdentity> RuntimeReaders()
+    {
+        lock (_gate)
+        {
+            RuntimeReaderIdentity Unknown(string host, string suffix) =>
+                new(RuntimeReaderRoles.Gate, "pull:" + host + suffix, null, null, null, []);
+            return _hosts.Values.Where(host => Now - host.LastHeartbeat < HealthyTime)
+                .Select(host => host.RuntimeReader ?? Unknown(host.Id, ""))
+                .Concat(_jobs.Values.Where(job => job.State == "claimed" && job.HostId is not null)
+                    .Select(job => job.RuntimeReader ?? Unknown(job.HostId!, "/" + job.RunId)))
+                .DistinctBy(reader => reader.Instance).ToArray();
+        }
+    }
+
+    public PullGateHost Register(string id, string name, RuntimeReaderIdentity? runtimeReader = null)
     {
         if (string.IsNullOrWhiteSpace(id) || string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Gate host identity is invalid.");
@@ -182,7 +218,10 @@ public sealed class PullGateStore
                 throw new ArgumentException("Server gate host capacity is invalid.");
             var active = _jobs.Values.FirstOrDefault(job => job.HostId == id && job.State == "claimed"
                 && job.ExpiresAt > Now);
-            var host = new PullGateHost(id, name, slots, processors, Now, active?.RunId);
+            var host = new PullGateHost(id, name, slots, processors, Now, active?.RunId)
+            {
+                RuntimeReader = GateReader(id, runtimeReader),
+            };
             _hosts[id] = host;
             return host;
         }
@@ -199,13 +238,33 @@ public sealed class PullGateStore
         lock (_gate)
         {
             var job = new PullGateJob(invocation.RunId, invocation.BundleSha256, "queued",
-                null, null, default, null, Now);
+                null, null, default, null, Now, invocation.Request.IntegrationPriority,
+                StackedIntegration: invocation.Request.StackedIntegration);
             Save(job);
             return job.RunId;
         }
     }
 
-    public PullGateClaim? Claim(string hostId)
+    public DateTimeOffset? StartedAt(string runId)
+    {
+        lock (_gate) return _jobs.TryGetValue(runId, out var job) && job.HostId is not null
+            ? job.ClaimedAtUtc : null;
+    }
+
+    private static RuntimeReaderIdentity? GateReader(string hostId, RuntimeReaderIdentity? reader)
+        => reader is null ? null : reader with
+        {
+            Role = RuntimeReaderRoles.Gate, Instance = "pull:" + hostId + "/" + reader.Instance,
+        };
+
+    /// <summary>
+    /// Claims one queued run. The claim records the release identity the
+    /// claiming process sends, never the latest registration of the
+    /// principal: a draining process and its replacement share a principal,
+    /// and the claim must stay attributed to the release that runs it.
+    /// Without a sent identity the claim's reader stays unknown.
+    /// </summary>
+    public PullGateClaim? Claim(string hostId, RuntimeReaderIdentity? runtimeReader = null)
     {
         lock (_gate)
         {
@@ -215,17 +274,22 @@ public sealed class PullGateStore
             var capacity = _capacity?.Current(hostId);
             if (capacity is not null) host = host with { Slots = capacity.Slots,
                 ProcessorCount = capacity.ProcessorsPerGate };
-            var used = _jobs.Values.Count(job => job.HostId == hostId && job.State == "claimed"
-                && job.ExpiresAt > Now);
-            if (used >= host.Slots) return null;
-            var job = _jobs.Values.OrderBy(item => item.RunId).FirstOrDefault(item =>
-                item.State == "queued" || item.State == "claimed" && item.ExpiresAt <= Now);
+            var active = _jobs.Values.Where(job => job.HostId == hostId && job.State == "claimed"
+                && job.ExpiresAt > Now).ToArray();
+            var regular = active.Count(job => !job.UsesReservedIntegrationSlot);
+            var integration = active.Length - regular;
+            var job = _jobs.Values
+                .Where(item => (item.State == "queued" || item.State == "claimed" && item.ExpiresAt <= Now)
+                    && AgentStudio.Runner.MonolithTransitionAdapter.MayClaimMergeCheck(
+                        item.UsesReservedIntegrationSlot, regular, integration, host.Slots))
+                .OrderBy(item => AgentStudio.Runner.MonolithTransitionAdapter.MergeCheckQueuePriority(item.IntegrationPriority))
+                .ThenBy(item => item.EnqueuedAt).ThenBy(item => item.RunId).FirstOrDefault();
             if (job is null) return null;
             var staleArtifacts = Path.Combine(Folder(job.RunId), "artifacts");
             if (Directory.Exists(staleArtifacts)) Directory.Delete(staleArtifacts, recursive: true);
             var claimed = job with { State = "claimed", HostId = hostId,
                 Lease = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32)),
-                ExpiresAt = Now.Add(LeaseTime), Progress = "claimed" };
+                ExpiresAt = Now.Add(LeaseTime), ClaimedAtUtc = Now, Progress = "claimed", RuntimeReader = GateReader(hostId, runtimeReader) };
             var requestPath = Path.Combine(Folder(job.RunId), "request.json");
             var invocation = JsonSerializer.Deserialize<RemoteGateInvocation>(
                 File.ReadAllText(requestPath), Json)!;

@@ -1,0 +1,226 @@
+<section class="model-calls" aria-labelledby="model-calls-title" data-testid="model-call-explorer">
+  <header>
+    <h2 id="model-calls-title">Model Calls</h2>
+    <p>Model responses and their cost evidence. All times are UTC.</p>
+  </header>
+
+  <nav class="crumbs" aria-label="Model Calls views">
+    <a [href]="viewLink('explorer')" [attr.aria-current]="view() === 'explorer' ? 'page' : null">Explorer</a>
+    <a [href]="viewLink('pipeline')" [attr.aria-current]="view() === 'pipeline' ? 'page' : null">Host pipeline</a>
+    <a [href]="viewLink('lifecycle')" [attr.aria-current]="view() === 'lifecycle' ? 'page' : null">Card lifecycle</a>
+  </nav>
+  <details [open]="filtersOpen()" (toggle)="filtersOpen.set($any($event.target).open)">
+    <summary>Scope and filters
+      @if (scope(); as applied) {
+        <span class="coverage"> · {{ applied.project }}
+          @if (applied.card) { / {{ applied.card }} }
+          · {{ applied.fromMs | date:'MMM d, HH:mm':'UTC' }} to {{ applied.untilMs | date:'MMM d, HH:mm':'UTC' }} UTC
+        </span>
+      }
+    </summary>
+    <form class="scope" (submit)="$event.preventDefault(); apply()">
+      <label>Project
+        <select #projectField required [value]="project()" (change)="project.set(projectField.value)">
+          <option value="">Select project</option>
+          @for (item of projects(); track item.id) {
+            <option [value]="item.id" [selected]="item.id === project()">{{ item.label }}</option>
+          }
+        </select>
+      </label>
+      <label>From (UTC)
+        <input type="datetime-local" step="0.001" required #fromField [value]="from()" (input)="from.set(fromField.value)" />
+      </label>
+      <label>Until (UTC)
+        <input type="datetime-local" step="0.001" required #untilField [value]="until()" (input)="until.set(untilField.value)" />
+      </label>
+      <label>Card key
+        <input type="search" maxlength="64" placeholder="All cards" #cardField [value]="cardFilter()" (input)="cardFilter.set(cardField.value)" />
+      </label>
+      <details class="dimension-filters" [open]="!!compare()">
+        <summary>Dimensions and comparison</summary>
+        <div class="scope">
+          @for (item of dimensions; track item.key) {
+            <label>{{ item.label }}
+              <input #field type="search" maxlength="128" [value]="filters()[item.key] ?? ''"
+                (input)="updateFilter(item.key, field.value)" placeholder="All" />
+            </label>
+          }
+          @if (view() === 'explorer') {
+          <label>Compare
+            <select #mode [value]="compare()" (change)="compare.set(mode.value === 'period' ? 'period' : mode.value === 'model' ? 'model' : '')">
+              <option value="">None</option><option value="period">Another period</option><option value="model">Another model</option>
+            </select>
+          </label>
+          @if (compare() === 'period') {
+            <label>Compare from (UTC)
+              <input type="datetime-local" step="0.001" required #earlier [value]="compareFrom()" (input)="compareFrom.set(earlier.value)" />
+            </label>
+          }
+          @if (compare() === 'model') {
+            <label>Comparison model
+              <input required #otherModel maxlength="128" [value]="compareModel()" (input)="compareModel.set(otherModel.value)" />
+            </label>
+            <p class="coverage">Set Model for A and Comparison model for B. Dates, level and card class apply to both.</p>
+          }
+          }
+        </div>
+      </details>
+      @if (view() === 'explorer') {
+      <label>Group by
+        <select #groupField [value]="group()" (change)="group.set(groupField.value)">
+          <option value="card">Card</option>
+          @for (item of dimensions; track item.key) { <option [value]="item.key">{{ item.label }}</option> }
+        </select>
+      </label>
+      <label>Rank by
+        <select #rankField [value]="rank()" (change)="rank.set(rankField.value)">
+          <option value="tokens">Known tokens</option><option value="usd">Priced subtotal</option>
+        </select>
+      </label>
+      }
+      <button type="submit" class="apply">Apply filters</button>
+    </form>
+  </details>
+  @if (view() === 'explorer') {
+  <details>
+    <summary>Saved scopes</summary>
+    <div class="scope">
+      <label>Scope name
+        <input #name maxlength="64" [value]="savedScopes.name()" (input)="savedScopes.name.set(name.value)" />
+      </label>
+      <button type="button" [disabled]="!result() || !savedScopes.name().trim()" (click)="savedScopes.save(savedScope())">Save current scope</button>
+    </div>
+    @if (savedScopes.message()) { <p role="status">{{ savedScopes.message() }}</p> }
+    <ul>
+      @for (entry of savedScopes.entries(); track entry.name) {
+        <li class="actions">
+          <button type="button" (click)="restoreSaved(entry.scope)">{{ entry.name }}</button>
+          <button type="button" [attr.aria-label]="'Remove saved scope ' + entry.name" (click)="savedScopes.remove(entry.name)">Remove</button>
+        </li>
+      }
+    </ul>
+  </details>
+
+  }
+  @if (error()) { <p role="alert">{{ error() }}</p> }
+  @if (loading()) { <p role="status">Loading model calls…</p> }
+  @if (view() === 'explorer') {
+  @if (result(); as window) {
+    <p class="coverage applied-filters">
+      @for (item of dimensions; track item.key) {
+        @if (scope()?.filters?.[item.key]; as selected) {
+          <span>{{ item.label }} · {{ item.key === 'kind' || item.key === 'cause' ? label(selected) : selected }}</span>
+        }
+      }
+    </p>
+    <app-model-call-overview [baseline]="window" [comparison]="comparison()" [side]="side()" [from]="scope()!.fromMs"
+      [until]="scope()!.untilMs" [comparisonFrom]="scope()?.compareFromMs" [bucket]="bucket()"
+      [modelA]="scope()?.compare === 'model' ? scope()?.filters?.model : undefined" [modelB]="scope()?.compareModel"
+      (selectSide)="changeSide($event)" (selectBucket)="openBranch(groupKey(), $event)" />
+  }
+  @if (activeWindow(); as window) {
+    @let listing = cards() ?? window;
+    @let showingRanking = cards() === null && groupKey() === null && bucket() === null;
+    <section class="section-block" aria-label="Ranked model calls">
+      <h3>{{ showingRanking ? 'Ranked by ' + groupLabel().toLowerCase() : 'Cards in selection' }}</h3>
+      <nav class="crumbs" aria-label="Model Calls selection">
+        <button type="button" (click)="backToRankings()">Scope {{ comparison() ? side() : '' }}</button>
+        @if (groupKey(); as key) { <span>{{ groupLabel() }} · {{ groupLabel() === 'Cause' || groupLabel() === 'Call kind' ? label(key) : key }}</span> }
+        @if (bucket() !== null) { <span>Bucket +{{ bucket()! / 3600000 | number }} h</span> }
+        @if (card(); as key) { <span>{{ key }}</span> }
+        @if (run()) { <span>{{ runLabel() }}</span> }
+        @if (detail(); as receipt) { <span aria-current="location">Response {{ receipt.ordinal }}</span> }
+      </nav>
+      @if (cards()) {
+        <p class="other"><strong>Selection subtotal</strong>
+          <ng-container *ngTemplateOutlet="rowTotals; context: { $implicit: listing.totals }" />
+        </p>
+      }
+      @if (listing.totals.calls === 0) {
+        <p>No model responses in this window.</p>
+      }
+      @if (showingRanking || cards()) {
+        <div class="drill">
+          <section class="outline" aria-label="Groups, cards and runs">
+            <ul>
+              @for (item of listing.groups; track item.key) {
+                @let isGroup = showingRanking && scope()?.group !== 'card';
+                <li>
+                  <button type="button" class="row" [attr.aria-expanded]="isGroup ? null : card() === item.key"
+                    (click)="isGroup ? openBranch(item.key, null) : card() === item.key ? closeCard() : openCard(item.key)">
+                    <strong><app-disclosure-marker [open]="card() === item.key" />
+                      {{ item.label ?? (item.key === 'unknown' || isGroup && ['kind', 'cause'].includes(scope()!.group) ? label(item.key) : item.key) }}</strong>
+                    <ng-container *ngTemplateOutlet="rowTotals; context: { $implicit: item.totals }" />
+                  </button>
+                  @if (card() === item.key) {
+                    @if (runs(); as cardWindow) {
+                      <a [href]="viewLink('lifecycle', item.key)">Open card lifecycle</a>
+                      <ul class="runs" aria-label="Runs">
+                        @for (itemRun of cardWindow.groups; track itemRun.key) {
+                          <li>
+                            <button type="button" class="row" [attr.aria-current]="run() === itemRun.key ? 'true' : null" (click)="openRun(itemRun.key)">
+                              <strong>{{ itemRun.label ?? ("Run " + itemRun.key) }}</strong>
+                              <ng-container *ngTemplateOutlet="rowTotals; context: { $implicit: itemRun.totals }" />
+                            </button>
+                          </li>
+                        }
+                        @if (cardWindow.other; as other) {
+                          <li class="other"><strong>Other runs</strong><ng-container *ngTemplateOutlet="rowTotals; context: { $implicit: other }" /></li>
+                        }
+                      </ul>
+                    }
+                  }
+                </li>
+              }
+              @if (listing.other; as other) {
+                <li class="other"><strong>Other {{ showingRanking && scope()?.group !== 'card' ? 'groups' : 'cards' }}</strong>
+                  <ng-container *ngTemplateOutlet="rowTotals; context: { $implicit: other }" /></li>
+              }
+            </ul>
+          </section>
+
+          @if (responses(); as page) {
+            <section aria-label="Run responses" class="responses">
+              <h3>{{ card() }} / {{ runLabel() }}</h3>
+              <p class="coverage">{{ page.responses.length | number }} of {{ page.totals.calls | number }} responses shown
+                · {{ page.totals.tokens | number }} known tokens in this run</p>
+              @if (detail(); as response) {
+                <app-model-call-receipt [detail]="response" (useRound)="useRound($event)" />
+              }
+              <ul>
+                @for (row of page.responses; track row.id) {
+                  <li>
+                    <button type="button" class="row" [attr.aria-current]="responseId() === row.id ? 'true' : null" (click)="openResponse(row)">
+                      <strong>Response {{ row.ordinal }}</strong><span>{{ label(row.kind) }}</span>
+                      <span>
+                        @if (row.tokens !== null) { {{ row.tokens | number }} tokens }
+                        @else if (row.knownTokens !== null) { {{ row.knownTokens | number }} known tokens }
+                        @else { Tokens unknown }
+                      </span>
+                      <span>{{ row.listUsd !== null && row.listUsd !== undefined ? '$' + (row.listUsd | number:'1.2-9') : 'Unpriced' }}</span>
+                    </button>
+                  </li>
+                }
+              </ul>
+              @if (page.nextCursor) {
+                <button type="button" class="row" (click)="more()">Load more responses ({{ remainingResponses() | number }} remaining)</button>
+              }
+            </section>
+          }
+        </div>
+      }
+    </section>
+    @if (scenarioScope(); as scenario) {
+      <app-model-call-scenario [project]="scope()!.project" [scope]="scenario" [linkedResponse]="linkedResponse()" />
+    }
+  }
+  } @else if (standingScope(); as standing) {
+    <app-model-call-standing [mode]="$any(view())" [scope]="standing" (pin)="pinStanding($event)" />
+  }
+</section>
+
+<ng-template #rowTotals let-totals>
+  <span>{{ totals.calls | number }} responses</span>
+  <span>{{ totals.tokens | number }} tokens</span>
+  <span>{{ totals.listUsd !== null ? '$' + (totals.listUsd | number:'1.2-9') : 'Unpriced' }}</span>
+</ng-template>

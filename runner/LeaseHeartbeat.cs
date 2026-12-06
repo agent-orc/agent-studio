@@ -64,7 +64,7 @@ public sealed class LeaseHeartbeat
     /// Cancels <paramref name="stopRun"/> itself when the lease is lost so the
     /// caller's run tears down promptly.
     /// </summary>
-    public async Task RunAsync(CancellationTokenSource stopRun, CancellationToken shutdown)
+    public async Task RunAsync(CancellationTokenSource stopRun, CancellationToken shutdown, bool exactContainerAuthority = false)
     {
         var interval = TimeSpan.FromSeconds(Math.Max(5, _options.HeartbeatSeconds));
         var authorityExpiresAt = _lease.ExpiresAt.ToUniversalTime();
@@ -76,7 +76,7 @@ public sealed class LeaseHeartbeat
             {
                 var stopBefore = _authority?.StopBeforeUtc
                                  ?? authorityExpiresAt - uncertaintyMargin;
-                if (renewalAttempted && _utcNow() >= stopBefore)
+                if ((renewalAttempted || exactContainerAuthority) && _utcNow() >= stopBefore)
                 {
                     _authority?.Reject($"local autonomy deadline exhausted at {stopBefore:o}");
                     MarkLeaseLost(stopRun,
@@ -94,13 +94,19 @@ public sealed class LeaseHeartbeat
                         inventory,
                         Volatile.Read(ref _startedPromptSha256));
                     renewalAttempted = true;
-                    resp = await _client.RenewLeaseAsync(req, shutdown);
+                    using var renewal = CancellationTokenSource.CreateLinkedTokenSource(stopRun.Token, shutdown);
+                    if (exactContainerAuthority)
+                    {
+                        var remaining = stopBefore - _utcNow();
+                        renewal.CancelAfter(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero);
+                    }
+                    resp = await _client.RenewLeaseAsync(req, renewal.Token, exactContainerAuthority);
                     if (_client.UsesDurableTaskServer && inventory is not null)
                         _inventory!.AcknowledgeReports(inventory);
                 }
                 catch (TaskServerException ex) when (IsDefinitiveLeaseRejection(ex))
                 {
-                    if (ex.StatusCode is 404 or 409)
+                    if (!exactContainerAuthority && ex.StatusCode is (404 or 409))
                     {
                         try
                         {
@@ -142,6 +148,10 @@ public sealed class LeaseHeartbeat
                         $"Task Server rejected lease renewal with HTTP {ex.StatusCode}: {ex.Message}");
                     return;
                 }
+                catch (OperationCanceledException) when (shutdown.IsCancellationRequested || stopRun.IsCancellationRequested)
+                {
+                    return;
+                }
                 catch (Exception ex)
                 {
                     // A transient network error is not proof of a takeover. It
@@ -165,11 +175,14 @@ public sealed class LeaseHeartbeat
                     }
 
                     _log($"heartbeat error (will retry before {retryStopBefore:o}): {ex.Message}");
-                    await _delay(interval, stopRun.Token);
+                    var delay = exactContainerAuthority ? retryStopBefore - _utcNow() : interval;
+                    await _delay(TimeSpan.FromTicks(Math.Clamp(delay.Ticks, 0, interval.Ticks)), stopRun.Token);
                     continue;
                 }
 
-                if (!resp.Granted)
+                if (!resp.Granted || (exactContainerAuthority && (resp.Lease is not { } current
+                    || current.AttemptId != _lease.AttemptId || current.LeaseId != _lease.LeaseId
+                    || current.FencingToken != _lease.FencingToken || current.AuthorityEpoch != _lease.AuthorityEpoch)))
                 {
                     _authority?.Reject($"{resp.Outcome} - {resp.Message}");
                     MarkLeaseLost(stopRun, $"{resp.Outcome} - {resp.Message}");
@@ -194,7 +207,9 @@ public sealed class LeaseHeartbeat
                     MarkStopRequested(stopRun, resp.StopRequest);
                     return;
                 }
-                await _delay(interval, stopRun.Token);
+                var untilDeadline = renewedExpiresAt - uncertaintyMargin - _utcNow();
+                var nextRenewal = exactContainerAuthority && untilDeadline < interval ? untilDeadline : interval;
+                await _delay(nextRenewal > TimeSpan.Zero ? nextRenewal : TimeSpan.Zero, stopRun.Token);
             }
         }
         catch (OperationCanceledException) { /* run finished or shutting down */ }

@@ -42,6 +42,7 @@ public sealed record IntegrationGateJournalEntry
 
     /// <summary>The merge result under gate, or null while the merge itself had not returned yet.</summary>
     public string? GatedSha { get; init; }
+    public string? BackendGuardTree { get; init; }
 
     public DateTimeOffset StartedAt { get; init; }
 
@@ -56,6 +57,8 @@ public sealed record IntegrationGateJournalEntry
     public string? Owner { get; init; }
 
     /// <summary>Gate-evidence prefix the verdict for <see cref="GatedSha"/> is written under.</summary>
+    public IntegrationGateHandoff? Handoff { get; init; }
+
     public string Step { get; init; } = IntegrationGateJournal.PreDevelopBuildGateStep;
 }
 
@@ -98,7 +101,8 @@ public static class IntegrationGateJournal
     /// Completes the entry with the merge result the gate will judge. No-op when
     /// no entry is open, so a caller never resurrects a cleared journal.
     /// </summary>
-    public static void RecordMergeResult(string jobFolderPath, string? gatedSha, string? preMergeTip)
+    public static void RecordMergeResult(string jobFolderPath, string? gatedSha, string? preMergeTip,
+        string? backendGuardTree = null)
     {
         lock (Gate)
         {
@@ -107,7 +111,18 @@ public static class IntegrationGateJournal
             {
                 GatedSha = string.IsNullOrWhiteSpace(gatedSha) ? entry.GatedSha : gatedSha,
                 PreMergeTip = string.IsNullOrWhiteSpace(preMergeTip) ? entry.PreMergeTip : preMergeTip,
+                BackendGuardTree = backendGuardTree ?? entry.BackendGuardTree,
             });
+        }
+    }
+
+    internal static void RecordHandoff(string jobFolderPath, string owner, IntegrationGateHandoff handoff)
+    {
+        lock (Gate)
+        {
+            if (Read(jobFolderPath) is not { } entry || entry.Owner != owner)
+                throw new IOException("Integration gate journal ownership changed before handoff.");
+            Write(jobFolderPath, entry with { Handoff = handoff });
         }
     }
 

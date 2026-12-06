@@ -11,6 +11,17 @@ namespace AgentStudio.Tests;
 
 public sealed class ModelSelectionPolicyStoreTests
 {
+    [Theory]
+    [InlineData(SelectionConsumers.ReviewAspect)]
+    [InlineData(SelectionConsumers.ReviewDeep)]
+    [InlineData(SelectionConsumers.ReviewGrade)]
+    public void Shipped_review_policy_uses_the_standard_Codex_route(string consumer)
+    {
+        var policy = new ModelSelectionPolicy().Consumers[consumer];
+        Assert.Equal(new ConsumerPolicyRoute(CliTypes.Codex, ModelIds.Gpt62Sol, "medium"), policy.Primary);
+        Assert.True(policy.SameClassOnly);
+    }
+
     [Fact]
     public void Migration_preserves_other_step_settings_across_twelve_projects_and_three_pipeline_types()
     {
@@ -93,7 +104,12 @@ public sealed class ModelSelectionPolicyStoreTests
             Assert.Empty(reloaded.ModelFallbacks);
             Assert.Equal(10, reloaded.ShortStepReservePoints);
             var edited = new ModelSelectionPolicyStore(config, projects, ledger);
+            Assert.Equal(QuotaPace.Steady, reloaded.PaceFor("codex", "Weekly"));
+            edited.SetPace(new("codex", "Weekly", new("unpaced")));
             edited.SetReserve(7);
+            var saved = new ModelSelectionPolicyStore(config, projects, ledger).Get();
+            Assert.Equal("unpaced", saved.PaceFor("CODEX", "weekly").Mode);
+            Assert.Equal(QuotaPace.Steady, saved.PaceFor("claude", "weekly"));
             Assert.Equal(7, new ModelSelectionPolicyStore(config, projects, ledger).Get().ShortStepReservePoints);
             Assert.Equal("catalogue", reloaded.Consumers["coding"].Fallbacks?.Mode);
             Assert.Equal(reloaded.Consumers["coding"], reloaded.Consumers["CODING"]);

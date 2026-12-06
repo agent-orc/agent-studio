@@ -16,11 +16,13 @@ public static class LineGuardianPolicy
     public const int WeeklyCoreMinutes = 600;
     public static bool ShadowWeekComplete(DateTimeOffset? since, DateTimeOffset now)
         => since is { } started && now - started >= TimeSpan.FromDays(7);
+    public const string BudgetDisposition =
+        "Automatic disposition: skip optional model classification and continue evidence-based repair within the existing limits.";
     public static bool ComputeExhausted(GuardianBudgetFacts f) => f.IncidentCoreMinutes >= IncidentCoreMinutes
         || f.WeeklyCoreMinutes >= WeeklyCoreMinutes;
     public static bool MayClassify(GuardianBudgetFacts f) => !f.Attempted
         && f.WeeklyTokens + ClassificationTokens <= WeeklyTokens
-        && f.IncidentCoreMinutes < IncidentCoreMinutes && f.WeeklyCoreMinutes < WeeklyCoreMinutes;
+        && !ComputeExhausted(f);
     public static GuardianPermission Authorize(GuardianOperationFacts f)
     {
         var i = f.Incident;

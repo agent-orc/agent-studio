@@ -60,7 +60,7 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         Assert.False(byRef["agent-studio/results/attempt-2/fence-1/bbb"].Eligible);
 
         // Fresh quarantine ref is inside its 30-day window.
-        Assert.False(byRef["agent-studio/quarantine/runner-1/DEM-2/attempt-1/fence-1/ccc"].Eligible);
+        Assert.False(byRef["agent-studio/quarantine/runner-1/DEM-3/attempt-1/fence-1/ccc"].Eligible);
 
         // Protected and unmanaged refs are reported but never candidates.
         foreach (var reference in new[] { "main", "develop", "release/1.0", "v1.0.0", "feature/experiment" })
@@ -198,7 +198,7 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
     public void ProjectWindowOverrideChangesWhatTheSweepOffers()
     {
         var fixture = Seed();
-        const string quarantine = "agent-studio/quarantine/runner-1/DEM-2/attempt-1/fence-1/ccc";
+        const string quarantine = "agent-studio/quarantine/runner-1/DEM-3/attempt-1/fence-1/ccc";
 
         Assert.False(Candidate(fixture, quarantine).Eligible);
 
@@ -260,6 +260,193 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         Assert.Equal(nameof(BranchRetentionDecision.TaskRefReferenced), candidate.Decision);
     }
 
+    [Fact]
+    public void HostedRetentionPassKeepsOpenRecoveryRefsAndMainContainedReviewResult()
+    {
+        var fixture = Seed();
+        const string salvage = "agent-studio/salvage/runner-1/DEM-2/attempt-0/fence-1/aaa";
+        const string quarantine = "agent-studio/quarantine/runner-1/DEM-2/attempt-0/fence-1/aaa";
+        const string result = "agent-studio/results/attempt-1/fence-1/aaa";
+        const string terminal = "agent-studio/quarantine/runner-1/DEM-3/attempt-0/fence-1/aaa";
+        Branch(fixture.Repo, salvage, "salvage.txt", Now.AddDays(-15));
+        Branch(fixture.Repo, quarantine, "old-quarantine.txt", Now.AddDays(-31));
+        Branch(fixture.Repo, terminal, "terminal-quarantine.txt", Now.AddDays(-31));
+        var card = Path.Combine(_tempDir, "workspace", "projects", Project, TaskStates.Progress, "two");
+        Assert.True(ContinuationBaseStore.Save(card, new ContinuationBaseRecord(
+            "refs/heads/" + salvage, TipSha(fixture.Repo, "origin/" + salvage),
+            "recovery", "attempt-0", Now.UtcDateTime)));
+        ReviewSubjectStore.Write(card, new ReviewSubjectRecord
+        {
+            TaskKey = "DEM-2",
+            RunAttemptId = "attempt-1",
+            AttemptChainId = "attempt-1",
+            ResultSha = TipSha(fixture.Repo, "origin/" + result),
+            ImmutableResultRef = "refs/heads/" + result,
+        });
+
+        Assert.Equal(BranchSweepModes.ReportOnly, fixture.Sweep.ResolveMode(Project));
+        var run = fixture.Retention.RunOnce();
+        var report = Assert.Single(run.Projects);
+        Assert.Null(report.Error);
+        var remaining = RemoteBranches(fixture.Bare);
+        Assert.Contains(salvage, remaining);
+        Assert.Contains(quarantine, remaining);
+        Assert.Contains(result, remaining);
+        Assert.DoesNotContain(terminal, remaining);
+        Assert.Contains(report.Actions, action => action.Branch == terminal && action.Deleted);
+    }
+
+    [Fact]
+    public void HostedRetentionPassRechecksOwnershipWhenTheTipHasNotChanged()
+    {
+        var fixture = Seed();
+        const string first = "agent-studio/quarantine/runner-1/DEM-0/attempt-0/fence-1/aaa";
+        const string salvage = "agent-studio/salvage/runner-1/DEM-3/attempt-0/fence-1/aaa";
+        Branch(fixture.Repo, first, "first-quarantine.txt", Now.AddDays(-31));
+        Branch(fixture.Repo, salvage, "late-salvage.txt", Now.AddDays(-15));
+        var tip = TipSha(fixture.Repo, "origin/" + salvage);
+        var card = Path.Combine(_tempDir, "workspace", "projects", Project, TaskStates.Progress, "late");
+        var prepared = Path.Combine(_tempDir, "prepared");
+        Directory.CreateDirectory(prepared);
+        File.WriteAllText(Path.Combine(prepared, "task.json"),
+            $"{{\"id\":\"late\",\"title\":\"Late card\",\"key\":\"DEM-3\",\"state\":\"{TaskStates.Progress}\"}}");
+        Assert.True(ContinuationBaseStore.Save(prepared, new ContinuationBaseRecord(
+            "refs/heads/" + salvage, tip, "recovery", "attempt-0", Now.UtcDateTime)));
+        InstallPushHook(fixture.Bare,
+            $"while read old new ref; do\n" +
+            $"  if [ \"$ref\" = 'refs/heads/{first}' ]; then mv '{prepared}' '{card}'; fi\n" +
+            "done\n");
+
+        var report = Assert.Single(fixture.Retention.RunOnce().Projects);
+
+        Assert.Null(report.Error);
+        Assert.Contains(report.Actions, action => action.Branch == first && action.Deleted);
+        var kept = Assert.Single(report.Actions, action => action.Branch == salvage);
+        Assert.Equal(tip, kept.TipSha);
+        Assert.False(kept.Deleted);
+        Assert.Contains(salvage, RemoteBranches(fixture.Bare));
+    }
+
+    [Fact]
+    public void UnreadableReviewSubjectRetainsMainContainedResultInBothPasses()
+    {
+        var fixture = Seed();
+        const string result = "agent-studio/results/attempt-1/fence-1/aaa";
+        var card = Path.Combine(_tempDir, "workspace", "projects", Project, TaskStates.Progress, "two");
+        var sidecar = ReviewSubjectStore.PathFor(card);
+        Directory.CreateDirectory(Path.GetDirectoryName(sidecar)!);
+        File.WriteAllText(sidecar, "{");
+
+        var retention = fixture.Retention.RunRepository(Project, fixture.Repo, Now, retentionDays: 7);
+        Assert.False(Assert.Single(retention.Actions, action => action.Branch == result).Deleted);
+        var sweep = fixture.Sweep.Run(Project, BranchSweepModes.Reclaim);
+        Assert.False(Assert.Single(sweep.Candidates, candidate => candidate.Ref == result).Eligible);
+        Assert.Contains(result, RemoteBranches(fixture.Bare));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void HostedRetentionKeepsMainContainedResultWhenCardReopensDuringFinalAuthorityRead(bool flatLayout)
+    {
+        Action? reopen = null;
+        var fixture = Seed(() =>
+        {
+            reopen?.Invoke();
+            return Now.UtcDateTime;
+        });
+        const string terminal = "agent-studio/quarantine/runner-1/DEM-0/attempt-0/fence-1/aaa";
+        const string result = "agent-studio/results/attempt-1/fence-1/aaa";
+        Branch(fixture.Repo, terminal, "first-quarantine.txt", Now.AddDays(-31));
+        var sha = TipSha(fixture.Repo, "origin/" + result);
+        var projectPath = Path.Combine(_tempDir, "workspace", "projects", Project);
+        var archived = Path.Combine(projectPath, TaskStates.Archive, "three");
+        var reopened = Path.Combine(projectPath, TaskStates.AutoReview, "three");
+        if (flatLayout)
+        {
+            reopened = TaskStorageLayout.JobDir(projectPath, 3, "DEM-3");
+            Directory.CreateDirectory(Path.GetDirectoryName(reopened)!);
+            Directory.Move(archived, reopened);
+            archived = reopened;
+        }
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(reopened)!);
+        }
+        File.SetLastWriteTimeUtc(Path.Combine(archived, "task.json"), Now.AddDays(-1).UtcDateTime);
+
+        ReviewSubjectStore.Write(archived, new ReviewSubjectRecord
+        {
+            TaskKey = "DEM-3",
+            RunAttemptId = "attempt-1",
+            AttemptChainId = "attempt-1",
+            ResultSha = sha,
+            ImmutableResultRef = "refs/heads/" + result,
+        });
+
+        // Arm the move after the first deletion. The already-warm archive
+        // index reads its clock after the final collector has visited the cards.
+        var armed = Path.Combine(_tempDir, "reopen-on-authority-read");
+        InstallPushHook(fixture.Bare,
+            $"while read old new ref; do\n" +
+            $"  if [ \"$ref\" = 'refs/heads/{terminal}' ]; then touch '{armed}'; fi\n" +
+            "done\n");
+        var moved = false;
+        reopen = () =>
+        {
+            if (!File.Exists(armed)) return;
+            reopen = null;
+            if (!flatLayout) Directory.Move(archived, reopened);
+            moved = TaskJsonFile.UpdateField(reopened, "state", TaskStates.AutoReview,
+                NullLogger<TaskScannerService>.Instance);
+        };
+
+        var report = Assert.Single(fixture.Retention.RunOnce().Projects);
+
+        Assert.Null(report.Error);
+        Assert.Contains(report.Actions, action => action.Branch == terminal && action.Deleted);
+        Assert.True(moved);
+        var kept = Assert.Single(report.Actions, action => action.Branch == result);
+        Assert.Equal(sha, kept.TipSha);
+        Assert.False(kept.Deleted);
+        Assert.Equal(BranchRetentionDecision.AuthorityUnavailable, kept.Decision);
+        RunGit(fixture.Repo, "fetch", "--no-tags", "origin", "refs/heads/" + result);
+    }
+
+    [Fact]
+    public void CurrentCodingAndReviewAttemptsProtectRefsWithoutAnOpenCard()
+    {
+        var fixture = Seed();
+        const string result = "agent-studio/results/attempt-1/fence-1/aaa";
+        var sha = TipSha(fixture.Repo, "origin/" + result);
+        var run = fixture.Attempts.AcquireRun("DEM-4", Project, null, "runner-1", "host", 60, "run").RunAttempt!;
+        var settled = fixture.Attempts.SettleRun(new SettleRunAttemptRequest
+        {
+            Write = new AttemptWriteReference(run.AttemptId, run.LastFence, run.AuthorityEpoch, "settle"),
+            Outcome = "done",
+            ResultSha = sha,
+        });
+        Assert.Equal(AttemptWriteStatus.Accepted, settled.Status);
+        var review = fixture.Attempts.CreateReviewAttempt(new CreateReviewAttemptRequest(
+            "DEM-4", Project, sha, run.AttemptId, "requirements", "policy", [], "review",
+            ResultRef: "refs/heads/" + result));
+        Assert.Equal(AttemptWriteStatus.Accepted, review.Status);
+
+        const string coding = "agent-studio/salvage/runner-1/DEM-3/attempt-0/fence-1/bbb";
+        Assert.Equal(AttemptWriteStatus.Accepted,
+            fixture.Attempts.AcquireRun("DEM-3", Project, null, "runner-1", "host", 60, "current").Status);
+        Branch(fixture.Repo, coding, "current-salvage.txt", Now.AddDays(-15));
+
+        var report = Assert.Single(fixture.Retention.RunOnce().Projects);
+
+        Assert.Null(report.Error);
+        Assert.Contains(report.Actions, action => action.Branch == result && !action.Deleted
+            && action.Decision == BranchRetentionDecision.ActiveReviewRef);
+        Assert.Contains(report.Actions, action => action.Branch == coding && !action.Deleted
+            && action.Decision == BranchRetentionDecision.CurrentAttemptRef);
+        RunGit(fixture.Repo, "fetch", "--no-tags", "origin", "refs/heads/" + result);
+    }
+
     private static BranchSweepCandidate Candidate(Fixture fixture, string reference)
         => fixture.Sweep.Plan(Project).Candidates.Single(candidate => candidate.Ref == reference);
 
@@ -272,14 +459,16 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         string Bare,
         GitService Git,
         ProjectSettingsService Settings,
-        BranchSweepService Sweep);
+        BranchSweepService Sweep,
+        GitBranchRetentionService Retention,
+        AttemptAuthorityService Attempts);
 
     /// <summary>
     /// A bare remote plus a working clone carrying one ref per interesting
     /// class, and a task workspace whose cards make three of the task refs
     /// live, archived, and orphaned respectively.
     /// </summary>
-    private Fixture Seed()
+    private Fixture Seed(Func<DateTime>? authorityUtcNow = null)
     {
         var bare = Path.Combine(_tempDir, "remote.git");
         var repo = Path.Combine(_tempDir, "repo");
@@ -308,7 +497,7 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
         Branch(repo, "agent-studio/results/attempt-1/fence-1/aaa", "proof-a.txt", Now.AddDays(-400));
         Branch(repo, "agent-studio/results/attempt-2/fence-1/bbb", "proof-b.txt", Now.AddDays(-400));
         // Quarantined delivery, still inside its window.
-        Branch(repo, "agent-studio/quarantine/runner-1/DEM-2/attempt-1/fence-1/ccc", "quarantine.txt", Now.AddDays(-2));
+        Branch(repo, "agent-studio/quarantine/runner-1/DEM-3/attempt-1/fence-1/ccc", "quarantine.txt", Now.AddDays(-2));
         // Never-candidate refs.
         Branch(repo, "release/1.0", "release.txt", Now.AddDays(-400));
         Branch(repo, "v1.0.0", "tagbranch.txt", Now.AddDays(-400));
@@ -334,22 +523,33 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
             ["WatchPaths:0:Path"] = Path.Combine(workspace, "projects", Project),
         }).Build();
 
+        var registry = new AgentStudio.Registry.ProjectRegistry(
+            configuration, NullLogger<AgentStudio.Registry.ProjectRegistry>.Instance);
+        var registered = registry.EnsureProjectForStorage(
+            Path.Combine(workspace, "projects", Project), Project, DefaultWorkspace.Id);
+        registry.SetRepositoryPath(registered.Id, repo);
         var summary = new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, configuration);
-        var scanner = new TaskScannerService(configuration, NullLogger<TaskScannerService>.Instance, summary);
-        var git = new GitService(NullLogger<GitService>.Instance, scanner, configuration);
+        var scanner = new TaskScannerService(configuration, NullLogger<TaskScannerService>.Instance, summary,
+            projectRegistry: registry);
+        var git = new GitService(NullLogger<GitService>.Instance, scanner, configuration, registry: registry);
         var settings = new ProjectSettingsService(
             NullLogger<ProjectSettingsService>.Instance, configuration);
+        var attempts = new AttemptAuthorityService(configuration, NullLogger<AttemptAuthorityService>.Instance,
+            authorityUtcNow);
         var sweep = new BranchSweepService(
             git,
-            new AgentStudio.Registry.ProjectRegistry(
-                configuration, NullLogger<AgentStudio.Registry.ProjectRegistry>.Instance),
+            registry,
             settings,
             scanner,
-            new AttemptAuthorityService(configuration, NullLogger<AttemptAuthorityService>.Instance),
+            attempts,
             new BranchSweepReportStore(configuration, NullLogger<BranchSweepReportStore>.Instance),
             NullLogger<BranchSweepService>.Instance,
-            new FixedTimeProvider(Now));
-        return new Fixture(repo, bare, git, settings, sweep);
+            new FixedTimeProvider(Now),
+            configuration: configuration);
+        var retention = new GitBranchRetentionService(git, registry, configuration,
+            NullLogger<GitBranchRetentionService>.Instance, new FixedTimeProvider(Now),
+            tasks: scanner, attempts: attempts);
+        return new Fixture(repo, bare, git, settings, sweep, retention, attempts);
     }
 
     private static void SeedCard(string workspace, string state, string slug, string key)
@@ -403,14 +603,16 @@ public sealed class BranchSweepServiceBareRemoteTests : IDisposable
     private static string PushLogPath(string bare) => Path.Combine(bare, "push-log.txt");
 
     private static void InstallPushLogHook(string bare)
+        => InstallPushHook(bare,
+            "count=0\n"
+            + "while read old new ref; do count=$((count+1)); done\n"
+            + $"echo \"$count\" >> \"{PushLogPath(bare)}\"\n");
+
+    private static void InstallPushHook(string bare, string body)
     {
         var hook = Path.Combine(bare, "hooks", "post-receive");
         Directory.CreateDirectory(Path.GetDirectoryName(hook)!);
-        File.WriteAllText(hook,
-            "#!/bin/sh\n"
-            + "count=0\n"
-            + "while read old new ref; do count=$((count+1)); done\n"
-            + $"echo \"$count\" >> \"{PushLogPath(bare)}\"\n");
+        File.WriteAllText(hook, "#!/bin/sh\n" + body);
         File.SetUnixFileMode(hook,
             UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute
             | UnixFileMode.GroupRead | UnixFileMode.GroupExecute

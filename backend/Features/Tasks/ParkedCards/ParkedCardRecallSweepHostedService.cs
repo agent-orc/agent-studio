@@ -1,11 +1,7 @@
 namespace AgentStudio.Tasks;
 
 /// <summary>
-/// Runs <see cref="ParkedCardRecallSweep"/> periodically. The cadence is
-/// deliberately slow: a resolved blocker is a "look at this card again" signal
-/// for a person, not a latency-sensitive event, and the AGT-2220 gap was four
-/// days - anything under an hour already turns that standstill into same-day
-/// visibility.
+/// Runs the parked-card recall and recovery sweep on the authority host.
 /// </summary>
 public sealed class ParkedCardRecallSweepHostedService : BackgroundService
 {
@@ -42,7 +38,7 @@ public sealed class ParkedCardRecallSweepHostedService : BackgroundService
 
             try
             {
-                _sweep.Sweep(stoppingToken);
+                await _sweep.RunOnceAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {

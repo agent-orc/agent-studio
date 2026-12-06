@@ -10,7 +10,11 @@ using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Registry;
 using AgentStudio.Security;
+using SetStatusCommandIntervalRequest = AgentStudio.TaskServer.Contracts.SetStatusCommandIntervalRequest;
+using StatusCommandInterval = AgentStudio.TaskServer.Contracts.StatusCommandInterval;
 using AgentStudio.ExecutionPreparation;
+using ProjectCommandSet = AgentStudio.TaskServer.Contracts.ProjectCommandSet;
+using ProjectExecutionStagePolicy = AgentStudio.TaskServer.Contracts.ProjectExecutionStagePolicy;
 using ProjectDefinitionIssue = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssue;
 using ProjectDefinitionReader = AgentStudio.TaskServer.Contracts.ProjectDefinitionReader;
 using ProjectPreparationManifest = AgentStudio.TaskServer.Contracts.ProjectPreparationManifest;
@@ -122,6 +126,8 @@ public static class ProjectSettingsEndpoints
 {
     public static void MapProjectSettingsEndpoints(this WebApplication app)
     {
+        app.MapReviewCapabilityBlockerRoutes();
+
         app.MapPost("/api/projects/{projectName}/execution-readiness-probe", async Task<IResult> (
             string projectName, ProjectExecutionProbeRequest request,
             ProjectSettingsService settings, TaskScannerService scanner, ProjectRegistry projects,
@@ -356,6 +362,7 @@ public static class ProjectSettingsEndpoints
                     autoCommit = kv.Value.AutoCommit,
                     autoTag = kv.Value.AutoTag,
                     batchGate = kv.Value.BatchGate,
+                    stackedIntegrationQueue = kv.Value.StackedIntegrationQueue ?? new StackedIntegrationQueueSettings(),
                     crashRecoveryEnabled = kv.Value.CrashRecoveryEnabled,
                     autoPushStrategy = AutoPushStrategies.Normalize(kv.Value.AutoPushStrategy),
                     runnerMode = kv.Value.RunnerMode,
@@ -365,6 +372,7 @@ public static class ProjectSettingsEndpoints
                     executionRunner = kv.Value.ExecutionRunner,
                     remoteExecutionEnabled = kv.Value.RemoteExecutionEnabled,
                     orchestratorModel = kv.Value.OrchestratorModel,
+                    statusCommandIntervalSeconds = kv.Value.StatusCommandIntervalSeconds ?? StatusCommandInterval.DefaultSeconds,
                     codingEmergencyLimitSeconds = kv.Value.CodingEmergencyLimitSeconds,
                     effectiveCodingEmergencyLimitSeconds = defaults.ResolveCodingEmergencyLimit(kv.Key).Seconds,
                     codingEmergencyLimitSource = defaults.ResolveCodingEmergencyLimit(kv.Key).Source,
@@ -471,7 +479,8 @@ public static class ProjectSettingsEndpoints
             string? pipelineType,
             ProjectSettingsService settings,
             TaskScannerService scanner,
-            ProjectRegistry projects) =>
+            ProjectRegistry projects,
+            IConfiguration configuration) =>
         {
             if (!string.IsNullOrWhiteSpace(pipelineType) && !PipelineTypes.IsValid(pipelineType))
                 return Results.BadRequest(new { error = $"Unknown pipeline type '{pipelineType}'" });
@@ -502,8 +511,11 @@ public static class ProjectSettingsEndpoints
                     .Concat(p.Post.Select(s => (Step: s, Phase: PhaseForPostStep(s), PipelineId: p.Id))))
                 .Append((Step: PipelineCatalogue.RemoteConceptFitStep,
                     Phase: "aspect", PipelineId: PipelineCatalogue.ConceptPipelineId))
+                .Append((Step: PipelineCatalogue.CodeQualityVerifierStep,
+                    Phase: "aspect", PipelineId: PipelineCatalogue.StandardPipelineId))
                 .Where(item => type != PipelineTypes.Planning
-                    || item.Step.Id != PipelineCatalogue.RemoteConceptFitStepId)
+                    || (item.Step.Id != PipelineCatalogue.RemoteConceptFitStepId
+                        && item.Step.Id != PipelineCatalogue.CodeQualityVerifierStep.Id))
                 .GroupBy(x => x.Step.Id, StringComparer.OrdinalIgnoreCase)
                 .Select(g => g.First())
                 .ToList();
@@ -524,17 +536,15 @@ public static class ProjectSettingsEndpoints
 
             object ProjectPipelineStepDto(PipelineStep s, string phase, string? pipelineId = null)
             {
-                var resolved = PipelineStepModelDefaults.Resolve(projectSettings, s);
                 var configured = PipelineStepConfigResolver.Lookup(projectSettings, s.Id);
-                var cliType = configured?.CliType ?? s.CliType ?? PipelineStepModelDefaults.RuntimeDefaultCliFor(s);
-                var thinking = resolved is null
-                    ? null
+                var resolved = PipelineStepModelDefaults.UsesModel(s)
+                    ? PipelineStepModelDefaults.ResolveRoute(projectSettings, s, configuration)
+                    : default;
+                var cliType = resolved.Route.CliType ?? configured?.CliType ?? s.CliType;
+                var thinkingSource = resolved.Route.ThinkingLevel is null ? null
                     : PipelineStepConfigResolver.ResolveThinkingLevelWithSource(
-                        projectSettings,
-                        s,
-                        cliType,
-                        resolved.Model,
-                        PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(s));
+                        projectSettings, s, cliType, resolved.Route.Model,
+                        PipelineStepModelDefaults.RuntimeDefaultThinkingLevelFor(s, projectSettings)).Source;
                 var execution = PipelineStepExecutionResolver.Resolve(s, repositoryPath, projectSettings);
                 return new
                 {
@@ -552,21 +562,22 @@ public static class ProjectSettingsEndpoints
                     stub = s.Stub,
                     deferred = s.Deferred,
                     model = s.Model,
-                    resolvedModel = resolved?.Model,
-                    modelSource = resolved?.Source,
+                    resolvedModel = resolved.Route.Model,
+                    modelSource = resolved.Source,
                     overridesWorkspace = configured is { Model: not null } or { CliType: not null } or { ThinkingLevel: not null }
                         || ProjectSettingsService.HasModelSelectionOverride(projectSettings, type, s.Id),
-                    resolvedThinkingLevel = thinking?.ThinkingLevel,
-                    thinkingLevelSource = thinking?.Source,
+                    resolvedThinkingLevel = resolved.Route.ThinkingLevel,
+                    thinkingLevelSource = thinkingSource,
                     // The core agent run cannot be disabled or model-overridden
                     // here (it uses the task's own CLI + model). Only steps that
                     // the runtime actually resolves through PipelineStepConfigResolver
                     // expose the shared CLI/model/thinking controls.
                     usesModel = PipelineStepModelDefaults.UsesModel(s),
-                    supportsEconomyModel = s.Kind == StepKind.Aspect,
+                    supportsEconomyModel = s.Kind == StepKind.Aspect && s.Id != PipelineCatalogue.CodeQualityVerifierStep.Id,
                     // The Result summary renders its runtime prompt with typed
                     // evidence slots, so a free-text override would drop them.
                     usesPrompt = PipelineStepModelDefaults.UsesModel(s)
+                        && s.Id != PipelineCatalogue.CodeQualityVerifierStep.Id
                         && !string.Equals(s.Id, PipelineCatalogue.SummaryAssessmentStepId, StringComparison.OrdinalIgnoreCase),
                     supportsMode = s.Kind is StepKind.Tool or StepKind.Orchestrator,
                     cliType,
@@ -578,8 +589,7 @@ public static class ProjectSettingsEndpoints
                     // opt-out toggle - making it disable-able would let a project
                     // hide a loop the breaker still acts on.
                     canDisable = PipelineStepConfigResolver.CanDisable(s),
-                    // The drift post-steps default off (opt-in); every other step
-                    // defaults on. The Settings UI uses this to render the toggle's
+                    // The Settings UI uses the catalogue default to render the toggle's
                     // initial state when the project has no explicit override.
                     defaultEnabled = s.DefaultEnabled,
                     supportsCondition = s.Kind is not (StepKind.Core or StepKind.Analysis),
@@ -597,7 +607,7 @@ public static class ProjectSettingsEndpoints
             steps.Add(ProjectPipelineStepDto(abort, "abort"));
 
             return Results.Ok(new { pipelineId = pipeline.Id, pipelineType = type, detectedStacks, steps });
-        });
+        }).WithMetadata(new StandaloneReviewRoute());
 
         app.MapPost("/api/projects/{projectName}/pipeline-steps/{stepId}/probe", async (
             string projectName,
@@ -641,7 +651,7 @@ public static class ProjectSettingsEndpoints
 
         // Per-project pipeline-step override. Sets enabled / mode / model for
         // one step; an all-null body clears the override (revert to default).
-        app.MapPut("/api/projects/{projectName}/pipeline-step", (
+        app.MapPut("/api/projects/{projectName}/pipeline-step", async (
             string projectName,
             SetPipelineStepRequest req,
             ProjectSettingsService settings,
@@ -650,7 +660,9 @@ public static class ProjectSettingsEndpoints
             ProjectRegistry projects,
             GitService git,
             RemoteReviewPlanBuilder remoteReviewPlans,
-            ReviewAttemptTaskLifecycleService reviewLifecycle) =>
+            ReviewAttemptTaskLifecycleService reviewLifecycle,
+            ReviewCapabilityBlockerService blockers,
+            IConfiguration configuration, CancellationToken ct) =>
         {
             var known = scanner.GetWatchPaths().Any(e => string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (!known) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
@@ -711,6 +723,58 @@ public static class ProjectSettingsEndpoints
 
             var existing = PipelineTypeSettings.ForType(settings.Get(projectName), pipelineType)?.PipelineSteps?
                 .GetValueOrDefault(stepId);
+            string? modelAcceptanceWarning = null;
+            var step = KnownPipelineSteps(pipelineType).First(candidate => candidate.Id == stepId);
+            var nonBlockingReviewer = req.NonBlockingReviewer;
+            if (nonBlockingReviewer is not null)
+            {
+                if (pipelineType == PipelineTypes.Planning || step.Kind != StepKind.Aspect
+                    || step.Id == PipelineCatalogue.RemoteConceptFitStepId)
+                    return Results.BadRequest(new { error = "An additional reviewer is available for delivery review aspects." });
+                if (req.ClearNonBlockingReviewer || string.IsNullOrWhiteSpace(nonBlockingReviewer.Model)
+                    || nonBlockingReviewer.CliType is not (CliTypes.Claude or CliTypes.Codex))
+                    return Results.BadRequest(new { error = "Choose a Claude or Codex model for the non-blocking reviewer." });
+                if (ReviewAspectModelPolicy.SettingsRefusal(stepId, nonBlockingReviewer.CliType, nonBlockingReviewer.Model) is { } refusal)
+                    return Results.BadRequest(new { error = refusal });
+
+                nonBlockingReviewer = nonBlockingReviewer with
+                {
+                    Model = nonBlockingReviewer.Model.Trim(),
+                    ThinkingLevel = string.IsNullOrWhiteSpace(nonBlockingReviewer.ThinkingLevel)
+                        ? null : nonBlockingReviewer.ThinkingLevel.Trim().ToLowerInvariant(),
+                };
+            }
+
+            var editingAdditionalReviewer = nonBlockingReviewer is not null || req.ClearNonBlockingReviewer;
+            var primaryRouteUnchanged = string.Equals(req.CliType?.Trim(), existing?.CliType, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(req.Model?.Trim(), existing?.Model, StringComparison.OrdinalIgnoreCase)
+                && (req.Enabled ?? true) == (existing?.Enabled ?? true);
+            if (req.Enabled != false && (step.Kind == StepKind.Aspect || stepId == PipelineCatalogue.UiVisualVerdictStepId)
+                && (!editingAdditionalReviewer || !primaryRouteUnchanged)
+                && (!string.IsNullOrWhiteSpace(req.Model) || !string.IsNullOrWhiteSpace(req.CliType)))
+            {
+                var (fallback, _) = PipelineStepModelDefaults.ResolveRoute(null, step, configuration);
+                var provider = req.CliType?.Trim() ?? (string.IsNullOrWhiteSpace(req.Model)
+                    ? fallback.CliType : req.Model.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase) ? "codex" : "claude");
+                var model = req.Model?.Trim() ?? (provider == fallback.CliType
+                    ? fallback.Model : ReviewAspectModelPolicy.DefaultModelFor(provider));
+                var visual = stepId is "aspect-visual-review" or PipelineCatalogue.UiVisualVerdictStepId;
+                try
+                {
+                    var hosts = await blockers.ModelAcceptanceAsync(provider, model, projectName,
+                        AgentStudio.TaskServer.Contracts.CapabilityProtocol.ReviewExecutor, visual, ct);
+                    var check = AgentStudio.TaskServer.Contracts.HostModelAcceptance.Check(hosts, provider, model);
+                    if (check.Error is not null) return Results.BadRequest(new { error = check.Error });
+                    modelAcceptanceWarning = check.Warning;
+                }
+                catch (Exception ex) when (!ct.IsCancellationRequested
+                    && ex is HttpRequestException or System.Text.Json.JsonException or OperationCanceledException)
+                {
+                    return Results.Json(new { error = "The execution host model probes could not be read. Try saving again." },
+                        statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
+            }
+
             var normalizedPrompt = string.IsNullOrWhiteSpace(req.Prompt)
                 ? null
                 : req.Prompt.Trim();
@@ -743,6 +807,7 @@ public static class ProjectSettingsEndpoints
             {
                 Enabled = req.Enabled,
                 EconomyModel = req.EconomyModel,
+                NonBlockingReviewer = nonBlockingReviewer,
                 EnrichmentBlockIds = req.EnrichmentBlockIds,
                 MaxIterations = req.MaxIterations,
                 Mode = req.Mode,
@@ -754,29 +819,21 @@ public static class ProjectSettingsEndpoints
                 PromptBaseDefaultSha = promptBaseDefaultSha,
                 PromptBaseDefaultContent = promptBaseDefaultContent,
                 Condition = req.Condition,
-            });
-            settings.SetModelSelectionStepOverride(projectName, pipelineType, stepId,
-                string.IsNullOrWhiteSpace(req.Model) && string.IsNullOrWhiteSpace(req.CliType)
-                    ? null
-                    : new ModelSelectionOverride
-                    {
-                        Primary = new AgentStudio.TaskServer.Contracts.SelectionRoute(
-                            req.CliType ?? (req.Model?.StartsWith("gpt-", StringComparison.OrdinalIgnoreCase) == true ? "codex" : "claude"),
-                            req.Model, req.ThinkingLevel),
-                        PinMode = req.PinMode,
-                    });
-            ReplanQueuedReviewAttempts(projectName, settings, projects, git, remoteReviewPlans, reviewLifecycle);
+            }, synchronizeModelRoute: true, preserveNonBlockingReviewer: !editingAdditionalReviewer);
+            if (!TaskServerPlaneProxy.IsConfigured(configuration))
+                ReplanQueuedReviewAttempts(projectName, settings, projects, git, remoteReviewPlans, reviewLifecycle);
             return Results.Ok(new
             {
                 stepId,
                 pipelineType,
+                modelAcceptanceWarning,
                 pipelineSteps = PipelineTypeSettings.ForType(settings.Get(projectName), pipelineType)?.PipelineSteps
                     ?? new Dictionary<string, PipelineStepSetting>(),
                 pipelineStepsByType = settings.Get(projectName).PipelineStepsByType
                     ?? new Dictionary<string, Dictionary<string, PipelineStepSetting>>(),
                 modelSelectionOverrides = settings.Get(projectName).ModelSelectionOverrides,
             });
-        });
+        }).WithMetadata(new StandaloneReviewRoute());
 
         // Project-specific pre/post step order. The pipeline remains catalogue-
         // bounded: callers can reorder known step ids, while missing ids append
@@ -1205,39 +1262,51 @@ public static class ProjectSettingsEndpoints
             return Results.Ok(settings.Get(projectName));
         });
 
+        app.MapPut("/api/projects/{projectName}/stacked-integration-queue",
+            (string projectName, StackedIntegrationQueueSettings request, ProjectSettingsService settings,
+                TaskScannerService scanner) =>
+            {
+                if (!scanner.GetWatchPaths().Any(entry => string.Equals(entry.Name, projectName, StringComparison.OrdinalIgnoreCase)))
+                    return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
+                if (request.Width is < 1 or > StackedIntegrationQueueSettings.MaxWidth)
+                    return Results.BadRequest(new { error = "Stacked integration queue width must be between 1 and 64." });
+                return Results.Ok(settings.SetStackedIntegrationQueue(projectName, request));
+            }).RequirePermission(IamPermissions.ProjectSettingsWrite);
+
         // Slice P (ASS-1663): per-project build profile + onboarding.
         // GET returns the declared profile (or null), the resolved onboarding
         // status, whether the runner would auto-pick the project right now, and
         // the same derived verify plan the build/test gate uses. The Settings UI
         // can therefore disclose an empty gate without duplicating discovery.
-        app.MapGet("/api/projects/{projectName}/build-profile", (string projectName, ProjectSettingsService settings, TaskScannerService scanner) =>
+        app.MapGet("/api/projects/{projectName}/build-profile", (string projectName, string? revision, ProjectSettingsService settings, TaskScannerService scanner) =>
         {
             var project = scanner.GetWatchPaths().FirstOrDefault(e =>
                 string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (project is null) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
 
             var profile = settings.Get(projectName).BuildProfile;
-            var gate = BuildProfileGate.Evaluate(profile);
             var repositoryPath = string.IsNullOrWhiteSpace(project.RepositoryPath)
                 ? project.RootPath
                 : project.RepositoryPath;
-            var verifyPlan = VerifyCommandPlanner.Plan(repositoryPath, profile);
-            var verifyDefinition = VerifyDefinitionPolicy.Inspect(repositoryPath, profile);
-            var repositoryDefinition = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
-            var contradictions = BuildProfileContradictionPolicy.Evaluate(
-                repositoryDefinition.IsValid ? repositoryDefinition.Definition : null,
-                profile);
+            var dryRun = BuildProfileDryRunPlanner.Resolve(repositoryPath, profile, revision, project: projectName);
+            var verifyPlan = dryRun.Verification;
+            var gate = BuildProfileGate.Evaluate(profile, verifyPlan);
+            var verifyDefinition = VerifyDefinitionPolicy.Inspect(repositoryPath, profile, verifyPlan);
+            var contradictions = BuildProfileContradictionPolicy.Evaluate(verifyPlan.Definition, profile);
             return Results.Ok(new
             {
                 profile,
                 status = profile is null ? null : BuildProfileStatuses.Normalize(profile.Status),
                 pickupAllowed = gate.AllowsPickup,
                 gateReason = gate.Reason,
-                plannedDryRun = BuildProfileDryRunPlanner.Plan(profile),
+                plannedDryRun = dryRun.Steps,
                 gateApplicable = !verifyPlan.IsEmpty,
                 verifyPlan = new
                 {
                     source = verifyPlan.Source,
+                    revision = verifyPlan.Revision,
+                    stageIssues = verifyPlan.StageIssues,
+                    capacityIssues = dryRun.CapacityIssues,
                     commands = verifyPlan.Commands,
                 },
                 // AGT-3428: shown at setup, before any card reaches the merge.
@@ -1276,12 +1345,17 @@ public static class ProjectSettingsEndpoints
             var known = scanner.GetWatchPaths().Any(e => string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (!known) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
 
+            var stageIssues = ProjectExecutionStagePolicy.Validate(req.Stages ?? [],
+                new ProjectCommandSet(req.InstallCmd ?? "", req.BuildCmds ?? [], req.TestCmds ?? [], []));
+            if (stageIssues.Count > 0) return Results.BadRequest(new { error = "stage-invalid", issues = stageIssues });
+
             settings.SetBuildProfile(projectName, new BuildProfile
             {
                 Stack = req.Stack,
                 InstallCmd = req.InstallCmd,
                 BuildCmds = req.BuildCmds,
                 TestCmds = req.TestCmds,
+                Stages = req.Stages,
                 Lockfiles = req.Lockfiles,
                 InstallCoveredByLockfiles = req.InstallCoveredByLockfiles,
                 PreserveGlobs = req.PreserveGlobs,
@@ -1327,44 +1401,8 @@ public static class ProjectSettingsEndpoints
             return Results.Ok(TestingView(projectName, settings, postMergeMode, coverage));
         });
 
-        app.MapPut("/api/projects/{projectName}/testing", async (
-            string projectName,
-            HttpContext context,
-            ControlPlaneAuditLog audit,
-            TestingStrategyRequest req,
-            ProjectSettingsService settings,
-            TaskScannerService scanner,
-            ProjectRegistry projects,
-            GitService git,
-            RemoteReviewPlanBuilder remoteReviewPlans,
-            ReviewAttemptTaskLifecycleService reviewLifecycle,
-            PostMergeModeService postMergeMode,
-            PostMergeCoverageService coverage,
-            BatchGatePilotService batchGate,
-            CancellationToken ct) =>
-        {
-            var known = scanner.GetWatchPaths().Any(entry =>
-                string.Equals(entry.Name, projectName, StringComparison.OrdinalIgnoreCase));
-            if (!known) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
-            if (req.Strategy is null && (req.PerCard is not null || req.Mode is not null))
-                return Results.BadRequest(new
-                {
-                    error = "perCard and mode are derived from testing.strategy since AGT-3965; "
-                        + "send {\"strategy\": \"fast\"}, \"balanced\" or \"strict\".",
-                });
-            if (!TestingStrategies.IsKnown(req.Strategy))
-                return Results.BadRequest(new { error = "strategy must be 'fast', 'balanced' or 'strict'." });
-            var transition = await batchGate.SwitchTestingStrategyAsync(projectName, req.Strategy!, ct);
-            var oldStrategy = transition.PreviousStrategy;
-            var newStrategy = transition.Strategy;
-            var reason = context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal { Operator: not null }
-                ? AccessSecurityMiddleware.StatedReason(context.Request.Headers[OperatorApprovalHeaders.Reason].ToString()) : null;
-            audit.Append(new ControlPlaneAuditRecord(ControlPlaneAuditStreams.Operator,
-                AgentStudio.Operator.OperatorEndpoints.Actor(context), OperatorOperationIds.ProjectTestingSet,
-                "updated", projectName, Details: new { project = projectName, oldStrategy, newStrategy, reason }));
-            ReplanQueuedReviewAttempts(projectName, settings, projects, git, remoteReviewPlans, reviewLifecycle);
-            return Results.Ok(TestingView(projectName, settings, postMergeMode, coverage, transition));
-        }).RequirePermission(IamPermissions.ProjectSettingsWrite);
+        app.MapPut("/api/projects/{projectName}/testing", SetTestingStrategyAsync).RequirePermission(IamPermissions.ProjectSettingsWrite);
+        app.MapPost("/api/projects/{projectName}/testing/undo/{sequence:long}", SetTestingStrategyAsync).RequireStudioRole(StudioRoles.Owner);
 
         // AGT-3400 S4: review.package. Shadow forms Dossier wave packages beside
         // the unchanged per-card review; dossier (live, S5) is not accepted yet.
@@ -1668,15 +1706,14 @@ public static class ProjectSettingsEndpoints
         // checkout). On green the profile flips to pipeline-ready and the runner
         // may auto-pick the project; on red it lands in validation-failed with a
         // recorded reason. Synchronous: the caller waits for the verdict.
-        app.MapPost("/api/projects/{projectName}/build-profile/validate", async (string projectName, ProjectSettingsService settings, TaskScannerService scanner, BuildProfileValidationService validator, IConfiguration configuration, CancellationToken ct) =>
+        app.MapPost("/api/projects/{projectName}/build-profile/validate", async (string projectName, string? revision,
+            ProjectSettingsService settings, TaskScannerService scanner, BuildProfileValidationService validator,
+            GitService git, IConfiguration configuration, CancellationToken ct) =>
         {
             if (SecurityProfiles.IsNetworked(configuration))
                 return Results.Conflict(new { error = RemoteExecutionRequirement.Code, message = RemoteExecutionRequirement.Message });
             var entry = scanner.GetWatchPaths().FirstOrDefault(e => string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (entry is null) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
-
-            if (settings.Get(projectName).BuildProfile is null)
-                return Results.BadRequest(new { error = "no build profile declared for this project" });
 
             var validationWorkspace = BuildProfileValidationWorkspace.Resolve(entry);
             if (validationWorkspace is null)
@@ -1685,7 +1722,9 @@ public static class ProjectSettingsEndpoints
                     error = "build profile validation requires the project's real RepositoryPath or RootPath; the task workspace is not a source checkout",
                 });
 
-            var result = await validator.ValidateAsync(projectName, validationWorkspace, ct);
+            var result = await validator.ValidateAsync(projectName, validationWorkspace, revision, git, ct);
+            if (result.FailureCode == "no-build-profile")
+                return Results.BadRequest(new { error = "no build profile declared for this project" });
             var profile = settings.Get(projectName).BuildProfile;
             return Results.Ok(new
             {
@@ -1694,8 +1733,11 @@ public static class ProjectSettingsEndpoints
                 summary = result.Summary,
                 failedCommand = result.FailedCommand,
                 failureCode = result.FailureCode,
+                verification = result.Verification,
+                capacityIssues = result.CapacityIssues,
                 profile,
-                pickupAllowed = BuildProfileGate.AllowsAutoPickup(profile),
+                pickupAllowed = result.Verification is { } plan
+                    ? BuildProfileGate.Evaluate(profile, plan).AllowsPickup : BuildProfileGate.AllowsAutoPickup(profile),
             });
         }).RequireStudioRole(StudioRoles.Owner).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Preview);
 
@@ -1725,6 +1767,18 @@ public static class ProjectSettingsEndpoints
             return Results.Ok(new { codingEmergencyLimitSeconds = request.Seconds,
                 effectiveSeconds = resolved.Seconds, source = resolved.Source });
         });
+
+        app.MapPut("/api/projects/{projectName}/status-command-interval", (
+            string projectName, SetStatusCommandIntervalRequest request,
+            ProjectSettingsService settings, TaskScannerService scanner) =>
+        {
+            if (!scanner.GetWatchPaths().Any(entry => string.Equals(entry.Name, projectName, StringComparison.OrdinalIgnoreCase)))
+                return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
+            if (request.Seconds is < 0)
+                return Results.BadRequest(new { error = "seconds must be zero or greater, or null to use the default." });
+            settings.SetStatusCommandInterval(projectName, request.Seconds);
+            return Results.Ok(new { statusCommandIntervalSeconds = request.Seconds ?? StatusCommandInterval.DefaultSeconds });
+        }).RequirePermission(IamPermissions.ProjectSettingsWrite);
 
         // ADR-0026: per-project autonomy slider for the orchestrator-prep
         // loop. Returns the resolved level (default 2 when not set) so the
@@ -1942,6 +1996,71 @@ public static class ProjectSettingsEndpoints
         starvationMinutes = projectSettings.DispatchOverlapStarvationMinutes,
     };
 
+    // Method group (not a run-time delegate) so the request delegate generator intercepts both routes (AGT-4242).
+    private static async Task<IResult> SetTestingStrategyAsync(
+        string projectName,
+        HttpContext context,
+        ControlPlaneAuditLog audit,
+        TestingStrategyRequest req,
+        ProjectSettingsService settings,
+        TaskScannerService scanner,
+        ProjectRegistry projects,
+        GitService git,
+        RemoteReviewPlanBuilder remoteReviewPlans,
+        ReviewAttemptTaskLifecycleService reviewLifecycle,
+        PostMergeModeService postMergeMode,
+        PostMergeCoverageService coverage,
+        BatchGatePilotService batchGate,
+        CancellationToken ct)
+    {
+        await TestingStrategyElevation.MutationGate.WaitAsync(ct);
+        try
+        {
+            long? undoSequence = long.TryParse(context.Request.RouteValues["sequence"]?.ToString(), out var seq) ? seq : null;
+            if (undoSequence is { } sequence)
+            {
+                var previous = TestingStrategyElevation.UndoStrategy(audit, projectName, sequence);
+                if (previous is null) return Results.Conflict(new { error = "testing-undo-unavailable", message = "This change is unavailable or has already been undone." });
+                req = req with { Strategy = previous };
+            }
+            var known = scanner.GetWatchPaths().Any(entry =>
+                string.Equals(entry.Name, projectName, StringComparison.OrdinalIgnoreCase));
+            if (!known) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
+            if (req.Strategy is null && (req.PerCard is not null || req.Mode is not null))
+                return Results.BadRequest(new
+                {
+                    error = "perCard and mode are derived from testing.strategy since AGT-3965; "
+                        + "send {\"strategy\": \"fast\"}, \"balanced\" or \"strict\".",
+                });
+            if (!TestingStrategies.IsKnown(req.Strategy))
+                return Results.BadRequest(new { error = "strategy must be 'fast', 'balanced' or 'strict'." });
+            var transition = await batchGate.SwitchTestingStrategyAsync(projectName, req.Strategy!, ct);
+            var oldStrategy = transition.PreviousStrategy;
+            var newStrategy = transition.Strategy;
+            var reason = context.Items[AccessSecurityMiddleware.ServiceAccountPrincipalItem] is ServiceAccountPrincipal { Operator: not null }
+                ? AccessSecurityMiddleware.StatedReason(context.Request.Headers[OperatorApprovalHeaders.Reason].ToString()) : null;
+            var elevated = context.Items[AccessSecurityMiddleware.OperatorPolicyItem] as OperatorPolicyDecision;
+            var record = audit.Append(new ControlPlaneAuditRecord(ControlPlaneAuditStreams.Operator,
+                AgentStudio.Operator.OperatorEndpoints.Actor(context), OperatorOperationIds.ProjectTestingSet,
+                "updated", projectName, Details: new { project = projectName, oldStrategy, newStrategy, reason,
+                    undoSequence, elevationClass = elevated?.ElevationClass, armingId = elevated?.ArmingId,
+                    confirmingOwner = elevated?.ApprovedBy, deviceThumbprint = elevated?.DeviceThumbprint,
+                    instructionSource = OperatorInstructionSources.Normalize(context.Request.Headers[OperatorApprovalHeaders.InstructionSource].ToString()) }));
+            if (elevated?.ElevationClass is not null)
+            {
+                var log = context.RequestServices.GetRequiredService<OrchestratorLog>();
+                var path = scanner.GetWatchPaths().First(entry => string.Equals(entry.Name, projectName, StringComparison.OrdinalIgnoreCase)).Path;
+                log.Append(path, new OrchestratorLogEntry { Ts = record.At, Topic = "operator-elevated-action",
+                    Summary = $"Testing strategy: {oldStrategy} to {newStrategy}. {reason}",
+                    Reasoning = $"{record.Actor} used {elevated.ElevationClass}; confirmed by {elevated.ApprovedBy}.",
+                    TestingUndoSequence = record.Sequence });
+            }
+            ReplanQueuedReviewAttempts(projectName, settings, projects, git, remoteReviewPlans, reviewLifecycle);
+            return Results.Ok(TestingView(projectName, settings, postMergeMode, coverage, transition));
+        }
+        finally { TestingStrategyElevation.MutationGate.Release(); }
+    }
+
     /// <summary>
     /// AGT-2827: a build-profile or pipeline-step edit lands here so every
     /// ReviewAttempt still queued for this project gets its frozen Plan rebuilt
@@ -1985,24 +2104,25 @@ public static class ProjectSettingsEndpoints
         ReviewAttemptTaskLifecycleService reviewLifecycle)
     {
         reviewLifecycle.ReplanQueuedReviewAttempts(projectName, (task, review) =>
-        {
-            var repositoryPath = git.ResolveRepoRootForWatchPath(task.WatchPath);
-            var project = projects.FindByStorageLocation(task.WatchPath)
-                          ?? projects.FindByIdOrDisplayName(task.ProjectName);
-            var taskSettings = settings.Get(task.ProjectName);
-            var integrationRef = ReviewBaselineBranchPolicy.Decide(
-                task.IntegrationBranch,
-                taskSettings.IntegrationBranch,
-                RemoteProjectRepositoryResolver.ReadRepositoryDefaultBranch(project)).IntegrationRef;
-            var resultSha = review.Subject.ExpectedResultSha;
-            var resultRef = review.Subject.ResultRef;
-            // The bare result ref exists only under refs/remotes/origin in the
-            // Studio checkout, so diff the immutable result SHA like the completion path.
-            var changedFiles = ReplanChangedFiles(git, repositoryPath, integrationRef, review.Subject);
-            return remoteReviewPlans.Build(task, repositoryPath, taskSettings,
-                integrationRef, resultSha, changedFiles, resultRef);
-        });
+            BuildQueuedReviewPlan(task, review.Subject.ExpectedResultSha, review.Subject.ResultRef,
+                settings, projects, git, remoteReviewPlans));
+    }
 
+    internal static AgentStudio.TaskServer.Contracts.ReviewPlanDto BuildQueuedReviewPlan(
+        TaskInfo task, string resultSha, string? resultRef, ProjectSettingsService settings,
+        ProjectRegistry projects, GitService git, RemoteReviewPlanBuilder remoteReviewPlans)
+    {
+        var repositoryPath = git.ResolveRepoRootForWatchPath(task.WatchPath);
+        var project = projects.FindByStorageLocation(task.WatchPath)
+                      ?? projects.FindByIdOrDisplayName(task.ProjectName);
+        var taskSettings = settings.Get(task.ProjectName);
+        var integrationRef = ReviewBaselineBranchPolicy.Decide(
+            task.IntegrationBranch,
+            taskSettings.IntegrationBranch,
+            RemoteProjectRepositoryResolver.ReadRepositoryDefaultBranch(project)).IntegrationRef;
+        return remoteReviewPlans.Build(task, repositoryPath, taskSettings, integrationRef, resultSha,
+            immutableResultRef: resultRef, changedFilesAtTarget: target =>
+                ReplanChangedFiles(git, repositoryPath, target, resultSha, resultRef));
     }
 
     /// <summary>
@@ -2022,11 +2142,15 @@ public static class ProjectSettingsEndpoints
         string? repositoryPath,
         string? integrationRef,
         ReviewSubjectDto subject)
+        => ReplanChangedFiles(git, repositoryPath, integrationRef, subject.ExpectedResultSha, subject.ResultRef);
+
+    private static IReadOnlyList<string>? ReplanChangedFiles(
+        GitService git, string? repositoryPath, string? integrationRef, string resultSha, string? resultRef)
         => !string.IsNullOrWhiteSpace(repositoryPath)
-           && !string.IsNullOrWhiteSpace(subject.ResultRef)
-           && ReviewSubjectStore.IsValidResultSha(subject.ExpectedResultSha)
+           && !string.IsNullOrWhiteSpace(resultRef)
+           && ReviewSubjectStore.IsValidResultSha(resultSha)
             ? RemoteReviewPlanBuilder.DeliveryChangedFiles(
-                git, repositoryPath, integrationRef, subject.ExpectedResultSha)
+                git, repositoryPath, integrationRef, resultSha)
             : null;
 
     internal static object BatchGateSettingsResponse(BatchGateFormationOptions value,
@@ -2084,7 +2208,7 @@ public static class ProjectSettingsEndpoints
         return matches.Length == 1 ? matches[0] : null;
     }
 
-    private static IEnumerable<PipelineStep> KnownPipelineSteps(string pipelineType)
+    internal static IEnumerable<PipelineStep> KnownPipelineSteps(string pipelineType)
     {
         var pipelines = PipelineTypes.Normalize(pipelineType) == PipelineTypes.Planning
             ? new[] { PipelineCatalogue.ReadOnly }
@@ -2095,7 +2219,7 @@ public static class ProjectSettingsEndpoints
             .Append(PipelineCatalogue.AbortReviewStep);
         return PipelineTypes.Normalize(pipelineType) == PipelineTypes.Planning
             ? steps
-            : steps.Append(PipelineCatalogue.RemoteConceptFitStep);
+            : steps.Append(PipelineCatalogue.RemoteConceptFitStep).Append(PipelineCatalogue.CodeQualityVerifierStep);
     }
 
     private static string CacheVariable(string block) => block switch

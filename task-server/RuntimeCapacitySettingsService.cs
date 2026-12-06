@@ -38,11 +38,12 @@ public sealed partial class TaskServerStore
         if (string.IsNullOrWhiteSpace(hostId))
             throw new ArgumentException("Host id is required.");
         await using var connection = await OpenReadyAsync(ct);
-        return await ReadRuntimeCapacitySettingsAsync(
+        var capacity = await ReadPhysicalCapacityAsync(
             connection,
             null,
             hostId.Trim(),
             ct);
+        return CapacityForRoleHost(capacity, hostId.Trim());
     }
 
     public async Task<RuntimeCapacitySettingsDto> UpdateRuntimeCapacitySettingsAsync(
@@ -64,6 +65,21 @@ public sealed partial class TaskServerStore
                 transaction,
                 normalizedHostId,
                 ct);
+            var profile = request.PhysicalReservation ?? existing?.PhysicalReservation;
+            await ValidatePhysicalReservationUpdateAsync(connection, transaction,
+                normalizedHostId, existing?.PhysicalReservation, profile, ct);
+            var profileJson = profile is null ? null : JsonSerializer.Serialize(profile);
+            var allocationVersion = (existing?.AllocationVersion ?? 0) + 1;
+            if (profile is not null)
+            {
+                // A sibling's previous local acknowledgement must not equal the
+                // first shared allocation it sees after its binding changes.
+                var siblingVersion = (long)(await ScalarAsync(connection, """
+                    SELECT COALESCE(max(allocation_version), 0) FROM runtime_capacity_settings
+                     WHERE host_id IN (SELECT value FROM json_each($siblings));
+                    """, ct, transaction, ("$siblings", JsonSerializer.Serialize(profile.SiblingHostIds))) ?? 0L);
+                allocationVersion = Math.Max(allocationVersion, siblingVersion + 1);
+            }
             if (existing is null)
             {
                 if (request.ExpectedVersion != 0)
@@ -78,18 +94,19 @@ public sealed partial class TaskServerStore
                     NormalizeRampStrategy(request.RampStrategy),
                     1,
                     createdAt,
-                    1);
+                    allocationVersion, profile);
                 await ExecuteAsync(connection, """
                     INSERT INTO runtime_capacity_settings(
                         host_id, max_parallelism, target_load_percent, ramp_strategy,
-                        version, updated_at)
-                    VALUES ($host, $max, $target, $ramp, 1, $now);
+                        version, updated_at, allocation_version, physical_reservation_json)
+                    VALUES ($host, $max, $target, $ramp, 1, $now, $allocation, $profile);
                     """, ct, transaction,
                     ("$host", normalizedHostId),
                     ("$max", request.MaxParallelism),
                     ("$target", request.TargetLoadPercent),
                     ("$ramp", NormalizeRampStrategy(request.RampStrategy)),
-                    ("$now", Iso(createdAt)));
+                    ("$now", Iso(createdAt)), ("$profile", profileJson), ("$allocation", allocationVersion));
+                await SavePhysicalHostSiblingsAsync(connection, transaction, normalizedHostId, profile, ct);
                 await AuditAsync(
                     connection,
                     transaction,
@@ -104,6 +121,7 @@ public sealed partial class TaskServerStore
                         rampStrategy = NormalizeRampStrategy(request.RampStrategy),
                         request.ExpectedVersion,
                         updated.Version,
+                        PhysicalReservation = profile,
                     }),
                     ct);
                 return;
@@ -120,7 +138,8 @@ public sealed partial class TaskServerStore
                        target_load_percent = $target,
                        ramp_strategy = $ramp,
                        version = version + 1,
-                       allocation_version = allocation_version + 1,
+                       allocation_version = $allocation,
+                       physical_reservation_json = $profile,
                        updated_at = $now
                  WHERE host_id = $host AND version = $expected;
                 """, ct, transaction,
@@ -129,7 +148,7 @@ public sealed partial class TaskServerStore
                 ("$ramp", NormalizeRampStrategy(request.RampStrategy)),
                 ("$now", Iso(now)),
                 ("$host", normalizedHostId),
-                ("$expected", request.ExpectedVersion));
+                ("$expected", request.ExpectedVersion), ("$profile", profileJson), ("$allocation", allocationVersion));
             if (affected != 1)
                 throw new TaskServerConflictException(
                     "resource-version-mismatch",
@@ -142,7 +161,8 @@ public sealed partial class TaskServerStore
                 NormalizeRampStrategy(request.RampStrategy),
                 request.ExpectedVersion + 1,
                 now,
-                existing.AllocationVersion + 1);
+                allocationVersion, profile);
+            await SavePhysicalHostSiblingsAsync(connection, transaction, normalizedHostId, profile, ct);
             await AuditAsync(
                 connection,
                 transaction,
@@ -157,6 +177,7 @@ public sealed partial class TaskServerStore
                     rampStrategy = NormalizeRampStrategy(request.RampStrategy),
                     request.ExpectedVersion,
                     updated.Version,
+                    PhysicalReservation = profile,
                 }),
                 ct);
         }, ct);
@@ -171,7 +192,7 @@ public sealed partial class TaskServerStore
     {
         await using var command = Command(connection, """
             SELECT host_id, max_parallelism, target_load_percent, ramp_strategy,
-                   version, updated_at, allocation_version
+                   version, updated_at, allocation_version, physical_reservation_json
               FROM runtime_capacity_settings
              WHERE host_id = $host;
             """, transaction, ("$host", hostId));
@@ -184,7 +205,8 @@ public sealed partial class TaskServerStore
                 reader.GetString(3),
                 reader.GetInt64(4),
                 Parse(reader.GetString(5)),
-                reader.GetInt64(6))
+                reader.GetInt64(6), reader.IsDBNull(7) ? null
+                    : JsonSerializer.Deserialize<PhysicalReservationProfile>(reader.GetString(7)))
             : null;
     }
 

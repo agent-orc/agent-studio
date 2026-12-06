@@ -39,8 +39,12 @@ folder into the CLI's personal skills folder (for Claude Code
 
 ## Set up the token (Owner)
 
-The token is read from exactly one file. There is no environment variable, no
-command-line option and no fallback to another file.
+Credentials are read from `--token-file <path>`, `STUDIO_OP_TOKEN` (or the
+compatible `AGENT_STUDIO_API_TOKEN`), a config `tokenFile`, or the existing
+default credential file, in that order. A token value is never accepted as a
+command-line argument. The board commands do not copy or persist credentials,
+and all output redacts the loaded token, including a server response that echoes it.
+File credentials retain the owner-only permission and ownership checks.
 
 The quickest way to an operator session is `studio-op login` (see
 [Login](#login)): you confirm the terminal's code in Studio with your second
@@ -72,8 +76,10 @@ steps below set up a token by hand.
    ```
 
    Add `"credential": "operator-session"` to read the session file instead of
-   `operator-token`. Allowed keys are `url`, `credential` and `clientId`; the
-   file never holds a token. `--url` or `STUDIO_OP_URL` override the URL for one
+   `operator-token`. Connection keys are `url`, `tokenFile`, `credential` and `clientId`; the
+   file never holds a token value. `hardwareDeviceKeys` configures login hardware.
+   Use `--config <path>` or `STUDIO_OP_CONFIG` to select another config file;
+   a relative `tokenFile` resolves beside that config file. `--url` or `STUDIO_OP_URL` override the URL for one
    call. Without any URL, `studio-op` uses the local stable backend
    `http://127.0.0.1:5031`.
 4. Check it:
@@ -99,7 +105,7 @@ Settings > Access. If a secret was exposed anywhere, revoke it at once.
 | `token-file-permissions` | Group or others may access the file. Run `chmod 600` on it. |
 | `token-file-owner`, `token-file-not-regular` | The file belongs to another user, or is a link or directory. |
 | `token-file-empty`, `token-file-invalid` | The file is empty or holds more than one value. |
-| `token-environment-refused` | `AGENT_STUDIO_API_TOKEN` is set, or any environment variable holds a token-shaped value. |
+| `token-environment-refused` | An environment variable other than `STUDIO_OP_TOKEN` or `AGENT_STUDIO_API_TOKEN` holds a token-shaped value. |
 | `token-argument-refused` | A `--token` option or a token-shaped argument was given. |
 | `token-requires-https` | A token would travel over plain HTTP to a non-loopback host, or `login` would receive a session that way. |
 | `device-key-permissions`, `device-key-owner`, `device-key-not-regular`, `device-key-invalid` | The `login` device key file is accessible to others, belongs to another user, is not a regular file, or holds no P-256 key. |
@@ -112,14 +118,136 @@ bearer header values.
 
 ## Commands
 
-Every command accepts `--json` (one JSON document on stdout; progress notes go
-to stderr) and `--url`.
+Every command accepts `--json`, `--url`, `--config` and `--token-file`.
+JSON commands emit one document. The continuous `watch --json` emits one JSON
+object per event line (NDJSON). Progress and refusal reasons go to stderr.
+
+### Board working set
+
+These commands replace private board scripts. Their exit contract is **0** for
+a completed operation, **3** for a missing card, and **4** for a refusal,
+including attention conflicts, stale revisions and `accept-refused`.
+Local usage errors return 2, credential setup errors 3, and an unreachable
+Studio 10. Every refusal includes the complete server answer in JSON output
+and its reason on stderr. Bulk writes stop at the first failure and report
+`completed` items and `failedCard`; already successful writes remain applied.
+
+| Command | Behavior |
+|---|---|
+| `snap` | Counts every lane (Archive uses the paged endpoint's total), Progress with CLI, escalations with date and first reason line, Human Review with an `accept` verdict, gate slots and pending work per project, open batches. |
+| `card KEY... [--project NAME]` | Lane, CLI, model, reasoning level, parked reason, review verdict and integration state. |
+| `ready` | Ready in the API's queue order with model and level. |
+| `deps [LANE...]` | Edges of open cards and each predecessor's current lane, including archived predecessors; missing targets say `not-found`. |
+| `continue KEY FILE [LEVEL] [CLI] [MODEL]` | Read the file and submit a round. Also accepts the existing `--prompt-file`, `--thinking`, `--cli` and `--model` options. Reports the actual server status: queued to Ready, started, or saved. |
+| `move LANE KEY...` | Move cards sequentially. Lane names such as `ready` and full states such as `2-ready` work. The existing `move KEY LANE` spelling also works. Use `accept` for completion. |
+| `top KEY...` | Promote cards to the front of Ready in the given order, using individually fenced moves with `targetIndex: 0`. |
+| `route CLI MODEL LEVEL KEY --host HOST --project PROJECT` | Preview a single atomic card route change for Owner confirmation. |
+| `depends KEY [DEP...]` | Replace dependencies, preserving the other reference relations; no DEP clears the list. |
+| `accept KEY...` | Apply the green-evidence check below, then request completion. An existing card with red or missing review evidence returns `accept-refused` and exits 4. |
+| `accept-with-reason KEY "reason"` | Submit `operatorOverride: true` and the written reason to the completion route. The server decides authority and may refuse, including when Owner approval is required. |
+| `create FILE` | Create the JSON array below in Backlog, resolve local ids to stable keys, set all dependencies, then promote and order each project's cards in Ready. |
+| `quota` | Per-subscription window used percent, reset time and reading status from `/api/operator/capacity` (also available as cached readings to project-scoped tokens). Missing readings stay unknown. |
+| `why KEY [--project NAME]` | Show every published dependency, dispatch-rule and quota blocker plus exhausted project coding slots. Uses `/api/operator/coding-capacity`; no blocker is reported as an unexplained wait, not a promise to dispatch. |
+| `watch [--interval SECONDS] [--timeout SECONDS]` | Continuously poll board and batch snapshots for lane changes, new escalations and newly red batch or member gates. The default interval is 2 seconds. Ctrl-C or timeout releases the watcher lease and local lock and exits 0. |
+| `get PATH`, `post PATH JSON`, `put PATH JSON` | Call an API path on the configured Studio origin. Card writes automatically acquire attention using the same query and send `If-Match`. Authorization remains the server's responsibility. |
+
+Card commands that take `--project` use the Studio project display name to
+disambiguate a key. Bulk `create` uses display names from `/api/watch-paths`
+and its resolved storage path, never the repository path. Input `id` values
+are local labels and are not sent as storage slugs. If omitted, the local id
+is the card's one-based position as a string.
+
+`create` validates duplicate ids, unknown local dependencies and cycles before
+any mutation. It is not a transaction: on failure it prints every `created`
+key and a recovery note. Inspect those keys before retrying, since retrying
+the whole file would create duplicates. All dependency writes finish before
+the first promotion to Ready. File order is preserved within each project.
+
+### Three worked examples
+
+**1. Diagnose a stalled Ready queue.** Select a connection file holding
+`{"url":"https://studio.example.test","tokenFile":"operator-token"}` with
+the owner-only token file beside it:
+
+```sh
+export STUDIO_OP_CONFIG="$HOME/.config/agent-studio/connection.json"
+studio-op snap
+studio-op ready --json
+studio-op why AGT-4100
+studio-op deps ready
+```
+
+A `dependency` reason names the predecessor. A `dispatch-rule` reason retains
+the API's distinction between a current rejection and a last observed claim
+refusal. A `quota` reason names the wait; `slot` means the project's published
+coding pool has no free slot. Read `card` for the predecessor before acting.
+
+**2. Create an ordered pair with a dependency.** Save this as `cards.json`:
+
+```json
+[
+  {
+    "id": "parser", "title": "Add the parser", "project": "Demo App",
+    "mode": "coding", "type": "feature", "level": "high",
+    "cli": "codex", "model": "<model from your Studio catalogue>",
+    "prompt": "Implement the parser and verify its public input contract."
+  },
+  {
+    "id": "consumer", "title": "Use the parser", "project": "Demo App",
+    "mode": "coding", "type": "feature", "level": "high",
+    "cli": "codex", "model": "<model from your Studio catalogue>",
+    "prompt": "Wire the parser into the consumer and verify the integration.",
+    "dependsOn": ["parser"]
+  }
+]
+```
+
+Replace the model placeholders with installed catalogue values, then run:
+
+```sh
+studio-op create cards.json --json
+studio-op ready
+studio-op deps ready
+```
+
+The response maps `parser` and `consumer` to their generated stable keys.
+The second card's dependency is stored before either card reaches Ready.
+
+**3. Send a review follow-up and monitor it.** Put the requested change in
+`follow-up.md`, then queue it and inspect its eventual acceptance:
+
+```sh
+studio-op continue AGT-4100 follow-up.md high codex '<installed model>'
+studio-op top AGT-4100 AGT-4101
+studio-op watch --json --interval 2 --timeout 60
+studio-op card AGT-4100
+studio-op accept AGT-4100
+```
+
+If the card exists and its review evidence is red or missing, `accept` prints
+the reason to stderr and exits 4. A missing card returns exit 3.
+
+### Current API limits
+
+There is no queue-only option on `continue`: Studio can start a round
+immediately, queue it in Ready, or save it when promotion fails. The CLI
+reports that outcome and does not interrupt a started run to simulate queuing.
+Continuous `watch` observes transitions present at a poll. Each invocation
+takes its first snapshot as an in-memory baseline, so short-lived states
+between polls can be missed. Use [`watch --decisions`](#decision-watcher) to
+resume from a saved cursor and exit on the next actionable decision-stream
+event.
+`why` reads published capacity, not an atomic dispatch permit or an exhaustive
+scheduler trace. These commands add no endpoints.
+
+The existing advanced operator commands remain available:
+
 
 | Command | Routes | Notes |
 |---|---|---|
 | `login [--agent <name>] [--label <text>] [--class <id>]... [--lifetime <value>] [--no-qr]` | `POST /api/auth/operator-sign-in`, `POST /api/auth/operator-sign-in/poll` | See [Login](#login). Sends no credential. |
 | `auth status` | `GET /api/operator/decisions?limit=1`, `GET /api/watch-paths`, `GET /api/auth/operator-session/status` for an operator session | Local file checks, identity probe, chosen end, idle end and binding kind. |
-| `watch [--session <label>] [--after <cursor>\|--from-start] [--take-over --reason <text>] [--timeout <s>]` | `POST/DELETE /api/operator/watcher/lease`, `.../heartbeat`, `GET /api/operator/decisions/stream` | See [Watch](#watch). |
+| `watch --decisions [--session <label>] [--after <cursor>\|--from-start] [--take-over --reason <text>] [--timeout <s>]` | `POST/DELETE /api/operator/watcher/lease`, `.../heartbeat`, `GET /api/operator/decisions/stream` | See [Decision watcher](#decision-watcher). |
 | `triage [--project <p>]` | `GET /api/operator/batch-triage` | Flights, red and isolating members, pending pushes with age, next safe member operation. |
 | `eject <card> [--project <p>]` | `POST /api/projects/{p}/batch-gate/members/{card}/eject` | The only member action during isolation. |
 | `continue <card> --prompt-file <f> [--mode continue\|steer\|extend] [--reason] [--base-ref] [--model] [--cli] [--thinking]` | `POST /api/tasks/{card}/attention`, `POST /api/tasks/{card}/continue` | Studio starts from the card's latest result ref and returns it as `base`. |
@@ -131,7 +259,8 @@ to stderr) and `--url`.
 | `backups` | `GET /api/operator/backups` | Installation backup state and warnings (AGT-3574); the off-host target and key fingerprints are shown only with installation-wide operate permission, and host paths in error text read `<path>` without it (AGT-3737). |
 | `security [--soon]` | `GET /api/security/posture` | Read only. The installation security view ranked by severity; `--soon` lists only what needs action within 14 days, in the text and the `--json` findings (`soonOnly: true`; the summary keeps the installation-wide counts). Needs `security.posture.read`, which the `operator-agent` role holds. |
 | `routing` | `GET /api/model-selection/policy`, `GET /api/operator/capacity` | Central model selection policy and pins. |
-| `routing set-step --step <id> --cli <cli> [--model] [--thinking] [--pin-mode] [--pipeline-type] (--project <p>... \| --all)` | `GET /api/projects/settings`, `PUT /api/projects/{p}/pipeline-step` | See [Routing](#routing). |
+| `routing set-step --step <id> --cli <cli> --host <runner> --project <p>` | `POST /api/projects/{p}/operator-admission/route-change/requests` | Preview one review aspect change. |
+| `routing apply <request> --project <p>` | `POST /api/projects/{p}/operator-admission/route-change/requests/{id}/apply` | Request exact Owner approval. |
 | `preflight restart\|deploy` | `GET /api/operator/preflight/{operation}` | Exit 8 with the named blockers. |
 | `deploy plan --target-version <v> [--window <minutes>]` | `POST /api/operator/deploy/plan` | Ordered, expiring plan: drain, Task Server, readiness, Engine, hosts. |
 | `host drain <client-id>` | `POST /api/clients/{id}/drain` | `host.drain` (T1): the runner identity claims no new run or review; running work finishes. |
@@ -141,13 +270,10 @@ to stderr) and `--url`.
 | `log append --project <p> --kind observed\|decided\|did\|handoff (--text <t> \| --text-file <f>) [--card <key>]... [--audit <id>]...` | `POST /api/operator/log` | |
 | `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--persona <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
 
-For a networked installation, `studio-op deploy plan` supplies the OP-6 plan;
-the [networked deploy runbook](networked-deploy.md) drives the complete host
-release. From the operator checkout, run
-`bash deploy/networked/deploy.sh deploy <commit> --manifest <private-manifest> --journal <private-journal> --dry-run`,
-then repeat without `--dry-run` to deploy. To restore the captured versions,
-run `bash deploy/networked/deploy.sh rollback <commit> --manifest <private-manifest> --journal <private-journal>`.
-Keep the same journal and manifest for rollback.
+For a networked installation, use the
+[networked deploy procedure](networked-deploy.md#prepare-and-approve-one-plan)
+to attach the exact operator request and record the installation operator's
+approval. The same procedure describes the fenced failed-switch rollback.
 
 Card writes (`continue`, `move`, `accept`, `title`) first take or renew the
 card's attention lease and send its revision as `If-Match`, as the
@@ -206,9 +332,11 @@ request, reconnect and stream uses a new proof. See the
 [operator setup guide](operator-agent.md#3-start-a-session) and
 [DPoP contract](../security/overview.md#proof-of-possession-binding-es-4).
 
-### Watch
+### Decision watcher
 
-`studio-op watch` replaces board polling. It:
+`studio-op watch --decisions` reads the decision stream. The legacy
+`--session`, `--after`, `--from-start` and `--take-over` options also select
+this mode. It:
 
 1. creates the local lock `~/.config/agent-studio/studio-op-watch.lock`
    (mode 600, holding the process id and lease id); a second watch on the same
@@ -232,7 +360,8 @@ the control plane audit before the lease changes.
 ### Accept
 
 `studio-op accept` runs the OA-D5 check on the card and its fresh review
-projection and refuses with exit 7 and every reason:
+projection. For an existing card, `accept-refused` returns exit 4 and lists
+every refusal reason. A missing card returns exit 3.
 
 | Reason | When |
 |---|---|
@@ -243,10 +372,12 @@ projection and refuses with exit 7 and every reason:
 | `evidence-red` | The latest review is not `Pass`, build or tests failed, an aspect blocks, the delivery gate failed, or the verdict is reissue. |
 | `evidence-disputed` | The latest local review reports concerns. |
 
-When the evidence is green it moves the card to `6-completed` (Studio still
-requires integration proof for that move) and appends a `did` entry to the
-operator log that records the acceptance as the operator agent's verdict.
-The card timeline names the token's own actor, not the Owner.
+When the evidence is green, the CLI requests a move to `6-completed`. Studio
+enforces its completion checks, including integration proof. If Studio refuses
+with `completion-content-gap`, the CLI reports `accept-refused` with reason
+`evidence-missing` and exits 4. After a successful move, the CLI attempts to
+append a `did` entry to the operator log recording the acceptance as the
+operator agent's verdict. The card timeline names the token's own actor.
 
 ### Magazine
 
@@ -294,15 +425,29 @@ sources:
 The Dossier routes review model changes through central model selection
 (AGT-3459). The central consumer policy (`PUT
 /api/model-selection/policy/consumers/{consumer}`) is an installation-wide
-setting and stays with the Owner. An operator credential changes the per-step
-layer of model selection: `routing set-step` writes the step's model selection
-override for each project in scope with `PUT /api/projects/{p}/pipeline-step`
-(`project.pipeline.write`), in one command instead of a loop. The route
-replaces the whole step setting, so the command reads the current setting
-first and keeps its other fields (enabled, mode, prompt, condition). It reports
-one result per project; exit 6 means some projects refused, exit 1 all.
+setting and stays with the Owner. For one future review aspect, use
+`studio-op routing set-step --step <id> --cli <cli> --model <model> --thinking <level> --host <runner> --project <project>`.
+For an unclaimed card, use
+`studio-op route <cli> <model> <level> <card> --host <runner> --project <project>`.
+
+From an operator session, run `studio-op routing apply <request> --project <project>`
+to open a confirmation in Needs you. After the Owner approves it, repeat the command with
+`--approval <approval-id>`. Each review request admits one canary on the
+selected runner. Review its evidence with
+`studio-op routing receipt <request> --project <project> --attempt <review-attempt>`.
+If the receipt records matching observed usage, use
+`studio-op routing extend <request> --project <project> --attempt <review-attempt>`
+to request a separate confirmation for future plans. To restore the saved
+route, use `studio-op routing undo <request> --project <project>` and confirm
+that operation separately.
 
 ## Exit codes
+
+The board working set above uses 0 for success, 3 for a missing card or
+an HTTP 404, and 4 for other API refusals and `accept-refused`. Continuous
+`watch` returns 0 on Ctrl-C or timeout and 9 on a local watcher lock conflict.
+The advanced commands and `watch --decisions` use the following codes. The
+watcher entries in this table apply to decision mode.
 
 | Code | Meaning |
 |---:|---|
@@ -313,7 +458,6 @@ one result per project; exit 6 means some projects refused, exit 1 all.
 | 4 | Forbidden (Studio 403). |
 | 5 | Not found (Studio 404). |
 | 6 | Conflict: Studio 409, 412 or 428 without a more specific code. |
-| 7 | `accept-refused`: evidence not green or a decision open. |
 | 8 | `preflight-blocked`: the restart or deploy preflight names blockers. |
 | 9 | `watcher-active`: another watcher holds the lock or lease. |
 | 10 | `studio-unreachable`. |
@@ -333,7 +477,8 @@ one result per project; exit 6 means some projects refused, exit 1 all.
 | 29 | Watch woke on an event type this release does not know. |
 | 130 | Watch was interrupted (SIGINT or SIGTERM). |
 
-The numbers are stable; new codes take new numbers.
+Use the board command contract above when replacing a private script; use
+this advanced table for decision-watcher runbooks and the other commands.
 
 ## Not included
 
@@ -343,8 +488,10 @@ MCP server is out of scope; one may wrap this CLI later.
 
 ## Verification
 
-`node --test tools/studio-op/test/*.test.mjs` runs the unit and fake-Studio
-tests (`npm --prefix frontend run lint:studio-op` in the lint chain). The
-end-to-end spec `frontend/e2e/operator/studio-op-operator-cli.spec.ts` runs
+Run `node tools/studio-op/tools-contract.mjs` from the repository root, or
+`npm --prefix frontend run tools-contract`. The named check runs the declared
+file list serially with a 60-second per-test timeout. The broader
+`node --test tools/studio-op/test/*.test.mjs` command also runs the routing drill.
+The end-to-end spec `frontend/e2e/operator/studio-op-operator-cli.spec.ts` runs
 every working-set operation against the prebuilt networked stack in its own
 `operator-cli` profile: `npm --prefix frontend run e2e -- e2e/operator/studio-op-operator-cli.spec.ts`.

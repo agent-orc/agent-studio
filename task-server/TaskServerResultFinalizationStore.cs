@@ -323,7 +323,8 @@ public sealed partial class TaskServerStore
             SELECT id, run_id, name, media_type, sha256, size_bytes,
                    idempotency_key, fence, created_at, sequence
               FROM artifacts
-             WHERE run_id = $run
+             WHERE run_id = $run AND NOT EXISTS (
+                 SELECT 1 FROM author_checks c WHERE c.log_artifact_id = artifacts.id)
              ORDER BY created_at, id;
             """, transaction, ("$run", runId));
         await using var reader = await command.ExecuteReaderAsync(ct);

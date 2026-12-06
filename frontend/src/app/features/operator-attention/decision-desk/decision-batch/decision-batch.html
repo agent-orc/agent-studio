@@ -1,0 +1,116 @@
+@if (visible()) {
+<section class="batch" aria-labelledby="desk-batch-heading" data-testid="decision-batch">
+  <div class="batch-head">
+    <h2 id="desk-batch-heading">Answer a group</h2>
+    @if (!stored()?.jobId) {
+      <button type="button" class="btn" data-testid="decision-batch-preview" [disabled]="busy() || !candidates().length"
+              (click)="loadPreview()">{{ preview() ? 'Preview again' : 'Preview groups' }}</button>
+    }
+  </div>
+  @if (error(); as message) { <p class="batch-error" role="alert">{{ message }}</p> }
+
+  @if (stored(); as record) {
+    @if (record.jobId) {
+      <div class="batch-result" data-testid="decision-batch-result" aria-live="polite">
+        <h3>{{ record.group.headline }} · {{ record.group.project }}</h3>
+        <p class="muted">
+          @if (finished()) { Batch {{ job()?.status === 'failed' ? 'stopped' : 'finished' }}. } @else { Batch running… }
+          <a [href]="'/api/tasks/batch-move/' + record.jobId" target="_blank" rel="noopener" data-testid="decision-batch-job-link">Batch receipt</a>
+        </p>
+        <dl class="batch-totals" data-testid="decision-batch-totals">
+          @for (name of outcomeOrder; track name) {
+            @if (totals()[name]; as count) {
+              <div><dt>{{ outcomeLabel[name] }}</dt><dd>{{ count }}</dd></div>
+            }
+          }
+        </dl>
+        <ul class="batch-list">
+          @for (row of results(); track row.member.jobId) {
+            <li data-testid="decision-batch-outcome" [attr.data-outcome]="row.outcome">
+              <app-status-indicator [tone]="outcomeTone[row.outcome]" [label]="outcomeLabel[row.outcome]" [compact]="true" />
+              <span class="batch-member">
+                <strong>{{ row.member.key }} · {{ row.member.title }}</strong>
+                @if (row.cause) { <small>{{ row.cause }}</small> }
+                @else if (row.selected) { <small>{{ row.reason }}</small> }
+              </span>
+            </li>
+          }
+        </ul>
+        @if (finished()) {
+          <button type="button" class="btn" data-testid="decision-batch-dismiss" (click)="dismiss()">Done</button>
+        }
+      </div>
+    } @else if (busy()) {
+      <p role="status">Reconnecting to the submitted batch…</p>
+    } @else {
+      <div class="batch-actions">
+        <p>The last submission of {{ record.group.headline }} has no confirmed batch yet.</p>
+        <button type="button" class="btn btn--primary" data-testid="decision-batch-retry" (click)="retry()">Check again</button>
+        <button type="button" class="btn" (click)="dismiss()">Discard</button>
+      </div>
+    }
+  } @else if (preview()) {
+    <ul class="batch-groups" aria-label="Same-kind groups">
+      @for (group of groups(); track group.key) {
+        <li><button type="button" class="batch-group" data-testid="decision-batch-group"
+                [attr.aria-current]="activeKey() === group.key ? 'true' : null" (click)="open(group)">
+          <strong>{{ group.headline }}</strong>
+          <small>{{ group.project }} · {{ authorityLabel[group.authority] }}</small>
+          <span class="batch-count">{{ group.members.length }}</span>
+        </button></li>
+      } @empty {
+        <li role="status">No delivery decisions to group.</li>
+      }
+    </ul>
+
+    @if (active(); as group) {
+      <div class="batch-sheet" data-testid="decision-batch-sheet">
+        <h3>{{ group.headline }} · {{ group.members.length }} {{ group.members.length === 1 ? 'card' : 'cards' }}</h3>
+        @switch (group.authority) {
+          @case ('approval-sheet') {
+            <p data-testid="decision-batch-handoff">
+              These are reasoned exceptions. Only the operator approval sheet may accept them: an operator session
+              submits up to {{ approvalLimit }} cards with a written reason, and the owner approves them within its
+              validity window after every card is checked again.
+              @if (group.members.length > approvalLimit) { Split this group; it has {{ group.members.length }} cards. }
+            </p>
+            <a class="btn" href="/workspace/settings/access" data-testid="decision-batch-approval-link">Open operator approvals</a>
+          }
+          @case ('human-only') { <p>A person or a deploy must act before these cards can be accepted. Answer each card on its own.</p> }
+          @case ('refused') { <p>The completion checks refuse these cards. Answer each card on its own.</p> }
+        }
+        <ul class="batch-list">
+          @for (entry of entries(); track entry.member.jobId; let index = $index) {
+            <li data-testid="decision-batch-member" [class.batch-stale]="stale().includes(entry.member.jobId)">
+              @if (group.authority === 'routine') {
+                <label class="batch-check">
+                  <input type="checkbox" [checked]="entry.selected" (change)="toggle(index, $any($event.target).checked)" />
+                  <span class="sr-only">Include {{ entry.member.key }}</span>
+                </label>
+              }
+              <span class="batch-member">
+                <strong>{{ entry.member.key }} · {{ entry.member.title }}</strong>
+                <small>{{ entry.member.headline }}@if (entry.member.reservation) { · {{ entry.member.reservation }} }</small>
+                @if (group.authority === 'routine' && entry.selected) {
+                  <label class="batch-reason">Reason for {{ entry.member.key }}
+                    <input type="text" [value]="entry.reason" maxlength="2000" (input)="editReason(index, $any($event.target).value)" />
+                  </label>
+                } @else if (group.authority !== 'routine') {
+                  <small>{{ entry.member.proposedReason }}</small>
+                }
+              </span>
+            </li>
+          }
+        </ul>
+        @if (group.authority === 'routine') {
+          <div class="batch-actions">
+            <button type="button" class="btn btn--primary" data-testid="decision-batch-submit"
+                    [disabled]="busy() || !selectedCount()" (click)="submit()">Accept {{ selectedCount() }} selected</button>
+            <span class="muted">Each card is accepted only if it has not changed since this preview.</span>
+          </div>
+        }
+      </div>
+    }
+  }
+</section>
+}

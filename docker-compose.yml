@@ -23,7 +23,11 @@ x-task-server: &task-server
     BOOTSTRAP_RUNNER_AUTH_TOKEN_FILE: /run/agent-studio-secrets/runner/runner_token
     BOOTSTRAP_REVIEW_RUNNER_ID: distributed-review-runner
     BOOTSTRAP_REVIEW_RUNNER_AUTH_TOKEN_FILE: /run/agent-studio-secrets/review_runner/review_runner_token
+    BOOTSTRAP_INTEGRATION_RUNNER_ID: distributed-integration-runner
+    BOOTSTRAP_INTEGRATION_RUNNER_AUTH_TOKEN_FILE: /run/agent-studio-secrets/integration_runner/integration_runner_token
+    TaskServer__UseDefaultReviewedPublication: "true"
     OWNER_BOOTSTRAP_CODE_FILE: /run/agent-studio-secrets/owner_bootstrap_code
+    TaskServer__AttemptCredentialWrappingKeyFile: /run/agent-studio-secrets/attempt_wrap_key
   volumes:
     - store:/var/lib/agent-orchestrator/store
     - backup:/var/lib/agent-orchestrator/backup
@@ -48,8 +52,11 @@ x-engine: &engine
     CLIENT_ID: orchestrator-engine
     CLIENT_CREDENTIAL_FILE: /run/agent-studio-secrets/engine_token
     ENGINE_ALLOW_INSECURE_HTTP: "1"
+    ENGINE_MODEL_CALL_STATE_DIR: /var/lib/orchestrator-engine
   volumes:
-    - type: volume
+    - engine-state:/var/lib/orchestrator-engine
+    - &engine-secret
+      type: volume
       source: secrets
       target: /run/agent-studio-secrets
       read_only: true
@@ -184,6 +191,32 @@ x-runner: &runner
     start_period: 20s
   logging: *bounded-logs
 
+x-integration-runner-environment: &integration-runner-environment
+  <<: *runner-environment
+  RUNNER_SERVER_URL: http://task-server:5071
+  RUNNER_ID: distributed-integration-runner
+  RUNNER_NAME: distributed-integration-runner
+  RUNNER_ROLE: integration
+  RUNNER_STATE_DIR: /var/lib/agent-host/integration-state
+  GIT_CONFIG_GLOBAL: /var/lib/agent-host/integration-state/gitconfig
+  RUNNER_AUTH_TOKEN_FILE: /run/agent-studio-secrets/integration_runner_token
+
+x-integration-runner: &integration-runner
+  <<: *runner
+  env_file: []
+  environment: *integration-runner-environment
+  volumes:
+    - integration-workspaces:/var/lib/agent-host
+    - type: volume
+      source: secrets
+      target: /run/agent-studio-secrets
+      read_only: true
+      volume: {subpath: integration_runner}
+    - ${INTEGRATION_RUNNER_SSH_CREDENTIALS_DIR:-./deploy/compose/empty-credentials}:/home/runner/.ssh:ro
+    - ${INTEGRATION_RUNNER_GIT_CREDENTIALS_FILE:-./deploy/compose/empty-credentials/git-credentials}:/home/runner/.git-credentials:ro
+  mem_limit: 1g
+  cpus: 2
+
 services:
   bootstrap:
     image: ghcr.io/agent-orc/agent-task-server:v${AGENT_STUDIO_VERSION:-0.9.1}
@@ -199,6 +232,8 @@ services:
       - api-home:/data/home
       - task-server-home:/var/lib/agent-orchestrator/home
       - runner-workspaces:/var/lib/agent-host
+      - review-workspaces:/var/lib/agent-studio-review
+      - integration-workspaces:/var/lib/agent-studio-integration
       - runner-claude-auth:/run/native-auth/coding/claude
       - runner-codex-auth:/run/native-auth/coding/codex
       - runner-gemini-auth:/run/native-auth/coding/gemini
@@ -272,7 +307,7 @@ services:
       GIT_CONFIG_GLOBAL: /var/lib/agent-host/review-state/first-run-gitconfig
       RUNNER_AUTH_TOKEN_FILE: /run/agent-studio-secrets/review_runner_token
     volumes:
-      - runner-workspaces:/var/lib/agent-host
+      - review-workspaces:/var/lib/agent-host
       - review-home:/home/runner
       - type: volume
         source: secrets
@@ -284,6 +319,12 @@ services:
       - ${REVIEW_RUNNER_GEMINI_CREDENTIALS_DIR:-review-gemini-auth}:/home/runner/.config/gemini
       - ${REVIEW_RUNNER_SSH_CREDENTIALS_DIR:-./deploy/compose/empty-credentials}:/home/runner/.ssh:ro
       - ${REVIEW_RUNNER_GIT_CREDENTIALS_FILE:-./deploy/compose/empty-credentials/git-credentials}:/home/runner/.git-credentials:ro
+    depends_on:
+      task-server: {condition: service_healthy}
+
+  agent-host-integration-distributed:
+    <<: *integration-runner
+    image: ghcr.io/agent-orc/agent-host:v${AGENT_STUDIO_VERSION:-0.9.1}
     depends_on:
       task-server: {condition: service_healthy}
 
@@ -342,6 +383,8 @@ services:
       - api-home:/data/home
       - task-server-home:/var/lib/agent-orchestrator/home
       - runner-workspaces:/var/lib/agent-host
+      - review-workspaces:/var/lib/agent-studio-review
+      - integration-workspaces:/var/lib/agent-studio-integration
       - ./scripts/compose-secret-bootstrap.sh:/opt/compose-secret-bootstrap.sh:ro
     networks: [control]
     mem_limit: 128m
@@ -357,6 +400,10 @@ services:
       CLIENT_ID: orchestrator-engine
       CLIENT_CREDENTIAL_FILE: /run/agent-studio-secrets/engine_token
       ENGINE_ALLOW_INSECURE_HTTP: "1"
+      ENGINE_MODEL_CALL_STATE_DIR: /var/lib/orchestrator-engine
+    volumes:
+      - engine-dev-state:/var/lib/orchestrator-engine
+      - *engine-secret
     depends_on:
       task-server-dev: {condition: service_healthy}
     profiles: [dev]
@@ -420,7 +467,7 @@ services:
       GIT_CONFIG_GLOBAL: /var/lib/agent-host/review-state/first-run-gitconfig
       RUNNER_AUTH_TOKEN_FILE: /run/agent-studio-secrets/review_runner_token
     volumes:
-      - runner-workspaces:/var/lib/agent-host
+      - review-workspaces:/var/lib/agent-host
       - review-home:/home/runner
       - type: volume
         source: secrets
@@ -436,14 +483,28 @@ services:
       task-server-dev: {condition: service_healthy}
     profiles: [dev]
 
+  agent-host-integration-distributed-dev:
+    <<: *integration-runner
+    build: {context: ., dockerfile: runner/Dockerfile, args: {VERSION: "${AGENT_STUDIO_VERSION:-0.0.0-dev}"}}
+    environment:
+      <<: *integration-runner-environment
+      RUNNER_SERVER_URL: http://task-server-dev:5071
+    depends_on:
+      task-server-dev: {condition: service_healthy}
+    profiles: [dev]
+
 volumes:
   store:
   backup:
   task-server-home:
+  engine-state:
+  engine-dev-state:
   api-home:
   workspace:
   projects:
   runner-workspaces:
+  integration-workspaces:
+  review-workspaces:
   runner-home:
   review-home:
   secrets:

@@ -1,3 +1,4 @@
+import { OwnerStepUpComponent } from '../../../../components/owner-step-up/owner-step-up';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { ConfirmDialogService } from '@studio/ui/services/confirm-dialog.service';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -20,7 +21,7 @@ import {
 } from '../../models/standing-grant.model';
 import { AccessService } from '../../services/access.service';
 import { OperatorAgentsService } from '../../services/operator-agents.service';
-import { StandingGrantsService, type GrantStepUp } from '../../services/standing-grants.service';
+import { StandingGrantsService } from '../../services/standing-grants.service';
 
 const TIERS: readonly OperatorTier[] = ['T0', 'T1', 'T2'];
 
@@ -33,7 +34,7 @@ const TIERS: readonly OperatorTier[] = ['T0', 'T1', 'T2'];
 @Component({
   selector: 'app-access-standing-grants',
   standalone: true,
-  imports: [StatusIndicatorComponent],
+  imports: [OwnerStepUpComponent, StatusIndicatorComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './access-standing-grants.component.html',
   styleUrl: './access-standing-grants.component.scss',
@@ -63,7 +64,6 @@ export class AccessStandingGrantsComponent {
   readonly windowEnd = signal('');
   readonly days = signal<number | null>(null);
   readonly reason = signal('');
-  readonly code = signal('');
 
   readonly catalogue = computed(() => this.grantsService.catalogue());
   readonly tiers = computed(() => {
@@ -157,8 +157,7 @@ export class AccessStandingGrantsComponent {
       window: start ? { startUtc: start, endUtc: this.windowEnd() } : null,
       expiresInDays: this.lifetime(),
       reason: this.reason().trim(),
-    }, this.stepUp());
-    this.code.set('');
+    });
     if (!issued) return;
     this.selected.set(new Set());
     this.reason.set('');
@@ -166,8 +165,7 @@ export class AccessStandingGrantsComponent {
 
   async renew(grant: StandingGrant): Promise<void> {
     if (this.grantsService.busy()) return;
-    await this.grantsService.renew(grant.id, this.lifetime(), this.stepUp());
-    this.code.set('');
+    await this.grantsService.renew(grant.id, this.lifetime());
   }
 
   async revoke(grant: StandingGrant): Promise<void> {
@@ -182,9 +180,4 @@ export class AccessStandingGrantsComponent {
     if (confirmed) await this.grantsService.revoke(grant.id, '');
   }
 
-  /** An entered authenticator or recovery code, otherwise a passkey. */
-  private stepUp(): GrantStepUp {
-    const code = this.code().trim();
-    return code ? { code } : { passkey: true };
-  }
 }

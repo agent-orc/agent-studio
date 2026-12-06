@@ -67,6 +67,7 @@ public sealed record ReviewAttemptChainEntry(
             ReviewTerminalOutcome.Superseded => "Superseded",
             ReviewTerminalOutcome.IntegrationBranchDefect => "IntegrationBranchDefect",
             ReviewTerminalOutcome.DeliveryPredatesReviewPlan => "DeliveryPredatesReviewPlan",
+            ReviewTerminalOutcome.DeliveryMergeConflict => "DeliveryMergeConflict",
             _ => "Ungraded",
         };
         var classification = (failureClassification ?? string.Empty).Trim();
@@ -121,6 +122,19 @@ public sealed record ReviewAttemptChainSummary(
     /// <summary>True when the chain holds more than one distinct classification,
     /// which is exactly the AGT-2220 shape a frequency summary hides.</summary>
     public bool HasDivergentClassifications => Classifications.Count > 1;
+
+    internal static string DescribeLeaseRecovery(ReviewLeaseExpiryRecovery recovery)
+    {
+        var heartbeat = recovery.LastHeartbeatAt is { } last
+            ? $"Last successful heartbeat at {Stamp(last)}."
+            : "Last successful heartbeat unknown.";
+        var eligibility = recovery.NextEligibleAt is { } next
+            ? $"Successor eligible at {Stamp(next)}."
+            : "Automatic recovery exhausted. A new delivery is required.";
+        return $"Review lease expired on {recovery.HostId} ({recovery.ExecutorId}). "
+            + $"{heartbeat} {eligibility} Owner is {recovery.Owner}. "
+            + $"Attempt chain {string.Join(" → ", recovery.AttemptChain)}.";
+    }
 
     public static ReviewAttemptChainSummary Build(IEnumerable<ReviewAttemptChainEntry>? attempts)
     {
@@ -398,6 +412,10 @@ public sealed record ReviewAttemptChainSummary(
                 ReviewTerminalOutcome.DeliveryPredatesReviewPlan =>
                 [
                     "Merge the target branch into the delivery from its full result ref and submit the merged result for review.",
+                ],
+                ReviewTerminalOutcome.DeliveryMergeConflict =>
+                [
+                    "Resolve the listed conflict files against the integration branch and submit the merged delivery for review.",
                 ],
                 ReviewTerminalOutcome.Inconclusive =>
                 [

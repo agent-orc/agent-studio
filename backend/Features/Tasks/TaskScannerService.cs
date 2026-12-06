@@ -131,6 +131,9 @@ public class TaskScannerService : ITaskScanner
     /// </summary>
     public void SetIndexCache(TaskIndexCache cache) => _indexCache = cache;
 
+    internal IDisposable? BeginIndexWork(string caller, bool onlyIfUnattributed = false) =>
+        _indexCache?.Work?.Begin(caller, onlyIfUnattributed);
+
     /// <summary>Waits asynchronously for the first index publication before a startup scan.</summary>
     public Task WaitForFirstPublicationAsync(CancellationToken cancellationToken)
         => _indexCache?.WaitForFirstPublicationAsync(cancellationToken) ?? Task.CompletedTask;
@@ -272,7 +275,7 @@ public class TaskScannerService : ITaskScanner
     {
         if (_indexCache is null) return;
         var entry = new WatchPathEntry { Name = projectName, Path = watchPath };
-        _indexCache.PublishCoreFromFolder(folder, () => ScanJobFolder(folder, entry, state, bypassMemo: true));
+        _indexCache.PublishCoreFromFolder(folder, () => ReadFolderForPublication(folder, entry, state));
     }
 
     /// <summary>Publish a routing edit to both resident projections after its durable write.</summary>
@@ -330,19 +333,19 @@ public class TaskScannerService : ITaskScanner
             {
                 Name = projectName, Path = watchPath
             };
-            return ScanJobFolder(targetFolder, entry, state, bypassMemo: true);
+            return ReadFolderForPublication(targetFolder, entry, state);
         });
     }
 
     private static string? ReadArchiveState(string jobDir)
     {
         var path = Path.Combine(jobDir, "archive-manifest.json");
-        if (!File.Exists(path)) return null;
+        if (!TaskIndexWork.Exists(path)) return null;
         try
         {
             // Sidecars are re-read per task on every scan; an oversized one
             // is treated like an unreadable one (AGT-2991).
-            var raw = BoundedFileRead.ReadAllTextOrNull(path, BoundedFileRead.SidecarBytes);
+            var raw = TaskIndexWork.ReadBoundedText(path, BoundedFileRead.SidecarBytes);
             if (raw is null) return null;
             using var manifest = JsonDocument.Parse(raw);
             return manifest.RootElement.TryGetProperty("restoredAt", out var restoredAt)
@@ -570,7 +573,9 @@ public class TaskScannerService : ITaskScanner
         {
             // ImmutableList -> List materialization is cheap (copy of refs).
             // Callers that mutate the result still get isolation.
-            return _indexCache.GetSnapshot().ToList();
+            var snapshot = _indexCache.GetSnapshot();
+            TaskIndexWork.SnapshotRows(snapshot.Count);
+            return snapshot.ToList();
         }
         return ScanAllJobsRaw();
     }
@@ -620,6 +625,7 @@ public class TaskScannerService : ITaskScanner
         if (_indexCache != null)
         {
             var (live, archived) = _indexCache.GetSnapshotPartitions();
+            TaskIndexWork.SnapshotRows(live.Count + archived.Count);
             var combined = new List<TaskInfo>(live.Count + archived.Count);
             combined.AddRange(live);
             combined.AddRange(archived);
@@ -649,8 +655,10 @@ public class TaskScannerService : ITaskScanner
     /// <summary>Project-scoped automation snapshot, including archived tasks.</summary>
     public List<TaskInfo> ScanAutomationJobsWithArchive(string watchPath)
     {
+        using var work = BeginIndexWork("project-filter", onlyIfUnattributed: true);
         if (_indexCache is null) return ScanWatchPathRaw(watchPath).Where(task => !task.Fixture).ToList();
         var (live, archived) = _indexCache.GetSnapshotPartitions();
+        TaskIndexWork.FilterRows(live.Count + archived.Count);
         return live.Concat(archived).Where(task => !task.Fixture
             && WatchPathComparison.PathsEqual(task.WatchPath, watchPath)).ToList();
     }
@@ -808,11 +816,24 @@ public class TaskScannerService : ITaskScanner
 
     public virtual TaskInfo? ScanJobFolder(string jobDir, WatchPathEntry entry, string state,
         bool bypassMemo = false)
-        => ScanJobFolder(jobDir, entry, state, bypassMemo, rereadIfMoved: true);
+    {
+        var info = ReadJobFolder(jobDir, entry, state, bypassMemo, rereadIfMoved: true, out var repair);
+        if (!repair.Needed) return info;
+
+        RepairJobFolder(jobDir, repair);
+        return ReadJobFolder(jobDir, entry, state, bypassMemo: true, rereadIfMoved: true, out _);
+    }
+
+    private TaskIndexCache.FolderRead ReadFolderForPublication(string jobDir, WatchPathEntry entry, string state)
+    {
+        var info = ReadJobFolder(jobDir, entry, state, bypassMemo: true, rereadIfMoved: true, out var repair);
+        return new(info, repair.Needed ? () => RepairJobFolder(jobDir, repair) : null);
+    }
 
     /// <summary>The scanner's own file and directory stamp, without parsing a card.</summary>
     internal object? CaptureFolderStamp(string folder)
     {
+        TaskIndexWork.Stat();
         var taskJson = new FileInfo(Path.Combine(folder, "task.json"));
         return taskJson.Exists ? ComputeLiveFingerprint(folder, taskJson) : null;
     }
@@ -824,12 +845,15 @@ public class TaskScannerService : ITaskScanner
             taskJson.LastWriteTimeUtc, DateTime.UtcNow, TaskFolderMemoPolicy.DefaultTimestampGranularity);
     }
 
-    private TaskInfo? ScanJobFolder(string jobDir, WatchPathEntry entry, string state,
-        bool bypassMemo, bool rereadIfMoved)
+    private TaskInfo? ReadJobFolder(string jobDir, WatchPathEntry entry, string state,
+        bool bypassMemo, bool rereadIfMoved, out FolderRepair repair)
     {
+        TaskIndexWork.FolderRows(1);
+        repair = default;
         var jobJsonPath = Path.Combine(jobDir, "task.json");
         // One stat for existence + length + mtime. FileInfo caches the probe, so
         // the archive and live memos below reuse it without re-hitting the disk.
+        TaskIndexWork.Stat();
         var taskJsonInfo = new FileInfo(jobJsonPath);
         if (!taskJsonInfo.Exists) return null;
         var archiveManifestInfo = new FileInfo(Path.Combine(jobDir, "archive-manifest.json"));
@@ -839,7 +863,7 @@ public class TaskScannerService : ITaskScanner
             if (!bypassMemo && _archivedFolders.TryGetValue(jobDir, out var archived)
                 && archived.TaskJsonLength == taskJsonInfo.Length
                 && archived.TaskJsonWriteUtc == taskJsonInfo.LastWriteTimeUtc
-                && archived.ArchiveManifestLength == (archiveManifestInfo.Exists ? archiveManifestInfo.Length : -1L)
+                && archived.ArchiveManifestLength == ReadArchiveManifestLength()
                 && archived.ArchiveManifestWriteUtc == (archiveManifestInfo.Exists ? archiveManifestInfo.LastWriteTimeUtc : default))
             {
                 return archived.Task;
@@ -861,7 +885,7 @@ public class TaskScannerService : ITaskScanner
             JsonElement raw;
             using (TaskSwitchTrace.Span("task.json"))
             {
-                json = File.ReadAllText(jobJsonPath);
+                json = TaskIndexWork.ReadText(jobJsonPath);
                 TaskSwitchTrace.FileRead();
                 raw = JsonSerializer.Deserialize<JsonElement>(json, TaskJsonFile.ReadOpts);
             }
@@ -869,6 +893,7 @@ public class TaskScannerService : ITaskScanner
             var folderId = Path.GetFileName(jobDir);
             var isFlatLayout = IsFlatLayoutJobDir(jobDir);
             var resolvedId = folderId;
+            var ownerClientId = ReadOwnerClientId(raw);
             if (isFlatLayout)
             {
                 // New layout: folder name is the stable key, while task.json.id
@@ -889,10 +914,10 @@ public class TaskScannerService : ITaskScanner
                     && id.GetString() is { Length: > 0 } jsonId
                     && jsonId != folderId)
                 {
+                    repair = repair with { DivergentId = jsonId };
                     _logger.LogWarning(
-                        "Job folder '{Dir}' has divergent id '{JsonId}' in task.json - rewriting to match folder name '{FolderId}'.",
+                        "Job folder '{Dir}' has divergent id '{JsonId}' in task.json. Expected folder name '{FolderId}'.",
                         jobDir, jsonId, folderId);
-                    TaskJsonFile.UpdateField(jobDir, "id", folderId, _logger);
                 }
             }
 
@@ -906,6 +931,7 @@ public class TaskScannerService : ITaskScanner
             // corrupt. Do not surface a lane-less card; the index rebuild/migrator
             // path logs the underlying bad task.json separately.
             if (string.IsNullOrWhiteSpace(resolvedState)) return null;
+            repair = repair with { MissingOwner = ownerClientId is null };
 
             // Slim hydration for the terminal 7-archive lane. The per-folder cost
             // of a scan is dominated by three disk walks - the recursive
@@ -924,8 +950,11 @@ public class TaskScannerService : ITaskScanner
                 ? File.GetLastWriteTime(jobJsonPath)
                 : GetLastActivityTime(jobDir);
 
-            var ownerClientId = ResolveOwnerClientId(raw, jobDir);
+            ownerClientId ??= DefaultClientIdentity.Id;
             var (commitChain, legacyCommit) = ReadCommitChain(raw);
+            DateTime? laneEntry = raw.TryGetProperty("enteredLaneAt", out var entered)
+                && entered.ValueKind == JsonValueKind.String && entered.TryGetDateTime(out var enteredAt)
+                    ? enteredAt : null;
 
             var info = new TaskInfo
             {
@@ -941,7 +970,10 @@ public class TaskScannerService : ITaskScanner
                 Key = ReadReferenceKey(raw),
                 OwnerClientId = ownerClientId,
                 Title = raw.TryGetProperty("title", out var title) ? title.GetString() ?? "" : "",
+                Summary = raw.TryGetProperty("summary", out var summary) && summary.ValueKind == JsonValueKind.String
+                    ? summary.GetString() : null,
                 AcceptanceScope = ReadAcceptanceScope(raw),
+                MagazineDeliverable = ResearchMagazineDeliverable.Read(raw),
                 State = resolvedState,
                 RemoteClaimFailure = raw.TryGetProperty("remoteClaimFailure", out var runnerFailure)
                     && runnerFailure.ValueKind == JsonValueKind.Object
@@ -963,7 +995,8 @@ public class TaskScannerService : ITaskScanner
                 // Lane-entry sort anchor. Legacy folders written before this
                 // field existed fall back to lastActivity, so the lane-entry
                 // sort degrades gracefully instead of treating them as epoch.
-                EnteredLaneAt = raw.TryGetProperty("enteredLaneAt", out var entered) && entered.TryGetDateTime(out var entDt) ? entDt : lastActivity,
+                EnteredLaneAt = laneEntry ?? lastActivity,
+                RecordedLaneEntryAt = laneEntry,
                 SessionName = raw.TryGetProperty("sessionName", out var sn) ? sn.GetString() : null,
                 LastUsage = raw.TryGetProperty("lastUsage", out var lu) && lu.ValueKind == JsonValueKind.Object
                     ? JsonSerializer.Deserialize<SessionUsage>(lu.GetRawText(), TaskJsonFile.ReadOpts)
@@ -974,6 +1007,8 @@ public class TaskScannerService : ITaskScanner
                 ModelExplicit = !raw.TryGetProperty("modelExplicit", out var modelExplicit)
                     || modelExplicit.ValueKind != JsonValueKind.False,
                 PinMode = raw.TryGetProperty("pinMode", out var pinMode) ? pinMode.GetString() ?? "preference" : "preference",
+                EstimatedSize = raw.TryGetProperty("estimatedSize", out var estimatedSize) && estimatedSize.ValueKind == JsonValueKind.String
+                    ? estimatedSize.GetString() : null,
                 PreferenceModel = raw.TryGetProperty("preferenceModel", out var preferenceModel) ? preferenceModel.GetString() : null,
                 PreferenceThinkingLevel = raw.TryGetProperty("preferenceThinkingLevel", out var preferenceThinking) ? preferenceThinking.GetString() : null,
                 PreferenceExpiresAt = raw.TryGetProperty("preferenceExpiresAt", out var preferenceExpiry)
@@ -1044,27 +1079,27 @@ public class TaskScannerService : ITaskScanner
                 Decision = ReadDecision(raw),
                 Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview
             };
-            // Re-stat: a self-heal this scan performed itself (the divergent-id
-            // repair, the ownerClientId migration) or a writer racing it moved
-            // the folder after the facts above were read, last activity among
-            // them. Memoized under the new fingerprint, those facts would be
-            // served as current until the folder moved again; read it once more.
+            // A concurrent write can move the fingerprint after the facts were
+            // read. Read it once more so those facts are never memoized under
+            // the new fingerprint.
+            TaskIndexWork.Stat();
             taskJsonInfo.Refresh();
             if (ComputeLiveFingerprint(jobDir, taskJsonInfo) != fingerprint)
             {
                 _liveFolders.TryRemove(jobDir, out _);
                 _archivedFolders.TryRemove(jobDir, out _);
                 return rereadIfMoved
-                    ? ScanJobFolder(jobDir, entry, state, bypassMemo: true, rereadIfMoved: false)
+                    ? ReadJobFolder(jobDir, entry, state, bypassMemo: true, rereadIfMoved: false, out repair)
                     : info;
             }
             // A write that recent is the one case the fingerprint cannot
             // represent, so it is memoized only once it has aged past the
             // TaskFolderMemoPolicy granule.
-            var memoizable = TaskFolderMemoPolicy.IsMemoizable(
+            var memoizable = !repair.Needed && TaskFolderMemoPolicy.IsMemoizable(
                 taskJsonInfo.LastWriteTimeUtc, DateTime.UtcNow, _folderMemoTimestampGranularity);
             if (isArchive)
             {
+                TaskIndexWork.Stat();
                 archiveManifestInfo.Refresh();
                 _liveFolders.TryRemove(jobDir, out _);
                 if (memoizable)
@@ -1100,6 +1135,12 @@ public class TaskScannerService : ITaskScanner
             _logger.LogError(ex, "Failed to parse task.json in {Dir}", jobDir);
             return null;
         }
+
+        long ReadArchiveManifestLength()
+        {
+            TaskIndexWork.Stat();
+            return archiveManifestInfo.Exists ? archiveManifestInfo.Length : -1L;
+        }
     }
 
     private static bool IsFlatLayoutJobDir(string jobDir)
@@ -1110,25 +1151,21 @@ public class TaskScannerService : ITaskScanner
     }
 
     public TaskInfo? FindJob(string jobId, string? watchPath = null)
-    {
-        // Public task routes accept both the physical job id/slug and the
-        // stable project key shown on cards. Remote runners receive that key
-        // from the claim endpoint, so every subsequent prompt/log/completion
-        // lookup must resolve the same identity after a lane move.
-        IReadOnlyList<TaskInfo>? archivedSnapshot = null;
-        IEnumerable<TaskInfo> liveSnapshot;
-        if (_indexCache != null)
-        {
-            var partitions = _indexCache.GetSnapshotPartitions();
-            liveSnapshot = partitions.Live;
-            archivedSnapshot = partitions.Archive;
-        }
-        else
-        {
-            liveSnapshot = ScanAllJobs();
-        }
+        => FindJob(jobId, watchPath, usePublicationIndex: false);
 
-        var resolved = FindMatches(liveSnapshot, jobId, watchPath);
+    internal TaskInfo? FindJobInPublication(string jobId, string? watchPath)
+        => FindJob(jobId, watchPath, usePublicationIndex: true);
+
+    private TaskInfo? FindJob(string jobId, string? watchPath, bool usePublicationIndex)
+    {
+        using var work = BeginIndexWork("find-job", onlyIfUnattributed: true);
+        // Keep both partitions on the same generation, even if a card moves
+        // while this lookup is in flight.
+        var publication = _indexCache?.GetSnapshotPublication();
+        IEnumerable<TaskInfo> live = publication is null ? ScanAllJobs()
+            : usePublicationIndex ? publication.IdentityCandidates(jobId, archived: false)
+            : publication.Live;
+        var resolved = FindMatches(live, jobId, watchPath);
         if (resolved.Count == 1) return resolved[0];
         if (resolved.Count > 1)
         {
@@ -1141,13 +1178,11 @@ public class TaskScannerService : ITaskScanner
                 .First();
         }
 
-        if (_indexCache != null)
+        if (publication is not null)
         {
-            // Archive is part of the same published cache generation. Never
-            // fall back to raw archive enumeration here: that path parsed every
-            // archived folder for each archived detail lookup,
-            // bypassing the cache on V1 review and task-reference requests.
-            resolved = FindMatches(archivedSnapshot!, jobId, watchPath);
+            var archive = usePublicationIndex ? publication.IdentityCandidates(jobId, archived: true)
+                : publication.Archive;
+            resolved = FindMatches(archive, jobId, watchPath);
             if (resolved.Count == 1) return resolved[0];
             if (resolved.Count > 1)
             {
@@ -1165,6 +1200,10 @@ public class TaskScannerService : ITaskScanner
         // Materialize while the span is active: Where only builds a deferred query.
         // Path-aware comparison is required for cards whose stored path uses a
         // different separator or trailing slash, and for case-sensitive hosts.
+        if (snapshot.TryGetNonEnumeratedCount(out var count))
+            TaskIndexWork.IdentityRows(count);
+        else if (snapshot is IReadOnlyCollection<TaskInfo> rows)
+            TaskIndexWork.IdentityRows(rows.Count);
         var matches = snapshot.Where(j => MatchesTaskIdentity(j, jobId));
         if (!string.IsNullOrWhiteSpace(watchPath))
             matches = matches.Where(j => WatchPathComparison.PathsEqual(j.WatchPath, watchPath));
@@ -1233,6 +1272,7 @@ public class TaskScannerService : ITaskScanner
         return new PromoteToCodingResponse
         {
             Title = PlanningPromotion.DeriveTitle(info.Title, statusMd, info.Id),
+            Summary = info.Summary,
             PromptMarkdown = PlanningPromotion.ExtractProposedTaskPrompt(statusMd),
             Mode = TaskModes.Coding,
             TargetState = TaskStates.Preparation,
@@ -1459,7 +1499,7 @@ public class TaskScannerService : ITaskScanner
         if (!scanSessionLog) return false;
 
         var sessionLog = TaskPaths.SessionEventsLog(jobFolder);
-        if (!File.Exists(sessionLog)) return false;
+        if (!TaskIndexWork.Exists(sessionLog)) return false;
 
         // The latest run is the useful signal and session logs can grow for the
         // lifetime of a task. Bound scanner work to a tail window instead of
@@ -1480,28 +1520,50 @@ public class TaskScannerService : ITaskScanner
         return false;
     }
 
-    /// <summary>
-    /// Returns the job's <c>ownerClientId</c>, migrating legacy task.json
-    /// files (which predate the field) by writing <see cref="DefaultClientIdentity.Id"/>
-    /// back to disk so the next scan finds a non-null value.
-    /// </summary>
-    private string ResolveOwnerClientId(JsonElement raw, string jobDir)
+    private readonly record struct FolderRepair(bool MissingOwner, string? DivergentId)
     {
-        if (raw.TryGetProperty("ownerClientId", out var owner)
-            && owner.ValueKind == JsonValueKind.String
-            && owner.GetString() is { Length: > 0 } existing)
+        public bool Needed => MissingOwner || DivergentId is not null;
+    }
+
+    private static string? ReadOwnerClientId(JsonElement raw) =>
+        raw.TryGetProperty("ownerClientId", out var owner)
+        && owner.ValueKind == JsonValueKind.String
+        && owner.GetString() is { Length: > 0 } existing
+            ? existing
+            : null;
+
+    private void RepairJobFolder(string jobDir, FolderRepair repair)
+    {
+        lock (TaskJsonFile.SyncRoot(jobDir))
         {
-            return existing;
+            try
+            {
+                // Recheck the predicates against the latest card. A routing
+                // writer may have committed while the scan waited for this lock.
+                var raw = JsonSerializer.Deserialize<JsonElement>(
+                    File.ReadAllText(Path.Combine(jobDir, "task.json")), TaskJsonFile.ReadOpts);
+                var fields = new Dictionary<string, object>();
+                if (repair.DivergentId is not null
+                    && raw.TryGetProperty("id", out var id)
+                    && id.ValueKind == JsonValueKind.String
+                    && id.GetString() == repair.DivergentId)
+                    fields["id"] = Path.GetFileName(jobDir);
+                var stampOwner = repair.MissingOwner && ReadOwnerClientId(raw) is null;
+                if (stampOwner) fields["ownerClientId"] = DefaultClientIdentity.Id;
+
+                if (fields.Count > 0 && TaskJsonFile.UpdateFields(jobDir, fields, _logger) && stampOwner)
+                    _logger.LogInformation("Migrated job folder '{Dir}' to ownerClientId='{Owner}'",
+                        jobDir, DefaultClientIdentity.Id);
+            }
+            catch (Exception ex) when (ex is DirectoryNotFoundException or FileNotFoundException)
+            {
+                _logger.LogDebug(ex, "Task folder '{Dir}' moved before its metadata repair", jobDir);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to repair task.json metadata in {Dir}", jobDir);
+            }
         }
-        // Migration: stamp the default identity on legacy jobs so attribution is
-        // non-null everywhere. Idempotent against re-scans because subsequent
-        // reads find the value above. The stamp is the one write on this read
-        // path, so it is also the one that can lose a race with a lane writer:
-        // report it only when it actually landed, and let the unwritten case fall
-        // through to the same default the next scan will try to stamp again.
-        if (TaskJsonFile.UpdateField(jobDir, "ownerClientId", DefaultClientIdentity.Id, _logger))
-            _logger.LogInformation("Migrated job folder '{Dir}' to ownerClientId='{Owner}'", jobDir, DefaultClientIdentity.Id);
-        return DefaultClientIdentity.Id;
     }
 
     /// <summary>
@@ -1543,10 +1605,10 @@ public class TaskScannerService : ITaskScanner
     {
         if (!string.Equals(state, TaskStates.AutoReview, StringComparison.Ordinal)) return [];
         var path = Path.Combine(jobDir, "lifecycle.json");
-        if (!File.Exists(path)) return [];
+        if (!TaskIndexWork.Exists(path)) return [];
         try
         {
-            var raw = BoundedFileRead.ReadAllTextOrNull(path, BoundedFileRead.SidecarBytes);
+            var raw = TaskIndexWork.ReadBoundedText(path, BoundedFileRead.SidecarBytes);
             if (raw is null)
             {
                 _logger.LogWarning(
@@ -1741,12 +1803,12 @@ public class TaskScannerService : ITaskScanner
     private static PendingIntent? ReadPendingIntent(string jobFolder)
     {
         var path = Path.Combine(jobFolder, "pending-intent.json");
-        if (!File.Exists(path)) return null;
+        if (!TaskIndexWork.Exists(path)) return null;
         try
         {
             // The draft carries a free-text operator prompt, so it gets the
             // larger text cap rather than the sidecar cap (AGT-2991).
-            var raw = BoundedFileRead.ReadAllTextOrNull(path, BoundedFileRead.EvidenceTextBytes);
+            var raw = TaskIndexWork.ReadBoundedText(path, BoundedFileRead.EvidenceTextBytes);
             return raw is null ? null : JsonSerializer.Deserialize<PendingIntent>(raw, TaskJsonFile.ReadOpts);
         }
         catch
@@ -1766,10 +1828,10 @@ public class TaskScannerService : ITaskScanner
     {
         if (!string.Equals(state, TaskStates.Progress, StringComparison.OrdinalIgnoreCase)) return null;
         var path = Path.Combine(jobFolder, "steer-pending.json");
-        if (!File.Exists(path)) return null;
+        if (!TaskIndexWork.Exists(path)) return null;
         try
         {
-            var raw = BoundedFileRead.ReadAllTextOrNull(path, BoundedFileRead.SidecarBytes);
+            var raw = TaskIndexWork.ReadBoundedText(path, BoundedFileRead.SidecarBytes);
             if (raw is null) return null;
             using var doc = JsonDocument.Parse(raw);
             if (doc.RootElement.TryGetProperty("waitStartedAt", out var el)
@@ -1827,12 +1889,13 @@ public class TaskScannerService : ITaskScanner
     private static TaskOutcomeIssue? ResolveOutcomeIssue(string jobFolder, string state)
     {
         var logPath = TaskPaths.CliOutputLog(jobFolder);
-        if (!File.Exists(logPath)) return null;
+        if (!TaskIndexWork.Exists(logPath)) return null;
 
         var tail = ReadTailUtf8(logPath, OutcomeIssueTailBytes);
         if (string.IsNullOrWhiteSpace(tail)) return null;
 
         var acceptedVerdictSeen = string.Equals(state, TaskStates.Completed, StringComparison.OrdinalIgnoreCase);
+        TaskIndexWork.Stat();
         var lastSeenAt = File.GetLastWriteTimeUtc(logPath);
         var lines = tail.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         for (var i = lines.Length - 1; i >= 0; i--)
@@ -1915,6 +1978,7 @@ public class TaskScannerService : ITaskScanner
             fs.Seek(-length, SeekOrigin.End);
             var buffer = new byte[length];
             var read = fs.Read(buffer, 0, length);
+            TaskIndexWork.Read(read);
             return Encoding.UTF8.GetString(buffer, 0, read);
         }
         catch
@@ -2398,7 +2462,7 @@ public class TaskScannerService : ITaskScanner
 
     private static string? ReadFileOrNull(string path)
     {
-        if (!File.Exists(path)) return null;
+        if (!TaskIndexWork.Exists(path)) return null;
         var body = File.ReadAllText(path);
         TaskSwitchTrace.FileRead();
         return body;
@@ -2419,7 +2483,8 @@ public class TaskScannerService : ITaskScanner
         if (string.IsNullOrWhiteSpace(relativePath) || Path.IsPathRooted(relativePath))
             return (null, null);
 
-        var normalized = relativePath.Replace('\\', '/').Trim('/');
+        var normalized = relativePath.Replace('\\', '/');
+        if (Path.IsPathRooted(normalized)) return (null, null);
         var segments = normalized.Split('/', StringSplitOptions.RemoveEmptyEntries);
         if (segments.Length == 0 || segments.Any(segment => segment is "." or ".."))
             return (null, null);
@@ -2427,15 +2492,8 @@ public class TaskScannerService : ITaskScanner
         var info = FindJob(jobId, watchPath);
         if (info == null) return (null, null);
 
-        var resultsRoot = Path.GetFullPath(Path.Combine(info.FolderPath, "results"));
-        var fullPath = Path.GetFullPath(Path.Combine(resultsRoot, Path.Combine(segments)));
-        var rootPrefix = resultsRoot.EndsWith(Path.DirectorySeparatorChar)
-            ? resultsRoot
-            : resultsRoot + Path.DirectorySeparatorChar;
-        if (!fullPath.StartsWith(rootPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(fullPath))
-            return (null, null);
-
-        return (fullPath, ResultContentType(fullPath));
+        var fullPath = ResolveArtifactPath(info, "results", Path.Combine(segments));
+        return fullPath is null ? (null, null) : (fullPath, ResultContentType(fullPath));
     }
 
     private static string ResultContentType(string path)
@@ -2453,15 +2511,15 @@ public class TaskScannerService : ITaskScanner
 
     private (string? Path, string? ContentType) ResolveJobBinaryFile(string jobId, string subDir, string fileName, string? watchPath)
     {
-        if (string.IsNullOrWhiteSpace(fileName) || fileName.Contains("..") || fileName.Contains('/') || fileName.Contains('\\'))
+        if (string.IsNullOrWhiteSpace(fileName) || Path.IsPathRooted(fileName)
+            || fileName.Contains("..") || fileName.Contains('/') || fileName.Contains('\\'))
             return (null, null);
 
         var info = FindJob(jobId, watchPath);
         if (info == null) return (null, null);
 
-        var dir = Path.Combine(info.FolderPath, subDir);
-        var fullPath = Path.Combine(dir, fileName);
-        if (!File.Exists(fullPath)) return (null, null);
+        var fullPath = ResolveArtifactPath(info, subDir, fileName);
+        if (fullPath is null) return (null, null);
 
         var ext = Path.GetExtension(fileName).ToLowerInvariant();
         var contentType = ext switch
@@ -2473,6 +2531,29 @@ public class TaskScannerService : ITaskScanner
             _ => "application/octet-stream"
         };
         return (fullPath, contentType);
+    }
+
+    /// <summary>
+    /// Shares the regular-file boundary for task artifacts. Anchor link checks
+    /// at the authoritative task folder so a linked artifact root is refused too.
+    /// </summary>
+    private static string? ResolveArtifactPath(TaskInfo info, string subDir, string relativePath)
+    {
+        try
+        {
+            var root = Path.GetFullPath(Path.Combine(info.FolderPath, subDir));
+            var fullPath = Path.GetFullPath(Path.Combine(root, relativePath));
+            var rootPrefix = Path.TrimEndingDirectorySeparator(root) + Path.DirectorySeparatorChar;
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            return fullPath.StartsWith(rootPrefix, comparison)
+                && FilesystemPathBoundary.IsRegularFileUnder(info.FolderPath, fullPath)
+                    ? fullPath : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException
+            or ArgumentException or NotSupportedException)
+        {
+            return null;
+        }
     }
 
     internal static List<TaskLogEntry> BuildLog(string dir)
@@ -2559,12 +2640,14 @@ public class TaskScannerService : ITaskScanner
         // later appearance flips the fingerprint and forces a re-parse.
         static (long Length, DateTime WriteUtc) StatFile(string path)
         {
+            TaskIndexWork.Stat();
             var fi = new FileInfo(path);
             return fi.Exists ? (fi.Length, fi.LastWriteTimeUtc) : (-1L, default);
         }
 
         static DateTime StatDir(string path)
         {
+            TaskIndexWork.Stat();
             var di = new DirectoryInfo(path);
             return di.Exists ? di.LastWriteTimeUtc : default;
         }
@@ -2578,7 +2661,9 @@ public class TaskScannerService : ITaskScanner
     /// every scan even when the fast path skips the full parse.
     /// </summary>
     internal TaskInfo ApplyVolatileMarkers(TaskInfo cached, string jobDir)
-        => cached with
+    {
+        TaskIndexWork.MarkerRow();
+        return cached with
         {
             QuotaWait = QuotaWaitMarker.ToStatus(QuotaWaitMarker.TryRead(jobDir, _logger)),
             CauseWait = CauseWaitMarker.ToStatus(CauseWaitMarker.TryRead(jobDir, _logger)),
@@ -2592,6 +2677,7 @@ public class TaskScannerService : ITaskScanner
             NeedsInput = ReadNeedsInput(jobDir, cached.State),
             Preview = AgentStudio.Deploy.CardPreviewStore.Read(jobDir)?.Preview,
         };
+    }
 
     private static DateTime GetLastActivityTime(string dir)
     {

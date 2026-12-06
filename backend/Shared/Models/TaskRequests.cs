@@ -40,6 +40,8 @@ public record ExternalCompletionRequest
 {
     /// <summary>Result summary that replaces the stale <c>status.md</c> text. Required.</summary>
     public string? Summary { get; init; }
+    /// <summary>Externally produced HTML report for an installation assignment.</summary>
+    public string? AssignmentReportHtml { get; init; }
     /// <summary>What was delivered and where (repo paths + commits, or URLs).</summary>
     public List<ExternalDeliverable>? Deliverables { get; init; }
     /// <summary>Who or which channel did the work (operator name, agent id, "chat", ...).</summary>
@@ -184,7 +186,8 @@ public enum MoveJobStatus
     SourceStateMismatch,
     IntegrationFailed,
     /// <summary>An operator move would take a member of an active batch out of Auto Review (AGT-3719).</summary>
-    ActiveBatchMember
+    ActiveBatchMember,
+    MagazinePublicationRefused
 }
 
 public record OperatorReissueInstructions
@@ -208,6 +211,7 @@ public record MoveJobOutcome(MoveJobStatus Status, string? Message = null, strin
     public AgentStudio.Pipeline.ActiveBatchMembership? ActiveBatch { get; init; }
     /// <summary>The exact content evidence that refused completion, including concern provenance.</summary>
     public AgentStudio.Tasks.CompletionContentFacts? ContentReview { get; init; }
+    public string? UncoveredPublication { get; init; }
 }
 
 /// <summary>Result of <c>POST /api/tasks/{id}/restore-from-failed-pickup</c>.</summary>
@@ -269,11 +273,24 @@ public record BatchMoveItem
     public string? Reason { get; init; }
     /// <summary>Explicit disposition of a live remote attempt for this item.</summary>
     public string? RunIntent { get; init; }
+    /// <summary>
+    /// Card revision the caller previewed (AGT-4309). When set, the move applies
+    /// only if the card still has this revision inside the lane lock; otherwise
+    /// the item is <c>skipped</c>. Older callers omit it and keep the unguarded move.
+    /// </summary>
+    public string? ExpectedRevision { get; init; }
+    /// <summary>Caller correlation (for example the desk occurrence id) echoed in the item receipt.</summary>
+    public string? Correlation { get; init; }
 }
 
 public record BatchMoveRequest
 {
     public List<BatchMoveItem> Items { get; init; } = [];
+    /// <summary>
+    /// Optional caller key (AGT-4309). Resubmitting the same key by the same actor
+    /// returns the job it already queued instead of queuing the moves again.
+    /// </summary>
+    public string? IdempotencyKey { get; init; }
 }
 
 /// <summary>
@@ -285,8 +302,17 @@ public record BatchMoveRequest
 /// <item><description><c>rejected</c>: invalid input (unknown lane name, empty jobId, etc.).</description></item>
 /// <item><description><c>refused</c>: the card is a member of an active batch; the message names the batch, its phase and its other members.</description></item>
 /// <item><description><c>failed</c>: an unexpected IO error blocked the move.</description></item>
+/// <item><description><c>skipped</c>: the card changed after the caller's preview (<see cref="BatchMoveItem.ExpectedRevision"/>).</description></item>
 /// </list>
 /// </summary>
+/// <summary>Batch item statuses added for the previewed desk batch (AGT-4309).</summary>
+public static class BatchMoveItemStatuses
+{
+    public const string Moved = "moved";
+    public const string Skipped = "skipped";
+    public const string RevisionChanged = "revision-changed";
+}
+
 public record BatchMoveItemResult
 {
     public string JobId { get; init; } = "";
@@ -325,7 +351,9 @@ public record CreateTaskRequest
     /// server-side.
     /// </summary>
     public string WatchPath { get; init; } = "";
+    public string? Summary { get; init; }
     public string? PromptMarkdown { get; init; }
+    public AgentStudio.TaskServer.Contracts.MagazineDeliverableRequest? MagazineDeliverable { get; init; }
     /// <summary>
     /// Optional structured delivery boundary used by requirement-fit review.
     /// Use <c>bounded-slice</c> for one independently shippable Dossier
@@ -416,6 +444,7 @@ public record PromoteToCodingResponse
     public string Title { get; init; } = "";
 
     /// <summary>Prompt body, extracted from the report's <c>## Proposed task prompt</c> section.</summary>
+    public string? Summary { get; init; }
     public string PromptMarkdown { get; init; } = "";
 
     /// <summary>Always <see cref="TaskModes.Coding"/> — the promotion target mode.</summary>
@@ -655,6 +684,7 @@ public record SetBuildProfileRequest
     public string? InstallCmd { get; init; }
     public IReadOnlyList<string>? BuildCmds { get; init; }
     public IReadOnlyList<string>? TestCmds { get; init; }
+    public IReadOnlyList<AgentStudio.TaskServer.Contracts.ProjectExecutionStage>? Stages { get; init; }
     public IReadOnlyList<string>? Lockfiles { get; init; }
     public bool InstallCoveredByLockfiles { get; init; }
     public IReadOnlyList<string>? PreserveGlobs { get; init; }
@@ -809,6 +839,8 @@ public record SetPipelineStepRequest
     public string? Model { get; init; }
     public string? ThinkingLevel { get; init; }
     public string PinMode { get; init; } = "preference";
+    public NonBlockingReviewerSetting? NonBlockingReviewer { get; init; }
+    public bool ClearNonBlockingReviewer { get; init; }
 
     /// <summary>Per-step prompt override (pipeline-admin: editable tool/LLM step
     /// prompts). Null leaves the step's built-in prompt. Added to match the
@@ -841,6 +873,7 @@ public record OrchestratorOverrideRequest
 public record SetJobModelRequest
 {
     public string? Model { get; init; }
+    public string? ThinkingLevel { get; init; }
     public string PinMode { get; init; } = "preference";
 }
 
@@ -856,6 +889,8 @@ public record SetJobCliTypeRequest
     public bool? UseOwnSession { get; init; }
     public string PinMode { get; init; } = "preference";
 }
+
+public sealed record SetJobSummaryRequest(string? Summary);
 
 public record SetJobTitleRequest
 {

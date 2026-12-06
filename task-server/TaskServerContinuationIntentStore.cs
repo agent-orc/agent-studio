@@ -1,3 +1,4 @@
+using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 
@@ -180,7 +181,18 @@ public sealed partial class TaskServerStore
             reader.IsDBNull(16) ? null : reader.GetInt64(16),
             reader.IsDBNull(17) ? null : Parse(reader.GetString(17)),
             new ContinuationSelectionMask(submitted.Model is not null,
-                submitted.CliType is not null, submitted.ThinkingLevel is not null));
+                submitted.CliType is not null, submitted.ThinkingLevel is not null),
+            ReadStoredModelCallTrigger(reader.GetString(20), receipt));
+    }
+
+    private static ModelCallTrigger? ReadStoredModelCallTrigger(string payload, ContinuationIntentReceipt receipt)
+    {
+        if (!receipt.CommandId.StartsWith("review-round:", StringComparison.Ordinal))
+            return new(ModelCallCause.OperatorInstruction, receipt.CommandId, Round: receipt.Round);
+
+        using var document = JsonDocument.Parse(payload);
+        return document.RootElement.TryGetProperty("ModelCallTrigger", out var trigger)
+            ? trigger.Deserialize<ModelCallTrigger>() : null;
     }
 
     private static async Task<ContinuationIntentProjection?> ReadNextContinuationAsync(
@@ -196,7 +208,7 @@ public sealed partial class TaskServerStore
     private static FollowUpDeliveryDto ToFollowUpDelivery(
         ContinuationIntentProjection intent, string runId) =>
         new(intent.Prompt, intent.Mode, FollowUpPromptDigest.Compute(intent.Prompt),
-            intent.Receipt.AcceptedAt, intent.Receipt.Reason, intent.Receipt.Actor, runId);
+            intent.Receipt.AcceptedAt, intent.Receipt.Reason, intent.Receipt.Actor, runId, intent.ModelCallTrigger);
 
     /// <summary>
     /// Consumes the round bound to this run when its worker-start acknowledgement
@@ -235,6 +247,8 @@ public sealed partial class TaskServerStore
             Author = intent.Receipt.Actor,
             SavedAt = intent.Receipt.AcceptedAt,
             SavedReason = intent.Receipt.Reason,
+            findingIds = intent.ModelCallTrigger?.FindingIds ?? (commandId.StartsWith("review-round:", StringComparison.Ordinal)
+                ? ReviewFindingRoundPrompt.RoutedFindingIds(intent.Prompt) : null),
             PromptSha256 = startedPromptSha256.ToLowerInvariant(),
             lease.Fence,
             state = "delivered",

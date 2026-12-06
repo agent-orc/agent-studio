@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -12,6 +13,8 @@ public interface IPostWorkAuthorityPort
     Task<long> AllocationVersionAsync(CancellationToken ct);
     Task<PostWorkClaimResponse> ClaimAsync(PostWorkClaimRequest request, CancellationToken ct);
     Task<PostWorkLease> RenewAsync(string attemptId, PostWorkRenewRequest request, CancellationToken ct);
+    Task ConfirmContainmentAsync(string attemptId, PostWorkContainmentRequest request, CancellationToken ct)
+        => throw new NotSupportedException("The post-work authority does not support containment.");
     Task<PostWorkSubject> ReportAsync(string attemptId, SubmitPostWorkReportRequest request, CancellationToken ct);
 }
 
@@ -23,6 +26,8 @@ public sealed class TaskServerPostWorkAuthority(TaskServerClient client, string 
         => client.ClaimPostWorkAsync(request, ct);
     public Task<PostWorkLease> RenewAsync(string attemptId, PostWorkRenewRequest request, CancellationToken ct)
         => client.RenewPostWorkAsync(attemptId, request, ct);
+    public Task ConfirmContainmentAsync(string attemptId, PostWorkContainmentRequest request, CancellationToken ct)
+        => client.ConfirmPostWorkContainmentAsync(attemptId, request, ct);
     public Task<PostWorkSubject> ReportAsync(string attemptId, SubmitPostWorkReportRequest request, CancellationToken ct)
         => client.ReportPostWorkAsync(attemptId, request, ct);
 }
@@ -81,6 +86,8 @@ public sealed class PostWorkDaemon
     private readonly int _leaseSeconds;
     private readonly TimeSpan _poll;
     private readonly Action<string> _log;
+    internal AuthorCheckWorker? AuthorCheckWorker { get; init; }
+    internal Action<long, string>? HoldPhysicalLaunch { get; init; }
 
     public PostWorkDaemon(IPostWorkAuthorityPort authority, IPostWorkStepExecutor executor, string executorId,
         Func<string> instanceId, string stateDir, int leaseSeconds, TimeSpan poll, Action<string> log)
@@ -104,26 +111,46 @@ public sealed class PostWorkDaemon
 
     public async Task RunAsync(CancellationToken shutdown)
     {
-        await RecoverPersistedClaimAsync(shutdown);
+        var recovering = true;
         // A monolith does not map the post-work authority.
         var absence = new FeatureRouteAbsence("post-work", _log);
         while (!shutdown.IsCancellationRequested)
         {
             try
             {
+                var persisted = ReadPersistedClaim(_stateDir);
+                if (recovering || persisted?.PhysicalGrant is not null
+                    || persisted?.SubjectId.StartsWith("ac_", StringComparison.Ordinal) == true)
+                {
+                    await RecoverPersistedClaimAsync(shutdown);
+                    recovering = false;
+                }
                 // A host drain is a claim barrier: no new claim, then acknowledge zero.
                 if (HostRoleDrainControl.ReadRequest(_stateDir, "post") is { } drain)
                 {
-                    HostRoleDrainControl.Acknowledge(_stateDir, "post", drain, 0);
+                    var occupied = ReadPersistedClaim(_stateDir) is null ? 0 : 1;
+                    HostRoleDrainControl.Acknowledge(_stateDir, "post", drain, occupied);
+                    if (occupied == 0 && !drain.Standby) return;
                     await Task.Delay(_poll, shutdown);
                     continue;
                 }
                 var version = await _authority.AllocationVersionAsync(shutdown);
-                var claim = await _authority.ClaimAsync(
-                    new PostWorkClaimRequest(_executorId, _instanceId(), _leaseSeconds, version), shutdown);
+                var request = new PostWorkClaimRequest(_executorId, _instanceId(), _leaseSeconds, version);
+                if (AuthorCheckWorker is { } worker)
+                    request = await worker.AdvertiseAsync(request, _stateDir, shutdown);
+                var claim = await _authority.ClaimAsync(request, shutdown);
                 absence.RecordAnswered();
                 if (claim is { Status: "claimed", Subject: { } subject, Lease: { } lease })
-                    await ExecuteAsync(subject, lease, shutdown);
+                {
+                    if (claim is { AuthorCheck: { } check, SourceGrant: { } grant } && AuthorCheckWorker is { } executor)
+                    {
+                        Persist(lease);
+                        await executor.RunAsync(check, grant, lease, WorkDirectory(lease), shutdown);
+                        ClearPersisted();
+                    }
+                    else if (subject.CohortPhase != AuthorCheckProtocol.Kind)
+                        await ExecuteAsync(subject, lease, shutdown);
+                }
                 else
                     await Task.Delay(_poll, shutdown);
             }
@@ -148,7 +175,7 @@ public sealed class PostWorkDaemon
     internal async Task<PostWorkReport?> ExecuteAsync(PostWorkSubject subject, PostWorkLease lease, CancellationToken shutdown)
     {
         Persist(lease);
-        var workDirectory = Path.Combine(_stateDir, "post-work", lease.AttemptId + "-" + lease.Fence);
+        var workDirectory = WorkDirectory(lease);
         Directory.CreateDirectory(workDirectory);
         await File.WriteAllTextAsync(Path.Combine(workDirectory, "subject.json"),
             JsonSerializer.Serialize(new { subject.SubjectId, subject.TaskId, subject.Artifacts, subject.PolicyDigest }, Json),
@@ -167,6 +194,11 @@ public sealed class PostWorkDaemon
                 if (result.Status != "passed") break;
             }
         }
+        catch (PhysicalLaunchException exception)
+        {
+            HoldPhysicalLaunch?.Invoke(exception.Grant.AllocationVersion, exception.Message);
+            _log($"post-work physical launch failed attempt={lease.AttemptId}: {exception.Message}");
+        }
         catch (OperationCanceledException) when (lost.IsCancellationRequested)
         {
             _log($"post-work attempt={lease.AttemptId} step cancelled after lease loss or shutdown");
@@ -184,6 +216,11 @@ public sealed class PostWorkDaemon
         if (leaseLost || _renewalRefused)
         {
             _log($"post-work attempt={lease.AttemptId} fence={lease.Fence} lost its lease; report suppressed");
+            if (lease.PhysicalGrant is not null)
+            {
+                if (!clean) return null;
+                await ConfirmContainmentAsync(lease, shutdown);
+            }
             ClearPersisted();
             return null;
         }
@@ -197,6 +234,11 @@ public sealed class PostWorkDaemon
         {
             _log($"post-work attempt={lease.AttemptId} report refused ({exception.ErrorCode}); late report is inert");
             report = null;
+        }
+        if (lease.PhysicalGrant is not null)
+        {
+            if (!clean) return report;
+            if (report is null) await ConfirmContainmentAsync(lease, shutdown);
         }
         ClearPersisted();
         return report;
@@ -237,21 +279,48 @@ public sealed class PostWorkDaemon
     private async Task RecoverPersistedClaimAsync(CancellationToken ct)
     {
         if (ReadPersistedClaim(_stateDir) is not { } lease) return;
-        // The earlier process cannot prove its steps finished; clean its
-        // container or process tree and let the server lease expire. The
-        // subject is then reclaimed under a newer fence.
-        var workDirectory = Path.Combine(_stateDir, "post-work", lease.AttemptId + "-" + lease.Fence);
-        await _executor.CleanupAsync(lease, workDirectory, ct);
+        // Recover an author-check report only from its fenced checkpoint.
+        // Other post-work subjects use their existing retry after lease loss.
+        var workDirectory = WorkDirectory(lease);
+        if (lease.SubjectId.StartsWith("ac_", StringComparison.Ordinal))
+        {
+            var worker = AuthorCheckWorker ?? throw new InvalidOperationException("Author-check cleanup adapter is unavailable.");
+            await worker.RecoverAsync(lease, workDirectory, ct);
+        }
+        else
+        {
+            var cleaned = await _executor.CleanupAsync(lease, workDirectory, ct);
+            if (lease.PhysicalGrant is not null)
+            {
+                if (!cleaned) throw new IOException("Previous post-work container cleanup is pending.");
+                await ConfirmContainmentAsync(lease, ct);
+            }
+        }
         _log($"post-work recovered attempt={lease.AttemptId} fence={lease.Fence}; cleaned and left to the authority");
         ClearPersisted();
     }
+
+    private Task ConfirmContainmentAsync(PostWorkLease lease, CancellationToken ct)
+        => _authority.ConfirmContainmentAsync(lease.AttemptId,
+            new(new(lease.ExecutorId, lease.InstanceId, lease.LeaseId, lease.Fence, lease.AuthorityEpoch), _instanceId()), ct);
+
+    private string WorkDirectory(PostWorkLease lease)
+        => Path.Combine(_stateDir, "post-work", lease.AttemptId + "-" + lease.Fence);
 
     private void Persist(PostWorkLease lease)
     {
         Directory.CreateDirectory(_stateDir);
         var temporary = ClaimPath(_stateDir) + $".{Guid.NewGuid():N}.tmp";
-        File.WriteAllText(temporary, JsonSerializer.Serialize(lease, Json));
-        File.Move(temporary, ClaimPath(_stateDir), overwrite: true);
+        try
+        {
+            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(file, lease, Json);
+                file.Flush(flushToDisk: true);
+            }
+            File.Move(temporary, ClaimPath(_stateDir), overwrite: true);
+        }
+        finally { File.Delete(temporary); }
     }
 
     private void ClearPersisted() => File.Delete(ClaimPath(_stateDir));
@@ -294,26 +363,52 @@ public static class PostWorkContainerCommand
         => $"pw-{lease.AttemptId}-{lease.Fence}-{Sanitize(step.StepId)}";
 
     public static IReadOnlyList<string> Run(
-        PostWorkLease lease, PostWorkStep step, string image, string network, string workDirectory)
+        PostWorkLease lease, PostWorkStep step, string image, string network, string workDirectory,
+        bool localImageOnly = false)
     {
         // The AGT-3019 grant is in half cores; memory follows the profile floor of 1 GiB per half core.
         var halfCores = Math.Max(1, lease.GrantHalfCores);
+        var memory = lease.PhysicalGrant?.Limits?.MemoryBytes.ToString(System.Globalization.CultureInfo.InvariantCulture)
+            ?? halfCores + "g";
+        var tasks = lease.PhysicalGrant?.Limits?.TasksMax.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "256";
         return
         [
-            "run", "--rm", "--name", Name(lease, step),
+            // No --rm: the executor inspects the container after exit to tell a
+            // runtime launch refusal from a command that started and returned 125.
+            "run", "--name", Name(lease, step),
+            .. (localImageOnly ? ["--pull=never"] : Array.Empty<string>()),
             "--label", "agent-studio.post-work.attempt=" + lease.AttemptId,
             "--label", "agent-studio.post-work.fence=" + lease.Fence,
             "--network", network,
             "--read-only", "--user", "65532:65532", "--cap-drop", "ALL",
             "--security-opt", "no-new-privileges",
-            "--pids-limit", "256",
+            "--pids-limit", tasks,
             "--cpus", (halfCores / 2.0).ToString("0.0", System.Globalization.CultureInfo.InvariantCulture),
-            "--memory", halfCores + "g",
+            "--memory", memory,
+            .. (lease.PhysicalGrant?.Limits is null ? Array.Empty<string>() : ["--memory-swap", memory]),
             "--tmpfs", "/tmp:rw,nosuid,nodev,size=256m",
             "--mount", $"type=bind,src={workDirectory},dst=/work",
             "--workdir", "/work",
             image, step.FileName, .. step.Arguments,
         ];
+    }
+
+    /// <summary>
+    /// Exit 125 is a launch refusal only when the runtime reports that the
+    /// container never started; a started command may return 125 itself.
+    /// </summary>
+    public static bool IsLaunchRefusal(int? exitCode, int inspectExitCode, string startedAt)
+    {
+        return exitCode == 125 && inspectExitCode == 0
+            && startedAt.Trim() is "0001-01-01T00:00:00Z" or "0001-01-01 00:00:00 +0000 UTC";
+    }
+
+    internal static async Task<bool> ConfirmLaunchRefusalAsync(string runtime, string name, int? exitCode)
+    {
+        if (exitCode != 125) return false;
+        var inspected = await PostWorkProcess.RunAsync(runtime, ["inspect", "--format", "{{.State.StartedAt}}", name],
+            Path.GetTempPath(), TimeSpan.FromSeconds(30), CancellationToken.None, includeStandardError: false);
+        return IsLaunchRefusal(exitCode, inspected.ExitCode ?? -1, inspected.Output);
     }
 
     /// <summary>Removes every container of this attempt, including orphans of a crashed run.</summary>
@@ -337,7 +432,14 @@ public sealed class ContainerPostWorkStepExecutor(PostWorkHostOptions options, A
             PostWorkContainerCommand.Run(lease, step, options.Image!, options.Network, workDirectory),
             workDirectory, TimeSpan.FromSeconds(step.TimeoutSeconds), ct,
             onTimeout: () => PostWorkProcess.RunQuietAsync(options.ContainerRuntime, ["kill", name]));
-        return result.ToEvidence(step.StepId);
+        try
+        {
+            if (lease.PhysicalGrant is { } grant
+                && await PostWorkContainerCommand.ConfirmLaunchRefusalAsync(options.ContainerRuntime, name, result.ExitCode))
+                throw new PhysicalLaunchException(grant, "The post container runtime refused to launch the bounded step.");
+            return result.ToEvidence(step.StepId);
+        }
+        finally { await PostWorkProcess.RunQuietAsync(options.ContainerRuntime, ["rm", "-f", name]); }
     }
 
     public async Task<bool> CleanupAsync(PostWorkLease lease, string workDirectory, CancellationToken ct)
@@ -379,7 +481,7 @@ internal static class PostWorkProcess
 {
     public static async Task<PostWorkProcessResult> RunAsync(
         string fileName, IEnumerable<string> arguments, string workDirectory, TimeSpan timeout,
-        CancellationToken ct, Func<Task>? onTimeout = null)
+        CancellationToken ct, Func<Task>? onTimeout = null, bool includeStandardError = true)
     {
         var start = new ProcessStartInfo(fileName)
         {
@@ -401,7 +503,8 @@ internal static class PostWorkProcess
         {
             var output = new StringBuilder();
             process.OutputDataReceived += (_, line) => { if (line.Data is not null) lock (output) output.AppendLine(line.Data); };
-            process.ErrorDataReceived += (_, line) => { if (line.Data is not null) lock (output) output.AppendLine(line.Data); };
+            if (includeStandardError)
+                process.ErrorDataReceived += (_, line) => { if (line.Data is not null) lock (output) output.AppendLine(line.Data); };
             process.BeginOutputReadLine();
             process.BeginErrorReadLine();
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);

@@ -16,11 +16,15 @@ public sealed record GuardianModelAttempt(string Incident, DateTimeOffset At, lo
 }
 public sealed record GuardianShadowRecord(PostMergeIncidentLogEntry Log, bool Shadow,
     RedTestTriageDecision Guardian, RedTestTriageDecision Applied);
+public sealed record GuardianRecoveryHandoff(string Key, string Repair, string EvidenceRun, string? Dependency,
+    string Status, DateTimeOffset At, bool Draft);
+
 public sealed record GuardianProjectState(bool Live, DateTimeOffset? ShadowSince, string? ChangedBy,
     IReadOnlyList<GuardianUsage> Receipts, IReadOnlyList<GuardianModelAttempt> Models,
     IReadOnlyList<GuardianShadowRecord> Decisions, IReadOnlyList<GuardianOwnerItem> OwnerItems,
     IReadOnlyList<string> ClosedIncidents)
 {
+    public IReadOnlyList<GuardianRecoveryHandoff> RecoveryHandoffs { get; init; } = [];
     public IReadOnlyDictionary<string, double> ReviewWeights { get; init; } = GuardianReviewProjection.DefaultWeights;
     public IReadOnlyList<GuardianReviewEvidence> ReviewEvidence { get; init; } = [];
 }
@@ -115,7 +119,8 @@ public sealed class LineGuardianStore
                     ? r with { At = receiptAt, CoreMinutes = Math.Max(r.CoreMinutes, minutes) } : r).ToArray() };
             var week = now.UtcDateTime.Date.AddDays(-((int)now.UtcDateTime.DayOfWeek + 6) % 7);
             var attempt = state.Models.FirstOrDefault(a => a.Incident == incident);
-            var budget = new GuardianBudgetFacts(attempt is not null,
+            var budgetClosed = state.OwnerItems.Any(item => item.Incident == incident && item.Operation == "budget");
+            var budget = new GuardianBudgetFacts(attempt is not null || budgetClosed,
                 state.Models.Where(m => m.At >= week).Sum(m => (long)m.ReservedTokens),
                 state.Receipts.Where(r => r.Incident == incident).Sum(r => r.CoreMinutes),
                 state.Receipts.Where(r => r.At >= week).GroupBy(r => r.RunId).Sum(group => group.Max(r => r.CoreMinutes)));
@@ -140,7 +145,7 @@ public sealed class LineGuardianStore
                     attempt = attempt with { Result = call?.Result, TokensUsed = call?.TokensUsed, ReservedTokens = Math.Max(attempt.ReservedTokens, call?.TokensUsed ?? 0) };
                     state = state with { Models = state.Models.Select(m => m.Incident == incident ? attempt : m).ToArray() };
                 }
-                else if (attempt is null && !MonolithTransitionAdapter.GuardianMayClassify(budget))
+                else if (!budget.Attempted && !MonolithTransitionAdapter.GuardianMayClassify(budget))
                     state = state with { OwnerItems = AddItem(state.OwnerItems, Item(incident, "budget", now)) };
                 facts = facts with { AmbiguousClassificationAttempted = true,
                     ModelClassification = attempt?.Result is { } prediction
@@ -162,6 +167,41 @@ public sealed class LineGuardianStore
             return record;
         }
     }
+    internal GuardianRecoveryHandoff RecordRecovery(string project, GuardianRecoveryHandoff handoff)
+    {
+        lock (_gate)
+        {
+            var state = Read(project);
+            var prior = state.RecoveryHandoffs.FirstOrDefault(item => item.Key == handoff.Key);
+            if (prior is not null) return prior;
+            Save(project, state with { RecoveryHandoffs = [.. state.RecoveryHandoffs, handoff] });
+            return handoff;
+        }
+    }
+
+    internal GuardianRecoveryHandoff? WithdrawRecovery(string project, string key, bool started, DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            var state = Read(project);
+            var prior = state.RecoveryHandoffs.FirstOrDefault(item => item.Key == key);
+            if (prior is null || prior.Status != "linked") return prior;
+            var status = started ? "compensation-requested" : "withdrawn";
+            var updated = prior with { Status = status, At = now };
+            Save(project, state with
+            {
+                RecoveryHandoffs = state.RecoveryHandoffs.Select(item => item.Key == key ? updated : item).ToArray(),
+                OwnerItems = started
+                    ? AddItem(state.OwnerItems, new(key + ":stop", key, "repair-stop", prior.Repair, now.AddHours(24), UseCap: 0))
+                    : state.OwnerItems,
+            });
+            return updated;
+        }
+    }
+
+    internal bool IsWithdrawnDraft(string project, string repair) => Read(project).RecoveryHandoffs.Any(item =>
+        item.Repair == repair && item.Draft && item.Status == "withdrawn");
+
     public bool Close(string project, string incident)
     {
         lock (_gate)
@@ -173,7 +213,9 @@ public sealed class LineGuardianStore
         }
     }
     private static GuardianOwnerItem Item(string incident, string operation, DateTimeOffset now)
-        => new(incident + ":" + operation, incident, operation, operation == "budget" ? "Keep held; review budget" : "Refuse", now.AddHours(24));
+        => operation == "budget"
+            ? new(incident + ":budget", incident, operation, LineGuardianPolicy.BudgetDisposition, now.AddHours(24), UseCap: 0)
+            : new(incident + ":" + operation, incident, operation, "Refuse", now.AddHours(24));
     private static IReadOnlyList<GuardianOwnerItem> AddItem(IReadOnlyList<GuardianOwnerItem> items, GuardianOwnerItem item)
         => items.Any(i => i.Id == item.Id) ? items : [.. items, item];
     private static string Clip(string value, int cap) => value[..Math.Min(value.Length, cap)];
@@ -184,10 +226,6 @@ public sealed class LineGuardianStore
     }
     private void Save(string project, GuardianProjectState state)
     {
-        Directory.CreateDirectory(_root);
-        var path = PathFor(project);
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(state, Json));
-        File.Move(temp, path, true);
+        new AgentStudio.Persistence.AtomicJsonFileWriter().WriteJson(PathFor(project), state, Json);
     }
 }

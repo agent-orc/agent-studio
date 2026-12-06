@@ -4,6 +4,23 @@ This runbook is the operator path for adding, connecting, draining, retiring,
 reviving, and permanently removing a remote agent host. The detailed Linux
 installation reference remains [linux-runner-host.md](setup/linux-runner-host.md).
 
+In **Settings > Environment > Hosts**, Tab into the machine list and use the
+arrow keys to browse machines and roles. The split view updates the detail as
+you browse. On a narrow panel, Enter, Space or a tap opens the row. **Back to
+hosts** returns focus to that row.
+
+## After-merge work
+
+Studio grants after-merge windows to coding roles with the project binding,
+repository access and spare capacity. A connected post-merge gate role can
+execute a due window through its gate claim. Draining a coding role stops new
+claims and lets its current work finish. Project **Operations** lists the
+machine that ran each window or nightly run.
+
+For a coding-only host, set `RUNNER_POST_MERGE_ENABLED=false` in its coding role
+environment. Settings → Environment shows the setting as **Excluded** on the
+role after it advertises. See the [runner host setup](setup/linux-runner-host.md#post-merge-develop-checks).
+
 ## Cloudflare request limits
 
 The public host URL has a 100 second request and 100 MB body ceiling. Host
@@ -33,6 +50,204 @@ avoiding Cloudflare. This is a transport choice, not an authentication bypass:
 in the `networked` profile it must still send its scoped Runner bearer credential.
 Do not expose that listener on a public interface or use the `local` profile's
 unauthenticated loopback management rule as a substitute for Runner identity.
+
+## Enrol a gate adapter and run a merge canary
+
+Use a Linux host with a current `agent-host host-agent run` service and the
+build and test tools required by the selected project. Use the same standalone
+Task Server that owns the Studio API's gate subjects. Keep the working bridge
+configuration available while testing.
+
+### Upgrade an existing claimed gate worker
+
+New gate leases require an explicit `gate` role. A runner with an unset,
+coding or review role receives HTTP 403 with `runner-role-mismatch` on
+`POST /api/v1/gates/claims`, even with both claim scopes, a fresh
+`gate-executor` advertisement and project access. This applies to every
+subject kind on standalone workers and host-agent adapters.
+
+During cutover, keep the old credential, runner instance and state directory
+available until its fenced attempts finish. The worker can renew those leases,
+advance their phases, report and complete cleanup under their existing fences.
+Wait for the worker to drain before exchanging a join token for the same
+identity. Exchange revokes its old credential.
+
+The installation owner issues a one-time gate join token for the dedicated
+gate identity and grants the host its intended projects using steps 1–4
+below. For a standalone worker, configure the issued runner ID and credential
+with `RUNNER_ROLE=gate`. For a host-agent adapter, follow step 5. Queued
+subjects stay on the claim path until an eligible worker claims them. If the
+host is their only executor, use the bridge switch below for new merge and
+promotion gates during cutover and `BatchGate__Execution=bridge` for new
+batch gates. Confirm a successful claim before restoring claimed routing.
+
+### Enrol and enable the role
+
+1. Through the Studio edge, use an authenticated owner session to send
+   `POST /api/v1/management/host-join-tokens` with the following JSON. For a
+   browser request, use the session's CSRF header as for other management
+   writes.
+
+   ```json
+   {"serverUrl":"https://tasks.example.com","runnerName":"build-host-02","role":"gate"}
+   ```
+
+   Use the HTTPS Task Server route that the host will use for registration and
+   claims. Save the returned `joinToken` to `join.token` on the host with
+   mode 0600. The runner ID in the response is `build-host-02-gate` in this
+   example. The one-time code expires after 15 minutes.
+2. Run the following as the host-agent service user from a checkout containing
+   the enrollment script. Use a private directory owned by that user. The
+   token envelope supplies the URL, installation ID, runner ID and code.
+
+   ```bash
+   (
+   set -e
+   umask 077
+   gate_dir=/var/lib/agent-runner/gate
+   mkdir -p "$gate_dir"
+   python3 - "$gate_dir" <<'PY'
+   import base64, hashlib, json, pathlib, sys
+
+   directory = pathlib.Path(sys.argv[1])
+   token = directory / "join.token"
+   prefix, body, checksum = token.read_text().strip().split(".")
+   if prefix != "aosj2" or hashlib.sha256(f"{prefix}.{body}".encode()).hexdigest()[:16] != checksum:
+       raise SystemExit("Invalid join token")
+   payload = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
+   (directory / "enrolment.code").write_text(payload["enrolmentCode"])
+   (directory / "installation-id").write_text(payload["installationId"])
+   (directory / "server-url").write_text(payload["serverUrl"])
+   PY
+   bash scripts/enrol-host-principal.sh "$(cat "$gate_dir/server-url")" \
+     "$(cat "$gate_dir/installation-id")" "$gate_dir/enrolment.code" "$gate_dir/runner.token"
+   rm "$gate_dir/join.token"
+   )
+   ```
+
+3. Write the following literal assignments to `/etc/agent-runner/gate.env`.
+   Use the issued runner ID and the same hostname and Task Server URL as the
+   existing adapters. Create the gate home and make the work and state paths
+   writable by the service user. Use a distinct state directory. A symlink or
+   bind mount of the host agent's or another adapter's state directory is
+   still shared state.
+
+   ```dotenv
+   RUNNER_SERVER_URL=https://tasks.example.com
+   RUNNER_ID=build-host-02-gate
+   RUNNER_NAME=build-host-02-gate
+   RUNNER_HOSTNAME=build-host-02
+   RUNNER_AUTH_TOKEN_FILE=/var/lib/agent-runner/gate/runner.token
+   RUNNER_WORKDIR=/var/lib/agent-runner/gate/work
+   RUNNER_REVIEW_WORKDIR=/var/lib/agent-runner/gate/verification
+   RUNNER_STATE_DIR=/var/lib/agent-runner/gate/state
+   ```
+
+   Add this `gate` property to the existing `/etc/agent-runner/host-agent.json`.
+
+   ```json
+   "gate": {
+     "environmentFile": "/etc/agent-runner/gate.env",
+     "homeDirectory": "/var/lib/agent-runner/gate/home"
+   }
+   ```
+
+4. Give the host access to the canary project using the
+   [host project policy under Connect the daemon](#connect-the-daemon) before enabling the role.
+   Preserve the existing policy of any coding or review adapters on that host.
+   The Task Server must be able to resolve the repository identity in the
+   merge subject to the allowed project. The claimed merge transport sends the
+   Studio project name as that identity. Check that this value matches the
+   registered Task Server project ID or repository ID before cutover. For a
+   new canary project, use the Studio project name as the stable project ID
+   when [registering the project](setup/identity-and-project-bootstrap.md#register-a-project).
+5. The supervisor reads the role configuration at startup. Load the updated
+   file through the normal [host-agent service procedure](setup/linux-runner-host.md#host-agent-role-migration)
+   during a maintenance window after draining active adapters. After the
+   supervisor starts with the new configuration, re-enable any adapters you
+   drained for the restart. As the service user, enable the gate role.
+
+   ```bash
+   agent-host host-agent enable-role /etc/agent-runner/host-agent.json gate
+   agent-host host-agent inventory /etc/agent-runner/host-agent.json
+   ```
+
+   Check the supervisor journal for `role=gate adapter started`. Read the
+   gate runner's capability detail from the shared host registry
+   (`GET /api/v1/management/remote-hosts`). Confirm that `gate-executor`,
+   `gate:post-merge`, `gate:git`, and `gate:source-bundle` are fresh and ready.
+
+### Switch one project, record the pass, and roll back
+
+1. On the Studio API, apply `RemoteGate__Transport=canary` and
+   `RemoteGate__ClaimedCanaryProjects=<Studio project name>`. Set only that
+   project. Apply the deployment configuration through the usual service
+   rollout. A project name containing spaces cannot be expressed in this list,
+   which splits on commas, semicolons and spaces. Use a project whose configured
+   name can be represented exactly.
+2. Run the project's normal merge into its integration branch with a
+   build/test gate that executes verification. In the Studio API log, look for
+   `gate_transport_selected` with `mode=canary route=Claimed reason=claimed-canary`,
+   followed by `claimed_gate_subject_created`. Use its subject ID to read
+   `GET /api/v1/gates/subjects/{subjectId}` with the installation's authorized
+   service access. Confirm the terminal phase is `passed`, the tested SHA
+   equals the expected SHA, the attempt names the intended executor, and the
+   report proves the plan, policy, HEAD and downloaded bundle. A cached verdict
+   or skipped gate supplies no new claimed pass.
+3. Read the Studio API's durable
+   `<local-state-root>/agentstudio/instances/<instance-key>/claimed-gate-canary/claimed-gate-canary.jsonl`.
+   Match the project, gate ID, subject ID, tested SHA, executor and time. A row
+   is written only for an OK claimed verdict with complete receipt evidence,
+   including start and completion times, expected and tested SHAs, executor,
+   gate and run IDs, profile digest, pipeline definition version and toolchain.
+   The pass count is installation-wide and includes existing rows. Confirm the
+   configured count has been met and verify a new row for this cohort before
+   promoting.
+4. Apply `RemoteGate__Transport=claimed` when ready to route all supported
+   verification gates through the selector. Check for `mode=claimed route=Claimed
+   reason=claimed`. `bridge_retirement_ready=true` also requires zero bridge
+   invocations in flight. Before this promotion, verify project policy and
+   executor readiness for every project that will use the selector.
+5. To roll back, apply `RemoteGate__Transport=bridge` and check that the next
+   gate logs `route=Bridge`. Gates dispatched before a switch finish through
+   their original path. If removing the adapter from service as well, allow
+   already queued claimed work to settle before running
+   `agent-host host-agent drain-role /etc/agent-runner/host-agent.json gate`
+   as the service user. Exit 0 means the role is disabled. Exit 3 leaves the
+   claim barrier in place while reconciliation or execution is pending. Run
+   `enable-role` after a successful drain to return the adapter to service.
+   The post-merge scheduler can choose a connected gate host even in bridge
+   mode. After drain its last registration can remain fresh for up to three
+   minutes.
+
+### Settings for the gate rollout
+
+| Setting | Default | Who changes it |
+|---|---|---|
+| Join request `serverUrl`, `runnerName`, `role` | Required. Use `role=gate`. | Installation owner. |
+| `host-agent.json` `gate` | Absent. A configured role remains disabled until explicitly enabled. | Host administrator configures it. The host service user runs the role commands. |
+| `gate.environmentFile`, `gate.homeDirectory`, `gate.additionalEnvironmentFiles` | First two required when configured. Additional files default to none. | Host administrator. |
+| `RUNNER_ID`, `RUNNER_NAME`, `RUNNER_HOSTNAME` | Machine-derived runner ID, `agent-runner-01`, machine name. Set the issued ID and the existing host identity explicitly. | Host administrator. |
+| `RUNNER_ROLE` | `coding` for a standalone runner. The supervisor sets `gate` for this child. | Set by the supervisor for managed adapters. |
+| `RUNNER_SERVER_URL`, `RUNNER_AUTH_TOKEN_FILE` | `http://127.0.0.1:5030`, unset. Use the installation URL and protected role credential. | Host administrator. |
+| `RUNNER_WORKDIR`, `RUNNER_REVIEW_WORKDIR`, `RUNNER_STATE_DIR` | `agent-runner-work` and `agent-review-work` under the temporary directory, and `.runner-state` in the work directory. Set dedicated persistent paths for the adapter. | Host administrator. |
+| `RUNNER_DRAIN_TIMEOUT_SECONDS` | 3600 seconds. | Host administrator. |
+| Host project policy | No project on a newly authenticated host. | Owner in Execution Hosts. |
+| `TaskServer:BaseUrl` | Unset. Required on the Studio API for either claimed transport mode. | Studio API deployment administrator. |
+| `RemoteGate:Transport` | `bridge`. Accepts `bridge`, `canary`, `claimed`. | Studio API deployment administrator. |
+| `RemoteGate:ClaimedCanaryProjects` | Empty. Only matching projects enter the canary. | Studio API deployment administrator. |
+| `RemoteGate:ClaimedCanaryRequiredPasses` | 1. Clamped to 1–100. | Studio API deployment administrator. |
+| `BatchGate:Execution` | `bridge`. Separate `bridge` or `claimed` switch. Leave it at its existing value for the merge canary. | Studio API deployment administrator. |
+| `TaskServer:GateAdmissionMode` | `slot`. The separate `canary` and `grant` modes use host grants. Leave the installed mode in place for the merge canary. | Task Server deployment administrator. |
+| `RemoteGate:SshHost`, `RemoteGate:WorkerPath` | Unset. Both must be configured for SSH bridge fallback. | Studio API deployment administrator. |
+| `RUNNER_POST_MERGE_STATE_URL` | Unset. The role uses `RUNNER_SERVER_URL` for post-merge state unless a separate Studio API URL is configured here. | Host administrator. |
+
+For ASP.NET environment configuration, replace colons in setting names with
+double underscores. The local state root defaults to the Studio API process's
+per-user local application data directory. The deployment administrator can
+override it with the absolute path `AGENT_STUDIO_LOCAL_STATE_ROOT`. Look up
+`<instance-key>` using the effective workspace and content root described by
+[`BatchGateStorageRoot`](../../backend/Features/Pipeline/BatchGate/BatchGateStorageRoot.cs).
 
 ## Remote build/test gate capacity
 
@@ -92,6 +307,42 @@ skipped for 10 minutes before it is tried again. The gate log lists every shard 
 test counts under `--- test-shards.json ---`. The
 [pipeline domain map](../system/domains/pipeline.md#sharded-test-suites-in-the-gate-agt-3232)
 describes the planning and verdict rules.
+
+### Gate stage memory (AGT-4698)
+
+SSH and pull gate workers, and local gates for plans using stage
+declarations, share memory and stage slot leases on their host. Memory capacity comes from the lowest visible cgroup v2 memory limit or
+the host's `MemTotal`, with 10% reserved for other memory use. Admission
+checks `memory.current` for constrained cgroups and allows for reclaimable
+inactive file cache. An explicit effective reservation above the admissible
+capacity returns a typed refusal before stage launch. Central reservations
+retain their capacity clamp. The [build-profile contract](setup/onboard-a-project.md#declare-gate-stage-resources)
+describes the fallback and when an uncovered verification stage uses an
+exclusive lease.
+
+The gate resolves command bindings and stage declarations from the tested
+commit. The AGT-4698 central defaults continue to supply the Studio's frontend
+and .NET test settings until the repository opts in. For declared measurements
+the host stores the highest process-tree RSS from successful stages by
+project, stage or measurement group, declaration fingerprint and host
+capacity class. A new source commit with the same declaration uses the
+existing sample. A declared `maxPerHost` limits concurrent processes for the
+project and stage across workers.
+
+Admission wait consumes the gate-run budget. Execution consumes both the
+remaining run budget and any declared stage budget. Gates release partial
+leases before retrying admission and release acquired leases on launch failure,
+completion or cancellation. The resource receipt includes the revision,
+stage ID, requested and charged bytes, source, admission wait, execution
+duration, peak RSS when available, budget and outcome.
+
+The worker watches the cgroup's `oom_kill` counter during each shell stage.
+A new kill during an active stage stops its process tree and records
+`oom-killed` with the stage command. The shared counter reports the event at
+cgroup scope. The dispatcher immediately submits one
+replay of the exact candidate. Replay stages take an exclusive memory lease,
+waiting for existing stage leases to clear. A repeated OOM remains an
+environment failure and leaves the gate host eligible for other deliveries.
 
 ### Gate host disk: cache pruning and disk pressure (AGT-3866)
 
@@ -197,7 +448,7 @@ On Ubuntu, install the base tools and the agent host dependencies:
 sudo apt-get update
 sudo apt-get install -y git curl build-essential
 sudo npm install --global --prefix /usr/local \
-  @anthropic-ai/claude-code@2.1.305 @openai/codex@0.166.0
+  @anthropic-ai/claude-code@2.1.332 @openai/codex@0.172.0
 npx playwright install --with-deps chromium
 ```
 
@@ -216,16 +467,16 @@ Coding daemon calls the fixed `agent-runner-deploy update-clis` allowlist entry.
 The helper can install only the pinned Codex and Claude packages, probes version,
 login status, and models in staging, switches atomically, and restores the old
 prefix if activation fails. Success and failure are host events. Drift produces
-one feed alarm after 24 hours.
+one feed alarm after more than one hour.
 
-For the Codex CLI `0.166.0` release, keep Claude Code at `2.1.305`:
+The rollout targets are Codex CLI `0.172.0` and Claude Code `2.1.332`. Follow the [CLI rollout runbook](cli-rollout.md).
 
 1. On `agent-runner-01`, deploy the updated Task Server target and host
    hardening assets, then use **Update CLIs**. The managed action drains both
    `agent-runner.service` and `agent-runner-review.service` before activating
-   `0.166.0` and restarting the units. Active attempts finish during the drain.
-2. On KORI, publish the new `runner/Dockerfile` image for each distributed
-   review container. Drain its review claims (`studio-op host drain
+   both CLIs and restarting the units. Active attempts finish during the drain.
+2. On KORI, build the pinned review image through the networked deploy for each
+   KORI review container. Drain its review claims (`studio-op host drain
    <client-id>`) and wait until `studio-op host status <client-id>` reports
    `drained` before replacing the container; resume it with `studio-op host
    resume <client-id>` once the new container is verified. A drained container
@@ -332,13 +583,13 @@ settlement moves the card first). The client re-reads in both cases, and review
 facts are never withheld with the card's Git facts after a lane move.
 
 Root SSH with
-`/usr/local/sbin/agent-runner-deploy update-clis 0.166.0 2.1.305` is an emergency
+`/usr/local/sbin/agent-runner-deploy update-clis 0.172.0 2.1.332` is an emergency
 fallback only. Drain first, verify both role rows have zero active slots, and
 retain the `agent-runner-deploy` journal entry as incident evidence. Do not run
 an unpinned global npm update on a managed host. If the helper is unavailable
 during an incident, the 2026-09-12 fallback is a root SSH session followed by
-the exact pinned `npm install --global @openai/codex@0.166.0
-@anthropic-ai/claude-code@2.1.305`, explicit version checks, and both service
+the exact pinned `npm install --global @openai/codex@0.172.0
+@anthropic-ai/claude-code@2.1.332`, explicit version checks, and both service
 restarts. That path has no staged rollback and must be recorded as an incident.
 
 Provision Claude authentication in the wizard, or afterward with **Sign in

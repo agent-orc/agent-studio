@@ -118,11 +118,15 @@ public static class TestEnvelope
     }
 }
 
+/// <summary>The delegated parent of a review attempt's commands. A null path means delegation is unavailable.</summary>
+public sealed record TestCommandCgroupOwner(string? ParentDirectory);
+
 /// <summary>Fresh per-command writable roots and Linux cgroup. No delegation is measured, not fatal.</summary>
 public sealed class TestCommandEnvelope : IDisposable
 {
     private readonly string _root;
     private readonly string? _cgroup;
+    private readonly bool _ownsCgroup;
     private readonly Action<string>? _log;
     public Dictionary<string, string?> Environment { get; }
     private readonly double? _startLoad = LoadPerCore();
@@ -131,13 +135,21 @@ public sealed class TestCommandEnvelope : IDisposable
     private string? _sdkVersion;
     public string CgroupKind => _cgroup is null ? (OperatingSystem.IsLinux() ? "unavailable" : "none") : "worker";
 
+    /// <param name="processorCount">
+    /// AGT-4654: the cores of the envelope this command holds when review
+    /// steps share one attempt's envelope. Null gives the whole envelope
+    /// (<see cref="TestEnvelope.ProcessorCount"/>); larger values are clamped to it.
+    /// </param>
     public TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log = null,
-        string? home = null, string? temp = null, TestEnvelopeDefinition? definition = null)
-        : this(declared, log, home, temp, definition, null, null) { }
+        string? home = null, string? temp = null, TestEnvelopeDefinition? definition = null,
+        string? reservedCgroup = null, int? processorCount = null, TestCommandCgroupOwner? cgroupOwner = null)
+        : this(declared, log, home, temp, definition, null, null, reservedCgroup, processorCount, cgroupOwner) { }
 
     internal TestCommandEnvelope(IReadOnlyDictionary<string, string> declared, Action<string>? log,
-        string? home, string? temp, TestEnvelopeDefinition? definition, string? mountRoot, string? selfCgroup)
+        string? home, string? temp, TestEnvelopeDefinition? definition, string? mountRoot, string? selfCgroup,
+        string? reservedCgroup = null, int? processorCount = null, TestCommandCgroupOwner? cgroupOwner = null)
     {
+        var cores = Math.Clamp(processorCount ?? TestEnvelope.ProcessorCount, 1, TestEnvelope.ProcessorCount);
         _log = log;
         _peakLoad = _startLoad;
         _sampler = new Timer(_ => { var load = LoadPerCore(); if (load is { } value)
@@ -148,37 +160,57 @@ public sealed class TestCommandEnvelope : IDisposable
         Directory.CreateDirectory(home);
         Directory.CreateDirectory(temp);
         Environment = TestEnvelope.BuildEnvironment(declared, home, temp);
-        _cgroup = TryCreateWorker(log, mountRoot ?? "/sys/fs/cgroup", selfCgroup);
+        Environment["DOTNET_PROCESSOR_COUNT"] = cores.ToString(CultureInfo.InvariantCulture);
+        _cgroup = reservedCgroup
+            ?? TryCreateWorker(log, mountRoot ?? "/sys/fs/cgroup", selfCgroup,
+                $"{(long)cores * 100000} 100000", cgroupOwner);
+        _ownsCgroup = reservedCgroup is null;
         Environment["TEST_ENVELOPE_CGROUP"] = CgroupKind;
         Environment["TEST_ENVELOPE_SHAPE"] = (definition ?? TestEnvelope.Standard).Name;
     }
 
-    private static string? TryCreateWorker(Action<string>? log, string mountRoot, string? selfCgroup)
+    private static string? TryCreateWorker(Action<string>? log, string mountRoot, string? selfCgroup, string cpuMax,
+        TestCommandCgroupOwner? owner)
     {
         if (!OperatingSystem.IsLinux()) return null;
+        if (owner is { ParentDirectory: null }) return null;
         string? leaf = null;
         try
         {
-            var relative = selfCgroup ?? File.ReadAllLines("/proc/self/cgroup").First(line => line.StartsWith("0::", StringComparison.Ordinal))[3..];
-            var own = new DirectoryInfo(Path.Combine(mountRoot, relative.TrimStart('/')));
-            // Only create siblings under an already delegated service; never reshape an arbitrary host cgroup.
-            var service = own.Parent;
-            if (service is null || !service.Name.EndsWith(".service", StringComparison.Ordinal)
-                || !File.ReadAllText(Path.Combine(service.FullName, "cgroup.subtree_control")).Contains("cpu", StringComparison.Ordinal))
+            var parent = owner?.ParentDirectory ?? StandaloneCgroupParent(mountRoot, selfCgroup);
+            if (parent is null
+                || !File.ReadAllText(Path.Combine(parent, "cgroup.subtree_control")).Contains("cpu", StringComparison.Ordinal))
                 throw new IOException("No delegated service subtree.");
-            leaf = Path.Combine(service.FullName, "worker-test-" + Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(leaf);
+            leaf = Path.Combine(parent, "worker-test-" + Guid.NewGuid().ToString("N"));
+            if (owner is null) Directory.CreateDirectory(leaf);
+            // A late command cannot recreate a generation removed by the daemon.
+            else if (MakeDirectory(leaf, 0x1C0) != 0)
+                throw new IOException($"Could not create an owned test cgroup (errno {System.Runtime.InteropServices.Marshal.GetLastPInvokeError()}).");
             if (!File.Exists(Path.Combine(leaf, "cpu.max"))) throw new IOException("CPU controller unavailable.");
-            File.WriteAllText(Path.Combine(leaf, "cpu.max"), TestEnvelope.CpuMax);
+            File.WriteAllText(Path.Combine(leaf, "cpu.max"), cpuMax);
             if (File.Exists(Path.Combine(leaf, "pids.max"))) File.WriteAllText(Path.Combine(leaf, "pids.max"), "4096");
             return leaf;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
             log?.Invoke("Test envelope cgroup unavailable: " + ex.Message);
-            if (leaf is not null) try { Directory.Delete(leaf); } catch (IOException cleanup) { log?.Invoke("Test envelope cleanup: " + cleanup.Message); }
+            if (leaf is not null)
+                try { Directory.Delete(leaf); }
+                catch (Exception cleanup) when (cleanup is IOException or UnauthorizedAccessException)
+                { log?.Invoke("Test envelope cleanup: " + cleanup.Message); }
             return null;
         }
+    }
+
+    [System.Runtime.InteropServices.DllImport("libc", EntryPoint = "mkdir", SetLastError = true)]
+    private static extern int MakeDirectory(string path, uint mode);
+
+    private static string? StandaloneCgroupParent(string mountRoot, string? selfCgroup)
+    {
+        var relative = selfCgroup ?? File.ReadLines("/proc/self/cgroup")
+            .First(line => line.StartsWith("0::", StringComparison.Ordinal))[3..];
+        var service = new DirectoryInfo(Path.Combine(mountRoot, relative.TrimStart('/'))).Parent;
+        return service?.Name.EndsWith(".service", StringComparison.Ordinal) == true ? service.FullName : null;
     }
 
     public (string FileName, IReadOnlyList<string> Arguments) Launch(string fileName, IReadOnlyList<string> arguments)
@@ -198,10 +230,11 @@ public sealed class TestCommandEnvelope : IDisposable
         timeout.CancelAfter(TimeSpan.FromSeconds(30));
         try
         {
-            var info = new System.Diagnostics.ProcessStartInfo("dotnet")
+            var launch = _ownsCgroup ? ("dotnet", (IReadOnlyList<string>)["--version"]) : Launch("dotnet", ["--version"]);
+            var info = new System.Diagnostics.ProcessStartInfo(launch.Item1)
             { WorkingDirectory = workingDirectory, RedirectStandardOutput = true, RedirectStandardError = true,
                 UseShellExecute = false, CreateNoWindow = true };
-            info.ArgumentList.Add("--version");
+            foreach (var argument in launch.Item2) info.ArgumentList.Add(argument);
             info.Environment.Clear();
             foreach (var (name, value) in Environment) info.Environment[name] = value;
             using var process = System.Diagnostics.Process.Start(info)!;
@@ -233,7 +266,7 @@ public sealed class TestCommandEnvelope : IDisposable
     public void Dispose()
     {
         _sampler.Dispose();
-        if (_cgroup is not null)
+        if (_ownsCgroup && _cgroup is not null)
         {
             try
             {

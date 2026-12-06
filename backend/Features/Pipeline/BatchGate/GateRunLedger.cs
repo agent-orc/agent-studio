@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
@@ -56,7 +57,10 @@ public sealed record GateRunSpan(string Name, string Kind, string Host,
     DateTimeOffset? StartedAtUtc, DateTimeOffset? FinishedAtUtc,
     long DurationMs, string Outcome, string? RerunCause = null, long RerunDurationMs = 0,
     IReadOnlyList<string>? Classes = null,
-    IReadOnlyDictionary<string, double>? ClassDurationsMs = null);
+    IReadOnlyDictionary<string, double>? ClassDurationsMs = null)
+{
+    public GateStageEvidence? Stage { get; init; }
+}
 
 public sealed record GateRunLedgerPage(IReadOnlyList<GateRunLedgerRow> Rows, int Total, int Page, int PageSize);
 public sealed record GateRunDailySummary(DateOnly Day,
@@ -84,7 +88,7 @@ public sealed record PerCardSuiteFollowUp(int GreenSuites, int FollowedByBatchGa
 
 /// <summary>Instance-local records outside the workspace repository. Ninety days are retained.</summary>
 public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null,
-    ILogger<GateRunLedger>? logger = null)
+    ILogger<GateRunLedger>? logger = null, AgentStudio.Management.StructureHistoryBuffer? structure = null)
 {
     public const int RetentionDays = 90;
 
@@ -94,6 +98,11 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
     private readonly object _writeLock = new();
     private readonly TimeProvider _time = timeProvider ?? TimeProvider.System;
     private readonly ILogger<GateRunLedger> _logger = logger ?? NullLogger<GateRunLedger>.Instance;
+    private readonly ConcurrentDictionary<string, DateTimeOffset> _lastFinished = new(StringComparer.OrdinalIgnoreCase);
+
+    // A live progress signal for polling reads. The durable ledger remains the history source.
+    internal DateTimeOffset? LastObservedFinish(string project)
+        => _lastFinished.TryGetValue(project, out var finished) ? finished : null;
 
     public void Append(GateRunLedgerRow row)
     {
@@ -125,6 +134,10 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
                 }
             }
             finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            _lastFinished.AddOrUpdate(row.Project, row.FinishedAtUtc,
+                (_, prior) => prior >= row.FinishedAtUtc ? prior : row.FinishedAtUtc);
+            if (row.Outcome == nameof(BuildTestGateVerdict.Ok))
+                structure?.Add(new(row.FinishedAtUtc.UtcDateTime, "gate ledger", "gate-verified", row.RunId));
             Prune(_time.GetUtcNow().UtcDateTime.Date.AddDays(-RetentionDays));
         }
     }
@@ -290,7 +303,8 @@ public sealed class GateRunLedger(string root, TimeProvider? timeProvider = null
             $"process-{index + 1}", process.Phase, process.Host ?? Environment.MachineName,
             process.StartedAtUtc, process.CompletedAtUtc,
             Math.Max(0, (long)(process.CompletedAtUtc - process.StartedAtUtc).TotalMilliseconds),
-            process.ExitCode == 0 ? "pass" : process.Cancelled ? "cancelled" : "fail")).ToList();
+            process.ExitCode == 0 ? "pass" : process.Cancelled ? "cancelled" : "fail")
+            { Stage = process.Stage }).ToList();
         foreach (var suite in result.TestShards)
             spans.AddRange(suite.Shards.Select(shard => new GateRunSpan(
                 suite.SuiteId + ":" + shard.Index, "shard", shard.Host,

@@ -4,8 +4,13 @@ Consult `docs/system/domains/model-routing-policy.md` as the authoritative sourc
 
 Consult `docs/start/contribution-and-style-guide.html` and treat it as the authoritative source for contribution and style conventions when directing or describing work.
 
-The agent's last message you need to answer:
+Agent message evidence
 {{last_agent_text}}
+
+Runner classifier summary (diagnostic metadata)
+{{classifier_summary}}
+
+Base a REPLY on the quoted assistant text. If the question is unavailable, use STEER when you can make a concrete request to recover it. Use BLOCK if you cannot identify what to ask for.
 
 You have three reply shapes:
 1) REPLY (default): plain text, the user-style follow-up to send back to the agent.

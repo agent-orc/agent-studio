@@ -28,7 +28,7 @@ export interface NotificationAction {
   label: string;
   testId?: string;
   primary?: boolean;
-  callback: () => void;
+  callback?: () => void;
 }
 
 export interface ConfirmDialogOptions {
@@ -101,6 +101,8 @@ export interface NotificationOptions {
   details?: string[];
   /** Action buttons rendered in the toast footer. */
   actions?: NotificationAction[];
+  /** Handles a user dismissal when the caller must confirm it before removing the toast. */
+  onDismissRequest?: () => void;
   /**
    * Where the toast docks. Omit for the default `top-right` pile; set
    * `bottom-right` to keep a toast clear of a top-right surface it would

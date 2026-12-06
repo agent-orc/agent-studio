@@ -73,6 +73,27 @@ public sealed class QualityAnalysisStepRunnerTests : IDisposable
         Assert.Equal(QualityAnalysisPolicyFiles.RelativePath, result.ConfigurationPath);
     }
 
+    [Theory]
+    [InlineData("\"requiredCapabilities\":[\"future.analysis\"]", "requiredCapabilities[0]")]
+    [InlineData("\"extensions\":true", "$.extensions")]
+    [InlineData("\"futureCommand\":true", "$.futureCommand")]
+    public async Task Incompatible_policy_marks_only_the_requested_analysis_unavailable(string field, string diagnostic)
+    {
+        var policy = Path.Combine(Repository, QualityAnalysisPolicyFiles.RelativePath);
+        Directory.CreateDirectory(Path.GetDirectoryName(policy)!);
+        File.WriteAllText(policy, $$"""
+            {"$schema":"{{QualityAnalysisPolicyFiles.SchemaId}}","schemaVersion":1,"steps":{},{{field}}}
+            """);
+        var core = new RecordingCore(new QualityStudioCoreResult(true, null, "fixture", null, []));
+        var runner = new QualityAnalysisStepRunner(core, NullLogger<QualityAnalysisStepRunner>.Instance);
+        var result = await runner.RunAngularRulesAsync(Repository, TaskFolder, ["frontend/example.ts"], null, default);
+        Assert.Equal(QualityAnalysisStepVerdict.Unavailable, result.Verdict);
+        Assert.Contains(QualityAnalysisPolicyFiles.RelativePath, result.Reason);
+        Assert.Contains(diagnostic, result.Reason);
+        Assert.Null(core.AnalysisName);
+        Assert.Null(result.EvidencePath);
+    }
+
     [Fact]
     public async Task Angular_slice_runs_named_QS_analysis_and_writes_rule_evidence()
     {

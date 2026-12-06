@@ -10,8 +10,13 @@ Task: {{task_title}}
 Original task description:
 {{task_description}}{{attachments_block}}
 
-The agent's last message you need to answer:
+Agent message evidence
 {{last_agent_text}}
+
+Runner classifier summary (diagnostic metadata)
+{{classifier_summary}}
+
+Base a REPLY on the quoted assistant text. If the question is unavailable, use STEER when you can make a concrete request to recover it. Use BLOCK if you cannot identify what to ask for.
 
 Reasoning style:
 - If the agent's question has an obvious right answer in context, give it directly (REPLY).

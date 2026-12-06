@@ -1,4 +1,5 @@
 using System.Globalization;
+using AgentStudio.TaskServer.Contracts;
 
 namespace AgentRunner;
 
@@ -14,7 +15,25 @@ internal sealed record WorkerResourceUsage(double CpuSeconds, int PeakTasks)
 }
 
 /// <summary>The command line that starts a worker inside its resource envelope.</summary>
+internal sealed record WorkerCpuPriority(int Weight, int CpuPercent);
+
 internal sealed record WorkerLaunch(string FileName, IReadOnlyList<string> Arguments);
+
+internal enum WorkerAttachment
+{
+    Unavailable,
+    Unverified,
+    Failed,
+    Verified,
+}
+
+internal sealed record WorkerEnvelopeObservation(WorkerAttachment Attachment, WorkerResourceUsage? Usage)
+{
+    internal string Describe() =>
+        $"applied={(Attachment == WorkerAttachment.Verified ? "yes" : "no")} "
+        + $"attachment={Attachment.ToString().ToLowerInvariant()} "
+        + (Usage is null ? "accounting=unavailable" : $"accounting=measured {Usage.Describe()}");
+}
 
 /// <summary>
 /// Why a worker may have died, read from the counters of its own cgroup
@@ -87,10 +106,21 @@ public sealed record WorkerCgroupPressure(
 /// </summary>
 internal sealed class WorkerCgroup
 {
+    private static readonly AsyncLocal<TestCommandCgroupOwner?> ReviewCommandOwner = new();
+
+    internal static async Task<T> RunReviewCommandsAsync<T>(string? parent, Func<Task<T>> execute)
+    {
+        var previous = ReviewCommandOwner.Value;
+        ReviewCommandOwner.Value = new(parent);
+        try { return await execute(); }
+        finally { ReviewCommandOwner.Value = previous; }
+    }
+
     internal static AgentStudio.TaskServer.Contracts.TestCommandEnvelope PrepareTestCommand(
         IReadOnlyDictionary<string, string> declared, Action<string> log, string? home = null, string? temp = null,
-        AgentStudio.TaskServer.Contracts.TestEnvelopeDefinition? definition = null)
-        => new(declared, log, home, temp, definition);
+        AgentStudio.TaskServer.Contracts.TestEnvelopeDefinition? definition = null, string? reservedCgroup = null,
+        int? processorCount = null)
+        => new(declared, log, home, temp, definition, reservedCgroup, processorCount, ReviewCommandOwner.Value);
 
     internal const string DefaultMountRoot = "/sys/fs/cgroup";
     internal const string DaemonLeafName = "daemon";
@@ -99,6 +129,9 @@ internal sealed class WorkerCgroup
 
     /// <summary>Marker written next to <c>spec.json</c> so a replacement daemon finds the same cgroup.</summary>
     internal const string MarkerFileName = "cgroup.path";
+    private const string ReviewCommandsMarker = "review-command-cgroup.path";
+    private const string ReviewCommandsPrefix = "worker-review-commands-";
+    private const string WorkerAttachmentFile = "worker-cgroup-attachment";
 
     /// <summary>
     /// Attaches the worker to its cgroup and then replaces itself with the real
@@ -113,20 +146,43 @@ internal sealed class WorkerCgroup
 
     // Host-owned commands must never fall back into the daemon's leaf.
     internal const string RequiredAttachScript =
-        "printf '%s\\n' \"$$\" >\"$1\" 2>/dev/null || exit 125; shift; exec \"$@\"";
+        "printf '%s\\n' \"$$\" >\"$1\" 2>/dev/null || { echo 'worker cgroup attach failed' >&2; exit 125; }; shift; exec \"$@\"";
+
+    private const string DetachedAttachScript =
+        "printf '%s\\n' \"$$\" >\"$1\" 2>/dev/null && : >\"$2\" || exit 125; shift 2; exec \"$@\"";
+
+    // The kernel accepts the move of this shell's PID before exec preserves it.
+    // Record the result before the worker can publish an identity or result.
+    private const string WorkerAttachScript =
+        "status=failed; "
+        + "if { printf '%s\\n' \"$$\" >\"$1\"; } 2>/dev/null; then status=verified; "
+        + "else printf '[runner] worker cgroup attach failed: %s\\n' \"$1\" >&2; fi; "
+        + "if ! printf '%s %s\\n' \"$$\" \"$status\" >\"$2\"; then status=unverified; fi; "
+        + "if [ \"$3\" = required ] && [ \"$status\" != verified ]; then exit 125; fi; "
+        + "shift 3; exec \"$@\"";
+
+    internal void WrapStart(System.Diagnostics.ProcessStartInfo start, string attachmentReceipt)
+    {
+        var launch = LaunchDetached(start.FileName, start.ArgumentList.ToArray(), this, attachmentReceipt);
+        start.FileName = launch.FileName;
+        start.ArgumentList.Clear();
+        foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
+    }
 
     private static readonly object ResolveGate = new();
     private static string? _delegationRoot;
     private static bool _delegationResolved;
 
-    private WorkerCgroup(string directory, WorkerResourceEnvelope envelope)
+    private WorkerCgroup(string directory, WorkerResourceEnvelope envelope, bool required)
     {
         CgroupDirectory = directory;
         Envelope = envelope;
+        Required = required;
     }
 
     internal string CgroupDirectory { get; }
     internal WorkerResourceEnvelope Envelope { get; }
+    private bool Required { get; }
     internal string ProcsPath => Path.Combine(CgroupDirectory, "cgroup.procs");
 
     // ---------------------------------------------------------------- boundary
@@ -182,8 +238,11 @@ internal sealed class WorkerCgroup
     internal static WorkerCgroup? TryPrepare(
         RunnerOptions options,
         string workerDirectory,
-        Action<string> log)
+        Action<string> log,
+        PhysicalHostGrant? grant = null)
     {
+        if (grant is not null)
+            return PreparePhysical(options, workerDirectory, grant, log);
         if (!options.WorkerEnvelopeEnabled) return null;
         if (!IsSupported)
         {
@@ -200,6 +259,23 @@ internal sealed class WorkerCgroup
             NameFor(workerDirectory),
             WorkerResourceEnvelope.FromOptions(options),
             log);
+    }
+
+    internal static WorkerCgroup PreparePhysical(RunnerOptions options, string workerDirectory,
+        PhysicalHostGrant grant, Action<string> log)
+    {
+        var root = options.WorkerEnvelopeEnabled && IsSupported ? EnsureDelegationRoot(log) : null;
+        if (root is null)
+            throw new PhysicalLaunchException(grant, "The role has no delegated cgroup v2 subtree.");
+        var localEnvelope = WorkerResourceEnvelope.FromOptions(options);
+        var envelope = localEnvelope with
+        {
+            CpuQuotaPercent = grant.HalfCores * 50,
+            TasksMax = grant.Limits?.TasksMax ?? localEnvelope.TasksMax,
+        };
+        return TryCreate(root, workerDirectory, NameFor(workerDirectory), envelope, log,
+                   grant.Limits, required: true)
+            ?? throw new PhysicalLaunchException(grant, "The delegated cgroup refused the launch limits.");
     }
 
     /// <summary>
@@ -319,12 +395,21 @@ internal sealed class WorkerCgroup
         string workerDirectory,
         string workerName,
         WorkerResourceEnvelope envelope,
-        Action<string> log)
+        Action<string> log,
+        PhysicalLaunchLimits? limits = null,
+        bool required = false,
+        Action<string>? createDirectory = null)
     {
         var directory = Path.Combine(delegationRoot, WorkerPrefix + Sanitize(workerName));
+        var created = false;
         try
         {
-            Directory.CreateDirectory(directory);
+            if (required && Directory.Exists(directory))
+                throw new IOException("The previous worker cgroup still exists.");
+            if (limits is not null) EnableControllers(delegationRoot, memory: true);
+            if (createDirectory is null) Directory.CreateDirectory(directory);
+            else createDirectory(directory);
+            created = true;
             var cpuMax = Path.Combine(directory, "cpu.max");
             var pidsMax = Path.Combine(directory, "pids.max");
             if (!File.Exists(cpuMax) || !File.Exists(pidsMax))
@@ -333,15 +418,33 @@ internal sealed class WorkerCgroup
             File.WriteAllText(cpuMax, envelope.CpuMax);
             File.WriteAllText(Path.Combine(directory, "cpu.weight"), FormatId(envelope.CpuWeight));
             File.WriteAllText(pidsMax, FormatId(envelope.TasksMax));
+            if (limits is not null)
+            {
+                var memoryMax = Path.Combine(directory, "memory.max");
+                if (!File.Exists(memoryMax))
+                    throw new IOException("The memory controller is not delegated to this subtree.");
+                File.WriteAllText(memoryMax, limits.MemoryBytes.ToString(CultureInfo.InvariantCulture));
+                var swap = Path.Combine(directory, "memory.swap.max");
+                if (File.Exists(swap)) File.WriteAllText(swap, "0");
+                // Linux rounds down to the system page size.
+                var expectedMemory = PageAlignedMemory(limits.MemoryBytes);
+                if (expectedMemory == 0 || ReadCounter(memoryMax) != expectedMemory)
+                    throw new IOException("The kernel did not apply the memory ceiling.");
+            }
+            if (required && (File.ReadAllText(cpuMax).Trim() != envelope.CpuMax
+                             || ReadCounter(pidsMax) != envelope.TasksMax))
+                throw new IOException("The kernel did not apply the CPU or task ceiling.");
+            if (required && !EffectiveCeilingsMatch(directory, envelope, limits))
+                throw new IOException("The effective cgroup ceilings do not match the launch grant.");
             Directory.CreateDirectory(workerDirectory);
             File.WriteAllText(Path.Combine(workerDirectory, MarkerFileName), directory);
-            return new WorkerCgroup(directory, envelope);
+            return new WorkerCgroup(directory, envelope, required);
         }
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException or ArgumentException)
         {
             log($"[runner] worker resource envelope not applied at {directory}: {exception.Message}");
-            TryRemove(directory);
+            if (created) TryRemove(directory);
             return null;
         }
     }
@@ -359,7 +462,57 @@ internal sealed class WorkerCgroup
         WorkerCgroup? cgroup)
         => cgroup is null
             ? new WorkerLaunch(fileName, arguments)
-            : Wrap(cgroup.ProcsPath, fileName, arguments);
+            : Wrap(cgroup.ProcsPath, fileName, arguments, cgroup.Required);
+
+    internal static WorkerLaunch LaunchDetached(string fileName, IReadOnlyList<string> arguments,
+        WorkerCgroup? cgroup, string? attachmentReceipt)
+        => attachmentReceipt is null || cgroup is null
+            ? Launch(fileName, arguments, cgroup)
+            : new("/bin/sh", ["-c", DetachedAttachScript, "agent-host-worker", cgroup.ProcsPath,
+                attachmentReceipt, fileName, .. arguments]);
+
+    internal static WorkerLaunch LaunchWorker(string fileName, IReadOnlyList<string> arguments,
+        WorkerCgroup? cgroup, string workerDirectory)
+    {
+        var receipt = Path.Combine(workerDirectory, WorkerAttachmentFile);
+        File.Delete(receipt);
+        return cgroup is null
+            ? new(fileName, arguments)
+            : new("/bin/sh", ["-c", WorkerAttachScript, "agent-host-worker", cgroup.ProcsPath,
+                receipt, cgroup.Required ? "required" : "optional", fileName, .. arguments]);
+    }
+
+    internal async Task<ProcessResult> RunPhysicalAsync(PhysicalHostGrant grant,
+        string fileName, IReadOnlyList<string> arguments, string workingDirectory,
+        IReadOnlyDictionary<string, string?> environment, CancellationToken ct, Action<string>? onOutput = null)
+    {
+        var receiptDirectory = Directory.CreateTempSubdirectory("agent-cgroup-attach-");
+        try
+        {
+            var receipt = Path.Combine(receiptDirectory.FullName, "attached");
+            var launch = LaunchDetached(fileName, arguments, this, receipt);
+            VerifyEffective(grant);
+            var result = await ProcessRunner.RunAsync(launch.FileName, launch.Arguments, workingDirectory,
+                onStdOut: onOutput, onStdErr: onOutput, environment: environment, clearEnvironment: true,
+                isolateProcessGroup: true, ct: ct);
+            if (!File.Exists(receipt))
+                throw new PhysicalLaunchException(grant, "Gate command did not confirm cgroup attachment.");
+            return result;
+        }
+        finally { receiptDirectory.Delete(recursive: true); }
+    }
+
+    internal static void ConfirmWorkerAttachment(System.Diagnostics.Process process, PhysicalHostGrant? grant,
+        string workerDirectory)
+    {
+        if (grant is null) return;
+        SpinWait.SpinUntil(() => ReadWorkerAttachment(workerDirectory, process.Id) is
+            WorkerAttachment.Verified or WorkerAttachment.Failed || process.HasExited, TimeSpan.FromSeconds(5));
+        if (ReadWorkerAttachment(workerDirectory, process.Id) == WorkerAttachment.Verified) return;
+        try { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        catch (InvalidOperationException) { }
+        throw new PhysicalLaunchException(grant, "The detached worker did not confirm cgroup attachment.");
+    }
 
     internal static WorkerLaunch Wrap(string procsPath, string fileName, IReadOnlyList<string> arguments, bool requireAttachment = false)
     {
@@ -376,6 +529,123 @@ internal sealed class WorkerCgroup
     }
 
     // ------------------------------------------------------- bounded side effects
+
+    internal static string? PrepareReviewCommands(string workerDirectory, string? delegationRoot, Action<string> log)
+    {
+        var marker = Path.Combine(workerDirectory, ReviewCommandsMarker);
+        if (Exists(marker))
+            throw new IOException("The previous review command cgroup has not been released.");
+        if (delegationRoot is null) return null;
+
+        var parent = Path.Combine(delegationRoot, ReviewCommandNamePrefix(workerDirectory) + Guid.NewGuid().ToString("N"));
+        // Publish the exact generation path before creating anything that can hold a process.
+        var temporary = marker + ".tmp";
+        File.WriteAllText(temporary, parent);
+        File.Move(temporary, marker);
+        try
+        {
+            Directory.CreateDirectory(parent);
+            EnableControllers(parent);
+            return parent;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            log($"Review command cgroup unavailable: {exception.Message}");
+            return null;
+        }
+    }
+
+    internal static bool TryReleaseReviewFor(string workerDirectory, PhysicalHostGrant? grant, Action<string> log,
+        out int killed, string? delegationRoot = null, Action<string>? removeDirectory = null)
+    {
+        killed = 0;
+        try
+        {
+            var root = delegationRoot ?? ReviewDelegationRoot();
+            var worker = root is null ? null : Path.Combine(root, WorkerPrefix + NameFor(workerDirectory));
+            var recordedWorker = ReadMarker(workerDirectory);
+            if (recordedWorker is not null && recordedWorker != worker)
+                throw new IOException("The review worker cgroup is outside the expected attempt path.");
+            if (grant is not null && worker is null)
+                throw new IOException("Cannot verify physical review cleanup without the delegated subtree.");
+
+            var remove = removeDirectory ?? (path => Directory.Delete(path));
+            // Stop the worker first so it cannot start another command during cleanup.
+            if (worker is not null && Exists(worker))
+                killed += DrainReviewCgroup(worker, log, remove);
+
+            var marker = Path.Combine(workerDirectory, ReviewCommandsMarker);
+            if (!Exists(marker)) return true;
+            var parent = File.ReadAllText(marker);
+            var prefix = ReviewCommandNamePrefix(workerDirectory);
+            var name = Path.GetFileName(parent);
+            if (root is null || !name.StartsWith(prefix, StringComparison.Ordinal)
+                || !Guid.TryParseExact(name[prefix.Length..], "N", out _)
+                || parent != Path.Combine(root, name)
+                || !ProcessSignalGuard.MayEmptyCgroup(parent, root, "review-command-cgroup-release", log))
+                throw new IOException("The review command cgroup is outside the expected attempt path.");
+
+            if (Exists(parent)) killed += DrainReviewCgroup(parent, log, remove);
+            File.Delete(marker);
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            log($"review cgroup cleanup pending worker={NameFor(workerDirectory)}: {exception.Message}");
+            return false;
+        }
+    }
+
+    private static int DrainReviewCgroup(string directory, Action<string> log, Action<string> remove)
+    {
+        var killed = 0;
+        try
+        {
+            foreach (var child in Directory.GetDirectories(directory))
+                killed += DrainReviewCgroup(child, log, remove);
+            killed += KillResidents(directory, log, verifyMembership: true);
+            // The kernel refuses rmdir for populated cgroups or remaining children.
+            remove(directory);
+        }
+        catch (DirectoryNotFoundException) { }
+        return killed;
+    }
+
+    private static bool Exists(string path)
+    {
+        try { File.GetAttributes(path); return true; }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) { return false; }
+    }
+
+    private static string ReviewCommandNamePrefix(string workerDirectory)
+        => ReviewCommandsPrefix + NameFor(workerDirectory) + "-";
+
+    private static string? ReviewDelegationRoot()
+    {
+        if (!OperatingSystem.IsLinux() || ReadSelfCgroupRelativePath() is not { } relative) return null;
+        var own = Path.GetFullPath(Path.Combine(DefaultMountRoot, relative.TrimStart('/')));
+        var root = Path.GetDirectoryName(own);
+        return Path.GetFileName(own) == DaemonLeafName && Path.GetFileName(root)?.EndsWith(".service", StringComparison.Ordinal) == true
+            ? root : null;
+    }
+
+    private static WorkerAttachment ReadWorkerAttachment(string workerDirectory, int? pid)
+    {
+        try
+        {
+            if (pid is > 0)
+            {
+                var receipt = File.ReadAllText(Path.Combine(workerDirectory, WorkerAttachmentFile));
+                if (receipt == FormattableString.Invariant($"{pid} verified\n")) return WorkerAttachment.Verified;
+                if (receipt == FormattableString.Invariant($"{pid} failed\n")) return WorkerAttachment.Failed;
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
+        return ReadMarker(workerDirectory) is null ? WorkerAttachment.Unavailable : WorkerAttachment.Unverified;
+    }
+
+    internal static WorkerEnvelopeObservation ObserveWorker(string workerDirectory, int? pid)
+        => new(ReadWorkerAttachment(workerDirectory, pid), ReadUsageFor(workerDirectory));
 
     /// <summary>
     /// What the worker in this directory consumed, or null when it ran without an
@@ -425,21 +695,8 @@ internal sealed class WorkerCgroup
     {
         try
         {
-            var cpuSeconds = 0d;
-            var statPath = Path.Combine(cgroupDirectory, "cpu.stat");
-            if (!File.Exists(statPath)) return null;
-            foreach (var line in File.ReadAllLines(statPath))
-            {
-                if (!line.StartsWith("usage_usec ", StringComparison.Ordinal)) continue;
-                if (long.TryParse(
-                        line["usage_usec ".Length..].Trim(),
-                        NumberStyles.Integer,
-                        CultureInfo.InvariantCulture,
-                        out var microseconds))
-                    cpuSeconds = microseconds / 1_000_000d;
-                break;
-            }
-            return new WorkerResourceUsage(cpuSeconds, ReadTaskPeak(cgroupDirectory));
+            var microseconds = ReadEventCounters(Path.Combine(cgroupDirectory, "cpu.stat"), ["usage_usec"])[0];
+            return microseconds < 0 ? null : new WorkerResourceUsage(microseconds / 1_000_000d, ReadTaskPeak(cgroupDirectory));
         }
         catch (Exception exception) when (
             exception is IOException or UnauthorizedAccessException or ArgumentException)
@@ -447,6 +704,141 @@ internal sealed class WorkerCgroup
             return null;
         }
     }
+
+    internal static PhysicalCgroupObservation? ObservePhysicalFor(string workerDirectory)
+        => ReadMarker(workerDirectory) is { } directory ? ObservePhysical(directory) : null;
+
+    internal static void LogPhysical(string workerDirectory, PhysicalHostGrant? grant, Action<string> log)
+    {
+        if (grant is null || ReadMarker(workerDirectory) is not { } directory) return;
+        var observed = ObservePhysical(directory);
+        log($"physical-launch host={grant.HostId} version={grant.AllocationVersion} "
+            + $"worker={NameFor(workerDirectory)} halfCores={grant.HalfCores} "
+            + $"limits={System.Text.Json.JsonSerializer.Serialize(observed)}");
+    }
+
+    private static bool EffectiveCeilingsMatch(string directory, WorkerResourceEnvelope envelope,
+        PhysicalLaunchLimits? limits)
+        => ObservePhysical(directory) is { } actual
+           && actual.CpuMax == envelope.CpuMax && actual.TasksMax == envelope.TasksMax
+           && (limits is null || actual.MemoryMaxBytes == PageAlignedMemory(limits.MemoryBytes));
+
+    /// <summary>
+    /// Rechecks the effective ceilings, ancestors included, right before a launch
+    /// into a cgroup prepared earlier, so an ancestor lowered in between cannot
+    /// start the worker below the grant the authority charged.
+    /// </summary>
+    internal void VerifyEffective(PhysicalHostGrant grant)
+    {
+        if (!EffectiveCeilingsMatch(CgroupDirectory, Envelope, grant.Limits))
+            throw new PhysicalLaunchException(grant,
+                "The effective cgroup ceilings no longer match the launch grant.");
+    }
+
+    /// <summary>
+    /// The CPU priority a worker cgroup currently carries (AGT-4302), read back
+    /// from the kernel files. <c>null</c> when the directory is not a delegated
+    /// cgroup v2 worker with the cpu controller, which callers must report as an
+    /// unsupported system rather than guess.
+    /// </summary>
+    internal static WorkerCpuPriority? ReadCpuPriority(string cgroupDirectory)
+    {
+        try
+        {
+            var weightPath = Path.Combine(cgroupDirectory, "cpu.weight");
+            var maxPath = Path.Combine(cgroupDirectory, "cpu.max");
+            if (!File.Exists(weightPath) || !File.Exists(maxPath)) return null;
+            var weight = ReadCounter(weightPath);
+            var cpu = WorkerResourceEnvelope.ParseCpuMaxPercent(File.ReadAllText(maxPath));
+            if (weight <= 0 || cpu is null) return null;
+            return new WorkerCpuPriority((int)weight, cpu.Value);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Writes weight and ceiling into one worker cgroup and returns what the
+    /// kernel reports afterwards, so the caller records effective, not requested,
+    /// values. Only <c>cpu.weight</c> and <c>cpu.max</c> are touched.
+    /// </summary>
+    internal static WorkerCpuPriority? WriteCpuPriority(string cgroupDirectory, WorkerCpuPriority priority)
+    {
+        try
+        {
+            File.WriteAllText(Path.Combine(cgroupDirectory, "cpu.max"),
+                WorkerResourceEnvelope.FormatCpuMax(priority.CpuPercent));
+            File.WriteAllText(Path.Combine(cgroupDirectory, "cpu.weight"), FormatId(priority.Weight));
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+        return ReadCpuPriority(cgroupDirectory);
+    }
+
+    /// <summary><c>some avg10</c> of a cgroup's <c>cpu.pressure</c>, or <c>null</c> when unpublished.</summary>
+    internal static double? ReadCpuPressureAvg10(string cgroupDirectory)
+    {
+        try
+        {
+            var path = Path.Combine(cgroupDirectory, "cpu.pressure");
+            if (!File.Exists(path)) return null;
+            foreach (var line in File.ReadAllLines(path))
+            {
+                if (!line.StartsWith("some ", StringComparison.Ordinal)) continue;
+                foreach (var field in line.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                    if (field.StartsWith("avg10=", StringComparison.Ordinal)
+                        && double.TryParse(field["avg10=".Length..], NumberStyles.Float,
+                            CultureInfo.InvariantCulture, out var value))
+                        return value;
+            }
+            return null;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    internal static PhysicalCgroupObservation? ObservePhysical(string directory)
+    {
+        try
+        {
+            var throttle = ReadEventCounters(Path.Combine(directory, "cpu.stat"), ["nr_throttled", "throttled_usec"]);
+            string? cpuMax = null;
+            var memoryMax = -1L;
+            var tasksMax = -1L;
+            var cpuRatio = double.PositiveInfinity;
+            for (var parent = new DirectoryInfo(directory); parent is not null; parent = parent.Parent)
+            {
+                var cpu = PostMergeEnvelopeProbe.ReadCpuMax(parent.FullName);
+                var parts = cpu?.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (parts is { Length: 2 } && long.TryParse(parts[0], out var quota)
+                    && long.TryParse(parts[1], out var period) && period > 0 && quota / (double)period < cpuRatio)
+                {
+                    cpuRatio = quota / (double)period;
+                    cpuMax = cpu;
+                }
+                memoryMax = MinimumLimit(memoryMax, ReadCounter(Path.Combine(parent.FullName, "memory.max")));
+                tasksMax = MinimumLimit(tasksMax, ReadCounter(Path.Combine(parent.FullName, "pids.max")));
+                if (parent.FullName == DefaultMountRoot) break;
+            }
+            return new(cpuMax, memoryMax, tasksMax, throttle[0], throttle[1]);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    internal static long PageAlignedMemory(long bytes)
+        => bytes / Environment.SystemPageSize * Environment.SystemPageSize;
+
+    private static long MinimumLimit(long left, long right)
+        => left < 0 ? right : right < 0 ? left : Math.Min(left, right);
 
     /// <summary>
     /// Tear down the worker cgroup of a finished run and return how many
@@ -479,21 +871,42 @@ internal sealed class WorkerCgroup
         return killed;
     }
 
+    internal static int ReleasePhysical(string workerDirectory, PhysicalHostGrant grant, Action<string> log)
+    {
+        var root = EnsureDelegationRoot(log);
+        if (root is null)
+            throw new PhysicalLaunchException(grant, "Cannot verify cgroup cleanup without the delegated subtree.");
+        var directory = Path.Combine(root, WorkerPrefix + NameFor(workerDirectory));
+        // Derive the target independently of the marker. A crash can leave a
+        // cgroup behind before its marker is written.
+        var killed = Directory.Exists(directory) ? KillResidents(directory, log) : 0;
+        if (!TryRemove(directory))
+            throw new PhysicalLaunchException(grant, "The worker cgroup has not been removed.");
+        return killed;
+    }
+
     /// <summary>
     /// Kill everything left in one worker cgroup and return how many processes
     /// that was. <c>cgroup.kill</c> (kernel 5.14 and newer) kills the whole
     /// subtree atomically, which is the only variant a forking leftover cannot
     /// escape; older kernels fall back to a signal per pid.
     /// </summary>
-    internal static int KillResidents(string cgroupDirectory, Action<string>? log = null)
+    internal static int KillResidents(string cgroupDirectory, Action<string>? log = null, bool verifyMembership = false)
     {
         var procs = Path.Combine(cgroupDirectory, "cgroup.procs");
         var residents = ReadResidentPids(procs);
-        if (residents.Count == 0) return 0;
+        if (residents.Count == 0 && !verifyMembership) return 0;
 
         var killSwitch = Path.Combine(cgroupDirectory, "cgroup.kill");
         if (!TryWriteValue(killSwitch, "1"))
-            foreach (var pid in residents) TryKill(pid, cgroupDirectory, log);
+            foreach (var pid in residents)
+            {
+                if (verifyMembership)
+                    ProcessSignalGuard.TryKillLinuxProcess(pid, proc => IsCgroupMember(proc, cgroupDirectory),
+                        $"review-cgroup-resident cgroup={Path.GetFileName(cgroupDirectory)}", log);
+                else
+                    TryKill(pid, cgroupDirectory, log);
+            }
 
         // The kernel reaps asynchronously, and rmdir below refuses while the
         // cgroup is still populated. A short bounded wait keeps the directory
@@ -501,6 +914,17 @@ internal sealed class WorkerCgroup
         for (var attempt = 0; attempt < 20 && ReadResidentPids(procs).Count > 0; attempt++)
             Thread.Sleep(50);
         return residents.Count;
+    }
+
+    private static bool IsCgroupMember(string procDirectory, string cgroupDirectory)
+    {
+        try
+        {
+            return File.ReadLines(Path.Combine(procDirectory, "cgroup"))
+                .Any(line => line.StartsWith("0::/", StringComparison.Ordinal)
+                    && Path.Combine(DefaultMountRoot, line[4..]) == cgroupDirectory);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { return false; }
     }
 
     /// <summary>
@@ -523,7 +947,8 @@ internal sealed class WorkerCgroup
         {
             foreach (var directory in Directory.EnumerateDirectories(delegationRoot, WorkerPrefix + "*"))
             {
-                if (retained.Contains(Path.GetFileName(directory))) continue;
+                var name = Path.GetFileName(directory);
+                if (retained.Contains(name) || name.StartsWith(ReviewCommandsPrefix, StringComparison.Ordinal)) continue;
                 if (!TryRemove(directory)) continue;
                 log($"[runner] removed abandoned worker cgroup {Path.GetFileName(directory)}");
             }
@@ -614,15 +1039,16 @@ internal sealed class WorkerCgroup
         }
     }
 
-    private static void EnableControllers(string root)
+    private static void EnableControllers(string root, bool memory = false)
     {
         var path = Path.Combine(root, "cgroup.subtree_control");
         if (!File.Exists(path)) return;
         var enabled = File.ReadAllText(path);
         if (enabled.Contains("cpu", StringComparison.Ordinal)
-            && enabled.Contains("pids", StringComparison.Ordinal))
+            && enabled.Contains("pids", StringComparison.Ordinal)
+            && (!memory || enabled.Contains("memory", StringComparison.Ordinal)))
             return;
-        File.WriteAllText(path, RequiredControllers);
+        File.WriteAllText(path, memory ? RequiredControllers + " +memory" : RequiredControllers);
     }
 
     private static bool TryRemove(string directory)

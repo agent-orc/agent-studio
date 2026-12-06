@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
 using Microsoft.Data.Sqlite;
 
@@ -143,7 +144,7 @@ public sealed partial class TaskServerStore
         await using var reader = await command.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct)) roles.Add(JsonSerializer.Deserialize<string[]>(reader.GetString(0), GateJson) ?? []);
         return new(roles.Any(role => role.Contains(GateCapabilities.Executor) && role.Contains(GateCapabilities.PostMerge)),
-            roles.Any(role => role.Contains(ReviewCapabilities.CodingExecutor) || role.Contains(CapabilityProtocol.CodingExecutor)));
+            roles.Any(role => role.Contains(CapabilityProtocol.CodingPostMerge)));
     }
 
     public async Task<GateStatus> CreateGateSubjectAsync(CreateGateSubjectRequest request, string actorId, CancellationToken ct)
@@ -153,6 +154,10 @@ public sealed partial class TaskServerStore
         GateStatus? result = null;
         await InWriteTransactionAsync(async (connection, transaction) =>
         {
+            request = request with
+            {
+                ProjectId = await ResolveGateProjectAsync(connection, transaction, request, ct),
+            };
             var existing = await ReadGateSubjectByKeyAsync(connection, transaction,
                 request.SourceRunId, request.Plan.GateId, request.PlanHash, ct);
             if (existing is not null)
@@ -200,7 +205,7 @@ public sealed partial class TaskServerStore
                 request.PolicyHash, request.PipelineDefinitionVersion, request.TestSelectionAuditDigest,
                 request.Plan, now, request.DispatchDeadline.ToUniversalTime(), request.MaxAttempts,
                 request.BatchId, request.MembershipDigest, request.BaseSha, request.MemberRunIds,
-                verification ? request.Kind : null, request.Bundle);
+                verification ? request.Kind : null, request.Bundle, request.ProjectId);
             var attemptId = $"gat_{Guid.NewGuid():N}";
             await ExecuteAsync(connection, """
                 INSERT INTO gate_subjects(id, task_id, source_run_id, gate_id, plan_hash, policy_hash,
@@ -289,9 +294,13 @@ public sealed partial class TaskServerStore
         return statuses;
     }
 
-    public async Task<GateClaimResponse> ClaimGateAsync(GateClaimRequest request, string actorId, CancellationToken ct)
+    /// <summary>Null scope is reserved for trusted orchestration; runner routes always supply their host scope.</summary>
+    public async Task<GateClaimResponse> ClaimGateAsync(
+        GateClaimRequest request, string actorId, CancellationToken ct, RunnerProjectScope? runnerProjects = null)
     {
         RequireAdmission();
+        if (runnerProjects is { IsEmpty: true })
+            return new GateClaimResponse("empty", Message: HostProjectPolicyMissingReason);
         GateClaimResponse? response = null;
         if (request.AvailableGateSlots > 0) await StartWorkspaceQuotaRefreshAsync(QuotaClaimKind.Gate, actorId, ct);
         await InWriteTransactionAsync(async (connection, transaction) =>
@@ -316,139 +325,213 @@ public sealed partial class TaskServerStore
                     throw new TaskServerConflictException("gate-capability-required", "Runner is not a gate executor.");
                 hostId = reader.GetString(0);
             }
-            var occupied = Convert.ToInt32(await ScalarAsync(connection, """
-                SELECT count(*) FROM gate_attempts
-                 WHERE host_id = $host
-                   AND state IN ('claimed','materializing','running','reporting','cleaning');
-                """, ct, transaction, ("$host", hostId)) ?? 0);
-            // DP-S4: the grant switch replaces the fixed gate slot with one
-            // reservation of the host's versioned allocation (AGT-3019 D5 A).
-            var usesGrant = GateGrantAdmissionPolicy.UsesGrant(_options.GateAdmissionMode,
-                _options.GateGrantCanaryHostIds, hostId);
-            var allocation = usesGrant ? await ReadGateHostAllocationAsync(connection, transaction, hostId, ct) : null;
-            var occupiedGrants = usesGrant ? await CountOccupiedHostGrantsAsync(connection, transaction, hostId, ct) : 0;
-            var gateAdmission = GateGrantAdmissionPolicy.Decide(usesGrant, occupied, allocation, occupiedGrants);
-            if (usesGrant && !gateAdmission.Admitted)
+            var capacity = await ReadPhysicalCapacityAsync(connection, transaction, hostId, ct);
+            var physical = capacity?.PhysicalReservation is not null;
+            var occupied = await ReadHostReservationsAsync(connection, transaction, capacity?.HostId ?? hostId, physical, ct);
+            if (!await AuthorCheckHostHasRoomAsync(connection, transaction, hostId, ct))
             {
-                response = new GateClaimResponse("empty", Message: gateAdmission.Message);
+                response = new GateClaimResponse("empty", Message: "The physical host has no free gate slot.");
                 return;
             }
-            var grantHalfCores = gateAdmission.ReservesGrant ? Math.Clamp(_options.GateGrantHalfCores, 1, 128) : 0;
-            var allocationVersion = gateAdmission.ReservesGrant ? allocation!.AllocationVersion : 0L;
-            var candidates = new List<(string AttemptId, GateSubject Subject, int Number, string? ProjectName)>();
+            // DP-S4's slot grant remains available for unprofiled hosts.
+            var usesGrant = GateGrantAdmissionPolicy.UsesGrant(_options.GateAdmissionMode,
+                _options.GateGrantCanaryHostIds, hostId);
+            var allocation = usesGrant && !physical
+                ? await ReadGateHostAllocationAsync(connection, transaction, hostId, ct) : null;
+            var occupiedGrants = occupied.Coding + occupied.Post + occupied.LegacyGrantGates;
+            var gateAdmission = GateGrantAdmissionPolicy.Decide(usesGrant && !physical, occupied.Gates, allocation, occupiedGrants);
+            var reservation = await EvaluateHostReservationAsync(connection, transaction, hostId, request.ExecutorId,
+                ReservationRole.Gate, request.RuntimeCapacityAppliedVersion, capacity, occupied, ct,
+                physicalLaunchReady: request.PhysicalLaunchReady);
+            if (!reservation.Admission.Admitted || (usesGrant && !physical && !gateAdmission.Admitted))
+            {
+                response = new GateClaimResponse("empty", Message: reservation.Admission.Message ?? gateAdmission.Message,
+                    AdmissionReason: reservation.Admission.Reason ?? gateAdmission.Reason,
+                    RuntimeCapacity: CapacityForRoleHost(capacity, hostId));
+                return;
+            }
+            var grantHalfCores = reservation.Grant?.HalfCores
+                ?? (gateAdmission.ReservesGrant ? Math.Clamp(_options.GateGrantHalfCores, 1, 128) : 0);
+            var allocationVersion = reservation.Grant?.AllocationVersion
+                ?? (gateAdmission.ReservesGrant ? allocation!.AllocationVersion : 0L);
             string? quotaReason = null;
-            await using (var command = Command(connection, """
-                SELECT a.id, s.subject_json, a.attempt_number, p.name
-                  FROM gate_attempts a JOIN gate_subjects s ON s.id = a.subject_id
-                  LEFT JOIN tasks t ON t.id = s.task_id
-                  LEFT JOIN projects p ON p.id = t.project_id
-                 WHERE a.state = 'queued' ORDER BY CASE s.subject_kind WHEN 'merge' THEN $mergePriority
-                     WHEN 'post-merge' THEN $postMergePriority ELSE $otherPriority END, a.created_at LIMIT 32;
-                """, transaction,
-                ("$mergePriority", AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.QueuePriority(GateSubjectKinds.Merge)),
-                ("$postMergePriority", AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.QueuePriority(GateSubjectKinds.PostMerge)),
-                ("$otherPriority", AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.QueuePriority(null))))
-            await using (var reader = await command.ExecuteReaderAsync(ct))
-                while (await reader.ReadAsync(ct))
-                    candidates.Add((reader.GetString(0), JsonSerializer.Deserialize<GateSubject>(reader.GetString(1), GateJson)!,
-                        reader.GetInt32(2), reader.IsDBNull(3) ? null : reader.GetString(3)));
             var activeKinds = new List<string>();
+            var executorKinds = new List<string>();
+            HostEnvelopeAdmission? physicalPostMergeAdmission = null;
             await using (var command = Command(connection, """
-                SELECT s.subject_kind FROM gate_attempts a JOIN gate_subjects s ON s.id = a.subject_id
+                SELECT s.subject_kind, a.executor_id FROM gate_attempts a JOIN gate_subjects s ON s.id = a.subject_id
                  WHERE a.host_id = $host AND a.state IN ('claimed','materializing','running','reporting','cleaning');
                 """, transaction, ("$host", hostId)))
             await using (var reader = await command.ExecuteReaderAsync(ct))
-                while (await reader.ReadAsync(ct)) activeKinds.Add(reader.GetString(0));
-            foreach (var candidate in candidates.OrderBy(item =>
-                AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.QueuePriority(item.Subject.Kind)))
+                while (await reader.ReadAsync(ct))
+                {
+                    activeKinds.Add(reader.GetString(0));
+                    if (!reader.IsDBNull(1) && reader.GetString(1) == request.ExecutorId)
+                        executorKinds.Add(reader.GetString(0));
+                }
+            const int pageSize = 32;
+            (int Priority, string CreatedAt, long Order)? after = null;
+            while (true)
             {
-                if (request.ExcludePostMerge && candidate.Subject.Kind == GateSubjectKinds.PostMerge) continue;
-                if (!usesGrant)
+                ct.ThrowIfCancellationRequested();
+                var candidates = new List<(string AttemptId, GateSubject Subject, int Number,
+                    string? ProjectName, int Priority, string CreatedAt, long Order)>(pageSize);
+                // The transaction keeps the queue stable until a claim returns.
+                // Match PostMergeQueueOrder: age first, then kind and insertion order.
+                // Apply that ordering before LIMIT, including across page cursors.
+                await using (var command = Command(connection, """
+                    WITH queued AS (
+                        SELECT a.id, s.subject_json, a.attempt_number, p.name, a.created_at, a.rowid AS queue_order,
+                               CASE WHEN s.subject_kind = 'run' THEN t.project_id
+                                   ELSE COALESCE(json_extract(s.subject_json, '$.projectId'), r.project_id) END AS project_id,
+                               CASE s.subject_kind WHEN 'merge' THEN $mergePriority
+                                   WHEN 'post-merge' THEN $postMergePriority ELSE $otherPriority END AS priority
+                          FROM gate_attempts a JOIN gate_subjects s ON s.id = a.subject_id
+                          LEFT JOIN tasks t ON t.id = s.task_id
+                          LEFT JOIN (
+                              SELECT identity, min(project_id) AS project_id FROM (
+                                  SELECT repository_id AS identity, project_id FROM project_repositories
+                                  UNION SELECT project_id AS identity, project_id FROM project_repositories
+                              ) GROUP BY identity HAVING count(*) = 1
+                          ) r ON r.identity = json_extract(s.subject_json, '$.repositoryId')
+                          LEFT JOIN projects p ON p.id = CASE WHEN s.subject_kind = 'run' THEN t.project_id
+                              ELSE COALESCE(json_extract(s.subject_json, '$.projectId'), r.project_id) END
+                         WHERE a.state = 'queued'
+                           AND ($excludePostMerge = 0 OR s.subject_kind != 'post-merge')
+                    )
+                    SELECT id, subject_json, attempt_number, name, priority, created_at, queue_order, project_id FROM queued
+                     WHERE ($trusted = 1 OR project_id IS NOT NULL AND ($allProjects = 1
+                         OR project_id IN (SELECT value FROM json_each($projects))))
+                       AND ($afterOrder IS NULL
+                        OR (created_at, priority, queue_order) > ($afterCreated, $afterPriority, $afterOrder))
+                     ORDER BY created_at, priority, queue_order LIMIT $pageSize;
+                    """, transaction,
+                    ("$excludePostMerge", request.ExcludePostMerge ? 1 : 0),
+                    ("$trusted", runnerProjects is null ? 1 : 0),
+                    ("$allProjects", runnerProjects?.AllProjects == true ? 1 : 0),
+                    ("$projects", JsonSerializer.Serialize(runnerProjects?.ProjectIds.ToArray() ?? [], GateJson)),
+                    ("$mergePriority", AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.QueuePriority(GateSubjectKinds.Merge)),
+                    ("$postMergePriority", AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.QueuePriority(GateSubjectKinds.PostMerge)),
+                    ("$otherPriority", AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.QueuePriority(null)),
+                    ("$afterOrder", after?.Order), ("$afterPriority", after?.Priority ?? 0),
+                    ("$afterCreated", after?.CreatedAt), ("$pageSize", pageSize)))
+                await using (var reader = await command.ExecuteReaderAsync(ct))
+                    while (await reader.ReadAsync(ct))
+                        candidates.Add((reader.GetString(0), JsonSerializer.Deserialize<GateSubject>(reader.GetString(1), GateJson)! with
+                            { ProjectId = reader.IsDBNull(7) ? null : reader.GetString(7) },
+                            reader.GetInt32(2), reader.IsDBNull(3) ? null : reader.GetString(3),
+                            reader.GetInt32(4), reader.GetString(5), reader.GetInt64(6)));
+                foreach (var candidate in candidates)
                 {
-                    if (activeKinds.Any(kind => !AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.MayShareGateLane(kind, candidate.Subject.Kind)))
+                    ct.ThrowIfCancellationRequested();
+                    // One daemon owns one ordinary flight and one post-merge flight,
+                    // including on hosts whose allocation admits several executors.
+                    if (executorKinds.Any(kind => !AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.MayShareGateLane(kind, candidate.Subject.Kind)))
                     { quotaReason = "Gate host slot is occupied."; continue; }
-                    gateAdmission = GateGrantAdmission.Slot();
-                }
-                else if (candidate.Subject.Kind == GateSubjectKinds.PostMerge
-                    && allocation is { MaxParallelism: > 1 } && occupiedGrants >= allocation.MaxParallelism - 1)
-                    continue; // A post-merge run never takes the last integration grant.
-                var projectName = candidate.ProjectName;
-                // Verification gates belong to the operator lane of a monolith
-                // project, not a Task Server card; card quota does not apply.
-                var quota = GateSubjectKinds.IsVerification(candidate.Subject.Kind)
-                    ? new WorkspaceQuotaVerdict(true, null)
-                    : CachedWorkspaceQuota(projectName, "Gate card " + candidate.Subject.TaskId, candidate.Subject.TaskId);
-                if (!quota.Allowed)
-                {
-                    quotaReason = quota.Message ?? "Workspace quota reached.";
-                    continue;
-                }
-                var quotaWarning = quota.MeterUnavailable ? quota.Message : null;
-                if (candidate.Number > 1)
-                {
-                    var previousHost = await ScalarAsync(connection, """
-                        SELECT host_id FROM gate_attempts
-                         WHERE subject_id = $subject AND attempt_number = $previous;
-                        """, ct, transaction,
-                        ("$subject", candidate.Subject.SubjectId),
-                        ("$previous", candidate.Number - 1)) as string;
-                    if (string.Equals(previousHost, hostId, StringComparison.Ordinal))
-                        continue; // A same-SHA infrastructure retry needs a different healthy host.
-                }
-                var required = new HashSet<string>(candidate.Subject.Plan.RequiredCapabilities, StringComparer.Ordinal)
-                {
-                    GateCapabilities.Executor, CapabilityProtocol.RepositoryAccess,
-                    CapabilityProtocol.TaskServerConnectivity, CapabilityProtocol.Disk,
-                    GateCapabilities.GitMaterialization,
-                };
-                if (candidate.Subject.ResultRef is null)
-                    required.Add(GateCapabilities.BundleMaterialization);
-                if (candidate.Subject.ResultRef is not null) required.Add(CapabilityProtocol.GitFetch);
-                var admission = await EvaluateCapabilityAdmissionAsync(connection, transaction,
-                    request.ExecutorId, hostId, required.ToArray(), ct);
-                if (!admission.Eligible) continue;
-                var fence = Convert.ToInt64(await ScalarAsync(connection,
-                    "SELECT last_fence FROM gate_subjects WHERE id = $id;", ct, transaction,
-                    ("$id", candidate.Subject.SubjectId)) ?? 0L) + 1;
-                var now = UtcNow;
-                var expiry = now.AddSeconds(NormalizeTtl(request.RequestedTtlSeconds));
-                var leaseId = $"gls_{Guid.NewGuid():N}";
-                var resourceNamespace = $"gate-{candidate.AttemptId}-{fence}";
-                var portCursor = Convert.ToInt32(await ScalarAsync(connection,
-                    "SELECT value FROM meta WHERE key = 'review_port_cursor';", ct, transaction) ?? 23992);
-                var portBase = portCursor >= 59992 ? 24000 : portCursor + 8;
-                await SetMetaAsync(connection, transaction, "review_port_cursor",
-                    portBase.ToString(System.Globalization.CultureInfo.InvariantCulture), ct);
-                var deadline = now.AddSeconds(candidate.Subject.Plan.OverallTimeoutSeconds);
-                await ExecuteAsync(connection, """
-                    UPDATE gate_subjects SET last_fence = $fence WHERE id = $subject;
-                    UPDATE gate_attempts SET state = 'claimed', executor_id = $executor, instance_id = $instance,
-                        host_id = $host, lease_id = $lease, fence = $fence,
-                        acquired_at = $now, expires_at = $expiry, resource_namespace = $namespace,
-                        port_base = $portBase, grant_half_cores = $grant, allocation_version = $allocation,
-                        claimed_at = $now, deadline = $deadline WHERE id = $attempt AND state = 'queued';
-                    INSERT INTO gate_events(attempt_id, event, at) VALUES ($attempt, 'claimed', $now);
-                    """, ct, transaction, ("$fence", fence), ("$subject", candidate.Subject.SubjectId),
-                    ("$executor", request.ExecutorId), ("$instance", request.InstanceId), ("$host", hostId),
-                    ("$lease", leaseId), ("$now", Iso(now)), ("$expiry", Iso(expiry)),
-                    ("$namespace", resourceNamespace), ("$portBase", portBase),
-                    ("$grant", grantHalfCores), ("$allocation", allocationVersion),
-                    ("$deadline", Iso(deadline)), ("$attempt", candidate.AttemptId));
-                await AuditAsync(connection, transaction, actorId, "gate.claimed", "gate-attempt",
-                    candidate.AttemptId, JsonSerializer.Serialize(new
+                    if (!usesGrant)
                     {
-                        fence, hostId, admission = gateAdmission.Reason, grantHalfCores, allocationVersion,
-                    }), ct);
-                var quotaCardNotice = ConsumeQuotaCardNotice(projectName);
-                if (quotaCardNotice is not null)
-                    await AppendLifecycleEventAsync(connection, transaction, candidate.Subject.SourceRunId,
-                        candidate.Subject.TaskId, 0, "quota.meter-unavailable", new { message = quotaCardNotice }, ct);
-                var attempt = await ReadGateAttemptAsync(connection, transaction, candidate.AttemptId, ct);
-                response = new GateClaimResponse("claimed", candidate.Subject, attempt,
-                    new GateLease(leaseId, candidate.AttemptId, request.ExecutorId, request.InstanceId,
-                        hostId, fence, 0, now, expiry, resourceNamespace, portBase,
-                        grantHalfCores, allocationVersion), quotaWarning);
-                return;
+                        if (activeKinds.Any(kind => !AgentStudio.OrchestrationDecisions.PostMergeSchedulingPolicy.MayShareGateLane(kind, candidate.Subject.Kind)))
+                        { quotaReason = "Gate host slot is occupied."; continue; }
+                        gateAdmission = GateGrantAdmission.Slot();
+                    }
+                    if (candidate.Subject.Kind == GateSubjectKinds.PostMerge)
+                    {
+                        if (physical)
+                        {
+                            physicalPostMergeAdmission ??= (await EvaluateHostReservationAsync(connection, transaction,
+                                hostId, request.ExecutorId, ReservationRole.Gate, request.RuntimeCapacityAppliedVersion,
+                                capacity, occupied, ct, gateSubjectKind: candidate.Subject.Kind,
+                                physicalLaunchReady: request.PhysicalLaunchReady)).Admission;
+                            if (!physicalPostMergeAdmission.Admitted)
+                            { quotaReason = physicalPostMergeAdmission.Message; continue; }
+                        }
+                        else if (usesGrant && !PostMergeSchedulingPolicy.MayReservePostMergeGrant(
+                            allocation!.MaxParallelism, occupiedGrants, activeKinds))
+                            continue;
+                    }
+                    var projectName = candidate.ProjectName;
+                    // Verification gates belong to the operator lane of a monolith
+                    // project, not a Task Server card; card quota does not apply.
+                    var quota = GateSubjectKinds.IsVerification(candidate.Subject.Kind)
+                        ? new WorkspaceQuotaVerdict(true, null)
+                        : CachedWorkspaceQuota(projectName, "Gate card " + candidate.Subject.TaskId, candidate.Subject.TaskId);
+                    if (!quota.Allowed)
+                    {
+                        quotaReason = quota.Message ?? "Workspace quota reached.";
+                        continue;
+                    }
+                    var quotaWarning = quota.MeterUnavailable ? quota.Message : null;
+                    if (candidate.Number > 1)
+                    {
+                        var previousHost = await ScalarAsync(connection, """
+                            SELECT host_id FROM gate_attempts
+                             WHERE subject_id = $subject AND attempt_number = $previous;
+                            """, ct, transaction,
+                            ("$subject", candidate.Subject.SubjectId),
+                            ("$previous", candidate.Number - 1)) as string;
+                        if (string.Equals(previousHost, hostId, StringComparison.Ordinal))
+                            continue; // A same-SHA infrastructure retry needs a different healthy host.
+                    }
+                    var required = new HashSet<string>(candidate.Subject.Plan.RequiredCapabilities, StringComparer.Ordinal)
+                    {
+                        GateCapabilities.Executor, CapabilityProtocol.RepositoryAccess,
+                        CapabilityProtocol.TaskServerConnectivity, CapabilityProtocol.Disk,
+                        GateCapabilities.GitMaterialization,
+                    };
+                    if (candidate.Subject.ResultRef is null)
+                        required.Add(GateCapabilities.BundleMaterialization);
+                    if (candidate.Subject.ResultRef is not null) required.Add(CapabilityProtocol.GitFetch);
+                    var admission = await EvaluateCapabilityAdmissionAsync(connection, transaction,
+                        request.ExecutorId, hostId, required.ToArray(), ct);
+                    if (!admission.Eligible) continue;
+                    var fence = Convert.ToInt64(await ScalarAsync(connection,
+                        "SELECT last_fence FROM gate_subjects WHERE id = $id;", ct, transaction,
+                        ("$id", candidate.Subject.SubjectId)) ?? 0L) + 1;
+                    var now = UtcNow;
+                    var expiry = now.AddSeconds(NormalizeTtl(request.RequestedTtlSeconds));
+                    var leaseId = $"gls_{Guid.NewGuid():N}";
+                    var resourceNamespace = $"gate-{candidate.AttemptId}-{fence}";
+                    var portCursor = Convert.ToInt32(await ScalarAsync(connection,
+                        "SELECT value FROM meta WHERE key = 'review_port_cursor';", ct, transaction) ?? 23992);
+                    var portBase = portCursor >= 59992 ? 24000 : portCursor + 8;
+                    await SetMetaAsync(connection, transaction, "review_port_cursor",
+                        portBase.ToString(System.Globalization.CultureInfo.InvariantCulture), ct);
+                    var deadline = now.AddSeconds(candidate.Subject.Plan.OverallTimeoutSeconds);
+                    await ExecuteAsync(connection, """
+                        UPDATE gate_subjects SET last_fence = $fence WHERE id = $subject;
+                        UPDATE gate_attempts SET state = 'claimed', executor_id = $executor, instance_id = $instance,
+                            host_id = $host, lease_id = $lease, fence = $fence,
+                            acquired_at = $now, expires_at = $expiry, resource_namespace = $namespace,
+                            port_base = $portBase, grant_half_cores = $grant, allocation_version = $allocation,
+                            claimed_at = $now, deadline = $deadline WHERE id = $attempt AND state = 'queued';
+                        INSERT INTO gate_events(attempt_id, event, at) VALUES ($attempt, 'claimed', $now);
+                        """, ct, transaction, ("$fence", fence), ("$subject", candidate.Subject.SubjectId),
+                        ("$executor", request.ExecutorId), ("$instance", request.InstanceId), ("$host", hostId),
+                        ("$lease", leaseId), ("$now", Iso(now)), ("$expiry", Iso(expiry)),
+                        ("$namespace", resourceNamespace), ("$portBase", portBase),
+                        ("$grant", grantHalfCores), ("$allocation", allocationVersion),
+                        ("$deadline", Iso(deadline)), ("$attempt", candidate.AttemptId));
+                    await SavePhysicalLaunchGrantAsync(connection, transaction, candidate.AttemptId, reservation.Grant, ct);
+                    await AuditAsync(connection, transaction, actorId, "gate.claimed", "gate-attempt",
+                        candidate.AttemptId, JsonSerializer.Serialize(new
+                        {
+                            fence, hostId, admission = physical ? "physical-host-grant" : gateAdmission.Reason, grantHalfCores, allocationVersion,
+                            QueueMs = (long)(now - Parse(candidate.CreatedAt)).TotalMilliseconds,
+                        }), ct);
+                    var quotaCardNotice = ConsumeQuotaCardNotice(projectName);
+                    if (quotaCardNotice is not null)
+                        await AppendLifecycleEventAsync(connection, transaction, candidate.Subject.SourceRunId,
+                            candidate.Subject.TaskId, 0, "quota.meter-unavailable", new { message = quotaCardNotice }, ct);
+                    var attempt = await ReadGateAttemptAsync(connection, transaction, candidate.AttemptId, ct);
+                    response = new GateClaimResponse("claimed", candidate.Subject, attempt,
+                        new GateLease(leaseId, candidate.AttemptId, request.ExecutorId, request.InstanceId,
+                            hostId, fence, 0, now, expiry, resourceNamespace, portBase,
+                            grantHalfCores, allocationVersion, reservation.Grant), quotaWarning);
+                    return;
+                }
+                if (candidates.Count < pageSize) break;
+                var last = candidates[^1];
+                after = (last.Priority, last.CreatedAt, last.Order);
             }
             response = new GateClaimResponse("empty", Message: quotaReason ?? "No eligible gate subject is queued.");
         }, ct);
@@ -470,6 +553,8 @@ public sealed partial class TaskServerStore
             await ExecuteAsync(connection, "UPDATE runners SET last_seen_at = $now WHERE id = $runner;", ct,
                 transaction, ("$now", Iso(UtcNow)), ("$runner", request.Authority.ExecutorId));
             lease = await ReadGateLeaseAsync(connection, transaction, attemptId, ct);
+            var physicalGrant = await ReadPhysicalLaunchGrantAsync(connection, transaction, attemptId, ct);
+            if (physicalGrant is not null) lease = lease with { PhysicalGrant = physicalGrant };
         }, ct);
         return lease!;
     }
@@ -581,6 +666,16 @@ public sealed partial class TaskServerStore
             if (attempt.CleanedAt is not null &&
                 (attempt.State == GateStates.InfraRetry || GateStates.IsTerminal(attempt.State)))
             {
+                result = await ReadGateStatusAsync(connection, transaction, attempt.SubjectId, ct);
+                return;
+            }
+            var physical = (await ReadPhysicalCapacityAsync(connection, transaction, request.HostId, ct))?.PhysicalReservation is not null;
+            if (PhysicalHostReservationPolicy.MayRecordTerminalGateCleanup(attempt.State, physical))
+            {
+                await ExecuteAsync(connection, "UPDATE gate_attempts SET cleaned_at = $now WHERE id = $id;",
+                    ct, transaction, ("$now", Iso(UtcNow)), ("$id", attemptId));
+                await AuditAsync(connection, transaction, actorId, "gate.contained", "gate-attempt", attemptId,
+                    JsonSerializer.Serialize(new { request.HostId, request.Fence, request.ResourceNamespace }), ct);
                 result = await ReadGateStatusAsync(connection, transaction, attempt.SubjectId, ct);
                 return;
             }
@@ -731,25 +826,35 @@ public sealed partial class TaskServerStore
             : null;
     }
 
-    /// <summary>
-    /// Host grants in use: coding leases plus gate attempts that reserved a
-    /// grant. A slot-mode gate attempt reserves none, so the coding budget is
-    /// unchanged until the grant switch is on.
-    /// </summary>
-    private static async Task<int> CountOccupiedHostGrantsAsync(SqliteConnection connection,
-        SqliteTransaction transaction, string hostId, CancellationToken ct)
-        => await CountOccupiedHostSlotsAsync(connection, transaction, hostId, ct)
-           + Convert.ToInt32(await ScalarAsync(connection, """
-               SELECT count(*) FROM gate_attempts
-                WHERE host_id = $host AND grant_half_cores > 0
-                  AND state IN ('claimed','materializing','running','reporting','cleaning');
-               """, ct, transaction, ("$host", hostId)) ?? 0);
-
     private static void ValidateGateSubject(CreateGateSubjectRequest request)
         => GateRules.ValidateSubject(request);
 
     private static bool SameGateSubject(GateSubject existing, CreateGateSubjectRequest request)
-        => GateRules.SameSubject(existing, request);
+        => GateRules.SameSubject(existing, request)
+            && (existing.ProjectId is null || existing.ProjectId == request.ProjectId);
+
+    private static async Task<string?> ResolveGateProjectAsync(
+        SqliteConnection connection, SqliteTransaction transaction, CreateGateSubjectRequest request, CancellationToken ct)
+    {
+        // Verification task IDs are opaque monolith references. Never join them
+        // to Task Server cards, even if the same string happens to exist there.
+        var sql = GateSubjectKinds.IsVerification(request.Kind)
+            ? "SELECT project_id FROM project_repositories WHERE repository_id = $identity OR project_id = $identity;"
+            : "SELECT project_id FROM tasks WHERE id = $identity;";
+        var identity = GateSubjectKinds.IsVerification(request.Kind) ? request.RepositoryId : request.TaskId;
+        var projects = new HashSet<string>(StringComparer.Ordinal);
+        await using (var command = Command(connection, sql, transaction, ("$identity", identity)))
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+            while (await reader.ReadAsync(ct)) projects.Add(reader.GetString(0));
+        if (projects.Count > 1 || request.ProjectId is not null && projects.Count == 1 && !projects.Contains(request.ProjectId))
+            throw new TaskServerConflictException("gate-project-mismatch", "Gate project differs from its authoritative source.");
+        if (request.ProjectId is { } explicitProject && await ScalarAsync(connection,
+                "SELECT 1 FROM projects WHERE id = $project;", ct, transaction, ("$project", explicitProject)) is null)
+            throw new TaskServerConflictException("gate-project-mismatch", "Gate project is not a canonical project identity.");
+        // Older trusted callers can queue an unresolved subject. Runner claims
+        // fail closed until its repository is registered to a project.
+        return projects.SingleOrDefault() ?? request.ProjectId;
+    }
 
     private static async Task ValidateBatchMembersAsync(
         SqliteConnection connection, SqliteTransaction transaction,

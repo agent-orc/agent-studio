@@ -21,14 +21,14 @@ RUN groupadd --system --gid 10001 agentstudio \
  && useradd --system --uid 10001 --gid agentstudio --home-dir /nonexistent --shell /usr/sbin/nologin agentstudio
 WORKDIR /app
 COPY --from=build /app ./
-RUN chown -R agentstudio:agentstudio /app
+RUN mkdir -p /var/lib/orchestrator-engine \
+ && chown -R agentstudio:agentstudio /app /var/lib/orchestrator-engine
 ENV SERVER_URL=http://task-server:5071 \
     HEALTH_PORT=5073
 EXPOSE 5073
 USER agentstudio
-# No HTTP surface and no filesystem access (this is a pure Task Server API
-# client): the hosted EngineHealthServer accepts a loopback TCP connection on
-# HEALTH_PORT, and --health-check treats a successful connect as live.
+# The model-call outbox uses a dedicated mount when enabled. The health probe
+# uses a loopback TCP connection on HEALTH_PORT.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=6 \
     CMD ["dotnet", "orchestrator-engine.dll", "--health-check"]
 ENTRYPOINT ["dotnet", "orchestrator-engine.dll"]

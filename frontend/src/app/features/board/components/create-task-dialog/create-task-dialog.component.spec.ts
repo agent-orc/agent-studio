@@ -166,12 +166,17 @@ describe('CreateTaskDialogComponent keyboard path (AGT-3834)', () => {
     expect(byTestId('create-tag-tag-0').getAttribute('aria-pressed')).toBe('false');
   });
 
-  it('reaches Create from Title in no more than 10 Tab stops', async () => {
+  it('adds one keyboard stop for Summary ahead of Prompt and preserves the other Tab stops', async () => {
     const { root, byTestId } = await mount();
     const stops = tabStops(root);
     const from = stops.indexOf(byTestId('create-title'));
     const to = stops.indexOf(byTestId('create-submit'));
     expect(from).toBeGreaterThanOrEqual(0);
-    expect(to - from).toBeLessThanOrEqual(10);
+    const summary = stops.indexOf(byTestId('create-summary'));
+    const prompt = stops.indexOf(byTestId('create-prompt'));
+    expect(summary).toBeGreaterThan(from);
+    expect(prompt).toBeGreaterThan(summary);
+    expect(prompt).toBeLessThan(to);
+    expect(to - from - 1).toBeLessThanOrEqual(10);
   });
 });

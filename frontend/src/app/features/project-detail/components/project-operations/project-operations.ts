@@ -1,3 +1,4 @@
+import { ReviewCapabilityBlockersComponent } from '../../../../components/review-capability-blockers/review-capability-blockers';
 import { IsolatedTestsComponent } from '../isolated-tests/isolated-tests';
 import { historyRunStateTone } from '../../state/deploy-status-tone';
 import { StatusIndicatorComponent } from '@studio/ui/components/status-indicator/status-indicator.component';
@@ -5,14 +6,23 @@ import { DatePipe } from '@angular/common';
 import { HttpClient, HttpErrorResponse } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, HostListener, computed, effect, inject, input, output, signal, type WritableSignal } from '@angular/core';
 import { take } from 'rxjs';
-import { hostStateLabel, hostStateTone, metric, ratio, type OperationsLogResult, type OperationsTrace, type OperationsSpan, type ProjectOperations } from './project-operations.model';
+import { hostStateLabel, hostStateTone, metric, ratio, type IntegrationConflictReservation, type OperationsLogResult, type OperationsTrace, type OperationsSpan, type ProjectOperations } from './project-operations.model';
 import { OperationsTrendComponent } from '../operations-trend/operations-trend';
 import { LoadingSurfaceComponent, PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { studioProjectSlug } from '../../../../services/studio-project-slug.util';
 import type { PostMergeCoverage, ProjectTesting } from '../../../../models/task.model';
 
+interface AfterMergeRun {
+  id: string;
+  kind: 'window' | 'nightly';
+  status: string;
+  tipSha: string;
+  startedAtUtc: string;
+  executionHost: string | null;
+}
+
 @Component({
-  selector: 'app-project-operations', standalone: true, imports: [IsolatedTestsComponent, StatusIndicatorComponent, DatePipe, OperationsTrendComponent, LoadingSurfaceComponent, PendingButtonDirective],
+  selector: 'app-project-operations', standalone: true, imports: [IsolatedTestsComponent, StatusIndicatorComponent, DatePipe, OperationsTrendComponent, LoadingSurfaceComponent, PendingButtonDirective, ReviewCapabilityBlockersComponent],
   templateUrl: './project-operations.html', styleUrl: './project-operations.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,
 })
@@ -30,6 +40,9 @@ export class ProjectOperationsComponent {
   /** AGT-3965: a fast or balanced project whose develop moved without a post-merge run says so here. */
   readonly postMergeCoverage = signal<PostMergeCoverage | null>(null);
   readonly error = signal<string | null>(null);
+  readonly afterMergeRuns = signal<AfterMergeRun[]>([]);
+  readonly afterMergeError = signal(false);
+  readonly conflictReservations = signal<readonly IntegrationConflictReservation[]>([]);
   readonly pendingWindow = signal<{ starved: boolean; openedAtUtc: string; admissionReason: string } | null>(null);
   readonly selectedEnvironment = signal('');
   readonly since = signal('');
@@ -71,12 +84,26 @@ export class ProjectOperationsComponent {
   load(project: string): void {
     this.loadCoverage(project);
     const generation = ++this.readGeneration;
+    this.conflictReservations.set([]);
+    this.http.get<{ integrationConflictReservations?: readonly IntegrationConflictReservation[] }>(
+      `/api/projects/${encodeURIComponent(project)}/pipeline-health`).pipe(take(1)).subscribe({
+      next: value => {
+        if (generation === this.readGeneration) this.conflictReservations.set(value.integrationConflictReservations ?? []);
+      },
+      error: () => { /* Keep Operations available when pipeline health cannot be read. */ },
+    });
     this.pendingWindow.set(null);
     this.http.get<{ project: string; pendingWindow?: { starved: boolean; openedAtUtc: string; admissionReason: string } }[]>(
       '/api/develop-states').pipe(take(1)).subscribe({
       next: rows => { if (generation === this.readGeneration)
         this.pendingWindow.set(rows.find(row => row.project === project)?.pendingWindow ?? null); },
       error: () => { /* Keep the application Operations snapshot available during a state read failure. */ },
+    });
+    this.afterMergeRuns.set([]);
+    this.afterMergeError.set(false);
+    this.http.get<AfterMergeRun[]>(`/api/projects/${encodeURIComponent(project)}/post-merge-runs`).pipe(take(1)).subscribe({
+      next: runs => { if (generation === this.readGeneration) this.afterMergeRuns.set(runs); },
+      error: () => { if (generation === this.readGeneration) this.afterMergeError.set(true); },
     });
     ++this.logGeneration;
     ++this.traceGeneration;

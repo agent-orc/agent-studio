@@ -60,6 +60,18 @@ public static class PipelineCatalogue
     public const string ConceptSightReviewGateStepId = "post-concept-sight-review";
     public const string ConceptPromotionStepId = "post-concept-promotion";
     public const string RemoteConceptFitStepId = "aspect-concept-fit";
+    public const string CodeQualityFinderStepId = "aspect-code-quality";
+
+    public static readonly PipelineStep CodeQualityVerifierStep = new()
+    {
+        Id = ReviewFindingVerificationPolicy.StepId,
+        WorkClass = SelectionWorkClasses.Review,
+        DisplayName = "Code quality verifier",
+        Kind = StepKind.Aspect,
+        DependsOn = [CodeQualityFinderStepId],
+        DefaultEnabled = false,
+        Idempotent = true,
+    };
 
     /// <summary>Remote Review content check for concept deliveries; the local concept pipeline stays unchanged.</summary>
     public static readonly PipelineStep RemoteConceptFitStep = new()
@@ -82,7 +94,7 @@ public static class PipelineCatalogue
     public static readonly string[] AspectStepIds =
     {
         RequirementFitStepId,
-        "aspect-code-quality",
+        CodeQualityFinderStepId,
         "aspect-documentation-impact",
         "aspect-tests-and-evidence",
         "aspect-visual-review",
@@ -423,9 +435,8 @@ public static class PipelineCatalogue
     /// in a log. It extends the existing user-triggered
     /// <see cref="AgentStudio.Review.CodeReviewStepService"/> (a
     /// grade mode), runs after the parallel aspect verdicts and before the final
-    /// orchestrator decision, and uses a quality-first model
-    /// (<c>CodeReviewStep:DefaultModel</c>, the live Codex flagship by default)
-    /// rather than the bounded aspect model. Default-on; the recording lives in
+    /// orchestrator decision. The model defaults to GPT-6.2 Sol at medium.
+    /// The recording lives in
     /// <c>ReviewDecisionOrchestrator</c>. Reporting only - the grade never gates
     /// the lane decision, so a low grade surfaces for the human without forcing a
     /// reissue.
@@ -433,13 +444,11 @@ public static class PipelineCatalogue
     public const string CodeReviewGradeStepId = "post-code-review-grade";
 
     /// <summary>
-    /// Opt-in post-step (AGT-2028) that, after a task settles, asks the best
-    /// available model whether the change set is relevant to another project
+    /// Opt-in post-step (AGT-2028) that, after a task settles, asks a model whether the change set is relevant to another project
     /// (a new feature, a removed capability, ...) and, on a conservative yes,
     /// SPAWNS a follow-up card there with a generated prompt and a
-    /// <c>relatedTo</c> reference back to the source task. The relevance +
-    /// prompt-generation model is quality-first (defaults to the live Codex
-    /// flagship at its top advertised reasoning level); the spawned card is
+    /// <c>relatedTo</c> reference back to the source task. Relevance and prompt
+    /// generation default to GPT-6.2 Sol at medium. The spawned card is
     /// worked by the target project's default model. Generic, not
     /// website-hardwired: the target project, relevance question, and spawn lane
     /// come from <c>ProjectSettings.TaskSpawner</c>. Reporting-only - it never
@@ -586,6 +595,7 @@ public static class PipelineCatalogue
     public static PipelineStep? FindStep(string? id) =>
         All.SelectMany(pipeline => pipeline.AllSteps)
             .Append(AbortReviewStep)
+            .Append(CodeQualityVerifierStep)
             .FirstOrDefault(step => string.Equals(step.Id, id, StringComparison.OrdinalIgnoreCase));
 
     private static TaskPipeline BuildStandardPipeline()
@@ -621,7 +631,6 @@ public static class PipelineCatalogue
                 Idempotent = true,
                 PromptTemplate = def.PromptTemplate,
                 CliType = aspectId == "aspect-visual-review" ? CliTypes.Codex : null,
-                Model = aspectId == "aspect-visual-review" ? PipelineStepModelDefaults.SupportModel : null,
             });
         }
 
@@ -1209,8 +1218,7 @@ public static class PipelineCatalogue
     // The opt-in drift post-steps. They run after the auto-review decision (so
     // the task's own work is settled before drift is measured) and default off
     // - an absent override leaves them disabled. Four are LLM dimensions that
-    // accept a per-step model; code-pattern is rule-based but still carries a
-    // model so an operator can opt into the optional LLM verdict-enrichment pass.
+    // accept a per-step model; code-pattern is rule-based.
     private static IEnumerable<PipelineStep> BuildDriftSteps()
     {
         var dependsOnReview = new[] { OrchestratorDecisionStepId };

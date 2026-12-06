@@ -7,6 +7,69 @@ public sealed partial class AccessSecurityStore
 {
     public static readonly TimeSpan MaxPersonaOccurrenceLifetime = TimeSpan.FromMinutes(30);
 
+    internal string? ModelWatchPrincipal() => InstallationPersonaPrincipal(InstallationModelWatch.RoleId);
+
+    internal IDisposable? TryGuardAssignmentPublication(Func<bool> authorised)
+        => AssignmentPublicationGuard.TryEnter(_gate, authorised: authorised);
+
+    internal string? InstallationPersonaPrincipal(string role)
+    {
+        if (OperatorKillRequested) return null;
+        lock (_gate)
+        {
+            var state = StateLocked();
+            var account = state.ServiceAccounts.FirstOrDefault(candidate =>
+                candidate.Origin == ServiceAccountOrigins.Persona && candidate.DisabledAt is null
+                && candidate.PersonaWorkspaceId == InstallationModelWatch.ScopeId
+                && candidate.PersonaId == role);
+            return account?.CreatedBy is { } owner && ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(owner)
+                && state.StandingGrants.Any(grant => grant.PrincipalId == account.Id && OperatorPolicy.IsLive(grant, Now)
+                    && grant.Operations.Contains(OperatorOperationIds.PersonaReportPublish)
+                    && (role is InstallationMeasurements.OperationsRole or InstallationAssignments.Chief
+                        || grant.Operations.Contains(OperatorOperationIds.PersonaProposalDraft)))
+                ? account.Id : null;
+        }
+    }
+
+    /// <summary>
+    /// Live standing-grant operations of the workspace's fleet-operator persona account when
+    /// <paramref name="accountId"/> is that account; empty for any other caller (no impersonation).
+    /// </summary>
+    internal IReadOnlySet<string> FleetOperatorOperations(string accountId, string workspaceId)
+    {
+        if (OperatorKillRequested) return new HashSet<string>();
+        lock (_gate)
+        {
+            var state = StateLocked();
+            var account = state.ServiceAccounts.FirstOrDefault(candidate => candidate.Id == accountId
+                && candidate.Origin == ServiceAccountOrigins.Persona && candidate.DisabledAt is null
+                && candidate.PersonaWorkspaceId == workspaceId && candidate.PersonaId == FleetOperatorPolicy.RoleId);
+            if (account?.CreatedBy is not { } owner
+                || !ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(owner))
+                return new HashSet<string>();
+            var now = Now;
+            return state.StandingGrants.Where(grant => grant.PrincipalId == account.Id && OperatorPolicy.IsLive(grant, now))
+                .SelectMany(grant => grant.Operations).ToHashSet(StringComparer.Ordinal);
+        }
+    }
+
+    internal bool CanDraftInstallationAssignment(string requester, string principal, string project)
+    {
+        if (OperatorKillRequested) return false;
+        lock (_gate)
+        {
+            var state = StateLocked();
+            var owners = ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups);
+            return owners.Contains(requester) && state.ServiceAccounts.Any(account => account.Id == principal
+                && account.DisabledAt is null && account.PersonaWorkspaceId == InstallationModelWatch.ScopeId
+                && account.Origin == ServiceAccountOrigins.Persona && account.CreatedBy is { } owner && owners.Contains(owner)
+                && account.PersonaProjects is { } projects && (projects.Contains("*") || projects.Contains(project)))
+                && OperatorPolicy.Decide(OperatorOperationCatalog.Find(OperatorOperationIds.PersonaProposalDraft),
+                    principal, new OperatorGrantTarget(Project: project), state.StandingGrants, Now,
+                    (left, right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase)).Admitted;
+        }
+    }
+
     public ServiceAccount? FindPersonaPrincipal(string workspaceId, string personaId)
     {
         lock (_gate)
@@ -90,6 +153,9 @@ public sealed partial class AccessSecurityStore
     public (ServiceAccount Principal, OperatorAgentSession Session, string Secret) MintPersonaOccurrenceSession(
         string workspaceId, string personaId, string occurrenceId, int minutes = 30)
     {
+        if (workspaceId == InstallationModelWatch.ScopeId)
+            throw new SecurityOperationException(403, "installation-persona-session-refused",
+                "Installation duties use server-side observations.");
         if (string.IsNullOrWhiteSpace(occurrenceId) || occurrenceId.Length > 128 || minutes is < 1 or > 30)
             throw new SecurityOperationException(400, "invalid-occurrence", "An occurrence id and a lifetime of 1 to 30 minutes are required.");
         RequireNoOperatorKillRequest();

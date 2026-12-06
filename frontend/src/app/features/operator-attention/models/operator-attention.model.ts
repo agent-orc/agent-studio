@@ -1,3 +1,4 @@
+import type { RunnerEnrollmentRequest } from '../../access';
 import { laneName } from '../../../models/lane-presentation';
 import { TaskState } from '../../../models/task.model';
 
@@ -6,6 +7,8 @@ export interface OperatorAttentionItem {
   /** Occurrence key: stable until the fact clears. */
   id: string;
   type: string;
+  isDecision?: boolean;
+  canDismiss?: boolean;
   project: string | null;
   cardKey: string | null;
   title?: string | null;
@@ -14,6 +17,7 @@ export interface OperatorAttentionItem {
   reason: string;
   observedAt: string;
   suggestedOperations: string[];
+  enrollmentRequest?: RunnerEnrollmentRequest | null;
   ownerOptions?: { id: string; label: string; recommended: boolean }[] | null;
   evidence?: { label: string; href: string }[];
 }
@@ -21,18 +25,28 @@ export interface OperatorAttentionItem {
 export interface OperatorAttentionResponse {
   items: OperatorAttentionItem[];
   count: number;
+  decisionCount?: number;
+  noticeCount?: number;
+}
+
+/** Older servers return items without the section flag. Dossiers are read separately. */
+export function isAttentionDecision(item: OperatorAttentionItem): boolean {
+  return item.isDecision ?? (Boolean(item.ownerOptions?.length) || [
+    'human-review.ready', 'escalation.opened', 'decision-card.opened', 'dossier.decision-open',
+    'runner-enrollment.pending', 'operator-approval.pending', 'elevation.rate-ended', 'audit.alert', 'push.blocked', 'batch.record-unreadable',
+  ].includes(item.type));
 }
 
 /** The decision-event classes of the operator stream, in the order the list shows them. */
 export type AttentionClass =
   | 'incident' | 'decision' | 'dossier' | 'escalation' | 'human-review' | 'push-blocked' | 'gate-host' | 'post-merge'
-  | 'red-develop' | 'overlap'
+  | 'approval' | 'host-enrollment' | 'red-develop' | 'overlap' | 'elevation' | 'integration-hold'
   | 'batch' | 'batch-record' | 'push'
   | 'capacity' | 'quota'
   | 'host' | 'disk' | 'review-host' | 'installation' | 'other';
 
 /** Where a row's primary action leads. */
-export type AttentionTarget = 'card' | 'operations' | 'dossiers' | 'backups' | 'credentials' | 'batch-gate' | 'cli-usage' | 'hosts' | 'activity';
+export type AttentionTarget = 'card' | 'operations' | 'dossiers' | 'backups' | 'credentials' | 'batch-gate' | 'cli-usage' | 'hosts' | 'activity' | 'access';
 
 export interface AttentionClassSpec {
   readonly key: AttentionClass;
@@ -42,6 +56,9 @@ export interface AttentionClassSpec {
 }
 
 const CLASSES: readonly AttentionClassSpec[] = [
+  { key: 'host-enrollment', label: 'Host enrollment', action: 'Review enrollment', target: 'access' },
+  { key: 'approval', label: 'Operator approvals', action: 'Review approval', target: 'access' },
+  { key: 'elevation', label: 'Elevated access', action: 'Review elevated sessions', target: 'access' },
   { key: 'incident', label: 'Environment incidents', action: 'Open incident card', target: 'card' },
   { key: 'decision', label: 'Decision cards', action: 'Decide', target: 'card' },
   { key: 'dossier', label: 'Dossiers', action: 'Open Dossiers', target: 'dossiers' },
@@ -54,6 +71,7 @@ const CLASSES: readonly AttentionClassSpec[] = [
   { key: 'post-merge', label: 'Post-merge runs missing', action: 'Open operations', target: 'operations' },
   // RT-1 (AGT-3988): a red develop incident of two hours asks the owner; the repair card holds the evidence.
   { key: 'red-develop', label: 'Develop incidents', action: 'Open repair card', target: 'card' },
+  { key: 'integration-hold', label: 'Integration conflict holds', action: 'Open reserving card', target: 'card' },
   { key: 'overlap', label: 'Dispatch overlap', action: 'Open card', target: 'card' },
   { key: 'batch', label: 'Batch needs attention', action: 'Open batch panel', target: 'batch-gate' },
   { key: 'batch-record', label: 'Batch record unreadable', action: 'Open batch gate', target: 'batch-gate' },
@@ -68,6 +86,11 @@ const CLASSES: readonly AttentionClassSpec[] = [
 ];
 
 const CLASS_OF_TYPE: Readonly<Record<string, AttentionClass>> = {
+  'runner-enrollment.pending': 'host-enrollment',
+  'operator-approval.pending': 'approval',
+  'host-onboarding.requested': 'host',
+  'elevation.rate-ended': 'elevation',
+  'integration.conflict-hold': 'integration-hold',
   'dispatch.overlap-starved': 'overlap',
   'environment.incident-open': 'incident',
   'decision-card.opened': 'decision',
@@ -102,6 +125,7 @@ export function attentionClassOf(type: string): AttentionClass {
 
 export interface AttentionGroup {
   readonly spec: AttentionClassSpec;
+  readonly dismissible: readonly OperatorAttentionItem[];
   readonly items: readonly OperatorAttentionItem[];
 }
 
@@ -117,7 +141,8 @@ export function groupAttention(items: readonly OperatorAttentionItem[]): Attenti
     if (bucket) bucket.push(item);
     else byClass.set(key, [item]);
   }
-  return CLASSES.filter(spec => byClass.has(spec.key)).map(spec => ({ spec, items: byClass.get(spec.key)! }));
+  return CLASSES.filter(spec => byClass.has(spec.key)).map(spec => ({ spec, items: byClass.get(spec.key)!,
+    dismissible: byClass.get(spec.key)!.filter(item => item.canDismiss) }));
 }
 
 /** The card a card action opens, when the row names one. */
