@@ -139,8 +139,13 @@ public class BackendCrashSurfaceIsolatedTests
     private sealed class HostileException : Exception
     {
         public override string Message => throw new InvalidOperationException("Message accessor blew up");
-        public override string? StackTrace => throw new InvalidOperationException("StackTrace accessor blew up");
+        public override string? StackTrace => throw new HostileMessageException();
         public override string ToString() => throw new InvalidOperationException("ToString blew up");
+    }
+
+    private sealed class HostileMessageException : Exception
+    {
+        public override string Message => throw new InvalidOperationException("Fallback Message accessor blew up");
     }
 
 

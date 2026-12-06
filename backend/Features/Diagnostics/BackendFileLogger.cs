@@ -20,11 +20,11 @@ namespace AgentStudio.Diagnostics;
 /// </summary>
 internal static class DiagnosticsConsole
 {
-    public static void Error(string message)
+    public static void Error(string message, Exception? failure = null)
     {
         try
         {
-            Console.Error.WriteLine(message);
+            Console.Error.WriteLine(failure is null ? message : $"{message}: {failure.Message}");
         }
         catch
         {
@@ -71,7 +71,7 @@ public sealed class BackendFileLogSink : IDisposable
     private readonly object _writeLock = new();
     private DateOnly _currentDay;
     private string? _currentPath;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public BackendFileLogSink(IOptions<BackendFileLoggerOptions> options)
         : this(options.Value) { }
@@ -85,7 +85,7 @@ public sealed class BackendFileLogSink : IDisposable
     }
 
     public bool IsEnabled(LogLevel level) =>
-        level != LogLevel.None && level >= _options.MinimumLevel;
+        !_disposed && level != LogLevel.None && level >= _options.MinimumLevel;
 
     /// <summary>Resolved absolute directory the sink writes into. Useful for diagnostics endpoints.</summary>
     public string ResolvedDirectory => Path.GetFullPath(_options.LogDirectory);
@@ -97,7 +97,7 @@ public sealed class BackendFileLogSink : IDisposable
         {
             lock (_writeLock)
             {
-                Roll(DateTime.UtcNow);
+                if (!_disposed) Roll(DateTime.UtcNow);
                 return _currentPath!;
             }
         }
@@ -144,12 +144,12 @@ public sealed class BackendFileLogSink : IDisposable
     /// </summary>
     public void WriteRaw(string line, DateTime? timestamp = null)
     {
-        if (_disposed) return;
         lock (_writeLock)
         {
-            Roll(timestamp ?? DateTime.UtcNow);
+            if (_disposed) return;
             try
             {
+                Roll(timestamp ?? DateTime.UtcNow);
                 File.AppendAllText(_currentPath!, line + Environment.NewLine, Encoding.UTF8);
             }
             catch (Exception ex)
@@ -157,14 +157,24 @@ public sealed class BackendFileLogSink : IDisposable
                 // Logging itself must never crash the process. Report via
                 // Console.Error rather than the logging pipeline (this IS the
                 // file sink; routing through Serilog/ILogger could recurse).
-                DiagnosticsConsole.Error($"[BackendFileLogger] WriteRaw failed: {ex.Message}");
+                DiagnosticsConsole.Error("[BackendFileLogger] WriteRaw failed", ex);
             }
         }
     }
 
     public void Dispose()
     {
-        _disposed = true;
+        lock (_writeLock) _disposed = true;
+    }
+
+    // Crash diagnostics can also write markers and stderr. Drain any active
+    // callback before the host's log directory can be removed.
+    internal void WhileActive(Action action)
+    {
+        lock (_writeLock)
+        {
+            if (!_disposed) action();
+        }
     }
 
     private void Roll(DateTime utcNow)
