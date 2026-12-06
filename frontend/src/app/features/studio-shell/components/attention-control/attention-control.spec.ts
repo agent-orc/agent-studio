@@ -166,8 +166,11 @@ describe('AttentionControlComponent', () => {
     expect(openReferenceOrNotify).toHaveBeenCalledWith('health-production-1', { focusDecision: false });
   });
 
-  it('shows review host drift in the status bar and opens the affected host', async () => {
+  it('shows review host drift in the status bar and opens the affected host', async ({ onTestFinished }) => {
     const originalUrl = window.location.href;
+    const originalState = history.state;
+    onTestFinished(() => history.replaceState(originalState, '', originalUrl));
+    history.replaceState(null, '', '/#/board');
     const drift: OperatorAttentionItem = {
       id: 'review-host.drift|review-1', type: 'review-host.drift', project: null, cardKey: null,
       cards: ['AGT-1'], title: 'Review host differs from Stable',
@@ -185,7 +188,6 @@ describe('AttentionControlComponent', () => {
     document.querySelector<HTMLButtonElement>('[data-testid="attention-row-action"]')!.click();
     expect(overlays.open).toHaveBeenCalledWith('remote-hosts');
     expect(window.location.hash).toBe('#/workspace/settings/environment?host=first-run-review');
-    history.replaceState(null, '', originalUrl);
   });
 
   it('shows completion readiness for each review card and updates the ready count after a decision', async () => {

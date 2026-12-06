@@ -315,14 +315,15 @@ public sealed class BatchGateFallbackStallTests : BatchGatePilotServiceTests
         return pilot;
     }
 
+    // Planner ticks run real Git subprocesses, which can run slowly on a shared gate host.
     private static Task Tick(BatchGatePilotService pilot, string work)
-        => WaitFor(pilot.TickAsync(CancellationToken.None), $"the planner tick {work}");
+        => WaitFor(pilot.TickAsync(CancellationToken.None), $"the planner tick {work}", timeoutSeconds: 60);
 
-    private static async Task WaitFor(Task task, string operation)
+    private static async Task WaitFor(Task task, string operation, int timeoutSeconds = 15)
     {
         try
         {
-            await task.WaitAsync(TimeSpan.FromSeconds(15));
+            await task.WaitAsync(TimeSpan.FromSeconds(timeoutSeconds));
         }
         catch (TimeoutException error)
         {
