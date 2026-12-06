@@ -25,7 +25,8 @@ internal sealed record DetachedReviewSpec(
     int? ReviewAspectParallelism = null,
     // AGT-4654: null (spec written by an older daemon) falls back to the
     // worker's environment, like the aspect parallelism above.
-    int? ReviewToolStepParallelism = null);
+    int? ReviewToolStepParallelism = null,
+    string? CommandCgroupParent = null);
 
 internal sealed record DetachedReviewIdentity(
     int ProcessId,
@@ -85,8 +86,11 @@ internal sealed class DurableReviewProcess
         Action<string>? log = null)
     {
         var claim = slot.Claim;
-        var spec = BuildSpec(options, claim);
         Directory.CreateDirectory(slot.WorkerDirectory);
+        var writeLog = log ?? (_ => { });
+        var commands = WorkerCgroup.PrepareReviewCommands(
+            slot.WorkerDirectory, WorkerCgroup.IsSupported ? WorkerCgroup.EnsureDelegationRoot(writeLog) : null, writeLog);
+        var spec = BuildSpec(options, claim) with { CommandCgroupParent = commands };
         var specPath = Path.Combine(slot.WorkerDirectory, "review-spec.json");
         File.WriteAllText(specPath, JsonSerializer.Serialize(spec, Json));
         // DP-S3: shadow evidence only; the detached worker keeps the process executor.
@@ -103,15 +107,13 @@ internal sealed class DurableReviewProcess
         // AGT-2866: a review worker carries the same per-slot envelope as a
         // coding worker. The shell wrapper execs, so the pid recorded below is
         // still the worker's pid and the reattachment proofs are unchanged.
-        var attachmentReceipt = claim.PhysicalGrant is null ? null
-            : Path.Combine(slot.WorkerDirectory, $"cgroup-attached-{Guid.NewGuid():N}");
-        var launch = WorkerCgroup.LaunchDetached(
+        var launch = WorkerCgroup.LaunchWorker(
             managedHost ? "dotnet" : executable,
             managedHost
                 ? [typeof(DurableReviewProcess).Assembly.Location, "--detached-review-worker", specPath]
                 : ["--detached-review-worker", specPath],
-            WorkerCgroup.TryPrepare(options, slot.WorkerDirectory, log ?? (_ => { }), claim.PhysicalGrant),
-            attachmentReceipt);
+            WorkerCgroup.TryPrepare(options, slot.WorkerDirectory, writeLog, claim.PhysicalGrant),
+            slot.WorkerDirectory);
         var start = new ProcessStartInfo
         {
             FileName = launch.FileName,
@@ -123,7 +125,7 @@ internal sealed class DurableReviewProcess
         ApplyWorkerEnvironment(start.Environment);
         using var process = Process.Start(start)
                       ?? throw new InvalidOperationException("Failed to start detached review worker.");
-        WorkerCgroup.ConfirmDetachedAttachment(process, claim.PhysicalGrant, attachmentReceipt);
+        WorkerCgroup.ConfirmWorkerAttachment(process, claim.PhysicalGrant, slot.WorkerDirectory);
         var started = process.StartTime.ToUniversalTime();
         // The daemon launches its own executable, so its release is the worker's
         // release. Stamping it here means an attempt started by this build stays
@@ -475,7 +477,7 @@ internal sealed class DurableReviewProcess
         {
             await workspace.AdoptPreparedAsync(CancellationToken.None, relaunched);
             var resume = new DurableReviewProcess(directory, -1, DateTime.MinValue).ReadProgress();
-            var evidence = await workspace.ExecutePlanAsync(
+            var evidence = await WorkerCgroup.RunReviewCommandsAsync(spec.CommandCgroupParent, () => workspace.ExecutePlanAsync(
                 CancellationToken.None,
                 resume,
                 async (progress, _) =>
@@ -484,7 +486,7 @@ internal sealed class DurableReviewProcess
                             Path.Combine(directory, "review-progress.json"),
                             JsonSerializer.Serialize(progress, Json)))
                         throw new ReviewAttemptStateRemovedException();
-                });
+                }));
             result = new DetachedReviewResult(
                 evidence,
                 null,

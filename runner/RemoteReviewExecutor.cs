@@ -94,7 +94,7 @@ public sealed class RemoteReviewExecutor
             $"review worker relaunch attempt={stale.AttemptId} fence={claim.Lease!.Fence} " +
             $"relaunch={stale.WorkerRelaunches + 1}/{DurableReviewProcess.MaximumWorkerRelaunches} " +
             $"reclaimed=true: {reason}");
-        ReleaseWorkerCgroup(stale);
+        if (!TryReleaseWorkerCgroups(stale, out _)) return 3;
         if (stale.Claim.Subject is not null && stale.Claim.Lease is not null)
             await new RemoteReviewWorkspace(_options, stale.Claim.Subject, stale.Claim.Lease, _log)
                 .CleanupAsync(stale.AttemptId);
@@ -453,6 +453,7 @@ public sealed class RemoteReviewExecutor
             // replacement. Start it again; it resumes from its checkpoint.
             async Task<int?> RelaunchOrSettleAsync(string reason)
             {
+                if (!TryReleaseWorkerCgroups(slot, out _)) return 3;
                 var launched = DurableReviewProcess.MayHaveLaunched(slot);
                 // A recreated container can keep its state volume but lose the
                 // workspace; the checkpoint then names results that are gone.
@@ -473,7 +474,6 @@ public sealed class RemoteReviewExecutor
                     $"relaunch={relaunches}/{DurableReviewProcess.MaximumWorkerRelaunches} " +
                     $"prepareAgain={prepareAgain} " +
                     $"resumeCompleted={progress?.CompletedStepIds.Count ?? 0}: {reason}");
-                ReleaseWorkerCgroup(slot);
                 if (prepareAgain)
                 {
                     if (!await workspace.CleanupAsync(attempt.AttemptId))
@@ -681,28 +681,23 @@ public sealed class RemoteReviewExecutor
     /// <c>results/</c> delivery of its own, so the daemon journal is the
     /// operator-facing surface for it.
     /// </summary>
-    private int ReleaseWorkerCgroup(PersistedReviewSlot slot)
+    private bool TryReleaseWorkerCgroups(PersistedReviewSlot slot, out int leftovers)
     {
         WorkerCgroup.LogPhysical(slot.WorkerDirectory, slot.Claim.PhysicalGrant, _log);
-        return slot.Claim.PhysicalGrant is { } grant
-            ? WorkerCgroup.ReleasePhysical(slot.WorkerDirectory, grant, _log)
-            : WorkerCgroup.ReleaseFor(slot.WorkerDirectory, _log);
+        return WorkerCgroup.TryReleaseReviewFor(slot.WorkerDirectory, slot.Claim.PhysicalGrant, _log, out leftovers);
     }
 
-    private void ReportWorkerEnvelope(PersistedReviewSlot slot)
+    private bool ReportWorkerEnvelope(PersistedReviewSlot slot)
     {
         var envelope = WorkerResourceEnvelope.FromOptions(_options);
-        var usage = WorkerCgroup.ReadUsageFor(slot.WorkerDirectory);
+        var observation = WorkerCgroup.ObserveWorker(slot.WorkerDirectory, slot.ProcessId);
         // AGT-2868: releasing the cgroup kills the test fixtures, dev servers,
         // and watchers a review plan left running, so the count is taken before
         // the line is composed.
-        var leftovers = ReleaseWorkerCgroup(slot);
-        _log(usage is null
-            ? $"review worker-envelope attempt={slot.Claim.Attempt!.AttemptId} applied=no "
-              + $"{envelope.Describe()}; no per-worker cgroup on this host, so CPU seconds "
-              + "and peak tasks were not measured"
-            : $"review worker-envelope attempt={slot.Claim.Attempt!.AttemptId} applied=yes "
-              + $"{envelope.Describe()} {usage.Describe()} killedLeftovers={leftovers}");
+        if (!TryReleaseWorkerCgroups(slot, out var leftovers)) return false;
+        _log($"review worker-envelope attempt={slot.AttemptId} "
+            + $"{observation.Describe()} {envelope.Describe()} killedLeftovers={leftovers}");
+        return true;
     }
 
     private async Task<int> SubmitReportAndCleanupAsync(
@@ -717,7 +712,7 @@ public sealed class RemoteReviewExecutor
         var attempt = slot.Claim.Attempt!;
         if (failureClassification == "DiskFull")
             await RunnerDiskAdmission.WaitForRecoveryAsync(_options, _log, ct);
-        ReportWorkerEnvelope(slot);
+        if (!ReportWorkerEnvelope(slot)) return 3;
         if (failureClassification is not null)
         {
             var capabilityLease = _authority.Lease;
@@ -1018,7 +1013,7 @@ public sealed class RemoteReviewExecutor
         await WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir, WorkResultOwner.From(slot),
             slot.Claim.Subject!.ExpectedResultSha, cancellationToken, abandon: true);
         WorkContainerResultSpool.For(slot).Acknowledge();
-        ReleaseWorkerCgroup(slot);
+        if (!TryReleaseWorkerCgroups(slot, out _)) return 3;
         workspace ??= new RemoteReviewWorkspace(_options, slot.Claim.Subject!, lease, _log);
         var removed = await CleanupWorkspaceAsync(slot, workspace);
         if (!removed)
