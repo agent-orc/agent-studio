@@ -183,6 +183,8 @@ internal sealed class DurableAgentProcess
         };
         foreach (var argument in launch.Arguments) start.ArgumentList.Add(argument);
         ApplyWorkerEnvironment(start.Environment, spec.CliType);
+        // AGT-4745: after the credential filter, which would keep a daemon TMPDIR.
+        CodingWorkerTemp.Apply(start.Environment, workerDirectory);
         if (physicalGrant is not null) cgroup!.VerifyEffective(physicalGrant);
         using var process = Process.Start(start)
             ?? throw new InvalidOperationException("Failed to start the detached runner worker.");
@@ -545,6 +547,9 @@ internal sealed class DurableAgentProcess
         // would race the teardown and be counted as a leftover it killed.
         if (shutdownBuildServers)
             WorkerBuildServerHygiene.ShutdownBuildServers(message => Append("system", message));
+        // AGT-4745: the compiler server of this worker is gone; drop its socket
+        // directory. A leftover is removed with the slot (RunnerStateStore.Delete).
+        if (shutdownBuildServers) CodingWorkerTemp.Remove(directory);
 
         var result = new DetachedJobResult(
             processResult.ExitCode,

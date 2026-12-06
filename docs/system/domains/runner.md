@@ -1927,7 +1927,16 @@ unreported claim expires with its lease and is queued again.
   `DOTNET_CLI_USE_MSBUILD_SERVER=0`, which every build the agent starts inherits;
   this is the only fence point, because the agent writes its own `dotnet`
   command lines. `ReviewBuildServerIsolation` remains the stricter per-attempt
-  fence on top of it. (2) Worker teardown kills the worker cgroup
+  fence on top of it. Each coding worker also gets its own short `TMPDIR`/`TMP`/`TEMP`
+  `/tmp/cw-<12 hex>` (`runner/CodingWorkerTemp.cs`, AGT-4745): Roslyn derives the
+  compiler-server pipe from the temp path, so every coding worker starts its own
+  `VBCSCompiler` inside its own cgroup instead of all sharing the first run's
+  server and its 1.6-core quota. It is removed when the worker ends and, for a
+  crashed worker, with its slot (`RunnerStateStore.Delete`). What moves from the
+  shared `/tmp` for a coding worker: the compiler pipe and anything that uses
+  `Path.GetTempPath()` (MSBuild/dotnet scratch, test temp files, Chromium
+  singleton sockets); explicit paths such as `NUGET_PACKAGES=/tmp/packages` do
+  not move. (2) Worker teardown kills the worker cgroup
   (`cgroup.kill`), so a fixture cannot survive the run, and the count lands on
   the `worker-envelope` line. (3) Daemon start moves everything that is not
   itself out of the unit cgroup into a `strays/` leaf before asking for
