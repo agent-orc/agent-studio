@@ -242,7 +242,10 @@ public sealed class ReviewAttemptTaskLifecycleService
     /// race is never overwritten. The task lookup and the authority mutation
     /// share this lifecycle lock, matching every other review-attempt mutation
     /// in this class. Aged capability blockers keep their original attempt
-    /// until the operator requests a replacement.
+    /// until the operator requests a replacement. AGT-4655: an attempt whose
+    /// rebuilt plan has the digest of its current plan is not touched and gets
+    /// no re-planned event, because the change did not affect its plan; a
+    /// repeated save of the same change therefore re-plans at most once.
     /// </summary>
     public IReadOnlyList<ReviewAttemptDto> ReplanQueuedReviewAttempts(
         string projectName,

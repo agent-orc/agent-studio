@@ -1691,7 +1691,7 @@ public sealed partial class AttemptAuthorityService
             }
             else
             {
-                review.PlanFailure = NextPlanFailure(review.PlanFailure, planError);
+                review.PlanFailure = NextPlanFailure(review.PlanFailure, planError, ReviewPlanFailure.HandOutStage);
             }
             review.CurrentClaimDeliveryKey = null;
             review.Lease = null;
@@ -1976,8 +1976,10 @@ public sealed partial class AttemptAuthorityService
         }
     }
 
-    private ReviewPlanFailure NextPlanFailure(ReviewPlanFailure? prior, string reason)
-        => ReviewPlanFailure.Next(prior, reason, _utcNow(), ReviewInfrastructureRetryBudget, ReviewInfrastructureRetryBackoff);
+    private ReviewPlanFailure NextPlanFailure(ReviewPlanFailure? prior, string reason,
+        string stage = ReviewPlanFailure.PreparationStage)
+        => ReviewPlanFailure.Next(prior, reason, _utcNow(), ReviewInfrastructureRetryBudget, ReviewInfrastructureRetryBackoff,
+            stage);
 
     internal ReviewPlanFailure? PlanFailure(string attemptId)
     {
@@ -2492,9 +2494,38 @@ public sealed partial class AttemptAuthorityService
                 return new AttemptWriteResult(AttemptWriteStatus.InvalidState, attemptId,
                     "ReviewAttempt changed since capability inventory was observed.", ReviewAttempt: ToDto(review));
 
+            AgentStudio.TaskServer.Contracts.ReviewPlanDto? sealedPlan;
             try
             {
-                review.Subject.Plan = SealReviewPlan(plan, review.Subject.ExpectedResultSha);
+                sealedPlan = SealReviewPlan(plan, review.Subject.ExpectedResultSha);
+            }
+            catch (ArgumentException exception)
+            {
+                return new AttemptWriteResult(AttemptWriteStatus.Invalid, attemptId,
+                    exception.Message, ReviewAttempt: ToDto(review));
+            }
+            // AGT-4655: a rebuild that yields the plan the attempt already holds
+            // is not a re-plan. It keeps the recorded plan failure, so a
+            // per-poll skew rebuild or a project settings save that does not
+            // touch this plan can no longer reset the hand-out hold and re-offer
+            // the attempt; the caller records no re-planned event either.
+            if (review.Subject.Plan is { } currentPlan
+                && string.Equals(ReviewPlanDigest(currentPlan), ReviewPlanDigest(sealedPlan), StringComparison.Ordinal))
+            {
+                if (review.PlanReaderHold is not null)
+                {
+                    // Validation can resolve the reader hold without changing the plan.
+                    review.PlanReaderHold = null;
+                    PersistLocked();
+                }
+                return new AttemptWriteResult(AttemptWriteStatus.Duplicate, attemptId,
+                    "The rebuilt plan has the digest of the current plan; the attempt keeps it.",
+                    ReviewAttempt: ToDto(review));
+            }
+
+            try
+            {
+                review.Subject.Plan = sealedPlan;
                 review.Subject.Digest = null;
                 review.PlanReaderHold = null;
                 review.PlanFailure = null;
@@ -4720,6 +4751,16 @@ public sealed partial class AttemptAuthorityService
             Plan = plan,
             CreatedAt = subject.CreatedAt,
         };
+
+    private static readonly JsonSerializerOptions PlanDigestJsonOptions = new(JsonSerializerDefaults.Web);
+
+    /// <summary>
+    /// AGT-4655: content digest of a sealed review plan. Two plans with the same
+    /// digest hand the executor the same commands, preparation and policy, so a
+    /// re-plan between them changes nothing an executor would run.
+    /// </summary>
+    internal static string? ReviewPlanDigest(AgentStudio.TaskServer.Contracts.ReviewPlanDto? plan)
+        => plan is null ? null : Hash(JsonSerializer.Serialize(plan, PlanDigestJsonOptions));
 
     private static AgentStudio.TaskServer.Contracts.ReviewPlanDto? SealReviewPlan(
         AgentStudio.TaskServer.Contracts.ReviewPlanDto? plan, string sha)
