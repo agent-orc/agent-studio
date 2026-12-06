@@ -34,6 +34,7 @@ public sealed class ComposeCredentialRotationContractTests
     [InlineData("engine", "bootstrap-engine")]
     [InlineData("runner", "runner:distributed-runner")]
     [InlineData("review-runner", "runner:distributed-review-runner")]
+    [InlineData("integration-runner", "runner:distributed-integration-runner")]
     public async Task Compose_rotation_request_plan_issues_delivers_and_retires_the_previous_generation(
         string role, string principalId)
     {
@@ -46,6 +47,7 @@ public sealed class ComposeCredentialRotationContractTests
             ["engine"] = ComposeBootstrapToken(),
             ["runner"] = ComposeBootstrapToken(),
             ["review-runner"] = ComposeBootstrapToken(),
+            ["integration-runner"] = ComposeBootstrapToken(),
         };
         using var temp = new TempDirectory();
         await using var factory = new ComposeFactory(temp.Path, tokens);
@@ -179,6 +181,8 @@ public sealed class ComposeCredentialRotationContractTests
                     ["BOOTSTRAP_RUNNER_AUTH_TOKEN"] = tokens["runner"],
                     ["BOOTSTRAP_REVIEW_RUNNER_ID"] = "distributed-review-runner",
                     ["BOOTSTRAP_REVIEW_RUNNER_AUTH_TOKEN"] = tokens["review-runner"],
+                    ["BOOTSTRAP_INTEGRATION_RUNNER_ID"] = "distributed-integration-runner",
+                    ["BOOTSTRAP_INTEGRATION_RUNNER_AUTH_TOKEN"] = tokens["integration-runner"],
                 }));
         }
     }

@@ -97,8 +97,10 @@ subject and any due infrastructure retry, and releases the reservation when
 the claim has yet to deliver the plan. An inventory that declares required
 classes but fails validation, for example with an invalid selector or a routine
 suite that the project definition does not resolve, holds the same way instead of
-dropping its required checks with a warning. The hold digest covers the inventory
-and the project definition, so repairing either one counts as a new revision.
+dropping its required checks with a warning. A missing, unreadable or invalid project
+definition also starts a hold for declared required classes, with capability
+`review-base:project-definition`. The hold digest covers the inventory and the
+project definition, so repairing either one counts as a new revision.
 Unchanged inventory, project definition and reader version
 skip plan construction on claim polls and retry ticks. An unavailable inventory
 keeps an existing hold in place.
@@ -111,8 +113,8 @@ repeats the required capability for that attempt.
 
 Operations groups affected cards by the required capability, with the Task
 Server as the repair owner. On a reader upgrade or an inventory revision,
-the existing builder must enforce the checks from the same inventory snapshot
-it used to evaluate compatibility for the still-current delivery. A fallback
+the existing builder must resolve suites and enforce their checks using the
+inventory and definition text captured for the same revision. A fallback
 verify plan leaves the hold in place until a valid project definition is available.
 An eligible pending attempt keeps its identity and freezes the resulting
 plan. A scheduled infrastructure retry creates one linked successor. A new
@@ -121,6 +123,35 @@ require their execution receipts at settlement.
 
 When adding support for an inventory member or value shape, advance the reader
 contract version and update the supported contract in `ReviewBaseChecks`.
+
+## .NET reference selection measurement (AGT-4485)
+
+Set `RemoteReview:MeasureDotNetReferenceSelection=true` to emit a
+`remote-review-dotnet-pilot` information event for fast coding review. The
+event records the pinned base and result, candidate classes and matched
+identifiers, omitted selectors and reasons, proposed commands, planning
+time and source-based case estimates for both plans. The frozen review
+continues to use its configured commands.
+
+The proposal uses the existing 32-source budget across projects and a
+16,384-character VSTest filter budget per optional command. A file-budget
+overflow drops the optional set. A filter-budget overflow drops the
+affected optional command. Changed test classes, companion and process
+checks, and the fixed review inventory remain eligible. An unavailable
+selection input suppresses optional commands. The proposal uses explicit
+class filters for optional work and leaves routine verification to the
+existing post-merge checks.
+
+The estimate evaluates the planned category and fully qualified name
+filters against the pinned test sources and counts overlapping selections
+once per project. It counts `InlineData` rows and uses one row per dynamic
+data source. Custom or inherited tests, generated or linked sources and
+conditional compilation can differ from runtime discovery. An unavailable
+inventory or unsupported filter is visible in the estimate. If a
+nonliteral trait leaves filter membership uncertain, the affected estimate
+reports the limitation and counts only cases with a confirmed match. These events
+are planning evidence. Review and release continue to require their
+existing execution receipts.
 
 ## Deterministic measurement dispositions (AGT-4099)
 
@@ -142,6 +173,16 @@ diff-confirmed product finding takes the fix-round path even when another
 measurement is environmental. Human holds, immutable results and attempt
 fences remain admission requirements.
 
+When an ordinary test baseline still lacks a completed report after its report
+retry, Remote Review can retry the full frozen candidate selection once in a
+fresh checkout. It runs the declared preparation and any build needed for
+`--no-build`, then checks the delivery revision and tracked source before
+running the tests. A completed, passing retry records `BaselineUnavailableCandidatePassed`
+and lets model aspects run. Both baseline runs remain in the evidence and the
+unreadable result never enters the baseline cache. An unsuccessful or incomplete
+candidate retry keeps the infrastructure outcome. Required test controls retain
+their report requirements.
+
 For a completed mixed test run, a candidate-only assertion shared with the clean
 repeat receives at most three exact-test control pairs per command. Each pair
 uses fresh candidate and merge-base checkouts with their own pinned declarations.
@@ -158,9 +199,11 @@ paths, console-like message text and stack locations, including source line
 numbers. Only framing established by the test heading and checkout paths in
 stack source locations are normalized. Passing and skipped sibling output stays
 outside the selected diagnostic, including indented result headings, summaries
-and stack frames inside captured output. A detached stack can still make the
+and stack frames inside captured output. The heading search also ignores copies
+of the selected failure heading in that output. A detached stack can still make the
 diagnostic ambiguous after an output separator, another test result or a run
-summary. Missing locations and ambiguous output remain incomplete evidence.
+summary. A run summary closes sibling output framing for the rest of that
+console stream. Missing locations and ambiguous output remain incomplete evidence.
 Report grading requires retained controls before
 accepting a reproduced candidate-only assertion, including environment and
 integration-branch diagnoses; losing the proof cannot turn the mixed run into a
@@ -209,8 +252,16 @@ review identity checks.
 ## Target-branch plan and older deliveries (AGT-3743)
 
 The target branch remains the only source of the frozen review command plan.
-New plans record the target commit SHA. Legacy plans without it use the fetched
-target ref tip. Before preparation or verification, the
+For a checkout with an origin remote, the Task Server fetches the published
+target branch and uses its tip as the plan commit. If the developer checkout
+has local edits or a different HEAD, the planner reads the inventory in a
+temporary detached worktree at the published commit. The developer branch and
+working tree stay intact. If the published plan cannot be prepared, claims
+report `review-published-plan-unavailable`. The attempt stays queued and
+can resume under the same identity when the target is available. Claim admission
+also checks that a stored plan commit is reachable from the published target.
+Plans without a recorded commit from projects without a server-side origin use
+the target ref fetched by the executor. Before preparation or verification, the
 review host checks relative file references in declared tool and preparation
 commands against that commit and the delivery's Git tree. If the plan commit
 contains a file that the delivery tree lacks, the attempt ends as

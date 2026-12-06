@@ -19,11 +19,13 @@ namespace AgentRunner;
 /// </summary>
 public sealed class RemoteTaskRunner
 {
-    private CodexCaptureRegistration? ModelCallCapture(PersistedRunnerSlot slot)
-        => _client.CanDeliverCodexCalls && slot.ProjectId is { } project
+    private CodexCaptureRegistration? ModelCallCapture(PersistedRunnerSlot slot,
+        bool conflictResolution = false, bool technicalRetry = false)
+        => _client.CanDeliverCodexCalls && (slot.RunSpec?.LedgerProjectId ?? slot.ProjectId) is { } project
             && slot.LeaseInstanceId is { } instance && slot.RunId is { } run
             ? new(_options.StateDir, slot.Lease.RunnerId, _options.Hostname, project, run, slot.Lease.LeaseId,
-                instance, slot.Lease.FencingToken) : null;
+                instance, slot.Lease.FencingToken, ConflictResolution: conflictResolution,
+                TechnicalRetry: technicalRetry, CardMode: slot.RunSpec?.CardMode) : null;
 
     internal static int? EffectiveRunTimeoutSeconds(RunSpecDto? runSpec, bool mechanicalResume)
         => mechanicalResume
@@ -222,7 +224,8 @@ public sealed class RemoteTaskRunner
 
     internal static bool HasTerminalDelivery(PersistedRunnerSlot slot)
         => slot.PendingCompletion is not null
-           || DurableAgentProcess.InspectForReattach(slot).Result is not null;
+           || DurableAgentProcess.InspectForReattach(slot).Result is not null
+           || WorkContainerResultSpool.For(slot).OwnsAttempt;
 
     private async Task<int> ReplayLegacyCompletionAsync(
         PersistedRunnerSlot slot, CancellationToken shutdown)
@@ -510,6 +513,9 @@ public sealed class RemoteTaskRunner
     /// </summary>
     public async Task<bool> ReleaseSettledAsync(PersistedRunnerSlot slot, string reason)
     {
+        await WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir, WorkResultOwner.From(slot),
+            slot.BaseSha, CancellationToken.None, credentialSource: () => _client.CreatePersistedGitCredentialSource(slot),
+            abandon: true);
         RunnerPreparationCopies.Release(_options.WorkDir, slot, _log);
         _log($"releasing settled persisted attempt task={slot.TaskKey} attempt={slot.AttemptId}: {reason}");
         if (_client.UsesDurableTaskServer)
@@ -548,6 +554,12 @@ public sealed class RemoteTaskRunner
     {
         var taskKey = slot.TaskKey;
         var lease = slot.Lease;
+        var containerSpool = WorkContainerResultSpool.For(slot);
+        var containerAttempt = containerSpool.OwnsAttempt;
+        var containerOwner = WorkResultOwner.From(slot);
+        Task DiscardContainerAsync(CancellationToken ct) =>
+            WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir, containerOwner, slot.BaseSha, ct,
+                credentialSource: () => _client.CreatePersistedGitCredentialSource(slot), abandon: true);
         var inventoryRunId = slot.RunId ?? slot.AttemptId;
         using var inventoryRegistration = _inventory.Track(
             inventoryRunId,
@@ -568,7 +580,7 @@ public sealed class RemoteTaskRunner
                 slot.WorkerDirectory,
                 lease.ExpiresAt,
                 TimeSpan.FromSeconds(Math.Max(5, _options.HeartbeatSeconds)),
-                initiallyConfirmed: !reattach)
+                initiallyConfirmed: !reattach, honorHandoffRenewal: containerAttempt)
             : null;
         var heartbeat = new LeaseHeartbeat(
             _client,
@@ -599,7 +611,7 @@ public sealed class RemoteTaskRunner
         var recoveringLegacyResult = reattach && outbox is null && HasTerminalDelivery(slot);
         var heartbeatTask = recoveringLegacyResult
             ? Task.CompletedTask
-            : heartbeat.RunAsync(stopRun, heartbeatShutdown.Token);
+            : heartbeat.RunAsync(stopRun, heartbeatShutdown.Token, exactContainerAuthority: containerAttempt);
 
         outbox?.Enqueue("status", JsonSerializer.Serialize(
             new { phase = "claimed", taskKey },
@@ -628,6 +640,7 @@ public sealed class RemoteTaskRunner
         string? infrastructureFailureDetail = null;
         var daemonHandedOff = false;
         var lostWorker = LostWorkerHandoff.None;
+        var missingContainerResult = false;
         // AGT-2869: a finalization that could not reach a restarting Task
         // Server is deferred, not abandoned. The slot stays persisted in
         // "finalizing" and the daemon's poll loop re-drives this exact attempt.
@@ -653,12 +666,29 @@ public sealed class RemoteTaskRunner
         }
         try
         {
+            if (containerAttempt)
+            {
+                if (authority is null)
+                    throw new InvalidDataException("Container recovery requires fenced Task Server authority.");
+                using var observation = CancellationTokenSource.CreateLinkedTokenSource(stopRun.Token, daemonShutdown);
+                await authority.WaitForConfirmedAsync(observation.Token);
+                await WorkContainerExecutor.RecoverPendingResultAsync(_options.StateDir, containerOwner, slot.BaseSha,
+                    observation.Token, authority.WaitForConfirmedAsync, () => _client.CreatePersistedGitCredentialSource(slot));
+                if (!containerSpool.IsExported)
+                {
+                    missingContainerResult = true;
+                    throw new DetachedWorkerLostException(WorkContainerResultSpool.MissingResultReason);
+                }
+            }
             artifactLimits = await _client.GetArtifactTransferLimitsAsync(taskKey, stopRun.Token);
             _log(
                 $"result-artifact-budget task={taskKey} "
                 + $"fileBytes={artifactLimits.TransferFileLimitBytes} totalBytes={artifactLimits.MaxTotalBytes} "
                 + $"requestBytes={artifactLimits.MaxRequestBodyBytes}");
-            var execution = reattach
+            var exported = containerSpool.ReadExport();
+            var execution = exported is not null
+                ? await ImportContainerResultAsync(slot, workspace, exported, outbox, authority, shipper, stopRun.Token)
+                : reattach
                 ? await AwaitDetachedAsync(
                     slot,
                     workspace,
@@ -860,7 +890,8 @@ public sealed class RemoteTaskRunner
             // evidence. Transfer faults remain non-fatal for the code handoff.
             if (!legacyAlreadySettled)
                 await TransferResultsSafeAsync(taskKey, lease, artifactPlan, shipper, outbox, teardown.ResultSha,
-                    requirePartialAcknowledgement: outbox is null);
+                    requirePartialAcknowledgement: outbox is null || exported is not null,
+                    requireTransferAcknowledgement: exported is not null);
 
             if (outbox is not null)
             {
@@ -926,6 +957,8 @@ public sealed class RemoteTaskRunner
                     currentSlot);
             }
             handedBack = true;
+            if (outbox?.Snapshot.FinalHandoffState != "artifact-replay")
+                containerSpool.Acknowledge();
             _log(
                 $"task '{taskKey}' handed back to the local board: {outcome.Kind}"
                 + (finalizationRetries > 0
@@ -1086,7 +1119,7 @@ public sealed class RemoteTaskRunner
             return 3;
         }
         catch (Exception ex) when (
-            heartbeat.StopRequest is null
+            heartbeat.StopRequest is null && !heartbeat.LeaseLost && !daemonShutdown.IsCancellationRequested
             && (RemoteRunnerDaemon.IsTransientServerFault(ex) || securedTeardown is not null || reattach)
             && _state.LoadAll().Any(item => item.AttemptId == slot.AttemptId
                 && (item.PendingCompletion is not null || FinalizationRetryPolicy.CanDefer(
@@ -1100,6 +1133,7 @@ public sealed class RemoteTaskRunner
         catch (OperationCanceledException) when (
             heartbeat.StopRequest is not null && !heartbeat.LeaseLost)
         {
+            await DiscardContainerAsync(CancellationToken.None);
             // An operator stop is the one cancellation this runner still owns
             // the lease for, so it ends the attempt itself: kill the worker's
             // process tree, salvage what the agent already wrote, and hand back
@@ -1152,7 +1186,7 @@ public sealed class RemoteTaskRunner
             }
             return 0;
         }
-        catch (OperationCanceledException) when (heartbeat.LeaseLost)
+        catch (Exception ex) when (heartbeat.LeaseLost && (ex is OperationCanceledException || containerAttempt))
         {
             var phase = authority?.Snapshot.Detail?.Contains(
                 "deadline exhausted",
@@ -1166,6 +1200,7 @@ public sealed class RemoteTaskRunner
                                      StringComparison.Ordinal))
                              ?? slot;
             _state.Save(latestSlot with { Phase = phase });
+            await DiscardContainerAsync(CancellationToken.None);
             if (outbox is not null
                 && !outbox.Items.Any(item => item.Kind == "terminal"))
             {
@@ -1189,7 +1224,7 @@ public sealed class RemoteTaskRunner
         {
             stopRun.Cancel();
             await SafeAwait(heartbeatTask);
-            if (!handedBack && !finalizationDeferred
+            if (!handedBack && !finalizationDeferred && !missingContainerResult
                 && _state.LoadAll().FirstOrDefault(item => item.AttemptId == slot.AttemptId) is { } pendingSlot
                 && HasTerminalDelivery(pendingSlot))
             {
@@ -1282,7 +1317,7 @@ public sealed class RemoteTaskRunner
             // Completion is fenced by the live lease, so release only after the
             // normal or fail-closed handoff has finished.
             if (!daemonHandedOff && !finalizationDeferred && !workspace.HasUnretainedResultPushReceipt
-                && (outbox is null || handedBack))
+                && (outbox is null || handedBack || missingContainerResult))
             {
                 if (slot.PhysicalGrant is not null)
                 {
@@ -1296,13 +1331,19 @@ public sealed class RemoteTaskRunner
                             ? LostWorkerRecoveryPolicy.ReleaseOutcome
                             : "runner-process-missing"),
                         lostWorker,
-                        infrastructureFailureDetail)
+                        missingContainerResult ? WorkContainerResultSpool.MissingResultReason : infrastructureFailureDetail)
                     : await ReleaseAsync(lease, CancellationToken.None);
                 if (released)
                 {
                     if (infrastructureFailureCode is not null)
                         outbox?.RecordHandoffState("abandoned-prelaunch");
                     _state.Delete(slot);
+                }
+                else if (missingContainerResult)
+                {
+                    var latest = _state.LoadAll().FirstOrDefault(item => item.AttemptId == slot.AttemptId) ?? slot;
+                    DeferFinalization(latest, securedTeardown,
+                        new InvalidOperationException("Lost container release has no acknowledgement."));
                 }
             }
         }
@@ -1316,7 +1357,7 @@ public sealed class RemoteTaskRunner
             var latest = _state.LoadAll().FirstOrDefault(item =>
                 string.Equals(item.AttemptId, slot.AttemptId, StringComparison.Ordinal)) ?? slot;
             if (!FinalizationRetryPolicy.CanDefer(latest.FinalizationStage,
-                    DurableAgentProcess.InspectForReattach(latest).Result is not null))
+                    HasTerminalDelivery(latest)))
                 return false;
 
             finalizationDeferred = true;
@@ -1353,7 +1394,8 @@ public sealed class RemoteTaskRunner
             : new WorkContainerGrant(await _client.GetHostAllocationVersionAsync(_options.Hostname, ct),
                 _client.AcknowledgedWorkAllocationVersion, WorkContainerShadow.ProvisionalGrantHalfCores);
         var receipt = await RunClaimedGitReadAsync(slot, workspace.RepositoryUrl, workspace.BaseSha, settings,
-            new CliWorkContainerRuntime(settings.Runtime, launcher), image, grant, ct);
+            new CliWorkContainerRuntime(settings.Runtime, launcher), image, grant, ct,
+            sourceLineage: workspace.ContainerSourceLineage(), prepareProject: true);
         ct.ThrowIfCancellationRequested();
         if (receipt.Outcome != "succeeded" || !receipt.ShaVerified || !receipt.CleanupVerified
             || receipt.SecretDeletionStatus != "container-tmpfs-removed")
@@ -1363,7 +1405,7 @@ public sealed class RemoteTaskRunner
     internal Task<WorkContainerReceipt> RunClaimedGitReadAsync(PersistedRunnerSlot slot,
         string? repositoryUrl, string? exactSha, WorkContainerSettings settings, IWorkContainerRuntime runtime,
         string image, WorkContainerGrant grant, CancellationToken ct, Func<HostMemory>? readMemory = null,
-        TimeProvider? clock = null)
+        TimeProvider? clock = null, WorkContainerSourceLineage? sourceLineage = null, bool prepareProject = false)
     {
         if (_options.Role != "coding" || slot.Lease.Hostname != _options.Hostname
             || GitHubRepositoryName.TryParse(repositoryUrl) is not { } repository || exactSha is null)
@@ -1373,7 +1415,11 @@ public sealed class RemoteTaskRunner
         var attempt = new WorkContainerAttempt(_options.Hostname, _options.Role, slot.AttemptId,
             slot.Lease.LeaseId, slot.Lease.FencingToken,
             slot.Lease.AuthorityEpoch > 0 ? slot.Lease.AuthorityEpoch : slot.Lease.FencingToken,
-            RepositoryIdentityContract.FromUrl(repository.CloneUrl)!, repository.CloneUrl, exactSha, ["/bin/true"]);
+            RepositoryIdentityContract.FromUrl(repository.CloneUrl)!, repository.CloneUrl, exactSha, ["/bin/true"])
+        {
+            SourceLineage = sourceLineage,
+            PrepareProject = prepareProject,
+        };
         return new WorkContainerExecutor(runtime, settings, readMemory, clock, _log,
             _client.CreateClaimGitCredentialSource(slot)).RunAsync(attempt, image, grant, ct);
     }
@@ -1719,7 +1765,7 @@ public sealed class RemoteTaskRunner
                 // `--no-restore` build resolves against a package folder the
                 // prepare restore never wrote to (TE-52).
                 environment: launchEnvironment,
-                log: _log, modelCallCapture: ModelCallCapture(slot), physicalGrant: slot.PhysicalGrant, preparedCgroup: cgroup);
+                log: _log, modelCallCapture: ModelCallCapture(slot, needsConflictEdits || hasSavedResolution), physicalGrant: slot.PhysicalGrant, preparedCgroup: cgroup);
         }
         catch (Exception ex)
         {
@@ -1800,6 +1846,49 @@ public sealed class RemoteTaskRunner
             return result;
         }
         finally { receiptDirectory.Delete(recursive: true); }
+    }
+
+    private async Task<RemoteExecutionResult> ImportContainerResultAsync(
+        PersistedRunnerSlot slot, GitWorkspace workspace, WorkContainerResultSpool.Export exported,
+        DurableRunOutbox? outbox, DurableLeaseAuthority? authority, LogShipper shipper, CancellationToken ct)
+    {
+        if (outbox is null || authority is null || exported.Input.Owner != WorkResultOwner.From(slot)
+            || exported.Input.InputSha != slot.BaseSha
+            || exported.Input.SourceLineage is not { } lineage || lineage.WorkBranch != workspace.WorkBranch
+            || lineage.IntegrationRef != workspace.IntegrationBranchRef
+            || exported.Input.RepositoryKey != RepositoryIdentityContract.FromUrl(workspace.RepositoryUrl))
+            throw new InvalidDataException("Container result does not match the durable coding claim.");
+        await authority.WaitForConfirmedAsync(ct);
+        var payload = exported.Payload;
+        var result = payload.Coding!;
+        _state.Save(slot with
+        {
+            Phase = FinalizationRetryPolicy.Phase,
+            FinalizationStage = FinalizationRetryPolicy.ResultReadyStage,
+        });
+        if (slot.Finalization?.Teardown is null)
+            await workspace.ImportContainerChangesAsync(payload, ct);
+
+        var results = ResultsDir(slot.TaskKey);
+        if (Directory.Exists(results)) Directory.Delete(results, recursive: true);
+        Directory.CreateDirectory(results);
+        foreach (var item in payload.Files)
+        {
+            var path = Path.Combine(results, item.Path);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            await File.WriteAllBytesAsync(path, item.Content, ct);
+        }
+        var execution = result.TimedOut
+            ? ClassifyTimedOutResult(slot.Lease, workspace, result, 0)
+            : ClassifyProcessResult(slot.Lease, workspace, ProcessResultFrom(result), result.LaunchFailed, 0,
+                CliSelection.Resolve(_options, slot.RunSpec));
+        outbox.Enqueue("run-context", JsonSerializer.Serialize(new DurableRunContextPayload(
+            slot.ProjectId ?? throw new InvalidDataException("Container result has no repository identity."),
+            workspace.RepositoryUrl, slot.DefaultBranch, slot.BaseSha!, slot.RunSpec?.TaskTitle), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        outbox.Enqueue("terminal", JsonSerializer.Serialize(new DurableTerminalPayload(
+            execution.Decision.Outcome.ToString(), execution.Outcome.Reason), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+        shipper.Add("system", $"[runner] imported container result tree={payload.OutputTree} typedOutcome={execution.Decision.Outcome}");
+        return execution;
     }
 
     private async Task<RemoteExecutionResult> AwaitDetachedAsync(
@@ -1960,7 +2049,10 @@ public sealed class RemoteTaskRunner
                             && RunnerModelAcceptanceProbe.IsModelRejection(processResult, invocation.Model))
                         {
                             RunnerModelAcceptanceProbe.Shared.RecordRejection(invocation.CliType, invocation.Model,
-                                RunnerModelAcceptanceProbe.IsAccountRestriction(processResult, invocation.Model));
+                                RunnerModelAcceptanceProbe.IsAccountRestriction(processResult, invocation.Model),
+                                RunnerModelAcceptanceProbe.ProbeDetail(processResult, invocation.Model,
+                                    ProviderAccessClassifier.ClassifyRun(processResult.ExitCode,
+                                        processResult.StdOut, processResult.StdErr)));
                             var recorded = await _client.PostModelSelectionEventAsync(new
                             {
                                 id = TaskServerClient.NewModelSelectionId(), at = DateTimeOffset.UtcNow,
@@ -2032,7 +2124,9 @@ public sealed class RemoteTaskRunner
                             // own worker specification.
                             environment: previousSpec?.Environment,
                             statusGuardDirectory: previousSpec?.StatusGuardDirectory,
-                            log: _log, modelCallCapture: ModelCallCapture(resumeSlot), physicalGrant: resumeSlot.PhysicalGrant);
+                            log: _log, modelCallCapture: ModelCallCapture(resumeSlot,
+                                previousSpec?.ModelCallCapture?.ConflictResolution == true, technicalRetry: true),
+                            physicalGrant: resumeSlot.PhysicalGrant);
                         resumeSlot = _state.Save(resumeSlot with
                         {
                             ProcessId = resumed.ProcessId,
@@ -2141,7 +2235,8 @@ public sealed class RemoteTaskRunner
                            StringComparison.Ordinal))
                    ?? originalSlot;
         var observation = DurableAgentProcess.InspectForReattach(slot);
-        if (!observation.IsLive && observation.Result is null) return false;
+        var container = WorkContainerResultSpool.For(slot).OwnsAttempt;
+        if (!observation.IsLive && observation.Result is null && !container) return false;
 
         try
         {
@@ -2155,7 +2250,7 @@ public sealed class RemoteTaskRunner
                     slot.Lease.AttemptId,
                     slot.Lease.AuthorityEpoch,
                     $"coding-handoff:{slot.AttemptId}:{Guid.NewGuid():N}"),
-                CancellationToken.None);
+                CancellationToken.None, exactContainerAuthority: container);
             if (!renewed.Granted || renewed.Lease is null)
             {
                 throw new InvalidOperationException(
@@ -2351,7 +2446,8 @@ public sealed class RemoteTaskRunner
         LogShipper shipper,
         DurableRunOutbox? outbox,
         string? resultSha,
-        bool requirePartialAcknowledgement = false)
+        bool requirePartialAcknowledgement = false,
+        bool requireTransferAcknowledgement = false)
     {
         if (plan is null) return;
         var issues = plan.Skipped.ToList();
@@ -2447,6 +2543,7 @@ public sealed class RemoteTaskRunner
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            if (requireTransferAcknowledgement) throw;
             _log($"artifact result-document finalization was non-fatal task={taskKey}: {OneLine(ex.Message)}");
         }
 
@@ -2479,6 +2576,8 @@ public sealed class RemoteTaskRunner
         {
             outbox?.RecordHandoffState("artifact-replay");
             _log($"artifact transfer remains partial task={taskKey} attempt={lease.AttemptId}");
+            if (requireTransferAcknowledgement)
+                throw new IOException("Container artifact upload is awaiting fenced acknowledgement.");
         }
         else if (outbox?.Snapshot.FinalHandoffState == "artifact-replay")
         {

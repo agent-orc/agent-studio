@@ -70,7 +70,11 @@ public sealed record AuthorCheckSnapshot(
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AuthorCheckSubmission(
     AuthorCheckParent Parent, Guid RequestId, string Name, AuthorCheckSnapshot Snapshot,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckSelection? Selection = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckSelection? Selection = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReplacesLocal = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckCommandEvidence? CommandEvidence = null);
+
+public sealed record AuthorCheckCommandEvidence(HostBinaryIdentity Binary, string? HelperSha256 = null);
 
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record AuthorCheckTestClass(string FullyQualifiedName);
@@ -87,7 +91,11 @@ public sealed record AuthorCheckProfile(
     string RepositoryId, string Base, string Solution, string Image, int TimeoutSeconds, int HalfCores, int MemoryMiB,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? PlanRevision = null,
     [property: JsonPropertyName("plan"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    AuthorCheckTypedPlan? TypedPlan = null);
+    AuthorCheckTypedPlan? TypedPlan = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CommandCapability { get; init; }
+}
 
 public sealed record AuthorCheckPlanStep(string Id, string Command, string? TestProject = null, string? TestFilter = null);
 
@@ -130,7 +138,8 @@ public static class AuthorCheckPlanEvidence
 
 public sealed record AuthorCheckWork(
     AuthorCheckSnapshot Snapshot, AuthorCheckProfile Profile, string PlanDigest, DateTime DeadlineUtc,
-    DateTime? ExecutionDeadlineUtc = null, AuthorCheckPlan? Plan = null);
+    DateTime? ExecutionDeadlineUtc = null, AuthorCheckPlan? Plan = null,
+    bool RecordExecutionBinary = false);
 
 public sealed record AuthorCheckReceipt(
     string CheckId, string Status, string Tree, string PlanDigest, int InputBytes,
@@ -139,15 +148,32 @@ public sealed record AuthorCheckReceipt(
     IReadOnlyList<string>? Diagnostics = null, string? Reason = null, bool LogRedacted = false,
     string? Name = null, string? RunId = null, string? ProfileDigest = null, int? TimeoutSeconds = null,
     AuthorCheckTestClass? TestClass = null, IReadOnlyList<AuthorCheckStepResult>? Steps = null,
-    string? ParentRunId = null, long? ParentFence = null, string? RepositoryId = null, string? Commit = null)
+    string? ParentRunId = null, long? ParentFence = null, string? RepositoryId = null, string? Commit = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckWorkerTiming? WorkerTiming = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SubmissionDisposition = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReplacedLocal = false,
+    AuthorCheckCommandEvidence? CommandEvidence = null, HostBinaryIdentity? ExecutionBinary = null)
 {
     public string Purpose => "advisory";
 }
 
 public sealed record AuthorCheckSettlement(
     PostWorkAuthority Authority, string Status, int? ExitCode, long ElapsedMs,
-    byte[] Log, long OmittedLogBytes, bool LogRedacted, IReadOnlyList<AuthorCheckStepResult>? Steps = null);
+    byte[] Log, long OmittedLogBytes, bool LogRedacted, IReadOnlyList<AuthorCheckStepResult>? Steps = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckWorkerTiming? WorkerTiming = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HostBinaryIdentity? ExecutionBinary = null);
+
+public sealed record AuthorCheckWorkerTiming(long? DownloadMs, long? MaterializationMs, long? WorkloadCpuMicroseconds = null);
 
 public sealed record AuthorCheckSourceGrant(PostWorkAuthority Authority, string Grant);
 
 public sealed record AuthorCheckProtectedWork(string HostId, int Active, int Queued, int? BridgeSlots = null);
+
+public sealed record AuthorCheckRouteRequest(AuthorCheckParent Parent, string Name, Guid RequestId, string DefinitionDigest,
+    string? CacheBand, bool LocalOnly, Guid? RetryRequestId = null);
+
+public sealed record AuthorCheckRoute(string Reason, AuthorCheckProfile? Profile = null, AuthorCheckPlan? LocalPlan = null);
+
+public sealed record AuthorCheckTimingPair(
+    DateTime ObservedAt, string PlanDigest, string ProfileDigest, string SourceLoadBand, string DestinationLoadBand,
+    string CacheBand, string Tree, long LocalMs, long RemoteMs, double LocalCpuSeconds, double RemoteCpuSeconds);

@@ -375,6 +375,10 @@ public sealed partial class TaskServerStore
             if (await ReadUnclaimedMechanicalDeltaAsync(connection, transaction, taskId, ct) is not null)
                 await ClaimMechanicalDeltaAsync(connection, transaction, taskId, createdRunId, ct);
             await BindPermitContinuationAsync(connection, transaction, taskId, createdRunId, fence, ct);
+            await SaveCodingModelCallTriggerAsync(connection, transaction, createdRunId,
+                await ReadRunFollowUpAsync(connection, transaction, taskId, createdRunId, ct),
+                await ReadClaimedMechanicalDeltaAsync(connection, transaction, taskId, createdRunId, ct), ct,
+                await ReadPreviousSessionAsync(connection, transaction, taskId, ct));
             if (selectedRoute is not null)
                 await RecordClaimModelSelectionAsync(connection, transaction, createdRunId, taskId, fence, request.RunnerId,
                     request.HostId, selectedRoute, ct);

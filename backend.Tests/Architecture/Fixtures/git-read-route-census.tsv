@@ -176,6 +176,9 @@
 /api/personas/installation/assignments/	free	-	-	-
 /api/personas/installation/duties/{duty}	free	-	-	-
 /api/personas/installation/model-watch/	free	-	-	-
+/api/personas/installation/team/	free	-	-	-
+/api/personas/installation/team/{role}	free	-	-	-
+/api/personas/installation/team/{role}/receipt	free	-	-	-
 /api/pickup-holds	free	-	-	-
 /api/pipeline/acceptance-rail	free	-	-	-
 /api/pipeline/accepted-integration-alert	free	-	-	-
@@ -535,9 +538,11 @@
 /api/watcher/cases	free	-	-	-
 /api/watcher/interventions	free	-	-	-
 /api/watcher/proposals	free	-	-	-
+/api/watcher/queue-evidence	free	-	-	-
 /api/watcher/stalls	free	-	-	-
 /api/watcher/status	free	-	-	-
 /api/workbenches	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/workspace/model-calls/reports	free	-	-	-
 /api/workspace/screenshots	free	-	-	-
 /api/workspace/summary	reachable	gap	Registry and diagnostics	Repository facts from the Git fact store
 /api/workspace/tokens/analysis	free	-	-	-

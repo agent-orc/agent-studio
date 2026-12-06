@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting.RuntimeAssets;
 using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Formats.Tar;
@@ -27,7 +28,10 @@ public record GitStatusResult(
     bool IsWorktree = false);
 
 public record GitCommitResult(bool Success, string? Sha, string? Error, CommitGateResult? Gate = null);
-public record GitPushResult(bool Success, string Sha, string Status, string? Error);
+public record GitPushResult(bool Success, string Sha, string Status, string? Error)
+{
+    public string? RuntimeCompatibilityReceipt { get; init; }
+}
 public record GitDiffLookupResult(bool Success, string Diff, string? Error);
 public record GitWorkerCommitCleanupResult(bool Success, string Status, string? Error);
 
@@ -55,6 +59,8 @@ public record IntegrationBranchSyncResult(
     string? Error = null,
     IReadOnlyList<LaneCommitClassification>? LaneCommits = null)
 {
+    internal bool GitTimedOut { get; init; }
+
     public bool Success => Outcome is not (
         IntegrationBranchSyncOutcome.Diverged
         or IntegrationBranchSyncOutcome.Error);
@@ -750,7 +756,8 @@ public partial class GitService
         IEnumerable<ICommitCandidateScanner>? commitCandidateScanners = null,
         ProjectSettingsService? projectSettings = null,
         GitRefLockJanitor? lockJanitor = null,
-        CliOneShotRegistry? oneShotRegistry = null, AgentStudio.Dispatch.DispatchStore? dispatchStore = null)
+        CliOneShotRegistry? oneShotRegistry = null, AgentStudio.Dispatch.DispatchStore? dispatchStore = null,
+        RuntimeAssetPublication? runtimeAssetPublication = null)
     {
         _logger = logger;
         _scanner = scanner;
@@ -764,6 +771,8 @@ public partial class GitService
         _projectSettings = projectSettings;
         _lockJanitor = lockJanitor;
         _studioCommitIdentity = StudioCommitIdentity.From(config);
+        _runtimeAssetPublication = runtimeAssetPublication ?? new RuntimeAssetPublication(null, string.Empty,
+            _ => throw new InvalidDataException("The deployed reader cohort is unavailable."), typeof(GitService).Assembly);
         // Give the ambient git-spawn telemetry a logger for out-of-scope
         // slow-spawn warnings (the per-request rollup uses its own logger).
         GitProcessTelemetry.Logger ??= logger;
@@ -3741,9 +3750,8 @@ public partial class GitService
     /// one pushes a completed task's commit SHA to a target branch; this one
     /// pushes the local integration branch ref by name after
     /// <see cref="MergeBranchIntoIntegration"/> has folded the task branch into
-    /// it. Never force-pushes: a diverged remote is reported
-    /// <c>remote-rejected</c> (the caller surfaces it, git leaves the remote
-    /// untouched). Status values mirror <see cref="PushShaAsync"/>:
+    /// it. Only verified fast-forwards are eligible for the exact-target lease.
+    /// A diverged remote returns <c>remote-rejected</c>. Status values mirror <see cref="PushShaAsync"/>:
     /// <c>pushed</c> / <c>already-remote</c> / <c>remote-rejected</c> /
     /// <c>failed</c>, plus <c>no-remote</c> (no <c>origin</c> configured -
     /// a local-only project, treated as a benign skip, not a failure) and
@@ -3843,32 +3851,34 @@ public partial class GitService
         if (candidateParent is not null && fetchCode != 0)
             return Task.FromResult(new GitPushResult(false, sha, "failed", fetchErr.Trim()));
 
-        var (remoteTip, remoteErr, remoteCode) = RunGitArgs(repoRoot, "rev-parse", "--verify", $"origin/{branch}");
-        if (remoteCode == 0)
-        {
-            var (_, ancestorErr, ancestorCode) = RunGitArgs(repoRoot, "merge-base", "--is-ancestor", sha, $"origin/{branch}");
-            if (ancestorCode == 0)
-                return ConfirmPublication("already-remote");
-            if (ancestorCode != 1)
-                _logger.LogInformation("Integration-branch push ancestor check for {Branch} returned {Code}: {Error}", branch, ancestorCode, ancestorErr.Trim());
-        }
-        else
-        {
-            _logger.LogInformation("Integration-branch push did not find origin/{Branch} before pushing: {Error}", branch, remoteErr.Trim());
-        }
+        var refName = $"refs/heads/{branch}";
+        var (remote, lookupError, lookupCode) = RunGitArgs(repoRoot, ct, "ls-remote", "--heads", "origin", refName);
+        if (lookupCode != 0)
+            return Task.FromResult(new GitPushResult(false, sha, ct.IsCancellationRequested ? "cancelled" : "failed",
+                lookupError.Trim()));
+        var target = string.IsNullOrWhiteSpace(remote) ? null : remote.Split('\t')[0].Trim();
+        if (target is not null && IsAncestor(repoRoot, sha, target))
+            return ConfirmPublication("already-remote");
+        if (target is not null && !IsAncestor(repoRoot, target, sha))
+            return Task.FromResult(new GitPushResult(false, sha, "remote-rejected",
+                "The candidate does not descend from the remote integration tip."));
 
-        if (candidateParent is not null && (remoteCode != 0
-            || !string.Equals(remoteTip.Trim(), candidateParent, StringComparison.OrdinalIgnoreCase)))
+        if (candidateParent is not null
+            && !string.Equals(target, candidateParent, StringComparison.OrdinalIgnoreCase))
         {
             return Task.FromResult(new GitPushResult(false, sha, "candidate-base-moved",
                 "The published branch no longer matches the stacked candidate's first parent."));
         }
 
-        // Non-force push of the exact object resolved above (the gate-approved
-        // merge result, or the branch tip when no approval SHA was handed in). A
-        // non-fast-forward (diverged remote) is reported, never overwritten.
+        var compatibility = VerifyRuntimeAssetPublicationAsync(repoRoot, branch, target, sha, ct)
+            .GetAwaiter().GetResult();
+        if (!compatibility.Allowed)
+            return Task.FromResult(new GitPushResult(false, sha, compatibility.Status, compatibility.Detail));
+
+        // An explicit lease is a compare-and-swap on the target used by the receipt.
+        // An ancestry check above ensures this remains a fast-forward.
         var (pushOut, pushErr, pushCode) = RunGitArgs(
-            repoRoot, ct, "push", "origin", $"{sha}:refs/heads/{branch}");
+            repoRoot, ct, "push", $"--force-with-lease={refName}:{target}", "origin", $"{sha}:{refName}");
         if (pushCode == 0)
         {
             // A push by object ID does not advance origin/<branch> in every Git
@@ -3888,13 +3898,14 @@ public partial class GitService
                         $"Origin accepted the integration push, but origin/{branch} could not be refreshed: {fetchAfterPushError.Trim()}"));
                 }
             }
-            return ConfirmPublication("pushed");
+            return ConfirmPublication("pushed", compatibility.Receipt);
         }
         if (ct.IsCancellationRequested)
             return Task.FromResult(new GitPushResult(false, sha, "cancelled", pushErr.Trim()));
 
         var err = string.IsNullOrWhiteSpace(pushErr) ? pushOut.Trim() : pushErr.Trim();
         var status = err.Contains("non-fast-forward", StringComparison.OrdinalIgnoreCase)
+            || err.Contains("stale info", StringComparison.OrdinalIgnoreCase)
             || err.Contains("fetch first", StringComparison.OrdinalIgnoreCase)
             || err.Contains("rejected", StringComparison.OrdinalIgnoreCase)
                 ? "remote-rejected"
@@ -3912,13 +3923,17 @@ public partial class GitService
         }
         return Task.FromResult(new GitPushResult(false, sha, status, err));
 
-        Task<GitPushResult> ConfirmPublication(string pushStatus)
+        Task<GitPushResult> ConfirmPublication(string pushStatus,
+            string? receipt = null)
         {
             // Origin is authoritative if this best-effort lane update is
             // interrupted. Normal lane synchronization advances it on replay.
             if (candidateParent is not null)
                 UpdateLaneRef(repoRoot, branch, sha, candidateParent);
-            return Task.FromResult(new GitPushResult(true, sha, pushStatus, null));
+            return Task.FromResult(new GitPushResult(true, sha, pushStatus, null)
+            {
+                RuntimeCompatibilityReceipt = receipt,
+            });
         }
     }
 
@@ -4426,6 +4441,18 @@ public partial class GitService
         string revision,
         IReadOnlyList<string> paths)
     {
+        return ReadFilesAtRevision(repoRoot, revision, paths, DecodeRevisionText);
+    }
+
+    internal RevisionFiles ReadFileDigestsAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths)
+        => ReadFilesAtRevision(repoRoot, revision, paths,
+            bytes => Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(bytes)));
+
+    private delegate string RevisionBlobProjection(ReadOnlySpan<byte> bytes);
+
+    private RevisionFiles ReadFilesAtRevision(string repoRoot, string revision, IReadOnlyList<string> paths,
+        RevisionBlobProjection project)
+    {
         if (string.IsNullOrWhiteSpace(repoRoot) || !Directory.Exists(repoRoot))
             return RevisionFiles.Failed("repository path is missing");
         if (!ReviewSubjectStore.IsValidResultSha(revision))
@@ -4461,7 +4488,7 @@ public partial class GitService
                 : result.StandardError.Trim());
         if (result.OutputTruncated)
             return RevisionFiles.Failed($"output exceeds the cap of {MaxRevisionFileReadBytes} bytes");
-        return ParseCatFileBatch(result.StandardOutput, paths);
+        return ParseCatFileBatch(result.StandardOutput, paths, project);
     }
 
     /// <summary>
@@ -4469,7 +4496,8 @@ public partial class GitService
     /// header (<c>&lt;oid&gt; &lt;type&gt; &lt;size&gt;</c>, then exactly that many content
     /// bytes and a newline) rather than from a decoded string.
     /// </summary>
-    internal static RevisionFiles ParseCatFileBatch(byte[] output, IReadOnlyList<string> paths)
+    private static RevisionFiles ParseCatFileBatch(byte[] output, IReadOnlyList<string> paths,
+        RevisionBlobProjection project)
     {
         var files = new Dictionary<string, string?>(StringComparer.Ordinal);
         var offset = 0;
@@ -4492,13 +4520,14 @@ public partial class GitService
                 return RevisionFiles.Failed($"{path} is a {parts[1]}, not a file");
             if (size > output.Length - offset - 1 || output[offset + (int)size] != (byte)'\n')
                 return RevisionFiles.Failed($"cat-file output for {path} is shorter than its header");
-            var content = output.AsSpan(offset, (int)size);
-            if (content.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF])) content = content[3..];
-            files[path] = Encoding.UTF8.GetString(content);
+            files[path] = project(output.AsSpan(offset, (int)size));
             offset += (int)size + 1;
         }
         return new RevisionFiles(files);
     }
+
+    private static string DecodeRevisionText(ReadOnlySpan<byte> bytes)
+        => Encoding.UTF8.GetString(bytes.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF]) ? bytes[3..] : bytes);
 
     /// <summary>
     /// Find the merge that first brought a contained delivery onto the target's
@@ -5409,7 +5438,7 @@ public partial class GitService
 
         var deliveryRef = $"refs/remotes/origin/{branch}";
         var fetchDelivery = $"+refs/heads/{branch}:{deliveryRef}";
-        var (_, deliveryError, deliveryCode) = FetchWithCatchUpBudget(
+        var (deliveryCode, _, deliveryError, _) = FetchWithCatchUpBudget(
             repoRoot, cancellationToken, "fetch", "--no-tags", "origin", fetchDelivery);
         if (deliveryCode != 0)
             return Failed(
@@ -5448,7 +5477,7 @@ public partial class GitService
                         ?? TaskIntegrationBranch.NormalizeRef("main");
                     var integrationName = TaskIntegrationBranch.Name(integrationBranch);
                     var integrationRef = $"refs/remotes/origin/{integrationName}";
-                    var (_, _, integrationFetchCode) = FetchWithCatchUpBudget(repoRoot,
+                    var (integrationFetchCode, _, _, _) = FetchWithCatchUpBudget(repoRoot,
                         cancellationToken, "fetch", "--no-tags", "origin",
                         $"+refs/heads/{integrationName}:{integrationRef}");
                     if (integrationFetchCode != 0)
@@ -5721,9 +5750,9 @@ public partial class GitService
         var synchronized = SynchronizeIntegrationBranch(repoRoot, integrationBranch, cancellationToken);
         if (!synchronized.Success)
             return MergeIntoIntegrationResult.Failed(
-                AcceptedIntegrationFailureCodes.ForBranchSync(synchronized.Error),
+                AcceptedIntegrationFailureCodes.ForBranchSync(synchronized),
                 synchronized.Error);
-        return MergeRefIntoIntegration(repoRoot, taskBranch, integrationBranch, mergeSubject);
+        return MergeRefIntoIntegration(repoRoot, taskBranch, integrationBranch, mergeSubject, cancellationToken);
     }
 
     /// <summary>
@@ -5944,7 +5973,7 @@ public partial class GitService
 
         var remoteIntegrationRef = $"refs/remotes/origin/{integrationBranch}";
         var fetchTarget = $"+refs/heads/{integrationBranch}:{remoteIntegrationRef}";
-        var (_, fetchError, fetchCode) = FetchWithCatchUpBudget(
+        var (fetchCode, _, fetchError, fetchFailure) = FetchWithCatchUpBudget(
             repoRoot, cancellationToken, "fetch", "--no-tags", "origin", fetchTarget);
         if (fetchCode != 0)
         {
@@ -5955,7 +5984,10 @@ public partial class GitService
                 integrationBranch,
                 repoRoot,
                 fetchError.Trim());
-            return new(IntegrationBranchSyncOutcome.Error, detail);
+            return new(IntegrationBranchSyncOutcome.Error, detail)
+            {
+                GitTimedOut = fetchFailure == GitProcessFailureKind.TimedOut,
+            };
         }
         return new(IntegrationBranchSyncOutcome.UpToDate);
     }
@@ -6004,7 +6036,7 @@ public partial class GitService
         var synchronized = SynchronizeIntegrationBranch(repoRoot, integrationBranch, cancellationToken);
         if (!synchronized.Success)
             return MergeIntoIntegrationResult.Failed(
-                AcceptedIntegrationFailureCodes.ForBranchSync(synchronized.Error),
+                AcceptedIntegrationFailureCodes.ForBranchSync(synchronized),
                 synchronized.Error);
 
         var fetched = FetchFencedDelivery(repoRoot, deliveryBranch, expectedResultSha, cancellationToken);
@@ -6014,7 +6046,8 @@ public partial class GitService
             repoRoot,
             expectedResultSha,
             integrationBranch,
-            mergeSubject);
+            mergeSubject,
+            cancellationToken);
     }
 
     /// <summary>
@@ -6050,13 +6083,14 @@ public partial class GitService
         var remoteRef = $"refs/remotes/origin/{deliveryBranch}";
         var fetchSource = $"refs/heads/{deliveryBranch}";
         var fetchTarget = $"+{fetchSource}:{remoteRef}";
-        var (_, fetchError, fetchCode) = FetchWithCatchUpBudget(
+        var (fetchCode, _, fetchError, fetchFailure) = FetchWithCatchUpBudget(
             repoRoot, cancellationToken, "fetch", "--no-tags", "origin", fetchTarget);
         if (fetchCode != 0)
         {
-            return MergeIntoIntegrationResult.Of(
-                MergeIntoIntegrationOutcome.NoTaskBranch,
-                error: $"Delivery branch '{deliveryBranch}' could not be fetched from origin: {fetchError.Trim()}");
+            var reason = $"Delivery branch '{deliveryBranch}' could not be fetched from origin: {fetchError.Trim()}";
+            return fetchFailure == GitProcessFailureKind.TimedOut
+                ? MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.GitCommandTimeout, reason)
+                : MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.NoTaskBranch, error: reason);
         }
 
         var (fetchedSha, verifyError, verifyCode) = RunGitArgs(
@@ -6463,6 +6497,13 @@ public partial class GitService
                 $"'{sourceRef}' is not a fast-forward of '{integrationBranch}'.");
         }
 
+        var compatibility = VerifyRuntimeAssetPublicationAsync(repoRoot, integrationBranch, branchTip, sourceSha!,
+            CancellationToken.None).GetAwaiter().GetResult();
+        if (!compatibility.Allowed)
+            return new GitWorktreeResult(false, repoRoot, compatibility.Detail);
+        if (GetRefShaFresh(repoRoot, $"refs/heads/{integrationBranch}") != branchTip)
+            return new GitWorktreeResult(false, repoRoot, "The local integration tip moved before publication.");
+
         if (AdvanceIntegrationBranch(repoRoot, integrationBranch, sourceSha!, branchTip) is { } error)
             return new GitWorktreeResult(false, repoRoot, error);
 
@@ -6676,11 +6717,20 @@ public partial class GitService
         string repoRoot,
         string sourceRef,
         string integrationBranch,
-        string? mergeSubject = null)
+        string? mergeSubject,
+        CancellationToken ct)
     {
         var tipBeforeMerge = GetBranchTip(repoRoot, IntegrationLineAt(repoRoot, integrationBranch));
         var deliveryBeforeMerge = GetBranchTip(repoRoot, sourceRef);
-        var merged = MergeRefIntoIntegrationCore(repoRoot, sourceRef, integrationBranch, mergeSubject);
+        MergeIntoIntegrationResult merged;
+        try
+        {
+            merged = MergeRefIntoIntegrationCore(repoRoot, sourceRef, integrationBranch, mergeSubject, ct);
+        }
+        catch (IntegrationGitTimeoutException ex)
+        {
+            return MergeIntoIntegrationResult.Failed(AcceptedIntegrationFailureCodes.GitCommandTimeout, ex.Message);
+        }
         // Finalize the exact target before a multi-line release flow changes its target again.
         if (IntegrationConflictCapture.Active is { } capture && tipBeforeMerge is not null
             && deliveryBeforeMerge is not null
@@ -6706,6 +6756,7 @@ public partial class GitService
         string sourceRef,
         string integrationBranch,
         string? mergeSubject,
+        CancellationToken ct,
         string? detachedBase = null)
     {
         var integrationLine = detachedBase ?? IntegrationLineAt(repoRoot, integrationBranch);
@@ -6716,10 +6767,13 @@ public partial class GitService
         // with the delivery merge. Integration runs in the Studio-owned
         // worktree, which is reset before every attempt, so this is a safety
         // net rather than a refusal aimed at a person's working copy.
-        if (DirtyTreeRefusal(
-                repoRoot,
-                "Integration working tree has uncommitted changes; refusing to merge.") is { } dirtyRefusal)
-            return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: dirtyRefusal);
+        var status = RunIntegrationGit(repoRoot,
+            ["--no-optional-locks", "status", "--porcelain=v1", "--untracked-files=normal"], ct);
+        if (!status.Success)
+            return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error: status.StandardError.Trim());
+        if (ParsePorcelainStatus(status.StandardOutput) is { Count: > 0 } changed)
+            return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error, error:
+                $"Integration working tree has uncommitted changes; refusing to merge. Dirty files: {string.Join(", ", changed.Keys.OrderBy(path => path, StringComparer.OrdinalIgnoreCase))}.");
 
         if (detachedBase is null && EnterIntegrationHead(repoRoot, integrationBranch) is { } headError)
         {
@@ -6729,9 +6783,6 @@ public partial class GitService
         }
 
         // Idempotent: a re-trigger after a successful merge is a clean no-op.
-        if (IsAncestor(repoRoot, sourceRef, integrationLine))
-            return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.AlreadyMerged);
-
         var integrationTip = GetBranchTip(repoRoot, integrationLine);
         if (string.IsNullOrWhiteSpace(integrationTip))
         {
@@ -6747,24 +6798,28 @@ public partial class GitService
                 error: $"Could not resolve the exact delivery tip of '{sourceRef}'.");
         }
 
+        var contained = RunIntegrationGit(repoRoot, ["merge-base", "--is-ancestor", deliveryTip, integrationTip], ct);
+        if (contained.ExitCode == 0)
+            return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.AlreadyMerged);
+
         using var conflictTarget = IntegrationConflictCapture.Pin(deliveryTip, integrationTip, integrationBranch);
 
         // Merge rounds can put integration commits inside the delivery range.
         // Replay its final tree as one change while the current tip is pinned;
         // commit-by-commit rebase cannot attribute those merge commits.
-        var (mergeBaseRaw, _, mergeBaseCode) = RunGitArgs(
-            repoRoot, "merge-base", sourceRef, integrationTip);
+        var (mergeBaseCode, mergeBaseRaw, _, _) = RunIntegrationGit(
+            repoRoot, ["merge-base", deliveryTip, integrationTip], ct);
         var mergeBase = mergeBaseCode == 0 ? mergeBaseRaw.Trim() : null;
         if (mergeBase is not null)
         {
-            var (merges, mergeCountError, mergeCountCode) = RunGitArgs(repoRoot,
-                "rev-list", "--count", "--merges", $"{mergeBase}..{sourceRef}", RevisionsOnly);
+            var (mergeCountCode, merges, mergeCountError, _) = RunIntegrationGit(repoRoot,
+                ["rev-list", "--count", "--merges", $"{mergeBase}..{deliveryTip}", RevisionsOnly], ct);
             if (mergeCountCode != 0 || !int.TryParse(merges.Trim(), out var mergeCount))
                 return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error,
                     error: $"Could not inspect delivery history: {mergeCountError.Trim()}");
-            if (mergeCount > 0 && !IsAncestor(repoRoot, integrationTip, sourceRef))
+            if (mergeCount > 0 && !string.Equals(mergeBase, integrationTip, StringComparison.OrdinalIgnoreCase))
             {
-                var net = TryMechanicalNetChange(repoRoot, sourceRef, integrationTip, mergeBase);
+                var net = TryMechanicalNetChange(repoRoot, deliveryTip, integrationTip, mergeBase, ct);
                 if (!net.Success)
                 {
                     if (net.FailureKind != MechanicalRebaseFailureKind.Conflict)
@@ -6784,8 +6839,8 @@ public partial class GitService
                         StringComparison.OrdinalIgnoreCase))
                     return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error,
                         error: $"Integration branch '{integrationBranch}' moved during net-change replay.");
-                var (_, fastForwardError, fastForwardCode) = RunGitArgs(
-                    repoRoot, "merge", "--ff-only", net.RebasedTip!);
+                var (fastForwardCode, _, fastForwardError, _) = RunIntegrationMerge(
+                    repoRoot, integrationTip, net.RebasedTip!, ["merge", "--ff-only", net.RebasedTip!], ct);
                 if (fastForwardCode != 0)
                     return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Error,
                         error: $"Net-change candidate could not advance the integration tip: {fastForwardError.Trim()}");
@@ -6797,7 +6852,8 @@ public partial class GitService
         var directMergeArgs = new[] { "-c", "rerere.enabled=false", "merge", "--no-ff" }
             .Concat(mergeSubject is null ? ["--no-edit"] : new[] { "-m", mergeSubject })
             .Append(sourceRef).ToArray();
-        var (directMergeOutput, directMergeError, directMergeCode) = RunGitArgs(repoRoot, directMergeArgs);
+        var (directMergeCode, directMergeOutput, directMergeError, _) = RunIntegrationMerge(
+            repoRoot, integrationTip, deliveryTip, directMergeArgs, ct);
         IReadOnlyList<string> directConflicts = directMergeCode == 0 ? [] : ListUnmergedFiles(repoRoot);
         TryCaptureIntegrationConflict(repoRoot, directConflicts);
         var reportOnlyConflict = directMergeCode != 0
@@ -6847,7 +6903,7 @@ public partial class GitService
                 error: $"Direct merge failed before conflict recovery: {directMergeError.Trim()}");
         }
 
-        var mechanicalMerge = TryMechanicalMerge(repoRoot, sourceRef, mergeSubject);
+        var mechanicalMerge = TryMechanicalMerge(repoRoot, sourceRef, mergeSubject, integrationTip, deliveryTip, ct);
         if (mechanicalMerge.Success)
         {
             _logger.LogInformation(
@@ -6865,7 +6921,7 @@ public partial class GitService
                 MergeIntoIntegrationOutcome.Error,
                 error: mechanicalMerge.Error);
 
-        var recovery = TryMechanicalRebase(repoRoot, sourceRef, integrationTip);
+        var recovery = TryMechanicalRebase(repoRoot, sourceRef, integrationTip, ct);
         if (!recovery.Success)
         {
             if (recovery.FailureKind == MechanicalRebaseFailureKind.Conflict)
@@ -6902,11 +6958,13 @@ public partial class GitService
         }
 
         var netChange = recovery.Outcome == "net-change";
-        var (_, mergeErr, mergeCode) = netChange
-            ? RunGitArgs(repoRoot, "merge", "--ff-only", recovery.RebasedTip!)
+        var finalMergeArgs = netChange
+            ? new[] { "merge", "--ff-only", recovery.RebasedTip! }
             : mergeSubject is null
-                ? RunGitArgs(repoRoot, "-c", "rerere.enabled=false", "merge", "--no-ff", "--no-edit", recovery.RebasedTip!)
-                : RunGitArgs(repoRoot, "-c", "rerere.enabled=false", "merge", "--no-ff", "-m", mergeSubject, recovery.RebasedTip!);
+                ? ["-c", "rerere.enabled=false", "merge", "--no-ff", "--no-edit", recovery.RebasedTip!]
+                : ["-c", "rerere.enabled=false", "merge", "--no-ff", "-m", mergeSubject, recovery.RebasedTip!];
+        var (mergeCode, _, mergeErr, _) = RunIntegrationMerge(
+            repoRoot, integrationTip, recovery.RebasedTip!, finalMergeArgs, ct);
         if (mergeCode != 0)
         {
             var conflicted = ListUnmergedFiles(repoRoot);
@@ -6964,13 +7022,16 @@ public partial class GitService
     private MechanicalMergeAttempt TryMechanicalMerge(
         string repoRoot,
         string sourceRef,
-        string? mergeSubject)
+        string? mergeSubject,
+        string integrationTip,
+        string deliveryTip,
+        CancellationToken ct)
     {
         var mergeArgs = new[] { "-c", "rerere.enabled=true", "-c", "rerere.autoupdate=true",
                 "merge", "--strategy=ort", "--no-ff" }
             .Concat(mergeSubject is null ? ["--no-edit"] : new[] { "-m", mergeSubject })
             .Append(sourceRef).ToArray();
-        var (_, mergeError, mergeCode) = RunGitArgs(repoRoot, mergeArgs);
+        var (mergeCode, _, mergeError, _) = RunIntegrationMerge(repoRoot, integrationTip, deliveryTip, mergeArgs, ct);
         if (mergeCode == 0)
             return MechanicalMergeAttempt.Applied(ReadHeadShaAt(repoRoot)!);
 
@@ -7297,6 +7358,11 @@ public partial class GitService
         if (!string.Equals(remoteBefore, preTipSha, StringComparison.OrdinalIgnoreCase))
             return new GitPushResult(false, testedCandidateSha, "stale-base",
                 lookupCode == 0 ? "Remote integration tip moved before publication." : lookupError.Trim());
+        var compatibility = VerifyRuntimeAssetPublicationAsync(repoRoot, integrationBranch, preTipSha,
+            testedCandidateSha, ct).GetAwaiter().GetResult();
+        if (!compatibility.Allowed)
+            return new GitPushResult(false, testedCandidateSha, compatibility.Status, compatibility.Detail);
+
         // The network lookup can outlive either lease. Check both fences at
         // the last host boundary before the remote ref mutation.
         if (mutationFenceCurrent is not null && !mutationFenceCurrent())
@@ -7316,6 +7382,9 @@ public partial class GitService
         var remoteAfter = verifyCode == 0 ? after.Split('\t')[0].Trim() : null;
         return string.Equals(remoteAfter, testedCandidateSha, StringComparison.OrdinalIgnoreCase)
             ? new GitPushResult(true, testedCandidateSha, "verified", null)
+            {
+                RuntimeCompatibilityReceipt = compatibility.Receipt,
+            }
             : new GitPushResult(false, testedCandidateSha, "integration-unverified", verifyError.Trim());
     }
 
@@ -7364,13 +7433,11 @@ public partial class GitService
     internal MechanicalRebaseAttempt TryMechanicalRebase(
         string repoRoot,
         string sourceRef,
-        string integrationTip)
+        string integrationTip,
+        CancellationToken? integrationCancellation = null)
     {
-        var (mergeBaseRaw, mergeBaseError, mergeBaseCode) = RunGitArgs(
-            repoRoot,
-            "merge-base",
-            sourceRef,
-            integrationTip);
+        var (mergeBaseRaw, mergeBaseError, mergeBaseCode) = RunMechanicalReplayGit(
+            repoRoot, ["merge-base", sourceRef, integrationTip], integrationCancellation);
         if (mergeBaseCode != 0 || string.IsNullOrWhiteSpace(mergeBaseRaw))
         {
             return MechanicalRebaseAttempt.Failed(
@@ -7394,7 +7461,7 @@ public partial class GitService
         }
         if (mergeCommitCount > 0)
         {
-            return TryMechanicalNetChange(repoRoot, sourceRef, integrationTip, mergeBase);
+            return TryMechanicalNetChange(repoRoot, sourceRef, integrationTip, mergeBase, integrationCancellation);
         }
 
         var originalCommits = ReadFirstParentRange(
@@ -7520,22 +7587,25 @@ public partial class GitService
     /// Every delivery commit absent from the tip maps to the one published SHA.
     /// </summary>
     private MechanicalRebaseAttempt TryMechanicalNetChange(
-        string repoRoot, string sourceRef, string integrationTip, string mergeBase)
+        string repoRoot, string sourceRef, string integrationTip, string mergeBase, CancellationToken? integrationCancellation)
     {
-        var sourceSha = GetBranchTip(repoRoot, sourceRef);
+        (string Out, string Err, int Code) Run(string[] args, string? stdin = null, IReadOnlyDictionary<string, string?>? env = null)
+            => RunMechanicalReplayGit(repoRoot, args, integrationCancellation, stdin, env);
+
+        var sourceSha = ReviewSubjectStore.IsValidResultSha(sourceRef) ? sourceRef : GetBranchTip(repoRoot, sourceRef);
         if (!ReviewSubjectStore.IsValidResultSha(sourceSha))
             return MechanicalRebaseAttempt.Failed("Net-change replay could not resolve the source delivery commit.");
-        var (range, rangeError, rangeCode) = RunGitArgs(
-            repoRoot, "rev-list", "--reverse", $"{integrationTip}..{sourceSha}", RevisionsOnly);
+        var (range, rangeError, rangeCode) = Run(
+            ["rev-list", "--reverse", $"{integrationTip}..{sourceSha}", RevisionsOnly]);
         if (rangeCode != 0)
             return MechanicalRebaseAttempt.Failed($"Net-change replay could not enumerate delivery commits: {rangeError.Trim()}");
         var originals = range.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
         if (originals.Length == 0)
             return MechanicalRebaseAttempt.Failed("Net-change replay found no delivery commits to attribute.");
 
-        var (merged, mergeError, mergeCode) = RunGitArgs(repoRoot,
-            "merge-tree", "--write-tree", "--name-only", "--no-messages", "-z",
-            "--merge-base=" + mergeBase, integrationTip, sourceSha);
+        var (merged, mergeError, mergeCode) = Run(
+            ["merge-tree", "--write-tree", "--name-only", "--no-messages", "-z",
+            "--merge-base=" + mergeBase, integrationTip, sourceSha]);
         if (mergeCode == 1)
         {
             var files = merged.Split('\0', StringSplitOptions.RemoveEmptyEntries).Skip(1).ToArray();
@@ -7549,8 +7619,8 @@ public partial class GitService
             return MechanicalRebaseAttempt.Failed($"Net-change replay failed: {mergeError.Trim()}");
 
         var tree = merged.Split('\0', 2)[0].Trim();
-        var (metadata, metadataError, metadataCode) = RunGitArgs(repoRoot,
-            "show", "-s", "--format=%an%x00%ae%x00%aI", sourceSha);
+        var (metadata, metadataError, metadataCode) = Run(
+            ["show", "-s", "--format=%an%x00%ae%x00%aI", sourceSha]);
         var author = metadata.TrimEnd('\r', '\n').Split('\0');
         if (metadataCode != 0 || author.Length != 3)
             return MechanicalRebaseAttempt.Failed($"Net-change replay could not read delivery author: {metadataError.Trim()}");
@@ -7560,7 +7630,7 @@ public partial class GitService
             ["GIT_AUTHOR_EMAIL"] = author[1],
             ["GIT_AUTHOR_DATE"] = author[2],
         };
-        var (candidate, commitError, commitCode) = RunGitArgs(repoRoot,
+        var (candidate, commitError, commitCode) = Run(
             ["commit-tree", tree, "-p", integrationTip, "-F", "-"],
             $"Integrate net change from {AbbreviateSha(sourceSha)}\n\nAgent-Studio-Net-Change-Of: {sourceSha}\n", environment);
         if (commitCode != 0)
@@ -7569,6 +7639,15 @@ public partial class GitService
         return MechanicalRebaseAttempt.Applied(sha,
             originals.Select(original => new RebasedCommitReplacement(original, sha)).ToArray(),
             originals.Length) with { Outcome = "net-change" };
+    }
+
+    private (string Out, string Err, int Code) RunMechanicalReplayGit(
+        string repoRoot, string[] args, CancellationToken? integrationCancellation,
+        string? stdin = null, IReadOnlyDictionary<string, string?>? environment = null)
+    {
+        if (integrationCancellation is not { } ct) return RunGitArgs(repoRoot, args, stdin, environment);
+        var (code, output, error, _) = RunIntegrationGit(repoRoot, args, ct, stdin, environment);
+        return (output, error, code);
     }
 
     private IntegrationConflictReport BuildIntegrationConflictReport(
@@ -9949,6 +10028,10 @@ public partial class GitService
         string? stdin,
         IReadOnlyDictionary<string, string?>? environment,
         CancellationToken cancellationToken = default)
+        => RunGitProcess(CreateGitStartInfo(cwd, args, stdin, environment), stdin, cancellationToken);
+
+    private static ProcessStartInfo CreateGitStartInfo(
+        string cwd, string[] args, string? stdin, IReadOnlyDictionary<string, string?>? environment)
     {
         var psi = new ProcessStartInfo
         {
@@ -9970,40 +10053,33 @@ public partial class GitService
             }
         }
 
-        return RunGitProcess(psi, stdin, cancellationToken);
+        return psi;
     }
 
     /// <summary>
     /// AGT-2749: fetch with a catch-up retry. The 2026-09-06 overload night
-    /// killed the develop and delivery branch fetches on the flat 30-second
-    /// <see cref="GitNetworkProcessRunner.DefaultTimeout"/>
-    /// ("git operation timed out after 30 seconds") and the pipeline treated
-    /// the resulting error as a plain integration failure. A timed-out fetch
-    /// gets one retry at a longer, separately configured budget. A concurrent
+    /// killed the develop and delivery branch fetches on a flat 30-second
+    /// timeout. A timed-out fetch gets one retry at a longer, separately
+    /// configured budget, then reports an environmental failure. A concurrent
     /// ref update gets two short retries under the shared repository gate.
     /// </summary>
-    private (string Out, string Err, int Code) FetchWithCatchUpBudget(
+    private GitProcessResult FetchWithCatchUpBudget(
         string cwd,
         CancellationToken cancellationToken,
         params string[] args)
     {
         using var remoteGate = EnterIntegrationRemoteGate(cwd, cancellationToken);
-        var timeout = GitNetworkProcessRunner.DefaultTimeout;
+        var timeout = TimeSpan.FromSeconds(IntegrationCommandTimeoutSeconds);
+        var catchUpTimeout = TimeSpan.FromSeconds(Math.Max(2 * timeout.TotalSeconds,
+            IntegrationFetchCatchUpTimeout.TotalSeconds));
         var refLockRetries = 0;
         _lockJanitor?.BeforeFetch(cwd);
         while (true)
         {
-            var psi = new ProcessStartInfo
-            {
-                FileName = "git",
-                WorkingDirectory = cwd,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            foreach (var arg in args) psi.ArgumentList.Add(arg);
+            var psi = CreateGitStartInfo(cwd, args, stdin: null, environment: null);
+            var timer = Stopwatch.StartNew();
             var result = IntegrationFetchForTesting(psi, timeout, cancellationToken);
+            var elapsed = timer.Elapsed;
             if (result.ExitCode != 0 && IsConcurrentRefUpdate(result.StandardError)
                 && refLockRetries < 2 && !cancellationToken.IsCancellationRequested)
             {
@@ -10012,19 +10088,19 @@ public partial class GitService
                     "git-fetch-ref-lock-retry cwd={Cwd} attempt={Attempt}/2 error={Error}",
                     cwd, refLockRetries, result.StandardError.Trim());
                 if (cancellationToken.WaitHandle.WaitOne(TimeSpan.FromMilliseconds(100 * refLockRetries)))
-                    return (result.StandardOutput, result.StandardError, result.ExitCode);
+                    return result;
                 continue;
             }
             if (result.ExitCode != 0)
                 _lockJanitor?.AfterFetchFailure(cwd, result.StandardError);
-            if (result.FailureKind != GitProcessFailureKind.TimedOut || timeout == IntegrationFetchCatchUpTimeout)
-                return (result.StandardOutput, result.StandardError, result.ExitCode);
-            _logger.LogWarning(
-                "git-fetch-catch-up cwd={Cwd} args={Args} firstAttemptTimeoutSeconds={TimeoutSeconds}",
-                cwd,
-                string.Join(' ', args),
-                timeout.TotalSeconds);
-            timeout = IntegrationFetchCatchUpTimeout;
+            if (result.FailureKind != GitProcessFailureKind.TimedOut) return result;
+            var lastAttempt = timeout == catchUpTimeout;
+            var reason = DescribeIntegrationGitTimeout("fetch", elapsed, timeout, lastAttempt ? 2 : 1, 2);
+            if (lastAttempt) return result with { StandardError = reason };
+            _logger.LogWarning("{Reason} Retrying the integration fetch in 1 second", reason);
+            if (cancellationToken.WaitHandle.WaitOne(TimeSpan.FromSeconds(1)))
+                return new GitProcessResult(-1, string.Empty, "git operation cancelled", GitProcessFailureKind.Cancelled);
+            timeout = catchUpTimeout;
         }
     }
 

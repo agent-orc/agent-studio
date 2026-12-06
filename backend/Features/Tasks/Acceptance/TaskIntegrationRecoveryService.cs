@@ -69,16 +69,6 @@ public sealed class TaskIntegrationRecoveryService
             return Failed("The accepted task has no fenced remote delivery ref to recover.");
         }
 
-        IntegrationBounceObligation? operatorObligation = null;
-        if (source == OperatorSource)
-        {
-            var rounds = IntegrationRecoveryBudget.Count(_timeline.ReadAll(job.FolderPath), subject).Used;
-            operatorObligation = IntegrationBounceObligationStore.Ensure(job.FolderPath,
-                IntegrationBounceObligationStore.Project(job, subject, status,
-                    OperatorReviewRequeueService.ReadEpoch(job.FolderPath), rounds,
-                    "none", "operator", status.Failure?.Reason));
-        }
-
         var integrationBranch = status.IntegrationBranch;
         // Manual recovery may project a generic failure after the original
         // conflict. Retain the durable receipt instead of silently losing files.
@@ -107,6 +97,20 @@ public sealed class TaskIntegrationRecoveryService
                 return Failed("The recorded integration conflict is unreadable; recovery retained its facts.");
             }
         }
+        if (new IntegrationConflictOwnership(_scanner).QueueHold(job, subject, integrationBranch, conflict, _git)
+            is { } ownershipHold)
+            return Failed(ownershipHold);
+
+        IntegrationBounceObligation? operatorObligation = null;
+        if (source == OperatorSource)
+        {
+            var rounds = IntegrationRecoveryBudget.Count(_timeline.ReadAll(job.FolderPath), subject).Used;
+            operatorObligation = IntegrationBounceObligationStore.Ensure(job.FolderPath,
+                IntegrationBounceObligationStore.Project(job, subject, status,
+                    OperatorReviewRequeueService.ReadEpoch(job.FolderPath), rounds,
+                    "none", "operator", status.Failure?.Reason));
+        }
+
         var prompt = BuildPrompt(job, subject, integrationBranch, conflict);
         var savedReason = source == AcceptanceRailSource && retryNumber is not null
             ? $"{AcceptanceRailSource}:{failureCode}:retry-{retryNumber.Value}"
@@ -203,7 +207,8 @@ public sealed class TaskIntegrationRecoveryService
             subject.ResultSha,
             conflict?.ConflictedFiles ?? [],
             prompt,
-            MechanicalRoundDelta.ConflictVerification));
+            MechanicalRoundDelta.ConflictVerification, subject.RunAttemptId,
+            (automaticObligation ?? operatorObligation)?.IdempotencyKey));
 
         // The operator receipt is written while the card is still in review:
         // once it enters Ready a runner may claim it and move the folder.

@@ -5092,7 +5092,8 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         string taskKey = TaskKey,
         string slug = Slug,
         PostMergeRunStore? postMergeRuns = null,
-        bool canonicalRepository = false)
+        bool canonicalRepository = false,
+        Func<ProcessStartInfo, string?, TimeSpan, CancellationToken, GitProcessResult>? integrationGit = null)
     {
         var repositoryId = canonicalRepository ? Contract.RepositoryIdentityContract.FromUrl(_origin)! : "PROJ-FIXTURE";
         var deliveryRef = taskKey == TaskKey ? DeliveryRef : $"runner/agent-runner-01/{taskKey}";
@@ -5130,6 +5131,7 @@ public sealed partial class AcceptanceIntegrationRoundTripTests : IDisposable
         if (gateRunner != null)
             settings.SetBuildProfile(Project, new BuildProfile { BuildCmds = ["cd ."] });
         var git = new GitService(NullLogger<GitService>.Instance, scanner, config);
+        if (integrationGit is not null) git.IntegrationGitForTesting = integrationGit;
         var pipeline = new PipelineExecutionLog(TokenTestServices.Pricing(), NullLogger<PipelineExecutionLog>.Instance);
         var authority = new AttemptAuthorityService(
             config,

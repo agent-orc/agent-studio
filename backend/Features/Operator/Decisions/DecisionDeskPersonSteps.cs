@@ -53,7 +53,7 @@ internal sealed class DecisionDeskPersonSteps(IConfiguration configuration, Acce
 
     public async Task<DeskPersonStep?> ReadStandaloneHost(HttpContext context, string occurrence, CancellationToken ct)
         => CodingHosts().FirstOrDefault(host => HostOccurrence(host.HostId) == occurrence) is { } host
-            ? await Host(context, host, ct) : null;
+            ? await Host(IsOwner(context), host, ct) : null;
 
     private static string HostOccurrence(string hostId) => $"{HostHandoffType}|{hostId}";
     private static string HostHref(string hostId) => "/workspace/settings/environment?host=" + Uri.EscapeDataString(hostId);
@@ -84,7 +84,7 @@ internal sealed class DecisionDeskPersonSteps(IConfiguration configuration, Acce
         if (persona is not null) return Persona(context, project, persona.PersonaId);
 
         var host = CodingHosts().FirstOrDefault(request => Matches(request.Project, request.Card));
-        return host is null ? null : await Host(context, host, ct);
+        return host is null ? null : await Host(IsOwner(context), host, ct);
 
         bool Matches(string? handle, string? card) => string.Equals(handle, project.Id, StringComparison.OrdinalIgnoreCase)
             && string.Equals(card, key, StringComparison.OrdinalIgnoreCase);
@@ -111,12 +111,22 @@ internal sealed class DecisionDeskPersonSteps(IConfiguration configuration, Acce
             "Team shows the new activation in its reported state.", $"Studio re-reads {read} for this persona.");
     }
 
-    private async Task<DeskPersonStep> Host(HttpContext context, DeskCodingHostRequest request, CancellationToken ct)
+    // Publication provides the audience and exact public subject. The ledger only corroborates the current step.
+    internal async Task<DeskPersonStep?> ReadPublishedHostStep(string occurrence, string subject,
+        IReadOnlyList<ProjectRecord> workspaceProjects, CancellationToken ct)
+    {
+        if (!SecurityProfiles.IsNetworked(configuration)) return null;
+        var matches = CodingHosts().Where(host => HostOccurrence(host.HostId) == occurrence
+            && subject == $"{host.HostId} · coding"
+            && workspaceProjects.Any(project => project.Id == host.Project)).Take(2).ToArray();
+        return matches.Length == 1 ? await Host(false, matches[0], ct) : null;
+    }
+
+    private async Task<DeskPersonStep> Host(bool isOwner, DeskCodingHostRequest request, CancellationToken ct)
     {
         var standalone = UsesStandalone;
         var hostId = request.HostId;
         var subject = $"{hostId} · coding";
-        var isOwner = IsOwner(context);
         var hosts = new OperatorEvidenceLink("Open Execution Hosts", HostHref(hostId));
         using var client = standalone ? clients.CreateClient(TaskServerPlaneProxy.ClientName) : null;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);

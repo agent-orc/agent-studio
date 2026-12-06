@@ -106,7 +106,7 @@ public sealed class IntegrationConflictRecoverySafetyTests : IDisposable
     [InlineData(true)]
     public async Task SlowConflictFactsDoNotBlockAnotherProject(bool retry)
     {
-        var request = Request("slow");
+        var request = Request("slow") with { DeliveredAtUtc = DateTimeOffset.UnixEpoch.AddMinutes(1) };
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var enabled = false;
@@ -116,12 +116,19 @@ public sealed class IntegrationConflictRecoverySafetyTests : IDisposable
             entered.TrySetResult();
             release.Task.GetAwaiter().GetResult();
         }
-        var card = new TaskInfo { Id = "repair", FolderPath = request.JobFolderPath, State = TaskStates.AutoReview };
+        var card = new TaskInfo { Id = "repair", FolderPath = request.JobFolderPath, State = TaskStates.Ready };
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        Assert.True(timeline.Append(card.FolderPath, TimelineEventKinds.LaneChanged, TimelineActors.System,
+            "Queued conflict round.", details: new()
+            {
+                ["from"] = TaskStates.AutoReview, ["to"] = TaskStates.Ready,
+                [LaneChangeCauses.DetailKey] = LaneChangeCauses.IntegrationRecovery,
+            }));
         var recovery = new IntegrationConflictRecovery(
             item => { if (retry && item.JobId == "slow") WaitForFacts(); return "tip"; }, (_, _, _) => false,
             item => { if (!retry && item.JobId == "slow") WaitForFacts(); return ["other.cs"]; },
-            item => item.Project == "project" ? [card] : []);
-        recovery.Record(request, Conflict());
+            item => item.Project == "project" ? [card] : [], timeline);
+        recovery.Record(request with { DeliveredAtUtc = DateTimeOffset.UnixEpoch }, Conflict());
         IntegrationConflictRecovery.MarkQueued(request.JobFolderPath);
         var coordinator = new RemoteDeliveryIntegrationCoordinator(
             _ => Task.FromResult(Conflict()), NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
@@ -239,10 +246,20 @@ public sealed class IntegrationConflictRecoverySafetyTests : IDisposable
     {
         var request = Request("later") with { DeliveredAtUtc = DateTimeOffset.UnixEpoch.AddMinutes(2) };
         var reservation = Request("repair");
-        var card = new TaskInfo { Id = reservation.JobId, FolderPath = reservation.JobFolderPath, State = TaskStates.AutoReview };
+        var card = new TaskInfo { Id = reservation.JobId, FolderPath = reservation.JobFolderPath, State = TaskStates.Ready };
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reads = 0;
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        Assert.True(timeline.Append(card.FolderPath, new TimelineEvent
+        {
+            Kind = TimelineEventKinds.LaneChanged,
+            Details = new()
+            {
+                ["from"] = TaskStates.AutoReview, ["to"] = TaskStates.Ready,
+                [LaneChangeCauses.DetailKey] = LaneChangeCauses.IntegrationRecovery,
+            },
+        }));
         var recovery = new IntegrationConflictRecovery(_ => "tip", (_, _, _) => false, item =>
         {
             if (item.JobId == "later" && Interlocked.Increment(ref reads) == 1)
@@ -251,7 +268,7 @@ public sealed class IntegrationConflictRecoverySafetyTests : IDisposable
                 release.Task.GetAwaiter().GetResult();
             }
             return ["other.cs"];
-        }, _ => [card]);
+        }, _ => [card], timeline);
         recovery.Record(reservation, Conflict());
         IntegrationConflictRecovery.MarkQueued(reservation.JobFolderPath);
         var integrated = new List<string>();

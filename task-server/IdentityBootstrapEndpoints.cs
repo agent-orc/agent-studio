@@ -185,7 +185,8 @@ internal static class IdentityBootstrapEndpoints
                     review?.Plan.Commands.Where(command => ReviewCommandKinds.IsAgent(command.ExecutionKind))
                         .Select(command => command.ModelSelection?.Route.CliType ?? command.CliType ?? command.FileName)
                         .Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-                    review?.Plan.RequireDifferentHostFailureDomain == true, store.RequiresHostProjectPolicy);
+                    review?.Plan.RequireDifferentHostFailureDomain == true, store.RequiresHostProjectPolicy,
+                    registration.DeliveryPolicy == ProjectDeliveryPolicies.ReviewedPublication);
             }))
             .RequireTaskServerScope(TaskServerScopes.TasksRead);
 

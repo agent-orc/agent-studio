@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Text.Json;
 using AgentStudio.TaskServer.Contracts;
 
@@ -37,6 +38,7 @@ public sealed class RemoteProjectChatRunner
         _startedAt = DateTime.UtcNow;
         ChatExecutionContext? executionContext = null;
         ProjectChatWorkspace? workspace = null;
+        ModelInvocationCapture? capture = null;
         using var renewStop = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
         var renewTask = RenewUntilStoppedAsync(work, renewStop.Token);
         try
@@ -86,11 +88,13 @@ public sealed class RemoteProjectChatRunner
             // T1c (AGT-2370): this CLI start path runs through CAR with
             // PermissionMode=read-only. AGT-2751 selects the driver from the
             // server-resolved CLI family while preserving the same posture.
+            capture = ClaimedInvocationCapture.Create(_options, work.UsageGrant, cliType, _log);
             var process = await RunAgentThroughCarAsync(
-                work, cliType, checkout, contextPrompt, timeout.Token, shutdown);
+                work, cliType, checkout, contextPrompt, timeout.Token, shutdown, capture);
             var parsed = string.Equals(cliType, "claude", StringComparison.OrdinalIgnoreCase)
                 ? ParseClaude(process, work.Model!)
                 : ParseCodex(process, work.Model!);
+            capture?.Finish(parsed.Success ? "completed" : "failed");
             return await CompleteAsync(
                 work, parsed.Success, parsed.ReplyText, parsed.ErrorMessage,
                 parsed.TokenUsage?.Model ?? work.Model, parsed.TokenUsage, executionContext, shutdown,
@@ -98,10 +102,12 @@ public sealed class RemoteProjectChatRunner
         }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested)
         {
+            capture?.Finish("cancelled");
             throw;
         }
         catch (Exception ex)
         {
+            capture?.Finish("failed");
             _log($"project-chat-work-failed workId={work.WorkId} error={ex.GetType().Name}: {ex.Message}");
             return await CompleteAsync(
                 work, success: false, replyText: "", error: ex.Message,
@@ -109,6 +115,7 @@ public sealed class RemoteProjectChatRunner
         }
         finally
         {
+            capture?.Dispose();
             workspace?.Release();
             renewStop.Cancel();
             try { await renewTask; }
@@ -129,11 +136,11 @@ public sealed class RemoteProjectChatRunner
         ProjectChatCheckout checkout,
         string contextPrompt,
         CancellationToken timeoutToken,
-        CancellationToken shutdown)
+        CancellationToken shutdown, ModelInvocationCapture? capture)
         => ReadOnlyCarTurn.RunAsync(
             _options, work.WorkId, cliType, contextPrompt, checkout.RepoPath, work.Model,
             work.ThinkingLevel, "agent-chat-car", "project-chat", processId => _processId = processId,
-            _log, timeoutToken, shutdown);
+            _log, timeoutToken, shutdown, capture: capture);
 
     private async Task<int> CompleteAsync(
         RemoteChatWorkItem work,

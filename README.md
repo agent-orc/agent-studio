@@ -49,7 +49,7 @@ user can reach without `sudo`, Git, and about 8 GB of disk:
 ```bash
 git clone https://github.com/agent-orc/agent-studio.git && cd agent-studio
 scripts/compose-distributed-bootstrap.sh
-AGENT_STUDIO_VERSION="$(cat VERSION)" docker compose --profile dev up --build --wait task-server-dev orchestrator-engine-dev studio-bff-dev orchestrator-api-dev web-dev agent-host-distributed-dev agent-host-review-distributed-dev
+AGENT_STUDIO_VERSION="$(cat VERSION)" docker compose --profile dev up --build --wait task-server-dev orchestrator-engine-dev studio-bff-dev orchestrator-api-dev web-dev agent-host-distributed-dev agent-host-review-distributed-dev agent-host-integration-distributed-dev
 ```
 
 Open `http://127.0.0.1:4011`, sign in with the owner code from
@@ -60,10 +60,10 @@ the recommended path for every other situation (no Docker, extra execution
 hosts, contributing).
 
 The one-box stack starts the Task Server, Engine, Studio BFF, compatibility
-API, web UI, and coding and review hosts. It creates restricted principal
+API, web UI, and coding, review, and integration hosts. It creates restricted principal
 credentials in a named volume on first start and reuses them on later starts.
-Coding tasks additionally need provider and Git credentials mounted into the
-agent host. The default UI listens only on loopback; LAN exposure uses the
+Grant each host access to the project in Studio. Coding and review need
+provider access, and the integration host needs Git write access to publish. The default UI listens only on loopback; LAN exposure uses the
 optional HTTPS edge and an exact origin allowlist.
 
 After a release is published, its Linux installer checks the distribution and

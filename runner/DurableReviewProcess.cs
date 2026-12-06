@@ -212,7 +212,8 @@ internal sealed class DurableReviewProcess
             slot.ProcessStartedAtUtc ?? DateTime.MinValue);
 
     public static bool HasCompleted(PersistedReviewSlot slot)
-        => File.Exists(Path.Combine(slot.WorkerDirectory, "review-result.json"));
+        => File.Exists(Path.Combine(slot.WorkerDirectory, "review-result.json"))
+           || WorkContainers.WorkContainerResultSpool.For(slot).IsExported;
 
     public static bool TryRecoverIdentity(
         PersistedReviewSlot slot,

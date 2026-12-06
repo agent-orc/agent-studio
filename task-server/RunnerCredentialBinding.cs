@@ -34,6 +34,7 @@ public static class RunnerCredentialRoles
     public const string Coding = HostRoles.Coding;
     public const string Review = HostRoles.Review;
     public const string Gate = "gate";
+    public const string Integration = "integration";
 
     public static bool IsValid(string? role) => role is Coding or Review or Gate;
 }
@@ -58,7 +59,9 @@ public static class RunnerCredentialBindingPolicy
     public static string? Role(string? enrolledRole, string? recordedRole, IReadOnlySet<string> scopes)
     {
         if (RunnerCredentialRoles.IsValid(enrolledRole)) return enrolledRole;
-        if (RunnerCredentialRoles.IsValid(recordedRole)) return recordedRole;
+        // The one-box publisher is bootstrapped with a role that the host-join installer does not offer.
+        if (recordedRole == RunnerCredentialRoles.Integration || RunnerCredentialRoles.IsValid(recordedRole))
+            return recordedRole;
         var coding = scopes.Contains(TaskServerScopes.RunsClaim);
         var review = scopes.Contains(TaskServerScopes.ReviewsClaim);
         return coding == review ? null : coding ? RunnerCredentialRoles.Coding : RunnerCredentialRoles.Review;

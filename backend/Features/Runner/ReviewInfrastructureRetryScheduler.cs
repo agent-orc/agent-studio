@@ -407,8 +407,8 @@ public sealed class ReviewInfrastructureRetryScheduler : BackgroundService
             repositoryPath,
             taskSettings,
             integrationRef,
-            RemoteReviewPlanBuilder.DeliveryChangedFiles(
-                _git, repositoryPath, integrationRef, review.Subject.ExpectedResultSha));
+            changedFilesAtTarget: target => RemoteReviewPlanBuilder.DeliveryChangedFiles(
+                _git, repositoryPath, target, review.Subject.ExpectedResultSha));
     }
 
     private static CreateReviewAttemptRequest SuccessorRequest(ReviewAttemptDto review, string deliveryKey,

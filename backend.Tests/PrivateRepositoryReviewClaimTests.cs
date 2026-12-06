@@ -534,7 +534,10 @@ public sealed class PrivateRepositoryReviewClaimTests : IDisposable
 
         Assert.True(successor.Accepted, successor.Message);
         Assert.True(successor.ReviewAttempt!.Subject.Plan!.PrivateRepository);
-        Assert.Equal([WebsiteKey], authority.ListUnclaimableReviews(Registration(credentialsFile: null)).Single().MissingCapabilities);
+        // The default plan's Codex visual review also needs the checkout-read
+        // proof this registration lacks (AGT-4652).
+        Assert.Equal([Contract.ReviewCapabilities.CodexCheckoutRead, WebsiteKey],
+            authority.ListUnclaimableReviews(Registration(credentialsFile: null)).Single().MissingCapabilities);
     }
 
     /// <summary>Registers the website as the project's repository and sets its visibility.</summary>

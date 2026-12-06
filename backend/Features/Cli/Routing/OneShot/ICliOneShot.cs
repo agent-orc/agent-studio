@@ -77,6 +77,12 @@ public sealed record CliOneShotRequest(
     /// <summary>Project slug for usage attribution. Optional.</summary>
     public string? Project { get; init; }
 
+    public string? WorkspaceId { get; init; }
+    public string? CreationCorrelationId { get; init; }
+    public string? ActorId { get; init; }
+    public string? CardClass { get; init; }
+    public string? CardMode { get; init; }
+
     /// <summary>Job slug for usage attribution. Optional.</summary>
     public string? JobId { get; init; }
 

@@ -24,6 +24,9 @@ public sealed class AuthorCheckPilotOptions
     public int HalfCores { get; set; } = 2;
     public int MemoryMiB { get; set; } = 4096;
     public int TimeoutSeconds { get; set; } = AuthorCheckProtocol.DefaultExecutionSeconds;
+    public bool MeasuredRoutingEnabled { get; set; }
+    public DateTime? ProtectedLatencyVerifiedAt { get; set; }
+    public List<AuthorCheckTimingPair> TimingPairs { get; set; } = [];
     public string? ProjectDefinitionPath { get; set; }
     public string? ProjectDefinitionSha256 { get; set; }
     public Dictionary<string, AuthorCheckTypedPlan> Plans { get; set; } = new(StringComparer.Ordinal);
@@ -108,6 +111,11 @@ public sealed partial class TaskServerStore
                 queued INTEGER NOT NULL,
                 observed_at TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS author_check_executor_poll(
+                host_id TEXT PRIMARY KEY,
+                request_json TEXT NOT NULL,
+                observed_at TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS author_check_input_traffic(
                 project_id TEXT NOT NULL,
                 kind TEXT NOT NULL,
@@ -141,7 +149,7 @@ public sealed partial class TaskServerStore
             await CheckParentAsync(connection, tx, parent, principalId, pilot, ct);
             profile = RequirePilot(pilot, parent);
         }, ct);
-        return profile!;
+        return profile! with { CommandCapability = PortableScriptCapabilities.NamedAuthorCheck };
     }
 
     public async Task<AuthorCheckReceipt> SubmitAuthorCheckAsync(
@@ -151,7 +159,9 @@ public sealed partial class TaskServerStore
         var source = submission.Snapshot;
         if (submission.RequestId == Guid.Empty || !AuthorCheckProtocol.IsName(submission.Name)
             || !AuthorCheckProtocol.IsHex(source.Commit, 40) || !AuthorCheckProtocol.IsHex(source.Tree, 40)
-            || !AuthorCheckProtocol.IsHex(source.Sha256, 64) || source.Bytes is < 1 or > AuthorCheckProtocol.BundleLimit)
+            || !AuthorCheckProtocol.IsHex(source.Sha256, 64) || source.Bytes is < 1 or > AuthorCheckProtocol.BundleLimit
+            || submission.CommandEvidence is { } evidence && (evidence.Binary?.IsValid() != true
+                || evidence.HelperSha256 is not null && !AuthorCheckProtocol.IsHex(evidence.HelperSha256, 64)))
             throw new ArgumentException("The author-check snapshot or name is invalid.");
 
         var requestJson = JsonSerializer.Serialize(submission, PostWorkJson);
@@ -223,7 +233,8 @@ public sealed partial class TaskServerStore
                 for (var i = 0; i < cardChecks.Count; i++)
                     cardChecks[i] = await ReapCheckAsync(connection, tx, cardChecks[i], upload.Token);
                 bool SameKey(CheckRow item) => item.Submission.Parent == submission.Parent
-                    && item.Submission.Snapshot.Tree == source.Tree && item.ReuseKey == reuseKey;
+                    && item.Submission.Snapshot.Tree == source.Tree && item.ReuseKey == reuseKey
+                    && item.Submission.CommandEvidence == submission.CommandEvidence;
                 var matching = cardChecks.LastOrDefault(item => SameKey(item)
                     && (item.Receipt is not { } previous
                         || AuthorCheckPolicy.Reusable(previous.Status, item.SettledAt, now)
@@ -277,6 +288,8 @@ public sealed partial class TaskServerStore
                     """, upload.Token, tx, ("$run", parent.RunId), ("$request", requestId),
                     ("$submission", requestJson), ("$id", checkId));
                 receipt = ReceiptFor(matching ?? (await ReadCheckAsync(connection, tx, checkId, upload.Token))!);
+                if (submission.Selection is not null)
+                    receipt = receipt with { SubmissionDisposition = matching is null ? "enqueued" : "deduplicated" };
             }, upload.Token);
             return receipt!;
         }
@@ -301,7 +314,8 @@ public sealed partial class TaskServerStore
             }
             if (JsonSerializer.Deserialize<AuthorCheckSubmission>(prior, PostWorkJson) != submission)
                 throw new TaskServerConflictException("author-check-replay-conflict", "This request ID already names another submission.");
-            return ReceiptFor(await ReapCheckAsync(connection, tx, (await ReadCheckAsync(connection, tx, id, ct))!, ct));
+            var replay = ReceiptFor(await ReapCheckAsync(connection, tx, (await ReadCheckAsync(connection, tx, id, ct))!, ct));
+            return submission.Selection is null ? replay : replay with { SubmissionDisposition = "replayed" };
         }
     }
 
@@ -350,17 +364,9 @@ public sealed partial class TaskServerStore
         HostPlacementAdvertisement? host, RuntimeCapacitySettingsDto? capacity, CancellationToken ct)
     {
         var pilot = Pilot;
+        if (hostId != pilot.ExecutorHostId || request.ExecutorId != pilot.ExecutorId || pilot.Profile() is null)
+            return null;
         var now = UtcNow;
-        if (pilot.Profile() is not { } profile || request.ExecutorId != pilot.ExecutorId
-            || hostId != pilot.ExecutorHostId || host?.RunnerId != request.ExecutorId
-            || host.InstanceId != request.InstanceId || capacity is null
-            || request.AuthorCheckImage != profile.Image
-            || request.AuthorCheckDiskFreeBytes is null or < 8L * 1024 * 1024 * 1024)
-            return null;
-        var projects = await ReadHostProjectPolicyAsync(connection, tx, hostId, ct);
-        if (projects is null || !projects.AllowAllProjects && !projects.AllowedProjectIds.Contains(pilot.ProjectId))
-            return null;
-
         var candidates = await ReadAuthorChecksAsync(connection, tx, """
             SELECT a.id FROM author_checks a
              WHERE a.receipt_json IS NULL OR EXISTS (
@@ -370,38 +376,10 @@ public sealed partial class TaskServerStore
         for (var i = 0; i < candidates.Count; i++)
             candidates[i] = await ReapCheckAsync(connection, tx, candidates[i], ct);
 
-        var bridge = await ReadBridgeDemandAsync(connection, tx, hostId, ct);
-        if (bridge is null) return null;
-        var protectedQueued = await ScalarAsync(connection, """
-            SELECT EXISTS (
-                SELECT 1 FROM review_attempts a JOIN tasks t ON t.id = a.task_id
-                 WHERE a.status = 'queued' AND t.state = '4-auto-review'
-                   AND ($all = 1 OR t.project_id IN (SELECT value FROM json_each($projects))))
-                OR EXISTS (
-                    SELECT 1 FROM gate_attempts a JOIN gate_subjects s ON s.id = a.subject_id
-                    LEFT JOIN tasks t ON t.id = s.task_id
-                     WHERE a.state = 'queued' AND s.dispatch_deadline > $now
-                       AND ($all = 1 OR coalesce(t.project_id, json_extract(s.subject_json, '$.projectId'))
-                           IN (SELECT value FROM json_each($projects))));
-            """, ct, tx, ("$now", Iso(now)), ("$all", projects.AllowAllProjects ? 1 : 0),
-            ("$projects", JsonSerializer.Serialize(projects.AllowedProjectIds)));
-        var held = await ScalarAsync(connection, """
-            SELECT 1 FROM post_work_attempts w JOIN author_checks a ON a.attempt_id = w.id
-             WHERE w.state = 'live' LIMIT 1;
-            """, ct, tx);
+        var admission = await ReadAuthorCheckAdmissionAsync(connection, tx, request, hostId, host, capacity, pilot, ct);
+        if (admission is null || capacity is null) return null;
+        var (bridge, legacyBudget, reservations) = admission;
         var physical = capacity.PhysicalReservation;
-        var legacyBudget = physical is null
-            ? await ReadAuthorCheckHostBudgetAsync(connection, tx, hostId, bridge.ReservedSlots, ct)
-            : default;
-        var room = AuthorCheckPolicy.CanClaim(bridge.ObservedAt > now - AuthorCheckPolicy.CapacityFreshness,
-            bridge.Queued != 0 || Convert.ToBoolean(protectedQueued), held is not null,
-            physical is not null || AuthorCheckPolicy.HasGrantRoom(legacyBudget.Occupied, legacyBudget.Limit, reserved: 1));
-        var placement = HostPlacementPolicy.Decide(host, "post", pilot.ProjectId,
-            ["os:linux", "executor:container", "toolchain:" + profile.Image], now, capacity.AllocationVersion == request.RuntimeCapacityAppliedVersion, room);
-        if (!placement.Eligible) return null;
-
-        var reservations = physical is null
-            ? null : await ReadHostReservationsAsync(connection, tx, capacity.HostId, true, ct);
         foreach (var check in candidates)
         {
             if (check.Receipt is not null || check.AttemptId is not null) continue;
@@ -455,10 +433,66 @@ public sealed partial class TaskServerStore
                     BridgeSlots = bridge.ReservedSlots,
                 }, PostWorkJson), ct);
             return new("claimed", subject, lease,
-                AuthorCheck: new(check.Submission.Snapshot, check.Profile, ReceiptFor(check).PlanDigest, deadline, executionDeadline, plan),
+                AuthorCheck: new(check.Submission.Snapshot, check.Profile, ReceiptFor(check).PlanDigest, deadline, executionDeadline, plan, RecordExecutionBinary: true),
                 SourceGrant: grant);
         }
         return null;
+    }
+
+    private sealed record AuthorCheckAdmission(BridgeDemand Bridge, (int Occupied, int Limit) LegacyBudget,
+        HostReservationOccupancy? Reservations);
+
+    private async Task<AuthorCheckAdmission?> ReadAuthorCheckAdmissionAsync(
+        SqliteConnection connection, SqliteTransaction tx, PostWorkClaimRequest request, string hostId,
+        HostPlacementAdvertisement? host, RuntimeCapacitySettingsDto? capacity, AuthorCheckPilotOptions pilot, CancellationToken ct)
+    {
+        var now = UtcNow;
+        if (!request.AcceptAuthorCheck || pilot.Profile() is not { } profile || request.ExecutorId != pilot.ExecutorId
+            || hostId != pilot.ExecutorHostId || host?.RunnerId != request.ExecutorId
+            || host.InstanceId != request.InstanceId || capacity is null
+            || request.AuthorCheckImage != profile.Image
+            || request.AuthorCheckDiskFreeBytes is null or < 8L * 1024 * 1024 * 1024)
+            return null;
+        var projects = await ReadHostProjectPolicyAsync(connection, tx, hostId, ct);
+        if (projects is null || !projects.AllowAllProjects && !projects.AllowedProjectIds.Contains(pilot.ProjectId))
+            return null;
+
+        var bridge = await ReadBridgeDemandAsync(connection, tx, hostId, ct);
+        if (bridge is null) return null;
+        var protectedQueued = await ScalarAsync(connection, """
+            SELECT EXISTS (
+                SELECT 1 FROM review_attempts a JOIN tasks t ON t.id = a.task_id
+                 WHERE a.status = 'queued' AND t.state = '4-auto-review'
+                   AND ($all = 1 OR t.project_id IN (SELECT value FROM json_each($projects))))
+                OR EXISTS (
+                    SELECT 1 FROM gate_attempts a JOIN gate_subjects s ON s.id = a.subject_id
+                    LEFT JOIN tasks t ON t.id = s.task_id
+                     WHERE a.state = 'queued' AND s.dispatch_deadline > $now
+                       AND ($all = 1 OR coalesce(t.project_id, json_extract(s.subject_json, '$.projectId'))
+                           IN (SELECT value FROM json_each($projects))));
+            """, ct, tx, ("$now", Iso(now)), ("$all", projects.AllowAllProjects ? 1 : 0),
+            ("$projects", JsonSerializer.Serialize(projects.AllowedProjectIds)));
+        var held = await ScalarAsync(connection, """
+            SELECT 1 FROM post_work_attempts w JOIN author_checks a ON a.attempt_id = w.id
+             WHERE w.state = 'live' LIMIT 1;
+            """, ct, tx);
+        var physical = capacity.PhysicalReservation;
+        if (physical is not null && bridge.ReservedSlots > 0 && physical.BridgeGateHalfCores == 0)
+            return null;
+        var legacyBudget = physical is null
+            ? await ReadAuthorCheckHostBudgetAsync(connection, tx, hostId, bridge.ReservedSlots, ct)
+            : default;
+        var room = AuthorCheckPolicy.CanClaim(bridge.ObservedAt > now - AuthorCheckPolicy.CapacityFreshness,
+            bridge.Queued != 0 || Convert.ToBoolean(protectedQueued), held is not null,
+            physical is not null || AuthorCheckPolicy.HasGrantRoom(legacyBudget.Occupied, legacyBudget.Limit, reserved: 1));
+        var placement = HostPlacementPolicy.Decide(host, "post", pilot.ProjectId,
+            ["os:linux", "executor:container", "toolchain:" + profile.Image], now,
+            capacity.AllocationVersion == request.RuntimeCapacityAppliedVersion, room);
+        if (!placement.Eligible) return null;
+
+        var reservations = physical is null
+            ? null : await ReadHostReservationsAsync(connection, tx, capacity.HostId, true, ct);
+        return new(bridge, legacyBudget, reservations);
     }
 
     private sealed record BridgeDemand(int ReservedSlots, int Queued, DateTime ObservedAt);
@@ -552,22 +586,28 @@ public sealed partial class TaskServerStore
         RequireWritable();
         if (report.Log is null || report.Log.Length > AuthorCheckProtocol.LogLimit || report.OmittedLogBytes < 0
             || report.ElapsedMs is < 0 or > AuthorCheckProtocol.WorkSeconds * 1000L
+            || report.WorkerTiming is { } timing
+                && (timing.DownloadMs < 0 || timing.MaterializationMs < 0 || timing.WorkloadCpuMicroseconds < 0
+                    || (timing.DownloadMs ?? 0) > report.ElapsedMs - (timing.MaterializationMs ?? 0))
             || report.Status is not ("passed" or "failed" or "timed-out" or "unavailable")
             || report.Steps is { } steps && (steps.Count > AuthorCheckProtocol.MaxPlanSteps
                 || steps.Any(step => step?.Id is not { Length: > 0 and <= 16 }
                     || !step.Id.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-')
                     || step.ExitCode is < 0 or > 255))
+            || report.ExecutionBinary is { } binary && !binary.IsValid()
             || (report.Status == "passed" && report.ExitCode != 0)
             || (report.Status == "failed" && report.ExitCode is null or 0))
             throw new ArgumentException("Author-check result is invalid.");
         AuthorCheckReceipt? result = null;
         // Replay identity covers the submitted report, including reports from older runners.
         var reportDigest = Hash(JsonSerializer.SerializeToUtf8Bytes(report, PostWorkJson));
-        var legacyReportDigest = report.Steps is null ? Hash(JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            report.Authority, report.Status, report.ExitCode, report.ElapsedMs, report.Log,
-            report.OmittedLogBytes, report.LogRedacted,
-        }, PostWorkJson)) : null;
+        var legacyReportDigest = report.Steps is null && report.WorkerTiming is null && report.ExecutionBinary is null
+            ? Hash(JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                report.Authority, report.Status, report.ExitCode, report.ElapsedMs, report.Log,
+                report.OmittedLogBytes, report.LogRedacted,
+            }, PostWorkJson))
+            : null;
         await InWriteTransactionAsync(async (connection, tx) =>
         {
             var (check, attempt) = await ReadOwnedAuthorCheckAsync(connection, tx, attemptId, report.Authority, ct);
@@ -609,7 +649,9 @@ public sealed partial class TaskServerStore
                 Status = status, HostId = attempt.HostId, ExitCode = report.ExitCode, ElapsedMs = report.ElapsedMs,
                 QueueMs = (long)(attempt.AcquiredAt - check.Enqueued).TotalMilliseconds, LogPath = name,
                 LogBytes = log.Length, OmittedLogBytes = omitted, Diagnostics = diagnostics,
-                LogRedacted = report.LogRedacted || redacted, Steps = report.Steps,
+                LogRedacted = report.LogRedacted || redacted, Steps = report.Steps, WorkerTiming = report.WorkerTiming,
+                ExecutionBinary = report.ExecutionBinary,
+                ReplacedLocal = check.Submission.ReplacesLocal && status is ("passed" or "failed"),
             };
             await CloseCheckAsync(connection, tx, check, result, ct, artifactId);
             await ExecuteAsync(connection, """
@@ -913,7 +955,8 @@ public sealed partial class TaskServerStore
             TimeoutSeconds: selection is null ? null : selection.TimeoutSeconds
                 ?? Math.Min(check.Profile.TimeoutSeconds, AuthorCheckProtocol.DefaultExecutionSeconds),
             TestClass: selection?.TestClass, ParentRunId: check.Submission.Parent.RunId, ParentFence: check.Submission.Parent.Fence,
-            RepositoryId: check.Profile.RepositoryId, Commit: check.Submission.Snapshot.Commit);
+            RepositoryId: check.Profile.RepositoryId, Commit: check.Submission.Snapshot.Commit,
+            CommandEvidence: check.Submission.CommandEvidence);
     }
 
     private static string Hash(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));

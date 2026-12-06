@@ -65,7 +65,10 @@ public sealed class ReviewPackageStoreTests
             new ReviewPackageRenewRequest("runner-b", "instance-b", first.Lease.LeaseId, first.Lease.Fence), default));
 
         clock.Advance(TimeSpan.FromMinutes(3));
-        var second = await store.ClaimReviewPackageAsync(new ReviewPackageClaimRequest("runner-b", "instance-b", 600), "runner-b", default);
+        const string principalId = "runner:runner-b";
+        await RemoteReviewAuthorityTests.RegisterReviewerAsync(store, "runner-b", "instance-b", "package-host");
+        var second = await store.ClaimReviewPackageAsync(new ReviewPackageClaimRequest("runner-b", "instance-b", 600),
+            "runner-b", default, claimantPrincipalId: principalId);
         Assert.Equal(2, second.Lease!.AttemptNumber);
         var stale = Report(first.Lease!, "runner-a", "instance-a");
         await Assert.ThrowsAsync<ReviewPackageConflictException>(() =>
@@ -82,6 +85,21 @@ public sealed class ReviewPackageStoreTests
         Assert.Equal(ReviewPackageAttemptStatuses.Reported, record.Status);
         Assert.Equal("block", Assert.Single(record.Report!.Verdicts,
             verdict => verdict.TaskKey == "AGT-1" && verdict.Aspect == ReviewPackageAspects.Grade).Status);
+        var manifest = new CodexCallLaunch(new string('f', 64), project.ProjectId, second.Lease.AttemptId,
+            second.Lease.LeaseId, "instance-b", "package-host", second.Lease.Fence, clock.GetUtcNow().ToUnixTimeMilliseconds(),
+            null, null, ReviewStepId: second.Subject!.Plan.Commands[0].StepId, ReviewDeliverySha: report.CandidateSha);
+        var authority = await store.AuthorizeReviewCodexCaptureAsync(new(principalId, TaskServerPrincipalKinds.Runner,
+            new HashSet<string> { TaskServerScopes.ReviewsWrite }, "runner-b"), manifest, default);
+        Assert.Equal(project.ProjectId, second.Subject.ModelCallProjectId);
+        Assert.Equal(second.Subject.PackageId, authority.TaskId);
+        var provenance = Assert.IsType<ModelCallProvenance>(authority.Provenance);
+        Assert.Equal(ModelCallCause.TechnicalRetry, provenance.Trigger.Cause);
+        Assert.Equal(first.Lease.AttemptId, provenance.RetryOf);
+        Assert.Equal(second.Subject.MembershipDigest, provenance.MembershipDigest);
+        Assert.Equal(report.CandidateSha, provenance.DeliverySha);
+        var settlement = await store.ReadReviewModelCallSettlementAsync(project.ProjectId, manifest.RunId, default);
+        Assert.Equal(receipt.ReportId, settlement?.ReportId);
+
         var after = await store.GetTaskAsync(project.ProjectId, task.TaskId, default);
         Assert.Equal((task.State, task.Version), (after!.State, after.Version));
     }

@@ -59,6 +59,7 @@ public static class RuntimeAssetContracts
         [new("project.commands", "commands")],
         [
             new("Project preparation and planning", RuntimeAssetSource.Checkout, "Definition and references in the selected worktree", "Project execution definition"),
+            new("Runner author-check routing", RuntimeAssetSource.Checkout, "Definition in the coding worktree compared with the approved plan SHA-256", "Advisory route and local plan selection"),
             new("Review, release and deployment", RuntimeAssetSource.GitBlob, "Definition at the supplied commit or tree", "Operation on that revision"),
             new("Task Server author check", RuntimeAssetSource.HostCopy, "File at ProjectDefinitionPath matching the approved plan SHA-256", "Author check plan"),
         ]);
@@ -72,8 +73,14 @@ public static class RuntimeAssetContracts
     public static readonly RuntimeAssetContract Persona = new(PersonaPattern, [1], [new("persona.operations", "operations")],
         [new("Built-in persona catalogue", RuntimeAssetSource.EmbeddedResource, "Installed Studio assembly", "Construction of that catalogue")]);
 
-    public static readonly RuntimeAssetContract Runbook = new("<scriptRoot>/<project>/<step>.sh", [1], [new("runbook.named-step", "execution of an installed step identifier")],
-        [new("Deploy host runbook executor", RuntimeAssetSource.HostCopy, "Operator-installed script at execution time", "Runbook step and remaining steps")]);
+    public static readonly RuntimeAssetContract RunbookSource = new("deploy/runbooks/<step>.sh", [1],
+        [new(PortableScriptCapabilities.BoundRunbook, "script digest binding")],
+        [new("Runbook request", RuntimeAssetSource.GitBlob, "Bytes at the definition commit", "Requested runbook")]);
 
-    public static IReadOnlyList<RuntimeAssetContract> All { get; } = [Project, Quality, Review, Persona, Runbook];
+    public static readonly RuntimeAssetContract Runbook = new("<scriptRoot>/<project>/<step>.sh", [1],
+        [new(PortableScriptCapabilities.BoundRunbook, "execution of an installed step identifier")],
+        [new("Deploy host runbook executor", RuntimeAssetSource.HostCopy,
+            "Private snapshot matching the approved script digests", "Claimed runbook")]);
+
+    public static IReadOnlyList<RuntimeAssetContract> All { get; } = [Project, Quality, Review, Persona, RunbookSource, Runbook];
 }

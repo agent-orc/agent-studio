@@ -5,6 +5,8 @@ import { SegmentedControlComponent } from '@studio/ui/components/segmented-contr
 import { HttpClient } from '@angular/common/http';
 import { ChangeDetectionStrategy, Component, Directive, TemplateRef, computed, effect, inject, input, signal, untracked } from '@angular/core';
 import { firstValueFrom, forkJoin } from 'rxjs';
+import { AuthService } from '../../../services/auth.service';
+import { InstallationTeamComponent } from '../installation-team/installation-team';
 import { AssignmentPanelComponent } from '../assignment-panel/assignment-panel';
 import { OwnerStepUpComponent } from '../../../components/owner-step-up/owner-step-up';
 import { stepUpErrorCode, stepUpMessage } from '../../../services/step-up-error';
@@ -32,16 +34,23 @@ export class PersonaStatsTemplateDirective {
 }
 
 @Component({ selector: 'app-persona-team-view', standalone: true,
-  imports: [AssignmentPanelComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
+  imports: [AssignmentPanelComponent, InstallationTeamComponent, NgTemplateOutlet, PersonaStatsTemplateDirective, OwnerStepUpComponent, GuardianReviewComponent, DatePipe, DecimalPipe, KeyValuePipe, LoadingSurfaceComponent, PendingButtonDirective, StatusIndicatorComponent, SegmentedControlComponent, WeeklyIssueViewComponent, DispatchReviewComponent, PersonaReportCardComponent], templateUrl: './persona-team-view.html', styleUrl: './persona-team-view.scss',
   changeDetection: ChangeDetectionStrategy.OnPush })
 export class PersonaTeamViewComponent {
   readonly dispatchRoute = dispatchRoute;
   readonly dispatchProject = computed(() => this.personaId()?.startsWith('dispatch:') ? this.personaId()!.slice(9) : null);
+  readonly installationRole = computed(() => {
+    const id = this.personaId();
+    if (id === 'installation') return 'cost-controller';
+    return id?.startsWith('installation:') ? id.slice('installation:'.length) : null;
+  });
   readonly selectedWorkspaces = computed(() => this.workspaces().filter(w => w.id === this.workspaceId()));
   readonly personaId = input<string | null>(null);
   readonly requestedWorkspaceId = input<string>();
   readonly issueId = input<string>();
   readonly workspaces = input<readonly RegistryWorkspaceListItem[]>([]);
+  readonly installationOwner = computed(() => this.auth.status()?.user?.role === 'owner');
+  private readonly auth = inject(AuthService);
   private readonly http = inject(HttpClient);
   private readonly tabs = inject(StudioTabStateService);
   private readonly chat = inject(OrchestratorPanelStateService);
@@ -104,13 +113,13 @@ export class PersonaTeamViewComponent {
       this.workspaceId.set(workspaces.some(entry => entry.id === workspace) ? workspace : fallback);
     });
     effect(onCleanup => {
-      if (this.workspaceId() && this.personaId() !== 'magazine') {
+      if (this.workspaceId() && !this.installationRole() && this.personaId() !== 'magazine') {
         const request = untracked(() => this.load());
         onCleanup(() => request?.unsubscribe());
       }
     });
     effect(() => { const id = this.personaId(); const workspace = this.workspaceId();
-      if (id && workspace && id !== 'magazine' && id !== 'line-guardian' && !id.startsWith('dispatch:')) this.loadSheet(workspace, id); });
+      if (id && workspace && !this.installationRole() && id !== 'magazine' && id !== 'line-guardian' && !id.startsWith('dispatch:')) this.loadSheet(workspace, id); });
     effect(() => { const active = this.current()?.activation;
       this.editedAttributes.set(active ? structuredClone(active.attributes) : null); });
   }
@@ -177,6 +186,7 @@ export class PersonaTeamViewComponent {
     } catch (failure) { this.actionFailed(failure, 'Attributes could not be saved.'); }
     finally { this.busy.set(''); }
   }
+  openInstallationRole(role: string): void { this.open('installation:' + role); }
   /** Opens the operator's decision brief for the night that started yesterday (UTC), in this workspace's Magazine. */
   openOperatorBrief(): void {
     const start = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);

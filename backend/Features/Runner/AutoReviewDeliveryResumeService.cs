@@ -344,10 +344,11 @@ public sealed class AutoReviewDeliveryResumeService
             // (AGT-3091): it would hold this pass, and the lane snapshot of
             // every card behind it, for that caller's whole gate.
             if (!_integration.TryEnqueueUnlessInFlight(
-                    BuildIntegrationRequest(task, settlement!, review!),
-                    settlement!.DiscardCompletedReplay
-                    || decision.Reason == AutoReviewResumePolicy.Reasons.OperatorReentry,
-                    out var started))
+                    BuildIntegrationRequest(task, settlement!, review!, _settings, monolithOwned: true),
+                    discardCompletedReplay: !settlement!.DiscardCompletedReplay
+                        && decision.Reason == AutoReviewResumePolicy.Reasons.OperatorReentry,
+                    out var started,
+                    discardReplayCompletedBefore: settlement.DiscardCompletedReplay ? settlement.RecordedAtUtc : null))
             {
                 if (retry is null) AutoReviewResumeRetryStore.Clear(task.FolderPath, review.AttemptId);
                 else AutoReviewResumeRetryStore.Write(task.FolderPath, retry);
@@ -401,7 +402,7 @@ public sealed class AutoReviewDeliveryResumeService
             else if (decision.Reason == AutoReviewResumePolicy.Reasons.DeliveryGateFailed)
             {
                 _integration.RecordGateFailure(
-                    BuildIntegrationRequest(task, settlement!, review!),
+                    BuildIntegrationRequest(task, settlement!, review!, _settings, monolithOwned: true),
                     settlement!.GateReason);
                 settlement = RemoteDeliverySettlementStore.Advance(
                     task.FolderPath,
@@ -608,20 +609,21 @@ public sealed class AutoReviewDeliveryResumeService
             decision.Action, decision.Reason, Resumed: true, integrationOutcome);
     }
 
-    private RemoteDeliveryIntegrationRequest BuildIntegrationRequest(
+    internal static RemoteDeliveryIntegrationRequest BuildIntegrationRequest(
         TaskInfo task,
         RemoteDeliverySettlementRecord settlement,
-        ReviewAttemptDto review)
+        ReviewAttemptDto review,
+        ProjectSettingsService settings, bool monolithOwned)
         => new(
             task.ProjectName,
             task.Id,
             task.FolderPath,
             task.WatchPath,
             string.IsNullOrWhiteSpace(settlement.IntegrationBranch)
-                ? TaskIntegrationBranch.Resolve(task, _settings.Get(task.ProjectName).IntegrationBranch)
+                ? TaskIntegrationBranch.Resolve(task, settings.Get(task.ProjectName).IntegrationBranch)
                 : settlement.IntegrationBranch,
             string.IsNullOrWhiteSpace(settlement.IntegrationStrategy)
-                ? _settings.Get(task.ProjectName).IntegrationStrategy
+                ? settings.Get(task.ProjectName).IntegrationStrategy
                 : settlement.IntegrationStrategy,
             string.IsNullOrWhiteSpace(settlement.PipelineType)
                 ? PipelineTypes.Resolve(task)
@@ -629,7 +631,7 @@ public sealed class AutoReviewDeliveryResumeService
             settlement.DeliveredAtUtc,
             settlement.ReviewAttemptId,
             review.Subject.ExpectedResultSha,
-            MonolithOwnedResume: true);
+            MonolithOwnedResume: monolithOwned);
 
     /// <summary>
     /// Git-derived integration verdict for one card. Never throws: an

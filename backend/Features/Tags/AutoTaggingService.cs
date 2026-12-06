@@ -169,8 +169,12 @@ public sealed class AutoTagClassifier(CliOneShotRegistry oneShots, RuntimePrompt
             var result = await oneShots.DispatchAsync(new(route.Cli, route.Model, prompt)
             {
                 ThinkingLevel = thinkingLevel, Timeout = TimeSpan.FromMinutes(2),
-                Project = project, JobId = item.Kind == "card" ? item.Id : null,
-                Source = StepId, StepId = StepId, ClaudeMaxOutputTokens = MaxOutputTokens,
+                Project = item.Creation?.Project ?? project,
+                JobId = item.Kind == "card" && item.Creation is null ? item.Id : null,
+                CreationCorrelationId = item.Creation?.CreationId, ActorId = item.Creation?.Actor,
+                WorkspaceId = item.Creation?.Workspace, CardClass = item.Creation?.CardClass,
+                CardMode = item.Creation?.CardMode,
+                Source = StepId, StepId = StepId, TemplateRef = "auto-tag.md", ClaudeMaxOutputTokens = MaxOutputTokens,
                 ExtraArgs = route.Cli == CliTypes.Claude ? ["--max-budget-usd", "0.10"] : [],
             }, ct, effective =>
             {
@@ -243,6 +247,31 @@ public sealed class AutoTaggingService(ITagMaintenanceWorkspace workspace, IAuto
     private readonly ConcurrentDictionary<string, string> _applyingItems = new(StringComparer.OrdinalIgnoreCase);
     public IReadOnlyList<string> Projects() => workspace.Projects();
     public bool Enabled(string project) => settings.Get(project).AutoTag;
+    internal async Task<string[]?> ClassifyCreationAsync(string project, TagMaintenanceItem item, CancellationToken ct)
+    {
+        if (!Enabled(project) || !Projects().Contains(project) || areaRegistry.List(project).Count == 0)
+            return null;
+
+        var snapshot = workspace.CaptureForClassification(project);
+        var attempt = classifier.Prepare(project, item, snapshot, "low");
+        try
+        {
+            var result = await attempt.RunAsync(route => budget.Admit(project, item, attempt, route), ct);
+            if (result.Prediction is not { } prediction) return [];
+            if (prediction.Confidence >= AutoTaggingPolicy.ConfidenceThreshold) return prediction.Tags;
+
+            var escalation = classifier.Prepare(project, item, snapshot, "high");
+            if (escalation.Fingerprint != attempt.Fingerprint) return [];
+            result = await escalation.RunAsync(route => budget.Admit(project, item, escalation, route), ct);
+            return result.Prediction is { Confidence: >= AutoTaggingPolicy.ConfidenceThreshold } accepted
+                ? accepted.Tags : [];
+        }
+        catch (AutoTagAdmissionDeniedException)
+        {
+            return [];
+        }
+    }
+
     private AutoTagAttempt? TryPrepare(string project, TagMaintenanceItem item, TagMaintenanceSnapshot snapshot,
         string thinkingLevel, CancellationToken ct)
     {

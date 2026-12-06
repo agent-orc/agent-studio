@@ -291,9 +291,15 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
             CapabilityProtocol.CliExecution(CliTypes.Codex),
             CapabilityProtocol.ProviderAuthentication(CliTypes.Codex),
         };
-        (await http.PutAsJsonAsync($"/api/v1/runners/{reviewRunnerId}",
+        using var registration = await http.PutAsJsonAsync($"/api/v1/runners/{reviewRunnerId}",
             new RegisterRunnerRequest(reviewRunnerId, "review-host", reviewInstance,
-                "1.0.0", TaskServerProtocol.Current, reviewCapabilities))).EnsureSuccessStatusCode();
+                "1.0.0", TaskServerProtocol.Current, reviewCapabilities));
+        registration.EnsureSuccessStatusCode();
+        var reviewer = (await registration.Content.ReadFromJsonAsync<RunnerDto>())!;
+        using var advertisement = await http.PutAsJsonAsync($"/api/v1/runners/{reviewRunnerId}/capabilities",
+            new CapabilityAdvertisementRequest(reviewRunnerId, reviewInstance, CapabilityProtocol.CurrentSchemaVersion,
+                reviewer.LastSeenAt, 180, 1, [new(ReviewCapabilities.CodexCheckoutRead, "review", "ready")]));
+        advertisement.EnsureSuccessStatusCode();
         using var review = new RClient(http, reviewRunnerId, usesDurableTaskServer: true);
         var reviewClaim = await review.ClaimReviewAsync(
             new ReviewClaimRequest(reviewRunnerId, reviewInstance, 120), CancellationToken.None);
@@ -319,7 +325,11 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
                 "linux", "x64", "10.0", new Dictionary<string, string>(),
                 new Dictionary<string, string>()),
             evidence, [],
-            [new ReviewVerdictDto("code-quality", "concerns", "RemoteAspectVerdict",
+            // The plan runs requirement-fit; a passing report must carry its
+            // content verdict or it settles as ReviewInfra (AGT-4691).
+            [new ReviewVerdictDto("requirement-fit", "pass", "RemoteAspectVerdict",
+                    "The delivery meets the brief."),
+                new ReviewVerdictDto("code-quality", "concerns", "RemoteAspectVerdict",
                 "Dead assertion in backend.Tests/FooTests.cs.",
                 "backend.Tests/FooTests.cs", "Remove the dead assertion.")],
             reviewLease.AuthorityEpoch);
@@ -770,6 +780,15 @@ public sealed class MonolithOrchestrationEndpointTests : IDisposable
                     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => batch);
                     await Assert.ThrowsAnyAsync<OperationCanceledException>(() => heldBack);
                 }
+
+                clock.Advance(MonolithOrchestrationStore.UnattemptedApplicationAlarmAge
+                    - MonolithOrchestrationRecoveryService.ApplicationWaitThreshold);
+                recovery.AlertFailedApplications();
+                var health = factory.Services.GetRequiredService<PipelineHealthService>();
+                var alarm = Assert.Single(health.Snapshot(project, clock.GetUtcNow().UtcDateTime)!.Alerts,
+                    alert => alert.Kind == PipelineHealthConventions.OrchestrationApplicationStalledKind);
+                Assert.Equal(card, alarm.JobId);
+                Assert.Contains(run.RunId, alarm.Summary);
             }
 
             // A recovery pass must skip this worker and still recover a later run.

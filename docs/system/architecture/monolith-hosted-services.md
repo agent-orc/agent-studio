@@ -86,6 +86,8 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | CredentialLifecycleHostedService | always, idle in PD | report | Authority host. Reports metadata-only credential expiry and manual rotation deadlines to the Owner feed at 14 and 3 days (WI-1); no credential rotation or lane transition. |
 | QualityStudioRevokeOutbox | always | infra | Authority host. Delivers persisted Quality Studio session revocations with bounded retries; makes no task transition decision. |
 | QualityChangeReviewOutbox | always | infra | Authority host. Delivers persisted Review Plane verdicts to Quality Studio with a seven-day retry bound; makes no task transition decision. |
+| ModelCallUsageReports | configured Task Server ledger | report | Publishes and revises scoped Magazine issues over the shared usage query. |
+| ModelInvocationPublisher | always | infra | Replays the host model-call outbox to Task Server after durable acknowledgement. |
 | OrchestratorChatLegacyMigrationHostedService | !PD | infra | Authority host |
 | ProjectChatStartupService | always | infra | Authority host. Migrates legacy project chat and refreshes indexes; shutdown cancels the scan and awaits the active file or SQLite operation. |
 | DecisionReminderSweepHostedService | always | report | Authority host |

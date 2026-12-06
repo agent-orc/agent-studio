@@ -571,7 +571,7 @@ public sealed partial class TaskServerStore
                     ("$reason", ContinuationBaseReasons.ReviewFixRound));
             if (decision.TaskState == AgentStudio.Shared.TaskStates.Ready
                 && decision.Transition is { Action: TransitionAction.FindingRound or TransitionAction.ConcernRound })
-                await QueueFixRoundPromptAsync(connection, transaction, run, decision.Transition,
+                await QueueFixRoundPromptAsync(connection, transaction, run, decision.Transition, stagePayload,
                     currentTaskVersion, actorId, now, ct);
             if (decision.RunStatus == OrchestrationSettlementPolicy.IntegratingStatus)
                 await QueueIntegrationAsync(connection, transaction, run, stagePayload!, integrationSource, actorId, now, ct);
