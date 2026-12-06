@@ -1,4 +1,5 @@
 using AgentStudio.TaskServer.Contracts;
+using AgentRunner.WorkContainers;
 
 namespace AgentRunner;
 
@@ -131,7 +132,8 @@ internal sealed class ReviewSlotReconciler
         _state = state;
         _getAttempt = getAttempt;
         _observeProcess = observeProcess ?? ObserveProcess;
-        _hasDurableResult = hasDurableResult ?? DurableReviewProcess.HasCompleted;
+        _hasDurableResult = hasDurableResult ?? (slot => DurableReviewProcess.HasCompleted(slot)
+            || WorkContainerResultSpool.For(slot).OwnsAttempt);
         _log = log ?? (_ => { });
     }
 
@@ -154,6 +156,7 @@ internal sealed class ReviewSlotReconciler
             var slot = await RecoverLaunchingIdentityAsync(persisted, shutdown);
             var process = _observeProcess(slot);
             var hasDurableResult = _hasDurableResult(slot);
+            var containerSpool = WorkContainerResultSpool.For(slot);
             var createdAt = slot.CreatedAtUtc
                             ?? slot.Claim.Attempt?.CreatedAt
                             ?? slot.UpdatedAtUtc;
@@ -164,20 +167,27 @@ internal sealed class ReviewSlotReconciler
             bool? leaseValid = null;
             var reason = process.Reason;
             var holdsGrant = slot.Claim.PhysicalGrant?.Limits is not null;
-            if (!process.Live && (!exceedsMaximumDormantAge || holdsGrant))
+            if (containerSpool.OwnsAttempt || (!process.Live && (!exceedsMaximumDormantAge || holdsGrant)))
             {
                 try
                 {
                     var serverAttempt = await _getAttempt(slot.AttemptId, shutdown);
-                    if (holdsGrant && serverAttempt is not null
+                    var acceptedContainerReport = serverAttempt?.Status == "reported" && containerSpool.OwnsAttempt;
+                    if ((holdsGrant || acceptedContainerReport) && serverAttempt is not null
                         && ReviewSlotRecoveryPolicy.MatchesFence(slot.Claim.Attempt!, slot.Claim.Lease!, serverAttempt)
                         && (serverAttempt.Status is "reported" or "process-unknown"
-                            || (serverAttempt.Status == "leased" && slot.Claim.Lease!.ExpiresAt <= utcNow)))
+                            || (serverAttempt.Status == "leased" && !containerSpool.OwnsAttempt && slot.Claim.Lease!.ExpiresAt <= utcNow)))
                     {
-                        var cleanup = serverAttempt.Status == "reported" || !hasDurableResult;
+                        var cleanup = serverAttempt.Status == "reported" || containerSpool.OwnsAttempt || !hasDurableResult;
                         if (cleanup) slot = _state.Save(slot with { Phase = "report-accepted" });
                         continuations.Add(new(slot, ReviewSlotContinuationKind.Reattach,
                             cleanup ? "fenced physical cleanup pending" : "durable review result requires fence recovery"));
+                        continue;
+                    }
+                    if (containerSpool.OwnsAttempt && serverAttempt is { Status: "leased" }
+                        && ReviewSlotRecoveryPolicy.MatchesFence(slot.Claim.Attempt!, slot.Claim.Lease!, serverAttempt))
+                    {
+                        continuations.Add(new(slot, ReviewSlotContinuationKind.Reattach, "persisted container custody"));
                         continue;
                     }
                     leaseValid = ReviewSlotRecoveryPolicy.LeaseMatches(
@@ -198,6 +208,14 @@ internal sealed class ReviewSlotReconciler
                 {
                     reason = $"Task Server authority check deferred: {exception.Message}";
                 }
+            }
+
+            // A container handle always goes through exact renewal or fenced
+            // cleanup. The process age and relaunch policy applies to workers.
+            if (containerSpool.OwnsAttempt && leaseValid is null)
+            {
+                continuations.Add(new(slot, ReviewSlotContinuationKind.Reattach, reason));
+                continue;
             }
 
             var action = ReviewSlotRecoveryPolicy.Decide(
@@ -276,6 +294,10 @@ internal sealed class ReviewSlotReconciler
 
     private async Task MarkCleanedAndDeleteAsync(PersistedReviewSlot slot, string reason, CancellationToken ct)
     {
+        if (WorkContainerResultSpool.For(slot).IsPending)
+            await WorkContainerExecutor.RecoverPendingResultAsync(
+                Path.GetDirectoryName(_state.Root)!, WorkResultOwner.From(slot),
+                slot.Claim.Subject!.ExpectedResultSha, ct, abandon: true);
         if (slot.Claim.PhysicalGrant is { } grant)
             WorkerCgroup.ReleasePhysical(slot.WorkerDirectory, grant, _log);
         try

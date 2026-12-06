@@ -273,6 +273,7 @@ public sealed class RemoteTokenReceiptService
     {
         var recorded = RecordedAttempts(task.FolderPath);
         if (recorded is null) return (0, false);
+        if (endedAttempts is not null && endedAttempts.All(recorded.Contains)) return (0, true);
         var written = 0;
         var complete = true;
         var finished = _sessions.ReadSessionEvents(task.Id, task.WatchPath)

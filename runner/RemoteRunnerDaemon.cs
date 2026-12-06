@@ -1,4 +1,5 @@
 using AgentStudio.CliHosting;
+using AgentRunner.WorkContainers;
 using System.Net.Http;
 using System.Collections.Concurrent;
 
@@ -121,12 +122,30 @@ public sealed class RemoteRunnerDaemon
                 startupAuthorityWatch.Token))
             .ToArray();
 
-        var clientId = await WithServerRetryAsync(
-            "runner registration",
-            () => RegisterAsync(shutdown),
-            connectivity,
-            () => 0,
-            shutdown);
+        using var containerAuthorityWatch = CancellationTokenSource.CreateLinkedTokenSource(shutdown);
+        var containerWatchers = persistedAtStartup
+            .Where(slot => WorkContainerResultSpool.For(slot).IsPending)
+            .Select(slot => WorkContainerExecutor.WatchUnadoptedAsync(_options.StateDir, WorkResultOwner.From(slot),
+                slot.BaseSha, slot.WorkerDirectory, slot.Lease.ExpiresAt,
+                TimeSpan.FromSeconds(Math.Max(5, _options.HeartbeatSeconds)),
+                _log, containerAuthorityWatch.Token, () => _client.CreatePersistedGitCredentialSource(slot)))
+            .ToArray();
+
+        string clientId;
+        try
+        {
+            clientId = await WithServerRetryAsync(
+                "runner registration",
+                () => RegisterAsync(shutdown),
+                connectivity,
+                () => 0,
+                shutdown);
+        }
+        finally
+        {
+            await containerAuthorityWatch.CancelAsync();
+            await Task.WhenAll(containerWatchers);
+        }
         _log(
             $"authenticated daemon '{_options.RunnerName}' with attribution '{clientId}'; " +
             $"slots={_client.HostMaxParallelism} " +
@@ -148,7 +167,8 @@ public sealed class RemoteRunnerDaemon
         var startupOutboxes = CodingFinalizationReconciler.OpenOutboxes(_options, _client);
         foreach (var persisted in state.LoadAll())
         {
-            var slot = await RecoverLaunchingIdentityAsync(persisted, state);
+            var container = WorkContainerResultSpool.For(persisted);
+            var slot = container.OwnsAttempt ? persisted : await RecoverLaunchingIdentityAsync(persisted, state);
             _client.RestoreRunAuthority(slot.TaskKey, slot.RunId, slot.LeaseInstanceId, slot.Lease);
             var taskRunner = new RemoteTaskRunner(
                 _options,
@@ -157,11 +177,12 @@ public sealed class RemoteRunnerDaemon
                 state,
                 inventory);
             var observation = DurableAgentProcess.InspectForReattach(slot);
+            var recoveryDetail = container.OwnsAttempt ? "persisted container custody" : observation.Detail;
             var accepted = recoveredHostWork.FirstOrDefault(item =>
                 string.Equals(
-                    item.Task.TaskKey,
-                    slot.TaskKey,
-                    StringComparison.OrdinalIgnoreCase));
+                    item.Run.RunId,
+                    slot.RunId,
+                    StringComparison.Ordinal));
             if (CodingFinalizationReconciler.OutboxFor(slot, startupOutboxes) is { } outbox
                 && DurableHandoffRecovery.OwnsFinalization(outbox))
             {
@@ -190,9 +211,9 @@ public sealed class RemoteRunnerDaemon
                     _client.RestoreHostWorkAuthority(accepted);
                 _log(
                     $"coding-slot-reconciliation scope=startup task={slot.TaskKey} " +
-                    $"attempt={slot.AttemptId} outcome=reattached reason={observation.Detail}");
+                    $"attempt={slot.AttemptId} outcome=reattached reason={recoveryDetail}");
                 _log($"persisted attempt accepted task={slot.TaskKey} attempt={slot.AttemptId} " +
-                     $"pid={slot.ProcessId} verification={observation.Detail}");
+                     $"pid={slot.ProcessId} verification={recoveryDetail}");
                 var execution = taskRunner.ReattachAsync(
                     slot,
                     CancellationToken.None,
@@ -512,11 +533,16 @@ public sealed class RemoteRunnerDaemon
             ? PostMergeHostScheduler.RunForHostAsync(_options, _client,
                 () => active.Count + interactiveChat.HeavyCount, _log, postMergeStop.Token)
             : Task.CompletedTask;
+        var invocationPoll = ClaimedInvocationCapture.PollAsync(_options, _client, _log, auxiliaryStop.Token);
         var decisionPoll = new OrchestratorDecisionJobAdmission(_options, _client, _log).PollAsync(auxiliaryStop.Token);
         var personaPoll = new PersonaLeaseRunner(_options, _client, _log).PollAsync(auxiliaryStop.Token);
         var oneShotPoll = new OneShotJobAdmission(_options, _client, _log, route: _oneShotClaimRoute).PollAsync(auxiliaryStop.Token);
         var repositoryProbePoll = new RunnerProjectRepositoryProbe(_options, _client,
-            new PlatformRepositoryGitProof(_ => null, _options.StateDir), _log).PollAsync(auxiliaryStop.Token);
+            new PlatformRepositoryGitProof(_ => null, _options.StateDir), _log).PollAsync(
+                _options.Role == "coding" && _client.SupportsHostPlacementObservation
+                    ? new RunnerHostPlacementPublisher(_options, _client)
+                    : null,
+                auxiliaryStop.Token);
         var gitSetupPoll = new RunnerGitSetupAgent(_options, _client, _log).PollAsync(auxiliaryStop.Token);
         var sourceFactsPoll = new AgentRunner.SourceFacts.SourceFactsDemandSweep(
             _options,
@@ -1079,6 +1105,7 @@ public sealed class RemoteRunnerDaemon
             await Task.WhenAll(codingHandoffs);
         await interactivePoll;
         await decisionPoll;
+        await invocationPoll;
         await personaPoll;
         await oneShotPoll;
         await repositoryProbePoll;
@@ -1102,6 +1129,7 @@ public sealed class RemoteRunnerDaemon
         AgentStudio.TaskServer.Contracts.WorkPermitAcceptanceDto accepted,
         RunnerStateStore state)
         => state.LoadAll().Any(slot => slot.RunId == accepted.Run.RunId
+            && WorkContainerResultSpool.For(slot) is not { IsPending: true, IsExported: false, IsMissing: false }
             && RemoteTaskRunner.HasTerminalDelivery(slot));
 
     private static async Task<int> RunAcceptedPermitAsync(

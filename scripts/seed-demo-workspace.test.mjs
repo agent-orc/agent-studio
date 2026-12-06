@@ -182,6 +182,12 @@ test('owner-day seeds 30 or more recent cards and owner triage scenes', () => {
     assert.equal(platform.nextTaskKeySeq, 7);
     assert.equal(SNAPSHOT.tasks.length + 12, 34);
     const task = (key, project = 'demo-app') => readJson(join(root, 'projects', project, 'tasks', '000', key, 'task.json'));
+    for (const card of [task('DEMO-23'), task('PLAT-6', 'demo-platform')]) {
+      assert.equal(card.agent, 'codex');
+      assert.equal(card.cliType, 'codex');
+      assert.equal(card.model, 'gpt-6.2-sol');
+      assert.equal(card.thinkingLevel, 'medium');
+    }
     assert.equal(['DEMO-13', 'DEMO-24', 'DEMO-26', 'DEMO-27', 'DEMO-28']
       .filter((key) => task(key).state === '4-auto-review').length, 5);
     assert.equal(task('DEMO-21').mode, 'concept');
@@ -310,13 +316,19 @@ test('owner-day gate state cannot be directed outside the demo workspace', () =>
   }
 });
 
-test('every board lane is discoverable on disk', () => {
+test('every board lane is discoverable on disk and queued cards have an explicit Codex route', () => {
   withSeed((root) => {
     const lanes = new Set();
     for (const task of SNAPSHOT.tasks) {
       const stored = readJson(join(taskFolder(root, task), 'task.json'));
       assert.equal(stored.key, task.key);
       assert.equal(stored.state, task.state);
+      if (['0-backlog', '1-preparation', '2-ready'].includes(stored.state)) {
+        assert.equal(stored.agent, 'codex');
+        assert.equal(stored.cliType, 'codex');
+        assert.equal(stored.model, 'gpt-6.2-sol');
+        assert.equal(stored.thinkingLevel, 'medium');
+      }
       lanes.add(stored.state);
     }
     assert.deepEqual([...lanes].sort(), [
@@ -326,10 +338,13 @@ test('every board lane is discoverable on disk', () => {
   });
 });
 
-test('DEMO-9 Result references its seeded screenshot from the task results folder', () => {
+test('DEMO-9 keeps its recorded model attribution and references its seeded screenshot', () => {
   withSeed((root) => {
     const folder = taskFolder(root, { project: 'demo-app', key: 'DEMO-9' });
     const status = readFileSync(join(folder, 'status.md'), 'utf8');
+    const review = readdirSync(folder).find((name) => name.startsWith('code-review-grade-') && name.endsWith('.md'));
+    assert.match(readFileSync(join(folder, review), 'utf8'), /^model: gpt-5\.4-mini$/m);
+    assert.match(status, /^Model: codex \/ gpt-5\.4$/m);
     assert.match(status, /!\[\]\(results\/reports-export--real\.png\)/);
     assert.ok(statSync(join(folder, 'results', 'reports-export--real.png')).size > 0);
   });

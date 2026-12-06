@@ -465,8 +465,10 @@ public sealed class GateVerificationAuthorityTests
             DataDirectory = temp.Path, GateAdmissionMode = mode,
         });
         await store.InitializeAsync();
+        var owner = await StudioFactorTestHelper.RegisterOwnerAsync(store, clock.GetUtcNow().UtcDateTime);
+        var ownerToken = await owner.VerifyAsync(store, clock);
         await store.EnrolHostAsync("parent", new("linux", [new(HostRoles.Coding, "coder")],
-            new(totalSlots, 1, 0), 0), "owner", default);
+            new(totalSlots, 1, 0), 0), "owner", default, ownerToken);
         await RegisterGateAsync(store, clock, "gate-a", "instance-a", "gate-container");
         var capacity = await store.UpdateRuntimeCapacitySettingsAsync("parent", new(8, 80, "balanced", 0,
             new(cpuHalfCores, 0, ["gate-container"])), "operator", default);

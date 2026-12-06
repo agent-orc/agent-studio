@@ -34,6 +34,14 @@ claimable occurrences. An unaccepted preparation has no wait marker and, after
 a bounded grace period, receives a durable cancellation receipt. A later valid
 report can prepare the same idempotency key again.
 
+For the monolith decision plane, `stages/complete` acknowledges the fenced
+decision after durably recording it as `applying`. The host applies it with
+its shutdown token, independently of the HTTP request. The engine's 60-second
+HTTP timeout covers submission and acknowledgement. Clients can read the
+occurrence to see when its application completes or fails. On restart, the
+host starts applying occurrences independently, so a decision waiting on
+the integration lane cannot delay another decision's enqueue.
+
 An applying occurrence records each failed application. A deterministic lane
 admission refusal settles it as `failed` immediately; other retryable errors
 settle after three attempts across restarts. Recovery never reapplies a failed
@@ -1249,6 +1257,20 @@ clock. Otherwise, or when the canary prefers a warm peer, acceptance returns
 HTTP 409 with code `coding-poll-stale`, `host-slots-unavailable`,
 `host-advertisement-stale`, `warm-repository-preference` or another
 eligibility reason recorded in the shadow receipt.
+
+## Coding-role removal (AGT-4405)
+
+`CodingRoleRemovalPolicy` owns the H9 D4 A lifecycle for one coding role. The
+Task Server supplies the live and process-unknown leases and runs of the coding
+runner, plus its retryable result finalizations and live post-work attempts.
+A graceful revoke needs a recorded drain and zero of each. An emergency revoke
+fences the remaining attempts in the same transaction. A repeat after the revoke
+is a no-op. Cleanup receipts (`upstream-credential`, `provider-sign-out`,
+`host-file-deletion`) keep the operation `cleanup-pending` until each is
+terminal. `unreachable` keeps it open; host deletion cannot be `not-applicable`.
+An upstream-credential receipt waits for the attempt-credential sweep. The
+drain barrier is enforced in capability admission for the coding runner ID
+only, so review and gate siblings keep claiming.
 
 ## Author-check admission and lifecycle (AGT-4458)
 

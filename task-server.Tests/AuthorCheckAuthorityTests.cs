@@ -14,6 +14,78 @@ public sealed class AuthorCheckAuthorityTests
     private static readonly byte[] Bundle = "bounded-source"u8.ToArray();
     private const string RepositoryUrl = "https://github.com/example/author-check.git";
 
+    [Theory]
+    [InlineData(120000, 90000, "remote")]
+    [InlineData(119999, 89000, "insufficient-benefit")]
+    [InlineData(120000, 90001, "insufficient-benefit")]
+    public async Task Routes_only_with_matching_recent_pairs_and_live_capacity(long localMs, long remoteMs, string outcome)
+    {
+        using var directory = new TempDirectory();
+        var (store, settings, parent, request, _, clock) = await StartAsync(directory.Path);
+        ApprovePlan(settings, directory.Path);
+        var profile = await store.GetAuthorCheckProfileAsync(parent, "coding-principal", default);
+        var now = clock.GetUtcNow().UtcDateTime;
+        var plan = AuthorCheckProtocol.PlanDigest(profile.PlanRevision!, "build");
+        var digest = AuthorCheckProtocol.ProfileDigest(profile);
+        var probe = new AuthorCheckRouteRequest(parent, "build", Guid.NewGuid(), profile.PlanRevision!, "warm", false);
+        Task<AuthorCheckRoute> RouteAsync(AuthorCheckRouteRequest value)
+            => store.RouteAuthorCheckAsync(value, "coding-principal", default);
+
+        Assert.Equal("measured-routing-disabled", (await RouteAsync(probe)).Reason);
+        settings.MeasuredRoutingEnabled = true;
+        Assert.Equal("protected-latency-unconfirmed", (await RouteAsync(probe)).Reason);
+        settings.ProtectedLatencyVerifiedAt = now;
+        Assert.Equal("load-unknown", (await RouteAsync(probe)).Reason);
+        foreach (var (runner, instance) in new[] { ("coding", "coding-instance"), ("post", "post-instance") })
+            await store.AdvertiseCapabilitiesAsync(new(runner, instance, CapabilityProtocol.CurrentSchemaVersion,
+                now, 300, 1, [new(CapabilityProtocol.Disk, "foundation", "ready")], Telemetry: new(now, 12, 1, 1, 1, null, null, null, null, null, null, 8, 0)),
+                "test", default);
+        settings.TimingPairs = Enumerable.Range(0, 10).Select(index => new AuthorCheckTimingPair(
+            now.AddDays(-7).AddSeconds(-index), plan, digest, "low", "low", "warm",
+            new string('c', 40), localMs, remoteMs, 100, 50)).ToList();
+        Assert.Equal("insufficient-timing", (await RouteAsync(probe)).Reason);
+        settings.TimingPairs = settings.TimingPairs.Select(pair => pair with
+        {
+            ObservedAt = pair.ObservedAt.AddDays(1),
+        }).ToList();
+        Assert.Equal("insufficient-timing", (await RouteAsync(probe with { CacheBand = "cold" })).Reason);
+        Assert.Equal("insufficient-timing", (await RouteAsync(probe with { Name = "test" })).Reason);
+
+        if (outcome == "remote")
+            Assert.Equal("capacity-unavailable", (await RouteAsync(probe)).Reason);
+        request = request with { AcceptAuthorCheckPlans = true };
+        await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 0, 0), "coordinator", default);
+        await ClaimAsync(store, request);
+        var route = await RouteAsync(probe);
+        Assert.Equal(outcome, route.Reason);
+        Assert.Equal(outcome == "remote", route.Profile is not null);
+        if (outcome != "remote") return;
+
+        await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 1, 0), "coordinator", default);
+        Assert.Equal("capacity-unavailable", (await RouteAsync(probe)).Reason);
+        clock.Advance(TimeSpan.FromSeconds(25));
+        await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 0, 0), "coordinator", default);
+        Assert.Equal("capacity-unavailable", (await RouteAsync(probe)).Reason);
+        await ClaimAsync(store, request);
+        Assert.Equal("remote", (await RouteAsync(probe)).Reason);
+        clock.Advance(TimeSpan.FromSeconds(25));
+        await ClaimAsync(store, request);
+        Assert.Equal("capacity-unavailable", (await RouteAsync(probe)).Reason);
+        Assert.Equal("explicit-local", (await RouteAsync(probe with { LocalOnly = true })).Reason);
+        Assert.Equal("retry-unconfirmed", (await RouteAsync(probe with
+        {
+            LocalOnly = true, RetryRequestId = Guid.NewGuid(),
+        })).Reason);
+        Assert.DoesNotContain(await store.ListAuditAsync(0, default), entry => entry.Action == "author-check.enqueued");
+        var submission = Named(parent, profile, "build", null, null);
+        var pending = await SendAsync(store, submission);
+        var retry = probe with { LocalOnly = true, RetryRequestId = submission.RequestId };
+        Assert.Equal("retry-unconfirmed", (await RouteAsync(retry)).Reason);
+        await AdvanceParentAsync(store, parent, clock, TimeSpan.FromSeconds(90));
+        Assert.Equal("unavailable", (await store.ReadAuthorCheckAsync(pending.CheckId, parent, "coding-principal", default)).Status);
+        Assert.Equal("explicit-local", (await RouteAsync(retry)).Reason);
+    }
+
     [Fact]
     public async Task Rejects_stale_parent_and_wrong_digest_then_claims_concurrent_replay_once()
     {
@@ -109,6 +181,51 @@ public sealed class AuthorCheckAuthorityTests
         Assert.Empty(await reopened.ListArtifactsAsync(parent.RunId, default, includeAuthorCheckLogs: false));
         Assert.Null(await reopened.GetArtifactContentAsync(parent.RunId, artifact.ArtifactId, default, includeAuthorCheckLogs: false));
         Assert.Equal(cardLog, await reopened.GetTaskResultContentAsync(settings.ProjectId, task, receipt.LogPath!, default));
+    }
+
+    [Theory]
+    [InlineData(true, "passed", 0, true)]
+    [InlineData(true, "failed", 1, true)]
+    [InlineData(true, "unavailable", null, false)]
+    [InlineData(false, "passed", 0, false)]
+    public async Task Settlement_attributes_only_the_original_completed_replacement_after_upload_replay(
+        bool replacesLocal, string status, int? exitCode, bool expectedReplacement)
+    {
+        using var directory = new TempDirectory();
+        var (store, settings, parent, request, _, _) = await StartAsync(directory.Path);
+        ApprovePlan(settings, directory.Path);
+        var profile = await store.GetAuthorCheckProfileAsync(parent, "coding-principal", default);
+        var submission = Named(parent, profile, "build") with { ReplacesLocal = replacesLocal };
+        await SendAsync(store, submission); // The caller may lose this response after commit.
+
+        var replay = await store.SubmitAuthorCheckAsync(submission, "coding-principal", Stream.Null, default);
+        Assert.Equal("replayed", replay.SubmissionDisposition);
+        Assert.False(replay.ReplacedLocal);
+        var duplicate = await SendAsync(store, submission with { RequestId = Guid.NewGuid(), ReplacesLocal = true });
+        Assert.Equal("deduplicated", duplicate.SubmissionDisposition);
+        Assert.Equal(replay.CheckId, duplicate.CheckId);
+
+        await store.ObserveAuthorCheckProtectedWorkAsync(new("kori", 0, 0, 0), "coordinator", default);
+        var claim = await ClaimAsync(store, request with { AcceptAuthorCheckPlans = true });
+        var attemptId = claim.Lease!.AttemptId;
+        AuthorCheckStepResult[] steps = status switch
+        {
+            "passed" => claim.AuthorCheck!.Plan!.Steps.Select(step => new AuthorCheckStepResult(step.Id, 0)).ToArray(),
+            "failed" => [new(claim.AuthorCheck!.Plan!.Steps[0].Id, exitCode)],
+            _ => [],
+        };
+        var report = new AuthorCheckSettlement(Authority(claim), status, exitCode, 20, [], 0, false, steps);
+        Assert.Equal(expectedReplacement, (await store.SettleAuthorCheckAsync(attemptId, report, default)).ReplacedLocal);
+        Assert.Equal(expectedReplacement, (await store.SettleAuthorCheckAsync(attemptId, report, default)).ReplacedLocal);
+        Assert.Equal(expectedReplacement, (await ReceiptAsync(store, parent, submission.RequestId.ToString("N"))).ReplacedLocal);
+
+        var audit = await store.ListAuditAsync(0, default);
+        Assert.Single(audit, row => row.Action == "author-check.enqueued");
+        var settled = Assert.Single(audit, row => row.Action == "author-check.settled");
+        using var detail = JsonDocument.Parse(settled.DetailJson);
+        Assert.Equal(replay.CheckId, detail.RootElement.GetProperty("checkId").GetString());
+        Assert.Equal(expectedReplacement,
+            detail.RootElement.TryGetProperty("replacedLocal", out var attributed) && attributed.GetBoolean());
     }
 
     [Fact]
@@ -274,10 +391,12 @@ public sealed class AuthorCheckAuthorityTests
         int cpuHalfCores, int sharedSlots, string checkStatus)
     {
         using var directory = new TempDirectory();
-        var (store, settings, parent, request, _, _) = await StartAsync(directory.Path);
+        var (store, settings, parent, request, _, clock) = await StartAsync(directory.Path);
         settings.HalfCores = 4;
+        var owner = await StudioFactorTestHelper.RegisterOwnerAsync(store, clock.GetUtcNow().UtcDateTime);
+        var ownerToken = await owner.VerifyAsync(store, clock);
         await store.EnrolHostAsync("physical", new("linux", [new(HostRoles.Coding, "coder")],
-            new(sharedSlots, 1, 0), 0), "operator", default);
+            new(sharedSlots, 1, 0), 0), "operator", default, ownerToken);
         await RemoteReviewAuthorityTests.RegisterReviewerAsync(store, "review", "review-instance", "review-host");
         var capacity = await store.UpdateRuntimeCapacitySettingsAsync("physical", new(4, 80, "balanced", 0,
             new(cpuHalfCores, 2, ["kori", "review-host"], ReviewHalfCores: 4, GateHalfCores: 3)), "operator", default);

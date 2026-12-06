@@ -1,0 +1,58 @@
+<section id="model-call-scenarios" class="section-block" tabindex="-1" aria-labelledby="model-call-scenario-title">
+  <h3 id="model-call-scenario-title">Savings scenarios</h3>
+  <p class="coverage">Uses observed responses in the current selection. Model and level changes hold token counters fixed.</p>
+  <form class="scope" (submit)="$event.preventDefault(); calculate()">
+    <label class="check"><input type="checkbox" [checked]="removeWaiting()" (change)="removeWaiting.set(!removeWaiting())" />
+      Remove waits and status checks</label>
+    @if (linkedResponse()) {
+      <label class="check"><input type="checkbox" [checked]="removeRound()" (change)="removeRound.set(!removeRound())" />
+        Remove selected linked round</label>
+    } @else {
+      <p class="coverage">Select a linked response to test one fewer round.</p>
+    }
+    <label>Target model
+      <input #model maxlength="64" [value]="targetModel()" (input)="targetModel.set(model.value)" />
+    </label>
+    <label>Target level
+      <select #level [value]="targetLevel()" (change)="targetLevel.set(level.value)">
+        <option value="">Keep recorded</option>
+        @for (item of levels; track item) { <option [value]="item">{{ item }}</option> }
+      </select>
+    </label>
+    <button type="submit" class="apply" [disabled]="loading() ||
+      !(removeWaiting() || (linkedResponse() && removeRound()) || targetModel().trim() || targetLevel())">Calculate</button>
+  </form>
+  @if (loading()) { <p role="status">Calculating scenario…</p> }
+  @if (error(); as message) { <p role="alert">{{ message }}</p> }
+  @if (result(); as output) {
+    <div aria-label="Scenario result" role="region">
+      <table>
+        <thead><tr><th scope="col">Measure</th><th scope="col">Baseline</th><th scope="col">Scenario</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Responses</th><td>{{ output.baseline.calls | number }}</td><td>{{ output.scenario.calls | number }}</td></tr>
+          <tr><th scope="row">Known tokens</th><td>{{ output.baseline.knownTokens | number }}</td><td>{{ output.scenario.knownTokens | number }}</td></tr>
+          <tr><th scope="row">Priced responses</th><td>{{ output.baseline.pricedCalls | number }} / {{ output.baseline.calls | number }}</td>
+            <td>{{ output.scenario.pricedCalls | number }} / {{ output.scenario.calls | number }}</td></tr>
+          <tr><th scope="row">Unpriced known tokens</th><td>{{ output.baseline.unpricedKnownTokens | number }}</td><td>{{ output.scenario.unpricedKnownTokens | number }}</td></tr>
+          <tr><th scope="row">Incomplete token totals</th><td>{{ output.baseline.missingUsage | number }}</td><td>{{ output.scenario.missingUsage | number }}</td></tr>
+          <tr><th scope="row">Priced subtotal (USD)</th><td>{{ (output.baseline.listUsd | number:'1.2-9') ?? 'Unavailable' }}</td>
+            <td>{{ (output.scenario.listUsd | number:'1.2-9') ?? 'Unavailable' }}</td></tr>
+        </tbody>
+      </table>
+      <p><strong>Comparable USD change</strong> {{ (output.comparableDeltaUsd | number:'1.2-9') ?? 'Unavailable' }}
+        · {{ output.comparableCalls | number }} of {{ output.baseline.calls | number }} responses comparable</p>
+      <p><strong>Known token change</strong> {{ output.scenario.knownTokens - output.baseline.knownTokens | number }} tokens</p>
+      <p>{{ output.removedCalls | number }} responses removed · {{ output.waitingMatches | number }} waiting matches
+        · {{ output.roundMatches | number }} round matches · {{ output.overlap | number }} matched both rules</p>
+      @if (output.detailFromMs > +scope()['fromMs']) {
+        <p>Details are unavailable before {{ output.detailFromMs | date:'yyyy-MM-dd HH:mm':'UTC' }} UTC.</p>
+      }
+      <details open>
+        <summary>Assumptions and excluded evidence</summary>
+        <ul class="assumptions">
+          @for (item of output.assumptions; track item) { <li>{{ item }}</li> }
+        </ul>
+      </details>
+    </div>
+  }
+</section>

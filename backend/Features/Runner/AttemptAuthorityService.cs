@@ -793,6 +793,9 @@ public sealed partial class AttemptAuthorityService
     }
 
     public AttemptWriteResult SettleRun(SettleRunAttemptRequest request)
+        => SettleRun(request, persistCompletionReceipt: null);
+
+    internal AttemptWriteResult SettleRun(SettleRunAttemptRequest request, Func<bool>? persistCompletionReceipt)
     {
         lock (_gate)
         {
@@ -833,6 +836,7 @@ public sealed partial class AttemptAuthorityService
                     "Successful remote completion requires the immutable Result-SHA.",
                     RunAttempt: ToDto(run));
             }
+            string? computedDigest = null;
             if (request.ResultEnvelope is not null)
             {
                 try
@@ -847,7 +851,7 @@ public sealed partial class AttemptAuthorityService
                         exception.Message,
                         RunAttempt: ToDto(run));
                 }
-                var computedDigest =
+                computedDigest =
                     AgentStudio.TaskServer.Contracts.ResultEnvelopeDigest.Compute(request.ResultEnvelope);
                 if (!Same(request.ResultEnvelope.SourceRunAttemptId, run.AttemptId)
                     || !Same(request.ResultEnvelope.RepositoryId, run.RepositoryId)
@@ -861,10 +865,18 @@ public sealed partial class AttemptAuthorityService
                         "Immutable result envelope does not match the fenced RunAttempt.",
                         RunAttempt: ToDto(run));
                 }
+            }
+
+            // Keep the fenced lease retryable until the card receipt is durable.
+            // Replaying after a settlement write failure replaces the same receipt.
+            if (persistCompletionReceipt?.Invoke() == false)
+                return new AttemptWriteResult(
+                    AttemptWriteStatus.ReceiptPersistenceFailed, run.AttemptId, RunAttempt: ToDto(run));
+            if (request.ResultEnvelope is not null)
+            {
                 run.ResultEnvelope = request.ResultEnvelope;
                 run.ResultEnvelopeDigest = computedDigest;
             }
-
             run.IdempotencyKeys.Add(deliveryKey);
             run.CompletionPending |= request.RequiresCompletionReceipt;
             run.State = normalizedOutcome is "done" or "noop"
@@ -1433,6 +1445,12 @@ public sealed partial class AttemptAuthorityService
     public IReadOnlyList<AgentStudio.TaskServer.Contracts.ReviewUnclaimableAttemptDto> ListUnclaimableReviews(
         IReadOnlySet<string> capabilities,
         IReadOnlyDictionary<string, ReviewClaimRepositoryFact>? repositoryFacts = null)
+        => ListReviewClaimRefusals(capabilities, repositoryFacts).Select(item => item.Refusal).ToArray();
+
+    internal IReadOnlyList<(AgentStudio.TaskServer.Contracts.ReviewUnclaimableAttemptDto Refusal,
+        AgentStudio.TaskServer.Contracts.ReviewPlanDto? Plan)> ListReviewClaimRefusals(
+        IReadOnlySet<string> capabilities,
+        IReadOnlyDictionary<string, ReviewClaimRepositoryFact>? repositoryFacts)
     {
         lock (_gate)
         {
@@ -1451,11 +1469,11 @@ public sealed partial class AttemptAuthorityService
                 .OrderByDescending(item => item.Review.Priority == "urgent")
                 .ThenBy(item => item.Review.CreatedAt)
                 .ThenBy(item => item.Review.AttemptId)
-                .Select(item => new AgentStudio.TaskServer.Contracts.ReviewUnclaimableAttemptDto(
+                .Select(item => (new AgentStudio.TaskServer.Contracts.ReviewUnclaimableAttemptDto(
                     item.Review.AttemptId,
                     item.Review.TaskKey,
                     item.Review.CreatedAt,
-                    item.Missing))
+                    item.Missing), item.Review.Subject.Plan))
                 .ToArray();
         }
     }
@@ -2033,19 +2051,29 @@ public sealed partial class AttemptAuthorityService
         review.PendingInfrastructureRetryReason = null;
     }
 
-    internal bool ReviewCheckoutRetryFailedOnHost(string attemptId, string hostId)
+    /// <summary>
+    /// When an earlier attempt in this retry chain last failed a checkout read
+    /// on <paramref name="hostId"/>, or null when none did. A failed attempt
+    /// without a terminal time cannot establish an ordering with a probe.
+    /// </summary>
+    internal DateTime? LastReviewCheckoutFailureOnHost(string attemptId, string hostId)
     {
         lock (_gate)
         {
+            DateTime? last = null;
             var cursor = FindReview(attemptId);
             var visited = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             while (cursor?.SourceReviewAttemptId is { Length: > 0 } source && visited.Add(source))
             {
                 cursor = FindReview(source);
-                if (MonolithTransitionAdapter.ReviewCheckoutFailedOnHost(cursor?.FailureClassification, cursor?.Lease?.HostId, hostId))
-                    return true;
+                if (cursor is not null
+                    && MonolithTransitionAdapter.ReviewCheckoutFailedOnHost(cursor.FailureClassification, cursor.Lease?.HostId, hostId))
+                {
+                    var failedAt = cursor.TerminalAt ?? DateTime.MaxValue;
+                    if (last is null || failedAt > last) last = failedAt;
+                }
             }
-            return false;
+            return last;
         }
     }
 
@@ -2876,22 +2904,27 @@ public sealed partial class AttemptAuthorityService
     }
 
     /// <summary>
-    /// Run attempts that ended at or after <paramref name="sinceUtc"/>: a
-    /// terminal state, or a lease that expired before
-    /// <paramref name="leaseExpiredBeforeUtc"/> without a renewal. Used to
-    /// write the usage receipt of attempts whose completion never arrived
-    /// (AGT-4660). Attempts already compacted into archives are not listed.
+    /// Run attempts in a terminal state, including archived attempts, and
+    /// live attempts whose lease expired before <paramref name="leaseExpiredBeforeUtc"/>.
+    /// Used to recover usage receipts after missed completions (AGT-4660).
     /// </summary>
     public IReadOnlyList<(string TaskKey, string AttemptId)> EndedRunAttempts(
-        DateTime sinceUtc, DateTime leaseExpiredBeforeUtc)
+        DateTime leaseExpiredBeforeUtc)
     {
+        List<(string TaskKey, string AttemptId)> live;
         lock (_gate)
-            return _state.RunAttempts
+            live = _state.RunAttempts
                 .Where(run => Terminal(run.State)
-                    ? (run.TerminalAt ?? run.CreatedAt) >= sinceUtc
-                    : run.Lease is { } lease && lease.ExpiresAt < leaseExpiredBeforeUtc && lease.ExpiresAt >= sinceUtc)
+                    || (run.Lease is { } lease && lease.ExpiresAt < leaseExpiredBeforeUtc))
                 .Select(run => (run.TaskKey, run.AttemptId))
                 .ToList();
+
+        // Take the live snapshot first so a concurrent compaction can only
+        // duplicate an attempt across the snapshots, never hide it.
+        return live.Concat(ArchiveIndex("run-receipt-sweep").Values
+                .SelectMany(entry => entry.RunTaskKeys.Select(run => (run.Value, run.Key))))
+            .Distinct()
+            .ToList();
     }
 
     /// <summary>One pass over the run records for a read of card quota waits.</summary>
@@ -4303,7 +4336,7 @@ public sealed partial class AttemptAuthorityService
 
     private RunAttemptRecord? FindArchivedRun(string attemptId)
         => ArchiveIndex("attempt-read", waitForBuild: false)
-            .Where(entry => entry.Value.RunIds.Contains(attemptId))
+            .Where(entry => entry.Value.RunTaskKeys.ContainsKey(attemptId))
             .Select(entry => entry.Key)
             .Where(File.Exists)
             .OrderBy(path => path, StringComparer.Ordinal)
@@ -4448,13 +4481,19 @@ public sealed partial class AttemptAuthorityService
     }
 
     private static ArchiveIndexEntry IndexArchive(AuthorityArchive archive)
-        => new(
+    {
+        var runTaskKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var run in archive.RunAttempts)
+            runTaskKeys.TryAdd(run.AttemptId, run.TaskKey);
+
+        return new(
             archive.RunAttempts.Select(run => run.TaskKey)
                 .Concat(archive.ReviewAttempts.Select(review => review.TaskKey))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase),
-            archive.RunAttempts.Select(run => run.AttemptId).ToHashSet(StringComparer.OrdinalIgnoreCase),
+            runTaskKeys,
             archive.ReviewAttempts.Select(review => review.AttemptId).ToHashSet(StringComparer.OrdinalIgnoreCase),
             DeliveryRefs(archive.RunAttempts, archive.ReviewAttempts).ToList());
+    }
 
     private AuthorityArchive LoadArchive(string path)
     {
@@ -4781,7 +4820,7 @@ public sealed partial class AttemptAuthorityService
 
     private sealed record ArchiveIndexEntry(
         IReadOnlySet<string> TaskKeys,
-        IReadOnlySet<string> RunIds,
+        IReadOnlyDictionary<string, string> RunTaskKeys,
         IReadOnlySet<string> ReviewIds,
         IReadOnlyList<AttemptIndexedDeliveryRef> DeliveryRefs);
 

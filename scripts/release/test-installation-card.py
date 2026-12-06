@@ -38,7 +38,11 @@ class InstallationCardTests(unittest.TestCase):
                 if path.endswith("/principals"):
                     return {"credential": "scenario-credential"}
                 if path.endswith("/tasks"):
-                    return {"taskId": "task-one", "taskKey": "SCN-1", "state": "2-ready"}
+                    return {"taskId": "task-one", "taskKey": "SCN-1", "state": "0-backlog", "version": 1}
+                if path.endswith("/model"):
+                    return {"version": 2}
+                if path.endswith("/SCN-1"):
+                    return {"state": "2-ready"}
                 return {"version": 1}
 
             with mock.patch.object(MODULE, "api", side_effect=respond), mock.patch.object(MODULE, "step_after", return_value=2):
@@ -50,6 +54,15 @@ class InstallationCardTests(unittest.TestCase):
             self.assertEqual("/api/v1/studio/auth/step-up", calls[1][0])
             self.assertEqual("PUT", calls[0][1])
             self.assertEqual(["build-tests"], calls[0][2]["plan"]["requiredAspects"])
+            tasks = "/api/v1/projects/scenario-project/tasks"
+            self.assertEqual((tasks, "POST"), calls[4][:2])
+            self.assertEqual("0-backlog", calls[4][2]["state"])
+            self.assertEqual("codex", calls[4][2]["cliType"])
+            self.assertEqual([
+                (f"{tasks}/SCN-1/model", "PUT", {"model": "gpt-6.2-sol", "expectedVersion": 1}, ""),
+                (f"{tasks}/SCN-1/thinking-level", "PUT", {"thinkingLevel": "medium", "expectedVersion": 2}, ""),
+                (f"{tasks}/SCN-1", "PUT", {"state": "2-ready", "expectedVersion": 1}, ""),
+            ], calls[5:])
 
     def test_verify_requires_review_integration_and_remote_sha(self):
         with tempfile.TemporaryDirectory() as temporary:

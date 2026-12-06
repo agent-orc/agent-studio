@@ -14,6 +14,7 @@ import {
 } from '../../../../tokens';
 import { formatTokens } from '../overview-pane/overview-pane-formatters';
 import { TokenModelIdentityComponent } from './token-model-identity/token-model-identity.component';
+import { modelCallLink } from '../../../../tokens/model-call-navigation';
 import { openCardTokenAnalysis } from '../../../../token-analysis/token-analysis-navigation.util';
 
 /** The task-wide total (every model summed over every run). */
@@ -73,6 +74,13 @@ export class PipelineTokenUsageComponent {
   /** Card identity for the token analysis drill-down link (AGT-3267); no link without it. */
   readonly analysisProject = input<string | null>(null);
   readonly analysisJobId = input<string | null>(null);
+
+  readonly ledgerCard = input<string | null>(null);
+  readonly modelCallsHref = computed(() => {
+    const project = this.analysisProject();
+    const card = this.ledgerCard();
+    return project && card ? modelCallLink(project, card) : null;
+  });
 
   openAnalysis(): void {
     const project = this.analysisProject();

@@ -58,7 +58,8 @@ public sealed class MagazineStore
         {
             var slug = Path.GetFileName(articleFolder);
             if (!MagazineLimits.SlugPattern().IsMatch(slug)) continue;
-            if (ReadHead(scope, slug) is { } head && (includeArchived || head.ArchivedAt is null)) heads.Add(head);
+            if (ReadHead(scope, slug) is { } head && (includeArchived || head.ArchivedAt is null) &&
+                (head.UsageProjects is null || File.Exists(RevisionPath(scope, slug, head.Revision)))) heads.Add(head);
         }
         return heads
             .OrderByDescending(head => head.Pinned)
@@ -83,7 +84,7 @@ public sealed class MagazineStore
             {
                 var slug = Path.GetFileName(articleFolder);
                 if (!MagazineLimits.SlugPattern().IsMatch(slug)) continue;
-                if (ReadHead(scope, slug) is not { ArchivedAt: null } head) continue;
+                if (ReadHead(scope, slug) is not { ArchivedAt: null, UsageProjects: null } head) continue;
                 var revisions = new List<MagazineRevision>(head.Revision);
                 for (var number = 1; number <= head.Revision; number++)
                     if (ReadRevision(scope, slug, number) is { } content) revisions.Add(content);
@@ -126,7 +127,7 @@ public sealed class MagazineStore
             var slug = Path.GetFileName(articleFolder);
             if (!MagazineLimits.SlugPattern().IsMatch(slug)) continue;
             var head = ReadHead(scope, slug);
-            if (head is null) continue;
+            if (head is null || head.UsageProjects is not null) continue;
             if (head.OwnerAttention is null)
             {
                 lock (_gate)
@@ -168,7 +169,7 @@ public sealed class MagazineStore
     {
         RequireSlug(slug);
         var head = ReadHead(scope, slug);
-        if (head is null) return null;
+        if (head is null || head.UsageProjects is not null) return null;
         var number = revision ?? head.Revision;
         if (number < 1 || number > head.Revision) return null;
         var content = ReadRevision(scope, slug, number);
@@ -176,11 +177,11 @@ public sealed class MagazineStore
     }
 
     /// <summary>Every revision of an article, newest first; null when the article is absent.</summary>
-    public IReadOnlyList<MagazineRevisionEntry>? History(MagazineScope scope, string slug)
+    public IReadOnlyList<MagazineRevisionEntry>? History(MagazineScope scope, string slug, bool includeUsageReports = false)
     {
         RequireSlug(slug);
         var head = ReadHead(scope, slug);
-        if (head is null) return null;
+        if (head is null || !includeUsageReports && head.UsageProjects is not null) return null;
         var entries = new List<MagazineRevisionEntry>(head.Revision);
         for (var number = head.Revision; number >= 1; number--)
         {
@@ -204,6 +205,94 @@ public sealed class MagazineStore
         var validated = Validate(request);
         lock (_gate)
             return WriteRevision(scope, slug, ReadHead(scope, slug), validated, request, principal, expectedRevision);
+    }
+
+    internal (MagazineArticle Article, ModelCallUsageSnapshot Snapshot)? GetUsageIssue(
+        MagazineScope scope, string slug, int? revision = null)
+    {
+        RequireSlug(slug);
+        lock (_gate)
+        {
+            if (ReadHead(scope, slug) is not { UsageProjects: not null } head) return null;
+            var number = revision ?? head.Revision;
+            if (number < 1 || number > head.Revision) return null;
+            var content = ReadRevision(scope, slug, number);
+            return content?.UsageSnapshot is { } snapshot ? (View(head, content), snapshot) : null;
+        }
+    }
+
+    internal void PublishUsageIssue(MagazineScope scope, ModelCallUsageSnapshot snapshot)
+    {
+        var slug = snapshot.Period.Slug;
+        lock (_gate)
+        {
+            var head = ReadHead(scope, slug);
+            if (head is { UsageProjects: null })
+                throw new MagazineException(409, "model-usage-slug-occupied",
+                    "An existing Magazine article uses the scheduled usage report slug.", head.Revision);
+            if (head is not null && ReadRevision(scope, slug, head.Revision)?.UsageSnapshot is { } prior
+                && SameUsage(prior, snapshot))
+                return;
+
+            var request = ModelCallUsageArticle.Render(scope, snapshot, (head?.Revision ?? 0) + 1);
+            WriteRevision(scope, slug, head, Validate(request), request, ModelCallUsageArticle.Principal,
+                head?.Revision, usageSnapshot: snapshot);
+        }
+    }
+
+    // A project-wide Explorer revision also changes when updates land outside this issue.
+    private static bool SameUsage(ModelCallUsageSnapshot prior, ModelCallUsageSnapshot current)
+    {
+        static ModelCallUsageSnapshot WithoutExplorerVersions(ModelCallUsageSnapshot snapshot) => snapshot with
+        {
+            Projects = snapshot.Projects.Select(project => project.Query is not { } query ? project : project with
+            {
+                Query = query with { Window = query.Window with
+                {
+                    Explorer = query.Window.Explorer! with
+                    {
+                        Snapshot = "",
+                        DetailFromMs = Math.Max(snapshot.Period.FromMs, query.Window.Explorer!.DetailFromMs),
+                    },
+                } },
+            }).ToArray(),
+        };
+        return JsonSerializer.Serialize(WithoutExplorerVersions(prior), Json)
+            == JsonSerializer.Serialize(WithoutExplorerVersions(current), Json);
+    }
+
+    internal void PruneUsageIssues(MagazineScope scope, IReadOnlyDictionary<string, ModelCallReportPolicy> policies,
+        DateTimeOffset now)
+    {
+        lock (_gate)
+        {
+            var folder = ScopeFolder(scope);
+            if (!Directory.Exists(folder)) return;
+            foreach (var path in Directory.EnumerateDirectories(folder))
+            {
+                var slug = Path.GetFileName(path);
+                if (!ModelCallUsagePeriod.ReservedSlug(slug)
+                    || ReadHead(scope, slug) is not { UsageHistoryProjects: { } history } head) continue;
+                if (head.UsageUntilMs <= now.AddDays(-365).ToUnixTimeMilliseconds())
+                {
+                    Directory.Delete(path, recursive: true);
+                    continue;
+                }
+                if (!history.Any(project => policies.TryGetValue(project, out var policy) &&
+                        (head.UsageFromMs < policy.ErasedBeforeMs ||
+                         head.UsageUntilMs <= now.AddDays(-policy.DetailRetentionDays).ToUnixTimeMilliseconds())))
+                    continue;
+                foreach (var file in Directory.EnumerateFiles(Path.Combine(path, RevisionFolderName), "*.json"))
+                {
+                    if (Read<MagazineRevision>(file) is not { UsageSnapshot: { } snapshot } revision
+                        || revision.Revision > head.Revision) continue;
+                    if (snapshot.Projects.Any(project => policies.TryGetValue(project.Id, out var policy) &&
+                            (ModelCallUsageReports.Expired(snapshot.Period, policy, now)
+                            || ModelCallUsageReports.Erased(snapshot.Period, project.Query, policy))))
+                        File.Delete(file);
+                }
+            }
+        }
     }
 
     internal static void ValidateResearch(MagazineUpsertRequest request) => Validate(request);
@@ -287,8 +376,12 @@ public sealed class MagazineStore
 
     private (MagazineArticle Article, bool Created) WriteRevision(MagazineScope scope, string slug,
         MagazineArticleHead? head, ValidatedRequest validated, MagazineUpsertRequest request, string principal,
-        int? expectedRevision, MagazinePublication? publication = null, string? originId = null)
+        int? expectedRevision, MagazinePublication? publication = null, string? originId = null,
+        ModelCallUsageSnapshot? usageSnapshot = null)
     {
+        if (ModelCallUsagePeriod.ReservedSlug(slug) && usageSnapshot is null && (head is null || head.UsageProjects is not null))
+            throw Invalid("magazine-slug-reserved", "Dated model usage issues are created by scheduled reporting.");
+
         if (head is null && expectedRevision is > 0)
             throw new MagazineException(StatusCodes.Status409Conflict, "revision-conflict",
                 $"The article does not exist, so revision {expectedRevision} is stale.", 0);
@@ -298,6 +391,10 @@ public sealed class MagazineStore
         if (head is not null && expectedRevision != head.Revision)
             throw new MagazineException(StatusCodes.Status409Conflict, "revision-conflict",
                 $"Revision {expectedRevision} is stale; the current revision is {head.Revision}.", head.Revision);
+
+        if (head is null && scope.Kind == MagazineScopeKind.Workspace && DailyLeadArticle.ReservedSlug(slug)
+            && principal != DailyLeadArticle.Principal)
+            throw Invalid("magazine-slug-reserved", "Dated workspace daily leads are created by daily composition.");
 
         var now = _clock.GetUtcNow().UtcDateTime;
         var author = new MagazineAuthor(principal, validated.Persona,
@@ -313,7 +410,9 @@ public sealed class MagazineStore
             Body = validated.Body,
             Sources = validated.Sources,
             Items = validated.Items,
+            DailyContributions = validated.DailyContributions,
             Publication = publication,
+            UsageSnapshot = usageSnapshot,
         };
         var next = new MagazineArticleHead
         {
@@ -338,6 +437,11 @@ public sealed class MagazineStore
                 head is null ? null : head.OwnerAttention ?? RebuildOwnerAttention(scope, slug, head.Revision),
                 scope, slug, content),
             ResearchOwner = originId ?? head?.ResearchOwner,
+            UsageProjects = usageSnapshot?.Projects.Select(project => project.Id).ToArray(),
+            UsageHistoryProjects = usageSnapshot?.Projects.Select(project => project.Id)
+                .Concat(head?.UsageHistoryProjects ?? []).Distinct(StringComparer.Ordinal).ToArray(),
+            UsageFromMs = usageSnapshot is null ? 0 : Math.Min(head?.UsageFromMs ?? long.MaxValue, usageSnapshot.Period.FromMs),
+            UsageUntilMs = usageSnapshot is null ? 0 : Math.Min(head?.UsageUntilMs ?? long.MaxValue, usageSnapshot.Period.UntilMs),
             ResearchDeliveries = publication is null
                 ? head?.ResearchDeliveries ?? new Dictionary<string, MagazinePublication>()
                 : AddDelivery(head, publication),
@@ -373,7 +477,8 @@ public sealed class MagazineStore
 
     private sealed record ValidatedRequest(
         string Title, string Summary, string Body, int BodyBytes, string Kind, string? Persona,
-        IReadOnlyList<MagazineSource> Sources, IReadOnlyList<MagazineEditorialItem> Items);
+        IReadOnlyList<MagazineSource> Sources, IReadOnlyList<MagazineEditorialItem> Items,
+        IReadOnlyList<DailyLeadContribution> DailyContributions);
 
     private static ValidatedRequest Validate(MagazineUpsertRequest request)
     {
@@ -425,7 +530,8 @@ public sealed class MagazineStore
                     "The article contains a credential-shaped value. Remove it; if it is a real credential, revoke it.");
 
         return new ValidatedRequest(title, summary, body, bodyBytes, kind, persona, sources,
-            MagazineEditorialItems.ValidateAndOrder(request.Items));
+            MagazineEditorialItems.ValidateAndOrder(request.Items),
+            DailyLeadContribution.Validate(request.DailyContributions));
     }
 
     public static MagazineException BodyTooLarge(long bytes) => new(StatusCodes.Status413PayloadTooLarge,
@@ -446,7 +552,7 @@ public sealed class MagazineStore
         head.ArchivedAt, content.Body)
     {
         Items = content.Items,
-        Publication = content.Publication,
+        Publication = content.Publication, DailyContributions = content.DailyContributions,
     };
 
     private MagazineArticleHead? ReadHead(MagazineScope scope, string slug)

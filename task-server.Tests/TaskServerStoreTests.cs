@@ -945,19 +945,30 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         var current = await store.GetTaskAsync(project.ProjectId, task.TaskKey, default);
         var delta = new MechanicalRoundDelta(new string('b', 40),
             "refs/heads/result", new string('a', 40), ["src/Feature.cs"],
-            "Resolve the conflict.", "Run focused tests.");
+            "Resolve the conflict.", "Run focused tests.", ParentRunId: run.RunId);
         await store.UpdateTaskAsync(project.ProjectId, task.TaskKey,
             new UpdateTaskRequest(null, null, "2-ready", current!.Version, delta), "test", default);
 
         var restarted = Store(temp.Path);
         await restarted.InitializeAsync();
-        var next = await restarted.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        const string principal = "runner:runner-a";
+        var next = await restarted.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default, principal);
         Assert.Equal("session-1", next.PreviousSession?.CapturedSessionId);
         Assert.Equal(120, next.PreviousSession?.TotalTokens);
         Assert.Equal(delta.DeliverySha, next.MechanicalDelta?.DeliverySha);
         Assert.Equal(delta.ConflictPaths, next.MechanicalDelta?.ConflictPaths);
         Assert.Equal("pending-mechanical-continuation", next.MechanicalFreshRoute?.Reason);
         Assert.Equal(CodexRoutingPolicy.StandardModel, next.MechanicalFreshRoute?.Model);
+        var launch = new CodexCallLaunch(new string('f', 64), project.ProjectId, next.Run!.RunId,
+            next.Lease!.LeaseId, next.Lease.InstanceId, "host-a", next.Lease.Fence,
+            new DateTimeOffset(next.Lease.AcquiredAt).ToUnixTimeMilliseconds(), null, null, ConflictResolution: true);
+        var authority = await restarted.AuthorizeCodexCaptureAsync(new(principal, TaskServerPrincipalKinds.Runner,
+            new HashSet<string> { TaskServerScopes.RunsClaim }, "runner-a"), launch, default);
+        var cause = Assert.IsType<ModelCallProvenance>(authority.Provenance);
+        Assert.Equal(ModelCallCause.MergeConflict, cause.Trigger.Cause);
+        Assert.Equal(run.RunId, cause.Trigger.ParentRunId);
+        Assert.Equal(delta.DeliverySha, cause.DeliverySha);
+
         await restarted.CompleteRunAsync(next.Run!.RunId, new CompleteRunRequest(
             "runner-a", "instance-a", next.Lease!.LeaseId, next.Lease.Fence,
             ExecutionOutcomeKind.LaunchFailure.ToString(),

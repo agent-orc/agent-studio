@@ -60,3 +60,36 @@ public static class GateRunBudgetPolicy
         return sorted[index];
     }
 }
+
+/// <summary>
+/// AGT-4696: the run budget of a remote gate follows its duration class. On
+/// 2 December 2026 a post-merge train compile with a median of 496 s ran under
+/// a 13647 s worker deadline, so a stalled <c>ng build</c> could hold the one
+/// integration lane for 3.8 hours. The class is the project together with the
+/// gate's executor and test level, so a compile-only gate never caps a full
+/// suite. Without a median (fewer than
+/// <see cref="GateSlotFairnessPolicy.MinimumSamples"/> recent runs) the
+/// configured budget applies, and the class budget never raises it.
+/// </summary>
+public static class GateClassBudgetPolicy
+{
+    /// <summary>A gate may run this many class medians.</summary>
+    public const int MedianMultiplier = 3;
+
+    /// <summary>The class budget is never shorter than this, so one fast history cannot starve a gate.</summary>
+    public static readonly TimeSpan Floor = TimeSpan.FromMinutes(20);
+
+    /// <summary>The duration-history key of a gate's class.</summary>
+    public static string ClassKey(string project, BuildTestGateRequest request)
+        => project + "\0" + request.Executor + "\0" + (request.RequiredTestLevel ?? "default");
+
+    /// <summary>How long a gate of this class may run, or null when the class has no median yet.</summary>
+    public static TimeSpan? Budget(GateDurationEstimate estimate)
+        => estimate.Median is { } median
+            ? TimeSpan.FromTicks(Math.Max(median.Ticks * MedianMultiplier, Floor.Ticks))
+            : null;
+
+    /// <summary>The run budget: the class budget when it is shorter than the configured one.</summary>
+    public static TimeSpan RunTimeout(TimeSpan configured, GateDurationEstimate estimate)
+        => Budget(estimate) is { } budget && budget < configured ? budget : configured;
+}

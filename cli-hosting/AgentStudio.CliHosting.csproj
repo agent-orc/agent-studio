@@ -8,4 +8,11 @@
     <AssemblyName>AgentStudio.CliHosting</AssemblyName>
   </PropertyGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="../contracts/TaskServer.Contracts/TaskServer.Contracts.csproj" />
+    <ProjectReference Include="../orchestration-decisions/Orchestration.Decisions.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <Compile Remove="HostSources/**/*.cs" />
+  </ItemGroup>
 </Project>

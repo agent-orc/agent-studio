@@ -1,3 +1,5 @@
+using AgentStudio.TaskServer.Contracts;
+using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.Dispatch;
 
 
@@ -6,9 +8,17 @@ using Microsoft.AspNetCore.Diagnostics;
 using Microsoft.AspNetCore.HttpOverrides;
 using AgentStudio.Telemetry;
 using AgentStudio.Host;
+using AgentStudio.Operator;
+using AgentStudio.Registry;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Serilog;
 using Serilog.Events;
+
+if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAssetProbeExit))
+{
+    Environment.ExitCode = runtimeAssetProbeExit;
+    return;
+}
 
 if (args is [ServingGeneration.ProbeCommand, var workspace, var stateRoot])
 {
@@ -199,6 +209,7 @@ builder.Services.AddSingleton<AgentStudio.Personas.PersonaSweepCoordinator>();
 builder.Services.AddSingleton<AgentStudio.Personas.FleetDiagnosisGrounds>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationModelWatch>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationDuties>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationTeam>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationOperationsDuty>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationOperationsSources>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource, AgentStudio.Personas.InstallationWardenHandoffs>();
@@ -206,6 +217,11 @@ builder.Services.AddSingleton<AgentStudio.Personas.InstallationSpendSources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationQualitySources>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationResearchCards>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignments>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignmentModel>();
+builder.Services.AddSingleton<AgentStudio.Personas.InstallationAssignmentFacts>();
+builder.Services.AddHttpClient(AgentStudio.Personas.InstallationAssignmentModel.ClientName, client =>
+    client.Timeout = TimeSpan.FromMinutes(3))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchInventory>();
 builder.Services.AddSingleton<AgentStudio.Personas.ModelWatchSources>();
 builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClientName, client =>
@@ -213,6 +229,10 @@ builder.Services.AddHttpClient(AgentStudio.Personas.ModelWatchSources.HttpClient
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueStore>();
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueEditor>();
+builder.Services.AddSingleton(sp => new AgentStudio.Magazine.DailyLeadArticle(
+    sp.GetRequiredService<AgentStudio.Magazine.MagazineStore>(), sp.GetRequiredService<OperatorCoordinationStore>(),
+    sp.GetRequiredService<ProjectRegistry>(), sp.GetRequiredService<DecisionDeskPersonSteps>(),
+    sp.GetRequiredService<ILogger<AgentStudio.Magazine.DailyLeadArticle>>()));
 builder.Services.AddSingleton<AgentStudio.Magazine.WeeklyIssueService>();
 builder.Services.AddSingleton<AgentStudio.Magazine.PresenterDeckStore>();
 builder.Services.AddSingleton<AgentStudio.Magazine.PresenterDeckEditor>();
@@ -973,23 +993,35 @@ builder.Services.AddSingleton<ClaudeModelDiscovery>();
 // session-info endpoint) resolve the exact engine. The log category is kept
 // stable (per-CLI) via a named logger so existing log filters still match.
 builder.Services.AddKeyedSingleton<GenericCliExecutionService>(CliTypes.Claude, (sp, _) =>
-    GenericCliExecutionService.ForClaude(
+{
+    var cli = GenericCliExecutionService.ForClaude(
         sp.GetRequiredService<ILoggerFactory>().CreateLogger("AgentStudio.Cli.ClaudeCliService"),
         sp.GetRequiredService<IConfiguration>(),
         sp.GetService<CliUsageParserRegistry>(),
         sp.GetService<ICliModelRegistry>(),
-        sp.GetService<ClaudeModelDiscovery>()));
+        sp.GetService<ClaudeModelDiscovery>());
+    cli.ModelCalls = sp.GetRequiredService<ModelInvocationPublisher>();
+    return cli;
+});
 builder.Services.AddKeyedSingleton<GenericCliExecutionService>(CliTypes.Codex, (sp, _) =>
-    GenericCliExecutionService.ForCodex(
+{
+    var cli = GenericCliExecutionService.ForCodex(
         sp.GetRequiredService<ILoggerFactory>().CreateLogger("AgentStudio.Cli.CodexCliService"),
         sp.GetRequiredService<IConfiguration>(),
         sp.GetRequiredService<CodexModelDiscovery>(),
         sp.GetRequiredService<CliUsageParserRegistry>(),
-        sp.GetRequiredService<ICliModelRegistry>()));
+        sp.GetRequiredService<ICliModelRegistry>());
+    cli.ModelCalls = sp.GetRequiredService<ModelInvocationPublisher>();
+    return cli;
+});
 builder.Services.AddKeyedSingleton<GenericCliExecutionService>(CliTypes.Gemini, (sp, _) =>
-    GenericCliExecutionService.ForAntigravity(
+{
+    var cli = GenericCliExecutionService.ForAntigravity(
         sp.GetRequiredService<ILoggerFactory>().CreateLogger("AgentStudio.Cli.AntigravityCliService"),
-        sp.GetRequiredService<IConfiguration>()));
+        sp.GetRequiredService<IConfiguration>());
+    cli.ModelCalls = sp.GetRequiredService<ModelInvocationPublisher>();
+    return cli;
+});
 builder.Services.AddSingleton<ClaudeSessionInspector>();
 builder.Services.AddSingleton<CliRouter>(sp => new CliRouter(
     sp.GetRequiredKeyedService<GenericCliExecutionService>(CliTypes.Claude),
@@ -1028,6 +1060,8 @@ builder.Services.AddHostedService<AttemptArchiveIndexWarmupService>();
 builder.Services.AddSingleton<ReviewAttemptTaskLifecycleService>();
 builder.Services.AddSingleton<V1ReviewExecutorRegistry>();
 builder.Services.AddSingleton<ReviewClaimUnclaimableLog>();
+builder.Services.AddSingleton<ReviewQueueEvidence>();
+builder.Services.AddSingleton<AgentStudio.Watcher.QueueEvidenceProjection>();
 builder.Services.AddSingleton<RemoteDispatchRejectionStore>();
 builder.Services.AddSingleton<RemoteQueueStarvationWatchdog>();
 builder.Services.AddSingleton<AutoReviewQueueStagnationWatchdog>();
@@ -1061,9 +1095,11 @@ if (!publicDemoExecutionProfile)
     // AGT-4660: receipts of remote coding attempts that ended without a completion.
     builder.Services.AddHostedService<RemoteAttemptReceiptSweep>();
 }
+builder.Services.AddSingleton<AgentStudio.Pipeline.IntegrationConflictOwnership>();
 builder.Services.AddSingleton(sp => new RunLeaseService(
     sp.GetRequiredService<ILogger<RunLeaseService>>(),
-    sp.GetRequiredService<AttemptAuthorityService>()));
+    sp.GetRequiredService<AttemptAuthorityService>(), utcNow: null,
+    sp.GetRequiredService<AgentStudio.Pipeline.IntegrationConflictOwnership>()));
 builder.Services.AddSingleton(sp => RunnerIdentity.Resolve(sp.GetRequiredService<IConfiguration>()));
 // ASS-1729: keep the host awake while >=1 agent run is active. Default ON;
 // disable via "KeepAwakeDuringRuns": false. Uses the Windows Power Request API
@@ -1124,6 +1160,8 @@ builder.Services.AddSingleton<ICliUsageParser, CodexUsageParser>();
 builder.Services.AddSingleton<CliUsageParserRegistry>();
 builder.Services.AddSingleton<BusAggregationCache>();
 builder.Services.AddTokenUsage();
+builder.Services.AddSingleton<ModelInvocationPublisher>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<ModelInvocationPublisher>());
 // IP-15: OTLP intake and the built-in metrics and logs store per project environment.
 builder.Services.AddTelemetryIntake(builder.Configuration.GetValue<bool?>("Telemetry:Enabled") != false);
 // Central step-call dispatch: the concrete Claude runner is wrapped by the
@@ -1131,6 +1169,7 @@ builder.Services.AddTelemetryIntake(builder.Configuration.GetValue<bool?>("Telem
 // code-review-grade, orchestrator-decision, drift, ...) is captured raw into
 // the task's .metadata/prompts.jsonl when the call site sets JobFolderPath +
 // StepId. ICliOneShot resolves to the decorator; the registry enumerates it.
+builder.Services.AddHttpContextAccessor();
 builder.Services.AddSingleton<AgentStudio.Cli.StepPromptLog>();
 if (!TaskServerPlaneProxy.IsConfigured(builder.Configuration))
     builder.Services.AddSingleton<AgentStudio.Runner.TaskServerCpuMonitor>();
@@ -1148,7 +1187,9 @@ builder.Services.AddSingleton<AgentStudio.Cli.ICliOneShot>(sp =>
             sp.GetRequiredService<IHttpClientFactory>(), sp.GetRequiredService<IConfiguration>(),
             sp.GetService<AdHocUsageRecorder>(), combinedJobs:
                 TaskServerPlaneProxy.IsConfigured(sp.GetRequiredService<IConfiguration>())
-                    ? null : sp.GetRequiredService<AgentStudio.Cli.CombinedOneShotJobs>())
+                    ? null : sp.GetRequiredService<AgentStudio.Cli.CombinedOneShotJobs>(),
+            requestContext: sp.GetRequiredService<IHttpContextAccessor>(),
+            modelCalls: sp.GetRequiredService<ModelInvocationPublisher>())
         :
         new AgentStudio.Cli.LoadAwareCliOneShot(
             sp.GetRequiredService<AgentStudio.Cli.ClaudeOneShot>(),
@@ -1162,7 +1203,9 @@ builder.Services.AddSingleton<AgentStudio.Cli.ICliOneShot>(sp =>
             sp.GetRequiredService<IHttpClientFactory>(), sp.GetRequiredService<IConfiguration>(),
             sp.GetService<AdHocUsageRecorder>(), combinedJobs:
                 TaskServerPlaneProxy.IsConfigured(sp.GetRequiredService<IConfiguration>())
-                    ? null : sp.GetRequiredService<AgentStudio.Cli.CombinedOneShotJobs>())
+                    ? null : sp.GetRequiredService<AgentStudio.Cli.CombinedOneShotJobs>(),
+            requestContext: sp.GetRequiredService<IHttpContextAccessor>(),
+            modelCalls: sp.GetRequiredService<ModelInvocationPublisher>())
         :
         new AgentStudio.Cli.LoadAwareCliOneShot(
             sp.GetRequiredService<AgentStudio.Cli.CodexOneShot>(),
@@ -1261,6 +1304,7 @@ builder.Services.AddSingleton<AgentStudio.Pipeline.MergeIntoDevelopRunner>();
 builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.BatchGateStore(
     AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
         builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "batch-gates")));
+builder.Services.AddSingleton<AgentStudio.Pipeline.ActiveBatchMemberGuard>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.BatchIsolationGuard>();
 builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.BatchGateLeaseService(
     AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
@@ -1463,6 +1507,12 @@ builder.Services.AddSingleton<IntakeRunner>();
 builder.Services.AddSingleton<IAiOperatorEffect, IntakeRoutingEffect>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<IntakeHostedService>();
+builder.Services.AddSingleton<AgentStudio.Pipeline.StudioRuntimeReaders>();
+builder.Services.AddSingleton(sp => new RuntimeAssetPublication(
+    builder.Configuration["RuntimeCompatibility:ArtifactRoot"],
+    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(builder.Environment.ContentRootPath,
+        builder.Configuration["TaskRepository"], "runtime-compatibility-receipts"),
+    ct => sp.GetRequiredService<AgentStudio.Pipeline.StudioRuntimeReaders>().ReadAsync(ct), typeof(Program).Assembly));
 builder.Services.AddSingleton<GitService>();
 // AGT-2832: the Studio-owned worktree every delivery is merged in, so a dirty
 // developer checkout can no longer refuse an integration.
@@ -1634,7 +1684,10 @@ builder.Services.AddSingleton<AgentStudio.Watcher.IWatcherSignalProbe, AgentStud
 builder.Services.AddSingleton<AgentStudio.Watcher.IWatcherSignalProbe, AgentStudio.Watcher.OperationalStallProbe>();
 builder.Services.AddSingleton<AgentStudio.Watcher.WatcherHostedService>();
 if (!publicDemoExecutionProfile)
+{
     builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Watcher.WatcherHostedService>());
+    builder.Services.AddHostedService<AgentStudio.Personas.InstallationAssignmentRunner>();
+}
 // Operator agent level OP-2: the decision stream publishes facts the
 // sources below already hold as typed events, and keeps the installation's
 // one watcher lease. It moves no card; transition rules stay in
@@ -1647,6 +1700,10 @@ builder.Services.AddHostedService(sp => new AgentStudio.TaskServer.OperatorCaseR
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<AgentStudio.TaskServer.OperatorCaseRetentionService>>()));
 // MAG-1: magazine articles and their revisions under <TaskRepository>/.magazine.
 builder.Services.AddSingleton<AgentStudio.Magazine.MagazineStore>();
+builder.Services.AddSingleton<AgentStudio.Magazine.ModelCallUsageReports>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Magazine.ModelCallUsageReports>());
+builder.Services.AddSingleton<AgentStudio.Magazine.MagazineReadStateStore>();
+builder.Services.AddSingleton<AgentStudio.Magazine.MagazineOwnerNotifications>();
 builder.Services.AddSingleton<AgentStudio.Magazine.AcceptedResearchArticlePublisher>();
 if (!publicDemoExecutionProfile && !underTestHost)
     builder.Services.AddHostedService<AgentStudio.Magazine.AcceptedResearchPublicationRecovery>();
@@ -2872,6 +2929,13 @@ taskRunner.OnRunnerStatusChanged += (projectName, status) =>
     ProjectEventClients(projectName).SendAsync("runnerStatusChanged", projectName, status.Mode, status.ActiveJobId);
 
 app.MapAllEndpoints();
+app.MapPost("/api/runner/model-calls/invocations",
+    (HttpContext http, ClaimedModelInvocation claim, ModelInvocationPublisher publisher, CancellationToken ct) =>
+        http.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is RunnerPrincipal principal
+            ? publisher.DeliverClaimAsync(principal, claim, ct)
+            : Task.FromResult<IResult>(Results.Unauthorized()))
+    .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Continue)
+    .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(128 * 1024));
 app.MapConversationEndpoints();
 app.MapHub<TaskHub>("/hubs/jobs");
 PublicDemoExecutionRouteInventory.ValidateStartup(

@@ -87,6 +87,7 @@ public static class EndpointMapping
         app.MapOperatorLogEndpoints();
         app.MapOperatorAdmission();
         app.MapMagazineEndpoints();
+        app.MapModelCallUsageReportEndpoints();
         app.MapDeployPreflightEndpoints();
         app.MapOrchestratorSessionEndpoints();
         app.MapOrchestratorContextEndpoints();
@@ -127,6 +128,7 @@ public static class EndpointMapping
         AgentStudio.Personas.InstallationModelWatchEndpoints.Map(app);
         AgentStudio.Personas.InstallationDutyEndpoints.Map(app);
         AgentStudio.Personas.InstallationAssignmentEndpoints.Map(app);
+        AgentStudio.Personas.InstallationTeamEndpoints.Map(app);
         app.MapProjectSettingsEndpoints();
         app.MapDispatchEndpoints();
         app.MapOperatorBatchTriageEndpoints();

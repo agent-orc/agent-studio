@@ -53,6 +53,7 @@ public sealed record HostReservationTotals(string PhysicalHostId, long HalfCores
 /// the optional post and gate adapters. Each
 /// adapter runs in a child process to preserve its own CLI home and existing
 /// Task Server registration, renewal, report, and crash recovery semantics.
+/// The coding adapter publishes placement for the shared registration host ID.
 /// The host inventory is a projection of those durable role records, never a
 /// second lease store.
 /// </summary>
@@ -326,8 +327,9 @@ public static class HostAgentSupervisor
                     if (enabled is null || !enabled.Enabled) continue;
                     ValidateRoleState(role, enabled, options[role]);
                     if (HostRoleDrainControl.ReadRequest(options[role].StateDir, role) is { } drain
-                        && (role != "gate" || HostRoleDrainControl.ReadAcknowledgement(options[role].StateDir, role)
-                            is { ActiveSlots: 0 } ack && ack.Id == drain.Id))
+                        && HostRoleDrainControl.ReadAcknowledgement(options[role].StateDir, role)
+                            is { ActiveSlots: 0 } ack && ack.Id == drain.Id
+                        && CaptureRoleInventory(role, options[role]).Count == 0)
                         continue;
                     if (releaseHeld.Contains(role)
                         || retryAfter.GetValueOrDefault(role) > DateTime.UtcNow)
@@ -370,6 +372,12 @@ public static class HostAgentSupervisor
                         else _ = SendUnixSignal(child.Id, 15);
                     }
                     catch (InvalidOperationException) { }
+                }
+            }
+            foreach (var (role, child) in children)
+            {
+                if (!child.HasExited)
+                {
                     try { await child.WaitForExitAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30)); }
                     catch (TimeoutException)
                     {

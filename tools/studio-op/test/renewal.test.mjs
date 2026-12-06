@@ -53,6 +53,49 @@ for (const refused of [false, true]) test(`resident rotates with the retained de
   } finally { resident.close(); fs.rmSync(root, { recursive: true, force: true }); }
 });
 
+test('resident renews with the memory key when Studio confirms memory binding after hardware fallback', async t => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-op-fallback-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const token = ['oas', crypto.randomUUID(), crypto.randomBytes(32).toString('base64url')].join('.');
+  fs.writeFileSync(path.join(root, 'operator-session'), token);
+  fs.writeFileSync(path.join(root, 'studio-op.json'), JSON.stringify({ hardwareDeviceKeys: { [process.platform]: true } }));
+  const hardware = crypto.generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const provider = {
+    bindingKind: 'tpm',
+    publicJwk: hardware.publicKey.export({ format: 'jwk' }),
+    sign: data => crypto.sign('sha256', data, { key: hardware.privateKey, dsaEncoding: 'ieee-p1363' }),
+  };
+  let time = Date.now();
+  let observe;
+  const renewal = new Promise(resolve => { observe = resolve; });
+  const resident = await serveAgent(root, () => {}, {
+    now: () => time,
+    monitorIntervalMs: 20,
+    openHardwareDeviceKey: () => ({ provider, note: 'Test device key' }),
+    fetchImpl: async (url, options) => {
+      if (String(url).endsWith('/renew')) {
+        observe(JSON.parse(options.body));
+        return Response.json({ keyExpiresAt: new Date(time + 3600_000).toISOString() });
+      }
+      return Response.json({ state: 'active' });
+    },
+  });
+  t.after(resident.close);
+  const { certification } = await agentCall(resident.endpoint, { operation: 'certify', signInId: 'signin' });
+  assert.equal(certification.bindingKind, 'tpm');
+  await agentCall(resident.endpoint, {
+    operation: 'attach', token, bindingKind: 'memory', sessionId: 'session', baseUrl: 'https://studio.test/',
+    expiresAt: new Date(time + 24 * 3600_000).toISOString(), keyExpiresAt: new Date(time + 3600_000).toISOString(),
+  });
+  time += 50 * 60_000;
+  const { issuedAt, newPublicKey, signature } = await Promise.race([
+    renewal,
+    new Promise((_, reject) => setTimeout(() => reject(new Error('No renewal.')), 3000).unref()),
+  ]);
+  assert.ok(verify(resident.publicJwk,
+    `studio-op-session-renewal-v1\nsession\n${keyThumbprint(newPublicKey)}\n${issuedAt}`, signature));
+});
+
 test('resident binds and cleans up with a 120-byte temp directory', { skip: process.platform === 'win32' }, async t => {
   const root = fs.mkdtempSync('/tmp/studio-op-test-');
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));

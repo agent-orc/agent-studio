@@ -86,6 +86,8 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | CredentialLifecycleHostedService | always, idle in PD | report | Authority host. Reports metadata-only credential expiry and manual rotation deadlines to the Owner feed at 14 and 3 days (WI-1); no credential rotation or lane transition. |
 | QualityStudioRevokeOutbox | always | infra | Authority host. Delivers persisted Quality Studio session revocations with bounded retries; makes no task transition decision. |
 | QualityChangeReviewOutbox | always | infra | Authority host. Delivers persisted Review Plane verdicts to Quality Studio with a seven-day retry bound; makes no task transition decision. |
+| ModelCallUsageReports | configured Task Server ledger | report | Publishes and revises scoped Magazine issues over the shared usage query. |
+| ModelInvocationPublisher | always | infra | Replays the host model-call outbox to Task Server after durable acknowledgement. |
 | OrchestratorChatLegacyMigrationHostedService | !PD | infra | Authority host |
 | ProjectChatStartupService | always | infra | Authority host. Migrates legacy project chat and refreshes indexes; shutdown cancels the scan and awaits the active file or SQLite operation. |
 | DecisionReminderSweepHostedService | always | report | Authority host |
@@ -172,6 +174,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | GateEnvironmentRetryHostedService | !PD | decide, operator | AI Operator decider `gate-environment-retry` (`GateEnvironmentRetryPolicy`). Effect: `GateEnvironmentRetryService` replays or parks. The operator's Retry integration intent is validated, not decided. |
 | OperatorSweepHostedService | !PD | decide, switched | `OperatorSweep` profile (`OperatorSweepPolicy`). Effect: `MonolithOrchestrationApplier` with `OperatorSweepActions`. |
 | WatcherHostedService | !PD, off by default | report | Authority host (drafts proposals, no lane move) |
+| InstallationAssignmentRunner | !PD, provider credential required for claims | apply-recover | Executes Owner-confirmed research within the durable assignment claim and publishes the bounded report through the Human Review evidence path. |
 | OperatorDecisionPublisher | !PD | report | Authority host. Publishes existing facts (lanes, decision cards, watcher stall cases, batch gate, pending-push age alert, quota) as the operator decision stream (OP-2); reads the published task index generation only, so a sweep never refreshes the index or starts a scan or a git process; no lane move. |
 | EnvironmentHealthWorker | !PD, not Test | report | Authority host (IP-14 environment health checks; opens incident and certificate cards in Backlog and comments on them, no lane move) |
 | StallInterventionHostedService | !PD | decide, operator | AI Operator decider `stall-intervention` (`StallInterventionPolicy`, AGT-3207) on the AGT-3206 stall cases and due follow-up checks. Effect: `StallInterventionEffect` lowers or restores coding admission, restarts an allowlisted service through the Operations Server, reroutes a provider, reconciles the batch gate queue or pins the last delivery; it records A2 proposals and escalations. `StallIntervention:Mode` `observe` (default, "would do" receipts only), `act` or `off`; per-action switches. Held decisions are evaluated in process and never submitted. |

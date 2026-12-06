@@ -97,8 +97,10 @@ subject and any due infrastructure retry, and releases the reservation when
 the claim has yet to deliver the plan. An inventory that declares required
 classes but fails validation, for example with an invalid selector or a routine
 suite that the project definition does not resolve, holds the same way instead of
-dropping its required checks with a warning. The hold digest covers the inventory
-and the project definition, so repairing either one counts as a new revision.
+dropping its required checks with a warning. A missing, unreadable or invalid project
+definition also starts a hold for declared required classes, with capability
+`review-base:project-definition`. The hold digest covers the inventory and the
+project definition, so repairing either one counts as a new revision.
 Unchanged inventory, project definition and reader version
 skip plan construction on claim polls and retry ticks. An unavailable inventory
 keeps an existing hold in place.
@@ -111,8 +113,8 @@ repeats the required capability for that attempt.
 
 Operations groups affected cards by the required capability, with the Task
 Server as the repair owner. On a reader upgrade or an inventory revision,
-the existing builder must enforce the checks from the same inventory snapshot
-it used to evaluate compatibility for the still-current delivery. A fallback
+the existing builder must resolve suites and enforce their checks using the
+inventory and definition text captured for the same revision. A fallback
 verify plan leaves the hold in place until a valid project definition is available.
 An eligible pending attempt keeps its identity and freezes the resulting
 plan. A scheduled infrastructure retry creates one linked successor. A new
@@ -121,6 +123,35 @@ require their execution receipts at settlement.
 
 When adding support for an inventory member or value shape, advance the reader
 contract version and update the supported contract in `ReviewBaseChecks`.
+
+## .NET reference selection measurement (AGT-4485)
+
+Set `RemoteReview:MeasureDotNetReferenceSelection=true` to emit a
+`remote-review-dotnet-pilot` information event for fast coding review. The
+event records the pinned base and result, candidate classes and matched
+identifiers, omitted selectors and reasons, proposed commands, planning
+time and source-based case estimates for both plans. The frozen review
+continues to use its configured commands.
+
+The proposal uses the existing 32-source budget across projects and a
+16,384-character VSTest filter budget per optional command. A file-budget
+overflow drops the optional set. A filter-budget overflow drops the
+affected optional command. Changed test classes, companion and process
+checks, and the fixed review inventory remain eligible. An unavailable
+selection input suppresses optional commands. The proposal uses explicit
+class filters for optional work and leaves routine verification to the
+existing post-merge checks.
+
+The estimate evaluates the planned category and fully qualified name
+filters against the pinned test sources and counts overlapping selections
+once per project. It counts `InlineData` rows and uses one row per dynamic
+data source. Custom or inherited tests, generated or linked sources and
+conditional compilation can differ from runtime discovery. An unavailable
+inventory or unsupported filter is visible in the estimate. If a
+nonliteral trait leaves filter membership uncertain, the affected estimate
+reports the limitation and counts only cases with a confirmed match. These events
+are planning evidence. Review and release continue to require their
+existing execution receipts.
 
 ## Deterministic measurement dispositions (AGT-4099)
 
@@ -142,6 +173,16 @@ diff-confirmed product finding takes the fix-round path even when another
 measurement is environmental. Human holds, immutable results and attempt
 fences remain admission requirements.
 
+When an ordinary test baseline still lacks a completed report after its report
+retry, Remote Review can retry the full frozen candidate selection once in a
+fresh checkout. It runs the declared preparation and any build needed for
+`--no-build`, then checks the delivery revision and tracked source before
+running the tests. A completed, passing retry records `BaselineUnavailableCandidatePassed`
+and lets model aspects run. Both baseline runs remain in the evidence and the
+unreadable result never enters the baseline cache. An unsuccessful or incomplete
+candidate retry keeps the infrastructure outcome. Required test controls retain
+their report requirements.
+
 For a completed mixed test run, a candidate-only assertion shared with the clean
 repeat receives at most three exact-test control pairs per command. Each pair
 uses fresh candidate and merge-base checkouts with their own pinned declarations.
@@ -158,9 +199,11 @@ paths, console-like message text and stack locations, including source line
 numbers. Only framing established by the test heading and checkout paths in
 stack source locations are normalized. Passing and skipped sibling output stays
 outside the selected diagnostic, including indented result headings, summaries
-and stack frames inside captured output. A detached stack can still make the
+and stack frames inside captured output. The heading search also ignores copies
+of the selected failure heading in that output. A detached stack can still make the
 diagnostic ambiguous after an output separator, another test result or a run
-summary. Missing locations and ambiguous output remain incomplete evidence.
+summary. A run summary closes sibling output framing for the rest of that
+console stream. Missing locations and ambiguous output remain incomplete evidence.
 Report grading requires retained controls before
 accepting a reproduced candidate-only assertion, including environment and
 integration-branch diagnoses; losing the proof cannot turn the mixed run into a
@@ -209,8 +252,16 @@ review identity checks.
 ## Target-branch plan and older deliveries (AGT-3743)
 
 The target branch remains the only source of the frozen review command plan.
-New plans record the target commit SHA. Legacy plans without it use the fetched
-target ref tip. Before preparation or verification, the
+For a checkout with an origin remote, the Task Server fetches the published
+target branch and uses its tip as the plan commit. If the developer checkout
+has local edits or a different HEAD, the planner reads the inventory in a
+temporary detached worktree at the published commit. The developer branch and
+working tree stay intact. If the published plan cannot be prepared, claims
+report `review-published-plan-unavailable`. The attempt stays queued and
+can resume under the same identity when the target is available. Claim admission
+also checks that a stored plan commit is reachable from the published target.
+Plans without a recorded commit from projects without a server-side origin use
+the target ref fetched by the executor. Before preparation or verification, the
 review host checks relative file references in declared tool and preparation
 commands against that commit and the delivery's Git tree. If the plan commit
 contains a file that the delivery tree lacks, the attempt ends as
@@ -838,13 +889,17 @@ REVIEW_FINDING_RECHECK {"id":"rfi_0123456789abcdef0123456789abcdef0123456789abcd
 [[TASK_DONE]]
 ```
 
-Omit unchecked items. A `still-present` recheck with insufficient evidence
-leaves the finding open with its previous evidence unless a valid finding
-record confirms it. Settlement marks these unconfirmed or omitted claims and
+Omit unchecked items. A disposition whose evidence explicitly says that the
+recheck did not happen leaves the finding open. A `still-present` recheck with
+insufficient evidence leaves the finding open with its previous evidence unless
+a valid finding record confirms it. Settlement marks these unconfirmed or omitted claims and
 carried-over claims as `not-rechecked`. Infra attempts leave the last delivered
 finding record in place. A structured block with zero admitted claims retains
 its aspect evidence for inspection and contributes no automatic fix work or
-blocking aspect to the round history.
+blocking aspect to the round history. While a prior finding is open, a
+Code Quality block requires an admitted finding with an ID to route automatic
+fix work. A block that omits all finding records keeps the open findings
+marked as `not-rechecked`.
 
 The Remote Review settlement stores the finding record, and the next claim
 supplies its open findings to Code Quality. Coding starts record the IDs routed
@@ -1844,15 +1899,18 @@ A follow-up prompt includes the previous attempt, finding and citation. For a
 `quality-rechecked` pass or block, the evidence must match the previous citation
 in full and the summary must describe the current observation. A repeated block
 still needs a shipping consequence and the citation must identify a changed
-delivery path. An inconclusive or omitted recheck becomes a concern that retains
+delivery path. When local Git cannot resolve the delivery diff, a code-quality
+block becomes a concern, including with a custom prompt. An explicitly
+unperformed, inconclusive or omitted recheck becomes a concern that retains
 the prior attempt, finding, and citation for human review. A different defect may
 block with `quality-independent` when its own delivery citation is accompanied
 by `previous_evidence_checked` matching the full prior citation and
-`previous_recheck` recording the current observation. The same citation in
-`evidence_checked` uses the same-contract route. The worker and report
-admission enforce the fields and citation match. The observations are reviewer
-statements. Frozen prompts without the code-quality evidence section retain
-the earlier marker format.
+`previous_recheck` recording the current observation. A repeated location in
+`evidence_checked` uses the same-contract route even if whitespace or qualifiers
+change. The comparison binds a line or symbol to its own file in a citation list.
+The worker and report admission enforce the fields and citation match. The
+observations are reviewer statements. Frozen prompts without the code-quality
+evidence section retain the earlier marker format.
 
 Deterministic build and test verdicts are not model opinions. A failed command
 needs the diagnosis evidence below before its verdict can block the card.
@@ -2011,7 +2069,7 @@ then read the gate log and queued a redelivery or a fix round. The product now
 makes that call itself before the card may park.
 
 `DeliveryChainReconciler` hands every `build-gate-failed`,
-`gate-environment-failure`, and `gate-interrupted` card to `GateFailureRouter`
+`gate-environment-failure`, `gate-evidence-undecidable`, and `gate-interrupted` card to `GateFailureRouter`
 (`backend/Features/Pipeline/GateFailureTriage/`). The router reads the newest
 `post-steps/pre-develop-build-gate-N.log` (or `pre-main-test-gate-N.log`) and
 the pure `GateFailureTriagePolicy` assigns one class:
@@ -2021,7 +2079,8 @@ the pure `GateFailureTriagePolicy` assigns one class:
 | `environment` | `Worker exited unexpectedly`, `JavaScript heap out of memory`, `violated gate-run budget` / `budget=gate-run`, `ECONNRESET`, `ETIMEDOUT`, `unable to access`, `Could not resolve host`, a gate-typed toolchain failure, an interrupted gate, or an AGT-2916 clean repeat that passed on the same tree | Transport retries the same exact-subject gate at most three times. Other environment failures stay in Auto Review while the bounded gate-environment ladder replays integration with the passed review |
 | `product` | Failing test or build-error names, no environment marker | One fix round per delivery SHA, whose prompt carries the failing items and the reason line |
 | `integration-branch` | AGT-2916 diagnosis `baseline=red` | Opens or joins the cause card for the fingerprint; the card waits on it |
-| `undecidable` | No gate log, a green newest log, conflicting markers (an environment marker and failing items), or a flake label without a re-run | Parks with `[gate-undecidable]`, stating the missing evidence |
+| `undecidable` | A failed merge record paired with an `Ok` newest gate log, or a failure with no named items and no other class | Replays integration once per delivery SHA with a passed review. If the evidence is still inconclusive, parks with `[gate-undecidable]` and offers Retry integration when the delivery has a passed review. The reason names the failed merge record and the gate log |
+| `undecidable` | No gate log, conflicting markers (an environment marker and failing items), or a flake label without a re-run | Parks with `[gate-undecidable]`, stating the missing evidence |
 
 A merge whose gate ran no check because the repository defines no verify
 commands never reaches this table: it carries `verify-definition-missing`
@@ -2076,13 +2135,25 @@ applies to failures inferred to be flaky during this run.
 parks with a typed category rather than `operator-decision`:
 `gate-environment-exhausted` (ladder spent, or automatic continuations
 disabled) and `gate-product` (fix round spent, disabled, or unable to start).
-Only `gate-undecidable` asks a person to judge the failure. The gate itself is
-unchanged, and a failed delivery is never accepted. The last routing per gate
+An inconclusive evidence replay retains the passed review and uses its own
+budget. A merge completion newer than the retry receipt spends that budget.
+A restart that finds only the triggering failure can still replay it. Other
+`gate-undecidable` failures ask a person to judge the evidence.
+A delivery still needs a verified gate result to integrate. The last routing per gate
 log is kept in `post-steps/gate-triage.json`, so a reconciler tick repeats a
 side effect at most once per log. Cause-card creation must succeed before an
 `AttachToCause` receipt is saved. A failed creation leaves the card in place
 for the next reconciler sweep, and a legacy receipt without a cause key is
 retried rather than treated as completed.
+
+When the gate-environment ladder quarantines a host, it records every parked
+delivery under the host and fault fingerprint. A completed repair permits one
+replay of each held delivery, including deliveries parked after completion.
+The park receipt records that the fault recurred and names the completed
+repair. The first successful replay on the repaired host clears its quarantine
+for that fingerprint and resets the host's bounded ladder for future failures.
+A refused Retry integration response with code `gate-host-quarantined`
+includes `repairTaskKey` and `repairTaskState` when available.
 
 Transport failures are retried by `RemoteBuildTestGateRunner` at most three
 times against the identical gate request and exact commit, before the delivery
@@ -2371,10 +2442,17 @@ unit-test executor. Revisit compilation reuse when Angular exposes a supported
 way to run those artifacts again with a fresh Vitest configuration.
 
 Exit 0 means green, exit 1 means red, and exit 2 means incomplete. A caught
-interrupt uses the conventional signal exit code and records an incomplete
-receipt. An attempt that ends before finalization still has its last incomplete
-receipt checkpoint. An aborted test host, missing report, stale Vitest report,
-or empty selection is incomplete, even if a report contains some passing cases.
+interrupt before the atomic receipt rename uses the conventional signal exit
+code and records an incomplete receipt when terminal publication succeeds.
+The verifier defers interrupts during the rename. A successful rename commits
+the verdict. A failed rename leaves the last incomplete checkpoint at
+`receipt.json`, and the verifier attempts to remove the terminal log record.
+An interrupt deferred during a failed rename still determines the exit code.
+Accept an archived terminal verdict only when `receipt.json` agrees with the
+log's terminal record. A `receipt.checkpoint` left by an older verifier marks
+that archive incomplete.
+An aborted test host, missing report, stale Vitest report, or empty selection
+is incomplete, even if a report contains some passing cases.
 
 Gate wall time comes from one monotonic interval. Child wall times and summed
 case times are available for attribution. Host snapshots include CPU affinity,

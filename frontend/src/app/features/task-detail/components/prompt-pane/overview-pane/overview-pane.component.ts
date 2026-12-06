@@ -1,3 +1,5 @@
+import { EvidenceTargetDirective } from '../../../../../directives/evidence-target.directive';
+import { EvidenceRouteFocusService } from '../../../../../services/evidence-route-focus.service';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, effect, inject, input, output, signal } from '@angular/core';
 import { CardPinModeComponent } from './card-pin-mode/card-pin-mode.component';
 import { FormsModule } from '@angular/forms';
@@ -98,7 +100,7 @@ import {
   selector: 'app-overview-pane',
   standalone: true,
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CardPinModeComponent, FormsModule, StatusIndicatorComponent, CliModelSelectorComponent, RegressionRadarComponent, ReferencesSectionComponent, TooltipDirective, CompletionLoopIndicatorComponent, SteeringReceiptStatusComponent, PipelineRunHistoryComponent, PipelineTokenUsageComponent, PipelineStepDetailsComponent, PipelineStepToggleComponent, PostStepControlsComponent, StudioIconComponent, DisclosureMarkerComponent, CostBreakdownTriggerDirective, PipelineHistoryNoticeComponent, OverviewRunsComponent, OverviewTitleBlockComponent, OverviewStepTokenModalComponent, OverviewAgentWorkComponent, PipelineAspectResultComponent, PipelineDecisionChainComponent],
+  imports: [EvidenceTargetDirective, CardPinModeComponent, FormsModule, StatusIndicatorComponent, CliModelSelectorComponent, RegressionRadarComponent, ReferencesSectionComponent, TooltipDirective, CompletionLoopIndicatorComponent, SteeringReceiptStatusComponent, PipelineRunHistoryComponent, PipelineTokenUsageComponent, PipelineStepDetailsComponent, PipelineStepToggleComponent, PostStepControlsComponent, StudioIconComponent, DisclosureMarkerComponent, CostBreakdownTriggerDirective, PipelineHistoryNoticeComponent, OverviewRunsComponent, OverviewTitleBlockComponent, OverviewStepTokenModalComponent, OverviewAgentWorkComponent, PipelineAspectResultComponent, PipelineDecisionChainComponent],
   templateUrl: './overview-pane.component.html',
   styleUrl: './overview-pane.component.scss',
 })
@@ -409,7 +411,7 @@ export class OverviewPaneComponent {
   );
   readonly visiblePipelineRows = computed<PipelineRowVm[]>(() => {
     const rows = this.hideDisabledPipelineSteps()
-      ? this.pipelineRows().filter(row => row.status !== 'disabled')
+      ? this.pipelineRows().filter(row => row.status !== 'disabled' || row.id === this.routeStep())
       : this.pipelineRows();
     return rows.map((row, index) => ({
       ...row,
@@ -438,23 +440,17 @@ export class OverviewPaneComponent {
     buildPipelineGroups(this.visiblePipelineRows()),
   );
 
-  /**
-   * Explicit per-section collapse choices, keyed by group key
-   * (`${phaseKey}#${occurrence}`). Absent -> the section follows its derived
-   * {@link PipelineGroupVm.defaultCollapsed} (attention sections open, quiet
-   * finished / not-yet-reached sections collapse), so the strip reacts to the
-   * run as it progresses until the operator overrides a section by hand.
-   */
+  /** Operator choices override the default for this phase occurrence. */
   private readonly groupCollapseOverrides = signal<ReadonlyMap<string, boolean>>(new Map());
 
-  /** Effective collapse state: an explicit operator choice wins over the default. */
-  isGroupCollapsed(group: Pick<PipelineGroupVm, 'key' | 'defaultCollapsed'>): boolean {
-    const override = this.groupCollapseOverrides().get(group.key);
-    return override ?? group.defaultCollapsed;
+  private readonly evidenceRoute = inject(EvidenceRouteFocusService);
+  readonly routeStep = computed(() => this.evidenceRoute.task(this.job(), 'step'));
+  isGroupCollapsed(group: PipelineGroupVm<PipelineRowVm>): boolean {
+    return this.groupCollapseOverrides().get(group.key)
+      ?? (group.defaultCollapsed && !group.rows.some(row => row.id === this.routeStep()));
   }
 
-  /** Flip a section between collapsed and expanded, recording the operator's choice. */
-  toggleGroup(group: Pick<PipelineGroupVm, 'key' | 'defaultCollapsed'>): void {
+  toggleGroup(group: PipelineGroupVm<PipelineRowVm>): void {
     const collapsed = this.isGroupCollapsed(group);
     this.groupCollapseOverrides.update(prev => {
       const next = new Map(prev);

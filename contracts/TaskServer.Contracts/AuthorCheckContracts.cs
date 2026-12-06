@@ -71,6 +71,7 @@ public sealed record AuthorCheckSnapshot(
 public sealed record AuthorCheckSubmission(
     AuthorCheckParent Parent, Guid RequestId, string Name, AuthorCheckSnapshot Snapshot,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckSelection? Selection = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReplacesLocal = false,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckCommandEvidence? CommandEvidence = null);
 
 public sealed record AuthorCheckCommandEvidence(HostBinaryIdentity Binary, string? HelperSha256 = null);
@@ -148,6 +149,9 @@ public sealed record AuthorCheckReceipt(
     string? Name = null, string? RunId = null, string? ProfileDigest = null, int? TimeoutSeconds = null,
     AuthorCheckTestClass? TestClass = null, IReadOnlyList<AuthorCheckStepResult>? Steps = null,
     string? ParentRunId = null, long? ParentFence = null, string? RepositoryId = null, string? Commit = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckWorkerTiming? WorkerTiming = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SubmissionDisposition = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool ReplacedLocal = false,
     AuthorCheckCommandEvidence? CommandEvidence = null, HostBinaryIdentity? ExecutionBinary = null)
 {
     public string Purpose => "advisory";
@@ -156,8 +160,20 @@ public sealed record AuthorCheckReceipt(
 public sealed record AuthorCheckSettlement(
     PostWorkAuthority Authority, string Status, int? ExitCode, long ElapsedMs,
     byte[] Log, long OmittedLogBytes, bool LogRedacted, IReadOnlyList<AuthorCheckStepResult>? Steps = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AuthorCheckWorkerTiming? WorkerTiming = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] HostBinaryIdentity? ExecutionBinary = null);
+
+public sealed record AuthorCheckWorkerTiming(long? DownloadMs, long? MaterializationMs, long? WorkloadCpuMicroseconds = null);
 
 public sealed record AuthorCheckSourceGrant(PostWorkAuthority Authority, string Grant);
 
 public sealed record AuthorCheckProtectedWork(string HostId, int Active, int Queued, int? BridgeSlots = null);
+
+public sealed record AuthorCheckRouteRequest(AuthorCheckParent Parent, string Name, Guid RequestId, string DefinitionDigest,
+    string? CacheBand, bool LocalOnly, Guid? RetryRequestId = null);
+
+public sealed record AuthorCheckRoute(string Reason, AuthorCheckProfile? Profile = null, AuthorCheckPlan? LocalPlan = null);
+
+public sealed record AuthorCheckTimingPair(
+    DateTime ObservedAt, string PlanDigest, string ProfileDigest, string SourceLoadBand, string DestinationLoadBand,
+    string CacheBand, string Tree, long LocalMs, long RemoteMs, double LocalCpuSeconds, double RemoteCpuSeconds);

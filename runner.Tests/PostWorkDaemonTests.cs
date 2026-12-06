@@ -84,13 +84,65 @@ public sealed class PostWorkDaemonTests : IDisposable
     [Theory]
     [InlineData(125, 0, "2026-11-30T18:00:00.123Z", false)] // clock-independent: inspect output is parsed, never compared with now
     [InlineData(125, 0, "0001-01-01T00:00:00Z", true)]
-    [InlineData(125, 0, "", true)]
+    [InlineData(125, 0, "0001-01-01 00:00:00 +0000 UTC", true)]
+    [InlineData(125, 0, "", false)]
+    [InlineData(125, 0, "0001-01-01T12:00:00Z", false)]
     [InlineData(125, 1, "", false)] // a failed inspect proves nothing about the start
     [InlineData(1, 1, "", false)]
     [InlineData(0, 0, "0001-01-01T00:00:00Z", false)]
     public void Only_a_container_that_never_started_counts_as_a_launch_refusal(
         int exitCode, int inspectExitCode, string startedAt, bool refused)
         => Assert.Equal(refused, PostWorkContainerCommand.IsLaunchRefusal(exitCode, inspectExitCode, startedAt));
+
+    [Theory]
+    [InlineData("printf '2026-11-30T18:00:00.123Z\\n'", false)]
+    [InlineData("printf '0001-01-01T00:00:00Z\\n'; exit 1", false)]
+    [InlineData("printf '0001-01-01T00:00:00Z\\n' >&2", false)]
+    [InlineData("exit 0", false)]
+    [InlineData("printf '0001-01-01T00:00:00Z\\n'", true)]
+    public async Task Exit_125_holds_claims_only_when_inspect_confirms_no_start(string inspect, bool refused)
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        Directory.CreateDirectory(_root);
+        var runtime = Path.Combine(_root, "runtime");
+        await File.WriteAllTextAsync(runtime, $$"""
+            #!/bin/sh
+            cd "$(dirname "$0")"
+            printf '%s\n' "$1" >> calls
+            case "$1" in
+                run) exit 125 ;;
+                inspect) {{inspect}} ;;
+            esac
+            """);
+        File.SetUnixFileMode(runtime, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var options = new PostWorkHostOptions("container", runtime, "registry/post@sha256:abc", "none", 120);
+        var executor = new ContainerPostWorkStepExecutor(options, _ => { });
+        var authority = new FakeAuthority();
+        var holds = new List<long>();
+        var daemon = new PostWorkDaemon(authority, executor, "post-runner", () => "instance", _root,
+            60, TimeSpan.FromMilliseconds(10), _ => { })
+        {
+            HoldPhysicalLaunch = (version, _) => holds.Add(version),
+        };
+        var grant = new PhysicalHostGrant("host", 12, 2, new(128L << 20, 180));
+        var report = await daemon.ExecuteAsync(Subject(1), Lease() with { PhysicalGrant = grant }, CancellationToken.None);
+
+        Assert.NotNull(report);
+        Assert.Equal("clean", report.CleanupStatus);
+        Assert.Equal(["run", "inspect", "rm", "ps", "ps"], await File.ReadAllLinesAsync(Path.Combine(_root, "calls")));
+        Assert.Null(PostWorkDaemon.ReadPersistedClaim(_root));
+        if (refused)
+        {
+            Assert.Equal(grant.AllocationVersion, Assert.Single(holds));
+            Assert.Empty(report.Evidence);
+        }
+        else
+        {
+            Assert.Empty(holds);
+            Assert.Equal("step-failed:s0", report.Reason);
+            Assert.Equal(125, Assert.Single(report.Evidence).ExitCode);
+        }
+    }
 
     [Theory]
     [InlineData(new[] { "passed", "passed" }, 2, "decided", "steps-passed")]

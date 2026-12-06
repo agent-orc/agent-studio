@@ -17,7 +17,12 @@ public sealed record FollowUpDeliveryDto(
     DateTime SavedAt,
     string SavedReason,
     string? Author = null,
-    string? ClaimId = null);
+    string? ClaimId = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    ModelCallTrigger? Trigger = null)
+{
+    public const string DiagnosticRecoveryReason = "operator-diagnostic";
+}
 
 public static class FollowUpPromptDigest
 {
@@ -46,6 +51,10 @@ public static class RunnerAttemptKinds
     public const string Coding = "coding";
     public const string Review = "review";
 }
+
+public sealed record CheckoutReadProbeRequest(string InstanceId);
+
+public sealed record CheckoutReadProbeResponse(string Token);
 
 /// <summary>
 /// Exact fenced authority retained by a runner while the Task Server was
@@ -144,7 +153,11 @@ public sealed record RunnerDto(
     DateTime RegisteredAt,
     DateTime LastSeenAt,
     RuntimeCapacitySettingsDto? RuntimeCapacity = null,
-    IReadOnlyList<RunnerAttemptAdoption>? AttemptAdoptions = null);
+    IReadOnlyList<RunnerAttemptAdoption>? AttemptAdoptions = null)
+{
+    // Review executors echo this token only after a successful sandbox probe.
+    public string? CheckoutReadProbeToken { get; init; }
+}
 
 public sealed record ClaimRequest(
     string RunnerId,

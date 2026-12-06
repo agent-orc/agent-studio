@@ -147,6 +147,7 @@ import { TerminalSignInRouteService } from './features/access';
 import { TerminalSignInConfirmComponent } from './features/access/lazy';
 import { PublicDemoBannerComponent } from './components/public-demo-banner/public-demo-banner.component';
 import { UpdateClientService } from './services/update.service';
+import { MagazineOwnerNotificationService } from './features/magazine/magazine-owner-notification.service';
 import { UpdateNotificationBridge } from './services/update-notification-bridge.service';
 import { projectIdentity } from './services/project-identity.util';
 import { displayStateToLaneKey, allowsDragReorder } from './services/lane-sort.util';
@@ -265,6 +266,7 @@ export class App implements OnInit, OnDestroy {
   private readonly orchestratorFeedStore = inject(OrchestratorFeedStore);
   private readonly _completionSound = inject(TaskCompletionSoundService);
   readonly updateClient = inject(UpdateClientService);
+  private readonly _magazineOwnerNotifications = inject(MagazineOwnerNotificationService);
   private readonly _updateBridge = inject(UpdateNotificationBridge);
   readonly studioTabState = inject(StudioTabStateService);
   readonly pageContext = inject(PageContextService);
@@ -2014,7 +2016,7 @@ export class App implements OnInit, OnDestroy {
         }
         break;
       case 'team':
-        this.studioTabState.open({ kind: 'team', personaId: route.personaId });
+        this.studioTabState.open(route);
         break;
       case 'deployment-dashboard':
         this.studioTabState.open({ kind: 'deployment-dashboard' });

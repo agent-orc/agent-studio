@@ -90,7 +90,8 @@ public sealed partial class TaskServerStore
             RequireMagazineProjectAccess(user, project.ProjectId, scope);
         }
         return await CreateTaskAsync(project.ProjectId,
-            new CreateTaskRequest(request.Title, request.PromptMarkdown ?? request.Body, state, request.TaskId, request.TaskKey),
+            new CreateTaskRequest(request.Title, request.PromptMarkdown ?? request.Body, state, request.TaskId, request.TaskKey)
+            { CreationCorrelationId = request.CreationCorrelationId, InitialTagIds = request.InitialTagIds },
             actorId, ct, mode, request.MagazineDeliverable, scope);
     }
 

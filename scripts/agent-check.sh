@@ -4,7 +4,7 @@ set -eu
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 for arg do
     case "$arg" in
-        --remote)
+        --remote|--auto|--local)
             exec python3 -c '
 import hashlib
 from pathlib import Path
@@ -12,6 +12,7 @@ import sys
 
 path = sys.argv.pop(1)
 sys.argv[0] = path
+sys.path[0] = str(Path(path).parent)
 try:
     source = Path(path).read_bytes()
 except OSError:

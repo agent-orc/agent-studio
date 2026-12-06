@@ -14,7 +14,7 @@ set -eu
 umask 077
 
 usage() {
-    echo 'usage: compose-rotate-credentials.sh studio|engine|runner|review-runner [--complete]' >&2
+    echo 'usage: compose-rotate-credentials.sh studio|engine|runner|review-runner|integration-runner [--complete]' >&2
     exit 64
 }
 
@@ -25,6 +25,7 @@ select_role() {
         # A Runner rotation consumer must be the Runner id the principal is bound to.
         runner) principal=runner:distributed-runner consumer=distributed-runner ;;
         review-runner) principal=runner:distributed-review-runner consumer=distributed-review-runner ;;
+        integration-runner) principal=runner:distributed-integration-runner consumer=distributed-integration-runner ;;
         *) usage ;;
     esac
 }
@@ -73,11 +74,8 @@ case "$phase" in issue | --complete) ;; *) usage ;; esac
 select_role "$role"
 secret_dir=/run/agent-studio-secrets
 server="${TASK_SERVER_URL:-http://task-server:5071}"
-if [ "$role" = review-runner ]; then
-    target="$secret_dir/review_runner/review_runner_token"
-else
-    target="$secret_dir/${role}/${role}_token"
-fi
+credential_role="$(printf '%s' "$role" | tr '-' '_')"
+target="$secret_dir/$credential_role/${credential_role}_token"
 manager="$secret_dir/studio_token"
 test -s "$target" || { echo "Missing $role credential; start the stack first." >&2; exit 1; }
 state_dir="$secret_dir/.rotations"

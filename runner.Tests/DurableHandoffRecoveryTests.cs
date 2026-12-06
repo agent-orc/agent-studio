@@ -1,3 +1,4 @@
+using AgentRunner.WorkContainers;
 using System.Net;
 using System.Net.Http.Json;
 using System.Text;
@@ -357,6 +358,7 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
     [InlineData(true, 0)]
     [InlineData(true, 2)]
     [InlineData(false, null)]
+    [InlineData(true, null)]
     public async Task Refused_publication_recovery_parks_once_only_if_the_budget_is_exhausted(
         bool alwaysRefuse, int? unavailableRefChecks)
     {
@@ -411,7 +413,8 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             Assert.True(Directory.Exists(workspace.RepoPath));
 
             Directory.Move(offlineOrigin, origin);
-            File.Delete(hook);
+            if (!alwaysRefuse)
+                File.Delete(hook);
             await recovery.RecoverAllAsync(default);
             first = DurableRunOutbox.Open(outboxDir, authority);
         }
@@ -431,7 +434,10 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         var schedule = RepositoryPushRecoveryPolicy.Delays;
         var pushDelays = alwaysRefuse ? schedule : schedule.Take(1);
         var proofRetries = unavailableRefChecks ?? schedule.Count;
-        Assert.Equal(pushDelays.Take(1).Concat(schedule.Take(proofRetries)).Concat(pushDelays.Skip(1)), delays);
+        var resumedDelay = unavailableRefChecks is null ? pushDelays.Take(1) : Enumerable.Empty<TimeSpan>();
+        Assert.Equal(
+            pushDelays.Take(1).Concat(schedule.Take(proofRetries)).Concat(resumedDelay).Concat(pushDelays.Skip(1)),
+            delays);
         var failedChecks = unavailableRefChecks ?? schedule.Count + 1;
         Assert.Equal(failedChecks,
             log.Count(line => line.StartsWith("worktree-push-proof-unavailable ", StringComparison.Ordinal)));
@@ -439,6 +445,13 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
             log.Count(line => line.StartsWith("worktree-push-refused ", StringComparison.Ordinal)));
         if (alwaysRefuse)
         {
+            var receiptItem = Assert.Single(settled.Items, item => item.Kind == ResultPushReceipt.OutboxKind);
+            Assert.True(receiptItem.Sequence < completion.Sequence);
+            var receipt = Assert.Single(handler.ResultPushEvents);
+            Assert.Equal(ResultPushRefusal.TransientRetriesExhausted, receipt.Refusal);
+            Assert.Equal(ResultPushCustody.LocalWorktreeRetained, receipt.Custody);
+            Assert.Equal(schedule.Count, receipt.Retries);
+            Assert.Equal(0, handler.ResultPushEventsAfterCompletion);
             Assert.Equal(2, handler.CompletionCalls);
             Assert.Equal(1, handler.CompletedRuns);
             Assert.Contains("failed after 5 push attempts", request.Summary);
@@ -711,6 +724,104 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         });
     }
 
+    [Fact]
+    public async Task Container_coding_result_reuses_fenced_publication_and_replays_lost_completion_acknowledgement()
+    {
+        var origin = await SeedOriginAsync();
+        var options = Options(origin);
+        const string taskKey = "TASK-CONTAINER";
+        const string runId = "run-container";
+        const string repositoryId = "repository-container";
+        var workspace = new GitWorkspace(options, taskKey, _ => { }, repositoryId, origin, "main",
+            sourceRunAttemptId: runId, fencingToken: 9);
+        await workspace.PrepareAsync(default);
+        var lease = new RunLeaseInfoDto(taskKey, options.RunnerId, options.RunnerName, options.Hostname, 0,
+            options.BackendName, "lease-container", 9, DateTime.UnixEpoch, DateTime.MaxValue, runId, 17);
+        var state = new RunnerStateStore(options.StateDir);
+        var slot = state.Save(state.Create(taskKey, lease, workspace.RepoPath, runId,
+            "new-host:1", repositoryId, origin, "main") with { BaseSha = workspace.BaseSha });
+        var work = Path.Combine(_root, "container");
+        Directory.CreateDirectory(Path.Combine(work, "worker"));
+        Directory.CreateDirectory(Path.Combine(work, "results"));
+        var repo = Path.Combine(work, "repo");
+        await GitAsync(work, "clone", origin, repo);
+        await GitAsync(repo, "checkout", "--detach", workspace.BaseSha!);
+        await File.WriteAllBytesAsync(Path.Combine(repo, "changed.bin"), [0, 9, 255]);
+        await File.WriteAllTextAsync(Path.Combine(work, "results", "status.md"), "Container evidence");
+        await File.WriteAllTextAsync(Path.Combine(work, "worker", "result.json"),
+            JsonSerializer.Serialize(new DetachedJobResult(0, "[[TASK_DONE]]", "", false, DateTime.UnixEpoch), WebJson));
+        await WorkContainerResultStaging.StageAsync(work, "coding", workspace.BaseSha!, default);
+        var spool = WorkContainerResultSpool.For(slot);
+        await using (await spool.LockAsync(default))
+        {
+            var input = new WorkContainerResultSpool.Intent(WorkResultOwner.From(slot),
+                workspace.BaseSha!, "image", workspace.ContainerSourceLineage(), RepositoryIdentityContract.FromUrl(origin)!,
+                10001, new(2, 1L << 30, 32), null);
+            spool.Store(input, 0, await File.ReadAllTextAsync(Path.Combine(work, "terminal-export.json")));
+        }
+        var expectedTree = spool.ReadExport()!.Payload.OutputTree;
+
+        var handler = new RecordingHandler(loseFirstCompletionAcknowledgement: true);
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
+        using var client = new TaskServerClient(http, options.RunnerId, usesDurableTaskServer: true, options: options);
+        client.RestoreRunAuthority(taskKey, runId, slot.LeaseInstanceId, lease);
+        var runner = new RemoteTaskRunner(options, client, _ => { }, state);
+        await runner.ReattachAsync(slot, default);
+        Assert.True(spool.IsExported);
+        var envelope = Assert.IsType<ImmutableResultEnvelope>(handler.LastEnvelope);
+        Assert.Equal(workspace.BaseSha, envelope.BaseSha);
+        Assert.Equal(expectedTree, (await GitAsync(origin, "show", "-s", "--format=%T", envelope.ResultSha)).StdOut);
+        Assert.Equal(1, handler.CompletedRuns);
+        Assert.Equal(1, handler.StoredArtifactCount);
+
+        var recovery = new DurableHandoffRecovery(options, client, _ => { });
+        await recovery.RecoverAllAsync(default, state.LoadAll());
+        await new CodingFinalizationReconciler(options, client, state, _ => { })
+            .DriveAsync([], new RunnerProcessInventoryTracker(), default);
+        await recovery.RecoverAllAsync(default, state.LoadAll());
+        Assert.Equal(1, handler.CompletedRuns);
+        Assert.Equal(1, handler.StoredArtifactCount);
+        Assert.True(spool.IsAcknowledged);
+        Assert.False(spool.IsExported);
+        Assert.Empty(state.LoadAll());
+    }
+
+    [Fact]
+    public async Task Missing_container_coding_result_releases_the_original_fence()
+    {
+        var origin = Path.Combine(_root, "origin.git");
+        var options = Options(origin);
+        const string taskKey = "TASK-CONTAINER";
+        const string runId = "run-container";
+        var lease = new RunLeaseInfoDto(taskKey, options.RunnerId, options.RunnerName, options.Hostname, 0,
+            options.BackendName, "lease-container", 9, DateTime.UnixEpoch, DateTime.MaxValue, runId, 17);
+        var state = new RunnerStateStore(options.StateDir);
+        var slot = state.Save(state.Create(taskKey, lease, Path.Combine(_root, "missing-worktree"), runId,
+            "new-host:1", "repository-container", origin, "main") with { BaseSha = new string('a', 40) });
+        var spool = WorkContainerResultSpool.For(slot);
+        await using (await spool.LockAsync(default))
+        {
+            var input = new WorkContainerResultSpool.Intent(WorkResultOwner.From(slot),
+                slot.BaseSha!, "image", null, "example", 10001, new(2, 1L << 30, 32), null);
+            spool.RecordMissing(input, 137);
+        }
+
+        var handler = new RecordingHandler();
+        using var http = new HttpClient(handler) { BaseAddress = new Uri("http://localhost") };
+        using var client = new TaskServerClient(http, options.RunnerId, usesDurableTaskServer: true, options: options);
+        client.RestoreRunAuthority(taskKey, runId, slot.LeaseInstanceId, lease);
+        var runner = new RemoteTaskRunner(options, client, _ => { }, state);
+
+        Assert.Equal(3, await runner.ReattachAsync(slot, default));
+        var release = Assert.Single(handler.Releases);
+        Assert.Equal(lease.LeaseId, release.LeaseId);
+        Assert.Equal(lease.FencingToken, release.Fence);
+        Assert.Equal(WorkContainerResultSpool.MissingResultReason, release.Detail);
+        Assert.Equal(0, handler.HandoffCalls);
+        Assert.Equal(0, handler.CompletionCalls);
+        Assert.Empty(state.LoadAll());
+    }
+
     private sealed class HostCompletionHandler(RunDto run, PostStepPlanDto step, bool alreadySettled) : HttpMessageHandler
     {
         public int PostStepCompletions { get; private set; }
@@ -841,9 +952,12 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
         public EventIngestRequest? LastPartialReport { get; private set; }
         public AgentStudio.TaskServer.Contracts.ArtifactIngestRequest? LastArtifact { get; private set; }
         public int EventCalls { get; private set; }
+        public List<ResultPushReceipt> ResultPushEvents { get; } = [];
+        public int ResultPushEventsAfterCompletion { get; private set; }
         public int OutboxStatusCalls { get; private set; }
         public int CodingProcessCalls { get; private set; }
         public LeaseRenewRequest? LastRenewal { get; private set; }
+        public List<LeaseReleaseRequest> Releases { get; } = [];
         public ImmutableResultEnvelope? LastEnvelope { get; private set; }
 
         protected override async Task<HttpResponseMessage> SendAsync(
@@ -877,6 +991,12 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
                         DateTime.UtcNow,
                         DateTime.UtcNow.AddMinutes(15),
                         "active")));
+            }
+            if (path.EndsWith("/lease/release", StringComparison.Ordinal))
+            {
+                var body = await request.Content!.ReadAsStringAsync(cancellationToken);
+                Releases.Add(JsonSerializer.Deserialize<LeaseReleaseRequest>(body, WebJson)!);
+                return Json(HttpStatusCode.OK, new LeaseResponse("Released", null));
             }
             if (path.EndsWith("/result-handoff", StringComparison.Ordinal))
             {
@@ -935,6 +1055,10 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
                     null,
                     DateTime.UtcNow));
             }
+            if (path.EndsWith("/result-finalization", StringComparison.Ordinal))
+                return Json(HttpStatusCode.OK, new ResultFinalizationDto(
+                    path.Split('/', StringSplitOptions.RemoveEmptyEntries)[3],
+                    ResultFinalizationStatus.Ready, 1, 3, null, null, null, DateTime.UnixEpoch));
             if (path.EndsWith("/artifact-limits", StringComparison.Ordinal))
             {
                 return Json(HttpStatusCode.OK, new ArtifactTransferLimitsResponse(
@@ -982,6 +1106,11 @@ public sealed class DurableHandoffRecoveryTests : IDisposable
                 EventCalls++;
                 var body = await request.Content!.ReadAsStringAsync(cancellationToken);
                 var ingest = JsonSerializer.Deserialize<EventIngestRequest>(body, WebJson)!;
+                if (ingest.Kind == $"runner.{ResultPushReceipt.OutboxKind}")
+                {
+                    ResultPushEvents.Add(JsonSerializer.Deserialize<ResultPushReceipt>(ingest.PayloadJson, WebJson)!);
+                    if (CompletionCalls > 0) ResultPushEventsAfterCompletion++;
+                }
                 if (ingest.Kind == "runner.artifact-partial")
                 {
                     PartialReportCalls++;

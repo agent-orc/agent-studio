@@ -14,6 +14,10 @@ namespace AgentStudio.Magazine;
 /// </summary>
 public static class MagazineEndpoints
 {
+    internal const string ReadStateSuffix = "read-state";
+    internal const string ReadStatePath = "/api/magazine/{scope}/{slug}/" + ReadStateSuffix;
+    internal sealed record ReadAcknowledgement(int Revision);
+
     /// <summary>
     /// Largest PUT request. A 256 KiB body can grow when JSON escapes it;
     /// anything larger is refused before it is read.
@@ -22,23 +26,91 @@ public static class MagazineEndpoints
 
     public static void MapMagazineEndpoints(this WebApplication app)
     {
-        app.MapGet("/api/magazine", (HttpContext context, string? scope, bool? includeArchived,
-            MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
+        app.MapGet("/api/magazine", (HttpContext context, string? scope, bool? includeArchived, bool? includeReadState,
+            MagazineStore store, MagazineReadStateStore readState, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineRead, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
-            return Results.Ok(new
+            var canonical = resolved.Scope!;
+            var articles = store.List(canonical, includeArchived == true)
+                .Where(article => article.UsageProjects is not { } members
+                    || ModelCallUsageReportEndpoints.Allows(context, members, projects)).ToArray();
+            if (includeReadState != true) return Results.Ok(new { scope = canonical.ToString(), articles });
+            return WithReaderStorage(context, () =>
             {
-                scope = resolved.Scope!.ToString(),
-                articles = store.List(resolved.Scope, includeArchived == true),
+                var revisions = readState.Reader(context) is { } reader ? readState.Read(reader, canonical) : [];
+                var seen = articles.Where(article => revisions.ContainsKey(article.Slug))
+                    .ToDictionary(article => article.Slug, article => revisions[article.Slug], StringComparer.Ordinal);
+                return Results.Ok(new { scope = canonical.ToString(), articles, readState = seen });
             });
         }).WithMetadata(new MagazineReadRoute()).RequirePermission(IamPermissions.MagazineRead);
 
-        app.MapGet("/api/magazine/{scope}/{slug}", (HttpContext context, string scope, string slug, int? revision,
-            MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
+        app.MapPost(ReadStatePath, (HttpContext context, string scope, string slug, ReadAcknowledgement request,
+            MagazineStore store, MagazineReadStateStore readState, ProjectRegistry projects, WorkspaceRegistry workspaces) =>
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineRead, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            if (readState.Reader(context) is not { } reader)
+                return Error(StatusCodes.Status403Forbidden, "magazine-reader-required", "Sign in as a person to record a read.");
+            if (request.Revision < 1)
+                return Error(StatusCodes.Status400BadRequest, "magazine-revision-invalid", "The revision must be positive.");
+
+            return Guarded(() =>
+            {
+                var canonical = resolved.Scope!;
+                var usage = ModelCallUsagePeriod.ReservedSlug(slug) ? store.GetUsageIssue(canonical, slug, request.Revision) : null;
+                if (usage is { } report &&
+                    !ModelCallUsageReportEndpoints.Allows(context, report.Snapshot.Projects.Select(project => project.Id), projects))
+                    return ModelCallUsageReportEndpoints.Denied();
+                var article = usage?.Article ?? store.Get(canonical, slug, request.Revision);
+                if (article is null) return NotFound(request.Revision);
+                return WithReaderStorage(context, () => Results.Ok(new
+                {
+                    revision = readState.Acknowledge(reader, canonical, article.Slug, article.Revision),
+                }));
+            });
+        }).WithMetadata(new MagazineReadRoute());
+
+        app.MapPost("/api/magazine/owner-notifications", (HttpContext context, MagazineOwnerNotifications.SyncRequest request,
+            MagazineOwnerNotifications notifications, ILogger<MagazineOwnerNotifications> logger) =>
+        {
+            context.Response.Headers.CacheControl = "no-store";
+            if (context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is not HumanPrincipal human
+                || context.Items[AccessSecurityMiddleware.RequestAccessItem] is not RequestAccess access
+                || access.TaskServerRole() != StudioRoles.Owner)
+                return Error(StatusCodes.Status403Forbidden, "magazine-owner-required", "Sign in as an owner to receive notices.");
+            if (!MagazineOwnerNotifications.IsValid(request))
+                return Error(StatusCodes.Status400BadRequest, "magazine-notification-request-invalid",
+                    "Provide a client ID and a bounded list of notification acknowledgements.");
+
+            try
+            {
+                return Results.Ok(new { notices = notifications.Sync(context, human.Session.UserId, request) });
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+            {
+                logger.LogWarning(exception, "Magazine owner notifications are unavailable.");
+                return Error(StatusCodes.Status503ServiceUnavailable, "magazine-notifications-unavailable",
+                    "Magazine notifications are temporarily unavailable.");
+            }
+        }).WithMetadata(new MagazineReadRoute()).RequirePermission(IamPermissions.MagazineRead);
+
+        app.MapGet("/api/magazine/{scope}/{slug}", async (HttpContext context, string scope, string slug, int? revision,
+            MagazineStore store, ProjectRegistry projects, WorkspaceRegistry workspaces, CancellationToken ct) =>
+        {
+            var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineRead, projects, workspaces);
+            if (resolved.Refusal is { } refusal) return refusal;
+            if (ModelCallUsagePeriod.ReservedSlug(slug) &&
+                store.GetUsageIssue(resolved.Scope!, slug, revision) is { } usage)
+            {
+                if (!ModelCallUsageReportEndpoints.Allows(context, usage.Snapshot.Projects.Select(project => project.Id), projects))
+                    return ModelCallUsageReportEndpoints.Denied();
+                var reports = context.RequestServices.GetRequiredService<ModelCallUsageReports>();
+                if (await reports.ReadRefusalAsync(usage.Snapshot, ct) is { } sourceRefusal) return sourceRefusal;
+                context.Response.Headers.CacheControl = "no-store";
+                SetEtag(context, usage.Article.CurrentRevision);
+                return Results.Ok(usage.Article);
+            }
             return Guarded(() =>
             {
                 var article = store.Get(resolved.Scope!, slug, revision);
@@ -53,10 +125,19 @@ public static class MagazineEndpoints
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineRead, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            var currentUsage = ModelCallUsagePeriod.ReservedSlug(slug) ? store.GetUsageIssue(resolved.Scope!, slug) : null;
+            if (currentUsage is { } usage &&
+                !ModelCallUsageReportEndpoints.Allows(context, usage.Snapshot.Projects.Select(project => project.Id), projects))
+                return ModelCallUsageReportEndpoints.Denied();
             return Guarded(() =>
             {
-                var revisions = store.History(resolved.Scope!, slug);
-                if (revisions is null) return NotFound(null);
+                var revisions = store.History(resolved.Scope!, slug, includeUsageReports: currentUsage is not null);
+                if (revisions is null || revisions.Count == 0) return NotFound(null);
+                if (currentUsage is not null)
+                    revisions = revisions.Where(item => store.GetUsageIssue(resolved.Scope!, slug, item.Revision) is { } snapshot
+                        && ModelCallUsageReportEndpoints.Allows(context, snapshot.Snapshot.Projects.Select(project => project.Id), projects))
+                        .Select(item => item with { BodyBytes = 0 }).ToArray();
+                if (revisions.Count == 0) return NotFound(null);
                 SetEtag(context, revisions[0].Revision);
                 return Results.Ok(new
                 {
@@ -100,6 +181,10 @@ public static class MagazineEndpoints
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineWrite, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            if (ModelCallUsagePeriod.ReservedSlug(slug) &&
+                store.GetUsageIssue(resolved.Scope!, slug) is { } usage &&
+                !ModelCallUsageReportEndpoints.Allows(context, usage.Snapshot.Projects.Select(project => project.Id), projects))
+                return ModelCallUsageReportEndpoints.Denied();
             var pinned = request?.Pinned ?? true;
             return Guarded(() => Flag(context, audit, store.SetPinned(resolved.Scope!, slug, pinned),
                 pinned ? "magazine.article.pin" : "magazine.article.unpin"));
@@ -111,6 +196,10 @@ public static class MagazineEndpoints
         {
             var resolved = MagazineAccess.Resolve(context, scope, IamPermissions.MagazineWrite, projects, workspaces);
             if (resolved.Refusal is { } refusal) return refusal;
+            if (ModelCallUsagePeriod.ReservedSlug(slug) &&
+                store.GetUsageIssue(resolved.Scope!, slug) is { } usage &&
+                !ModelCallUsageReportEndpoints.Allows(context, usage.Snapshot.Projects.Select(project => project.Id), projects))
+                return ModelCallUsageReportEndpoints.Denied();
             var archived = request?.Archived ?? true;
             return Guarded(() => Flag(context, audit, store.SetArchived(resolved.Scope!, slug, archived),
                 archived ? "magazine.article.archive" : "magazine.article.restore"));
@@ -196,6 +285,21 @@ public static class MagazineEndpoints
 
     private static void SetEtag(HttpContext context, int revision)
         => context.Response.Headers.ETag = $"\"{revision.ToString(System.Globalization.CultureInfo.InvariantCulture)}\"";
+
+    private static IResult WithReaderStorage(HttpContext context, Func<IResult> action)
+    {
+        try
+        {
+            return action();
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+        {
+            context.RequestServices.GetRequiredService<ILogger<MagazineReadStateStore>>()
+                .LogWarning(exception, "Magazine reader state is unavailable.");
+            return Error(StatusCodes.Status503ServiceUnavailable, "magazine-read-state-unavailable",
+                "Magazine reader state is temporarily unavailable.");
+        }
+    }
 
     private static IResult NotFound(int? revision) => revision is null
         ? Error(StatusCodes.Status404NotFound, "magazine-article-not-found", "No article has this slug in this magazine.")

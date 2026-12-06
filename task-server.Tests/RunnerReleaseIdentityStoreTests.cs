@@ -82,6 +82,22 @@ public sealed class RunnerReleaseIdentityStoreTests
         Assert.Null(Assert.Single(await reopened.ListRunnerCapabilitySnapshotsAsync(default)).Containers);
     }
 
+    [Fact]
+    public async Task Runtime_reader_cohort_reports_the_server_and_a_replacement_runner()
+    {
+        using var temp = new TempDirectory();
+        var store = await CreateStoreAsync(temp.Path);
+        await RegisterAsync(store, "instance-1", Old);
+        var first = await store.ReadRuntimeReadersAsync(default);
+        Assert.Contains(first.Readers, reader => reader.Role == RuntimeReaderRoles.TaskServer);
+
+        await RegisterAsync(store, "instance-2", New);
+        var second = await store.ReadRuntimeReadersAsync(default);
+        var runner = Assert.Single(second.Readers.Where(reader => reader.Role == RuntimeReaderRoles.Runner));
+        Assert.Equal("runner-1/instance-2", runner.Instance);
+        Assert.Equal(New.Commit, runner.Revision);
+    }
+
     private static async Task<TaskServerStore> CreateStoreAsync(string dataDirectory, TimeProvider? clock = null)
     {
         var store = new TaskServerStore(

@@ -6,6 +6,10 @@ public static class GateEnvironmentRetrySources
     /// <summary>The periodic bounded ladder.</summary>
     public const string Sweep = "sweep";
 
+    /// <summary>The single automatic replay for inconclusive gate evidence.</summary>
+    public const string GateEvidence = "gate-evidence";
+    public const string GateEvidenceOperator = "gate-evidence-operator";
+
     /// <summary>The explicit "Retry integration" operator action.</summary>
     public const string Operator = "operator";
 
@@ -30,12 +34,18 @@ public static class GateEnvironmentRetrySources
 /// Automatic rungs spent on the current ladder for this delivery SHA. An
 /// operator retry starts a fresh ladder, so rungs before it do not count.
 /// </param>
-/// <param name="LastAttemptAt">Instant of the most recent replay from any source.</param>
+/// <param name="LastAttemptAt">Instant of the most recent ladder replay.</param>
 /// <param name="Parked">Whether a parked receipt for this delivery SHA is already durable.</param>
+/// <param name="EvidenceReplaySpent">Whether the automatic evidence replay advanced the merge step.</param>
+/// <param name="ParkedAt">Instant of the current parked receipt, or null.</param>
+/// <param name="ParkedReason">The current parked receipt's operator-facing reason, or null.</param>
 public sealed record GateEnvironmentRetryLedger(
     int AttemptsSpent,
     DateTimeOffset? LastAttemptAt,
-    bool Parked)
+    bool Parked,
+    bool EvidenceReplaySpent = false,
+    DateTimeOffset? ParkedAt = null,
+    string? ParkedReason = null)
 {
     public static GateEnvironmentRetryLedger Empty { get; } = new(0, null, false);
 }
@@ -46,8 +56,8 @@ public sealed record GateEnvironmentRetryLedger(
 /// <para>
 /// <c>pipeline-execution.json</c> cannot carry the count: it keeps exactly one
 /// row per step id, so every replay overwrites the previous merge attempt. The
-/// timeline is append-only, which is what a bounded budget needs, and it is
-/// already the ledger the acceptance rail counts its own replays from.
+/// timeline counts rungs, and the merge step confirms whether an automatic
+/// evidence replay progressed beyond its triggering failure.
 /// </para>
 /// <para>
 /// Receipts are scoped to the delivery SHA. A new delivery is a new review and
@@ -70,7 +80,8 @@ public static class GateEnvironmentRetryReceipts
     public static GateEnvironmentRetryLedger Read(
         TimelineLog timeline,
         string folderPath,
-        string? deliverySha)
+        string? deliverySha,
+        DateTime? mergeCompletedAt = null)
     {
         ArgumentNullException.ThrowIfNull(timeline);
         if (string.IsNullOrWhiteSpace(deliverySha)) return GateEnvironmentRetryLedger.Empty;
@@ -85,23 +96,32 @@ public static class GateEnvironmentRetryReceipts
             .Where(entry => entry.Kind == TimelineEventKinds.IntegrationGateEnvironmentRetried)
             .ToList();
 
+        var ladderRetries = retries.Where(entry => entry.Details?.GetValueOrDefault(SourceKey)
+            is not (GateEnvironmentRetrySources.GateEvidence or GateEnvironmentRetrySources.GateEvidenceOperator))
+            .ToArray();
+
         // An explicit operator retry means "I fixed the host, try again": it
         // restarts the bounded ladder instead of arriving into an already spent
         // budget that would park the card on its very next failure.
-        var lastOperatorRetry = retries.LastOrDefault(entry =>
+        var lastOperatorRetry = ladderRetries.LastOrDefault(entry =>
             GateEnvironmentRetrySources.RestartsLadder(entry.Details?.GetValueOrDefault(SourceKey)));
-        var spent = retries.Count(entry =>
+        var spent = ladderRetries.Count(entry =>
             entry.Details?.GetValueOrDefault(SourceKey) != GateEnvironmentRetrySources.Shutdown
             && (lastOperatorRetry is null || Utc(entry.Ts) > Utc(lastOperatorRetry.Ts)));
 
-        var parked = entries.Any(entry =>
+        var parked = entries.LastOrDefault(entry =>
             entry.Kind == TimelineEventKinds.IntegrationGateEnvironmentParked
             && (lastOperatorRetry is null || Utc(entry.Ts) > Utc(lastOperatorRetry.Ts)));
 
         return new GateEnvironmentRetryLedger(
             spent,
-            retries.Count == 0 ? null : retries.Max(entry => Utc(entry.Ts)),
-            parked);
+            ladderRetries.Length == 0 ? null : ladderRetries.Max(entry => Utc(entry.Ts)),
+            parked is not null,
+            EvidenceReplaySpent: mergeCompletedAt is { } completed && retries.Any(entry =>
+                entry.Details?.GetValueOrDefault(SourceKey) == GateEnvironmentRetrySources.GateEvidence
+                && Utc(completed) > Utc(entry.Ts)),
+            ParkedAt: parked is null ? null : Utc(parked.Ts),
+            ParkedReason: parked?.Summary);
     }
 
     public static bool RecordRetry(

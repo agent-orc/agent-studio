@@ -454,7 +454,7 @@ public sealed partial class TaskServerStore
                 version,
                 _serverId,
                 ["studio", "runner", "review-runner", TaskServerProtocol.EngineClientKind, "management"],
-                ["coding-plane", "review-plane", "orchestration-plane", "host-orchestrator", "management-plane", "credential-observation-v2", "credential-health-v2", "credential-registry-github-v1"],
+                ["coding-plane", "review-plane", "orchestration-plane", "host-orchestrator", "management-plane", "credential-observation-v2", "credential-health-v2", "credential-registry-github-v1", HostPlacementProtocol.Capability],
                 [TaskServerHubProtocol.StudioRange()]),
             _startedAt,
             _outboxBacklog,
@@ -555,6 +555,10 @@ public sealed partial class TaskServerStore
         if (string.IsNullOrWhiteSpace(request.Title)) throw new ArgumentException("Task title is required.");
         if (request.CliType is not null && !ModelRoutingPolicyDocument.Value.ExplicitPinModels.ContainsKey(request.CliType))
             throw new ArgumentException("Unknown task CLI type.");
+        var creationId = CreationId(request.CreationCorrelationId);
+        if (request.InitialTagIds is { } initial && (initial.Count > 8
+            || initial.Any(tag => tag is not { Length: > 0 and <= 200 })))
+            throw new ArgumentException("Choose up to eight valid initial tags.");
         var taskId = StableOrGeneratedId(request.TaskId, "tsk");
         TaskDto? created = null;
         await InWriteTransactionAsync(async (connection, transaction) =>
@@ -576,6 +580,29 @@ public sealed partial class TaskServerStore
                 ("$id", taskId), ("$project", projectId), ("$key", taskKey), ("$title", request.Title.Trim()),
                 ("$body", body), ("$state", request.State), ("$now", now), ("$mode", mode),
                 ("$magazine", declaration is null ? null : JsonSerializer.Serialize(declaration, ExtrasJson)));
+            if (creationId is not null)
+            {
+                var linked = await ExecuteAsync(connection, """
+                    INSERT INTO one_shot_creation_link(project_id, creation_id, task_id, card)
+                    VALUES ($project, $creation, $task, $card) ON CONFLICT(project_id, creation_id) DO NOTHING;
+                    """, ct, transaction, ("$project", projectId), ("$creation", creationId), ("$task", taskId), ("$card", taskKey));
+                if (linked != 1)
+                    throw new TaskServerConflictException("creation-correlation-conflict",
+                        "The creation correlation is already registered.");
+                await AuditAsync(connection, transaction, actorId, "model-call.creation-linked", "task", taskId,
+                    JsonSerializer.Serialize(new { projectId, taskKey, creationId }), ct);
+            }
+            if (request.InitialTagIds is { Count: > 0 } tags)
+            {
+                var known = new List<string>();
+                await using (var find = Command(connection, """
+                    SELECT id FROM tags WHERE id IN (SELECT value FROM json_each($ids));
+                    """, transaction, ("$ids", JsonSerializer.Serialize(tags))))
+                await using (var rows = await find.ExecuteReaderAsync(ct))
+                    while (await rows.ReadAsync(ct)) known.Add(rows.GetString(0));
+                if (known.Count > 0)
+                    await SetTaskTagsAsync(connection, transaction, taskId, known, ct);
+            }
             if (request.CliType is not null)
                 await ExecuteAsync(connection, """
                     INSERT INTO task_studio_fields(task_id, cli_type, version, updated_at)
@@ -982,6 +1009,7 @@ public sealed partial class TaskServerStore
                         "runner-role-conflict",
                         "A registered coding or review service identity cannot remove or change its executor role.");
             }
+            await RememberReplacedRuntimeReaderAsync(connection, transaction, id, request.InstanceId.Trim(), ct);
             await ExecuteAsync(connection, """
                 INSERT INTO runners(
                     id, name, host_id, instance_id, runner_version, protocol_version,
@@ -1850,6 +1878,8 @@ public sealed partial class TaskServerStore
                     ("$command", continuationIntent.Receipt.CommandId));
                 continuationIntent = continuationIntent with { Status = "claimed", RunId = runId, Fence = fence };
             }
+            await SaveCodingModelCallTriggerAsync(connection, transaction, runId,
+                followUp, mechanicalDelta, ct, previousSession);
             if (providerContinuation?.Fallback is { } switched)
             {
                 var selectionId = TaskServerModelSelectionPoster.NewId();
@@ -3204,17 +3234,7 @@ public sealed partial class TaskServerStore
             var targetState = string.Equals(request.Resolution, "requeue", StringComparison.OrdinalIgnoreCase)
                 ? "2-ready"
                 : "5-human-review";
-            await ExecuteAsync(connection, """
-                UPDATE leases SET status = 'fenced' WHERE run_id = $run;
-                UPDATE runs SET status = 'interrupted', finished_at = $now WHERE id = $run;
-                UPDATE tasks SET state = $state, version = version + 1, updated_at = $now WHERE id = $task;
-                UPDATE pending_follow_ups
-                   SET state = 'queued', run_id = NULL
-                 WHERE task_id = $task AND state = 'stashed' AND run_id = $run;
-                UPDATE work_permits SET status = 'fenced'
-                 WHERE run_id = $run AND status = 'accepted';
-                """, ct, transaction, ("$run", runId), ("$now", Iso(UtcNow)), ("$state", targetState), ("$task", lease.TaskId));
-            await RequeueClaimedContinuationAsync(connection, transaction, runId, ct);
+            await FenceRunAuthorityAsync(connection, transaction, runId, lease.TaskId, targetState, ct);
             await AppendLifecycleEventAsync(
                 connection,
                 transaction,
@@ -3250,6 +3270,27 @@ public sealed partial class TaskServerStore
             resolved = lease with { Status = "fenced" };
         }, ct);
         return new LeaseResponse("fenced", resolved, "The old authority was closed using audited containment proof.");
+    }
+
+    /// <summary>
+    /// Closes the authority of one attempt: its lease is fenced, the run is
+    /// interrupted and the task moves to <paramref name="targetState"/>. Reports
+    /// carrying the old fence are refused afterwards.
+    /// </summary>
+    private async Task FenceRunAuthorityAsync(SqliteConnection connection, SqliteTransaction transaction,
+        string runId, string taskId, string targetState, CancellationToken ct)
+    {
+        await ExecuteAsync(connection, """
+            UPDATE leases SET status = 'fenced' WHERE run_id = $run;
+            UPDATE runs SET status = 'interrupted', finished_at = $now WHERE id = $run;
+            UPDATE tasks SET state = $state, version = version + 1, updated_at = $now WHERE id = $task;
+            UPDATE pending_follow_ups
+               SET state = 'queued', run_id = NULL
+             WHERE task_id = $task AND state = 'stashed' AND run_id = $run;
+            UPDATE work_permits SET status = 'fenced'
+             WHERE run_id = $run AND status = 'accepted';
+            """, ct, transaction, ("$run", runId), ("$now", Iso(UtcNow)), ("$state", targetState), ("$task", taskId));
+        await RequeueClaimedContinuationAsync(connection, transaction, runId, ct);
     }
 
     public async Task<BackupResult> CreateBackupAsync(BackupRequest request, string actorId, CancellationToken ct)
@@ -4891,6 +4932,7 @@ public sealed partial class TaskServerStore
         await EnsureColumnAsync(connection, "runners", "runtime_capacity_applied_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runners", "runtime_capacity_applied_version", "INTEGER", ct);
         await EnsureColumnAsync(connection, "runners", "release_identity_json", "TEXT", ct);
+        await ApplyRuntimeReaderMigrationAsync(connection, ct);
         await EnsureColumnAsync(connection, "runners", "instance_started_at", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "signal", "TEXT", ct);
         await EnsureColumnAsync(connection, "runner_capabilities", "failure_since", "TEXT", ct);
@@ -4977,6 +5019,7 @@ public sealed partial class TaskServerStore
         await EnsureAllocationVersionColumnAsync(connection, ct);
         await ApplyPhysicalReservationMigrationAsync(connection, ct);
         await ApplyCodingPlacementMigrationAsync(connection, ct);
+        await ApplyCodingRoleRemovalMigrationAsync(connection, ct);
         await ApplyStudioTaskLifecycleExtrasMigrationAsync(connection, ct);
         await ApplyStudioTaskArtifactsMigrationAsync(connection, ct);
         await ApplyTaskContentMigrationAsync(connection, ct);

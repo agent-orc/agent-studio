@@ -65,6 +65,8 @@ try
     builder.Services.AddSingleton<IOrchestrationStageHandler, GateDispatchLoop>();
     builder.Services.AddSingleton<IOrchestrationStageHandler, CompletionJudgeLoop>();
     builder.Services.AddSingleton<IOrchestrationStageHandler, OperatorSweepLoop>();
+    builder.Services.AddSingleton<EngineModelInvocationPublisher>();
+    builder.Services.AddHostedService(services => services.GetRequiredService<EngineModelInvocationPublisher>());
     builder.Services.AddSingleton<IBatchAdvisorModel, AnthropicBatchAdvisorModel>();
     builder.Services.AddSingleton<IBatchAdvisorModel, OpenAiBatchAdvisorModel>();
     builder.Services.AddSingleton<IOrchestrationStageHandler, BatchPlanLoop>();

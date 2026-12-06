@@ -98,7 +98,11 @@ public sealed class DurableHandoffRecovery
                 if (completion is not null && !outbox.Items.Any(item => item.Kind == "final-result"))
                     await ReplayRetainedWorktreeAsync(outbox, ct);
                 else
-                    await RecoverAsync(outbox, lease, ct);
+                {
+                    var slot = slots?.FirstOrDefault(candidate => CodingFinalizationReconciler.OutboxFor(candidate, [outbox]) is not null);
+                    var containerSpool = slot is null ? null : WorkContainers.WorkContainerResultSpool.For(slot);
+                    await RecoverAsync(outbox, lease, containerSpool?.IsExported == true ? slot : null, ct);
+                }
             }
             catch (TaskServerException ex) when (ex.ErrorCode is "stale-fence" or "lease-not-active")
             {
@@ -125,7 +129,8 @@ public sealed class DurableHandoffRecovery
         await ReportSafeAsync(outbox, ct);
     }
 
-    private async Task RecoverAsync(DurableRunOutbox outbox, RunLeaseInfoDto? lease, CancellationToken ct)
+    private async Task RecoverAsync(DurableRunOutbox outbox, RunLeaseInfoDto? lease,
+        PersistedRunnerSlot? containerSlot, CancellationToken ct)
     {
         var finalItem = outbox.Items.LastOrDefault(item => item.Kind == "final-result");
         var completion = outbox.Items.LastOrDefault(item => item.Kind == "completion");
@@ -148,6 +153,7 @@ public sealed class DurableHandoffRecovery
             taskTitle: context.TaskTitle)
         {
             PushRecovery = PushRecovery,
+            ResultPushRecorded = outbox.RecordResultPushAsync,
         };
 
         var manifest = LatestManifest(outbox);
@@ -274,7 +280,7 @@ public sealed class DurableHandoffRecovery
         }
         try
         {
-            artifactPartial |= await TransferArtifactsBeforeSettlementAsync(outbox, manifest, envelope.ResultSha, ct);
+            artifactPartial |= await TransferArtifactsBeforeSettlementAsync(outbox, manifest, envelope.ResultSha, containerSlot?.Lease.AuthorityEpoch, ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -285,6 +291,11 @@ public sealed class DurableHandoffRecovery
         }
         outbox.RecordHandoffState(artifactPartial ? "artifact-replay" : "transferring", envelopeDigest);
 
+        if (artifactPartial && containerSlot is not null && completion is null)
+        {
+            await ReportSafeAsync(outbox, ct);
+            return;
+        }
         if (completion is null)
         {
             await _client.CompleteHostPostProcessingAsync(outbox.Authority.TaskKey, envelopeDigest, ct);
@@ -373,6 +384,7 @@ public sealed class DurableHandoffRecovery
         DurableRunOutbox outbox,
         DurableArtifactManifest manifest,
         string resultSha,
+        long? containerEpoch,
         CancellationToken ct)
     {
         var results = Path.Combine(
@@ -461,6 +473,7 @@ public sealed class DurableHandoffRecovery
                         outbox.Authority.Fence,
                         outbox.Authority.RunId,
                         outbox.Authority.Fence,
+                        AuthorityEpoch: containerEpoch,
                         IdempotencyKey: $"artifact:{outbox.Authority.RunId}:{file.RelativePath}:{WireDigest.Hash(upload.ContentBase64)}"),
                         ct));
             }
@@ -493,12 +506,15 @@ public sealed class DurableHandoffRecovery
                 outbox.Authority.Fence,
                 outbox.Authority.RunId,
                 outbox.Authority.Fence,
-                IdempotencyKey: $"artifact-finalize:{outbox.Authority.RunId}",
+                AuthorityEpoch: containerEpoch,
+                IdempotencyKey: containerEpoch is null ? $"artifact-finalize:{outbox.Authority.RunId}"
+                    : $"artifact-finalize:{outbox.Authority.RunId}:{manifest.Digest}",
                 FinalizeResult: true,
                 ResultSha: resultSha), ct);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            if (containerEpoch is not null) throw;
             _log($"artifact finalization recovery was non-fatal run={outbox.Authority.RunId}: {ex.Message}");
         }
         if (issues.Count == 0) return false;

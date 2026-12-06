@@ -147,6 +147,11 @@ class AgentCheckTests(unittest.TestCase):
             "args = sys.argv[1:]\n"
             "assert not pathlib.Path(tempfile.gettempdir()).resolve().is_relative_to(pathlib.Path.cwd())\n"
             "if args[0] == 'build':\n"
+            "    if os.getenv('AUTHOR_BUILD_READY'):\n"
+            "        with open(os.environ['AUTHOR_BUILD_READY'], 'wb') as ready:\n"
+            "            ready.write(b'R')\n"
+            "        with open(os.environ['AUTHOR_BUILD_RELEASE'], 'rb') as release:\n"
+            "            release.read(1)\n"
             "    if args[1].endswith('.slnf'):\n"
             "        print(json.loads(pathlib.Path(args[1]).read_text())['solution']['projects'])\n"
             "    sys.exit(int(os.getenv('BUILD_CODE', 0)))\n"
@@ -214,17 +219,46 @@ class AgentCheckTests(unittest.TestCase):
     def test_author_ignores_changing_artifacts_from_another_results_directory(self):
         checkout = self.make_author_checkout()
         first_results = checkout / "first-results"
-        first = self.run_author_fixture(checkout, JOB_RESULTS_DIR=str(first_results))
-        self.assertEqual(first["exitCode"], 0, first["diagnostics"])
-        log, = (first_results / "agent-check").glob("verify-*.log")
-        previous_size = log.stat().st_size
-
-        # Simulate another verifier appending to its registered log while this check runs.
-        second = self.run_author_fixture(
-            checkout, JOB_RESULTS_DIR=str(checkout / "second-results"), EDIT_INPUT=str(log),
+        second_results = checkout / "second-results"
+        ready, release, queued = (self.results / name for name in ("ready", "release", "queued"))
+        for fifo in (ready, release, queued):
+            os.mkfifo(fifo)
+        # A worker starts after its caller fingerprints the checkout and before
+        # it takes the output lock. Hold the first build across that window.
+        self.write_python_startup(
+            "import os, sys\n"
+            "if sys.argv[1:2] == ['--worker']:\n"
+            "    with open(os.environ['AUTHOR_WORKER_QUEUED'], 'wb') as queued:\n"
+            "        queued.write(b'Q')\n"
         )
+        with (
+            open(ready, "r+b", buffering=0, opener=self.open_fifo) as started,
+            open(release, "r+b", buffering=0, opener=self.open_fifo) as finish,
+            open(queued, "r+b", buffering=0, opener=self.open_fifo) as waiting,
+            ThreadPoolExecutor(max_workers=2) as threads,
+        ):
+            first_run = threads.submit(
+                self.run_author_fixture, checkout, JOB_RESULTS_DIR=str(first_results),
+                AUTHOR_BUILD_READY=str(ready), AUTHOR_BUILD_RELEASE=str(release),
+            )
+            try:
+                self.assertTrue(select.select([started], [], [], 10)[0], "first build did not start")
+                self.assertEqual(started.read(1), b"R")
+                log, = (first_results / "agent-check").glob("verify-*.log")
+                previous_size = log.stat().st_size
+                second_run = threads.submit(
+                    self.run_author_fixture, checkout, JOB_RESULTS_DIR=str(second_results),
+                    PYTHONPATH=str(self.results), AUTHOR_WORKER_QUEUED=str(queued),
+                )
+                self.assertTrue(select.select([waiting], [], [], 10)[0], "second worker did not start")
+                self.assertEqual(waiting.read(1), b"Q")
+            finally:
+                finish.write(b"R")
+            first = first_run.result()
+            second = second_run.result()
         self.assertGreater(log.stat().st_size, previous_size)
         self.assertEqual(second["exitCode"], 0, second["diagnostics"])
+        self.assertEqual(first["exitCode"], 0, first["diagnostics"])
         self.assertEqual(second["inputFingerprint"], first["inputFingerprint"])
         self.assertEqual(second["buildScope"], "project-graph")
 
@@ -389,7 +423,8 @@ class AgentCheckTests(unittest.TestCase):
 
                     response = thread.submit(respond)
                     result = subprocess.run([SCRIPT, name, "--remote", *options], capture_output=True, text=True,
-                                            env={**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(address)}, timeout=10)
+                                            env={**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(address),
+                                                 "JOB_RESULTS_DIR": str(self.results)}, timeout=10)
                     request = response.result()
                     self.assertEqual(request["name"], name)
                     self.assertEqual(request.get("testClass"), receipt.get("testClass"))
@@ -421,8 +456,16 @@ class AgentCheckTests(unittest.TestCase):
             server.listen(1)
             server.settimeout(5)
 
+            invocations = [
+                ["frontend-lint", "--remote"],
+                ["build", "--remote", "--timeout-seconds", "15"],
+                ["build", "--auto"],
+                ["build", "--remote", "--replaces-local"],
+            ]
+
             def legacy_host():
-                for reply in ({"error": "only build is supported"},) * 3 + ({"receipt": receipt},):
+                probes = ({"error": "only build is supported"},) * (len(invocations) + 1)
+                for reply in (*probes, {"receipt": receipt}):
                     with server.accept()[0] as connection, connection.makefile("rb") as body:
                         connection.settimeout(5)
                         request = self.read_remote_request(body)
@@ -434,9 +477,9 @@ class AgentCheckTests(unittest.TestCase):
                         connection.sendall(json.dumps(reply).encode())
 
             response = thread.submit(legacy_host)
-            env = {**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": address}
-            for arguments in (["frontend-lint"], ["build", "--timeout-seconds", "15"]):
-                result = subprocess.run([SCRIPT, "--remote", *arguments], env=env,
+            env = {**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": address, "JOB_RESULTS_DIR": str(self.results)}
+            for arguments in invocations:
+                result = subprocess.run([SCRIPT, *arguments], env=env,
                                         capture_output=True, text=True, timeout=8)
                 self.assertEqual(result.returncode, 2, result.stderr)
                 self.assertIn("lacks named-author-check-v1", result.stdout)
@@ -451,6 +494,74 @@ class AgentCheckTests(unittest.TestCase):
         result = subprocess.run([wrapper, "build", "--remote"], capture_output=True, text=True, timeout=5)
         self.assertEqual(result.returncode, 2)
         self.assertIn("helper is missing or unreadable", result.stdout)
+
+    def test_auto_launches_local_only_after_a_pre_submission_decision(self):
+        address = self.results / "route.sock"
+        calls = self.results / "calls"
+        plan = {"timeoutSeconds": 30, "steps": [{"command": f"touch {calls}"}]}
+
+        def respond(server, reply):
+            with server.accept()[0] as conn, conn.makefile("rb") as body:
+                conn.settimeout(10)
+                self.assertEqual(self.read_remote_request(body), {"capabilities": True})
+                conn.sendall(b'{"capability":"named-author-check-v1"}\n')
+                request = self.read_remote_request(body)
+                self.assertEqual(request["helperSha256"],
+                                 hashlib.sha256(SCRIPT.with_name("agent-check-remote").read_bytes()).hexdigest())
+                if reply is not None:
+                    conn.sendall(json.dumps(reply).encode())
+                return request
+
+        receipt = {"checkId": "ac_fixture", "status": "passed", "tree": "e" * 40, "inputBytes": 42}
+        with socket.socket(socket.AF_UNIX) as server, ThreadPoolExecutor(max_workers=1) as executor:
+            server.bind(str(address))
+            server.listen()
+            server.settimeout(10)
+            env = {**os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(address), "JOB_RESULTS_DIR": str(self.results)}
+            cases = [
+                (["--auto"], None, 2, False),
+                (["--auto"], {"error": "capacity lost after submission"}, 2, False),
+                (["--remote"], {"local": "capacity-unavailable", "plan": plan, "error": "unavailable"}, 2, False),
+                (["--local", "--retry-request-id", str(uuid.uuid4())], {"error": "retry-unconfirmed"}, 2, False),
+                (["--auto", "--replaces-local"],
+                 {"receipt": {**receipt, "replacedLocal": True}, "submission": "replayed"}, 0, False),
+                (["--auto", "--replaces-local"], {"receipt": receipt, "submission": "deduplicated"}, 0, False),
+                (["--auto", "--replaces-local"], {"local": "insufficient-timing", "plan": plan}, 0, True),
+            ]
+            for options, reply, code, launched in cases:
+                with self.subTest(options=options, reply=reply):
+                    future = executor.submit(respond, server, reply)
+                    result = subprocess.run([SCRIPT, "build", *options], env=env, capture_output=True,
+                                            text=True, timeout=10)
+                    self.assertEqual(result.returncode, code, result.stderr)
+                    request = future.result(10)
+                    self.assertEqual(request.get("replacesLocal", False), "--replaces-local" in options)
+                    if "--retry-request-id" in options:
+                        self.assertEqual(request["retryRequestId"], options[-1])
+                    self.assertEqual(calls.exists(), launched)
+        records = [json.loads(line) for line in (self.results / "agent-check" / "routing.jsonl").read_text().splitlines()]
+        self.assertEqual([record["route"] for record in records], ["unavailable"] * 4 + ["remote", "remote", "local"])
+        self.assertTrue(records[-1]["executionOwner"])
+        self.assertEqual(sum(record.get("replacedLocal", False) for record in records), 1)
+
+    def test_unreachable_command_host_allows_explicit_local_but_not_local_retry(self):
+        calls = self.results / "calls"
+        (self.results / "dotnet").write_text('#!/bin/sh\nprintf "build\\n" >> "$CHECK_CALLS"\n')
+        env = {
+            **os.environ, "STUDIO_AUTHOR_CHECK_SOCKET": str(self.results / "missing.sock"),
+            "JOB_RESULTS_DIR": str(self.results), "CHECK_CALLS": str(calls),
+            "PATH": f"{self.results}{os.pathsep}{os.environ['PATH']}",
+        }
+        for options in (["--remote"], ["--auto"], ["--local", "--retry-request-id", str(uuid.uuid4())]):
+            with self.subTest(options=options):
+                result = subprocess.run([SCRIPT, "build", *options], env=env, capture_output=True,
+                                        text=True, timeout=10)
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertFalse(calls.exists())
+        result = subprocess.run([SCRIPT, "build", "--local"], env=env, capture_output=True,
+                                text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(calls.read_text().splitlines(), ["build"])
 
     def test_remote_rejects_commands_expressions_and_environment_options(self):
         for args in [
@@ -487,7 +598,7 @@ class AgentCheckTests(unittest.TestCase):
                     tempfile.TemporaryFile() as flight,
                     patch.object(agent_check.os, "getloadavg", return_value=(load, 0, 0)),
                     patch.object(agent_check.time, "monotonic", return_value=1000),
-                    patch.object(agent_check, "run_command", return_value=(124, True)) as run,
+                    patch.object(agent_check, "run_command", return_value=(124, True, 0.0)) as run,
                 ):
                     _, summary = agent_check.run_check(
                         [["dotnet", "build"]], 300, self.results, "agent-check build", "build", flight,

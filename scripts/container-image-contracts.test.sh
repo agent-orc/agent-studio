@@ -113,17 +113,17 @@ for (const legacy of ["agent-host-coding", "agent-host-review"]) {
 const secretMount = service => services[service]?.volumes?.find(
   volume => volume.source === "secrets" && volume.target === "/run/agent-studio-secrets");
 for (const [service, bootstrap] of [["bootstrap", true], ["bootstrap-dev", true],
-  ...["task-server", "orchestrator-engine", "studio-bff", "orchestrator-api", "agent-host-distributed", "agent-host-review-distributed"].map(name => [name, false]),
-  ...["task-server-dev", "orchestrator-engine-dev", "studio-bff-dev", "orchestrator-api-dev", "agent-host-distributed-dev", "agent-host-review-distributed-dev"].map(name => [name, false])]) {
+  ...["task-server", "orchestrator-engine", "studio-bff", "orchestrator-api", "agent-host-distributed", "agent-host-review-distributed", "agent-host-integration-distributed"].map(name => [name, false]),
+  ...["task-server-dev", "orchestrator-engine-dev", "studio-bff-dev", "orchestrator-api-dev", "agent-host-distributed-dev", "agent-host-review-distributed-dev", "agent-host-integration-distributed-dev"].map(name => [name, false])]) {
   const mount = secretMount(service);
   if (!mount || mount.type !== "volume" || Boolean(mount.read_only) === bootstrap)
     throw new Error(`${service} has an invalid secret volume mount`);
 }
-for (const service of ["task-server", "orchestrator-engine", "studio-bff", "orchestrator-api", "web", "agent-host-distributed", "agent-host-review-distributed"]) {
+for (const service of ["task-server", "orchestrator-engine", "studio-bff", "orchestrator-api", "web", "agent-host-distributed", "agent-host-review-distributed", "agent-host-integration-distributed"]) {
   if (services[service].build || !services[service].image?.endsWith(`:v${process.env.EXPECTED_VERSION}`))
     throw new Error(`${service} must use the pinned release image`);
 }
-for (const service of ["task-server-dev", "orchestrator-engine-dev", "studio-bff-dev", "orchestrator-api-dev", "web-dev", "agent-host-distributed-dev", "agent-host-review-distributed-dev"]) {
+for (const service of ["task-server-dev", "orchestrator-engine-dev", "studio-bff-dev", "orchestrator-api-dev", "web-dev", "agent-host-distributed-dev", "agent-host-review-distributed-dev", "agent-host-integration-distributed-dev"]) {
   if (!services[service].build)
     throw new Error(`${service} must build from this checkout`);
 }
