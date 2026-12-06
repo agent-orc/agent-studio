@@ -34,18 +34,19 @@ const november = {
   project: null,
   blocks: [
     ['pull-coding', 'in-use', 'executor:coding'], ['pull-review', 'in-use', 'executor:review'],
-    ['pull-gate', 'off', 'RemoteGate:Transport / BatchGate:Execution', 'bridge'], ['pull-integration', 'off', 'AGT-3330'],
-    ['pull-post-merge', 'off', 'post-merge'], ['pull-one-shot', 'off', 'Security:Profile'],
-    ['host-agent', 'missing', 'AGT-4410'], ['machine-budget', 'missing', 'AGT-4403 / AGT-4404'],
+    ['pull-gate', 'off', 'RemoteGate:Transport / BatchGate:Execution', 'bridge'],
+    ['pull-integration', 'unknown', 'integration-executor'], ['pull-post-merge', 'unknown', 'gate:post-merge'],
+    ['pull-one-shot', 'off', 'Security:Profile'],
+    ['host-agent', 'unknown', 'host-agent:adapter'], ['machine-budget', 'missing', 'AGT-4403 / AGT-4404'],
     ['work-container', 'off', 'RUNNER_WORK_CONTAINER_MODE', 'shadow'], ['gate-admission', 'off', 'TaskServer:GateAdmissionMode', 'slot'], ['job-access', 'off', 'TaskServer:AttemptCredentialCanaryEnabled'],
-    ['account-access', 'missing', 'AGT-4401 / AGT-4402 / AGT-4407'], ['enroll', 'in-use', 'Runner enrollments'],
+    ['account-access', 'unknown', 'Provider account bindings'], ['enroll', 'unknown', 'Runner enrollments'],
     ['drain', 'missing', 'AGT-4405'], ['load-placement', 'off', 'TaskServer:DynamicPlacementMode', 'shadow'],
   ].map(([id, state, source, mode]) => ({ id, state, source, mode: mode ?? null })),
   enrollOnHost: 'kori-docker', sshHost: 'kori-docker', unevenLoad: true,
 };
 
 test('November placement compares hosts, exposes the project pin and works in both languages and themes', async ({ browser }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(240_000);
   mkdirSync(results, { recursive: true });
   for (const locale of ['en-US', 'de-DE']) {
     const context = await browser.newContext({ locale });
@@ -59,19 +60,35 @@ test('November placement compares hosts, exposes the project pin and works in bo
     await page.route(/\/api\/v1\/operations\/structure(?:\?|$)/, route => route.fulfill({ json: liveStructureFixture }));
     await page.route('**/api/v1/operations/structure/library', route => route.fulfill({ json: { registries: [], consumers: [] } }));
     await page.route('**/api/v1/operations/structure/work-placement**', route => {
-      const project = new URL(route.request().url()).searchParams.get('project');
-      return route.fulfill({ json: project ? {
-        ...november, project, enrollOnHost: null,
-        hosts: [november.hosts[0], { ...november.hosts[1], cells: [
-          cell('coding', 'blocked', 'project-pinned', { subject: 'coding-main' }), ...november.hosts[1].cells.slice(1),
-        ] }],
-      } : november });
+      const params = new URL(route.request().url()).searchParams;
+      const project = params.get('project');
+      const host = params.get('host') ?? 'machine:main';
+      const kori = host === 'machine:kori';
+      const blocks = november.blocks.map(block => {
+        switch (block.id) {
+          case 'pull-coding': return { ...block, state: kori ? 'unknown' : 'in-use' };
+          case 'host-agent': return { ...block, delivered: true, state: kori ? 'in-use' : 'unknown',
+            observation: kori ? 'gate-adapter-observed' : 'adapter-unreported' };
+          case 'account-access': return { ...block, delivered: false, state: 'off', explanation: 'account-admission-unavailable',
+            observation: kori ? 'account-binding-unreported' : 'account-binding-observed' };
+          case 'enroll': return { ...block, delivered: true, observation: 'registration-observed' };
+          case 'load-placement': return project ? { ...block, delivered: true, mode: 'canary', state: kori ? 'off' : 'in-use',
+            explanation: kori ? 'placement-project-excluded' : 'placement-canary',
+            observation: kori ? 'claim-unreported' : 'claim-placement-refused' }
+            : { ...block, delivered: true, mode: 'on', explanation: 'placement-unsupported', observation: 'claim-unreported' };
+          default: return block;
+        }
+      });
+      const hosts = project ? [november.hosts[0], { ...november.hosts[1], cells: [
+        cell('coding', 'blocked', 'project-pinned', { subject: 'coding-main' }), ...november.hosts[1].cells.slice(1),
+      ] }] : november.hosts;
+      return route.fulfill({ json: { ...november, project, host, blocks, hosts, enrollOnHost: project ? null : november.enrollOnHost } });
     });
 
     const german = locale === 'de-DE';
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto('/#/workspace/operations/structure?mode=classic');
-    await expect(page.getByRole('region', { name: 'Structure diagram' })).toBeVisible();
+    await page.goto('/#/workspace/operations/structure?mode=classic', { waitUntil: 'domcontentloaded', timeout: 45_000 });
+    await expect(page.getByRole('region', { name: 'Structure diagram' })).toBeVisible({ timeout: 30_000 });
     if (round === 'round1' && !german)
       await page.screenshot({ path: join(results, 'work-placement-before-machines.png') });
     const toggle = page.getByRole('button', { name: german ? 'Wo Arbeit läuft' : 'Where work runs', exact: true });
@@ -84,10 +101,27 @@ test('November placement compares hosts, exposes the project pin and works in bo
     await expect(view.getByText(german ? 'Gates gehen an dieses feste SSH-Ziel.' : 'Gates are sent to this fixed SSH target.')).toBeVisible();
     await expect(view.getByRole('link', { name: german ? 'Host-Anmeldung öffnen' : 'Open host enrollment' })).toHaveAttribute('href', /workspace\/settings\/environment/);
     if (!german) {
+      const hosting = view.getByRole('combobox', { name: 'Host for readiness evidence' });
+      const placement = view.getByRole('listitem').filter({ hasText: 'Coding placement by load' });
+      const account = view.getByRole('listitem').filter({ hasText: 'Provider-account admission' });
+      await expect(placement).toContainText('Configured mode on');
+      await expect(placement).toContainText('Coding does not enforce dynamic placement in this mode.');
+      await expect(placement).toContainText('Inactive');
+      await expect(account).toContainText('A canonical provider account binding was observed for a connected role.');
+      await expect(account).toContainText('Coding claims do not use account bindings for admission.');
       await view.getByRole('combobox', { name: 'Project' }).selectOption('studio');
       await expect(view.getByText('Project is pinned to coding-main.')).toBeVisible();
+      await expect(placement).toContainText('Latest observed claim for this project was refused by dynamic placement.');
+      await expect(placement).toContainText('In use');
+      await placement.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(results, 'work-placement-named-canary.png') });
+      await hosting.selectOption('machine:kori');
+      await expect(placement).toContainText('No fresh coding claim evidence for this host and project.');
+      await expect(view.getByText('A gate adapter under the host agent reported recently.')).toBeVisible();
+      await expect(account).toContainText('No fresh canonical provider account binding.');
       await view.getByRole('combobox', { name: 'Project' }).selectOption('');
       await expect(view.getByText('Role not enrolled.').first()).toBeVisible();
+      await expect(hosting).toHaveValue('machine:kori');
     }
 
     for (const width of german ? [390] : [1440, 390]) {
@@ -108,6 +142,10 @@ test('November placement compares hosts, exposes the project pin and works in bo
           }
           await view.getByRole('heading', { name: 'Toward any work on any host' }).evaluate(element => element.scrollIntoView({ block: 'start' }));
           await page.screenshot({ path: join(results, `work-placement-progress-${width}-${theme}.png`) });
+          if (width === 390) {
+            await view.getByText('Host-agent role adapters', { exact: true }).evaluate(element => element.scrollIntoView({ block: 'start' }));
+            await page.screenshot({ path: join(results, `work-placement-adapter-${width}-${theme}.png`) });
+          }
           await view.getByRole('heading', { name: 'Next owner action' }).scrollIntoViewIfNeeded();
           if (width === 390)
             await page.screenshot({ path: join(results, `work-placement-action-${width}-${theme}.png`) });
@@ -127,4 +165,9 @@ test('the isolated Studio serves the work-placement read model', async ({ reques
   const result = await response.json();
   expect(result.hosts.find((host: { taskServer: boolean }) => host.taskServer)?.cells).toHaveLength(6);
   expect(result.blocks).toContainEqual(expect.objectContaining({ id: 'work-container' }));
+  const scoped = await request.get('/api/v1/operations/structure/work-placement', { params: { host: result.host } });
+  expect(scoped.ok()).toBe(true);
+  expect(await scoped.json()).toEqual(expect.objectContaining({ host: result.host, blocks: expect.arrayContaining([
+    expect.objectContaining({ id: 'enroll', state: 'unknown', delivered: true }),
+  ]) }));
 });

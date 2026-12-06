@@ -62,6 +62,11 @@ a { color: var(--studio-accent); }
   border-radius: var(--studio-compat-radius-7);
 }
 
+.placement-readiness-host {
+  inline-size: fit-content;
+  margin-block-start: var(--studio-spacing-2);
+}
+
 .placement-section {
   margin-block-start: var(--studio-spacing-4);
 }

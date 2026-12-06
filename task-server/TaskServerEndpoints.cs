@@ -340,12 +340,15 @@ public static class TaskServerEndpoints
                ?? await InvokeAsync(() => store.UpsertHostPlacementAsync(hostId, request, Actor(context), ct)))
             .RequireTaskServerScope(TaskServerScopes.RunsWrite);
         hosts.MapGet("/placement-shadow", async (
-            string? taskId, int? limit, TaskServerStore store, CancellationToken ct)
+            string? taskId, string? projectId, string? projectName, string[]? runnerIds,
+            DateTimeOffset? observedSince, DateTimeOffset? observedThrough, int? limit, TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(async () =>
             {
-                var receipts = await store.ListPlacementShadowReceiptsAsync(taskId, limit ?? 100, ct);
+                var (canonicalProjectId, receipts) = await store.ReadPlacementShadowReceiptsAsync(taskId, limit ?? 100, ct, projectId, projectName,
+                    runnerIds, observedSince?.UtcDateTime, observedThrough?.UtcDateTime);
                 return new
                 {
+                    projectId = canonicalProjectId,
                     receipts,
                     differenceCount = receipts.Count(item =>
                         item.ActualStatus == "claimed" && item.ShadowStatus != "eligible"
@@ -1304,8 +1307,11 @@ public static class TaskServerEndpoints
         management.MapGet("/work-placement-modes", (IOptions<TaskServerOptions> configured) =>
         {
             var options = configured.Value;
-            return Results.Ok(new WorkPlacementModesDto(options.DynamicPlacementMode, options.GateAdmissionMode,
-                options.AttemptCredentialCanaryEnabled));
+            return Results.Ok(new WorkPlacementModesDto(options.DynamicPlacementMode,
+                GateGrantAdmissionPolicy.Mode(options.GateAdmissionMode), options.AttemptCredentialCanaryEnabled,
+                options.DynamicPlacementCanaryHostIds, options.GateGrantCanaryHostIds,
+                AccountAwareAdmission: options.ModelRouteAdmissionEnabled,
+                DynamicPlacementCanaryProjectId: options.DynamicPlacementCanaryProjectId ?? string.Empty));
         });
         management.MapGet("/principals", async (TaskServerStore store, CancellationToken ct)
             => await InvokeAsync(() => store.ListPrincipalsAsync(ct)));

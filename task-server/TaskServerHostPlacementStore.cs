@@ -160,10 +160,8 @@ public sealed partial class TaskServerStore
     private bool IsCodingPlacementHost(string hostId)
     {
         var hosts = _options.DynamicPlacementCanaryHostIds;
-        return !string.IsNullOrWhiteSpace(_options.DynamicPlacementCanaryProjectId)
-            && hosts is [var first, var second]
-            && !string.IsNullOrWhiteSpace(first) && !string.IsNullOrWhiteSpace(second)
-            && first != second && (hostId == first || hostId == second);
+        return WorkPlacementModesDto.HasCodingPlacementCohort(_options.DynamicPlacementCanaryProjectId, hosts)
+            && hosts.Contains(hostId, StringComparer.Ordinal);
     }
 
     private bool IsCodingPlacementCohort(string hostId, string projectId)
@@ -258,7 +256,8 @@ public sealed partial class TaskServerStore
                 projectRequirements, now, ct);
         }
         return HostPlacementPolicy.CompleteCodingPlacement(decision, refusal, warmLocally, readyAt,
-            _options.DynamicPlacementMode == "canary", peerId, peerReason);
+            WorkPlacementModesDto.EnforcesCodingPlacement(_options.DynamicPlacementMode, _options.DynamicPlacementCanaryHostIds, hostId),
+            peerId, peerReason);
     }
 
     private async Task<string?> WarmPeerRefusalAsync(SqliteConnection connection, SqliteTransaction transaction,
@@ -374,17 +373,45 @@ public sealed partial class TaskServerStore
     }
 
     public async Task<IReadOnlyList<PlacementShadowReceipt>> ListPlacementShadowReceiptsAsync(
-        string? taskId, int limit, CancellationToken ct)
+        string? taskId, int limit, CancellationToken ct, string? projectId = null, string? projectName = null)
+        => (await ReadPlacementShadowReceiptsAsync(taskId, limit, ct, projectId, projectName, null, null, null)).Receipts;
+
+    internal async Task<(string? ProjectId, IReadOnlyList<PlacementShadowReceipt> Receipts)> ReadPlacementShadowReceiptsAsync(
+        string? taskId, int limit, CancellationToken ct, string? projectId, string? projectName,
+        IReadOnlyList<string>? runnerIds, DateTime? observedSince, DateTime? observedThrough)
     {
         await using var connection = await OpenReadyAsync(ct);
+        if (projectId is not null)
+        {
+            projectId = await ScalarAsync(connection, """
+                SELECT id FROM projects
+                 WHERE id = $project OR name = $projectName COLLATE NOCASE
+                 ORDER BY CASE WHEN id = $project THEN 0 ELSE 1 END
+                 LIMIT 1;
+                """, ct, null, ("$project", projectId), ("$projectName", projectName)) as string;
+            if (projectId is null) return (null, []);
+        }
         await using var command = Command(connection, """
-            SELECT id, task_id, runner_id, host_id, actual_status, shadow_status,
-                   matched_json, rejected_json, allocation_version, grant_half_cores,
-                   lease_id, fence, authority_epoch, observed_at, coding_evaluation_json
-              FROM placement_shadow_receipts
-             WHERE $task IS NULL OR task_id = $task
-             ORDER BY id DESC LIMIT $limit;
-            """, ("$task", taskId), ("$limit", Math.Clamp(limit, 1, 500)));
+            SELECT p.id, p.task_id, p.runner_id, p.host_id, p.actual_status, p.shadow_status,
+                   p.matched_json, p.rejected_json, p.allocation_version, p.grant_half_cores,
+                   p.lease_id, p.fence, p.authority_epoch, p.observed_at, t.project_id, p.coding_evaluation_json
+              FROM placement_shadow_receipts p
+              LEFT JOIN tasks t ON t.id = p.task_id
+             WHERE ($task IS NULL OR p.task_id = $task)
+               AND ($project IS NULL OR t.project_id = $project)
+               AND ($since IS NULL OR p.observed_at >= $since)
+               AND ($through IS NULL OR p.observed_at <= $through)
+               AND ($runners IS NULL OR EXISTS (
+                   SELECT 1 FROM runners r
+                    WHERE r.id = p.runner_id AND r.host_id = p.host_id
+                      AND r.registered_at <= p.observed_at
+                      AND r.id IN (SELECT value FROM json_each($runners))))
+             ORDER BY p.id DESC LIMIT $limit;
+            """, ("$task", taskId), ("$project", projectId),
+            ("$since", observedSince is { } since ? Iso(since) : null),
+            ("$through", observedThrough is { } through ? Iso(through) : null),
+            ("$runners", runnerIds is { Count: > 0 } ? JsonSerializer.Serialize(runnerIds) : null),
+            ("$limit", Math.Clamp(limit, 1, 500)));
         await using var reader = await command.ExecuteReaderAsync(ct);
         var result = new List<PlacementShadowReceipt>();
         while (await reader.ReadAsync(ct))
@@ -395,9 +422,9 @@ public sealed partial class TaskServerStore
                 reader.GetInt64(8), reader.GetInt32(9),
                 reader.IsDBNull(10) ? null : reader.GetString(10),
                 reader.IsDBNull(11) ? null : reader.GetInt64(11), reader.GetInt64(12),
-                Parse(reader.GetString(13)), reader.IsDBNull(14) ? null :
-                    JsonSerializer.Deserialize<CodingPlacementEvidence>(reader.GetString(14))));
-        return result;
+                Parse(reader.GetString(13)), reader.IsDBNull(14) ? null : reader.GetString(14),
+                reader.IsDBNull(15) ? null : JsonSerializer.Deserialize<CodingPlacementEvidence>(reader.GetString(15))));
+        return (projectId, result);
     }
 
     private static Task RecordPlacementShadowAsync(

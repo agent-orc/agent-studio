@@ -1807,9 +1807,12 @@ public sealed partial class TaskServerStore
             if (modelSelection is { ShouldLaunch: false })
             {
                 var refusal = modelSelection.Rule == SelectionRules.AccountQuota ? SelectionRules.AccountQuota : "model-route-wait";
+                var refusalEvidence = codingEvidence is null
+                    ? new CodingPlacementEvidence(null, refusal, false, null, null)
+                    : codingEvidence with { Reason = refusal };
                 await RecordPlacementShadowAsync(connection, transaction, task.TaskId, request.RunnerId,
                     capabilityRunner.HostId, "empty", shadowPlacement, runtimeCapacity.AllocationVersion,
-                    0, null, null, UtcNow, ct, codingEvidence is null ? null : codingEvidence with { Reason = refusal });
+                    0, null, null, UtcNow, ct, refusalEvidence);
                 response = new ClaimResponse("empty", Message: modelSelection.Reason,
                     PlacementReason: refusal, ModelSelection: modelSelection);
                 return;

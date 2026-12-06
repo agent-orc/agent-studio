@@ -37,7 +37,9 @@ interface WorkPlacementData {
   hosts: WorkHost[];
   projects: { id: string; name: string; location: string }[];
   project: string | null;
-  blocks: { id: PlacementCopyKey; state: 'in-use' | 'off' | 'missing' | 'unknown'; source: string; mode: string | null }[];
+  host?: string | null;
+  blocks: { id: PlacementCopyKey; state: 'in-use' | 'off' | 'missing' | 'unknown'; source: string; mode: string | null;
+    delivered?: boolean | null; explanation?: PlacementCopyKey | null; observation?: PlacementCopyKey | null }[];
   enrollOnHost: string | null;
   sshHost: string | null;
   unevenLoad: boolean;
@@ -60,6 +62,9 @@ export class WorkPlacementComponent {
   readonly workTypes = WORK_TYPES;
   readonly data = signal<WorkPlacementData | null>(null);
   readonly project = signal('');
+  readonly host = signal('');
+  readonly selectionPending = computed(() => this.project() !== (this.data()?.project ?? '') ||
+    this.host() !== (this.data()?.host ?? ''));
   readonly pinned = computed(() => this.data()?.projects.find(item =>
     item.id === this.project() && item.location !== 'local' && !item.location.startsWith('class:')));
   readonly failed = signal(false);
@@ -77,17 +82,22 @@ export class WorkPlacementComponent {
     this.destroy.onDestroy(() => window.clearInterval(refresh));
   }
 
-  read(project = this.project()): void {
+  read(project = this.project(), host = this.host()): void {
     const sequence = ++this.readSequence;
     this.project.set(project);
+    this.host.set(host);
+    const params: Record<string, string> = {};
+    if (project) params['project'] = project;
+    if (host) params['host'] = host;
     this.busy.set(true);
-    this.http.get<WorkPlacementData>('/api/v1/operations/structure/work-placement', { params: project ? { project } : {} })
+    this.http.get<WorkPlacementData>('/api/v1/operations/structure/work-placement', { params })
       .pipe(takeUntilDestroyed(this.destroy))
       .subscribe({
         next: data => {
           if (sequence !== this.readSequence) return;
           this.data.set(data);
           this.project.set(data.project ?? '');
+          this.host.set(data.host ?? '');
           this.failed.set(false);
           this.busy.set(false);
         },
