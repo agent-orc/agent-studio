@@ -89,6 +89,7 @@ describe('ProjectCycleTimePanelComponent', () => {
     expect(Array.from(root.querySelectorAll('[data-testid="cycle-time-lane-dwell"] tbody tr')).map(el => el.getAttribute('data-lane')))
       .toEqual(['2-ready', '4-auto-review']);
     expect(root.querySelector('[data-testid="cycle-time-top-loops"] tr[data-task-key="DEM-1"]')?.textContent).toContain('gate-failure 2');
+    drainRunTime(http);
     http.verify();
   });
 
@@ -125,6 +126,7 @@ describe('ProjectCycleTimePanelComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(root.querySelector('[data-testid="cycle-time-task-transitions-DEM-1"]')).toBeNull();
+    drainRunTime(http);
     http.verify();
   });
 
@@ -149,6 +151,7 @@ describe('ProjectCycleTimePanelComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(root.querySelector('[data-testid="cycle-time-error"]')?.textContent).toContain('boom');
+    drainRunTime(http);
     http.verify();
   });
 
@@ -167,6 +170,7 @@ describe('ProjectCycleTimePanelComponent', () => {
     fixture.detectChanges();
     await fixture.whenStable();
     expect(root.querySelector('[data-testid="cycle-time-summary"]')?.textContent).toContain('Last 24 hours');
+    drainRunTime(http);
     http.verify();
   });
 
@@ -190,9 +194,17 @@ describe('ProjectCycleTimePanelComponent', () => {
     await fixture.whenStable();
     expect(root.querySelector('[data-testid="cycle-time-summary"]')?.textContent).toContain('9 tasks completed');
     expect(fixture.componentInstance.loading()).toBe(false);
+    drainRunTime(http);
     http.verify();
   });
 });
+
+/** The run-time section and drill-down rows load their own report; these specs cover the panel. */
+function drainRunTime(http: HttpTestingController): void {
+  for (const request of http.match(r => r.url.includes('/cycle-time/run-time'))) {
+    request.flush(request.request.url.includes('/tasks/') ? { attempts: [] } : null);
+  }
+}
 
 function response(): ProjectCycleTimeResponse {
   const base = {

@@ -1097,8 +1097,14 @@ occur. It is not a claim about tunnel transfer time.
   transition section (backward moves by cause with rework, from x to matrix,
   dwell per lane, tasks with the most backward moves), and a sortable per-task
   drill-down that opens the task and expands its lane change history from
-  `GET .../cycle-time/tasks/{taskKey}`. The stage model, the transition
-  taxonomy, and their data sources are documented in
+  `GET .../cycle-time/tasks/{taskKey}`. Its Run time section reads
+  `GET .../cycle-time/run-time?window=` (share bars for coding runs and
+  reviews, hours per day, the check table by host, check duration by host
+  load, groups by host, CLI and model, each chart with a table under it); the
+  drill-down rows and the card detail Timeline tab (collapsed "Run time
+  breakdown") read `GET .../cycle-time/run-time/tasks/{taskKey}`. The stage
+  model, the run-time classifier, the transition taxonomy, and their data
+  sources are documented in
   [concepts/cycle-time-stage-model.md](../../concepts/cycle-time-stage-model.md).
 - `frontend/src/app/features/flow-health/`: the Flow health view of the project
   Deploy area (tab next to Pipeline, also linked from Pipeline health on Run

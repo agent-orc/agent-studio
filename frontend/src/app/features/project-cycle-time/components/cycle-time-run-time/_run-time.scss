@@ -1,0 +1,110 @@
+// Shared grammar of the run-time section (AGT-4740): one colour per run-time
+// category from semantic tokens (both themes), flat tables with hairlines, and
+// tabular numbers. Flat admin grammar: no nested panels, no left accent bars.
+
+@mixin palette {
+  --rt-build: var(--studio-accent-3);
+  --rt-tests: var(--studio-accent-4);
+  --rt-lint-guards: var(--studio-accent-2);
+  --rt-e2e: var(--studio-accent-warn);
+  --rt-other: color-mix(in srgb, var(--studio-fg-dim) 45%, var(--studio-bg-elevated));
+  --rt-preparation: color-mix(in srgb, var(--studio-fg-dim) 22%, var(--studio-bg-elevated));
+  --rt-model: var(--studio-accent);
+}
+
+// Category key on the wire (class suffix) to its colour property suffix.
+$fills: (
+  build: build,
+  tests: tests,
+  lintGuards: lint-guards,
+  e2e: e2e,
+  other: other,
+  preparation: preparation,
+  model: model,
+);
+
+@mixin swatches {
+  @each $category, $suffix in $fills {
+    .rt-fill--#{$category} { background: var(--rt-#{$suffix}); }
+  }
+}
+
+@mixin heading {
+  margin: 0 0 var(--studio-spacing-2);
+  font-size: var(--studio-compat-type-6);
+  font-weight: 650;
+  color: var(--studio-fg-muted);
+}
+
+@mixin table {
+  .rt-table-wrap {
+    width: 100%;
+    overflow-x: auto;
+    border-block: 1px solid var(--studio-border);
+  }
+
+  .rt-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--studio-font-size-sm);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .rt-table caption {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .rt-table th,
+  .rt-table td {
+    height: 26px;
+    padding: 0 var(--studio-spacing-2);
+    text-align: left;
+    white-space: nowrap;
+  }
+
+  .rt-table thead th {
+    height: 30px;
+    background: var(--studio-surface-muted);
+    color: var(--studio-fg-muted);
+    font-size: var(--studio-compat-type-6);
+    font-weight: 650;
+  }
+
+  .rt-table tbody th,
+  .rt-table tbody td {
+    border-top: 1px solid var(--studio-border);
+    color: var(--studio-fg);
+    font-weight: 400;
+  }
+
+  .rt-table tbody th { color: var(--studio-fg-strong); }
+  .rt-num { text-align: right !important; }
+}
+
+@mixin legend {
+  .rt-legend {
+    list-style: none;
+    margin: var(--studio-spacing-2) 0 0;
+    padding: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--studio-spacing-1) var(--studio-spacing-4);
+    font-size: var(--studio-compat-type-6);
+    color: var(--studio-fg-dim);
+  }
+
+  .rt-legend li { display: inline-flex; align-items: center; gap: var(--studio-spacing-1); }
+  .rt-legend strong { color: var(--studio-fg); font-weight: 400; font-variant-numeric: tabular-nums; }
+
+  .rt-swatch {
+    width: 10px;
+    height: 10px;
+    border-radius: var(--studio-compat-radius-8);
+    flex: 0 0 auto;
+  }
+}

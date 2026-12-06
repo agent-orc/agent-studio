@@ -34,6 +34,8 @@ import { CycleTimeTableState, type CycleTimeSortKey } from './cycle-time-table-s
 import { CycleTimeTransitionsComponent } from '../cycle-time-transitions/cycle-time-transitions.component';
 import { CycleTimeTaskTransitionsComponent } from '../cycle-time-task-transitions/cycle-time-task-transitions.component';
 import { FlowOverviewComponent } from '../flow-overview/flow-overview.component';
+import { CycleTimeRunTimeComponent } from '../cycle-time-run-time/cycle-time-run-time.component';
+import { CycleTimeTaskRunTimeComponent } from '../cycle-time-task-run-time/cycle-time-task-run-time.component';
 
 /** One sortable drill-down column. Stage columns carry the stage key so the cell reads `row.stages[key]`. */
 interface DrillDownColumn {
@@ -89,7 +91,8 @@ const FLOW_COLUMNS: readonly DrillDownColumn[] = [
 @Component({
   selector: 'app-project-cycle-time-panel',
   standalone: true,
-  imports: [SegmentedControlComponent, TooltipDirective, CycleTimeTransitionsComponent, CycleTimeTaskTransitionsComponent, FlowOverviewComponent],
+  imports: [SegmentedControlComponent, TooltipDirective, CycleTimeTransitionsComponent, CycleTimeTaskTransitionsComponent,
+    FlowOverviewComponent, CycleTimeRunTimeComponent, CycleTimeTaskRunTimeComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   templateUrl: './project-cycle-time-panel.component.html',
   styleUrl: './project-cycle-time-panel.component.scss',

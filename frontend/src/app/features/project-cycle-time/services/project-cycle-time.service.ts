@@ -6,6 +6,7 @@ import type {
   ProjectCycleTimeResponse,
   ProjectCycleTimeTaskResponse,
 } from '../models/project-cycle-time.model';
+import type { ProjectRunTimeResponse, ProjectRunTimeTaskResponse } from '../models/project-run-time.model';
 
 /**
  * Reads the per-project cycle-time projection. One GET per (project, window);
@@ -24,6 +25,21 @@ export class ProjectCycleTimeService {
     return this.http.get<ProjectCycleTimeResponse>(
       `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/cycle-time`,
       { params },
+    );
+  }
+
+  /** Run-time report: aggregates over stored attempt breakdowns; the backend never parses logs for it. */
+  loadRunTime(projectName: string, window: CycleTimeWindow): Observable<ProjectRunTimeResponse> {
+    return this.http.get<ProjectRunTimeResponse>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/cycle-time/run-time`,
+      { params: new HttpParams().set('window', window) },
+    );
+  }
+
+  /** Stored run-time breakdowns of one card's attempts, newest first. */
+  loadRunTimeTask(projectName: string, taskKey: string): Observable<ProjectRunTimeTaskResponse> {
+    return this.http.get<ProjectRunTimeTaskResponse>(
+      `${this.baseUrl}/projects/${encodeURIComponent(projectName)}/cycle-time/run-time/tasks/${encodeURIComponent(taskKey)}`,
     );
   }
 
