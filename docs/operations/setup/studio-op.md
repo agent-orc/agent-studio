@@ -247,12 +247,12 @@ The existing advanced operator commands remain available:
 |---|---|---|
 | `login [--agent <name>] [--label <text>] [--class <id>]... [--lifetime <value>] [--no-qr]` | `POST /api/auth/operator-sign-in`, `POST /api/auth/operator-sign-in/poll` | See [Login](#login). Sends no credential. |
 | `auth status` | `GET /api/operator/decisions?limit=1`, `GET /api/watch-paths`, `GET /api/auth/operator-session/status` for an operator session | Local file checks, identity probe, chosen end, idle end and binding kind. |
-| `watch --decisions [--session <label>] [--after <cursor>\|--from-start] [--take-over --reason <text>] [--timeout <s>]` | `POST/DELETE /api/operator/watcher/lease`, `.../heartbeat`, `GET /api/operator/decisions/stream` | See [Decision watcher](#decision-watcher). |
+| `watch --decisions [--session <label>] [--after <cursor>\|--from-start] [--take-over --reason <text>] [--timeout <s>]` | `POST /api/operator/watcher/lease`, `POST /api/operator/watcher/lease/{id}/heartbeat`, `DELETE /api/operator/watcher/lease/{id}`, `GET /api/operator/decisions/stream` | See [Decision watcher](#decision-watcher). |
 | `triage [--project <p>]` | `GET /api/operator/batch-triage` | Flights, red and isolating members, pending pushes with age, next safe member operation. |
 | `eject <card> [--project <p>]` | `POST /api/projects/{p}/batch-gate/members/{card}/eject` | The only member action during isolation. |
 | `continue <card> --prompt-file <f> [--mode continue\|steer\|extend] [--reason] [--base-ref] [--model] [--cli] [--thinking]` | `POST /api/tasks/{card}/attention`, `POST /api/tasks/{card}/continue` | Studio starts from the card's latest result ref and returns it as `base`. |
 | `move <card> <lane> [--run-intent revoke\|steer]` | `.../attention`, `POST /api/tasks/{card}/move` | Refuses the accepted lanes with `use-accept`. |
-| `accept <card> [--reason <text>]` | `GET /api/tasks/{card}`, `GET .../review-projection`, `.../attention`, `.../move`, `POST /api/operator/log` | See [Accept](#accept). |
+| `accept <card> [--reason <text>]` | `GET /api/tasks/{card}`, `GET /api/tasks/{card}/review-projection`, `.../attention`, `.../move`, `POST /api/operator/log` | See [Accept](#accept). |
 | `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type] [--cli]` | `GET /api/watch-paths`, `POST /api/tasks/` | `--ready` creates in `2-ready`, otherwise `0-backlog`. |
 | `title <card> <title>` | `.../attention`, `PUT /api/tasks/{card}/title` | |
 | `capacity` | `GET /api/operator/capacity` | |
@@ -261,14 +261,14 @@ The existing advanced operator commands remain available:
 | `routing` | `GET /api/model-selection/policy`, `GET /api/operator/capacity` | Central model selection policy and pins. |
 | `routing set-step --step <id> --cli <cli> --host <runner> --project <p>` | `POST /api/projects/{p}/operator-admission/route-change/requests` | Preview one review aspect change. |
 | `routing apply <request> --project <p>` | `POST /api/projects/{p}/operator-admission/route-change/requests/{id}/apply` | Request exact Owner approval. |
-| `preflight restart\|deploy` | `GET /api/operator/preflight/{operation}` | Exit 8 with the named blockers. |
+| `preflight restart\|deploy` | `GET /api/operator/preflight/restart`, `GET /api/operator/preflight/deploy` | Exit 8 with the named blockers. |
 | `deploy plan --target-version <v> [--window <minutes>]` | `POST /api/operator/deploy/plan` | Ordered, expiring plan: drain, Task Server, readiness, Engine, hosts. |
 | `host drain <client-id>` | `POST /api/clients/{id}/drain` | `host.drain` (T1): the runner identity claims no new run or review; running work finishes. |
 | `host status <client-id>` | `GET /api/clients/{id}/drain-status` | `draining`, `drained` and the leased attempts it still runs. |
 | `host resume <client-id>` | `POST /api/clients/{id}/resume` | `host.resume` (T1): lifts the drain. A drain that ends in retirement stays. |
 | `log [--project <p>] [--after <cursor>]` | `GET /api/operator/log` | |
 | `log append --project <p> --kind observed\|decided\|did\|handoff (--text <t> \| --text-file <f>) [--card <key>]... [--audit <id>]...` | `POST /api/operator/log` | |
-| `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--persona <name>]` | `GET` and `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
+| `magazine publish <file.md> [--scope <scope>] [--slug <slug>] [--persona <name>]` | `GET /api/magazine/{scope}/{slug}`, `PUT /api/magazine/{scope}/{slug}` | See [Magazine](#magazine). Needs `magazine.write`, which the `operator-agent` role holds. |
 
 For a networked installation, use the
 [networked deploy procedure](networked-deploy.md#prepare-and-approve-one-plan)
@@ -280,6 +280,25 @@ card's attention lease and send its revision as `If-Match`, as the
 [attention contract](../operator-api.md#operator-log-and-card-attention)
 requires for operator tokens. A 409 `attention-held` or 412
 `stale-card-revision` means another actor works on the card.
+
+### Routes by name
+
+`studio-op` calls these routes by name, including the board working set
+commands above, which list no routes. The
+[route usage report](../route-usage.md) marks each of them as used even
+without counts, because operators call some only rarely. `get`, `post` and
+`put` reach any other path; such calls are counted but not marked.
+
+- Sign-in and session: `POST /api/auth/operator-sign-in`, `POST /api/auth/operator-sign-in/poll`, `GET /api/auth/operator-session/status`, `POST /api/auth/operator-session/renew`, `POST /api/auth/operator-session/batches`, `GET /api/auth/operator-session/batches/{id}`.
+- Board and cards: `GET /api/tasks/grouped`, `GET /api/tasks/archive`, `GET /api/watch-paths`, `POST /api/tasks/`, `GET /api/tasks/{card}`, `GET /api/tasks/{card}/review-projection`, `POST /api/tasks/{card}/attention`, `POST /api/tasks/{card}/continue`, `POST /api/tasks/{card}/move`, `PUT /api/tasks/{card}/title`, `PUT /api/tasks/{card}/references`.
+- Batches and gates: `GET /api/operator/batch-triage`, `GET /api/projects/{p}/batch-gate/state`, `POST /api/projects/{p}/batch-gate/members/{card}/eject`.
+- Watching: `GET /api/operator/decisions`, `GET /api/operator/decisions/stream`, `POST /api/operator/watcher/lease`, `POST /api/operator/watcher/lease/{id}/heartbeat`, `DELETE /api/operator/watcher/lease/{id}`.
+- Capacity and routing: `GET /api/operator/capacity`, `GET /api/operator/coding-capacity`, `GET /api/model-selection/policy`, `GET /api/model-selection/drill`, `POST /api/projects/{p}/operator-admission/route-change/requests`, `GET /api/projects/{p}/operator-admission/route-change/requests/{id}`, `POST /api/projects/{p}/operator-admission/route-change/requests/{id}/apply`, `POST /api/projects/{p}/operator-admission/route-change/requests/{id}/extend`, `POST /api/projects/{p}/operator-admission/route-change/requests/{id}/undo`.
+- Operations: `GET /api/operator/backups`, `GET /api/security/posture`, `GET /api/operator/preflight/restart`, `GET /api/operator/preflight/deploy`, `POST /api/operator/deploy/plan`, `POST /api/clients/{id}/drain`, `GET /api/clients/{id}/drain-status`, `POST /api/clients/{id}/resume`, `GET /api/operator/log`, `POST /api/operator/log`, `GET /api/magazine/{scope}/{slug}`, `PUT /api/magazine/{scope}/{slug}`.
+
+Keep this list and `RouteUsageMarks.StudioOpRoutes` in
+`backend/Features/Diagnostics/RouteUsage/RouteUsageReportBuilder.cs` equal;
+`RouteUsageHostTests` fails when they differ.
 
 ### Login
 

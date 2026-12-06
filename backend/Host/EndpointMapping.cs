@@ -1,3 +1,4 @@
+using AgentStudio.Diagnostics;
 using AgentStudio.Dispatch;
 using AgentStudio.Operator;
 using AgentStudio.Magazine;
@@ -30,6 +31,7 @@ public static class EndpointMapping
         if (!mapsLocalV1) app.MapTaskServerPlaneProxy();
         else app.MapModelCallLedgerProxy();
         app.MapAccessSecurityEndpoints();
+        app.MapRouteUsageEndpoints();
         app.MapSecurityPostureEndpoints();
         app.MapHostCertificateEndpoints();
         app.MapHostOperationEndpoints();

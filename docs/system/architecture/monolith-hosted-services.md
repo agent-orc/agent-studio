@@ -96,6 +96,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | TaskIndexCacheDiagnosticsService | always | infra | Authority host |
 | MemoryFootprintCensusService | always | infra | Authority host |
 | LastSeenPersistenceService | always | infra | Authority host. Flushes coalesced client and runner last-seen updates outside request paths. |
+| RouteUsageService | always | infra | Authority host. Imports the control-plane audit log into the route usage counter once and flushes the per-route counts every minute and on shutdown (AGT-4739). Makes no transition decision. |
 | AgentMessageBusSeedHostedService | always | infra | Authority host. Seeds built-in bus participants and awaits the active JSON write on shutdown. |
 | BoardSummaryPersister | always | infra | Authority host. Single writer of the persisted slim board (`board-summaries.db`, Git facts S5): after each task index publication it writes the changed projects' board cards, which a cold board read serves as `restored`. Makes no transition decision. |
 | BoardShadowWorker | always | infra | Authority host. Idle unless `Board:Source` is `task-server-shadow` or `task-server`; then it mirrors the published task index generation into the Task Server board read model and records shadow differences by card and field (AGT-3317). Makes no transition decision. |

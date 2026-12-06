@@ -24,6 +24,8 @@
 /api/auth/audit/backups	free	-	-	-
 /api/auth/audit/factors	free	-	-	-
 /api/auth/audit/operator-activity	free	-	-	-
+/api/auth/audit/route-usage	free	-	-	-
+/api/auth/audit/route-usage.csv	free	-	-	-
 /api/auth/directory	free	-	-	-
 /api/auth/invite/preview	free	-	-	-
 /api/auth/iam/	free	-	-	-

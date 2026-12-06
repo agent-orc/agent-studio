@@ -553,6 +553,11 @@ builder.Services.AddOperatorKillSwitch();
 builder.Services.AddSecurityPosture();
 builder.Services.AddBreakGlassWindows();
 builder.Services.AddHostedService<AgentStudio.Diagnostics.LastSeenPersistenceService>();
+// AGT-4739: per-route call counts by caller class, seeded once from the audit log.
+builder.Services.AddSingleton<AgentStudio.Diagnostics.RouteUsageStore>();
+builder.Services.AddSingleton<AgentStudio.Diagnostics.RouteTemplateResolver>();
+builder.Services.AddSingleton<AgentStudio.Diagnostics.RouteUsageReportBuilder>();
+builder.Services.AddHostedService<AgentStudio.Diagnostics.RouteUsageService>();
 builder.Services.AddSingleton<IKeyEncryptionKeySource, ConfiguredKeyEncryptionKeySource>();
 builder.Services.AddHttpClient("secret-external", client => client.Timeout = TimeSpan.FromSeconds(10))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
@@ -2158,6 +2163,10 @@ if (networkedSecurityProfile) app.UseStudioResponseHeaders();
 // same legacy handlers, guards, and security checks as before (AGT-2983).
 app.UseStudioV1LegacyRouteAlias(TaskServerPlaneProxy.IsConfigured(app.Configuration));
 app.UseRouting();
+// Count each request by its route template and caller class (AGT-4739). The
+// template comes from the endpoint routing selected; the caller class is read
+// after the access middleware below has run.
+app.UseMiddleware<AgentStudio.Diagnostics.RouteUsageMiddleware>();
 // Every matched GET runs in a Git read scope keyed by its route template, so
 // a read that starts Git outside the frozen S1 exceptions is counted, warned
 // and, in strict mode, rejected (AGT-3321).
