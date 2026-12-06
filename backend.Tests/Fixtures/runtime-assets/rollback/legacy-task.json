@@ -1,0 +1,8 @@
+{
+  "id": "legacy-card",
+  "title": "Legacy workspace card",
+  "order": 7,
+  "agent": "codex",
+  "ownerClientId": "fixture-owner",
+  "sessionName": "legacy-session"
+}

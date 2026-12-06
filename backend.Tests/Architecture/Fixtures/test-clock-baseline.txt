@@ -156,7 +156,7 @@ wall-clock backend.Tests/ReviewFailureAttributionPolicyTests.cs 2
 wall-clock backend.Tests/RoadmapAlignmentReviewServiceTests.cs 1
 wall-clock backend.Tests/RunLivenessMonitorTests.cs 4
 wall-clock backend.Tests/RunLogStoreTests.cs 2
-wall-clock backend.Tests/RunPipelineCommitAdvancedRegressionTests.cs 2
+wall-clock backend.Tests/RunPipelineCommitAdvancedRegressionTests.cs 1
 wall-clock backend.Tests/RunbookRehearsalTests.cs 4
 wall-clock backend.Tests/SessionContinuationLedgerStoreTests.cs 2
 wall-clock backend.Tests/SessionEventsTests.cs 9

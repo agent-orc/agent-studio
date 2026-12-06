@@ -1762,6 +1762,7 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorPro
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorGateHostFactSource(
     sp.GetRequiredService<AgentStudio.Pipeline.GateHostOutageMonitor>(),
     sp.GetRequiredService<AgentStudio.Pipeline.BatchGateStore>()));
+builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorIntegrationConflictHoldFactSource>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorReviewHostDriftFactSource>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorHostDiskFactSource>();
 builder.Services.AddSingleton<OperatorPressureReader>();

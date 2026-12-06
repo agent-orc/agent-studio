@@ -97,3 +97,22 @@ Unavailable, incompatible and changed evidence preserve both the published ref
 and the candidate. Standalone integration executors must register the receipt
 protocol capability. Drain outstanding standalone publication leases before
 upgrading a fleet from a release that can publish without this protocol.
+
+## Release rehearsal
+
+From a Linux checkout with a successful `scripts/agent-check.sh build`, run
+`bash scripts/test-historical-runtime-assets.sh --rollout /absolute/path/to/new-evidence-directory`.
+The rehearsal builds the pinned pre-AGT-4483 Studio and runner sources in a temporary
+directory and resolves those binaries alongside the current build in a private
+artifact catalog. It runs the publication path against a local bare Git ref
+and exercises prompt and workspace reads, review claims, completion replay and
+installed runbook execution in isolated fixtures.
+
+Keep the generated JSON evidence and reader hashes with the rehearsal results.
+The publication evidence includes the actual integration receipts with their
+candidate, target, content hashes and fleet identities. The pending-review,
+completion and helper evidence records the specific input and binary hashes
+for each exercised boundary. The historical Studio parser runs from the pinned
+source build. The endpoint test models the older planner capability on the
+current host, and the completion test reopens the current store with a retained
+legacy wire payload.

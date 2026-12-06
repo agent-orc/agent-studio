@@ -237,6 +237,10 @@
           partial work is not thrown away.</li>
     </ol>
     <p>For a sleeping runner host, resume is admitted only by a fresh fenced Task Server confirmation. The persisted stop-before deadline also gates result replay; a wake after that deadline stops the worker generation before another offline retry. A restarted Windows workstation kills the proven expired worker tree by persisted PID and start time. This is a synthetic sleep contract, not an observed incident. See the <a href="../operations/setup/workstation-runner-host.md">workstation runner-host runbook</a>.</p>
+    <p>A detached Linux review records its command cgroup hierarchy before launch. Recovery releases
+      the prior worker and removes its owned command hierarchy before spending a relaunch attempt.
+      A failed removal retains the slot for reconciliation. Planned handoff keeps the active hierarchy
+      available to the adopted worker.</p>
 
     <p>A claimed work container has a durable launch handle before start. A replacement coding or review daemon renews the exact lease, fence and authority epoch before it observes the existing container or publishes its result. An interrupted launch settles through the role's lost-attempt path. Authority loss ends that generation and leaves any already-spooled result in local custody. A drain closes claim admission while active attempts renew through reporting and cleanup.</p>
 
@@ -400,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4215-review-command-cgroup-ownership">
+          <td>2026-12-06</td>
+          <td><code>AGT-4215</code><br><span class="small">review-command-cgroup-ownership</span></td>
+          <td>The AGT-4088 source audit traced a detached review worker crash that could strand a reparented command helper with a working directory outside the review workspace.</td>
+          <td>Random command cgroup siblings could only be identified by the worker that created them.</td>
+          <td>The modeled recovery keeps the slot when an owned leaf cannot be removed and permits relaunch after teardown. The audit observed no production crash or terminal outcome for this path.</td>
+        </tr>
         <tr id="case-agt-4652-review-checkout-host-exclusion">
           <td>2026-11-30</td>
           <td><code>AGT-4652</code><br><span class="small">review-checkout-host-exclusion</span></td>
@@ -455,6 +466,13 @@
           <td>Codex's read-only bubblewrap sandbox failed before it could read the complete Concept Dossier. The second review encountered the same namespace permission error.</td>
           <td>Both reviews settled as <code>ReviewInfra / ReviewMaterialUnavailable</code>. The card parked at 12:33 UTC and the unchanged-delivery retry returned <code>card-changed-since-park</code> after the park refreshed its result scaffold.</td>
           <td>At 13:00 UTC the operator routed concept-fit to Claude and returned the card for unchanged redelivery. AGT-4429 adds startup proof, a host-attributed checkout-read failure, and retry placement away from the failed host. Operator retry recognizes the engine's fenced park and the watchdog's post-park card state.</td>
+        </tr>
+        <tr id="case-deploy-66-integration-handoff">
+          <td>2026-11-28</td>
+          <td><code>AGT-4546</code><br><span class="small">deploy-66-integration-handoff</span></td>
+          <td>No CLI crashed. AGT-4182 entered integration 55 seconds after the lane was sampled idle. The Deploy 66 restart cut its build gate.</td>
+          <td>Startup rolled the unchecked candidate back. A rerun integrated the same reviewed delivery 13 minutes and 31 seconds after the interruption was recorded.</td>
+          <td>A journaled SSH gate now retains its original candidate and verdict through coordinator replacement. Publication acknowledges the exact remote result or returns a changed base to integration.</td>
         </tr>
         <tr id="case-post-merge-lint-signer-socket">
           <td>2026-11-28</td>
@@ -3849,6 +3867,13 @@
           <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
           <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
         </tr>
+        <tr id="case-agt-4512-review-lease-expiry">
+          <td>2026-11-29</td>
+          <td><code>AGT-4512</code><br><span class="small">review-lease-expiry</span></td>
+          <td>The 72-hour inventory recorded 48 review leases that expired without a report. Eight cards had five expiries each. The evidence does not establish whether each worker crashed.</td>
+          <td>The claim queue created a successor at every expiry without checking the review infrastructure retry budget.</td>
+          <td>The authority now records an immediate first replacement, gives a second expiry the existing retry backoff when budget remains, and otherwise records an operator hold for the delivery. The stranding watchdog can park the held card in Escalated. Late reports cannot change that decision.</td>
+        </tr>
         <tr id="case-agt-4511-review-plan-reader-hold">
           <td>2026-11-29</td>
           <td><code>AGT-4511</code><br><span class="small">review-plan-reader-hold</span></td>
@@ -3974,6 +3999,13 @@
           <td>Review found that a worker stopped before staging its result could leave the container, volume and reservation held on every replay.</td>
           <td>The executor treated the export helper's confirmed absence of a staged result as a retryable launcher failure.</td>
           <td>The runner records the missing result under the exact claim before cleanup. Replay resumes cleanup and reaches the existing lost-worker release for coding or the infrastructure failure report for review.</td>
+        </tr>
+        <tr id="case-agt-4655-review-failure-stage">
+          <td>2026-12-01</td>
+          <td><code>AGT-4655</code><br><span class="small">review-failure-stage</span></td>
+          <td>No CLI started. Review found that two preparation failures followed by one hand-out failure held the attempt and reported three hand-out failures.</td>
+          <td>Changing the recorded stage carried forward the previous stage's retry count.</td>
+          <td>The counter starts again at a stage change. The third hand-out failure holds the attempt, and the card reaches <code>Escalated</code> with the hand-out cause.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">

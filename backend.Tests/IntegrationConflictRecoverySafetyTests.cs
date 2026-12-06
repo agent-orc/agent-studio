@@ -226,11 +226,11 @@ public sealed class IntegrationConflictRecoverySafetyTests : IDisposable
             });
             await enqueued.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal(1, board.PositionOf("project", "repair")?.Position);
-            Assert.Equal(2, board.PositionOf("project", "later")?.Position);
+            Assert.True(board.PositionOf("project", "later")?.IsHeld);
             release.TrySetResult();
             await integrating.Task.WaitAsync(TimeSpan.FromSeconds(5));
             Assert.Equal(1, board.PositionOf("project", "repair")?.Position);
-            Assert.Equal(2, board.PositionOf("project", "later")?.Position);
+            Assert.True(board.PositionOf("project", "later")?.IsHeld);
         }
         finally
         {

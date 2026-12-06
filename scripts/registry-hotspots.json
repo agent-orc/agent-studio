@@ -117,9 +117,9 @@
     {
       "path": "backend/Features/Runner/AttemptAuthorityService.cs",
       "status": "measured-backlog",
-      "strategy": "Extract review claim and lease operations, run claim and lease operations, and journal checkpoint and migration code into responsibility-specific partial files. Preserve the shared authority lock, persistence ordering, and public API.",
-      "lines": 5032,
-      "bytes": 245271
+      "strategy": "Extract review planning alongside ReviewPlanReader. Split review claim and lease operations, review report settlement, run attempt lifecycle, and journal checkpoint and migration code into responsibility-specific partials. Preserve the shared authority lock, persistence ordering, receipt replay, and public API.",
+      "lines": 5095,
+      "bytes": 248615
     },
     {
       "path": "backend/Features/Runner/MonolithTransitionAdapter.cs",
