@@ -33,6 +33,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
         { OperatorOperationIds.CardRequeue, OperatorTier.T1 },
         { OperatorOperationIds.CardSteer, OperatorTier.T1 },
         { OperatorOperationIds.CardAttention, OperatorTier.T1 },
+        { OperatorOperationIds.CardArchive, OperatorTier.T1 },
         { OperatorOperationIds.AttentionDismiss, OperatorTier.T1 },
         { OperatorOperationIds.OperatorArtifactRetry, OperatorTier.T1 },
         { OperatorOperationIds.OperatorLogAppend, OperatorTier.T1 },
@@ -131,7 +132,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
     /// ES-2: a card move resolves by its target lane and its override flags.
     /// An override acceptance and an archive override are their own T2
     /// operations; other moves into a delivered lane stay a gate bypass, and a
-    /// plain move into Archive stays not catalogued.
+    /// plain move into Archive is the routine T1 archive (AGT-4743).
     /// </summary>
     [Theory]
     [InlineData(TaskStates.Ready, false, false, OperatorOperationIds.CardRequeue)]
@@ -142,7 +143,7 @@ public sealed class OperatorOperationCatalogInventoryTests : IDisposable
     [InlineData(TaskStates.Completed, false, true, OperatorOperationIds.GateBypass)]
     [InlineData(TaskStates.Completed, true, false, OperatorOperationIds.CardAcceptOverride)]
     [InlineData(TaskStates.Archive, false, true, OperatorOperationIds.CardArchiveOverride)]
-    [InlineData(TaskStates.Archive, false, false, null)]
+    [InlineData(TaskStates.Archive, false, false, OperatorOperationIds.CardArchive)]
     [InlineData(TaskStates.Archive, true, false, null)]
     public void A_card_move_resolves_by_lane_and_override(string lane, bool operatorOverride, bool archiveOverride, string? expected)
     {

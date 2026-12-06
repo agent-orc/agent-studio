@@ -182,6 +182,9 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
       revision += 1;
       if (method === 'POST' && rest === '/move' && body?.targetState === '6-completed' && entry.contentGap)
         return send(409, { error: 'Completion refused: no content verdict (requirement-fit).', code: 'completion-content-gap' });
+      if (method === 'POST' && rest === '/move' && body?.targetState === '7-archive' && entry.archiveNeedsOwner)
+        return send(409, { error: 'archive-needs-owner', requested: true,
+          message: `${entry.card.key ?? 'The card'} has delivered work that is not in the integration branch (pending).` });
       if (method === 'POST' && rest === '/move') { entry.card.state = body?.targetState; return send(200, { moved: true }); }
       if (method === 'POST' && rest === '/continue')
         return send(202, { status: 'queued', base: { ref: 'refs/heads/agent-studio/results/run_demo/fence-1/abc', sha: 'b'.repeat(40), source: 'latest-result' } });

@@ -1402,6 +1402,17 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   target branch, current integration status, and recovery reference. If either
   evidence write fails, the archive move fails and the card is restored to
   Completed.
+- AGT-4743: archive is routine for operator principals (API tokens and operator
+  sessions). Their plain move into `7-archive` needs a one-line `reason` of 8
+  to 500 characters (400 `archive-reason-required`), is recorded on the lane
+  change row and in the operator log, and is refused with 409
+  `archive-needs-owner` when the delivery guard would refuse it or Git reach is
+  unavailable. For a Completed card that refusal stores `archiveRequest`
+  (`requestedBy`, `reason`, `requestedAt`, `integrationStatus`) in `task.json`
+  and appends `archive_requested`; the card detail and the attention view offer
+  the Owner the archive override. The guard admits an archive from Backlog,
+  Preparation, Orchestrator prep or Ready when the card's own status is
+  `no-branch`, for every caller.
 - `PUT /api/tasks/{jobId}/requires-integration` sets the delivery class with
   JSON body `{ "requiresIntegration": true }` or `{ "requiresIntegration": false }`.
   A `null` value (or omitted property) removes the card override and restores

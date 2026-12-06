@@ -110,6 +110,17 @@ while the Owner compares the displayed request code and approves in Studio
 Access. The host writes its credential directly to its private configuration
 directory. See [Enroll a Runner](../../../docs/operations/setup/networked-task-server.md#enroll-a-runner).
 
+## Archive cards
+
+Archiving is routine for the operator role (Owner decision 06.12.2026). Archive
+cards that hold no unintegrated delivery directly, with one reason line:
+`studio-op archive KEY... --reason "<why>"`. A card whose delivery is not in the
+integration branch comes back as `archive-needs-owner`; for a Completed card
+Studio has already put the request on the card for the Owner, so tell the Owner
+and do not retry. Use the batch below only when the Owner asks for archive
+overrides in one dialog. See
+[studio-op Archive](../../../docs/operations/setup/studio-op.md#archive).
+
 ## Owner-confirmed override batches
 
 When the Owner asks for override acceptances or archive overrides, read
@@ -118,7 +129,8 @@ for the item schema, qualification rules and results. The session must have the
 matching `cards.accept-override` or `cards.archive-override` class. Submit up to
 25 items with a written reason per card using
 `studio-op accept --batch items.json --source owner-chat` or
-`studio-op archive --batch items.json --source owner-chat`. Acceptances also
+`studio-op archive --batch items.json --source owner-chat`; add `--no-wait`
+to return right after the first line (batch id and link). Acceptances also
 carry the review's reservation in one line. Set `--source` to the actual
 instruction source.
 
