@@ -105,10 +105,14 @@ public sealed class PublicDemoExecutionProfileTests
         // AGT-3505 adds one-shot creation (Start), claim (Claim), and completion
         // (Continue). The read route only observes an existing job.
         // AGT-4456 adds seven Author Check routes on PostStep.
-        Assert.Equal(82, routes.Count);
+        // AGT-4499 adds review capability blocker replanning on Review.
+        // AGT-4404 adds post-work containment on PostStep.
+        // AGT-4459 adds Author Check routing on PostStep.
+        Assert.Equal(85, routes.Count);
         foreach (var suffix in new[]
         {
             "/profile",
+            "/route",
             "/submit",
             "/{id}/receipt",
             "/attempts/{attemptId}/source",
@@ -172,6 +176,16 @@ public sealed class PublicDemoExecutionProfileTests
             "/api/v1/post-work/attempts/{attemptId}/report");
         Assert.Equal(ExecutionAdmissionPath.PostStep,
             postWorkReport.Metadata.GetMetadata<TaskServerExecutionRouteMetadata>()!.Path);
+        foreach (var (path, admissionPath) in new[]
+        {
+            ("/api/v1/projects/{project}/review-capability-blockers/{attemptId}/replan", ExecutionAdmissionPath.Review),
+            ("/api/v1/post-work/attempts/{attemptId}/containment", ExecutionAdmissionPath.PostStep),
+        })
+        {
+            var route = Assert.Single(routes, route => route.RoutePattern.RawText == path);
+            Assert.Equal(admissionPath, route.Metadata.GetMetadata<TaskServerExecutionRouteMetadata>()!.Path);
+            Assert.Contains("POST", route.Metadata.GetMetadata<IHttpMethodMetadata>()!.HttpMethods);
+        }
         var revokedReference = Assert.Single(routes, route => route.RoutePattern.RawText ==
             "/api/v1/runs/{runId}/revoked-reference");
         Assert.Equal(ExecutionAdmissionPath.PostStep,
@@ -222,10 +236,10 @@ public sealed class PublicDemoExecutionProfileTests
                 [ExecutionAdmissionPath.Claim] = 9,
                 [ExecutionAdmissionPath.Start] = 8,
                 [ExecutionAdmissionPath.Continue] = 21,
-                [ExecutionAdmissionPath.Review] = 5,
+                [ExecutionAdmissionPath.Review] = 6,
                 // Includes the Studio workbench orchestrator turn (AGT-2983).
                 [ExecutionAdmissionPath.Chat] = 5,
-                [ExecutionAdmissionPath.PostStep] = 34,
+                [ExecutionAdmissionPath.PostStep] = 36,
             },
             routes.GroupBy(route => route.Metadata.GetMetadata<TaskServerExecutionRouteMetadata>()!.Path)
                 .ToDictionary(group => group.Key, group => group.Count()));
