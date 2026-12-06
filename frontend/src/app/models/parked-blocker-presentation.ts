@@ -121,6 +121,9 @@ export interface ParkedBlockerView {
   chipTooltip: string;
 }
 
+/** AGT-4735: a delivery whose push waits for runtime compatibility evidence, in any lane. */
+export const RUNTIME_COMPATIBILITY_BLOCKER = 'runtime-compatibility';
+
 const BLOCKER_LABELS: Record<string, string> = {
   'operator-decision': 'Operator decision',
   'agent-needs-input': 'Agent needs input',
@@ -128,6 +131,8 @@ const BLOCKER_LABELS: Record<string, string> = {
   'human-decision-needed': 'Human decision needed',
   'steer-unanswered': 'Steer unanswered',
   'review-subject-unmaterialisierbar': 'Review subject unavailable',
+  // AGT-4735: publication held until the runtime compatibility evidence resolves.
+  [RUNTIME_COMPATIBILITY_BLOCKER]: 'Publication held for runtime compatibility',
 };
 
 const RECALL_LABELS: Record<string, { label: string; tone: ParkedRecallTone }> = {

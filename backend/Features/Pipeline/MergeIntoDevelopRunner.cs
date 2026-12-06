@@ -2806,6 +2806,27 @@ public sealed partial class MergeIntoDevelopRunner
         }
     }
 
+    /// <summary>
+    /// AGT-4735: a publication held for runtime compatibility becomes the card's blocker with
+    /// its status and detail line, and schedules the next replay with backoff. Any other push
+    /// result ends the hold, because the evidence no longer decides this delivery.
+    /// </summary>
+    private void RecordRuntimeCompatibilityHold(string project, string jobId, string jobFolderPath, GitPushResult result,
+        string? repoRoot, string? branch)
+    {
+        if (!RuntimeCompatibilityHold.IsHeld(result.Status))
+        {
+            RuntimeCompatibilityHold.Clear(jobFolderPath, _logger);
+            return;
+        }
+        var hold = RuntimeCompatibilityHold.Record(jobFolderPath, result.Status, result.Error,
+            _git.RuntimeCompatibilityEvidence(), _gateTime.GetUtcNow().UtcDateTime, _logger,
+            sha: result.Sha, repositoryRoot: repoRoot, branch: branch);
+        _logger.LogWarning(
+            "merge-into-develop-push held project={Project} job={JobId} status={Status} attempts={Attempts} nextAttemptAt={NextAttemptAt:o}: {Detail}",
+            project, jobId, result.Status, hold.Attempts, hold.NextAttemptAt, OneLine(result.Error));
+    }
+
     private async Task<GitPushResult> PushIntegrationBranchSerializedAsync(
         string project,
         string jobId,
@@ -2881,6 +2902,7 @@ public sealed partial class MergeIntoDevelopRunner
         _logger.LogInformation(
             "merge-into-develop-push project={Project} job={JobId} branch={Branch} status={Status} retries={Retries} runtimeReceipt={RuntimeReceipt}",
             project, jobId, integrationBranch, result.Status, environmentalRetries, result.RuntimeCompatibilityReceipt);
+        RecordRuntimeCompatibilityHold(project, jobId, jobFolderPath, result, releaseRoot, releaseBranch);
         string? releaseWarning = null;
         if (result.Success
             && result.Status is ("pushed" or "already-remote")

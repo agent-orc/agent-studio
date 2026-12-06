@@ -1,4 +1,5 @@
 using System.Net.Http.Json;
+using AgentStudio.CliHosting.RuntimeAssets;
 using AgentStudio.Host;
 using AgentStudio.Runner;
 using AgentStudio.Runtime;
@@ -45,9 +46,17 @@ public sealed class StudioRuntimeReaders(BuildIdentity build, PublishedArtifactS
         var sshHosts = configuration.GetSection("RemoteGate:ShardHosts").GetChildren()
             .Select(section => section["SshHost"]).Append(configuration["RemoteGate:SshHost"])
             .OfType<string>().Where(host => !string.IsNullOrWhiteSpace(host)).Distinct(StringComparer.Ordinal);
+        // AGT-4735: deploy tooling records SSH gate releases beside the catalog; configuration wins.
+        var recorded = RuntimeAssetCatalog.ReadSshReleases(configuration["RuntimeCompatibility:ArtifactRoot"]);
         foreach (var host in sshHosts)
         {
             var installation = configuration.GetSection($"RuntimeCompatibility:SshReleases:{host}");
+            if (string.IsNullOrWhiteSpace(installation["Release"]) && recorded.TryGetValue(host, out var record))
+            {
+                readers.Add(new(RuntimeReaderRoles.Gate, "ssh:" + host, record.Release, record.Revision,
+                    record.Integrity, ["ssh-gate"]));
+                continue;
+            }
             readers.Add(new(RuntimeReaderRoles.Gate, "ssh:" + host, installation["Release"],
                 installation["Revision"], installation["Integrity"], ["ssh-gate"]));
         }

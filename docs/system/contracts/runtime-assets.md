@@ -45,7 +45,9 @@ is retained for an unresolved worker. A pull-gate job retains its worker identit
 from claim through cleanup. For SSH gate hosts without registration, record the
 installed release under `RuntimeCompatibility:SshReleases:<host>` with `Release`,
 `Revision` and `Integrity` where available. Update this record with the installation
-while the host is drained. An unknown applicable reader holds publication.
+while the host is drained. Without that setting the Studio reads the host's record
+from `ssh-releases.json` in the artifact directory, a JSON object keyed by host with
+`release`, `revision` and `integrity`. An unknown applicable reader holds publication.
 
 Provision an operator-owned, absolute artifact directory using
 `RuntimeCompatibility:ArtifactRoot` in Studio and
@@ -53,7 +55,14 @@ Provision an operator-owned, absolute artifact directory using
 `catalog.json` is an array of records with `role` (`studio`, `task-server`, `runner`
 or `gate`), `release`, full Git `revision`, `integrity` when reported by the
 running process, `archive`, archive `sha256` and `entryPoint`. Provision archives
-from the corresponding immutable deployed releases. Keep the dependency files
+from the corresponding immutable deployed releases. The Studio executable writes
+this directory with `OrchestratorApi.dll --runtime-compatibility-catalog add|ssh-gate|show`,
+using the reader's row shape ([RuntimeAssetCatalog](../../../cli-hosting/RuntimeAssets/RuntimeAssetCatalog.cs)).
+Without an explicit identity it takes `release`, `revision` and `integrity` from the
+release directory's `build-manifest.json` and `RELEASE-SHA`, as the running reader
+does. The networked stack runs it on every deploy through
+[runtime-compatibility.sh](../../../deploy/compose/monolith-networked/runtime-compatibility.sh)
+([runbook](../../operations/setup/studio-website.md#runtime-compatibility-evidence)). Keep the dependency files
 beside the entry point at the archive root. A current executable supports the
 fixture probe command. A legacy framework-dependent release can specify its
 managed DLL for the isolated assembly probe. An unavailable archive or unsupported
@@ -94,7 +103,14 @@ input content digests, release and archive identities, capability set and receip
 version. Reuse checks the archived bytes and reads the live cohort again. The remote
 push compares the expected tip atomically and still requires fast-forward ancestry.
 Unavailable, incompatible and changed evidence preserve both the published ref
-and the candidate. Standalone integration executors must register the receipt
+and the candidate. In single-delivery publication the Studio records such a hold in
+`runtime-compatibility-hold.json` in the job folder. It projects the hold as the card's
+parked blocker (`blockerType` `runtime-compatibility`, reason `<status>: <detail>`)
+in any lane, so the board, card detail and `studio-op card` show it. The handoff
+replay waits 30 seconds after the first hold and doubles the wait up to 10 minutes.
+It replays at once when the evidence stamp changes: the Studio build, or the bytes of
+`catalog.json` or `ssh-releases.json`. The next push that is not held clears the
+record, and so does the replay sweep once the held candidate is on the remote branch. Standalone integration executors must register the receipt
 protocol capability. Drain outstanding standalone publication leases before
 upgrading a fleet from a release that can publish without this protocol.
 

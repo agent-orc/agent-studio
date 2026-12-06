@@ -6,6 +6,8 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.TaskServer.Contracts;
+// The catalog row shape is shared with the writer, so tooling cannot drift from this reader.
+using Artifact = AgentStudio.CliHosting.RuntimeAssets.RuntimeAssetCatalogEntry;
 
 namespace AgentStudio.CliHosting.RuntimeAssets;
 
@@ -30,8 +32,6 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
 {
     private const int ReceiptVersion = 1;
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
-    private sealed record Artifact(string Role, string Release, string Revision, string? Integrity,
-        string Archive, string Sha256, string EntryPoint);
     private sealed record Reader(RuntimeReaderIdentity Identity, Artifact Artifact);
     private sealed record Subject(int Version, string Ref, string? Target, string Candidate, string Tree,
         RuntimeAssetTree.Input[] Inputs, Reader[] Readers);
@@ -89,6 +89,36 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
         }
     }
 
+    /// <summary>
+    /// A cheap fingerprint of the evidence a held publication waits for: the configured
+    /// artifact directory, the bytes of its catalog and SSH reader records, and the build
+    /// of this verifier. A deploy changes the verifier build and a catalog write changes
+    /// the catalog, so a changed stamp means a held publication can succeed now. Reading
+    /// never throws: unreadable evidence is part of the stamp.
+    /// </summary>
+    public string EvidenceStamp()
+    {
+        var build = probeHost.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?? probeHost.GetName().Version?.ToString() ?? "unknown";
+        if (artifactRoot is null || !Path.IsPathFullyQualified(artifactRoot))
+            return $"build={build};root=unset";
+        return $"build={build};root={artifactRoot};catalog={FileDigest(RuntimeAssetCatalog.FileName)};"
+            + $"ssh={FileDigest(RuntimeAssetCatalog.SshReleasesFileName)}";
+
+        string FileDigest(string name)
+        {
+            try
+            {
+                var path = Path.Combine(artifactRoot, name);
+                return File.Exists(path) ? Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))) : "missing";
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return "unreadable";
+            }
+        }
+    }
+
     private static RuntimeAssetPublicationResult Result(bool assetsChanged = true, bool evidenceAvailable = true,
         bool readersCompatible = true, bool evidenceCurrent = true, string? detail = null, string? receipt = null)
     {
@@ -104,7 +134,7 @@ public sealed class RuntimeAssetPublication(string? artifactRoot, string receipt
             throw new InvalidDataException("Active Studio identity is unavailable.");
         if (artifactRoot is null || !Path.IsPathFullyQualified(artifactRoot))
             throw new InvalidDataException("Set an absolute runtime compatibility artifact directory.");
-        await using var catalogFile = File.OpenRead(Path.Combine(artifactRoot, "catalog.json"));
+        await using var catalogFile = File.OpenRead(Path.Combine(artifactRoot, RuntimeAssetCatalog.FileName));
         var catalog = await JsonSerializer.DeserializeAsync<Artifact[]>(catalogFile, Json, ct)
             ?? throw new InvalidDataException("Runtime compatibility artifact catalog is empty.");
         // Deserialization admits null rows and missing members; malformed evidence is unavailable evidence.

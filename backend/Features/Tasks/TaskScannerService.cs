@@ -1857,10 +1857,16 @@ public class TaskScannerService : ITaskScanner
         return status is null ? null : status with { FailureEvidence = DeliveryFailureEvidence.Read(folder) };
     }
 
+    /// <summary>
+    /// AGT-4735: a publication held for runtime compatibility is the card's current blocker
+    /// in any lane, so the board, card detail and <c>studio-op card</c> show its reason.
+    /// </summary>
     private ParkedBlockerStatus? ReadParkedBlocker(string jobFolder, string state)
-        => ParkedBlockerCatalog.IsParkedLane(state)
-            ? ReadParkedStatus(jobFolder)
-            : null;
+        => AgentStudio.Pipeline.RuntimeCompatibilityHold.ToParkedBlocker(
+               AgentStudio.Pipeline.RuntimeCompatibilityHold.TryRead(jobFolder, _logger), state, DateTime.UtcNow)
+           ?? (ParkedBlockerCatalog.IsParkedLane(state)
+               ? ReadParkedStatus(jobFolder)
+               : null);
 
     private NeedsInputStatus? ReadNeedsInput(string jobFolder, string state)
     {

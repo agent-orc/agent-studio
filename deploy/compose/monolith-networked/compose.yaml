@@ -73,6 +73,9 @@ services:
       Operations__Url: http://operations-server:5081
       RemoteGate__SshHost: ${STUDIO_GATE_SSH_HOST:-}
       RemoteGate__WorkerPath: ${STUDIO_GATE_WORKER_PATH:-}
+      # Runtime compatibility evidence (AGT-4735): release archives, catalog.json and SSH gate
+      # release records, written on every deploy by runtime-compatibility.sh and read-only here.
+      RuntimeCompatibility__ArtifactRoot: /run/runtime-compatibility
       Operations__ServiceTokenFile: /run/operations/client/token
       Operations__Agents__local: container-agent
       HostCertificates__CaPrivateKeyFile: /run/host-ca/ca
@@ -128,6 +131,7 @@ services:
       - ${STUDIO_HOST_CA_DIR:?Run setup.sh or set STUDIO_HOST_CA_DIR}:/run/host-ca:ro
       - ${STUDIO_DATA_DIR}/host-certificates:/data/host-certificates
       - ${STUDIO_DATA_DIR}/backups:/data/backups
+      - ${STUDIO_RUNTIME_COMPATIBILITY_DIR:-${STUDIO_DATA_DIR}/runtime-compatibility}:/run/runtime-compatibility:ro
       - ${STUDIO_BACKUP_KEY_DIR:-./keys/backup}:/run/secrets/studio-backup:ro
       - ${STUDIO_BACKUP_TARGET_DIR:-./backup-target}:/run/backup-target:ro
       - .:/run/backup-sources/stack:ro

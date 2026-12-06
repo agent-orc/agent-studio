@@ -227,6 +227,46 @@ studio-op accept AGT-4100
 If the card exists and its review evidence is red or missing, `accept` prints
 the reason to stderr and exits 4. A missing card returns exit 3.
 
+### Recognise a held push
+
+A delivery that changes the project definition, or a file it references, publishes
+only with a runtime compatibility receipt
+([contract](../../system/contracts/runtime-assets.md#integration-publication)).
+When the evidence is missing, incompatible or changed, the merge stays local and
+the card carries the hold as its parked reason, in any lane:
+
+```text
+$ studio-op card AGT-4732
+AGT-4732 6-completed cli=codex model=... level=high parked=runtime-compatibility-unavailable: Set an absolute runtime compatibility artifact directory. review=pass integration=merged-locally
+```
+
+`parked=` starts with `runtime-compatibility-unavailable`,
+`runtime-compatibility-incompatible` or `runtime-compatibility-changed`, followed by
+the detail line. `studio-op card AGT-4732 --json` shows `parkedReason` with the
+same text. On the board the card shows a parked badge, and card detail shows the
+blocker *Publication held for runtime compatibility* with the time of the next
+attempt. The Studio log has one `merge-into-develop-push held` line per attempt
+with `attempts=` and `nextAttemptAt=`.
+
+The Studio replays a held push after 30 seconds, then doubles the wait up to 10
+minutes. It replays at once when the evidence changes: after a deploy (a new
+Studio build) or a write to `catalog.json` or `ssh-releases.json`. Do not push by
+hand. The details name what to fix:
+
+- `Set an absolute runtime compatibility artifact directory.`: the installation has
+  no evidence directory. Provision it as in
+  [Runtime compatibility evidence](studio-website.md#runtime-compatibility-evidence).
+- `Expected one artifact for <role> <release> (<revision>).`: that deployed reader
+  has no catalog row. Add its release with `runtime-compatibility.sh`.
+- `Recorded <role> release identity for <instance> is unavailable.`: the reader does
+  not report its release. For an SSH gate host, record it with `--ssh-gate`. For a
+  runner or review worker, wait until it registers its release, or drain it.
+- `runtime-compatibility-incompatible`: a deployed reader rejects the delivery.
+  Deploy a reader that accepts it, or change the delivery.
+
+The hold ends with the next push that is not held, or when the held merge reaches
+the remote branch by another path, and the card's parked reason disappears with it. Cards that wait on the held card stay waiting until then.
+
 ### Current API limits
 
 There is no queue-only option on `continue`: Studio can start a round

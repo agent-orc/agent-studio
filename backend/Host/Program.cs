@@ -20,6 +20,13 @@ if (RuntimeAssetProbe.TryRun(args, typeof(Program).Assembly, out var runtimeAsse
     return;
 }
 
+// AGT-4735: deploy tooling writes the runtime compatibility evidence from the deployed image.
+if (RuntimeAssetCatalog.TryRun(args, out var runtimeAssetCatalogExit))
+{
+    Environment.ExitCode = runtimeAssetCatalogExit;
+    return;
+}
+
 if (args is [ServingGeneration.ProbeCommand, var workspace, var stateRoot])
 {
     try

@@ -2,7 +2,9 @@ import { ChangeDetectionStrategy, Component, computed, inject, input } from '@an
 import { TaskState, type TaskInfo } from '../../../../models/task.model';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { buildDecisionDamBadge, buildHumanReviewBadge } from '../task-card/task-card-view-model';
-import { buildParkedBadge, type ParkedBoardBadge } from '../../../../models/parked-blocker-presentation';
+import {
+  buildParkedBadge, RUNTIME_COMPATIBILITY_BLOCKER, type ParkedBoardBadge,
+} from '../../../../models/parked-blocker-presentation';
 import { StatusIndicatorComponent, type StatusTone } from '@studio/ui/components/status-indicator/status-indicator.component';
 
 /**
@@ -40,9 +42,11 @@ export class ReviewDecisionBadgesComponent {
    */
   private readonly now = inject(NowTickService).now;
   readonly parkedBadge = computed(() => {
-    const state = this.job().state;
-    return state === TaskState.Completed || state === TaskState.Archive
-      ? null : buildParkedBadge(this.job(), this.now());
+    const job = this.job();
+    // AGT-4735: an accepted card whose publication is held still waits for something.
+    const held = job.parkedBlocker?.blockerType === RUNTIME_COMPATIBILITY_BLOCKER;
+    return job.state === TaskState.Archive || job.state === TaskState.Completed && !held
+      ? null : buildParkedBadge(job, this.now());
   });
   readonly humanReviewBadge = computed(() =>
     this.parkedBadge() ? null : buildHumanReviewBadge(this.job()));

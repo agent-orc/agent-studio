@@ -133,7 +133,7 @@ Enable unattended host security updates with a fixed maintenance reboot window. 
 
 ## Update and stop
 
-For an update, back up first and extract the matching release stack into a temporary directory. Copy its `compose.yaml`, all four `Caddyfile.*` files, `cloudflare-ips.caddy`, `update-cloudflare-ips.sh`, `check-edge-config.sh`, `backup-encrypted.sh`, `restore-to-scratch.sh`, `monitor-baseline.py`, `secret-key.sh`, `backup-key.sh`, `backup.sh`, `backup-collect.sh`, `restore.sh`, `restore-apply.sh`, `install-backup-timer.sh`, `apply-cloudflare-docker-firewall.sh`, `verify-cloudflare-docker-firewall.sh`, and `install-cloudflare-docker-firewall.sh` into the installed stack together. Retain the existing `.env`, origin-pull CA, `backup-recipients.txt`, and backup SSH files. For older installations, create the secret store key outside the data directory and set `STUDIO_SECRETS_KEY_FILE` in `.env`. Create `$STUDIO_DATA_DIR/api-tmp` (mode `0700`, the API's disk-backed `/tmp`), `frontend-data`, and `frontend-config` and give them and existing writable website directories to UID 10001 before recreating the hardened containers; also give `caddy-data` and `caddy-config` to UID 10001 and keep `origin-pull/ca.pem` readable by that user. For a public installation predating origin-pull authentication, install the account-specific CA as in Install step 3. Set `STUDIO_PUBLIC_CLOUDFLARE_EDGE=true` and `STUDIO_RESTART_POLICY=on-failure` for a public edge; use `false` and `unless-stopped` with `Caddyfile.private`. Change `STUDIO_VERSION` and all five image digest values to the published release. Verify the access provider policy and keep `STUDIO_ACCESS_AUTH_URL` and `STUDIO_ACCESS_MFA_ENFORCED=true` in `.env`. Follow the Operations upgrade steps below before starting a stack that adds Operations Server for the first time. For public installations, run `bash check-edge-config.sh <matching-release-stack-directory>`, `sudo bash install-cloudflare-docker-firewall.sh`, and `sudo bash apply-cloudflare-docker-firewall.sh`. Then run `docker compose config --quiet`, `docker compose pull && docker compose up -d`. Check `docker compose ps`, the provider access refusal without a session, sign-in, and the board. To roll back, restore the backup and previous stack files, version, and digests; reinstall the firewall rules for a public installation, then run `docker compose up -d`. To stop without removing data, run `docker compose stop`. `docker compose down` removes containers and the network but leaves the bind-mounted data directories.
+For an update, back up first and extract the matching release stack into a temporary directory. Copy its `compose.yaml`, all four `Caddyfile.*` files, `cloudflare-ips.caddy`, `update-cloudflare-ips.sh`, `check-edge-config.sh`, `backup-encrypted.sh`, `restore-to-scratch.sh`, `monitor-baseline.py`, `secret-key.sh`, `backup-key.sh`, `backup.sh`, `backup-collect.sh`, `restore.sh`, `restore-apply.sh`, `install-backup-timer.sh`, `apply-cloudflare-docker-firewall.sh`, `verify-cloudflare-docker-firewall.sh`, `install-cloudflare-docker-firewall.sh`, and `runtime-compatibility.sh` into the installed stack together. Retain the existing `.env`, origin-pull CA, `backup-recipients.txt`, and backup SSH files. For older installations, create the secret store key outside the data directory and set `STUDIO_SECRETS_KEY_FILE` in `.env`. Create `$STUDIO_DATA_DIR/api-tmp` (mode `0700`, the API's disk-backed `/tmp`), `frontend-data`, and `frontend-config` and give them and existing writable website directories to UID 10001 before recreating the hardened containers; also give `caddy-data` and `caddy-config` to UID 10001 and keep `origin-pull/ca.pem` readable by that user. For a public installation predating origin-pull authentication, install the account-specific CA as in Install step 3. Set `STUDIO_PUBLIC_CLOUDFLARE_EDGE=true` and `STUDIO_RESTART_POLICY=on-failure` for a public edge; use `false` and `unless-stopped` with `Caddyfile.private`. Change `STUDIO_VERSION` and all five image digest values to the published release. Verify the access provider policy and keep `STUDIO_ACCESS_AUTH_URL` and `STUDIO_ACCESS_MFA_ENFORCED=true` in `.env`. Follow the Operations upgrade steps below before starting a stack that adds Operations Server for the first time. For public installations, run `bash check-edge-config.sh <matching-release-stack-directory>`, `sudo bash install-cloudflare-docker-firewall.sh`, and `sudo bash apply-cloudflare-docker-firewall.sh`. Then run `docker compose config --quiet`, `docker compose pull && docker compose up -d`, and write the [runtime compatibility evidence](#runtime-compatibility-evidence) of the new release with `sudo bash runtime-compatibility.sh`. Check `docker compose ps`, the provider access refusal without a session, sign-in, and the board. To roll back, restore the backup and previous stack files, version, and digests; reinstall the firewall rules for a public installation, then run `docker compose up -d`. To stop without removing data, run `docker compose stop`. `docker compose down` removes containers and the network but leaves the bind-mounted data directories.
 
 ### First update that adds Operations Server
 
@@ -164,6 +164,46 @@ An existing installation already has `.env`, so do not rerun `setup.sh`: it refu
 4. Run `docker compose config --quiet` to catch missing variables and `bash check-edge-config.sh <matching-release-stack-directory>` to check the release baseline. For a public stack, install and apply the updated Docker firewall before Compose starts; the firewall must cover the Operations services on the website subnet and the website unit must check its rule before starting the edge. Then run `docker compose pull && docker compose up -d`. Confirm `operations-bootstrap` completed successfully, `operations-server` and `operations-agent` are running, port 5081 is bound to loopback, Studio sign-in works, and a typed host inspection produces a matching central attempt and host journal receipt.
 
 The Compose file supplies `Operations__Url`, `Operations__ServiceTokenFile`, `Operations__Agents__local`, `HostCertificates__CaPrivateKeyFile`, `HostCertificates__StateDirectory`, and the Operations Server and Agent settings. They do not belong in `.env` for this stack. Remote host agents require the separate enrollment and private tunnel in [host access migration](operator-agent.md#host-access-migration-sm-6). Rollback uses the previous stack files and `.env` with the backup. Keep the CA and `$STUDIO_DATA_DIR/operations/` untouched so a later retry can use the same principal identities; never use `docker compose down -v` while the old volumes are still needed for migration.
+
+### Runtime compatibility evidence
+
+A delivery that changes the project definition, or a file it references, reaches the integration branch only with a runtime compatibility receipt ([contract](../../system/contracts/runtime-assets.md#integration-publication)). The receipt needs an operator-owned artifact directory with an archive of every deployed reader release and `catalog.json`. Without it each such delivery is held, and the card shows `runtime-compatibility-unavailable` as its parked reason ([recognise a held push](studio-op.md#recognise-a-held-push)).
+
+The Compose file mounts `${STUDIO_RUNTIME_COMPATIBILITY_DIR:-$STUDIO_DATA_DIR/runtime-compatibility}` read-only at `/run/runtime-compatibility` and sets `RuntimeCompatibility__ArtifactRoot` to it. Keep `STUDIO_RUNTIME_COMPATIBILITY_DIR` absolute if you set it. Only `runtime-compatibility.sh` and operators write this directory; it deletes archives that no catalog row names.
+
+On every deploy, after `docker compose up -d`, run from the installed stack directory:
+
+```sh
+sudo bash runtime-compatibility.sh \
+  --release runner=/path/to/installed/runner/release:AgentRunner.dll \
+  --ssh-gate <gate-ssh-host>=<release>:<full-commit>[:<integrity>]
+```
+
+The script runs the writer of the deployed API image (`OrchestratorApi.dll --runtime-compatibility-catalog`). It archives the image's `/app` as the Studio release, reading the identity from its `build-manifest.json` and `RELEASE-SHA`. Repeat `--release ROLE=DIR:ENTRY` for every deployed runner, gate or Task Server release directory, with the entry point at its root. A managed `.dll` entry point uses the isolated assembly probe; an executable entry point must support `--runtime-asset-probe`. Repeat `--ssh-gate` for every `RemoteGate` SSH host, because those hosts cannot register their release. The records go to `ssh-releases.json` beside the catalog. A `RuntimeCompatibility:SshReleases:<host>` setting still takes precedence. `--show` prints the catalog without writing.
+
+A held push replays at once after the deploy or the catalog write, without a manual push. If it is held again, its detail line names the reader that is still missing, for example `Expected one artifact for runner <release> (<revision>)`. Add that release and run the script again.
+
+An image without a `build-manifest.json` reports the release `untagged` and the commit of its build. Pass both with `--studio-release untagged --studio-revision <full commit>`, using `git rev-parse` on the short commit from the detail line.
+
+For a deployed release that predates the writer, run the writer from a build of a release that has it. Use the same commands with a local `OrchestratorApi.dll`, and point `--source` at a copy of the deployed image's `/app`:
+
+```sh
+sudo -i                                  # root, in the installed stack directory
+set -a; . ./.env; set +a
+evidence=${STUDIO_RUNTIME_COMPATIBILITY_DIR:-$STUDIO_DATA_DIR/runtime-compatibility}
+install -d -m 0755 -o 10001 -g 10001 "$evidence"
+work=$(mktemp -d)
+id=$(docker create "ghcr.io/agent-orc/agent-studio-api@sha256:$STUDIO_API_DIGEST")
+docker cp "$id:/app" "$work/app" && docker rm "$id"
+# Built with `dotnet build backend/OrchestratorApi.csproj` from a commit that has the writer.
+writer=/path/to/checkout/backend/bin/Debug/net10.0/OrchestratorApi.dll
+dotnet "$writer" --runtime-compatibility-catalog add --root "$evidence" --role studio \
+  --source "$work/app" --release <release> --revision <full commit>
+chown -R 10001:10001 "$evidence" && rm -rf "$work"
+dotnet "$writer" --runtime-compatibility-catalog show --root "$evidence"
+```
+
+Take `<release>` and `<revision>` from the held detail line (`Expected one artifact for studio <release> (<revision>)`). Omit both when the copied `/app` has a `build-manifest.json`. Then add `RuntimeCompatibility__ArtifactRoot: /run/runtime-compatibility` and the read-only mount to the installed `compose.yaml` as in the release file, and run `docker compose up -d api`.
 
 ## Studio on a runner host
 

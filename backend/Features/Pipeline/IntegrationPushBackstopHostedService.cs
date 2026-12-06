@@ -21,6 +21,7 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
     private readonly BatchIntegrationReservationService? _reservations;
     private readonly RemoteDeliveryIntegrationCoordinator? _delivery;
     private readonly InterruptedIntegrationGateRecoveryService? _recovery;
+    private readonly TimeProvider _time;
 
     /// <param name="git">
     /// Proves a superseded push (see <see cref="RecordSupersededPush"/>). Legacy
@@ -36,7 +37,8 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
         GitService? git = null,
         BatchIntegrationReservationService? reservations = null,
         RemoteDeliveryIntegrationCoordinator? delivery = null,
-        InterruptedIntegrationGateRecoveryService? recovery = null)
+        InterruptedIntegrationGateRecoveryService? recovery = null,
+        TimeProvider? timeProvider = null)
     {
         _scanner = scanner;
         _settings = settings;
@@ -48,6 +50,7 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
         _reservations = reservations;
         _delivery = delivery;
         _recovery = recovery;
+        _time = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<int> RunOnceAsync(CancellationToken ct = default)
@@ -215,10 +218,24 @@ public sealed class IntegrationPushBackstopHostedService : BackgroundService
     private void ResumeHandoffs(CancellationToken ct)
     {
         if (_delivery is null || _recovery is null) return;
+        string? evidence = null;
         foreach (var job in _scanner.ScanAllAutomationJobsWithArchive())
         {
             ct.ThrowIfCancellationRequested();
+            var hold = RuntimeCompatibilityHold.TryRead(job.FolderPath, _logger);
+            if (hold is not null && _git is not null && RuntimeCompatibilityHold.IsPublished(hold, _git.IsAncestor))
+            {
+                // Another path published the held candidate; the card is no longer held.
+                RuntimeCompatibilityHold.Clear(job.FolderPath, _logger);
+                hold = null;
+            }
             if (IntegrationGateJournal.Read(job.FolderPath) is not { Handoff: { } handoff } journal)
+                continue;
+            // AGT-4735: a publication held for runtime compatibility replays with backoff, or at
+            // once when a deploy or a catalog write changed the evidence it was refused against.
+            if (hold is not null
+                && !RuntimeCompatibilityHold.IsDue(hold, evidence ??= _git?.RuntimeCompatibilityEvidence(),
+                    _time.GetUtcNow().UtcDateTime))
                 continue;
             try
             {
