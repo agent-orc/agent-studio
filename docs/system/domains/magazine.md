@@ -98,6 +98,7 @@ The store is not proxied to a standalone Task Server.
 | `GET /api/magazine?scope=<scope>[&includeArchived=true]` | `magazine.read` | `{ scope, articles }`, with `leadImportance` and without bodies or items, pinned first, then newest `updatedAt`. Archived articles only with `includeArchived`. |
 | `GET /api/magazine/{scope}/{slug}[?revision=n]` | `magazine.read` | The article with `body`, `bodyFormat: "markdown"`, `items`, `leadImportance`, `revision` (the one shown) and `currentRevision`. `ETag` is the current revision. |
 | `GET /api/magazine/{scope}/{slug}/history` | `magazine.read` | `{ scope, slug, currentRevision, revisions }`, newest first, without bodies. |
+| `GET /api/magazine/installation/{slug}/issue-evidence[?revision=n]` | Installation `magazine.read` and an authenticated human Owner with a full session | Structured snapshot for a committed [installation issue revision](#installation-issue-evidence-gp-6). |
 | `PUT /api/magazine/{scope}/{slug}` | `magazine.write` | Upsert. The body is `{ title, summary, body, kind, persona?, personaId?, roleId?, sources?, items?, dailyContributions? }`. 201 on create, 200 on update. |
 | `POST /api/magazine/owner-notifications` | `magazine.read` and an authenticated Owner | Synchronize a browser with a batch of up to five in-app notices. The body is `{ clientId, displayed?, dismissed? }`. The response is `{ notices: [{ eventId, scope, slug, revision, title }] }`. |
 | `POST /api/magazine/{scope}/{slug}/pin` | `magazine.write` | `{ pinned }`, default `true`. |
@@ -361,6 +362,60 @@ issues keep their original layout. Export is standalone article HTML with
 light, dark and print styles for browser PDF output. Sending is disabled; the summary
 renderer contains only the masthead, coverage, front-page titles, importance
 numbers and an HTTPS sign-in link.
+
+## Installation issue evidence (GP-6)
+
+The Chief of staff publishes `installation-daily-YYYY-MM-DD` at 09:30
+Europe/Berlin and `installation-weekly-YYYY-MM-DD` on Mondays at 11:00
+Europe/Berlin. The date in the slug is the local publication date. The daily
+window runs from 09:00 the previous day to 09:00 on the publication date.
+The weekly window covers the previous local week, from Monday midnight to
+Monday midnight. Studio converts each local boundary to UTC, including
+across daylight-saving changes.
+
+`GET /api/magazine/installation/{slug}/issue-evidence` selects the latest
+committed revision. Pass `?revision=1` for the original snapshot or another
+positive integer from Magazine history for a correction. For example, the
+body of revision 1 of `installation-daily-2026-11-10` links to
+`/api/magazine/installation/installation-daily-2026-11-10/issue-evidence?revision=1`.
+The 200 response is the camel-case JSON snapshot itself. It sends
+`Cache-Control: no-store`. Use the revision in the article link or Magazine
+history when citing the snapshot.
+
+| Field | Contents |
+|---|---|
+| `edition` | `{ weekly, date }`, with the local edition date as `YYYY-MM-DD`. |
+| `goals` | Rows with `role`, `goal`, `firstMissUtc`, `missedCutoffs` and `previousValue`. Each `goal` carries `id`, `title`, `duty`, the versioned `rule` with its target and coverage requirements, a nullable `measurement`, a nullable `receiptKey` and `gaps`. The measurement carries the observation period, value, sample and population counts, coverage as a fraction, status, trend and evidence. `previousValue` is null when the prior period has no comparable measurement. |
+| `recorded` | Journal rows with `cursor`, `atUtc`, `project`, `receiptId`, `occurrenceId`, `choice`, `effect` and an optional pinned `article` reference. Legacy entries can lack receipt attribution or a recorded effect. |
+| `open`, `deskReceipt` | Actionable decisions captured in the desk receipt used for publication. Rows carry `id`, `type`, `project`, `card`, `openedAtUtc`, `dueAtUtc`, `severity`, `action` and `recommendation`. Dossier occurrence IDs are scoped by project. `deskReceipt` is null when no suitable watch receipt was available. Use the Decision Desk for current state and actions. |
+| `journalComplete`, `gaps` | Journal-read coverage flag and recorded coverage gaps. An empty evidence array can reflect missing observations. |
+| `costs` | Per-duty rows with `role`, `duty`, `receipts`, `tokens`, `pricedUsd` and `missingPrice`. `pricedUsd` sums known charges and `missingPrice` counts token-bearing receipts without prices. Issue composition uses zero editor tokens. |
+| `routes`, `articles` | Model-watch observations `{ receipt, disposition, atUtc }` and pinned Magazine references `{ scope, slug, revision }`. |
+
+Fields ending in `Utc` use ISO 8601 UTC timestamps. Follow a goal's
+`receiptKey` through `GET /api/personas/installation/team/{role}/receipt?key=<receipt>`
+using the row's role. The desk receipt belongs to `chief-of-staff`. Resolve
+pinned articles through the Magazine article route using their own scope,
+slug and revision. Source readers apply their own authorization checks.
+
+The evidence route requires workspace-wide `magazine.read` and an
+authenticated human Owner whose session has cleared second-factor
+enrollment. The Magazine permission check can return 403
+`magazine-scope-denied`. For a reserved issue slug, callers who pass that
+check but lack the required Owner session receive 403
+`installation-issue-owner-required`. The regular Magazine list filters these
+issues out for readers without that access. With no revision parameter,
+unavailable evidence returns 404 `magazine-article-not-found`. With a
+numeric revision parameter, unavailable evidence returns 404
+`magazine-revision-not-found`, including for an out-of-range revision.
+A non-integer revision is rejected as a bad request.
+
+The Watcher composes each snapshot from retained persona receipts, decision
+journal evidence and pinned article revisions. It stores the snapshot with
+the Markdown in the same Magazine revision. Repeating the same snapshot
+keeps the existing head. Late evidence appends a dated correction and
+preserves the prior snapshots at their revision URLs. Only the scheduled
+publisher can write issue content for the reserved installation slugs.
 
 ## Decision Desk citations
 
