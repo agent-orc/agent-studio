@@ -237,7 +237,11 @@ public sealed class IntegrationConflictRecovery
     }
 
     private static string CardKey(IReadOnlyList<TaskInfo> cards, string id)
-        => cards.First(card => card.Id == id).Key is { Length: > 0 } key ? key : id;
+    {
+        var card = cards.First(item => item.Id == id);
+        return !string.IsNullOrWhiteSpace(card.Key) ? card.Key
+            : !string.IsNullOrWhiteSpace(card.TaskKey) ? card.TaskKey : id;
+    }
 
     // Stable: equal keys keep the caller's delivery order. Tiers apply only while a red repair waits;
     // otherwise the reservation-time and delivery-time order holds unchanged.
