@@ -4,9 +4,9 @@
   "title": "Deployment structure view",
   "summary": "Graphical Operations view of deployment structure: one recursive placement model, declared skeleton with observed overlays, host and container views at three zoom levels, workspace and project scopes, libraries through registries. Own lazy SVG renderer with C4 deployment semantics; first slice shows AGT read-only from declared data.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "decided",
   "phase": "decision-ready",
-  "updatedAt": "2026-11-01T18:30:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3349"
   ],
@@ -101,6 +101,27 @@
           "No registry credential value is returned by any endpoint; a missing secret reads as lookup unavailable."
         ]
       }
+    }
+  ],
+  "statusReason": "The recommended options D1 to D9 were applied: the Operations Structure view was built (AGT-3389, AGT-3390, AGT-4251, AGT-4252, AGT-4411); the drawing moves to the live structure canvas AGT-W3463; slices S4 to S6 not found on develop (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "partially-superseded",
+    "supersededBy": [
+      "AGT-W3463"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "D2 (own SVG renderer) is replaced by the AGT-W3463 own Canvas 2D engine, and that canvas replaces the Structure view once it reaches parity. The declared skeleton with observed overlay (D3) and the Operations placement (D5) are built."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W3463"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "D2 (own SVG renderer) is replaced by the AGT-W3463 own Canvas 2D engine, and that canvas replaces the Structure view once it reaches parity. The declared skeleton with observed overlay (D3) and the Operations placement (D5) are built."
     }
   ]
 }

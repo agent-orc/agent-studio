@@ -840,6 +840,7 @@
       <p class="consequence">Consequence of the recommendation: S1 installs the post-merge timers and switches <code>testing.mode</code>; the pre-merge batch remains the automatic fallback.</p>
       <div data-comment="Comment (optional)"><textarea placeholder="Comment (optional)"></textarea></div>
     </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that testing strategy "fast" is the default for all projects (20./22.11.): every project tests after merge with affected tests per card, and the automatic two-hour fallback to pre-merge was removed (RT-1, AGT-4002).</p>
     <div class="decision" id="pk2-switch" data-decision-id="pk2-switch" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="median-20" data-decision-label="PK2 Switch condition">
       <h3>PK2 Switch condition &middot; When may Agent Studio switch to post-merge?</h3>
       <label data-option-id="median-20" data-option-label="A &middot; T1 replay median at most 20 min and p90 at most 30 min; 10 min stays the target (recommended)"><input type="radio" name="pk2-switch" value="median-20"><span><b>A &middot; T1 replay median at most 20 min and p90 at most 30 min; 10 min stays the target (recommended)</b><span class="d">T1 replaces about 71 minutes of two full suites, so even 20 minutes is a large gain.</span></span></label>
@@ -847,6 +848,7 @@
       <p class="consequence">Consequence of the recommendation: S1 updates the sentence in <code>docs/system/domains/pipeline.md</code> with the replay result.</p>
       <div data-comment="Comment (optional)"><textarea placeholder="Comment (optional)"></textarea></div>
     </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that testing strategy "fast" is the default (20./22.11.): the switch to post-merge testing no longer waits for a replay condition.</p>
     <div class="decision" id="pk3-review-unit" data-decision-id="pk3-review-unit" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="dossier-wave" data-decision-label="PK3 Review package unit">
       <h3>PK3 Review package unit &middot; Which cards share a review?</h3>
       <label data-option-id="dossier-wave" data-option-label="A &middot; Cards of one Dossier (dossier.path); cards without a Dossier stay per card (recommended)"><input type="radio" name="pk3-review-unit" value="dossier-wave"><span><b>A &middot; Cards of one Dossier (<code>dossier.path</code>); cards without a Dossier stay per card (recommended)</b><span class="d">Shared intent and decisions; enables the cross-card consistency check.</span></span></label>
@@ -893,6 +895,7 @@
       <p class="consequence">Consequence of the recommendation: S6 stays conditional; S1 sets <code>overlap: adjacent</code> together with the window settings. Until S1, the threshold settings the operator applied on 2 November 2026 are the settings fix for C1; the census supports them.</p>
       <div data-comment="Comment (optional)"><textarea placeholder="Comment (optional)"></textarea></div>
     </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that testing strategy "fast" is the default (20./22.11.): the pre-merge batch planner only serves projects set to strict, so S6 planner fixes are not planned.</p>
     <div class="decision" id="pk9-sampling" data-decision-id="pk9-sampling" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="sample-1-in-5" data-decision-label="PK9 Miss-rate control">
       <h3>PK9 Miss-rate control &middot; How is package review held to account?</h3>
       <label data-option-id="sample-1-in-5" data-option-label="A &middot; Shadow per-card review on 1 in 5 members for two weeks; abort if more than 1 missed blocking finding per 20 members (recommended)"><input type="radio" name="pk9-sampling" value="sample-1-in-5"><span><b>A &middot; Shadow per-card review on 1 in 5 members for two weeks; abort above 1 missed blocking finding per 20 members (recommended)</b><span class="d">A measured miss rate before package review becomes the default.</span></span></label>

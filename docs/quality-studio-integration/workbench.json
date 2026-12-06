@@ -4,10 +4,10 @@
   "title": "Quality Studio inside Agent Studio",
   "summary": "Concept for Robert's request of 1 November 2026: Quality Studio as an area of Agent Studio with a project jump, a Quality panel per card for exactly its change set, and no second sign-in, while both products stay usable alone. Verified against Agent Studio a3b98b11b and Quality Studio 7dd46b54. Recommends: Quality Studio as an opt-in service in the moved Studio's compose stack under its own sibling hostname, not under a Studio path; sign-in by a 60-second single-use signed hand-off delivered in a POST body (OIDC-shaped, OIDC later); a Deck Quality-group row and an Explorer row; a stored project-to-repository mapping with automatic registration; the card change set merge-base..Result-SHA per delivery round with a landed-range note; one verdict in which Quality Studio decides the code-quality aspect of Agent Studio's review (QS-W31 option B), computed once on the Review Plane and stored on both sides; a versioned contract agent-studio-integration/1 with capabilities and N/N-1 support; repository writes from hosted Quality Studio become cards. Compares four hosting and sign-in options and three verdict models. Ten decisions with recommendations; eight slices, the first being the project jump on the moved Studio.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "decided",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-01T19:30:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3352"
   ],
@@ -146,6 +146,27 @@
           "A test enumerates all repository-writing routes and fails when a new one bypasses the integrated-mode rule."
         ]
       }
+    }
+  ],
+  "statusReason": "Recommended options are in force: the project jump, signed hand-off and change-review push are on develop (backend/Features/QualityStudio, Explorer row); the card Quality panel is not found yet; D3 hosting is marked against the k3s decision (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "partially-superseded",
+    "supersededBy": [
+      "AGT-W3479"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "D3 placed Quality Studio in the Studio compose stack. The k3s execution platform decision (AGT-W3479, AGT-4731) moves services into the cluster, so Quality Studio becomes a cluster service; sibling hostname, sign-in hand-off and the rest stay valid."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "D3 placed Quality Studio in the Studio compose stack. The k3s execution platform decision (AGT-W3479, AGT-4731) moves services into the cluster, so Quality Studio becomes a cluster service; sibling hostname, sign-in hand-off and the rest stay valid."
     }
   ]
 }
