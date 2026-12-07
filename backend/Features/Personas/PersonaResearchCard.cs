@@ -32,6 +32,8 @@ internal static class PersonaResearchCard
         HttpContext context, PersonaCatalogue catalogue, PersonaActivationStore activations,
         ProjectRegistry projects, WorkspaceRegistry workspaces, TaskScannerService scanner, CancellationToken ct)
     {
+        if (personaId == SteeringPolicy.Id)
+            return Results.Conflict(new { error = "Steering uses the workspace build mandate." });
         if (catalogue.Find(personaId) is not { Descriptor: var descriptor })
             return Results.NotFound(new { error = "This persona is outside the built-in catalogue." });
         if (request.RequestId == Guid.Empty || request.Start == default || request.End == default || request.Start > request.End)

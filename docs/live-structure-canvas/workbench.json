@@ -7,7 +7,7 @@
   "status": "decided",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-24T00:00:37Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3955"
   ],
@@ -88,7 +88,8 @@
       },
       "recommended": "A",
       "rationale": "Meets the frame budget on CPU raster, cheapest particles and tokens, smallest chunk; PixiJS stays the measured fallback behind the same interfaces.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D2",
@@ -102,7 +103,8 @@
       },
       "recommended": "A",
       "rationale": "Smallest chunk and fastest live update for time series and bars; other forms as small SVG components, not a second library.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D3",
@@ -116,7 +118,8 @@
       },
       "recommended": "A",
       "rationale": "2D reads best at every level; 2.5D is the playful overview on the same engine at little cost; 3D adds cost and no fact.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D4",
@@ -130,7 +133,8 @@
       },
       "recommended": "A",
       "rationale": "Answers \u0027is it live and is anything broken\u0027 at once; missing backups are marked in every combination anyway.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D5",
@@ -144,7 +148,8 @@
       },
       "recommended": "A",
       "rationale": "The owner asked for movement; every motion has a cause, runs at most at 30 fps and stops when hidden.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D6",
@@ -158,7 +163,8 @@
       },
       "recommended": "A",
       "rationale": "Two drawings of the same machines drift apart; parity first keeps every link working.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D7",
@@ -173,7 +179,8 @@
       },
       "recommended": "A",
       "rationale": "Off-host and off-site with no new account; supported by the backup feature; a bucket can follow as a second copy.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D8",
@@ -187,7 +194,8 @@
       },
       "recommended": "A",
       "rationale": "The restore runbook requires the keys apart from the backups and from each other; attestation lets the view show the date.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D9",
@@ -201,7 +209,8 @@
       },
       "recommended": "A",
       "rationale": "Backup, credentials and escrow belong to the warden; hosts, links and capacity to the reliability engineer; both exist in the catalogue.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D10",
@@ -215,7 +224,8 @@
       },
       "recommended": "A",
       "rationale": "Fresh after a change, cheap otherwise: about $0.15 a day for two personas, within their weekly allowances.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D11",
@@ -229,7 +239,8 @@
       },
       "recommended": "B",
       "rationale": "Keeps facts deterministic and comparable while the persona says what matters and what to do next.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-24 by the Owner\u0027s acceptance of concept AGT-3955 (Dossier set to decided): recommended option B"
     }
   ],
   "implementationTasks": [
@@ -406,5 +417,22 @@
     }
   ],
   "key": "AGT-W3463",
-  "editedBy": "AGT-3955"
+  "editedBy": "AGT-3955",
+  "statusReason": "Concept AGT-3955 accepted by the Owner on 2026-11-24; LSC-1 delivered as the live structure view in Operations (AGT-4024, fixes AGT-4203, AGT-4219); LSC-2 to LSC-10 not found on develop (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "current",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Still the plan for the Operations structure view. With the k3s execution platform decision (AGT-W3479, AGT-4731) the structure facts must add cluster nodes and pods as node kinds; the canvas design itself is not affected. Persona view specifications (D11 B) match the 17.11. decision on schema-validated persona views."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "current",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Still the plan for the Operations structure view. With the k3s execution platform decision (AGT-W3479, AGT-4731) the structure facts must add cluster nodes and pods as node kinds; the canvas design itself is not affected. Persona view specifications (D11 B) match the 17.11. decision on schema-validated persona views."
+    }
+  ]
 }

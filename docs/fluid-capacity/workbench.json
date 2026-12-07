@@ -4,9 +4,9 @@
   "title": "Fluid capacity",
   "summary": "One live host resource budget shared by coding, review, gates and post-processing, with demand-aware load bands and a bounded orchestrator capacity check. The first slice raises the next gate processor grant from live telemetry and makes under-use visible.",
   "entrypoint": "index.html",
-  "status": "decision-pending",
+  "status": "archived",
   "phase": "decision-ready",
-  "updatedAt": "2026-10-06T04:19:52Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3019"
   ],
@@ -78,44 +78,72 @@
       "id": "D1",
       "question": "What is the allocation unit?",
       "recommendation": "Half-core CPU grants plus slot admission; cgroups enforce.",
-      "rejectedOption": "Treat each slot as one core."
+      "rejectedOption": "Treat each slot as one core.",
+      "superseded": "Superseded on 2026-12-06 by the k3s execution platform decision (AGT-W3479, AGT-4731): Kubernetes CPU and memory requests and limits replace the own half-core grant as the allocation unit."
     },
     {
       "id": "D2",
       "question": "What is the first slice?",
       "recommendation": "Live gate processor hint and under-used finding; keep serial lock.",
-      "rejectedOption": "Raise gate count immediately while the global lock still serializes integration."
+      "rejectedOption": "Raise gate count immediately while the global lock still serializes integration.",
+      "superseded": "Superseded on 2026-12-06 by the k3s execution platform decision (AGT-W3479, AGT-4731): checks run as Kubernetes Jobs with their own reservation, so a live processor hint for the old gate is no longer the first slice."
     },
     {
       "id": "D3",
       "question": "How does pressure change grants?",
       "recommendation": "One-minute AIMD with memory floor and asymmetric cooldowns.",
-      "rejectedOption": "Permanent per-role pools."
+      "rejectedOption": "Permanent per-role pools.",
+      "superseded": "Superseded on 2026-12-06 by the k3s execution platform decision (AGT-W3479, AGT-4731): pressure handling moves to Kubernetes requests, quotas and staged preemption (execution-platform colocation decision) instead of an own AIMD allocator."
     },
     {
       "id": "D4",
       "question": "Which model setting governs a host-wide check?",
       "recommendation": "Owning workspace default, or platform default for shared host; project override only for project-scoped actions.",
-      "rejectedOption": "Select the model from the oldest queued project."
+      "rejectedOption": "Select the model from the oldest queued project.",
+      "resolved": "Answered on 2026-10-19 by the AGT-3068 delivery: the host-wide capacity check uses the workspace rules and the configured strong model, as recommended."
     },
     {
       "id": "D5",
       "question": "How often does the capacity step run?",
       "recommendation": "Every 30 minutes plus coalesced events, maximum 60 calls and bounded tokens per host-day.",
-      "rejectedOption": "Call the model on every telemetry tick."
+      "rejectedOption": "Call the model on every telemetry tick.",
+      "resolved": "Answered on 2026-10-19 by the AGT-3068 delivery: scheduled plus event calls with a host-day cap (48 scheduled plus 12 event calls and bounded tokens), as recommended."
     },
     {
       "id": "D6",
       "question": "How is fleet band derived?",
       "recommendation": "Worst acute host label with core-weighted actual and target and per-band counts.",
-      "rejectedOption": "Average host labels into one fleet label."
+      "rejectedOption": "Average host labels into one fleet label.",
+      "superseded": "Superseded on 2026-12-06 by the k3s execution platform decision (AGT-W3479, AGT-4731): fleet load is read from k3s node pressure and capacity; an own fleet band was not built."
     },
     {
       "id": "D7",
       "question": "How are runtime quotas applied?",
       "recommendation": "Agent-host bounded runtime properties; lower only after existing work drains.",
-      "rejectedOption": "Mutate manual unit drop-ins or bypass the operator profile."
+      "rejectedOption": "Mutate manual unit drop-ins or bypass the operator profile.",
+      "superseded": "Superseded on 2026-12-06 by the k3s execution platform decision (AGT-W3479, AGT-4731): Kubernetes limits and ResourceQuota enforce runtime quotas instead of agent-host systemd properties."
     }
   ],
-  "key": "AGT-W74"
+  "key": "AGT-W74",
+  "statusReason": "Half-core grants, versioned host allocation and the bounded capacity check (AGT-3068) are built; the own host allocator, AIMD and systemd quotas are replaced by Kubernetes requests, limits and quotas under the k3s decision AGT-W3479 of 2026-12-06 (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "superseded",
+    "supersededBy": [
+      "AGT-W3479"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "The k3s decision (AGT-W3479, Owner 2026-12-06) moves admission and enforcement to Kubernetes requests, limits, quotas and RuntimeClass. D1, D3 and D7 (own half-core allocator, AIMD, systemd runtime quotas) are superseded; D4 and D5 were delivered by AGT-3068; D2 and D6 are not pursued further here. Capacity reclaim on shared nodes continues in the execution-platform colocation decision."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "superseded",
+      "supersededBy": [
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "The k3s decision (AGT-W3479, Owner 2026-12-06) moves admission and enforcement to Kubernetes requests, limits, quotas and RuntimeClass. D1, D3 and D7 (own half-core allocator, AIMD, systemd runtime quotas) are superseded; D4 and D5 were delivered by AGT-3068; D2 and D6 are not pursued further here. Capacity reclaim on shared nodes continues in the execution-platform colocation decision."
+    }
+  ]
 }
