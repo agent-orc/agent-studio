@@ -1,0 +1,75 @@
+test_project,backend_area,files,references
+backend.Tests,Shared,821,46229
+backend.Tests,Tasks,546,16536
+backend.Tests,Runner,457,23456
+backend.Tests,Pipeline,453,32371
+backend.Tests,Review,340,2830
+backend.Tests,Git,277,7866
+backend.Tests,Registry,271,2886
+backend.Tests,Projects,230,6657
+backend.Tests,Host,197,639
+backend.Tests,Security,171,13417
+backend.Tests,Cli,167,4519
+backend.Tests,Clients,142,695
+backend.Tests,Prompts,105,666
+backend.Tests,Diagnostics,64,633
+backend.Tests,Operator,60,3110
+backend.Tests,Docs,57,3358
+backend.Tests,Persistence,55,296
+backend.Tests,Tokens,52,2025
+backend.Tests,Bus,40,587
+backend.Tests,Personas,36,3539
+backend.Tests,TaskAccess,36,228
+backend.Tests,Deploy,31,5284
+backend.Tests,Secrets,24,1792
+backend.Tests,Management,23,2949
+backend.Tests,Supervisor,21,863
+backend.Tests,Watcher,21,1524
+backend.Tests,Dispatch,20,1525
+backend.Tests,Magazine,17,948
+backend.Tests,Drift,14,1242
+backend.Tests,Areas,13,380
+backend.Tests,Tags,13,1126
+backend.Tests,Orchestrator,12,419
+backend.Tests,Quota,11,572
+backend.Tests,Runtime,11,129
+backend.Tests,Telemetry,11,1423
+backend.Tests,Search,9,212
+backend.Tests,State,9,83
+backend.Tests,Analysis,8,700
+backend.Tests,Publishing,8,296
+backend.Tests,TestRuns,8,239
+backend.Tests,GeneratedFiles,6,54
+backend.Tests,GitHubApp,6,104
+backend.Tests,Readiness,6,707
+backend.Tests,AdHoc,4,35
+backend.Tests,Connector,4,560
+backend.Tests,Projection,4,60
+backend.Tests,Configuration,3,169
+backend.Tests,ProjectChat,3,229
+backend.Tests,Proposals,3,24
+backend.Tests,Design,2,125
+backend.Tests,ExecutionPreparation,2,20
+backend.Tests,QualityStudio,2,109
+backend.Tests,RegressionRadar,2,177
+backend.Tests,Companion,1,83
+backend.Tests,DemoReplay,1,75
+backend.Tests,ProjectGraph,1,108
+backend.Tests,(files referencing the backend),1400,196888
+backend.Tests,(all files),1523,453272
+backend.Tests,(files referencing 1 areas),389,
+backend.Tests,(files referencing 2 areas),288,
+backend.Tests,(files referencing 3 areas),208,
+backend.Tests,(files referencing 4 areas),140,
+backend.Tests,(files referencing 5 areas),108,
+backend.Tests,(files referencing 6+ areas),267,
+runner.Tests,Pipeline,2,69
+runner.Tests,Cli,1,24
+runner.Tests,Projects,1,13
+runner.Tests,Runner,1,2
+runner.Tests,Secrets,1,10
+runner.Tests,Security,1,13
+runner.Tests,(files referencing the backend),5,131
+runner.Tests,(all files),219,68283
+runner.Tests,(files referencing 1 areas),4,
+runner.Tests,(files referencing 3 areas),1,
