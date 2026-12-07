@@ -87,6 +87,10 @@ chmod 700 "$data_dir/workspace" "$data_dir/projects" "$data_dir/home" "$data_dir
 chmod 700 "$data_dir/caddy-data" "$data_dir/caddy-config" "$data_dir/frontend-data" "$data_dir/frontend-config"
 chmod 755 "$data_dir/origin-pull"
 chmod 750 "$data_dir/operations" "$data_dir/operations"/* "$data_dir/operations-recovery"
+# Runtime compatibility catalog (AGT-4758): written by the networked deploy as this
+# account, mounted read-only into the API. The API user and its agents cannot write it.
+mkdir -p "$data_dir/runtime-compatibility"
+chmod 755 "$data_dir/runtime-compatibility"
 if [ ! -d "$data_dir/workspace/.git" ]; then
   git -C "$data_dir/workspace" init -q -b main
   # .security/ holds access state and secrets; it stays out of every commit.

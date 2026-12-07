@@ -116,7 +116,7 @@ if [ "$baseline_only" = true ]; then exit 0; fi
 release_dir="${1:?Usage: check-edge-config.sh <matching-release-stack-directory>}"
 release_dir="$(cd "$release_dir" && pwd)"
 
-for file in compose.yaml Caddyfile.public Caddyfile.cloudflare Caddyfile.private Caddyfile.frontend cloudflare-ips.caddy backup-encrypted.sh restore-to-scratch.sh monitor-baseline.py apply-cloudflare-docker-firewall.sh verify-cloudflare-docker-firewall.sh install-cloudflare-docker-firewall.sh; do
+for file in compose.yaml runtime-compatibility.yaml Caddyfile.public Caddyfile.cloudflare Caddyfile.private Caddyfile.frontend cloudflare-ips.caddy backup-encrypted.sh restore-to-scratch.sh monitor-baseline.py apply-cloudflare-docker-firewall.sh verify-cloudflare-docker-firewall.sh install-cloudflare-docker-firewall.sh; do
   if ! cmp -s "$stack_dir/$file" "$release_dir/$file"; then
     echo "Stale $file; copy it from $release_dir" >&2
     exit 1

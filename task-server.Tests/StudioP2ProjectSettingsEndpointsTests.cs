@@ -209,6 +209,31 @@ public sealed class StudioP2ProjectSettingsEndpointsTests
         Assert.Equal(HttpStatusCode.NotFound, deleteAgain.StatusCode);
     }
 
+    [Fact]
+    public async Task Commit_co_author_is_set_validated_and_cleared()
+    {
+        using var temp = new TempDirectory();
+        await using var factory = new StudioP2ProjectSettingsApiFactory(temp.Path);
+        using var client = Client(factory);
+        var project = await SeedProjectAsync(factory, "Co-author Project", "COA");
+        var path = $"/api/v1/studio/projects/{project.ProjectId}/commit-co-author";
+
+        using var set = await client.PutAsJsonAsync(path,
+            new SetCommitCoAuthorRequest("Robin Owner", "4242+robin@users.noreply.github.com"));
+        set.EnsureSuccessStatusCode();
+        Assert.Equal(new CommitCoAuthor("Robin Owner", "4242+robin@users.noreply.github.com"),
+            (await set.Content.ReadFromJsonAsync<StudioProjectSettingsDto>())!.CommitCoAuthor);
+
+        using var halfFilled = await client.PutAsJsonAsync(path, new SetCommitCoAuthorRequest("Robin Owner", null));
+        Assert.Equal(HttpStatusCode.BadRequest, halfFilled.StatusCode);
+        using var malformed = await client.PutAsJsonAsync(path, new SetCommitCoAuthorRequest("Robin", "not-an-email"));
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+
+        using var cleared = await client.PutAsJsonAsync(path, new SetCommitCoAuthorRequest(null, null));
+        cleared.EnsureSuccessStatusCode();
+        Assert.Null((await cleared.Content.ReadFromJsonAsync<StudioProjectSettingsDto>())!.CommitCoAuthor);
+    }
+
     private static async Task<ProjectDto> SeedProjectAsync(
         WebApplicationFactory<Program> factory, string name, string prefix)
     {

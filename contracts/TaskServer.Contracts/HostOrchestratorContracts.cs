@@ -139,7 +139,9 @@ public sealed record WorkPermitAcceptanceDto(
     FollowUpDeliveryDto? FollowUp = null,
     PhysicalHostGrant? PhysicalGrant = null,
     int? StatusCommandIntervalSeconds = null,
-    SelectionResult? ModelSelection = null);
+    SelectionResult? ModelSelection = null,
+    // AGT-4784: the project's human co-author for runner commits; null adds none.
+    CommitCoAuthor? CommitCoAuthor = null);
 
 public sealed record RunReconcileRequest(
     string SchemaVersion,
