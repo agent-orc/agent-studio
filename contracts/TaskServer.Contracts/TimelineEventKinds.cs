@@ -80,6 +80,12 @@ public static class TimelineEventKinds
     public const string CommitSubjectKeyAttributionRepaired = "commit_subject_key_attribution_repaired";
     /// <summary>An operator move fenced a remote attempt while retaining its work as reference.</summary>
     public const string RunAttemptRevoked = "run_attempt_revoked";
+    /// <summary>
+    /// AGT-4774: an operator moved a card to Ready while its earlier run attempt
+    /// still owns a pending completion. The move is allowed; remote dispatch
+    /// skips the card until the server acknowledges that completion.
+    /// </summary>
+    public const string ReadyWithPendingCompletion = "ready_with_pending_completion";
     /// <summary>An operator withdrew a card from an active batch before moving its lane.</summary>
     public const string BatchWithdrawn = "batch_withdrawn";
     /// <summary>A remote result awaits an operator decision because its brief is older.</summary>
