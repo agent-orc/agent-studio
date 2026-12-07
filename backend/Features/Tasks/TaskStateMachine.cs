@@ -230,7 +230,10 @@ public class TaskStateMachine
         if (_guardedDelivery && _integrationStatus is not null && !archiveOverrideRollback
             && !(targetState == TaskStates.Archive && recutArchive?.Allows(recheck) == true))
         {
-            var status = targetState == TaskStates.Completed
+            // Archive reads the card's own status in every lane: a queue-lane
+            // card has no board projection, and the guard must still see
+            // whether it ever delivered (AGT-4743).
+            var status = targetState is TaskStates.Completed or TaskStates.Archive
                 ? _integrationStatus.BuildForCompletion(recheck)
                 : _integrationStatus.BuildLookup([recheck]).GetValueOrDefault(recheck.TaskKey);
             var authorizedPark = operatorDecisionPark && cause == "engine-decision"
@@ -252,6 +255,7 @@ public class TaskStateMachine
                     $"{admission.Category}: {admission.RecoveryAction} Current status: {status?.Status ?? "unknown"}.");
             }
             if (targetState == TaskStates.Archive && !archiveOverride
+                && !DeliveryLanePolicy.IsNeverDelivered(recheck.State, status?.Status)
                 && AcceptanceIntegrationPolicy.IsIntegrationRequired(recheck)
                 && DeliveryLanePolicy.IsAcceptedDeliveryStale(recheck, status))
                 return new MoveJobOutcome(MoveJobStatus.IntegrationFailed,

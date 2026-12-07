@@ -196,6 +196,11 @@ public record TaskInfo
     /// </summary>
     public TaskCompletionClaim? CompletionClaim { get; init; }
     /// <summary>
+    /// AGT-4743: an operator's open request that the Owner archive this card
+    /// although its delivery is not integrated; null when none was made.
+    /// </summary>
+    public TaskArchiveRequest? ArchiveRequest { get; init; }
+    /// <summary>
     /// Actual repository base line used to prepare the latest runner checkout,
     /// persisted as <c>refs/heads/main</c> or <c>refs/heads/develop</c>.
     /// Null on legacy tasks that have not yet been backfilled.

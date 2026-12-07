@@ -1684,6 +1684,13 @@ public static class TaskCrudEndpoints
                 && human.User.Role == StudioRoles.Owner;
             if (CheckCardWriteCoordination(context, card, attention, requireRevision: false) is { } coordinationRefusal)
                 return coordinationRefusal;
+            // AGT-4743: an operator archives with a reason, and only what discards no work;
+            // after the lease check, because a refusal may record the request on the card.
+            var operatorArchive = OperatorArchivePolicy.Applies(context, request);
+            var archiveLogger = operatorArchive ? context.RequestServices.GetRequiredService<ILoggerFactory>()
+                .CreateLogger(typeof(OperatorArchivePolicy)) : null;
+            if (operatorArchive && OperatorArchivePolicy.Refusal(context, card, request, timeline, archiveLogger!) is { } archiveRefusal)
+                return archiveRefusal;
             // AGT-3483: a requeue would replace the delivery an isolating batch
             // is probing. Eject is the member action until isolation ends.
             if (AgentStudio.Pipeline.BatchIsolationGuardPolicy.IsRequeue(card.State, request.TargetState)
@@ -1794,6 +1801,8 @@ public static class TaskCrudEndpoints
                         });
                 }
             }
+            if (operatorArchive && moved.Status == MoveJobStatus.Success)
+                await OperatorArchivePolicy.LogAsync(context, card, request.Reason!.Trim(), archiveLogger!);
             return MoveResult(moved);
         }
         finally

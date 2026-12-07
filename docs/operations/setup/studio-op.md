@@ -294,8 +294,10 @@ The existing advanced operator commands remain available:
 | `triage [--project <p>]` | `GET /api/operator/batch-triage` | Flights, red and isolating members, pending pushes with age, next safe member operation. |
 | `eject <card> [--project <p>]` | `POST /api/projects/{p}/batch-gate/members/{card}/eject` | The only member action during isolation. |
 | `continue <card> --prompt-file <f> [--mode continue\|steer\|extend] [--reason] [--base-ref] [--model] [--cli] [--thinking]` | `POST /api/tasks/{card}/attention`, `POST /api/tasks/{card}/continue` | Studio starts from the card's latest result ref and returns it as `base`. |
-| `move <card> <lane> [--run-intent revoke\|steer]` | `.../attention`, `POST /api/tasks/{card}/move` | Refuses the accepted lanes with `use-accept`. |
+| `move <card> <lane> [--run-intent revoke\|steer] [--reason <text>]` | `.../attention`, `POST /api/tasks/{card}/move` | Refuses the accepted lanes with `use-accept`. A move to `7-archive` (or `archive`) needs `--reason`; see [Archive](#archive). |
 | `accept <card> [--reason <text>]` | `GET /api/tasks/{card}`, `GET .../review-projection`, `.../attention`, `.../move`, `POST /api/operator/log` | See [Accept](#accept). |
+| `archive <card>... --reason <text>` | `.../attention`, `POST /api/tasks/{card}/move` per card | See [Archive](#archive). |
+| `archive --batch <items.json> [--source <text>] [--project <p>] [--no-wait]` | `POST` and `GET /api/auth/operator-session/batches` | Protected cards only, for the Owner's confirmation; needs an elevated operator session with `cards.archive-override`. `accept --batch` works the same way for `cards.accept-override`. |
 | `create --project <p> --title <t> [--ready] [--prompt-file <f>] [--type] [--cli]` | `GET /api/watch-paths`, `POST /api/tasks/` | `--ready` creates in `2-ready`, otherwise `0-backlog`. |
 | `title <card> <title>` | `.../attention`, `PUT /api/tasks/{card}/title` | |
 | `capacity` | `GET /api/operator/capacity` | |
@@ -447,6 +449,39 @@ with `completion-content-gap`, the CLI reports `accept-refused` with reason
 append a `did` entry to the operator log recording the acceptance as the
 operator agent's verdict. The card timeline names the token's own actor.
 
+### Archive
+
+Archiving is a routine operator operation (Owner decision 06.12.2026,
+AGT-4743). `studio-op archive AGT-3116 AGT-3117 --reason "Never ran;
+superseded by AGT-4724."` moves each named card to `7-archive` with the
+reason, which Studio records on the card timeline and in the operator log.
+The reason is one line of 8 to 500 characters; without it the command exits 2
+with `archive-reason-required` before any request. `studio-op move <card>
+7-archive --reason <text>` does the same for one card. Restore with a plain
+move back, for example `studio-op move AGT-3116 0-backlog`.
+
+The only exception is a card whose delivery is not in the integration branch:
+archiving it discards work. Studio refuses that card with 409
+`archive-needs-owner` and, for a Completed card, records the request on the
+card (`ownerRequested: true` in the result). The Owner confirms it on the card
+detail or from the attention view; nothing else is needed from the operator.
+The command archives every other card, prints one line per card, and exits
+with the code of the first refused card (6 for `archive-needs-owner`).
+`--json` returns `results` with `card`, `archived`, `error`, `message` and
+`ownerRequested` per card. An operator session needs a standing grant for the
+T1 operation `card.archive`; see
+[operator agent](operator-agent.md#overrides-accept-or-archive-a-card-with-a-written-reason).
+
+`--batch <items.json>` is the protected path only: an elevated operator
+session submits up to 25 `{ "card", "reason", "project" }` items for the
+Owner's confirmation in one dialog. `--source` states where the instruction
+came from; Studio keeps the trust class (`owner-chat`, `card`, ... or
+`unstated`) and shows your text beside it. The first line, written at once
+to stderr, is `Batch <id>: Owner confirmation at <link>`. Without `--no-wait`
+the command then waits for the Owner and prints each item's result;
+`--no-wait` returns right after submitting. A batch item that needs no Owner
+says so and names the routine command.
+
 ### Magazine
 
 `magazine publish` publishes or refreshes one magazine article
@@ -521,7 +556,7 @@ watcher entries in this table apply to decision mode.
 |---:|---|
 | 0 | Done. `watch` with `--timeout`: no event in time. |
 | 1 | Failure (Studio 5xx or an unexpected error). |
-| 2 | Usage error, invalid input, `use-accept`, `token-in-content`; Studio 400. |
+| 2 | Usage error, invalid input, `use-accept`, `archive-reason-required`, `token-in-content`; Studio 400. |
 | 3 | Credential refusal (table above) or Studio 401. |
 | 4 | Forbidden (Studio 403). |
 | 5 | Not found (Studio 404). |
