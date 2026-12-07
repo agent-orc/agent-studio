@@ -1,0 +1,35 @@
+section {
+  padding: var(--studio-spacing-4);
+}
+
+h2, h3 {
+  margin: 0 0 var(--studio-spacing-2);
+  font-size: var(--studio-font-size-md);
+}
+
+h2 {
+  font-size: var(--studio-font-size-lg);
+}
+
+dl, ul, p {
+  margin-block: 0 var(--studio-spacing-3);
+}
+
+dt {
+  color: var(--studio-text-muted);
+  font-size: var(--studio-font-size-sm);
+}
+
+dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+
+dt:not(:first-child) {
+  margin-block-start: var(--studio-spacing-2);
+}
+
+ul {
+  padding-inline-start: var(--studio-spacing-5);
+}

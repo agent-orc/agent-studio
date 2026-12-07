@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fork } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { agentCall, digest, signFromAgent } from '../src/agent.mjs';
 import { login } from '../src/login.mjs';
 import { StudioClient } from '../src/studio.mjs';
@@ -28,11 +28,12 @@ async function instrumentedAgent(home, temp, observed) {
   fs.mkdirSync(configDir, { recursive: true });
   const child = fork(fileURLToPath(new URL('../src/agent.mjs', import.meta.url)), [configDir], {
     env: { ...process.env, HOME: home, USERPROFILE: home, TMPDIR: temp, TMP: temp, TEMP: temp },
-    execArgv: ['--import', loader], windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    execArgv: ['--import', pathToFileURL(loader).href], windowsHide: true, stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
   });
   const exited = new Promise(resolve => child.once('exit', resolve));
   const info = await new Promise((resolve, reject) => {
     child.once('error', reject);
+    child.once('exit', code => reject(new Error(`Signer exited before reporting its endpoint (${code}).`)));
     child.on('message', message => {
       if (message.observed) observed.push(message.observed);
       else if (message.error) reject(new Error(message.error));
@@ -49,7 +50,7 @@ function filesUnder(root) {
   });
 }
 
-test('after login the memory key is absent from the agent user home and temp, commands sign and copies cannot', async () => {
+test('the resident key stays in memory and signs commands, streams and 20 parallel requests', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'dpop-key-proof-'));
   const home = path.join(root, 'home'); const temp = path.join(root, 'temp');
   fs.mkdirSync(temp, { recursive: true });
@@ -101,26 +102,50 @@ test('after login the memory key is absent from the agent user home and temp, co
       await client.request('POST', '/api/tasks/test/move', { body: { targetState: 'ready' } });
       const stream = await client.stream('/api/operator/decisions/stream', { query: { after: '1' } });
       await stream.body.cancel();
+      await Promise.all(Array.from({ length: 20 }, (_, index) => client.request('GET', `/api/tasks/${index}`)));
+      const proofIds = new Set();
       for (const request of sent) {
         assert.ok(request.options.headers.DPoP);
         assert.equal(request.options.redirect, 'manual');
         const signed = JSON.parse(Buffer.from(request.options.headers.DPoP.split('.')[1], 'base64url'));
         assert.equal(signed.htm, request.options.method ?? 'GET');
         assert.equal(signed.htu, request.url.split('?')[0]);
+        proofIds.add(signed.jti);
       }
-      assert.equal(sent.length, 2);
+      assert.equal(sent.length, 22);
+      assert.equal(proofIds.size, 22, 'each HTTP request carries a fresh proof');
+      await assert.rejects(new StudioClient({ url: 'https://other.test/', credential: { token }, clientId: 'test', configDir })
+        .request('GET', '/api/tasks'), { code: 'signer-unavailable' });
+      assert.equal(sent.length, 22, 'a refusal never reaches fetch');
     } finally { globalThis.fetch = originalFetch; }
     const next = await signFromAgent(configDir, token, 'GET', 'https://studio.test/api/tasks');
     assert.notEqual(JSON.parse(Buffer.from(next.split('.')[1], 'base64url')).jti, payload.jti);
     const otherUser = path.join(root, 'other-user'); fs.mkdirSync(otherUser);
     fs.copyFileSync(path.join(configDir, 'operator-session'), path.join(otherUser, 'operator-session'));
     assert.equal(await signFromAgent(otherUser, token, 'GET', 'https://studio.test/api/tasks'), null);
-    assert.equal(await signFromAgent(configDir, token, 'GET', 'https://attacker.test/api/tasks'), null);
+    const newToken = fakeToken('oas');
+    const file = path.join(configDir, 'operator-session');
+    const publishError = new Error('Session file replacement failed.');
+    const rename = fs.renameSync;
+    const failPublish = t.mock.method(fs, 'renameSync', (source, destination) => {
+      if (destination === file) throw publishError;
+      return rename(source, destination);
+    });
+    try {
+      const newContext = { ...ctx, client: { ...ctx.client,
+        send: async () => ({ status: 200, body: { status: 'session', token: newToken, expiresAt: new Date(Date.now() + 60_000).toISOString() } }),
+      } };
+      await assert.rejects(login(newContext, { noQr: true }, { wait: async () => {} }), error => error === publishError);
+    } finally { failPublish.mock.restore(); }
+    assert.equal(fs.readFileSync(file, 'utf8').trim(), token);
+    assert.ok(await signFromAgent(configDir, token, 'GET', 'https://studio.test/api/tasks'),
+      'the previous token still finds its signer after session file replacement fails');
     if (process.env.JOB_RESULTS_DIR) fs.writeFileSync(path.join(process.env.JOB_RESULTS_DIR, 'memory-key-disk-scan.txt'),
       `After login, searched all ${searched.length} regular files in the isolated agent user home and temp. No private scalar (raw/base64url) or PKCS8 (raw/base64) was found. Socket mode 600 checked on POSIX; fresh proofs verify cryptographically.\n`);
     await agentCall(resident.endpoint, { operation: 'stop' });
     await resident.exited;
-    assert.equal(await signFromAgent(configDir, token, 'GET', 'https://studio.test/api/tasks'), null);
+    await assert.rejects(signFromAgent(configDir, token, 'GET', 'https://studio.test/api/tasks'),
+      { code: 'signer-unavailable', message: /Restart the signer or run studio-op login/ });
   } finally {
     resident.child.kill(); await resident.exited;
     fs.rmSync(root, { recursive: true, force: true });

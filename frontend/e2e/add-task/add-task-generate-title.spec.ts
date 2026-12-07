@@ -12,27 +12,6 @@ import * as path from 'path';
  * is enough.
  */
 
-const SCREENSHOT_DIR = path.resolve(__dirname, '../../C:/Projects/agent-taskboard-workspace/projects/agent-taskboard/3-progress/prompt-automatischer-title/results').replace(/\\/g, '/');
-
-async function ensureResultsDir(): Promise<string> {
-  // Best-effort: keep screenshots next to the task evidence so the
-  // protocol pane can show them. Fall back to test-results/ if the
-  // job folder isn't reachable from the runner.
-  const candidates = [
-    'C:/Projects/agent-taskboard-workspace/projects/agent-taskboard/3-progress/prompt-automatischer-title/results',
-    path.resolve(__dirname, '../../test-results')
-  ];
-  for (const c of candidates) {
-    try {
-      await fs.promises.mkdir(c, { recursive: true });
-      return c;
-    } catch {
-      // try the next candidate
-    }
-  }
-  return path.resolve(__dirname, '../../test-results');
-}
-
 test.describe('Add Task — Generate title button', () => {
   test('button is disabled until a prompt is typed', async ({ page }) => {
     await page.goto('/');
@@ -82,7 +61,8 @@ test.describe('Add Task — Generate title button', () => {
       'Ich möchte, dass ich bei "Title" die Option habe, den Titel automatisch zu generieren.'
     );
 
-    const resultsDir = await ensureResultsDir();
+    const resultsDir = process.env.JOB_RESULTS_DIR?.trim() || testInfo.outputPath('screenshots');
+    await fs.promises.mkdir(resultsDir, { recursive: true });
     const beforeBuf = await dialog.screenshot();
     await testInfo.attach('generate-title-before', { body: beforeBuf, contentType: 'image/png' });
     await fs.promises.writeFile(path.join(resultsDir, 'generate-title-before.png'), beforeBuf);

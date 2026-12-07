@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "role": "steering",
+  "revision": "2026.12.1",
+  "decision": "GP-D8 B",
+  "grants": [
+    { "operation": "steering.evidence.read", "tier": "T1", "target": "scoped-evidence" },
+    { "operation": "steering.finding.publish", "tier": "T1", "target": "redacted-finding" },
+    { "operation": "steering.card.create", "tier": "T1", "target": "ordinary-task-create" },
+    { "operation": "steering.card.steer", "tier": "T1", "target": "ordinary-task-continue" }
+  ],
+  "t2Approval": "Separate, explicit and expiring Owner approval for the exact request.",
+  "t2Grants": []
+}

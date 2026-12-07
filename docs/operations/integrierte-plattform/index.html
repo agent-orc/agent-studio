@@ -109,10 +109,12 @@
     <span><b>Fasst zusammen</b> Anwendungs-Lebenszyklus (<code>docs/operations/application-lifecycle</code>), Dynamic placement (<code>docs/dynamic-placement</code>, AGT-3171), Credentials and logins (AGT-2968), Nordstern (AGT-W14)</span>
   </div>
 </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> documented - most slices are built and the recorded IP decisions stay the reference; the own work scheduler and the Docker plus Caddy run zone are replaced by the k3s execution platform AGT-W3479 (AGT-4757).</p>
 
 <div class="box accent">
   <b>Kernaussage.</b> Die Plattform hat fünf Zonen: Werkzeug, Steuerung, Vertrauen, Arbeit und Laufzeit. Arbeit und Laufzeit nutzen dieselben Bausteine: Host-Agent, Container, Budget, Image-Speicher, Logs. Sie folgen aber getrennten Regeln und laufen auf getrennten Rechnern. Die Übergabe zwischen CI und CD ist genau ein Artefakt mit Digest und Herkunft, sonst nichts. Pipelines und Deploy-Prozesse stehen als YAML im Repo und sind im Werkzeug Bürger erster Klasse: Releases wandern über Lebenszyklen durch die Umgebungen, Hosting ist ein Schritt darin, und jede Karte zeigt, in welchen Umgebungen sie läuft. Für die Arbeit bleibt es beim eigenen Scheduler. Für das Hosting ist eine eigene, schlanke Laufzeit auf Docker und einem TLS-Proxy die Grundlage. Wer schon Kubernetes oder einen Cloud-Dienst hat, bekommt einen Adapter dorthin. Alle Geheimnisse, von Git über Server bis zu den vielen Tokens jeder App, laufen über einen Secret-Provider mit austauschbarem Speicher und ein Rechte-Modell mit Nutzern, Gruppen, Rollen je Bereich und Dienstkonten. Das Modell ist von Anfang an mehrnutzerfähig und wird auf dem Einzelplatz genauso benutzt.
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): agent work, checks and hosting run on k3s with gVisor and Kata instead of an own scheduler for the work zone and an own Docker plus Caddy run zone.</p>
 
 <nav class="toc">
   <a href="#s1">§1 Anlass und Ziel</a><br>
@@ -367,6 +369,7 @@ runbooks:
 </table>
 </div>
 <p><b>Empfehlung:</b> A als Grundlage, C als Adapter für Betreiber mit eigener Infrastruktur. B nur, wenn ein Betreiber Hochverfügbarkeit über mehrere Rechner braucht; dann ist B ein weiterer Adapter, kein Umbau. Für Daten (D5) zuerst nur zustandslose Anwendungen und statische Seiten, Datenbanken vom Betreiber angebunden. Eine verwaltete Datenbank mit Sicherung folgt als eigener Schnitt.</p>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): hosting runs in the k3s cluster, with the memucho server rebuilt as the Linux prod node, instead of option A as the base.</p>
 <p><b>Entscheidung:</b> Der Owner hat IP-D5 am 16.11.2026 mit B beantwortet. Die verwaltete Datenbank kommt sofort als Schnitt IP-17 (AGT-3877): project.yml deklariert sie je Umgebung, die Laufzeitzone stellt sie beim Deploy bereit, Studio erzeugt den Zugang. Sicherung, Wiederherstellung und Health liefert MD-2 (AGT-3878): tägliche logische Sicherungen außerhalb des Volumes mit Aufbewahrung je Umgebung, ein Wiederherstellungs-Runbook mit Owner-Freigabe in Produktion und Probe-Wiederherstellung, Lebendigkeit, Größe und Verbindungen in den Betriebsdaten. WAL-Archivierung mit Wiederherstellung zu einem Zeitpunkt folgt später.</p>
 
 <h2 id="s8"><span class="no">§8</span>Betrieb: Health, Monitoring, Nutzung, Last, Logs</h2>
@@ -471,6 +474,7 @@ runbooks:
 
 <h2 id="s10"><span class="no">§10</span>Verhältnis zu Kubernetes</h2>
 <div class="box ok"><b>Entschieden am 16.10.2026 (Operator).</b> Für die Arbeitszone gilt E1: eigener Scheduler, Hosts holen sich Arbeit, ein Agent je Rechner, Container je Auftrag (Dossier Dynamic placement, Empfehlung A). Kubernetes kommt nur als zusätzlicher Ausführer für Betreiber mit vorhandenem Cluster.</div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731) and the any-host decision of 28.11.2026: k3s is the execution platform (KORI, the memucho prod node, runner-01 and the web VM), not an own scheduler with Kubernetes as an extra executor.</p>
 <p>Die Plattform übernimmt die Muster von Kubernetes, nicht das System:</p>
 <ul>
   <li>Workload-Identität je Pod wird Identität je Auftrag oder je Deployment.</li>
@@ -534,6 +538,7 @@ runbooks:
 
 <div class="decision" data-decision-id="ip-laufzeit" data-decision-kind="single" data-decision-label="IP-D2 Technik der Laufzeitzone">
   <h3>IP-D2 · Womit läuft das Hosting?</h3>
+  <p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): hosting runs on k3s (close to option B, but for the whole platform, not only the run zone).</p>
   <label data-option-id="eigen-plus-adapter" data-option-label="A · Eigene schlanke Laufzeit (Docker/Podman + Caddy) plus Adapter zu vorhandener Infrastruktur (Empfehlung)"><input type="radio" name="ip-laufzeit" value="eigen-plus-adapter"><span><b>A · Eigene Laufzeit plus Adapter</b><span class="d">Ein Installer, gleiche Bausteine; Firmen stellen über Adapter auf ihr eigenes Ziel.</span></span></label>
   <label data-option-id="k3s" data-option-label="B · k3s für die Laufzeitzone"><input type="radio" name="ip-laufzeit" value="k3s"><span><b>B · k3s</b><span class="d">Hochverfügbarkeit und Netzwerk-Regeln fertig; Cluster-Betrieb nötig.</span></span></label>
   <label data-option-id="nur-adapter" data-option-label="C · Nur Adapter, kein eigenes Hosting"><input type="radio" name="ip-laufzeit" value="nur-adapter"><span><b>C · Nur Adapter</b><span class="d">Kein eigener Betrieb; Vorschau je Karte und Einzelplatz-Hosting fehlen dann.</span></span></label>

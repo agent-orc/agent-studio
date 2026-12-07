@@ -434,6 +434,7 @@
 <li><b>The second factor.</b> Step-up, approvals for T2 requests, opening break-glass, and the kill switch.</li>
 <li><b>Product decisions.</b> Decision cards, Dossier acceptance, and acceptance of cards whose evidence is not green.</li>
 </ul></div>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> documented - all ten slices OP-1 to OP-10 are delivered (AGT-3481 to AGT-3490); the interim identity of OA-D4 is replaced by API token access with role and rights (AGT-4747, AGT-4748) (AGT-4757).</p>
 </section>
 
 <section id="surface"><h2>Operator surface</h2>
@@ -494,6 +495,7 @@
 <tr><td><b>One watcher at a time.</b></td><td>The decision stream grants one watcher lease per installation. A second watcher receives <code>409 watcher-active</code> with the holding session and its last heartbeat.</td><td><code>studio-op watch</code> takes the lease and keeps a local lock file. <code>--take-over</code> is a T1 operation recorded in the operator log.</td></tr>
 <tr><td><b>No rounds to members of a batch under isolation.</b></td><td>Continue, steer and requeue refuse a card whose batch is isolating, with <code>409 batch-isolation-active</code> naming the flight.</td><td>Triage shows eject as the only member action during isolation.</td></tr>
 <tr><td><b>Check pending pushes before a restart.</b></td><td>A restart or deploy preflight refuses while a pending push exists or a flight is publishing. Overriding is T2: owner approval with step-up.</td><td><code>studio-op preflight restart</code> lists the blocking pushes. The skill's restart runbook starts with it.</td></tr>
+<tr><td colspan="3"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the operator access decision (AGT-4747, AGT-4748): the override is confirmed at the level the Owner sets for that operation (free, click or second factor), not always by step-up.</p></td></tr>
 <tr><td><b>Continue rounds carry the result ref.</b></td><td>Continue resolves and records the card's latest result ref as the run base.</td><td>The operator no longer types refs.</td></tr>
 </tbody></table>
 </section>
@@ -606,6 +608,7 @@
 <div class="decision"><h3>OA-D2 · Decision signal</h3><p>Options: polling, SSE decision stream, SignalR for tokens, webhooks.</p><p><b>Recommended:</b> SSE decision stream with a snapshot route and a cursor, readable by tokens, with one watcher lease.</p></div>
 <div class="decision"><h3>OA-D3 · Collision control between the in-app chat and the operator agent</h3><p>Options: convention, revision checks, attention lease plus revision checks.</p><p><b>Recommended:</b> attention lease plus revision checks. The owner always wins.</p></div>
 <div class="decision"><h3>OA-D4 · Interim operator identity</h3><p>Options: keep the Admin-bound token, a narrow operator role with a 30-day default and a token file, or wait for SM-1.</p><p><b>Recommended:</b> a narrow operator role now, mapped onto the SM-1 principal later.</p></div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the operator access decision (AGT-4747, AGT-4748): operator access stays an API token with role and rights; a second factor applies only where the Owner switches it on, per operation (free, click or second factor).</p>
 <div class="decision"><h3>OA-D5 · Operator acceptance of cards</h3><p>Options: the operator agent never accepts; it accepts any card; it accepts only with green evidence under a standing grant.</p><p><b>Recommended:</b> it accepts only with green evidence and no open decision, under a grant. The acceptance is recorded as the operator agent's verdict, not the owner's. Cards with red, missing or disputed evidence, and decision cards, stay with the owner.</p></div>
 <div class="decision"><h3>OA-D6 · Where the operator log lives</h3><p>Options: in the operator's local session; in Studio's existing orchestrator log; as a new append-only operator log on the Task Server.</p><p><b>Recommended:</b> a new append-only log on the Task Server next to the chat transcripts, so the in-app chat and the archive read it.</p></div>
 </section>

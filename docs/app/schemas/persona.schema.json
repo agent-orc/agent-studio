@@ -63,7 +63,8 @@
           "persona.budget.rebalance", "persona.pause", "card.requeue",
           "dispatch.plan.write", "dispatch.hold", "dispatch.release", "dispatch.dependency.add",
           "dispatch.dependency.remove", "dispatch.exclusive.set", "dispatch.recut.propose",
-          "dispatch.recut.apply", "dispatch.shadow.record"
+          "dispatch.recut.apply", "dispatch.shadow.record",
+          "steering.evidence.read", "steering.finding.publish", "steering.card.create", "steering.card.steer"
         ]
       }
     },
