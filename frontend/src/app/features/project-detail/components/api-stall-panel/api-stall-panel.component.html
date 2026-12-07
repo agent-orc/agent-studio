@@ -15,6 +15,27 @@
         </p>
         <span class="api-stalls__state" data-testid="api-memory-status" [attr.data-status]="m.status">{{ memoryLabel() }}</span>
       </div>
+      @if (caches(); as k) {
+        <p class="api-stalls__note" data-testid="api-memory-caches-summary">
+          Budgeted caches hold <span class="api-stalls__num">{{ mibExact(k.estimatedBytes) }}</span> of
+          <span class="api-stalls__num">{{ mib(k.budgetBytes) }}</span> MiB.
+        </p>
+        <table class="api-stalls__table" data-testid="api-memory-caches">
+          <thead>
+            <tr><th scope="col">Cache</th><th scope="col">Entries</th><th scope="col">Estimated MiB</th><th scope="col">Budget MiB</th></tr>
+          </thead>
+          <tbody>
+            @for (cache of k.items; track cache.name) {
+              <tr [attr.data-cache]="cache.name">
+                <td [attr.title]="cache.estimateMethod">{{ cacheLabel(cache.name) }}</td>
+                <td class="api-stalls__num">{{ cache.entries }}</td>
+                <td class="api-stalls__num">{{ mibExact(cache.estimatedBytes) }}</td>
+                <td class="api-stalls__num">{{ mib(cache.budgetBytes) }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      }
       @if (m.lastCrossing; as c) {
         <p class="api-stalls__note" data-testid="api-memory-crossing">
           Passed <span class="api-stalls__num">{{ c.percent }}</span> % at {{ time(c.detectedAtUtc) }}.

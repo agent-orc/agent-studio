@@ -17,6 +17,23 @@ export interface ApiMemoryCrossing {
   topConsumers: ApiMemoryConsumer[];
 }
 
+/** One byte-budgeted API cache (AGT-4798). */
+export interface ApiCacheReading {
+  name: string;
+  owner: string;
+  entries: number;
+  estimatedBytes: number;
+  budgetBytes: number;
+  estimateMethod: string;
+}
+
+/** The byte-budgeted caches and the sums over them. */
+export interface ApiMemoryCaches {
+  estimatedBytes: number;
+  budgetBytes: number;
+  items: ApiCacheReading[];
+}
+
 /** `GET /api/diagnostics/api-memory`. */
 export interface ApiMemorySnapshot {
   status: 'ok' | 'warning' | 'critical';
@@ -37,4 +54,6 @@ export interface ApiMemorySnapshot {
   startupPeakBytes: number;
   startupWindowMinutes: number;
   lastCrossing: ApiMemoryCrossing | null;
+  /** Absent on a host older than AGT-4798. */
+  caches?: ApiMemoryCaches;
 }

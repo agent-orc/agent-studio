@@ -8,6 +8,12 @@ const POLL_MS = 60_000;
 const SHOWN_STALLS = 5;
 const GIB = 1024 ** 3;
 const MIB = 1024 ** 2;
+const CACHE_LABELS: Record<string, string> = {
+  'git-sha-range': 'Git SHA-range answers',
+  'git-head-keyed': 'Git answers by HEAD',
+  'board-bodies': 'Board bodies',
+  'search-task-text': 'Search card text',
+};
 
 /**
  * Operations: responsiveness of the Studio API itself (AGT-3369). The API's
@@ -16,6 +22,8 @@ const MIB = 1024 ** 2;
  * no stall is recorded and hides itself when the route is not readable.
  * AGT-4744: it also shows the API's memory against its limit and, once the
  * API passed its warning share, when that was and the largest owners.
+ * AGT-4798: it lists the byte-budgeted caches with their entries, estimated
+ * size and budget.
  */
 @Component({
   selector: 'app-api-stall-panel',
@@ -35,6 +43,10 @@ export class ApiStallPanelComponent {
       case 'warning': return 'Memory high';
       default: return 'Memory normal';
     }
+  });
+  readonly caches = computed(() => {
+    const caches = this.memory()?.caches;
+    return caches && Array.isArray(caches.items) && caches.items.length > 0 ? caches : null;
   });
   readonly shown = computed(() => this.snapshot()?.recent.slice(0, SHOWN_STALLS) ?? []);
   readonly statusLabel = computed(() => {
@@ -69,6 +81,15 @@ export class ApiStallPanelComponent {
 
   mib(bytes: number): string {
     return Math.round(bytes / MIB).toString();
+  }
+
+  /** One decimal, so a small cache does not read as empty. */
+  mibExact(bytes: number): string {
+    return (bytes / MIB).toFixed(1);
+  }
+
+  cacheLabel(name: string): string {
+    return CACHE_LABELS[name] ?? name;
   }
 
   seconds(ms: number): string {

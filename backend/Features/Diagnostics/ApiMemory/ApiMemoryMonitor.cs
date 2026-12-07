@@ -24,6 +24,7 @@ public sealed class ApiMemoryMonitor : BackgroundService
     private readonly Func<ApiMemorySample> _sample;
     private readonly Func<IReadOnlyList<ApiMemoryConsumer>> _consumers;
     private readonly Func<ApiMemoryCrossing, CancellationToken, Task<bool>> _notify;
+    private readonly Func<IReadOnlyList<ApiCacheReading>> _caches;
     private readonly DateTimeOffset _startedAt;
     private readonly Lock _gate = new();
     private ApiMemorySample? _latest;
@@ -39,12 +40,16 @@ public sealed class ApiMemoryMonitor : BackgroundService
         ILogger<ApiMemoryMonitor> logger,
         MemoryFootprintCensus census,
         AgentMessageBusBridge bus,
+        IServiceProvider services,
         TimeProvider? time = null)
         : this(logger, time, null, ReadSample,
             () => census.Take(TopConsumers).Largest
                 .Select(entry => new ApiMemoryConsumer(entry.Owner, entry.Field, entry.Items, entry.EstimatedBytes))
                 .ToList(),
-            bus.EmitApiMemoryPressureAsync)
+            bus.EmitApiMemoryPressureAsync,
+            // Resolved when a snapshot is read, not at construction, so the
+            // monitor's start with the host does not create the cache owners.
+            () => services.GetServices<IApiBudgetedCache>().SelectMany(cache => cache.CacheReadings()).ToList())
     {
     }
 
@@ -54,7 +59,8 @@ public sealed class ApiMemoryMonitor : BackgroundService
         ApiMemoryThresholds? thresholds,
         Func<ApiMemorySample> sample,
         Func<IReadOnlyList<ApiMemoryConsumer>> consumers,
-        Func<ApiMemoryCrossing, CancellationToken, Task<bool>> notify)
+        Func<ApiMemoryCrossing, CancellationToken, Task<bool>> notify,
+        Func<IReadOnlyList<ApiCacheReading>>? caches = null)
     {
         _logger = logger;
         _time = time ?? TimeProvider.System;
@@ -62,6 +68,7 @@ public sealed class ApiMemoryMonitor : BackgroundService
         _sample = sample;
         _consumers = consumers;
         _notify = notify;
+        _caches = caches ?? (() => []);
         _startedAt = _time.GetUtcNow();
         _checkedAt = _startedAt;
     }
@@ -169,6 +176,13 @@ public sealed class ApiMemoryMonitor : BackgroundService
 
     public ApiMemorySnapshot Snapshot()
     {
+        ApiMemoryCaches caches;
+        try { caches = ApiMemoryCaches.Of(_caches()); }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "api-memory cache reading failed");
+            caches = ApiMemoryCaches.Empty;
+        }
         lock (_gate)
         {
             var sample = _latest ?? new ApiMemorySample(0, 0, "unread", 0, 0, null);
@@ -191,7 +205,8 @@ public sealed class ApiMemoryMonitor : BackgroundService
                 _peakAt,
                 _startupPeakBytes,
                 (int)_thresholds.StartupWindow.TotalMinutes,
-                _lastCrossing);
+                _lastCrossing,
+                caches);
         }
     }
 

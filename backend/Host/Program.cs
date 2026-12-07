@@ -963,6 +963,10 @@ builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensusServi
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.MemoryFootprintCensusService>());
 // AGT-4744: warns at 70 % of the API's memory limit, before an OutOfMemoryException.
 builder.Services.AddSingleton<AgentStudio.Diagnostics.ApiMemoryMonitor>();
+// AGT-4798: the byte-budgeted caches the memory monitor reports (ApiMemory:CacheBudgets).
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<GitService>());
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<BoardReadConcurrencyGate>());
+builder.Services.AddSingleton<AgentStudio.Diagnostics.IApiBudgetedCache>(sp => sp.GetRequiredService<AgentStudio.Search.GlobalSearchIndexes>());
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.ApiMemoryMonitor>());
 // Board card enrichment shared by the board routes and the persisted board
 // (Git facts S5): the persister writes the slim cards of each published

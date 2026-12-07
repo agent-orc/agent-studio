@@ -47,7 +47,24 @@ public sealed record ApiMemorySnapshot(
     DateTimeOffset? PeakAtUtc,
     long StartupPeakBytes,
     int StartupWindowMinutes,
-    ApiMemoryCrossing? LastCrossing);
+    ApiMemoryCrossing? LastCrossing,
+    ApiMemoryCaches Caches);
+
+/// <summary>
+/// The byte-budgeted caches (AGT-4798): each cache's entries, estimated bytes,
+/// budget and estimate method, and the sums over all of them. An empty list
+/// means no budgeted cache has been created yet in this process.
+/// </summary>
+public sealed record ApiMemoryCaches(
+    long EstimatedBytes,
+    long BudgetBytes,
+    IReadOnlyList<ApiCacheReading> Items)
+{
+    public static ApiMemoryCaches Empty { get; } = new(0, 0, []);
+
+    public static ApiMemoryCaches Of(IReadOnlyList<ApiCacheReading> items)
+        => new(items.Sum(item => item.EstimatedBytes), items.Sum(item => item.BudgetBytes), items);
+}
 
 public enum ApiMemoryLevel
 {

@@ -12,21 +12,57 @@ public sealed record BoardReadBody(byte[] Bytes, string ETag);
 /// board (an index rescan that found nothing, a runtime fact the card does not
 /// show) still validates the client's copy.
 /// </summary>
-public sealed class BoardReadConcurrencyGate
+/// <remarks>
+/// AGT-4798: a board body is about 8.5 MB on production, so the former limit
+/// of 24 bodies kept about 200 MB. Built bodies are now also bounded by bytes
+/// (body length plus its tag, <see cref="ApiCacheBudgets.BoardBodiesBytes"/>):
+/// above the budget or above <see cref="MaxBodies"/> the least recently read
+/// body goes first, never the one just read. A build still in flight is shared
+/// and not yet charged. A single body larger than the whole budget is served
+/// but not kept.
+/// </remarks>
+public sealed class BoardReadConcurrencyGate : IApiBudgetedCache
 {
-    private readonly ConcurrentDictionary<string, Lazy<Task<BoardReadBody>>> _bodies = new();
+    internal const int MaxBodies = 24;
+    internal const string EstimateMethod = "body byte length + 2 bytes per ETag char";
+
+    private readonly ConcurrentDictionary<string, Entry> _bodies = new();
     private readonly Lock _trimLock = new();
     private long _builds;
+    private long _clock;
+    private long _bytes;
+    private int _charged;
+
+    public BoardReadConcurrencyGate(IConfiguration? config = null)
+        : this(ApiCacheBudgets.From(config).BoardBodiesBytes)
+    {
+    }
+
+    internal BoardReadConcurrencyGate(long budgetBytes) => BudgetBytes = Math.Max(0, budgetBytes);
 
     /// <summary>Body builds started so far (diagnostics and tests).</summary>
     internal long Builds => Interlocked.Read(ref _builds);
+
+    internal long BudgetBytes { get; }
+
+    /// <summary>Estimated bytes of the built bodies kept now.</summary>
+    internal long CachedBytes { get { lock (_trimLock) return _bytes; } }
+
+    /// <summary>Built bodies kept now.</summary>
+    internal int CachedBodies { get { lock (_trimLock) return _charged; } }
+
+    public IEnumerable<ApiCacheReading> CacheReadings()
+    {
+        lock (_trimLock)
+            return [new ApiCacheReading("board-bodies", nameof(BoardReadConcurrencyGate), _charged, _bytes, BudgetBytes, EstimateMethod)];
+    }
 
     /// <param name="signature">Cache key: everything that can change the body.</param>
     /// <param name="scope">Route and request variant, so two variants never share a tag.</param>
     public async Task<BoardReadBody> GetOrBuildAsync(string signature, string scope,
         Func<byte[]> build, CancellationToken cancellationToken)
     {
-        var entry = _bodies.GetOrAdd(signature, _ => new Lazy<Task<BoardReadBody>>(
+        var entry = _bodies.GetOrAdd(signature, _ => new Entry(new Lazy<Task<BoardReadBody>>(
             () =>
             {
                 Interlocked.Increment(ref _builds);
@@ -36,12 +72,12 @@ public sealed class BoardReadConcurrencyGate
                     return new BoardReadBody(bytes, BoardReadValidator.ContentETag(scope, bytes));
                 });
             },
-            LazyThreadSafetyMode.ExecutionAndPublication));
+            LazyThreadSafetyMode.ExecutionAndPublication)));
         try
         {
             // Disconnecting one waiter does not cancel the shared build.
-            var body = await entry.Value.WaitAsync(cancellationToken);
-            if (_bodies.Count > 24) Trim(signature);
+            var body = await entry.Body.Value.WaitAsync(cancellationToken);
+            Keep(signature, entry, body);
             return body;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -50,24 +86,66 @@ public sealed class BoardReadConcurrencyGate
         }
         catch
         {
-            _bodies.TryRemove(new KeyValuePair<string, Lazy<Task<BoardReadBody>>>(signature, entry));
+            _bodies.TryRemove(new KeyValuePair<string, Entry>(signature, entry));
             throw;
+        }
+    }
+
+    internal static long EstimatedBytes(BoardReadBody body)
+        => CacheEntrySize.OfBytes(body.Bytes) + CacheEntrySize.OfString(body.ETag);
+
+    /// <summary>Marks the body most recently read, charges it once, then trims.</summary>
+    private void Keep(string signature, Entry entry, BoardReadBody body)
+    {
+        lock (_trimLock)
+        {
+            entry.LastRead = ++_clock;
+            if (entry.Bytes < 0)
+            {
+                // An entry trimmed while this reader waited is not charged again.
+                if (!_bodies.TryGetValue(signature, out var current) || !ReferenceEquals(current, entry)) return;
+                var bytes = EstimatedBytes(body);
+                if (bytes > BudgetBytes)
+                {
+                    _bodies.TryRemove(new KeyValuePair<string, Entry>(signature, entry));
+                    return;
+                }
+                entry.Bytes = bytes;
+                _bytes += bytes;
+                _charged++;
+            }
+            Trim(signature);
         }
     }
 
     private void Trim(string current)
     {
-        lock (_trimLock)
+        while (_bytes > BudgetBytes || _bodies.Count > MaxBodies)
         {
-            if (_bodies.Count <= 24) return;
-            foreach (var key in _bodies
-                .Where(entry => entry.Key != current && entry.Value.IsValueCreated
-                    && entry.Value.Value.IsCompleted)
-                .Select(entry => entry.Key)
-                .Take(_bodies.Count - 12))
+            string? oldestKey = null;
+            Entry? oldest = null;
+            foreach (var (key, candidate) in _bodies)
             {
-                _bodies.TryRemove(key, out _);
+                if (key == current || candidate.Bytes < 0) continue;
+                if (oldest is null || candidate.LastRead < oldest.LastRead)
+                {
+                    oldestKey = key;
+                    oldest = candidate;
+                }
             }
+            if (oldest is null) return;
+            _bodies.TryRemove(new KeyValuePair<string, Entry>(oldestKey!, oldest));
+            _bytes -= oldest.Bytes;
+            _charged--;
+            oldest.Bytes = -1;
         }
+    }
+
+    /// <summary>A shared build; <see cref="Bytes"/> is -1 until the built body is charged.</summary>
+    private sealed class Entry(Lazy<Task<BoardReadBody>> body)
+    {
+        public Lazy<Task<BoardReadBody>> Body { get; } = body;
+        public long LastRead { get; set; }
+        public long Bytes { get; set; } = -1;
     }
 }
