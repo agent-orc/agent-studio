@@ -259,6 +259,11 @@ Serialization has three layers:
 Idempotency keys are scoped per operation, not global: `DeliveryKey(scope, key)`
 produces `acquire:`, `renew:`, `release:`, `settle:`, `write:` and `evidence:`
 prefixes. The same raw key in two scopes is two different deliveries.
+The attempt store keeps at most 40 keys per attempt. It always keeps up to two
+`acquire:`/`create:` keys, the `settle:` key, and the latest two `release:`
+keys, then the newest of the rest in insertion order. A trimmed settle key made
+every completion replay a write-authority refusal, so the completion stayed
+pending (AGT-4774).
 
 The host-side write-ahead journal is the runner's only durable delivery
 channel. `runner/DurableRunOutbox.cs` stores per run an `authority.json`

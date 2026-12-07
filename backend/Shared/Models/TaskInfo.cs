@@ -868,6 +868,15 @@ public sealed record RemoteDispatchRejection
     /// <summary>Rejection code of a claim that skipped the card because quota admission answered Wait or Throttle.</summary>
     public const string QuotaAdmissionCode = "quota-admission";
 
+    /// <summary>
+    /// AGT-4774: rejection code of a claim that skipped the card because its
+    /// current run attempt still owns a pending completion.
+    /// </summary>
+    public const string CompletionPendingCode = "completion-pending";
+
+    [JsonIgnore]
+    public bool IsCompletionPending => string.Equals(Code, CompletionPendingCode, StringComparison.Ordinal);
+
     [JsonIgnore]
     public bool IsQuotaWait => string.Equals(Code, QuotaAdmissionCode, StringComparison.Ordinal);
 
