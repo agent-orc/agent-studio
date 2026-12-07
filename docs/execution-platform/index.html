@@ -521,7 +521,8 @@
     </fieldset>
     <p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Owner's k3s decision (AGT-4731): server installations run on k3s and E1 is rejected; the native single-developer start (H versus K) stays open for the profiles slice.</p>
 
-    <fieldset class="box decision" id="runtime" data-decision-id="runtime" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="gvisor-first" data-decision-label="Sandbox runtime">
+    <fieldset class="box decision" id="runtime" data-decision-id="runtime" data-decision-kind="single" data-recommended-option-id="gvisor-first" data-decision-label="Sandbox runtime" data-decision-status="decided" data-selected-option-id="gvisor-first">
+      <p class="superseded-note"><strong>Decided.</strong> Option gvisor-first: decided by the Owner's k3s decision of 2026-12-06 (AGT-4731): gVisor on KORI without KVM, Kata where KVM is available; marked decided 2026-12-07 (AGT-4731).</p>
       <legend data-decision-question>Which sandbox should server work qualify first?</legend>
       <label data-option-id="gvisor-first" data-option-label="gVisor first and a measured Kata option"><input type="radio" name="runtime" value="gvisor-first"> gVisor first and a measured Kata option</label>
       <label data-option-id="kata-first" data-option-label="Kata first on eligible hosts"><input type="radio" name="runtime" value="kata-first"> Kata first on eligible hosts</label>
@@ -529,7 +530,8 @@
     </fieldset>
     <p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Owner's k3s decision (AGT-4731): gVisor and Kata, gVisor on KORI without KVM and Kata where KVM is available, as recommended.</p>
 
-    <fieldset class="box decision" id="review-boundary" data-decision-id="review-boundary" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="review-b" data-decision-label="Codex review boundary">
+    <fieldset class="box decision" id="review-boundary" data-decision-id="review-boundary" data-decision-kind="single" data-recommended-option-id="review-b" data-decision-label="Codex review boundary" data-decision-status="decided" data-selected-option-id="review-b">
+      <p class="superseded-note"><strong>Decided.</strong> Option review-b: decided by the Codex-only decision of 2026-12-06 (AGT-4729, AGT-W3477 CO-D1); marked decided 2026-12-07 (AGT-4729, AGT-W3477).</p>
       <legend data-decision-question>How should Codex read the review snapshot?</legend>
       <label data-option-id="review-b" data-option-label="AGT-4729 option B with a proven auth split, then C if needed"><input type="radio" name="review-boundary" value="review-b"> AGT-4729 option B with a proven auth split, then C if needed</label>
       <label data-option-id="review-c" data-option-label="AGT-4729 option C first"><input type="radio" name="review-boundary" value="review-c"> AGT-4729 option C first</label>
