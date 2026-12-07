@@ -74,7 +74,8 @@
     </form>
   } @else {
     @if (job().summary; as summary) {
-      <p class="ov-summary__text" data-testid="overview-summary">{{ summary }}</p>
+      <p class="ov-summary__text" data-testid="overview-summary"
+         [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
     }
     @if (!isRunning() && !reviewsOnly()) {
       <button type="button" class="studio-button studio-button--ghost ov-summary__edit"

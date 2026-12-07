@@ -2564,6 +2564,25 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   query `GET /api/projects/{projectName}/workbenches/{key}/references` returns
   every referencing card. Descriptor `relatedTaskKeys` remain a separately
   labelled legacy bridge and do not replace the derived keyed edges.
+- Dossier items named in card text resolve per project (AGT-4756).
+  `GET /api/projects/{projectName}/dossier-item-references` returns every
+  valid Dossier of the project with its slice prefixes and slices, each slice
+  with the card created for it (primary `task.dossier` slice index, else the
+  source concept's promotion ledger; the newest implementation card wins over
+  a decision card). `prefixes` maps a prefix such as `ES` to the Dossier id; a
+  current Dossier owns its prefix over history, a prefix two candidates share
+  is listed in `ambiguousPrefixes` instead, and a prefix that is also a card
+  key prefix or project short code is never mapped.
+  `GET /api/projects/{projectName}/workbenches/{id}/decision-references` reads
+  the Dossier document without Git and returns its decisions: `code`
+  (`ES-D12`, or `D7` when the document writes no prefix), `anchor` (the
+  block's element id), `status` (`data-decision-status`, else `superseded`,
+  `decided` or `open`), and `chosenOption` with `chosenBy` (`operator`
+  response, `document` selection, or `recommendation`). The UI hydrator turns
+  slice, decision and summary Dossier-key tokens into links in Markdown,
+  results and card summaries; unknown or ambiguous ids, ids in code, and a bare
+  `D7` outside text that names exactly one Dossier stay plain text. Prompts
+  sent to agents are unchanged.
 - Dossier relevance is independent of lifecycle. An optional `review` block in
   `workbench.json` records `current`, `partially-superseded`, `superseded`, or
   `historical`, successor Dossier keys, the server-assigned review time,

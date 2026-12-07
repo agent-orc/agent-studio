@@ -1,0 +1,20 @@
+:host {
+  display: inline;
+}
+
+/* Reads as the text it replaces, with a quiet underline that says it opens something. */
+.dossier-item-link {
+  color: var(--studio-link-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--studio-border);
+  text-underline-offset: 2px;
+  font-variant-numeric: tabular-nums;
+}
+.dossier-item-link:hover {
+  text-decoration-color: currentColor;
+}
+.dossier-item-link:focus-visible {
+  border-radius: var(--studio-radius-sm);
+  outline: 2px solid var(--studio-accent);
+  outline-offset: 2px;
+}
