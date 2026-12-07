@@ -3,176 +3,359 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Backend dependency graph and cut plan | Concept Dossier</title>
-  <style data-article-template="v2">
+  <title>Backend dependency graph and cut plan | Dossier</title>
+  <style data-article-template="v3">
+    /* Dossier document style v3 (AGT-4770, decision E9). Copy this block
+       verbatim; add page-specific CSS in a second <style> block after it.
+       Every component is shown in article-document-v3-example.html. */
     :root {
-      color-scheme: light;
-      --article-paper: #fcfcfb;
-      --article-surface: #f2f1ee;
-      --article-surface-strong: #e9e8e3;
-      --article-ink: #151515;
-      --article-muted: #5f5e59;
-      --article-faint: #696762;
-      --article-line: #d8d6cf;
-      --article-link: #1f67b2;
-      --article-link-soft: #eaf1fb;
-      --article-good: #18753a;
-      --article-good-soft: #eaf4ea;
-      --article-warn: #8b6100;
-      --article-warn-soft: #f8f0dd;
-      --article-bad: #b72f2f;
-      --article-bad-soft: #fbecec;
-      --article-serif: Georgia, "Times New Roman", serif;
-      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      --article-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
-    }
-
-    @media (prefers-color-scheme: dark) {
-      :root {
-        color-scheme: dark;
-        --article-paper: #1a1a19;
-        --article-surface: #232322;
-        --article-surface-strong: #2c2c2a;
-        --article-ink: #f7f7f4;
-        --article-muted: #c3c2b7;
-        --article-faint: #9d9c94;
-        --article-line: #3d3d3a;
-        --article-link: #78aef0;
-        --article-link-soft: #1e2a3a;
-        --article-good: #67b867;
-        --article-good-soft: #1f2f1f;
-        --article-warn: #d9a63f;
-        --article-warn-soft: #33301e;
-        --article-bad: #e66767;
-        --article-bad-soft: #382222;
-      }
+      color-scheme: light dark;
+      --article-paper: light-dark(#ffffff, #0b1430);
+      --article-band-soft: light-dark(#e8edfb, #16214a);
+      --article-surface: light-dark(#f4f6fd, #111b3d);
+      --article-surface-strong: light-dark(#dce3f7, #22305f);
+      --article-ink: light-dark(#14161c, #eef1fa);
+      --article-muted: light-dark(#4a5068, #b8c1dd);
+      --article-faint: light-dark(#555b73, #a3acca);
+      --article-line: light-dark(#c9d1ea, #2c3a6b);
+      --article-link: light-dark(#2546b8, #a9bcff);
+      --article-link-soft: light-dark(#dfe6fb, #1c2a5e);
+      --article-good: light-dark(#18753a, #6fcf8a);
+      --article-good-soft: light-dark(#e3f3e8, #12301f);
+      --article-warn: light-dark(#8b5a00, #f0c060);
+      --article-warn-soft: light-dark(#fbf0d9, #33290f);
+      --article-bad: light-dark(#b72f2f, #ff8f8f);
+      --article-bad-soft: light-dark(#fbe7e7, #3a1a22);
+      /* Header band: solid royal blue in both themes, white text only. */
+      --article-band: #2c50d0;
+      --article-on-band: #ffffff;
+      --article-on-band-muted: #dfe6fb;
+      /* Categorical colours. One meaning per colour per page; the caption
+         or legend names it. --cat-N-ink is the text colour inside a fill. */
+      --cat-1: #257de0; --cat-1-ink: #000000;
+      --cat-2: #f47230; --cat-2-ink: #14161c;
+      --cat-3: #00b894; --cat-3-ink: #14161c;
+      --cat-4: #f2a600; --cat-4-ink: #14161c;
+      --cat-5: #ee7fac; --cat-5-ink: #14161c;
+      --cat-6: #008a17; --cat-6-ink: #ffffff;
+      --cat-7: #7b5cd6; --cat-7-ink: #ffffff;
+      --cat-8: #8a93a5; --cat-8-ink: #14161c;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", "Cascadia Mono", Consolas, monospace;
+      --article-wide: 1120px;
+      --article-measure: 72ch;
+      --article-gutter: max(20px, calc((100% - var(--article-wide)) / 2));
     }
 
     * { box-sizing: border-box; }
-    html { background: var(--article-paper); }
+    html { background: var(--article-paper); scroll-behavior: smooth; }
     body {
       margin: 0;
       background: var(--article-paper);
       color: var(--article-ink);
-      font: 17px/1.75 var(--article-serif);
+      font: 16.5px/1.65 var(--article-sans);
       text-rendering: optimizeLegibility;
     }
-    main,
-    .article {
-      width: min(70ch, calc(100% - 48px));
-      margin: 0 auto;
-      padding: 0 0 80px;
-    }
-    header.page {
-      margin-bottom: 12px;
-      padding: 48px 0 28px;
-      border-bottom: 1px solid var(--article-line);
-    }
-    h1,
-    h2,
-    h3,
-    h4,
-    .kicker,
-    .meta,
-    .number,
-    nav,
-    table,
-    figcaption,
-    .box,
-    .callout,
-    .evidence-figure,
-    .variant-grid,
-    .evidence-list {
-      font-family: var(--article-sans);
-    }
-    h1 {
-      margin: 0 0 14px;
-      font-size: clamp(2.2rem, 6vw, 3.4rem);
-      line-height: 1.08;
-      letter-spacing: -0.025em;
-    }
-    h2 {
-      margin: 56px 0 10px;
-      font-size: 1.55rem;
-      line-height: 1.25;
-    }
-    h3 { margin: 34px 0 8px; font-size: 1.08rem; line-height: 1.35; }
-    h4 { margin: 0 0 8px; font-size: 0.94rem; }
-    p { margin: 0 0 18px; }
-    p:last-child { margin-bottom: 0; }
-    .kicker,
-    .number {
-      margin: 0 0 12px;
-      color: var(--article-faint);
-      font-size: 0.75rem;
-      font-weight: 700;
-      letter-spacing: 0.12em;
-      line-height: 1;
-      text-transform: uppercase;
-    }
-    .lede { margin: 0; color: var(--article-muted); font-size: 1.18rem; line-height: 1.6; }
-    .meta { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 20px; color: var(--article-faint); font-size: 0.78rem; }
-    .meta b { color: var(--article-muted); font-weight: 650; }
     a { color: var(--article-link); text-underline-offset: 0.16em; }
-    a:focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 2px; }
+    :focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 3px; }
     code {
       padding: 0.08em 0.34em;
       border-radius: 4px;
       background: var(--article-surface-strong);
-      font: 0.84em/1.5 var(--article-mono);
+      font: 0.86em/1.5 var(--article-mono);
       overflow-wrap: anywhere;
     }
     pre {
       overflow-x: auto;
-      margin: 24px 0;
-      padding: 16px 18px;
+      margin: 20px 0;
+      padding: 14px 16px;
       border: 1px solid var(--article-line);
       border-radius: 10px;
       background: var(--article-surface);
     }
     pre code { padding: 0; background: transparent; }
-    ul,
-    ol { margin: 0 0 18px; padding-left: 24px; }
-    li + li { margin-top: 6px; }
-    table { width: 100%; margin: 24px 0; border-collapse: collapse; font-size: 0.88rem; line-height: 1.5; }
-    th,
-    td { padding: 10px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
-    th { color: var(--article-faint); font-size: 0.74rem; letter-spacing: 0.06em; text-transform: uppercase; }
+
+    /* Header band: finding, proposal, date and sources, key figures, jump bar. */
+    .doc-band {
+      padding: 52px var(--article-gutter) 22px;
+      background: var(--article-band);
+      color: var(--article-on-band);
+      print-color-adjust: exact;
+    }
+    .doc-band :focus-visible { outline-color: var(--article-on-band); }
+    .doc-band a { color: var(--article-on-band); }
+    .doc-band h1 {
+      max-width: 34ch;
+      margin: 0 0 16px;
+      font-size: clamp(1.75rem, 4vw, 2.75rem);
+      font-weight: 750;
+      line-height: 1.14;
+      letter-spacing: -0.02em;
+      text-wrap: balance;
+    }
+    .doc-band .lede { max-width: 74ch; margin: 0 0 14px; font-size: 1.1rem; line-height: 1.6; }
+    .doc-band .meta {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 20px;
+      margin: 0;
+      color: var(--article-on-band-muted);
+      font-size: 0.85rem;
+    }
+    .doc-band .meta b { color: var(--article-on-band); font-weight: 650; }
+    .figures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+      gap: 18px 28px;
+      margin: 34px 0 30px;
+      padding: 0;
+      list-style: none;
+    }
+    .figure { margin: 0; padding-top: 10px; border-top: 1px solid var(--article-on-band); }
+    .figure b {
+      display: block;
+      font-size: clamp(1.9rem, 3.4vw, 2.6rem);
+      font-weight: 750;
+      line-height: 1.1;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+    }
+    .figure span { display: block; margin-top: 6px; color: var(--article-on-band-muted); font-size: 0.85rem; line-height: 1.4; }
+    .jump {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 16px;
+      border-top: 1px solid color-mix(in srgb, var(--article-on-band) 30%, var(--article-band));
+    }
+    .jump a {
+      padding: 5px 13px;
+      border-radius: 999px;
+      background: color-mix(in srgb, var(--article-on-band) 10%, var(--article-band));
+      font-size: 0.85rem;
+      font-weight: 600;
+      text-decoration: none;
+      white-space: nowrap;
+    }
+    .jump a:hover { background: color-mix(in srgb, var(--article-on-band) 16%, var(--article-band)); text-decoration: underline; }
+
+    /* Sections run full width and alternate white and light blue. Prose keeps
+       a bounded measure; tables, charts, and figures use the wide column. */
+    main > section { padding: 52px var(--article-gutter) 56px; scroll-margin-top: 8px; }
+    main > section:nth-of-type(even) { background: var(--article-band-soft); }
+    main > section > :is(p, ul, ol, h2, h3, h4, blockquote, dl, .callout, .box) { max-width: var(--article-measure); }
+    h2, h3, h4 { text-wrap: balance; }
+    h2 { margin: 0 0 12px; font-size: 1.6rem; line-height: 1.25; letter-spacing: -0.01em; }
+    h3 { margin: 30px 0 8px; font-size: 1.12rem; line-height: 1.35; }
+    h4 { margin: 0 0 6px; font-size: 0.96rem; }
+    p { margin: 0 0 16px; }
+    p:last-child { margin-bottom: 0; }
+    ul, ol { margin: 0 0 16px; padding-left: 22px; }
+    li + li { margin-top: 5px; }
+    .section-lede { color: var(--article-muted); font-size: 1.06rem; }
+    .dim { color: var(--article-muted); }
+    figure { margin: 26px 0; }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.84rem; line-height: 1.5; max-width: var(--article-measure); }
+    figcaption b { color: var(--article-ink); }
+
+    /* Tables: right-aligned tabular numbers, an ID column, stacked on phones. */
+    table {
+      width: 100%;
+      margin: 20px 0 8px;
+      border-collapse: collapse;
+      background: var(--article-paper);
+      font-size: 0.9rem;
+      line-height: 1.45;
+    }
+    th, td { padding: 9px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    thead th { background: var(--article-surface-strong); font-size: 0.8rem; font-weight: 700; white-space: nowrap; }
+    tbody th { font-weight: 650; }
+    tbody tr:hover > :not(.heat) { background: var(--article-surface); }
+    caption { padding: 0 0 8px; color: var(--article-muted); font-size: 0.84rem; text-align: left; caption-side: top; }
+    .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .id { width: 1%; color: var(--article-faint); font: 0.8rem/1.6 var(--article-mono); white-space: nowrap; }
+    tfoot td, tfoot th { border-bottom: 0; border-top: 2px solid var(--article-line); font-weight: 700; }
+
+    /* Categorical colour classes, shared by bars, legends, diagram nodes. */
+    .c1 { --c: var(--cat-1); --c-ink: var(--cat-1-ink); }
+    .c2 { --c: var(--cat-2); --c-ink: var(--cat-2-ink); }
+    .c3 { --c: var(--cat-3); --c-ink: var(--cat-3-ink); }
+    .c4 { --c: var(--cat-4); --c-ink: var(--cat-4-ink); }
+    .c5 { --c: var(--cat-5); --c-ink: var(--cat-5-ink); }
+    .c6 { --c: var(--cat-6); --c-ink: var(--cat-6-ink); }
+    .c7 { --c: var(--cat-7); --c-ink: var(--cat-7-ink); }
+    .c8 { --c: var(--cat-8); --c-ink: var(--cat-8-ink); }
+    .legend { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0 0 14px; padding: 0; list-style: none; font-size: 0.86rem; }
+    .legend li { margin: 0; transition: opacity 0.15s; }
+    .legend li::before {
+      content: "";
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      margin-right: 7px;
+      border-radius: 3px;
+      background: var(--c);
+      vertical-align: -1px;
+    }
+
+    /* Stacked bars: one row per subject, one flex segment per category. */
+    .chart { margin: 26px 0; }
+    .stack-rows { display: grid; gap: 8px; }
+    .stack-row {
+      display: grid;
+      grid-template-columns: minmax(5.5rem, 10rem) minmax(0, 1fr) 3.5rem;
+      gap: 12px;
+      align-items: center;
+    }
+    .stack-label { color: var(--article-muted); font-size: 0.86rem; line-height: 1.3; }
+    .stack-total { font-weight: 700; text-align: right; font-variant-numeric: tabular-nums; }
+    .stack { display: flex; gap: 2px; height: 30px; overflow: hidden; border-radius: 5px; }
+    .seg {
+      display: flex;
+      flex: var(--n, 1) 1 0;
+      align-items: center;
+      justify-content: center;
+      min-width: 3px;
+      overflow: hidden;
+      background: var(--c);
+      color: var(--c-ink);
+      font-size: 0.8rem;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+      transition: opacity 0.15s;
+    }
+    .chart:has(.c1:hover) :is(.seg, .legend li):not(.c1),
+    .chart:has(.c2:hover) :is(.seg, .legend li):not(.c2),
+    .chart:has(.c3:hover) :is(.seg, .legend li):not(.c3),
+    .chart:has(.c4:hover) :is(.seg, .legend li):not(.c4),
+    .chart:has(.c5:hover) :is(.seg, .legend li):not(.c5),
+    .chart:has(.c6:hover) :is(.seg, .legend li):not(.c6),
+    .chart:has(.c7:hover) :is(.seg, .legend li):not(.c7),
+    .chart:has(.c8:hover) :is(.seg, .legend li):not(.c8) { opacity: 0.28; }
+
+    /* Matrix tables: cell background is a colour-mix by value (--v: 0% to 100%). */
+    .matrix { --matrix-hue: var(--cat-1); }
+    .matrix td.heat { background: color-mix(in srgb, var(--matrix-hue) calc(var(--v, 0%) * 0.5), var(--article-paper)); font-weight: 600; }
+    .matrix tbody tr:hover > * { box-shadow: inset 0 -2px 0 var(--article-link); }
+    .ramp { display: flex; align-items: center; gap: 8px; color: var(--article-muted); font-size: 0.8rem; }
+    .ramp i {
+      display: block;
+      width: 120px;
+      height: 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 3px;
+      background: linear-gradient(to right, var(--article-paper), color-mix(in srgb, var(--matrix-hue, var(--cat-1)) 50%, var(--article-paper)));
+    }
+
+    /* Inline SVG diagrams: boxes, labelled arrows, hover highlighting. */
+    .diagram-wrap {
+      margin: 26px 0 0;
+      padding: 14px;
+      overflow-x: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    svg.diagram { display: block; width: 100%; min-width: 600px; height: auto; font-family: var(--article-sans); }
+    /* An uncoloured node is neutral; a .cN class gives it a categorical meaning. */
+    .diagram .node rect { fill: color-mix(in srgb, var(--c, var(--article-faint)) 14%, var(--article-paper)); stroke: var(--c, var(--article-faint)); stroke-width: 1.5; }
+    .diagram .node text { fill: var(--article-ink); font-size: 14px; font-weight: 650; }
+    .diagram .node text.sub { fill: var(--article-muted); font-size: 12px; font-weight: 400; }
+    .diagram .edge path { fill: none; stroke: var(--article-faint); stroke-width: 1.6; }
+    .diagram .edge text { fill: var(--article-muted); font-size: 12px; paint-order: stroke; stroke: var(--article-paper); stroke-width: 4px; stroke-linejoin: round; }
+    .diagram .arrowhead { fill: var(--article-faint); }
+    .diagram :is(.node, .edge) { transition: opacity 0.15s; }
+    .diagram .node { cursor: default; outline: none; }
+    .diagram .node:is(:hover, :focus-visible) rect { stroke-width: 3; }
+    .diagram[data-focus] :is(.node, .edge):not(.is-lit) { opacity: 0.22; }
+    .diagram .edge.is-lit path { stroke: var(--article-ink); }
+
+    /* Callouts and boxes: tinted surfaces, never a coloured left edge. */
     .box,
     .callout {
-      margin: 24px 0;
+      margin: 22px 0;
       padding: 18px 22px;
       border: 1px solid var(--article-line);
-      border-radius: 10px;
+      border-radius: 12px;
       background: var(--article-surface);
-      font-size: 0.92rem;
-      line-height: 1.65;
     }
+    .callout > h3:first-child, .box > h3:first-child { margin-top: 0; }
     .box.accent,
-    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 30%, var(--article-line)); background: var(--article-link-soft); }
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 35%, var(--article-line)); background: var(--article-link-soft); }
     .box.good,
-    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 30%, var(--article-line)); background: var(--article-good-soft); }
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 35%, var(--article-line)); background: var(--article-good-soft); }
     .box.warn,
     .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
     .box.bad,
-    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 30%, var(--article-line)); background: var(--article-bad-soft); }
-    figure { margin: 30px 0; }
-    figure > img,
-    figure > svg {
-      display: block;
-      width: 100%;
-      height: auto;
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 35%, var(--article-line)); background: var(--article-bad-soft); }
+    .badge {
+      display: inline-block;
+      padding: 1px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.74rem;
+      font-weight: 700;
+      line-height: 1.6;
+      vertical-align: 0.1em;
+      white-space: nowrap;
+    }
+    .badge.good { background: var(--article-good-soft); color: var(--article-good); }
+    .badge.warn { background: var(--article-warn-soft); color: var(--article-warn); }
+    .badge.bad { background: var(--article-bad-soft); color: var(--article-bad); }
+    .badge.accent { background: var(--article-link-soft); color: var(--article-link); }
+
+    /* Alternatives and evidence, shared with the v2 contracts. */
+    .variant-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 14px; margin: 22px 0; }
+    .variant {
+      min-width: 0;
+      padding: 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .evidence-list { display: grid; gap: 10px; margin: 22px 0; max-width: 860px; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
       border: 1px solid var(--article-line);
       border-radius: 10px;
       background: var(--article-paper);
+      color: var(--article-ink);
+      text-decoration: none;
     }
-    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.8rem; line-height: 1.5; }
-    .evidence-figure { margin-top: 38px; margin-bottom: 38px; }
-    .evidence-captures {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
-      gap: 12px;
+    a.evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 9px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.72rem;
+      font-weight: 750;
+      white-space: nowrap;
     }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.92rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.82rem; line-height: 1.45; }
+
+    /* Screenshot evidence figures (contract: article-document-authoring.md). */
+    .breakout,
+    .media-breakout { width: 100%; }
+    .evidence-figure { margin: 32px 0; }
+    .evidence-captures { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 12px; }
     .evidence-capture {
       position: relative;
       min-width: 0;
@@ -181,11 +364,7 @@
       border-radius: 10px;
       background: var(--article-paper);
     }
-    .evidence-capture > img {
-      display: block;
-      width: 100%;
-      height: auto;
-    }
+    .evidence-capture > img { display: block; width: 100%; height: auto; }
     .capture-theme,
     .figure-annotation {
       position: absolute;
@@ -194,17 +373,11 @@
       border-radius: 999px;
       background: var(--article-surface);
       color: var(--article-muted);
-      font-size: 0.68rem;
+      font-size: 0.7rem;
       font-weight: 750;
-      letter-spacing: 0.04em;
       line-height: 1.35;
     }
-    .capture-theme {
-      top: 10px;
-      left: 10px;
-      padding: 3px 8px;
-      text-transform: uppercase;
-    }
+    .capture-theme { top: 10px; left: 10px; padding: 3px 8px; }
     .figure-annotation {
       right: 12px;
       bottom: 12px;
@@ -213,140 +386,201 @@
       border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
       background: var(--article-link-soft);
       color: var(--article-link);
-      letter-spacing: 0;
-      text-transform: none;
     }
-    .figure-claim { display: block; color: var(--article-ink); font-size: 0.84rem; }
-    .figure-as-of {
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.86rem; }
+    .figure-as-of { display: flex; flex-wrap: wrap; gap: 2px 14px; margin-top: 6px; color: var(--article-faint); font-size: 0.76rem; }
+
+    /* Decision points: the Studio viewer enhances data-decision-* markup. */
+    .decision {
+      max-width: 880px;
+      margin: 22px 0;
+      padding: 20px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 12px;
+      background: var(--article-paper);
+    }
+    .decision > h3 { margin: 0 0 6px; }
+    .decision label[data-option-id] {
       display: flex;
-      flex-wrap: wrap;
-      gap: 2px 14px;
-      margin-top: 6px;
-      color: var(--article-faint);
-      font-size: 0.72rem;
-    }
-    .breakout,
-    .media-breakout {
-      width: min(1120px, calc(100vw - 48px));
-      margin-left: 50%;
-      transform: translateX(-50%);
-    }
-    .variant-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 24px 0; }
-    .variant {
-      min-width: 0;
-      padding: 16px;
+      gap: 12px;
+      align-items: flex-start;
+      margin-top: 10px;
+      padding: 12px 14px;
       border: 1px solid var(--article-line);
       border-radius: 10px;
-      background: var(--article-surface);
+      cursor: pointer;
     }
-    .variant h3 { margin: 0 0 8px; }
-    .variant img,
-    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
-    [data-document-pattern="ui"] .variant-grid {
-      width: min(1120px, calc(100vw - 48px));
-      margin-left: 50%;
-      transform: translateX(-50%);
-      grid-template-columns: repeat(2, minmax(0, 1fr));
+    .decision label[data-option-id]:has(input:checked) {
+      border-color: color-mix(in srgb, var(--article-link) 55%, var(--article-line));
+      background: var(--article-link-soft);
     }
-    [data-document-pattern="ui"] .mockup { width: min(1120px, calc(100vw - 48px)); margin-left: 50%; transform: translateX(-50%); }
-    .evidence-list { display: grid; gap: 10px; margin: 24px 0; }
-    .evidence {
-      display: grid;
-      grid-template-columns: auto minmax(0, 1fr);
-      gap: 10px 14px;
-      align-items: start;
-      padding: 14px;
+    .decision label[data-option-id] input { margin-top: 0.3em; accent-color: var(--article-band); }
+    .decision .d { display: block; color: var(--article-muted); font-size: 0.9rem; }
+    .decision [data-comment] { margin-top: 12px; }
+    .decision textarea {
+      width: 100%;
+      min-height: 3.2em;
+      padding: 8px 10px;
       border: 1px solid var(--article-line);
-      border-radius: 9px;
-      background: var(--article-surface);
+      border-radius: 8px;
+      background: var(--article-paper);
       color: var(--article-ink);
-      text-decoration: none;
+      font: inherit;
+      font-size: 0.9rem;
     }
-    .evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
-    .evidence-class {
-      display: inline-flex;
-      align-items: center;
-      min-height: 22px;
-      padding: 2px 8px;
-      border-radius: 999px;
-      background: var(--article-surface-strong);
-      color: var(--article-muted);
-      font-size: 0.68rem;
-      font-weight: 750;
-      letter-spacing: 0.04em;
-      text-transform: uppercase;
-      white-space: nowrap;
-    }
-    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
-    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
-    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
-    .evidence b { display: block; margin-bottom: 2px; font-size: 0.88rem; }
-    .evidence small { display: block; color: var(--article-muted); font-size: 0.78rem; line-height: 1.45; }
-    .dim { color: var(--article-muted); }
+    .decision .decision-record { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--article-line); font-size: 0.92rem; }
 
-    @media (max-width: 760px) {
-      main,
-      .article { width: min(100% - 28px, 70ch); padding-bottom: 52px; }
-      header.page { padding-top: 32px; }
-      .breakout,
-      .media-breakout,
-      [data-document-pattern="ui"] .variant-grid,
-      [data-document-pattern="ui"] .mockup { width: calc(100vw - 20px); }
-      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+    .implementation-log { max-width: var(--article-measure); }
+    .implementation-log li span { display: block; color: var(--article-muted); font-size: 0.92rem; }
+
+    /* Optional clickable references: blocks with data-ref and a selection bar. */
+    [data-ref] { position: relative; border-radius: 10px; }
+    [data-ref].is-ref-selected { outline: 2px solid var(--article-link); outline-offset: 8px; }
+    .ref-toggle {
+      position: absolute;
+      top: 0;
+      right: 0;
+      z-index: 2;
+      padding: 2px 10px;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-muted);
+      font: 650 0.74rem/1.6 var(--article-sans);
+      cursor: pointer;
+      opacity: 0;
+      transition: opacity 0.15s;
+    }
+    [data-ref]:is(:hover, :focus-within) > .ref-toggle,
+    .ref-toggle[aria-pressed="true"] { opacity: 1; }
+    .ref-toggle[aria-pressed="true"] { border-color: var(--article-link); background: var(--article-link-soft); color: var(--article-link); }
+    .ref-bar {
+      position: fixed;
+      bottom: 14px;
+      left: 50%;
+      z-index: 10;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px 12px;
+      align-items: center;
+      width: max-content;
+      max-width: calc(100% - 24px);
+      padding: 8px 10px 8px 16px;
+      border-radius: 16px;
+      background: var(--article-ink);
+      color: var(--article-paper);
+      box-shadow: 0 8px 28px rgb(0 0 0 / 0.28);
+      font-size: 0.86rem;
+      transform: translateX(-50%);
+    }
+    .ref-bar[hidden] { display: none; }
+    .ref-bar output { min-width: 0; max-width: 60ch; overflow-wrap: anywhere; user-select: all; }
+    .ref-bar button {
+      padding: 4px 12px;
+      border: 0;
+      border-radius: 999px;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 650 0.8rem/1.5 var(--article-sans);
+      cursor: pointer;
+    }
+
+    @media (hover: none) {
+      .ref-toggle { opacity: 1; }
+    }
+
+    @media (max-width: 640px) {
+      body { font-size: 16px; }
+      .doc-band { padding-top: 34px; }
+      main > section { padding-top: 38px; padding-bottom: 42px; }
+      h2 { font-size: 1.4rem; }
+      .stack-row { grid-template-columns: minmax(0, 1fr) 3rem; }
+      .stack-label { grid-column: 1 / -1; }
       .evidence { grid-template-columns: 1fr; }
-      .evidence-captures { grid-template-columns: 1fr; }
-      table { display: block; overflow-x: auto; }
+      .evidence-captures,
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      /* Phone tables: each row becomes a block, labels come from the header. */
+      table:not(.keep-grid),
+      table:not(.keep-grid) :is(caption, thead, tbody, tfoot, tr, th, td) { display: block; }
+      table:not(.keep-grid) { background: transparent; }
+      table:not(.keep-grid) thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      table:not(.keep-grid) tr { margin: 0 0 10px; padding: 6px 0; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-paper); }
+      table:not(.keep-grid) :is(td, th) { border: 0; padding: 4px 14px; text-align: left; white-space: normal; width: auto; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id) { display: grid; grid-template-columns: minmax(7em, 42%) minmax(0, 1fr); gap: 12px; }
+      table:not(.keep-grid) :is(td, th)[data-label]:not([scope="row"], .id)::before { content: attr(data-label); color: var(--article-faint); font: 600 0.8rem/1.6 var(--article-sans); }
+      table:not(.keep-grid) th[scope="row"] { padding-top: 6px; font-size: 0.98rem; }
+      table:not(.keep-grid) .num { text-align: right; }
+      table:not(.keep-grid) td.id { display: block; padding-bottom: 0; }
+      table:not(.keep-grid) td.id::before { content: none; }
+      table:not(.keep-grid) td.id:empty { display: none; }
+      table:not(.keep-grid) .num::before { text-align: left; }
+      table.keep-grid { display: block; overflow-x: auto; }
     }
 
     @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
       *,
       *::before,
       *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
     }
+
+    @media print {
+      .jump, .ref-toggle, .ref-bar { display: none !important; }
+      main > section { break-inside: avoid-page; }
+    }
   </style>
   <style>
-    .table-scroll { overflow-x: auto; margin: 24px 0; }
-    .table-scroll > table { min-width: 640px; margin: 0; }
-    .table-scroll.breakout { width: min(1120px, calc(100vw - 48px)); margin-left: 50%; transform: translateX(-50%); }
-    table caption { margin: 0 0 8px; color: var(--article-muted); text-align: left; caption-side: top; font-size: 0.8rem; }
-    th.num, td.num { text-align: right; font-variant-numeric: tabular-nums; }
-    td.num { white-space: nowrap; }
+    /* Page-specific additions to the v3 style. */
+    .table-scroll { overflow-x: auto; margin: 20px 0; }
+    .table-scroll > table { margin: 0; }
     .table-scroll td:nth-child(2) { min-width: 11em; }
-    tbody th { color: var(--article-ink); font-size: 0.88rem; letter-spacing: 0; text-transform: none; font-weight: 600; }
-    nav.contents { margin: 18px 0 0; font-size: 0.82rem; line-height: 1.9; color: var(--article-faint); }
-    .facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin: 24px 0; font-family: var(--article-sans); }
-    .fact { padding: 14px 16px; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-surface); }
-    .fact b { display: block; font-size: 1.35rem; line-height: 1.2; color: var(--article-ink); }
-    .fact span { display: block; margin-top: 4px; color: var(--article-muted); font-size: 0.78rem; line-height: 1.4; }
     .card-list li { margin-top: 8px; }
-    .decision { margin: 22px 0; padding: 16px 20px; border: 1px solid var(--article-line); border-radius: 10px; background: var(--article-surface); font-family: var(--article-sans); font-size: 0.9rem; line-height: 1.6; }
-    .decision h3 { margin: 0 0 8px; }
-    .decision ol { margin: 8px 0; }
-    .decision p { margin: 8px 0 0; }
-    figure.breakout > svg { width: 100%; }
+    figure.breakout > svg { display: block; width: 100%; height: auto; }
+    .decision > p { margin: 12px 0 0; color: var(--article-muted); font-size: 0.92rem; }
+    .stack .seg.rest { background: transparent; }
+    @media (max-width: 640px) {
+      .table-scroll td:nth-child(2) { min-width: 0; }
+    }
   </style>
 </head>
 <body>
-<main class="article">
-  <header class="page">
-    <p class="kicker">Concept Dossier</p>
-    <h1>Backend dependency graph and cut plan</h1>
-    <p class="lede">The backend compiles as one project of 515,623 lines in 59 areas. Measured with the compiler, 58 areas reference each other in one cycle, and 8 areas with 315,193 lines stay in a cycle even when only references from ten or more files count. Twenty-three ordered cards split it into 17 layered projects and cut the code a typical backend change compiles by about a third.</p>
-    <div class="meta"><span><b>Source</b> AGT-4752</span><span><b>Status</b> Decision pending</span><span><b>Subject</b> develop <code>2bc014b29d</code></span><span><b>Evidence date</b> <time datetime="2026-12-06">6 December 2026</time></span></div>
-    <nav class="contents" aria-label="Contents">
-      <a href="#summary">Summary</a> · <a href="#measurement">Measurement</a> · <a href="#graph">Area graph</a> · <a href="#cycles">Cycles</a> · <a href="#shared">Shared references</a> · <a href="#composition">Host composition</a> · <a href="#coupling">Change coupling</a> · <a href="#tests">Test projects</a> · <a href="#alternatives">Alternatives</a> · <a href="#recommendation">Recommendation</a> · <a href="#cut-plan">Cut plan</a> · <a href="#loose-areas">Loose areas</a> · <a href="#layout">Project layout</a> · <a href="#risks">Risks</a> · <a href="#cards">Follow-up cards</a> · <a href="#evidence">Evidence</a> · <a href="#open-decisions">Open decisions</a> · <a href="#implementation">Implementation</a>
-    </nav>
-  </header>
+<header class="doc-band" id="top">
+  <h1>The compiler finds an 8&#8209;area core cycle, and a layered split into 17 projects cuts compiled backend lines per change by 36 %.</h1>
+  <p class="lede">The backend compiles as one project of 515,623 lines in 59 areas. Measured with the compiler, 58 areas reference each other in one cycle, and 8 areas with 315,193 lines stay in it even when only references from ten or more files count. Twenty-three ordered cut cards split it from the bottom up into 17 layered projects, starting with Shared, the Host as composition root and a Platform project, then Git, Security, Cli, Tasks and Pipeline. One more card lets the AGT-4750 test projects follow those layers.</p>
+  <p class="meta"><span><b>Updated</b> <time datetime="2026-12-08">8 December 2026</time></span><span><b>Sources</b> AGT-4752; compiler measurement on develop 2bc014b29d, 6 December 2026; re-check on develop bd7222515b and the AGT-4750 split plan, 8 December 2026</span><span><b>Status</b> Decision pending</span><span><b>Phase</b> Decision ready</span></p>
+  <ul class="figures" aria-label="Key figures">
+    <li class="figure"><b>8 areas</b><span>in the cycle at 10 referencing files, 315,193 lines; the rough count said 16</span></li>
+    <li class="figure"><b>24 types</b><span>of 13 feature areas that Shared uses, in 14 files</span></li>
+    <li class="figure"><b>1,118</b><span>type changes for the whole plan: 666 down, 82 up, 370 interfaces</span></li>
+    <li class="figure"><b>36 %</b><span>fewer compiled backend lines per change, 77.0 s to 49.3 s</span></li>
+    <li class="figure"><b>22 %</b><span>fewer compiled lines including tests in the AGT-4750 projects; 36 % when they follow the layers</span></li>
+  </ul>
+  <nav class="jump" aria-label="Sections">
+    <a href="#summary">Summary</a>
+    <a href="#measurement">Measurement</a>
+    <a href="#recheck">Re-check</a>
+    <a href="#graph">Area graph</a>
+    <a href="#cycles">Cycles</a>
+    <a href="#shared">Shared references</a>
+    <a href="#composition">Host composition</a>
+    <a href="#coupling">Change coupling</a>
+    <a href="#tests">Test projects</a>
+    <a href="#alternatives">Alternatives</a>
+    <a href="#recommendation">Recommendation</a>
+    <a href="#cut-plan">Cut plan</a>
+    <a href="#loose-areas">Loose areas</a>
+    <a href="#layout">Project layout</a>
+    <a href="#cards">Follow-up cards</a>
+    <a href="#evidence">Evidence</a>
+    <a href="#open-decisions">Open decisions</a>
+    <a href="#implementation">Implementation</a>
+  </nav>
+</header>
+<main>
 
   <section id="summary">
     <h2>Summary</h2>
     <p>This Dossier replaces the rough count by type names with a measurement by the C# compiler. On develop <code>2bc014b29d</code> it binds every name in the 2,020 backend source files, attributes each reference to the area that declares its target, and records the DI registrations and route wiring of the Host. Four weeks of integration history, 634 cards that changed backend code, supply the change coupling.</p>
-    <div class="facts">
-      <div class="fact"><b>8 areas</b><span>in the cycle at 10 files, 315,193 lines (rough count: 16 areas)</span></div>
-      <div class="fact"><b>24 types</b><span>in 13 feature areas used by Shared, in 14 files</span></div>
-      <div class="fact"><b>1,118 type changes</b><span>for the whole plan: 666 moves down, 82 up, 370 interfaces</span></div>
-      <div class="fact"><b>36 % fewer lines</b><span>compiled per backend change, 77.0 s to 49.3 s at the measured rate</span></div>
-    </div>
     <ul>
       <li>The cycle is real but narrower than the rough count suggested. With every reference counted, 58 of 59 areas form one cycle; at 3 files it is 37 areas with 498,650 lines, at 10 files 8 areas: Runner, Pipeline, Tasks, Git, Projects, Operator, Review and Tokens. The rough core of 16 areas came from matching type names. Pipeline declares a private nested class named <code>Runner</code>, so every file in the <code>AgentStudio.Runner</code> namespace matched.</li>
       <li>Shared references 13 feature areas through 24 types in 14 files. Most are records used as property types of Shared models; moving them into Shared, with their dependencies, removes the cut.</li>
@@ -355,7 +589,7 @@
       <li>Personas is not a loose area: Magazine, Dispatch, Security and Operator use 56 of its types, and 62 counting every area. Drift, Supervisor and Watcher extract with small changes.</li>
     </ul>
     <p>The recommended plan cuts from the bottom up: Shared first, then the Host as composition root, a Platform project for small infrastructure areas, then Git, Security, Cli, Tasks and Pipeline. Runner stays with Operator, Tokens, Docs, Management, Deploy and Magazine in <code>AgentStudio.Features</code>. Consumer projects above the features form a second, independent track. The planner sizes the whole plan at 1,118 type changes in about 632 files; the core track holds 952 of them, and the Tasks step is extra large and is split into three cards.</p>
-    <p>The mean compiled backend lines per backend change fall from 515,623 to 340,846 after the core track and to 330,243 after all steps. The test projects decide the rest: today a backend change also recompiles about 518,000 lines of tests on average. If the tests stay in one project, the plan saves 18 % of all compiled lines; with the test split mirroring the target projects it saves 36 %.</p>
+    <p>The mean compiled backend lines per backend change fall from 515,623 to 340,846 after the core track and to 330,243 after all steps. The test projects decide the rest: today a backend change also recompiles about 518,000 lines of tests on average. With one test project the plan saves 18 % of all compiled lines. With the eleven test projects of the AGT-4750 split, which all reference the whole backend through shared props, it saves 22 %. Test projects that reference only their layer bound the saving at 36 %.</p>
   </section>
 
   <section id="measurement">
@@ -366,6 +600,41 @@
     <p><b>Areas.</b> 59 areas: 57 feature folders, Shared and Host, with 515,623 lines in 2,020 files and 7,001 declared types. The rough count named 57 areas and about 514,000 lines; the physical line total including one linked cli-hosting file is 515,829.</p>
     <div class="table-scroll" role="region" aria-label="The 20 largest areas. Inbound and outbound count source files in other areas; cards are backend cards of the last four weeks that changed the area." tabindex="0"><table><caption>The 20 largest areas. Inbound and outbound count source files in other areas; cards are backend cards of the last four weeks that changed the area.</caption><thead><tr><th scope="col">Area</th><th scope="col" class="num">Lines</th><th scope="col" class="num">Files</th><th scope="col">Role</th><th scope="col" class="num">Inbound files</th><th scope="col" class="num">Outbound files</th><th scope="col" class="num">Cards</th><th scope="col">Cycle at 10</th></tr></thead><tbody><tr><th scope="row">Runner</th><td class="num">97,373</td><td class="num">239</td><td>library</td><td class="num">311</td><td class="num">138</td><td class="num">223</td><td>yes</td></tr><tr><th scope="row">Pipeline</th><td class="num">82,018</td><td class="num">312</td><td>mixed</td><td class="num">229</td><td class="num">198</td><td class="num">235</td><td>yes</td></tr><tr><th scope="row">Tasks</th><td class="num">60,993</td><td class="num">212</td><td>library</td><td class="num">400</td><td class="num">123</td><td class="num">197</td><td>yes</td></tr><tr><th scope="row">Git</th><td class="num">29,417</td><td class="num">88</td><td>library</td><td class="num">197</td><td class="num">45</td><td class="num">66</td><td>yes</td></tr><tr><th scope="row">Cli</th><td class="num">21,358</td><td class="num">94</td><td>library</td><td class="num">113</td><td class="num">45</td><td class="num">32</td><td></td></tr><tr><th scope="row">Projects</th><td class="num">19,850</td><td class="num">77</td><td>library</td><td class="num">170</td><td class="num">43</td><td class="num">77</td><td>yes</td></tr><tr><th scope="row">Security</th><td class="num">19,482</td><td class="num">103</td><td>library</td><td class="num">232</td><td class="num">36</td><td class="num">128</td><td></td></tr><tr><th scope="row">Shared</th><td class="num">18,255</td><td class="num">95</td><td>library</td><td class="num">925</td><td class="num">14</td><td class="num">92</td><td></td></tr><tr><th scope="row">Docs</th><td class="num">15,162</td><td class="num">47</td><td>mixed</td><td class="num">34</td><td class="num">29</td><td class="num">21</td><td></td></tr><tr><th scope="row">Management</th><td class="num">13,466</td><td class="num">50</td><td>consumer</td><td class="num">12</td><td class="num">34</td><td class="num">32</td><td></td></tr><tr><th scope="row">Personas</th><td class="num">11,626</td><td class="num">59</td><td>mixed</td><td class="num">28</td><td class="num">45</td><td class="num">41</td><td></td></tr><tr><th scope="row">Operator</th><td class="num">10,195</td><td class="num">63</td><td>mixed</td><td class="num">48</td><td class="num">54</td><td class="num">66</td><td>yes</td></tr><tr><th scope="row">Deploy</th><td class="num">8,720</td><td class="num">48</td><td>mixed</td><td class="num">20</td><td class="num">29</td><td class="num">35</td><td></td></tr><tr><th scope="row">Review</th><td class="num">8,183</td><td class="num">48</td><td>mixed</td><td class="num">41</td><td class="num">31</td><td class="num">15</td><td>yes</td></tr><tr><th scope="row">Registry</th><td class="num">7,858</td><td class="num">27</td><td>library</td><td class="num">209</td><td class="num">18</td><td class="num">11</td><td></td></tr><tr><th scope="row">Tokens</th><td class="num">7,164</td><td class="num">58</td><td>mixed</td><td class="num">49</td><td class="num">36</td><td class="num">29</td><td>yes</td></tr><tr><th scope="row">Drift</th><td class="num">7,150</td><td class="num">14</td><td>mixed</td><td class="num">4</td><td class="num">8</td><td class="num">1</td><td></td></tr><tr><th scope="row">Watcher</th><td class="num">5,707</td><td class="num">30</td><td>mixed</td><td class="num">12</td><td class="num">15</td><td class="num">23</td><td></td></tr><tr><th scope="row">Host</th><td class="num">5,263</td><td class="num">15</td><td>library</td><td class="num">44</td><td class="num">0</td><td class="num">136</td><td></td></tr><tr><th scope="row">Magazine</th><td class="num">4,656</td><td class="num">21</td><td>mixed</td><td class="num">24</td><td class="num">15</td><td class="num">18</td><td></td></tr></tbody></table></div>
     <p><b>Reproduction.</b> <code>docs/backend-cut-plan/analysis/run.sh</code> captures the inputs, runs the map, reads the history and derives the data. A rerun at the same commit reproduces every file in <a href="data/README.md">data/</a> byte for byte except run timings. The analysis code is in <a href="analysis/README.md">analysis/</a>.</p>
+    <p><b>Relation to tools/dependency-map.</b> AGT-4750 added its own Roslyn tool, <code>tools/dependency-map</code>, to develop at <code>afc2651a9a</code>, after this measurement. It loads <code>agent-taskboard.sln</code> with MSBuildWorkspace, places every file of <code>backend.Tests</code> in an area test project and can export area-to-area counts with <code>--edges</code>. Both tools bind names with the Roslyn semantic model, but they count differently. <code>tools/dependency-map</code> records the types a file names, a member counting for its containing type. It splits Pipeline into its sub-folders, gives <code>backend/Policies</code> and <code>backend/Properties</code> areas of their own, counts the backend root files as Host and makes every other project an area. It does not record DI registrations or route wiring. Its edges therefore do not match <a href="data/edges.csv">edges.csv</a> row for row. The guard card ports this production measurement into <code>tools/dependency-map</code>, so that one tool remains; until then <a href="analysis/README.md">analysis/</a> reproduces the data of this Dossier.</p>
+  </section>
+
+  <section id="recheck">
+    <h2>Re-check against develop</h2>
+    <p><b>Status.</b> Re-checked against develop <code>bd7222515b</code> on 8 December 2026, 68 commits (41 on the first-parent line) after the measured <code>2bc014b29d</code>. The measurement still describes develop: the backend grew by 2.0 %, no area appeared or disappeared, and every Shared to feature reference and every planned type change is still where the cut plan expects it. The AGT-4750 test split landed on develop at <code>afc2651a9a</code> with a plan made on the same commit as this measurement; the <a href="#tests-agt4750">test projects</a>, the recompile model and the open decision on tests are aligned with it.</p>
+    <div class="table-scroll" role="region" aria-label="Re-check results" tabindex="0"><table><caption>Re-check of the measured data on develop bd7222515b, from git objects and the data files without a build. The checks look for names and declarations in the source text: they confirm that the measured rows still exist, not that no new reference appeared.</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Check</th><th scope="col">Measured on 2bc014b29d</th><th scope="col">On develop bd7222515b</th><th scope="col">Consequence</th></tr></thead><tbody>
+<tr><td class="id">R1</td><th scope="row">Backend size</th><td>515,623 lines in 2,020 files, 59 areas</td><td>525,962 lines in 2,067 files (+2.0 %), the same 59 areas</td><td>The plan sizes hold; each cut card re-measures before it starts.</td></tr>
+<tr><td class="id">R2</td><th scope="row">Shared to feature references</th><td>36 rows in 14 files</td><td>36 of 36 still present. 8 Shared files changed; 3 names of feature types appear in added lines, and none of them is a reference: a parameter, a Shared method and a record parameter.</td><td>The Shared step is unchanged.</td></tr>
+<tr><td class="id">R3</td><th scope="row">Planned type changes</th><td>1,139 action rows in 20 steps</td><td>1,139 of 1,139 types still declared in the listed file</td><td>The action list is current.</td></tr>
+<tr><td class="id">R4</td><th scope="row">Repository paths named here</th><td>16 of the 28 paths exist</td><td>22 exist, among them <code>tools/dependency-map</code> and the other AGT-4750 files; 6 are files the cut plan or the AGT-4750 move creates; none is gone.</td><td>The guard card extends that tool instead of adding a second one.</td></tr>
+<tr><td class="id">R5</td><th scope="row">backend.Tests</th><td>1,523 files, 453,272 lines</td><td>1,556 files, 463,011 lines; AGT-4750 places 1,522 files and shares 3 module files</td><td>The test section relates both counts.</td></tr>
+</tbody></table></div>
+    <div class="table-scroll" role="region" aria-label="Lines per area, measured and on develop" tabindex="0"><table class="matrix" style="--matrix-hue: var(--cat-7)"><caption>Lines of the 16 areas of the rough core and of the larger areas that changed by 5 % or more. Violet shading encodes the change since the measurement, darkest at 12.2 %. Every area is in <a href="data/recheck/drift.csv">drift.csv</a>.</caption><thead><tr><th scope="col">Area</th><th scope="col" class="num">Lines on 2bc014b29d</th><th scope="col" class="num">Lines on bd7222515b</th><th scope="col" class="num">Lines added</th><th scope="col" class="num">Change</th></tr></thead><tbody>
+<tr><th scope="row">Runner</th><td class="num">97,373</td><td class="num">99,617</td><td class="num">+2,244</td><td class="num heat" style="--v:19%">+2.3 %</td></tr>
+<tr><th scope="row">Pipeline</th><td class="num">82,018</td><td class="num">83,462</td><td class="num">+1,444</td><td class="num heat" style="--v:14%">+1.8 %</td></tr>
+<tr><th scope="row">Tasks</th><td class="num">60,993</td><td class="num">61,627</td><td class="num">+634</td><td class="num heat" style="--v:9%">+1.0 %</td></tr>
+<tr><th scope="row">Git</th><td class="num">29,417</td><td class="num">29,812</td><td class="num">+395</td><td class="num heat" style="--v:11%">+1.3 %</td></tr>
+<tr><th scope="row">Cli</th><td class="num">21,358</td><td class="num">21,358</td><td class="num">0</td><td class="num heat" style="--v:0%">0.0 %</td></tr>
+<tr><th scope="row">Projects</th><td class="num">19,850</td><td class="num">22,265</td><td class="num">+2,415</td><td class="num heat" style="--v:100%">+12.2 %</td></tr>
+<tr><th scope="row">Security</th><td class="num">19,482</td><td class="num">20,290</td><td class="num">+808</td><td class="num heat" style="--v:34%">+4.2 %</td></tr>
+<tr><th scope="row">Shared</th><td class="num">18,255</td><td class="num">18,343</td><td class="num">+88</td><td class="num heat" style="--v:4%">+0.5 %</td></tr>
+<tr><th scope="row">Docs</th><td class="num">15,162</td><td class="num">15,487</td><td class="num">+325</td><td class="num heat" style="--v:18%">+2.1 %</td></tr>
+<tr><th scope="row">Management</th><td class="num">13,466</td><td class="num">13,466</td><td class="num">0</td><td class="num heat" style="--v:0%">0.0 %</td></tr>
+<tr><th scope="row">Operator</th><td class="num">10,195</td><td class="num">10,389</td><td class="num">+194</td><td class="num heat" style="--v:16%">+1.9 %</td></tr>
+<tr><th scope="row">Deploy</th><td class="num">8,720</td><td class="num">8,722</td><td class="num">+2</td><td class="num heat" style="--v:0%">&lt;0.1 %</td></tr>
+<tr><th scope="row">Review</th><td class="num">8,183</td><td class="num">8,183</td><td class="num">0</td><td class="num heat" style="--v:0%">0.0 %</td></tr>
+<tr><th scope="row">Registry</th><td class="num">7,858</td><td class="num">7,858</td><td class="num">0</td><td class="num heat" style="--v:0%">0.0 %</td></tr>
+<tr><th scope="row">Tokens</th><td class="num">7,164</td><td class="num">7,164</td><td class="num">0</td><td class="num heat" style="--v:0%">0.0 %</td></tr>
+<tr><th scope="row">Magazine</th><td class="num">4,656</td><td class="num">4,656</td><td class="num">0</td><td class="num heat" style="--v:0%">0.0 %</td></tr>
+<tr><th scope="row">Personas</th><td class="num">11,626</td><td class="num">12,818</td><td class="num">+1,192</td><td class="num heat" style="--v:84%">+10.2 %</td></tr>
+<tr><th scope="row">Diagnostics</th><td class="num">4,354</td><td class="num">4,754</td><td class="num">+400</td><td class="num heat" style="--v:76%">+9.2 %</td></tr>
+</tbody></table></div>
+    <p class="ramp" style="--matrix-hue: var(--cat-7)"><span>0 %</span><i></i><span>12.2 %</span></p>
+    <p><b>Method.</b> <a href="analysis/recheck.py">analysis/recheck.py</a> writes <a href="data/recheck/summary.json">data/recheck/</a> from git objects and the committed data alone. It first recounts every backend file on <code>2bc014b29d</code> and stops unless all 2,021 match <a href="data/map/files.csv">files.csv</a>, and it confirms each Shared row and each planned type on <code>2bc014b29d</code> before it looks for them on develop. A new upward reference would only show in a compiler run; the guard card measures develop with the compiler before the first cut.</p>
   </section>
 
   <section id="graph">
@@ -609,22 +878,90 @@
     <p><code>backend.Tests</code> has 1,523 files and 453,272 lines; 1,400 files make 196,888 references into the backend. 389 test files use one area, 288 two and 267 six or more. Because it references the whole backend, it recompiles on every declaration change, which is why it decides the build time as much as the backend does.</p>
     <div class="table-scroll" role="region" aria-label="backend.Tests files that reference each backend area (top 12 of 52)." tabindex="0"><table><caption>backend.Tests files that reference each backend area (top 12 of 52).</caption><thead><tr><th scope="col">Area</th><th scope="col" class="num">Test files</th><th scope="col" class="num">References</th></tr></thead><tbody><tr><th scope="row">Shared</th><td class="num">821</td><td class="num">46,229</td></tr><tr><th scope="row">Tasks</th><td class="num">546</td><td class="num">16,536</td></tr><tr><th scope="row">Runner</th><td class="num">457</td><td class="num">23,456</td></tr><tr><th scope="row">Pipeline</th><td class="num">453</td><td class="num">32,371</td></tr><tr><th scope="row">Review</th><td class="num">340</td><td class="num">2,830</td></tr><tr><th scope="row">Git</th><td class="num">277</td><td class="num">7,866</td></tr><tr><th scope="row">Registry</th><td class="num">271</td><td class="num">2,886</td></tr><tr><th scope="row">Projects</th><td class="num">230</td><td class="num">6,657</td></tr><tr><th scope="row">Host</th><td class="num">197</td><td class="num">639</td></tr><tr><th scope="row">Security</th><td class="num">171</td><td class="num">13,417</td></tr><tr><th scope="row">Cli</th><td class="num">167</td><td class="num">4,519</td></tr><tr><th scope="row">Clients</th><td class="num">142</td><td class="num">695</td></tr></tbody></table></div>
     <p><code>runner.Tests</code> has 219 files; only 5 of them use backend symbols (131 references to Cli, Pipeline, Projects, Secrets, Security and Runner types), against 262 in the rough count. Its whole-backend reference can shrink to those projects. <code>task-server.Tests</code> references the backend only for build order (<code>ReferenceOutputAssembly="false"</code>) and cannot use backend types; the rough count of 427 files came from shared type names. <code>OrchestratorApi</code> references TaskServer, TaskServer.Contracts, Operations.Contracts, CliHosting, Retention and Orchestration.Decisions as stated, plus the SilentCatch analyzer, and compiles one cli-hosting file by link.</p>
+    <h3 id="tests-agt4750">Relation to the AGT-4750 test split</h3>
+    <p>AGT-4750 planned the split of <code>backend.Tests</code> on the same commit, <code>2bc014b29d</code>, and landed its tooling and the reviewed plan on develop at <code>afc2651a9a</code>. <code>tools/dependency-map/backend-tests-split.json</code> groups the areas into eleven test projects, and <code>backend-tests.plan.json</code> places every file: guard tests in Guards, helpers that several projects use in Support, and every other file by its main area, which is the area of the type it is named after or the project that holds at least 40 % of its references into feature areas, else Cross. The file counts agree. The plan's 1,522 placed files and 3 shared module files are this Dossier's 1,523 files after AGT-4750 moved the two files with <code>global using</code> directives into <code>backend.Tests/Module/</code> and added <code>BackendTestModule.cs</code> and <code>TestProjectLayoutGuardTests.cs</code>. Its 453,609 lines include those changes; on the measured commit the same placements hold 453,261 lines plus 11 lines of shared sources. The per-area counts above say which areas a test file uses at all; the plan assigns each file to one project.</p>
+    <div class="table-scroll" role="region" aria-label="AGT-4750 test projects and the target layers" tabindex="0"><table><caption>The eleven test projects of the AGT-4750 plan and the target projects of this plan that the main areas of their files belong to, with the number of files. A file whose main area sits at or above AgentStudio.Features pulls its whole test project up to that layer. Data: <a href="data/recheck/test-projects.csv">test-projects.csv</a>.</caption><thead><tr><th scope="col" class="id">ID</th><th scope="col">Test project</th><th scope="col" class="num">Files</th><th scope="col" class="num">Lines</th><th scope="col" class="num">Tests</th><th scope="col">Target projects of the main areas (files)</th><th scope="col" class="num">Files at or above Features</th></tr></thead><tbody>
+<tr><td class="id">T1</td><th scope="row">Pipeline</th><td class="num">150</td><td class="num">44,710</td><td class="num">1,431</td><td>Platform 5; Pipeline 139; Features 2; Apps 1; (no main area) 3</td><td class="num">3</td></tr>
+<tr><td class="id">T2</td><th scope="row">Gates</th><td class="num">121</td><td class="num">40,469</td><td class="num">1,063</td><td>Tasks 1; Pipeline 110; Features 3; (no main area) 6; (outside backend) 1</td><td class="num">3</td></tr>
+<tr><td class="id">T3</td><th scope="row">Runner</th><td class="num">204</td><td class="num">76,503</td><td class="num">2,334</td><td>Platform 1; Security 1; Pipeline 2; Features 176; Supervisor 14; (no main area) 1; (outside backend) 9</td><td class="num">190</td></tr>
+<tr><td class="id">T4</td><th scope="row">Orchestration</th><td class="num">117</td><td class="num">29,761</td><td class="num">1,136</td><td>Platform 6; Security 1; Features 24; Watcher 9; Dispatch 15; Orchestrator 8; (outside backend) 54</td><td class="num">56</td></tr>
+<tr><td class="id">T5</td><th scope="row">Tasks</th><td class="num">175</td><td class="num">52,893</td><td class="num">1,611</td><td>Platform 9; Security 1; Tasks 152; Features 2; Apps 11</td><td class="num">13</td></tr>
+<tr><td class="id">T6</td><th scope="row">Projects</th><td class="num">160</td><td class="num">51,511</td><td class="num">1,647</td><td>Platform 4; Git 61; Tasks 59; Pipeline 2; Features 22; Apps 12</td><td class="num">34</td></tr>
+<tr><td class="id">T7</td><th scope="row">Operations</th><td class="num">147</td><td class="num">44,164</td><td class="num">1,319</td><td>Platform 30; Security 73; Features 17; Apps 9; Host 2; (no main area) 5; (outside backend) 11</td><td class="num">28</td></tr>
+<tr><td class="id">T8</td><th scope="row">Agents</th><td class="num">210</td><td class="num">55,650</td><td class="num">1,764</td><td>Platform 7; Cli 79; Tasks 8; Features 73; Apps 6; Drift 11; Analysis 5; Personas 17; (no main area) 1; (outside backend) 3</td><td class="num">112</td></tr>
+<tr><td class="id">T9</td><th scope="row">Cross</th><td class="num">131</td><td class="num">35,594</td><td class="num">1,171</td><td>Shared 36; Platform 2; Git 1; Security 1; Tasks 6; Pipeline 4; Features 3; Host 8; (no main area) 36; (outside backend) 34</td><td class="num">11</td></tr>
+<tr><td class="id">T10</td><th scope="row">Guards</th><td class="num">76</td><td class="num">19,552</td><td class="num">474</td><td>Platform 1; Git 9; Security 5; Cli 5; Tasks 2; Pipeline 12; Features 10; (no main area) 18; (outside backend) 14</td><td class="num">10</td></tr>
+<tr><td class="id">T11</td><th scope="row">Support</th><td class="num">31</td><td class="num">2,802</td><td class="num">0</td><td>Platform 2; Git 2; Cli 1; Tasks 2; Pipeline 2; Features 2; Apps 1; Orchestrator 1; Host 2; (no main area) 11; (outside backend) 5</td><td class="num">6</td></tr>
+</tbody></table></div>
+    <p>The grouping already follows the layers for most files. Pipeline holds 139 of its 150 files in AgentStudio.Pipeline, Gates 110 of 121, and Tasks 152 of 175 in AgentStudio.Tasks; Projects splits into Git (61) and Tasks (59), Operations into Security (73) and Platform (30), Agents into Cli (79) and Features (73). A few upper areas sit in lower projects: Design in Pipeline, Tags and Search in Tasks, Deploy, GitHubApp, Publishing, ProjectGraph and Proposals in Projects, Management, Admin, Connector, Readiness and HostSetup in Operations. Runner and Orchestration test the upper layers anyway.</p>
+    <p>For the recompile model the eleven projects matter less than their references. The plan's shared props give every test project the whole backend, so each of the 527 of 634 backend cards that changes a declaration rebuilds all eleven, as today. The gain comes from the 103 cards that change tests but no declaration: 75 of them rebuild only the projects of their test files and Guards, which halves the mean test lines of those cards. Over all cards the test part falls by 44,055 lines, at every step of the plan. Only test projects that reference just their layer reach the bound, modelled as tests that follow the layers.</p>
+    <figure class="chart">
+      <ul class="legend" aria-label="Compiled lines">
+        <li class="c1">Backend lines</li>
+        <li class="c2">Test lines</li>
+      </ul>
+      <div class="stack-rows">
+        <div class="stack-row">
+          <span class="stack-label">Today, one test project</span>
+          <div class="stack" role="img" aria-label="Today, one test project: 515,623 backend lines and 518,264 test lines, 1,033,887 in total">
+            <span class="seg c1" style="--n:516" title="Backend: 515,623 lines">516k</span><span class="seg c2" style="--n:518" title="Tests: 518,264 lines">518k</span><span class="seg rest" style="--n:0" aria-hidden="true"></span>
+          </div>
+          <span class="stack-total">1034k</span>
+        </div>
+        <div class="stack-row">
+          <span class="stack-label">Today, AGT-4750 projects</span>
+          <div class="stack" role="img" aria-label="Today, AGT-4750 projects: 515,623 backend lines and 474,209 test lines, 989,832 in total">
+            <span class="seg c1" style="--n:516" title="Backend: 515,623 lines">516k</span><span class="seg c2" style="--n:474" title="Tests: 474,209 lines">474k</span><span class="seg rest" style="--n:44" aria-hidden="true"></span>
+          </div>
+          <span class="stack-total">990k</span>
+        </div>
+        <div class="stack-row">
+          <span class="stack-label">Today, tests follow the layers</span>
+          <div class="stack" role="img" aria-label="Today, tests follow the layers: 515,623 backend lines and 437,920 test lines, 953,543 in total">
+            <span class="seg c1" style="--n:516" title="Backend: 515,623 lines">516k</span><span class="seg c2" style="--n:438" title="Tests: 437,920 lines">438k</span><span class="seg rest" style="--n:80" aria-hidden="true"></span>
+          </div>
+          <span class="stack-total">954k</span>
+        </div>
+        <div class="stack-row">
+          <span class="stack-label">All steps, one test project</span>
+          <div class="stack" role="img" aria-label="All steps, one test project: 330,243 backend lines and 518,264 test lines, 848,507 in total">
+            <span class="seg c1" style="--n:330" title="Backend: 330,243 lines">330k</span><span class="seg c2" style="--n:518" title="Tests: 518,264 lines">518k</span><span class="seg rest" style="--n:185" aria-hidden="true"></span>
+          </div>
+          <span class="stack-total">849k</span>
+        </div>
+        <div class="stack-row">
+          <span class="stack-label">All steps, AGT-4750 projects</span>
+          <div class="stack" role="img" aria-label="All steps, AGT-4750 projects: 330,243 backend lines and 474,209 test lines, 804,452 in total">
+            <span class="seg c1" style="--n:330" title="Backend: 330,243 lines">330k</span><span class="seg c2" style="--n:474" title="Tests: 474,209 lines">474k</span><span class="seg rest" style="--n:229" aria-hidden="true"></span>
+          </div>
+          <span class="stack-total">804k</span>
+        </div>
+        <div class="stack-row">
+          <span class="stack-label">All steps, tests follow the layers</span>
+          <div class="stack" role="img" aria-label="All steps, tests follow the layers: 330,243 backend lines and 334,374 test lines, 664,617 in total">
+            <span class="seg c1" style="--n:330" title="Backend: 330,243 lines">330k</span><span class="seg c2" style="--n:334" title="Tests: 334,374 lines">334k</span><span class="seg rest" style="--n:369" aria-hidden="true"></span>
+          </div>
+          <span class="stack-total">665k</span>
+        </div>
+      </div>
+      <figcaption><b>Mean compiled lines per backend card</b> for the 634 backend cards of the window, today and after all 20 steps, with three test layouts: one test project, the eleven AGT-4750 projects with their shared references, and test projects that follow the layers and reference only what their files use. Values in thousands of lines; every step is in the <a href="#recompile-model">recompile model</a> table and in <a href="data/recheck/test-recompile.csv">test-recompile.csv</a>.</figcaption>
+    </figure>
   </section>
 
-  <section id="alternatives" data-concept-section="alternatives">
+  <section id="alternatives" data-concept-section="alternatives" data-document-section="alternatives">
     <h2>Alternatives</h2>
     <div class="variant-grid">
       <article class="variant">
         <h3>A · One project with a guard</h3>
-        <p>Keep the single backend project and add the dependency map as a ratchet so that no new upward reference appears. One small card. No compile gain: every backend change keeps compiling 515,623 backend lines and, as today, about 518,000 lines of tests on average. The cycle stops growing but stays.</p>
+        <p>Keep the single backend project and add the dependency map as a ratchet so that no new upward reference appears. One small card. No compile gain: every backend change keeps compiling 515,623 backend lines and, as today, about 518,000 lines of tests on average; the AGT-4750 split alone lowers the tests to about 474,000. The cycle stops growing but stays.</p>
       </article>
       <article class="variant">
         <h3>B · Peel the edges</h3>
-        <p>Shared, the Host, a Platform project and the consumer projects come out; Git, Security, Cli, Tasks, Pipeline and Runner stay one <code>AgentStudio.Features</code> project of about 410,000 lines. Sixteen cards (15 steps and the guard) with 432 type changes, 121 of them interfaces. The mean compiled backend lines fall to 454,199 (12 %), and to 852,345 including mirrored tests (18 %). The hubs that cause most rebuilds stay in the large project.</p>
+        <p>Shared, the Host, a Platform project and the consumer projects come out; Git, Security, Cli, Tasks, Pipeline and Runner stay one <code>AgentStudio.Features</code> project of about 410,000 lines. Sixteen cards (15 steps and the guard) with 432 type changes, 121 of them interfaces. The mean compiled backend lines fall to 454,199 (12 %); including tests the mean falls to 928,408 with the AGT-4750 test projects (10 %) or to 852,345 with test projects that follow the layers (18 %). The hubs that cause most rebuilds stay in the large project.</p>
       </article>
       <article class="variant">
         <h3>C · Layered core</h3>
-        <p>B plus Git, Security, Cli, Tasks and Pipeline as projects, cut from the bottom up, leaving Runner in <code>AgentStudio.Features</code>. Twenty-three cards with 1,118 type changes and 370 interfaces; the Tasks step alone is extra large. The mean compiled backend lines fall to 330,243 (36 %), and to 664,617 including mirrored tests (36 %).</p>
+        <p>B plus Git, Security, Cli, Tasks and Pipeline as projects, cut from the bottom up, leaving Runner in <code>AgentStudio.Features</code>. Twenty-three cut cards with 1,118 type changes and 370 interfaces, plus one card for the test references; the Tasks step alone is extra large. The mean compiled backend lines fall to 330,243 (36 %); including tests the mean falls to 804,452 with the AGT-4750 test projects (22 %) or to 664,617 with test projects that follow the layers (36 %).</p>
       </article>
       <article class="variant">
         <h3>D · One contracts project</h3>
@@ -633,10 +970,10 @@
     </div>
   </section>
 
-  <section id="recommendation" data-concept-section="recommendation">
+  <section id="recommendation" data-concept-section="recommendation" data-document-section="recommendation">
     <h2>Recommendation</h2>
     <div class="callout" data-tone="accent">
-      <p><strong>Choose C, the layered core, in two tracks.</strong> Start with the dependency guard, Shared and the Host; then run the core track (Platform, Git, Security, Cli, Tasks, Pipeline) and let the consumer track follow or run in between, since it only needs the Host step. Before the extra-large Tasks step, remeasure and confirm the gain. Pair the plan with the test split so that test projects mirror the target projects; without it the backend split saves 18 % of compiled lines instead of 36 %.</p>
+      <p><strong>Choose C, the layered core, in two tracks.</strong> Start with the dependency guard, Shared and the Host; then run the core track (Platform, Git, Security, Cli, Tasks, Pipeline) and let the consumer track follow or run in between, since it only needs the Host step. Before the extra-large Tasks step, remeasure and confirm the gain. Pair the plan with the AGT-4750 test projects: once the core projects exist, move the test areas above AgentStudio.Features out of the lower test projects and give each test project only the production references of its layer. With the shared references of the AGT-4750 plan the whole plan saves 22 % of all compiled lines; test projects that follow the layers bound the saving at 36 %.</p>
     </div>
     <p>C carries most of the gain where the changes are: the core track alone takes the mean from 515,623 to 340,846 compiled backend lines, while the nine consumer cards together save another 10,603 lines per change. C can stop after any step with a consistent layout: if the checkpoint before the Tasks cards shows less gain than measured here, stopping after the Cli step leaves 421,022 lines per change, against 454,199 for B.</p>
 
@@ -716,7 +1053,7 @@
     </figure>
     <div class="table-scroll breakout" role="region" aria-label="Cut plan" tabindex="0"><table><caption>Ordered cut plan. Upward references are type-level references that would point from a lower to a higher project. Moves and interfaces are the planner's fixes; files touched is an estimate. Lines after is the mean compiled backend lines per backend card once the step is done; seconds saved apply the measured compile rate.</caption><thead><tr><th scope="col" class="num">#</th><th scope="col">Step</th><th scope="col" class="num">Upward type refs in files</th><th scope="col" class="num">Down / up / interfaces</th><th scope="col" class="num">Files touched</th><th scope="col" class="num">Internal symbols</th><th scope="col">Effort</th><th scope="col">Risk</th><th scope="col" class="num">Lines after</th><th scope="col" class="num">Seconds saved</th></tr></thead><tbody><tr><th scope="row" class="num">1</th><td>Shared stops referencing features</td><td class="num">26 in 14</td><td class="num">42 / 1 / 2</td><td class="num">24</td><td class="num">44</td><td>M</td><td>low</td><td class="num">499k</td><td class="num">2.5</td></tr><tr><th scope="row" class="num">2</th><td>Host becomes the composition root</td><td class="num">46 in 43</td><td class="num">5 / 0 / 2</td><td class="num">7</td><td class="num">65</td><td>S</td><td>medium</td><td class="num">497k</td><td class="num">0.3</td></tr><tr><th scope="row" class="num">3</th><td>Platform with six leaf areas</td><td class="num">27 in 8</td><td class="num">9 / 4 / 3</td><td class="num">10</td><td class="num">4</td><td>S</td><td>medium</td><td class="num">494k</td><td class="num">0.5</td></tr><tr><th scope="row" class="num">4</th><td>Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</td><td class="num">73 in 14</td><td class="num">34 / 7 / 11</td><td class="num">38</td><td class="num">63</td><td>M</td><td>medium</td><td class="num">488k</td><td class="num">1.0</td></tr><tr><th scope="row" class="num">5</th><td>Platform: Prompts, Secrets, Telemetry</td><td class="num">74 in 16</td><td class="num">36 / 5 / 8</td><td class="num">29</td><td class="num">21</td><td>M</td><td>low</td><td class="num">480k</td><td class="num">1.2</td></tr><tr><th scope="row" class="num">6</th><td>Platform: Diagnostics, QualityStudio, Areas, RegressionRadar</td><td class="num">87 in 18</td><td class="num">27 / 13 / 9</td><td class="num">36</td><td class="num">5</td><td>M</td><td>medium</td><td class="num">475k</td><td class="num">0.7</td></tr><tr><th scope="row" class="num">7</th><td>Git library</td><td class="num">124 in 22</td><td class="num">45 / 3 / 36</td><td class="num">38</td><td class="num">159</td><td>M</td><td>high</td><td class="num">453k</td><td class="num">3.3</td></tr><tr><th scope="row" class="num">8</th><td>Security library</td><td class="num">98 in 26</td><td class="num">47 / 3 / 32</td><td class="num">36</td><td class="num">75</td><td>M</td><td>high</td><td class="num">434k</td><td class="num">2.8</td></tr><tr><th scope="row" class="num">9</th><td>Cli library</td><td class="num">65 in 21</td><td class="num">26 / 7 / 16</td><td class="num">28</td><td class="num">21</td><td>M</td><td>medium</td><td class="num">421k</td><td class="num">2.0</td></tr><tr><th scope="row" class="num">10</th><td>Tasks with Projects and Registry</td><td class="num">807 in 108</td><td class="num">253 / 29 / 139</td><td class="num">225</td><td class="num">210</td><td>XL</td><td>high</td><td class="num">373k</td><td class="num">7.1</td></tr><tr><th scope="row" class="num">11</th><td>Pipeline with Review</td><td class="num">136 in 62</td><td class="num">49 / 9 / 40</td><td class="num">74</td><td class="num">135</td><td>L</td><td>high</td><td class="num">341k</td><td class="num">4.9</td></tr><tr><th scope="row" class="num">12</th><td>Drift</td><td class="num">1 in 1</td><td class="num">0 / 0 / 1</td><td class="num">1</td><td class="num">0</td><td>S</td><td>low</td><td class="num">340k</td><td class="num">0.1</td></tr><tr><th scope="row" class="num">13</th><td>Supervisor</td><td class="num">2 in 2</td><td class="num">1 / 0 / 1</td><td class="num">2</td><td class="num">0</td><td>S</td><td>low</td><td class="num">340k</td><td class="num">0.0</td></tr><tr><th scope="row" class="num">14</th><td>Watcher</td><td class="num">22 in 11</td><td class="num">9 / 1 / 11</td><td class="num">12</td><td class="num">49</td><td>S</td><td>medium</td><td class="num">339k</td><td class="num">0.1</td></tr><tr><th scope="row" class="num">15</th><td>Apps with ten unreferenced consumers</td><td class="num">7 in 1</td><td class="num">6 / 0 / 5</td><td class="num">3</td><td class="num">0</td><td>S</td><td>medium</td><td class="num">338k</td><td class="num">0.2</td></tr><tr><th scope="row" class="num">16</th><td>Apps: six more consumers</td><td class="num">23 in 10</td><td class="num">4 / 0 / 16</td><td class="num">12</td><td class="num">3</td><td>S</td><td>medium</td><td class="num">336k</td><td class="num">0.3</td></tr><tr><th scope="row" class="num">17</th><td>Analysis</td><td class="num">11 in 7</td><td class="num">0 / 0 / 3</td><td class="num">7</td><td class="num">0</td><td>S</td><td>low</td><td class="num">335k</td><td class="num">0.2</td></tr><tr><th scope="row" class="num">18</th><td>Dispatch</td><td class="num">6 in 3</td><td class="num">2 / 0 / 2</td><td class="num">4</td><td class="num">2</td><td>S</td><td>medium</td><td class="num">334k</td><td class="num">0.1</td></tr><tr><th scope="row" class="num">19</th><td>Orchestrator</td><td class="num">37 in 4</td><td class="num">16 / 0 / 10</td><td class="num">10</td><td class="num">5</td><td>M</td><td>low</td><td class="num">334k</td><td class="num">0.0</td></tr><tr><th scope="row" class="num">20</th><td>Personas</td><td class="num">122 in 20</td><td class="num">55 / 0 / 23</td><td class="num">36</td><td class="num">51</td><td>M</td><td>medium</td><td class="num">330k</td><td class="num">0.5</td></tr></tbody></table></div>
     <p>Effort: S up to 25 type changes and 40 files, M up to 90 and 140, L up to 250 and 400, XL above. Risk is high with more than 30 interfaces or 200 type changes, and medium with more than 10 interfaces or code that reads its own assembly. The planner is mechanical: it proves that each step can be done at the stated size, and a card may choose another fix per reference that keeps the layer rule. It never deletes code; where a listed reference turns out to be dead, the card deletes it instead of moving it. Internal symbols counts the internal members that a new boundary separates from their users; they become public or stay internal with <code>InternalsVisibleTo</code> for the Host and the tests.</p>
-    <div class="table-scroll breakout" role="region" aria-label="Recompile model" tabindex="0"><table><caption>Recompile model per step for the 634 backend cards of the window. Test columns add backend.Tests and runner.Tests, once as one project each referencing everything (as today) and once split along the target projects.</caption><thead><tr><th scope="col" class="num">#</th><th scope="col">After step</th><th scope="col" class="num">Mean backend lines</th><th scope="col" class="num">Median</th><th scope="col" class="num">Mean seconds</th><th scope="col" class="num">Mean with tests as today</th><th scope="col" class="num">Mean with tests mirrored</th></tr></thead><tbody><tr><th scope="row" class="num">0</th><td>Today</td><td class="num">515,623</td><td class="num">515,623</td><td class="num">77.0</td><td class="num">1,033,887</td><td class="num">953,543</td></tr><tr><th scope="row" class="num">1</th><td>Shared stops referencing features</td><td class="num">499,197</td><td class="num">496,409</td><td class="num">74.5</td><td class="num">1,017,462</td><td class="num">934,133</td></tr><tr><th scope="row" class="num">2</th><td>Host becomes the composition root</td><td class="num">497,002</td><td class="num">496,409</td><td class="num">74.2</td><td class="num">1,015,267</td><td class="num">915,777</td></tr><tr><th scope="row" class="num">3</th><td>Platform with six leaf areas</td><td class="num">493,970</td><td class="num">492,888</td><td class="num">73.7</td><td class="num">1,012,234</td><td class="num">912,114</td></tr><tr><th scope="row" class="num">4</th><td>Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</td><td class="num">487,545</td><td class="num">484,901</td><td class="num">72.8</td><td class="num">1,005,810</td><td class="num">904,316</td></tr><tr><th scope="row" class="num">5</th><td>Platform: Prompts, Secrets, Telemetry</td><td class="num">479,569</td><td class="num">474,695</td><td class="num">71.6</td><td class="num">997,834</td><td class="num">894,555</td></tr><tr><th scope="row" class="num">6</th><td>Platform: Diagnostics, QualityStudio, Areas, RegressionRadar</td><td class="num">474,864</td><td class="num">469,268</td><td class="num">70.9</td><td class="num">993,128</td><td class="num">888,138</td></tr><tr><th scope="row" class="num">7</th><td>Git library</td><td class="num">452,849</td><td class="num">439,188</td><td class="num">67.6</td><td class="num">971,114</td><td class="num">863,437</td></tr><tr><th scope="row" class="num">8</th><td>Security library</td><td class="num">434,338</td><td class="num">418,045</td><td class="num">64.8</td><td class="num">952,603</td><td class="num">836,562</td></tr><tr><th scope="row" class="num">9</th><td>Cli library</td><td class="num">421,022</td><td class="num">398,511</td><td class="num">62.8</td><td class="num">939,286</td><td class="num">813,981</td></tr><tr><th scope="row" class="num">10</th><td>Tasks with Projects and Registry</td><td class="num">373,357</td><td class="num">398,511</td><td class="num">55.7</td><td class="num">891,622</td><td class="num">746,177</td></tr><tr><th scope="row" class="num">11</th><td>Pipeline with Review</td><td class="num">340,846</td><td class="num">338,237</td><td class="num">50.9</td><td class="num">859,110</td><td class="num">683,170</td></tr><tr><th scope="row" class="num">12</th><td>Drift</td><td class="num">340,396</td><td class="num">337,835</td><td class="num">50.8</td><td class="num">858,661</td><td class="num">682,450</td></tr><tr><th scope="row" class="num">13</th><td>Supervisor</td><td class="num">340,150</td><td class="num">337,835</td><td class="num">50.8</td><td class="num">858,414</td><td class="num">681,901</td></tr><tr><th scope="row" class="num">14</th><td>Watcher</td><td class="num">339,448</td><td class="num">337,835</td><td class="num">50.7</td><td class="num">857,713</td><td class="num">680,359</td></tr><tr><th scope="row" class="num">15</th><td>Apps with ten unreferenced consumers</td><td class="num">338,029</td><td class="num">337,835</td><td class="num">50.5</td><td class="num">856,294</td><td class="num">677,785</td></tr><tr><th scope="row" class="num">16</th><td>Apps: six more consumers</td><td class="num">336,277</td><td class="num">337,835</td><td class="num">50.2</td><td class="num">854,542</td><td class="num">674,505</td></tr><tr><th scope="row" class="num">17</th><td>Analysis</td><td class="num">334,660</td><td class="num">334,172</td><td class="num">50.0</td><td class="num">852,924</td><td class="num">672,771</td></tr><tr><th scope="row" class="num">18</th><td>Dispatch</td><td class="num">333,837</td><td class="num">334,172</td><td class="num">49.8</td><td class="num">852,101</td><td class="num">671,204</td></tr><tr><th scope="row" class="num">19</th><td>Orchestrator</td><td class="num">333,676</td><td class="num">334,172</td><td class="num">49.8</td><td class="num">851,940</td><td class="num">670,961</td></tr><tr><th scope="row" class="num">20</th><td>Personas</td><td class="num">330,243</td><td class="num">334,172</td><td class="num">49.3</td><td class="num">848,507</td><td class="num">664,617</td></tr></tbody></table></div>
+    <div class="table-scroll breakout" id="recompile-model" role="region" aria-label="Recompile model" tabindex="0"><table><caption>Recompile model per step for the 634 backend cards of the window. Test columns add backend.Tests and runner.Tests: as one project each referencing everything (as today), with backend.Tests split into the eleven AGT-4750 projects that share references to the whole backend, and split along the target projects with each test project referencing what its files use (mirrored).</caption><thead><tr><th scope="col" class="num">#</th><th scope="col">After step</th><th scope="col" class="num">Mean backend lines</th><th scope="col" class="num">Median</th><th scope="col" class="num">Mean seconds</th><th scope="col" class="num">Mean with tests as today</th><th scope="col" class="num">Mean with AGT-4750 test projects</th><th scope="col" class="num">Mean with tests mirrored</th></tr></thead><tbody><tr><th scope="row" class="num">0</th><td>Today</td><td class="num">515,623</td><td class="num">515,623</td><td class="num">77.0</td><td class="num">1,033,887</td><td class="num">989,832</td><td class="num">953,543</td></tr><tr><th scope="row" class="num">1</th><td>Shared stops referencing features</td><td class="num">499,197</td><td class="num">496,409</td><td class="num">74.5</td><td class="num">1,017,462</td><td class="num">973,407</td><td class="num">934,133</td></tr><tr><th scope="row" class="num">2</th><td>Host becomes the composition root</td><td class="num">497,002</td><td class="num">496,409</td><td class="num">74.2</td><td class="num">1,015,267</td><td class="num">971,212</td><td class="num">915,777</td></tr><tr><th scope="row" class="num">3</th><td>Platform with six leaf areas</td><td class="num">493,970</td><td class="num">492,888</td><td class="num">73.7</td><td class="num">1,012,234</td><td class="num">968,179</td><td class="num">912,114</td></tr><tr><th scope="row" class="num">4</th><td>Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</td><td class="num">487,545</td><td class="num">484,901</td><td class="num">72.8</td><td class="num">1,005,810</td><td class="num">961,755</td><td class="num">904,316</td></tr><tr><th scope="row" class="num">5</th><td>Platform: Prompts, Secrets, Telemetry</td><td class="num">479,569</td><td class="num">474,695</td><td class="num">71.6</td><td class="num">997,834</td><td class="num">953,779</td><td class="num">894,555</td></tr><tr><th scope="row" class="num">6</th><td>Platform: Diagnostics, QualityStudio, Areas, RegressionRadar</td><td class="num">474,864</td><td class="num">469,268</td><td class="num">70.9</td><td class="num">993,128</td><td class="num">949,073</td><td class="num">888,138</td></tr><tr><th scope="row" class="num">7</th><td>Git library</td><td class="num">452,849</td><td class="num">439,188</td><td class="num">67.6</td><td class="num">971,114</td><td class="num">927,059</td><td class="num">863,437</td></tr><tr><th scope="row" class="num">8</th><td>Security library</td><td class="num">434,338</td><td class="num">418,045</td><td class="num">64.8</td><td class="num">952,603</td><td class="num">908,548</td><td class="num">836,562</td></tr><tr><th scope="row" class="num">9</th><td>Cli library</td><td class="num">421,022</td><td class="num">398,511</td><td class="num">62.8</td><td class="num">939,286</td><td class="num">895,231</td><td class="num">813,981</td></tr><tr><th scope="row" class="num">10</th><td>Tasks with Projects and Registry</td><td class="num">373,357</td><td class="num">398,511</td><td class="num">55.7</td><td class="num">891,622</td><td class="num">847,567</td><td class="num">746,177</td></tr><tr><th scope="row" class="num">11</th><td>Pipeline with Review</td><td class="num">340,846</td><td class="num">338,237</td><td class="num">50.9</td><td class="num">859,110</td><td class="num">815,055</td><td class="num">683,170</td></tr><tr><th scope="row" class="num">12</th><td>Drift</td><td class="num">340,396</td><td class="num">337,835</td><td class="num">50.8</td><td class="num">858,661</td><td class="num">814,606</td><td class="num">682,450</td></tr><tr><th scope="row" class="num">13</th><td>Supervisor</td><td class="num">340,150</td><td class="num">337,835</td><td class="num">50.8</td><td class="num">858,414</td><td class="num">814,359</td><td class="num">681,901</td></tr><tr><th scope="row" class="num">14</th><td>Watcher</td><td class="num">339,448</td><td class="num">337,835</td><td class="num">50.7</td><td class="num">857,713</td><td class="num">813,658</td><td class="num">680,359</td></tr><tr><th scope="row" class="num">15</th><td>Apps with ten unreferenced consumers</td><td class="num">338,029</td><td class="num">337,835</td><td class="num">50.5</td><td class="num">856,294</td><td class="num">812,239</td><td class="num">677,785</td></tr><tr><th scope="row" class="num">16</th><td>Apps: six more consumers</td><td class="num">336,277</td><td class="num">337,835</td><td class="num">50.2</td><td class="num">854,542</td><td class="num">810,487</td><td class="num">674,505</td></tr><tr><th scope="row" class="num">17</th><td>Analysis</td><td class="num">334,660</td><td class="num">334,172</td><td class="num">50.0</td><td class="num">852,924</td><td class="num">808,869</td><td class="num">672,771</td></tr><tr><th scope="row" class="num">18</th><td>Dispatch</td><td class="num">333,837</td><td class="num">334,172</td><td class="num">49.8</td><td class="num">852,101</td><td class="num">808,046</td><td class="num">671,204</td></tr><tr><th scope="row" class="num">19</th><td>Orchestrator</td><td class="num">333,676</td><td class="num">334,172</td><td class="num">49.8</td><td class="num">851,940</td><td class="num">807,885</td><td class="num">670,961</td></tr><tr><th scope="row" class="num">20</th><td>Personas</td><td class="num">330,243</td><td class="num">334,172</td><td class="num">49.3</td><td class="num">848,507</td><td class="num">804,452</td><td class="num">664,617</td></tr></tbody></table></div>
 
     <h3 id="loose-areas">Loose areas</h3>
     <p>The 42 areas outside the rough 16-area core hold 86,210 lines (the rough count: 41 areas, about 91,000 lines). Nineteen are libraries the core uses and go below the features into Platform; 23 are consumers and go above the features. 37 are small extractions, four medium (Secrets, Telemetry, QualityStudio, Orchestrator) and one large: Personas, because Magazine, Dispatch, Security and Operator use 56 of its types. Each consumer saves little compile time on its own, at most about 6,300 lines per change, because the core changes far more often; their value is a smaller feature project and enforced boundaries. The table ranks by gain per change effort; the plan groups the small areas into the Platform and Apps steps.</p>
@@ -826,14 +1163,17 @@
     &lt;ProjectReference Include="$(MSBuildThisFileDirectory)../tools/SilentCatchAnalyzer/SilentCatchAnalyzer.csproj"
                       OutputItemType="Analyzer" ReferenceOutputAssembly="false" /&gt;
     &lt;InternalsVisibleTo Include="OrchestratorApi" /&gt;
-    &lt;InternalsVisibleTo Include="OrchestratorApi.Tests" /&gt;
     &lt;InternalsVisibleTo Include="OrchestratorApi.Isolated.Tests" /&gt;
+    &lt;!-- backend.Tests before the AGT-4750 move, and its eleven projects after it --&gt;
+    &lt;InternalsVisibleTo Include="OrchestratorApi.Tests" /&gt;
+    &lt;BackendTestProject Include="Pipeline;Gates;Runner;Orchestration;Tasks;Projects;Operations;Agents;Cross;Guards;Support" /&gt;
+    &lt;InternalsVisibleTo Include="@(BackendTestProject->'OrchestratorApi.%(Identity).Tests')" /&gt;
     &lt;Using Include="Microsoft.Extensions.Logging" /&gt;
     &lt;Using Include="Microsoft.Extensions.Configuration" /&gt;
     &lt;Using Include="AgentStudio.Shared" /&gt;
   &lt;/ItemGroup&gt;
 &lt;/Project&gt;</code></pre>
-    <p>The props file imports the repository props, so the version check and the vulnerable-package rule keep applying. The root <code>Directory.Build.targets</code> is found above <code>backend/</code> as before. Each project lists the global usings of the namespaces it may see, which are those of the projects it references; a guard test compares the list with the project references. Package references stay in the projects that use them (Markdig, AngleSharp, Sqlite, Porta.Pty and the CodingAgentRunner and TokenEconomy pins), each with its lock file. The test split uses the same pattern for its own folder.</p>
+    <p>The props file imports the repository props, so the version check and the vulnerable-package rule keep applying. The root <code>Directory.Build.targets</code> is found above <code>backend/</code> as before. Each project lists the global usings of the namespaces it may see, which are those of the projects it references; a guard test compares the list with the project references. Package references stay in the projects that use them (Markdig, AngleSharp, Sqlite, Porta.Pty and the CodingAgentRunner and TokenEconomy pins), each with its lock file. The AGT-4750 test split uses the same pattern for its own folder: <code>backend.Tests/Directory.Build.props</code>, written from <code>tools/dependency-map/templates/backend-tests.props.template</code>, holds the production references of every test project. Its move script, <code>scripts/split-backend-tests.py</code>, replaces the friend assembly <code>OrchestratorApi.Tests</code> only in <code>.csproj</code> files. This props file therefore lists the old name and the eleven planned names itself and works before and after the move; the old name goes once the move has run.</p>
     <p>What changes for the Host:</p>
     <ul>
       <li><code>backend/OrchestratorApi.csproj</code> keeps its path and the assembly name <code>OrchestratorApi</code>, so <code>api.sh</code>, the Dockerfile entry point, the release promotion check for <code>OrchestratorApi.dll</code> and the process-name watchdogs stay valid. It compiles only <code>Host/**</code> and the root files and references every backend project.</li>
@@ -854,13 +1194,13 @@
     </ul>
 
     <h3 id="cards">Follow-up cards</h3>
-    <p>The cards in delivery order, one cut or one extraction each. The consumer cards depend only on the Host step and can run between core cards. Their prompts and acceptance criteria are in <code>workbench.json</code>.</p>
-    <ol class="card-list"><li><b>Ratchet the backend layer references</b> <span class="dim">(guard; after: none)</span>. A new reference from a lower planned project to a higher one fails the check with the file, line and symbol.</li><li><b>Shared stops referencing features; AgentStudio.Shared</b> <span class="dim">(shared; after: guard)</span>. AgentStudio.Shared builds alone and references no backend project; the backend and all test projects build.</li><li><b>Host becomes the composition root</b> <span class="dim">(host; after: shared)</span>. OrchestratorApi contains only the Host files and starts, serves the frontend and runs the host tests unchanged.</li><li><b>Platform project with the leaf infrastructure areas</b> <span class="dim">(platform; after: host)</span>. AgentStudio.Platform references only AgentStudio.Shared and builds alone.</li><li><b>Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</b> <span class="dim">(platform-services; after: platform)</span>. The six areas compile in AgentStudio.Platform without any reference to AgentStudio.Features.</li><li><b>Platform: Prompts, Secrets, Telemetry</b> <span class="dim">(platform-prompts-secrets; after: platform-services)</span>. Prompts, Secrets and Telemetry compile in AgentStudio.Platform without references to AgentStudio.Features.</li><li><b>Platform: Diagnostics, QualityStudio, Areas, RegressionRadar</b> <span class="dim">(platform-diagnostics; after: platform-prompts-secrets)</span>. The four areas compile in AgentStudio.Platform without references to AgentStudio.Features.</li><li><b>Git stops referencing Tasks, Pipeline and Runner; AgentStudio.Git</b> <span class="dim">(core-git; after: platform-diagnostics)</span>. AgentStudio.Git references only Shared and Platform and builds alone.</li><li><b>Security below the features; AgentStudio.Security</b> <span class="dim">(core-security; after: core-git)</span>. AgentStudio.Security references only lower projects and builds alone.</li><li><b>Cli below the features; AgentStudio.Cli</b> <span class="dim">(core-cli; after: core-security)</span>. AgentStudio.Cli references only lower projects and builds alone.</li><li><b>Tasks stops referencing Runner</b> <span class="dim">(tasks-runner-cut; after: core-cli)</span>. No type in Tasks, Projects or Registry references a Runner type, measured by the dependency map.</li><li><b>Tasks stops referencing Pipeline</b> <span class="dim">(tasks-pipeline-cut; after: tasks-runner-cut)</span>. No type in Tasks, Projects or Registry references a Pipeline or Review type, measured by the dependency map.</li><li><b>AgentStudio.Tasks with Projects and Registry</b> <span class="dim">(core-tasks; after: tasks-pipeline-cut)</span>. AgentStudio.Tasks references only Shared, Platform, Git, Security and Cli and builds alone.</li><li><b>Pipeline stops referencing Runner; AgentStudio.Pipeline</b> <span class="dim">(core-pipeline; after: core-tasks)</span>. AgentStudio.Pipeline references only lower projects and builds alone; the runner still compiles its linked files.</li><li><b>Drift as its own project above the features</b> <span class="dim">(consumer-drift; after: host)</span>. AgentStudio.Drift is referenced only by the Host and builds alone.</li><li><b>Supervisor as its own project above the features</b> <span class="dim">(consumer-supervisor; after: host)</span>. AgentStudio.Supervisor is referenced only by the Host and builds alone.</li><li><b>Watcher as its own project above the features</b> <span class="dim">(consumer-watcher; after: host)</span>. AgentStudio.Watcher is referenced only by the Host and builds alone.</li><li><b>Apps project with the consumers nothing else uses</b> <span class="dim">(apps; after: host)</span>. AgentStudio.Apps is referenced only by the Host and builds alone.</li><li><b>Apps: Tags, Publishing, ProjectChat, Readiness, GitHubApp, Projection</b> <span class="dim">(apps-rest; after: apps)</span>. The six areas compile in AgentStudio.Apps without being referenced by lower projects.</li><li><b>Analysis as its own project above the features</b> <span class="dim">(consumer-analysis; after: host)</span>. AgentStudio.Analysis is referenced only by the Host and builds alone.</li><li><b>Dispatch as its own project above the features</b> <span class="dim">(consumer-dispatch; after: host)</span>. AgentStudio.Dispatch is referenced only by the Host and builds alone.</li><li><b>Orchestrator as its own project above the features</b> <span class="dim">(consumer-orchestrator; after: host)</span>. AgentStudio.Orchestrator is referenced only by the Host and builds alone.</li><li><b>Personas as its own project above the features</b> <span class="dim">(consumer-personas; after: host)</span>. AgentStudio.Personas is referenced only by the Host and builds alone.</li></ol>
+    <p>The cards in delivery order, one cut, one extraction or the test references each. The consumer cards depend only on the Host step and can run between core cards. Their prompts and acceptance criteria are in <code>workbench.json</code>.</p>
+    <ol class="card-list"><li><b>Ratchet the backend layer references</b> <span class="dim">(guard; after: none)</span>. A new reference from a lower planned project to a higher one fails the check with the file, line and symbol.</li><li><b>Shared stops referencing features; AgentStudio.Shared</b> <span class="dim">(shared; after: guard)</span>. AgentStudio.Shared builds alone and references no backend project; the backend and all test projects build.</li><li><b>Host becomes the composition root</b> <span class="dim">(host; after: shared)</span>. OrchestratorApi contains only the Host files and starts, serves the frontend and runs the host tests unchanged.</li><li><b>Platform project with the leaf infrastructure areas</b> <span class="dim">(platform; after: host)</span>. AgentStudio.Platform references only AgentStudio.Shared and builds alone.</li><li><b>Platform: AdHoc, TaskAccess, Quota, TestRuns, Clients, Bus</b> <span class="dim">(platform-services; after: platform)</span>. The six areas compile in AgentStudio.Platform without any reference to AgentStudio.Features.</li><li><b>Platform: Prompts, Secrets, Telemetry</b> <span class="dim">(platform-prompts-secrets; after: platform-services)</span>. Prompts, Secrets and Telemetry compile in AgentStudio.Platform without references to AgentStudio.Features.</li><li><b>Platform: Diagnostics, QualityStudio, Areas, RegressionRadar</b> <span class="dim">(platform-diagnostics; after: platform-prompts-secrets)</span>. The four areas compile in AgentStudio.Platform without references to AgentStudio.Features.</li><li><b>Git stops referencing Tasks, Pipeline and Runner; AgentStudio.Git</b> <span class="dim">(core-git; after: platform-diagnostics)</span>. AgentStudio.Git references only Shared and Platform and builds alone.</li><li><b>Security below the features; AgentStudio.Security</b> <span class="dim">(core-security; after: core-git)</span>. AgentStudio.Security references only lower projects and builds alone.</li><li><b>Cli below the features; AgentStudio.Cli</b> <span class="dim">(core-cli; after: core-security)</span>. AgentStudio.Cli references only lower projects and builds alone.</li><li><b>Tasks stops referencing Runner</b> <span class="dim">(tasks-runner-cut; after: core-cli)</span>. No type in Tasks, Projects or Registry references a Runner type, measured by the dependency map.</li><li><b>Tasks stops referencing Pipeline</b> <span class="dim">(tasks-pipeline-cut; after: tasks-runner-cut)</span>. No type in Tasks, Projects or Registry references a Pipeline or Review type, measured by the dependency map.</li><li><b>AgentStudio.Tasks with Projects and Registry</b> <span class="dim">(core-tasks; after: tasks-pipeline-cut)</span>. AgentStudio.Tasks references only Shared, Platform, Git, Security and Cli and builds alone.</li><li><b>Pipeline stops referencing Runner; AgentStudio.Pipeline</b> <span class="dim">(core-pipeline; after: core-tasks)</span>. AgentStudio.Pipeline references only lower projects and builds alone; the runner still compiles its linked files.</li><li><b>Backend test projects reference only their layer</b> <span class="dim">(tests-layers; after: core-pipeline)</span>. Each AGT-4750 test project below AgentStudio.Features references only the target projects its files use, and the recompile model with those references stays below the 815,055 lines per backend card of shared references after the Pipeline step.</li><li><b>Drift as its own project above the features</b> <span class="dim">(consumer-drift; after: host)</span>. AgentStudio.Drift is referenced only by the Host and builds alone.</li><li><b>Supervisor as its own project above the features</b> <span class="dim">(consumer-supervisor; after: host)</span>. AgentStudio.Supervisor is referenced only by the Host and builds alone.</li><li><b>Watcher as its own project above the features</b> <span class="dim">(consumer-watcher; after: host)</span>. AgentStudio.Watcher is referenced only by the Host and builds alone.</li><li><b>Apps project with the consumers nothing else uses</b> <span class="dim">(apps; after: host)</span>. AgentStudio.Apps is referenced only by the Host and builds alone.</li><li><b>Apps: Tags, Publishing, ProjectChat, Readiness, GitHubApp, Projection</b> <span class="dim">(apps-rest; after: apps)</span>. The six areas compile in AgentStudio.Apps without being referenced by lower projects.</li><li><b>Analysis as its own project above the features</b> <span class="dim">(consumer-analysis; after: host)</span>. AgentStudio.Analysis is referenced only by the Host and builds alone.</li><li><b>Dispatch as its own project above the features</b> <span class="dim">(consumer-dispatch; after: host)</span>. AgentStudio.Dispatch is referenced only by the Host and builds alone.</li><li><b>Orchestrator as its own project above the features</b> <span class="dim">(consumer-orchestrator; after: host)</span>. AgentStudio.Orchestrator is referenced only by the Host and builds alone.</li><li><b>Personas as its own project above the features</b> <span class="dim">(consumer-personas; after: host)</span>. AgentStudio.Personas is referenced only by the Host and builds alone.</li></ol>
   </section>
 
-  <section id="evidence" data-concept-section="evidence">
+  <section id="evidence" data-concept-section="evidence" data-document-section="evidence">
     <h2>Evidence</h2>
-    <p>Observed items are measurements on develop <code>2bc014b29d</code> on 6 December 2026. Inferred items are model results built on them. Proposed items are design choices of this Dossier.</p>
+    <p>Observed items are measurements on develop <code>2bc014b29d</code> on 6 December 2026; the re-check items read develop <code>bd7222515b</code> and the AGT-4750 plan on 8 December 2026. Inferred items are model results built on them. Proposed items are design choices of this Dossier.</p>
     <div class="evidence-list">
       <a class="evidence" href="data/summary.json"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Semantic measurement</b><small>884,178 names bound with 0 compiler errors; 87,937 references between 59 areas in 690 pairs. Data: summary.json, areas.csv, edges.csv, edge-types.csv.</small></span></a>
       <a class="evidence" href="data/cycles.json"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Cycles at seven thresholds</b><small>58, 48, 37, 20, 8, 4 and 3 areas at 1, 2, 3, 5, 10, 20 and 30 files.</small></span></a>
@@ -869,7 +1209,10 @@
       <a class="evidence" href="data/test-usage.csv"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Test project usage</b><small>backend.Tests and runner.Tests compiled against the backend with 0 errors; per-area file and reference counts.</small></span></a>
       <a class="evidence" href="data/summary.json"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Compile time</b><small>One Csc run of backend/OrchestratorApi.csproj took 77.0 s (80 s wall) on the coding host at load 18 to 26. The seconds in this Dossier scale that rate by compiled lines.</small></span></a>
       <a class="evidence" href="data/rough-vs-measured.csv"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Rough count reproduced</b><small>Name matching on the same commit gives the rough numbers; the compiler numbers differ for the reasons in the comparison.</small></span></a>
+      <a class="evidence" href="data/recheck/summary.json"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Re-check on develop</b><small>bd7222515b against 2bc014b29d without a build: +2.0 % lines, the same 59 areas, 36 of 36 Shared rows and 1,139 of 1,139 planned types present. Data: drift.csv, shared-to-feature.csv, actions.csv, paths.csv.</small></span></a>
+      <a class="evidence" href="data/recheck/test-projects.csv"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>AGT-4750 test projects</b><small>The reviewed plan's placements of 1,522 files in eleven projects, mapped onto the target projects of this plan.</small></span></a>
       <a class="evidence" href="data/recompile-model.csv"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>Recompile model</b><small>Projects touched by each card plus dependents of projects with declaration changes, before and after each step; with and without test projects.</small></span></a>
+      <a class="evidence" href="data/recheck/test-recompile.csv"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>Recompile model with the AGT-4750 projects</b><small>103 cards change tests but no declaration; with the planned projects 75 of them rebuild only some, which lowers the mean by 44,055 lines per card at every step.</small></span></a>
       <a class="evidence" href="data/cut-plan-actions.csv"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>Cut sizes</b><small>Type-level planner: 1,118 type changes over 20 steps, listed per type with owner, kind, lines, from and to project.</small></span></a>
       <a class="evidence" href="data/loose-areas.csv"><span class="evidence-class" data-evidence-class="inferred">Inferred</span><span><b>Extraction order</b><small>Each of the 42 loose areas measured alone from the state after the Host step.</small></span></a>
       <a class="evidence" href="#layout"><span class="evidence-class" data-evidence-class="proposed">Proposed</span><span><b>Target layout</b><small>17 projects, backend/Directory.Build.props, Host as composition root with module registration.</small></span></a>
@@ -877,58 +1220,52 @@
     <p>Limits. The card change sets come from integrated diffs, so builds during a coding run are approximated by the card's final change. The declaration-change heuristic reads diff lines and can count a reformatted signature as a change. Seconds are proportional estimates from one compile; projects compile in parallel where the graph allows, which the line totals do not show. Builds per card were not available, so gains are stated per build.</p>
   </section>
 
-  <section id="open-decisions" data-concept-section="open-decisions">
+  <section id="open-decisions" data-concept-section="open-decisions" data-document-section="open-decisions">
     <h2>Open decisions</h2>
-    <div class="decision" id="decision-composition-root">
-      <h3>Composition root</h3>
-      <ol type="A">
-        <li><b>Thin Host.</b> OrchestratorApi keeps only the Host files and references every project; consumer projects can sit above the features.</li>
-        <li><b>Host inside the residual project.</b> Only libraries can leave, below the residual project; consumers stay until the core is split.</li>
-      </ol>
+    <div class="decision" data-decision-id="composition-root" data-decision-kind="single" data-decision-label="Composition root">
+      <h3>D1 &middot; Does the Host become a thin project above all feature projects?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; Thin Host (recommended)"><input type="radio" name="composition-root" value="option-a" checked><span><b>A &middot; Thin Host</b> <span class="badge accent">Recommended</span><span class="d">OrchestratorApi keeps only the Host files and references every project; consumer projects can sit above the features.</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; Host inside the residual project"><input type="radio" name="composition-root" value="option-b"><span><b>B &middot; Host inside the residual project</b><span class="d">Only libraries can leave, below the residual project; consumers stay until the core is split.</span></span></label>
       <p>Recommended: A. It costs one small card and unlocks the whole consumer track.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
     </div>
-    <div class="decision" id="decision-depth">
-      <h3>Core split depth</h3>
-      <p>The options are the alternatives of the same letter.</p>
-      <ul>
-        <li><b>C · Layered core.</b> All steps, with a remeasurement before the Tasks cards.</li>
-        <li><b>B · Peel the edges.</b> Skip the core steps, or stop after the Cli step.</li>
-        <li><b>A · Guard only.</b></li>
-      </ul>
+    <div class="decision" data-decision-id="depth" data-decision-kind="single" data-decision-label="Core split depth">
+      <h3>D2 &middot; How far does the core split go?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; Guard only"><input type="radio" name="depth" value="option-a"><span><b>A &middot; Guard only</b><span class="d">The dependency guard and no project split; alternative A.</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; Peel the edges"><input type="radio" name="depth" value="option-b"><span><b>B &middot; Peel the edges</b><span class="d">Shared, the Host, Platform and the consumers come out; skip the core steps, or stop after the Cli step. Alternative B.</span></span></label>
+      <label data-option-id="option-c" data-option-label="C &middot; Layered core (recommended)"><input type="radio" name="depth" value="option-c" checked><span><b>C &middot; Layered core</b> <span class="badge accent">Recommended</span><span class="d">All steps, with a remeasurement before the Tasks cards. Alternative C.</span></span></label>
       <p>Recommended: C, with the checkpoint. B is the fallback if the checkpoint shows less gain.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
     </div>
-    <div class="decision" id="decision-moved-types">
-      <h3>Moved types and namespaces</h3>
-      <ol type="A">
-        <li><b>Into the folder of the lowest project that uses them,</b> taking that folder's namespace; Shared receives only types used across many areas.</li>
-        <li><b>Per-area contracts projects</b> (<code>Features/&lt;Area&gt;/Contracts</code>) at the needed layer, keeping the owner's namespace.</li>
-        <li><b>Everything into Shared.</b></li>
-      </ol>
+    <div class="decision" data-decision-id="moved-types" data-decision-kind="single" data-decision-label="Moved types and namespaces">
+      <h3>D3 &middot; Where does a type go when a lower project needs it?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; Lowest using project (recommended)"><input type="radio" name="moved-types" value="option-a" checked><span><b>A &middot; Lowest using project</b> <span class="badge accent">Recommended</span><span class="d">Into the folder of the lowest project that uses it, taking that folder&#39;s namespace; Shared receives only types used across many areas.</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; Per-area contracts projects"><input type="radio" name="moved-types" value="option-b"><span><b>B &middot; Per-area contracts projects</b><span class="d">Contracts projects (<code>Features/&lt;Area&gt;/Contracts</code>) at the needed layer, keeping the owner&#39;s namespace.</span></span></label>
+      <label data-option-id="option-c" data-option-label="C &middot; Everything into Shared"><input type="radio" name="moved-types" value="option-c"><span><b>C &middot; Everything into Shared</b><span class="d">Every type a lower project needs moves into Shared.</span></span></label>
       <p>Recommended: A. It needs no new kind of project and keeps the namespace rule; B doubles the number of core projects, and C makes Shared the most rebuilt project.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
     </div>
-    <div class="decision" id="decision-tests">
-      <h3>Test projects</h3>
-      <ol type="A">
-        <li><b>Mirror the target projects</b> in the test split, and reduce the runner.Tests backend reference to the projects its five files use.</li>
-        <li><b>Keep one backend test project.</b></li>
-      </ol>
-      <p>Recommended: A. With one test project the backend split saves 18 % of compiled lines instead of 36 %. The test split card owns the change.</p>
+    <div class="decision" data-decision-id="tests" data-decision-kind="single" data-decision-label="Test projects">
+      <h3>D4 &middot; How do the test projects follow the backend projects?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; AGT-4750 projects follow the layers (recommended)"><input type="radio" name="tests" value="option-a" checked><span><b>A &middot; AGT-4750 projects follow the layers</b> <span class="badge accent">Recommended</span><span class="d">Keep the eleven AGT-4750 test projects. Once the core projects exist, move the test areas above AgentStudio.Features out of the lower test projects through <code>backend-tests-split.json</code>, give each test project only the production references of its layer, and reduce the runner.Tests backend reference to the projects its five files use. Bound: 36 % fewer compiled lines.</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; Shared references as planned"><input type="radio" name="tests" value="option-b"><span><b>B &middot; Shared references as planned</b><span class="d">Keep the AGT-4750 projects with the whole backend in their shared props: 22 % fewer compiled lines after all steps.</span></span></label>
+      <label data-option-id="option-c" data-option-label="C &middot; Regroup along the target projects"><input type="radio" name="tests" value="option-c"><span><b>C &middot; Regroup along the target projects</b><span class="d">Move all test files once more, one test project per target project: the same bound as A, at the cost of a second move of about 1,500 files.</span></span></label>
+      <p>Recommended: A. Most test files already sit in the project of their layer, so a few area moves in the cut and per-project references close most of the gap between 22 % and 36 %.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
     </div>
-    <div class="decision" id="decision-grouping">
-      <h3>Grouping of small areas</h3>
-      <ol type="A">
-        <li><b>Group:</b> Platform for 19 small libraries, Apps for 16 small consumers, own projects for areas of about 3,000 lines and more.</li>
-        <li><b>One project per area.</b></li>
-      </ol>
+    <div class="decision" data-decision-id="grouping" data-decision-kind="single" data-decision-label="Grouping of small areas">
+      <h3>D5 &middot; Do small areas get their own projects?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; Group (recommended)"><input type="radio" name="grouping" value="option-a" checked><span><b>A &middot; Group</b> <span class="badge accent">Recommended</span><span class="d">Platform for 19 small libraries, Apps for 16 small consumers, own projects for areas of about 3,000 lines and more.</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; One project per area"><input type="radio" name="grouping" value="option-b"><span><b>B &middot; One project per area</b><span class="d">About 60 backend projects.</span></span></label>
       <p>Recommended: A. One project per area would mean about 60 projects and their build overhead for very little compile gain per area.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
     </div>
-    <div class="decision" id="decision-personas">
-      <h3>Personas</h3>
-      <ol type="A">
-        <li><b>Own project, last in the consumer track.</b></li>
-        <li><b>Together with Magazine and Dispatch,</b> which use most of its types.</li>
-      </ol>
+    <div class="decision" data-decision-id="personas" data-decision-kind="single" data-decision-label="Personas">
+      <h3>D6 &middot; How does Personas leave the feature project?</h3>
+      <label data-option-id="option-a" data-option-label="A &middot; Own project, last in the consumer track (recommended)"><input type="radio" name="personas" value="option-a" checked><span><b>A &middot; Own project, last in the consumer track</b> <span class="badge accent">Recommended</span><span class="d">Personas becomes AgentStudio.Personas after the other consumers.</span></span></label>
+      <label data-option-id="option-b" data-option-label="B &middot; Together with Magazine and Dispatch"><input type="radio" name="personas" value="option-b"><span><b>B &middot; Together with Magazine and Dispatch</b><span class="d">They use most of its types.</span></span></label>
       <p>Recommended: A. Magazine is part of the core cycle today and would make the step larger; the Personas card can revisit this with a fresh measurement.</p>
+      <div data-comment="Note (optional)"><textarea placeholder="Note (optional)"></textarea></div>
     </div>
   </section>
   <!-- agent-studio:implementation-section:start -->
@@ -942,5 +1279,122 @@
   </section>
   <!-- agent-studio:implementation-section:end -->
 </main>
+<script data-article-template="v3">
+  // Dossier v3 behaviour. Inline only; it loads nothing and does nothing on a
+  // page without tables, diagrams, or data-ref blocks.
+  (function () {
+    var each = function (list, fn) { Array.prototype.forEach.call(list, fn); };
+
+    // Phone tables read their cell labels from the header row.
+    each(document.querySelectorAll('table'), function (table) {
+      var labels = [];
+      each(table.querySelectorAll('thead tr:last-child th'), function (th) {
+        for (var span = th.colSpan || 1; span > 0; span -= 1) labels.push(th.textContent.trim());
+      });
+      if (!labels.length) return;
+      each(table.querySelectorAll('tbody tr, tfoot tr'), function (row) {
+        var column = 0;
+        each(row.children, function (cell) {
+          if (!cell.hasAttribute('data-label') && labels[column]) cell.setAttribute('data-label', labels[column]);
+          column += cell.colSpan || 1;
+        });
+      });
+    });
+
+    // Diagrams light a hovered or focused node, its edges, and its neighbours.
+    each(document.querySelectorAll('svg.diagram'), function (svg) {
+      var nodes = svg.querySelectorAll('[data-node]');
+      var edges = svg.querySelectorAll('[data-edge]');
+      var clear = function () {
+        svg.removeAttribute('data-focus');
+        each(svg.querySelectorAll('.is-lit'), function (el) { el.classList.remove('is-lit'); });
+      };
+      var light = function (id) {
+        clear();
+        var lit = [id];
+        each(edges, function (edge) {
+          var ends = (edge.getAttribute('data-edge') || '').split(/\s+/);
+          if (ends.indexOf(id) < 0) return;
+          edge.classList.add('is-lit');
+          lit = lit.concat(ends);
+        });
+        each(nodes, function (node) {
+          if (lit.indexOf(node.getAttribute('data-node')) >= 0) node.classList.add('is-lit');
+        });
+        svg.setAttribute('data-focus', id);
+      };
+      each(nodes, function (node) {
+        var id = node.getAttribute('data-node');
+        node.addEventListener('pointerenter', function () { light(id); });
+        node.addEventListener('pointerleave', clear);
+        node.addEventListener('focus', function () { light(id); });
+        node.addEventListener('blur', clear);
+      });
+    });
+
+    // Optional references: select data-ref blocks, copy one reference line.
+    var refs = document.querySelectorAll('[data-ref]');
+    if (!refs.length) return;
+    var prefix = document.body.getAttribute('data-ref-prefix') || 'Regarding';
+    var documentName = document.title.split(' | ')[0];
+    var bar = document.createElement('div');
+    bar.className = 'ref-bar';
+    bar.setAttribute('role', 'region');
+    bar.setAttribute('aria-label', 'Selected references');
+    bar.hidden = true;
+    var text = document.createElement('output');
+    var copy = document.createElement('button');
+    var reset = document.createElement('button');
+    copy.type = reset.type = 'button';
+    copy.textContent = 'Copy';
+    reset.textContent = 'Clear';
+    bar.append(text, copy, reset);
+    document.body.append(bar);
+    var selected = [];
+    var render = function () {
+      bar.hidden = selected.length === 0;
+      text.value = prefix + ' ' + documentName + ': ' + selected.join('; ');
+      copy.textContent = 'Copy';
+    };
+    each(refs, function (block) {
+      var label = block.getAttribute('data-ref');
+      var toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'ref-toggle';
+      toggle.textContent = label.split(' ')[0];
+      toggle.setAttribute('aria-pressed', 'false');
+      toggle.setAttribute('aria-label', 'Select reference ' + label);
+      toggle.addEventListener('click', function () {
+        var on = selected.indexOf(label) < 0;
+        selected = on ? selected.concat([label]) : selected.filter(function (item) { return item !== label; });
+        toggle.setAttribute('aria-pressed', String(on));
+        block.classList.toggle('is-ref-selected', on);
+        render();
+      });
+      block.append(toggle);
+    });
+    var copied = function () { copy.textContent = 'Copied'; };
+    var fallback = function () {
+      var area = document.createElement('textarea');
+      area.value = text.value;
+      document.body.append(area);
+      area.select();
+      var ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      if (ok) copied(); else copy.textContent = 'Select the text to copy';
+    };
+    copy.addEventListener('click', function () {
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text.value).then(copied, fallback);
+      else fallback();
+    });
+    reset.addEventListener('click', function () {
+      selected = [];
+      each(document.querySelectorAll('.ref-toggle'), function (toggle) { toggle.setAttribute('aria-pressed', 'false'); });
+      each(refs, function (block) { block.classList.remove('is-ref-selected'); });
+      render();
+    });
+  })();
+</script>
 </body>
 </html>
