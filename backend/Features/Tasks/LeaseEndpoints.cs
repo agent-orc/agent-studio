@@ -3829,7 +3829,8 @@ public static class LeaseEndpoints
             TaskTitle: task.Title,
             AllowWebAccess: task.AllowWebAccess,
             StatusCommandIntervalSeconds: projectSettings.StatusCommandIntervalSeconds,
-            TaskSummary: task.Summary);
+            TaskSummary: task.Summary,
+            CommitCoAuthor: AgentStudio.TaskServer.Contracts.CommitCoAuthor.Normalize(projectSettings.CommitCoAuthor));
     }
 
     internal static string? BuildModeFraming(
