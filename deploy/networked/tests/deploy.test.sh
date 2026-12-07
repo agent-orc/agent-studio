@@ -57,7 +57,7 @@ case "$action" in
     else
       printf '{"formedBatches":[],"pendingPushes":[],"runningGates":[],"checkedAtUtc":"%s"}\n' "$(date -u +%FT%TZ)"
     fi ;;
-  gate_publish) printf '{"commit":"%s","artifactRef":"/release/gate_worker-%s","workerPath":"/gate/releases/%s/OrchestratorApi.dll"}\n' "$1" "$1" "$1" ;;
+  gate_publish) printf '{"commit":"%s","artifactRef":"/release/gate_worker-%s","release":"%s","workerPath":"/gate/releases/%s/OrchestratorApi.dll"}\n' "$1" "$1" "$1" "$1" ;;
   gate_verify|review_copy) printf '{"sha256":"%s"}\n' "$digest" ;;
   server_switch)
     [[ "$3" == "/gate/releases/$1/OrchestratorApi.dll" ]]
@@ -84,7 +84,10 @@ case "$action" in
       timeout) printf '{"owned":true,"healthy":false,"matched":false}\n' ;;
     esac ;;
   engine_switch) printf '{"switched":true}\n' ;;
-  coding_install) printf '{"installed":true}\n' ;;
+  coding_install) printf '{"installed":true,"releaseId":"coding-%s"}\n' "$2" ;;
+  runtime_catalog)
+    printf '%s\n' "$3" >"$FAKE_LOG.catalog"
+    printf '{"records":[],"pruned":[],"removedArchives":[],"catalogSha256":"%s"}\n' "$digest" ;;
   review_recreate) printf '{"recreated":true}\n' ;;
   recovery_observation)
     printf '{"source":"observed","commit":"%s","checkedAtUtc":"%s","runnerMode":"auto","strategy":"sequential","dispatchRejections":0,"reattachments":["attempt-1"],"firstClaims":["claim-1"],"firstPostMergeReceipt":null}\n' "$1" "$(date -u +%FT%T.%NZ)" ;;
@@ -94,7 +97,7 @@ case "$action" in
     printf '{"healthy":true,"commit":"%s"}\n' "$1" ;;
   engine_health) printf '{"healthy":true,"commit":"%s"}\n' "$1" ;;
   model_probe) printf '{"accepted":true}\n' ;;
-  review_build) [[ "$3" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]]; printf '{"commit":"%s","agentHostSha256":"%s","planDigest":"plan-123","imageRef":"example/review@sha256:%s"}\n' "$1" "$digest" "$digest" ;;
+  review_build) [[ "$3" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z$ ]]; printf '{"commit":"%s","agentHostSha256":"%s","planDigest":"plan-123","imageRef":"example/review@sha256:%s","releaseId":"review-%s"}\n' "$1" "$digest" "$digest" "$2" ;;
   review_idle)
     if [[ "$FAKE_BUSY_REVIEW" == 1 ]]; then printf '{"idle":false}\n'; else printf '{"idle":true}\n'; fi ;;
   review_verify) printf '{"commit":"%s","planDigest":"plan-123","imageRef":"example/review@sha256:%s"}\n' "$1" "$digest" ;;
@@ -136,6 +139,7 @@ commands['server_health'].append('{switch_fence}')
 commands['rollback']['server'].append('{switch_fence}')
 commands['recovery_observation'] = cmd('recovery_observation', '{commit}')
 commands['review_build'].append('{built_at}')
+commands['runtime_catalog'] = cmd('runtime_catalog', '{commit}', '{host}', '{runtime_catalog}')
 for action in ('host_drain', 'host_status', 'host_resume'):
     commands[action] = cmd(action, '{commit}', '{host}', '{client_id}')
 hosts = [{'id': role, 'role': role, 'target': role} for role in ('server', 'gate', 'engine', 'coding', 'review')]
@@ -263,7 +267,7 @@ export FAKE_REVIEW_RUNNING_READS=4 FAKE_SWITCH_GAP=1
 apply_plan "$commit" "$MANIFEST" "$scratch/deploy.json" >"$scratch/deploy.out"
 export FAKE_REVIEW_RUNNING_READS=0
 python3 - "$scratch/deploy.json" <<'PY'
-import json, sys
+import json, os, sys
 record = json.load(open(sys.argv[1]))
 assert record['status'] == 'passed'
 assert all(step['status'] == 'passed' and step['durationSeconds'] >= 0
@@ -280,7 +284,7 @@ assert names.index('plan') < names.index('host_drain:coding:agent-runner-01')
 assert names.index('model_probe:coding') < names.index('host_resume:coding:agent-runner-01') \
     < names.index('review_copy:review')
 assert names.index('review_verify:review') < names.index('host_resume:review:agent-runner-01-review') \
-    < names.index('host_resume:review:kori-review-2') < names.index('resume')
+    < names.index('host_resume:review:kori-review-2') < names.index('runtime_catalog') < names.index('resume')
 assert record['quietPoint']['polls'] >= 2 and record['quietPoint']['blockers'] == []
 # AGT-4548: the public gap and the host convergence are separate measurements.
 [window] = record['externalAvailability']
@@ -289,6 +293,15 @@ assert window['failures'] >= 1 and window['samples'] > window['failures']
 assert 0 < window['longestFailureSeconds']
 [converged] = record['hostConvergence']
 assert converged['window'] == 'server_switch' and converged['seconds'] >= 1
+# AGT-4758: the catalog names the gate and every runner host release this deploy installed.
+spec = json.load(open(os.environ['FAKE_LOG'] + '.catalog'))
+assert spec['owner'] == record['id'] and spec['commit'] == record['commit']
+assert spec['apiImage'] == record['artifacts']['api']['ref']
+assert [(r['role'], r['release'], r.get('integrity')) for r in spec['readers']] == [
+    ('gate', record['commit'], None), ('runner', 'coding-coding', None),
+    ('runner', 'review-review', 'example/review@sha256:' + 'b' * 64)]
+assert record['switch']['gateRelease'] == record['commit']
+assert record['runtimeCatalog']['catalogSha256'] == 'b' * 64
 PY
 
 if bash "$root/deploy.sh" rollback "$commit" --manifest "$MANIFEST" --journal "$scratch/deploy.json" --dry-run; then

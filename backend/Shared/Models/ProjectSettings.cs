@@ -99,6 +99,14 @@ public record ProjectSettings
     public int? StatusCommandIntervalSeconds { get; init; }
 
     /// <summary>
+    /// AGT-4784: human co-author added as one <c>Co-authored-by</c> trailer to
+    /// every commit Studio or a runner writes for this project. Null adds none.
+    /// Only the Owner changes it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.TaskServer.Contracts.CommitCoAuthor? CommitCoAuthor { get; init; }
+
+    /// <summary>
     /// AGT-3011: operator sweeps (<c>fix-rounds</c>, <c>gate-triage</c>,
     /// <c>salvage</c>) an operator paused for this project. Persisted so a pause
     /// survives a backend restart. Null or empty means every sweep runs.
