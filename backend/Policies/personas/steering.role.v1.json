@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "steering",
+  "revision": "2026.12.1",
+  "scope": "workspace",
+  "area": "build.gates",
+  "evidence": ["gate-stage-receipts", "verification-receipts", "fleet-operator-cases", "reliability-reports"],
+  "defaultGrants": "steering.grants.v1.json"
+}

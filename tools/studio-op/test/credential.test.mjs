@@ -3,26 +3,34 @@
 // Guardrail "Tokens live only in files" (Dossier operator-agent-level): the
 // token comes only from a file with owner-only permissions, and every output
 // is redacted.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CredentialError, readCredential, redact, refuseTokenCarriers } from '../src/credential.mjs';
+import { CredentialError, inspectCredential, readCredential, redact, refuseTokenCarriers } from '../src/credential.mjs';
+import { writePrivateFile } from '../src/login.mjs';
+import { grantReadToOthers } from './credential-fixtures.mjs';
 import { fakeToken } from './fake-studio.mjs';
 
 const posix = process.platform !== 'win32';
+const homes = [];
+after(() => {
+  for (const dir of homes) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 function home() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'studio-op-credential-'));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-op-credential-'));
+  homes.push(dir);
+  return dir;
 }
 
 function writeToken(dir, name, value, mode = 0o600) {
   const folder = path.join(dir, '.config', 'agent-studio');
   fs.mkdirSync(folder, { recursive: true });
   const file = path.join(folder, name);
-  fs.writeFileSync(file, value + '\n', { mode });
-  fs.chmodSync(file, mode);
+  writePrivateFile(file, value + '\n');
+  if (posix) fs.chmodSync(file, mode);
   return file;
 }
 
@@ -57,18 +65,40 @@ test('returns null when the file does not exist', () => {
   assert.equal(readCredential({ home: home(), config: {} }), null);
 });
 
-test('refuses a file readable by group or others', { skip: !posix }, () => {
+test('refuses a file readable by group or others', { skip: !posix && 'POSIX only: checks Unix mode bits' }, () => {
   const dir = home();
   writeToken(dir, 'operator-token', fakeToken(), 0o640);
   assert.throws(() => readCredential({ home: dir, config: {} }),
     error => error.code === 'token-file-permissions' && /chmod 600/.test(error.message));
 });
 
-test('refuses a symbolic link', { skip: !posix }, () => {
+test('refuses Windows ACLs that grant access to Users or Authenticated Users', {
+  skip: posix && 'Windows only: checks Windows file ACLs',
+}, () => {
+  for (const sid of ['S-1-5-32-545', 'S-1-5-11']) {
+    const dir = home();
+    const file = writeToken(dir, 'operator-token', fakeToken());
+    grantReadToOthers(file, sid);
+    const info = inspectCredential(dir, {});
+    assert.equal(info.mode, null);
+    assert.equal(info.ownedByUser, true);
+    assert.equal(info.ownerOnly, false);
+    assert.throws(() => readCredential({ home: dir, config: {} }),
+      { code: 'token-file-permissions', message: /icacls.*\/remove:g/s });
+  }
+});
+
+test('refuses a symbolic link', { skip: !posix && 'POSIX only: creating a Windows symlink can require special privileges' }, () => {
   const dir = home();
   const target = writeToken(dir, 'elsewhere', fakeToken());
   fs.symlinkSync(target, path.join(dir, '.config', 'agent-studio', 'operator-token'));
   assert.throws(() => readCredential({ home: dir, config: {} }), error => error.code === 'token-file-not-regular');
+});
+
+test('refuses a directory in place of a token file', () => {
+  const dir = home();
+  fs.mkdirSync(path.join(dir, '.config', 'agent-studio', 'operator-token'), { recursive: true });
+  assert.throws(() => readCredential({ home: dir, config: {} }), { code: 'token-file-not-regular' });
 });
 
 test('refuses an empty file and a file with more than one value', () => {
@@ -79,12 +109,12 @@ test('refuses an empty file and a file with more than one value', () => {
   assert.throws(() => readCredential({ home: dir, config: {} }), error => error.code === 'token-file-invalid');
 });
 
-test('the token error messages never contain the token', { skip: !posix }, () => {
+test('the token error messages never contain the token', () => {
   const dir = home();
   const token = fakeToken();
-  writeToken(dir, 'operator-token', token, 0o644);
-  try { readCredential({ home: dir, config: {} }); assert.fail('expected a refusal'); }
-  catch (error) { assert.ok(!error.message.includes(token)); }
+  grantReadToOthers(writeToken(dir, 'operator-token', token));
+  assert.throws(() => readCredential({ home: dir, config: {} }),
+    error => error.code === 'token-file-permissions' && !error.message.includes(token));
 });
 
 test('permits named credential variables and refuses other token-shaped environment values', () => {

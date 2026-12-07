@@ -6,13 +6,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { main } from '../src/cli.mjs';
+import { writePrivateFile } from '../src/login.mjs';
 import { fakeToken, reviewProjection } from './fake-studio.mjs';
 
 async function fixture(t) {
   const token = fakeToken();
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-working-set-'));
   const tokenFile = path.join(home, 'credential');
-  fs.writeFileSync(tokenFile, token, { mode: 0o600 });
+  writePrivateFile(tokenFile, token);
   const prompt = path.join(home, 'prompt.md');
   fs.writeFileSync(prompt, 'Fix the parser.\n');
   const cards = new Map([

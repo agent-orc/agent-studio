@@ -50,7 +50,8 @@ public sealed record PersonaActivateRequest(
     PersonaAttributesOverrideV1? Attributes = null,
     PersonaAllowanceOverrideV1? Allowance = null,
     PersonaScopeNarrowingV1? Scope = null,
-    string? Reason = null);
+    string? Reason = null,
+    string? SteeringConfirmation = null);
 
 public sealed record PersonaChangeRequest(string? Reason = null);
 public sealed record PersonaAttributeChangeRequest(PersonaAttributesOverrideV1 Attributes, string? Reason = null);
@@ -101,6 +102,7 @@ public sealed record PersonaActivationV1(
 {
     /// <summary>The catalogue or fork role used by this persona. PT-14 can create more instances of the same role.</summary>
     public string? RoleId { get; init; }
+    public SteeringBinding? Steering { get; init; }
 }
 
 public sealed record PersonaForkOverridesV1(
@@ -157,17 +159,19 @@ public sealed partial class PersonaActivationStore
     private readonly TimeProvider _time;
     private readonly PersonaSchedulingService? _scheduling;
     private readonly WorkspaceQuotaService? _quota;
+    private readonly SteeringScopeResolver? _steering;
     private readonly Dictionary<string, PersonaWorkspaceStateV1> _states = new(StringComparer.Ordinal);
 
     public PersonaActivationStore(IConfiguration config, PersonaCatalogue catalogue, AccessSecurityStore security,
         AgentStudio.Registry.WorkspaceRegistry workspaces, TimeProvider time,
-        PersonaSchedulingService scheduling, WorkspaceQuotaService quota)
+        PersonaSchedulingService scheduling, WorkspaceQuotaService quota, SteeringScopeResolver steering)
         : this(string.IsNullOrWhiteSpace(config["TaskRepository"]) ? null
             : Path.Combine(config["TaskRepository"]!, ".metadata", "personas"),
             catalogue, security, id => workspaces.Find(id)?.Id, time)
     {
         _scheduling = scheduling;
         _quota = quota;
+        _steering = steering;
     }
 
     /// <param name="resolveWorkspace">Returns the canonical workspace id, or null for an unknown workspace.</param>
@@ -211,6 +215,7 @@ public sealed partial class PersonaActivationStore
             var entries = new List<PersonaEntryV1>();
             foreach (var entry in _catalogue.Entries)
             {
+                if (entry.Descriptor.Id == SteeringPolicy.Id && HasSteeringIdFork(state)) continue;
                 var activation = ActivationOf(state, entry.Descriptor.Id);
                 var adoptable = activation is not null && activation.State is not (PersonaStates.Inactive or PersonaStates.Retired)
                                 && activation.DescriptorDigest != entry.Digest ? entry.Descriptor.Revision : null;
@@ -241,7 +246,10 @@ public sealed partial class PersonaActivationStore
             if (existing is not null && existing.State != PersonaStates.Inactive)
                 throw new SecurityOperationException(409, "persona-active",
                     "This persona is already activated. Deactivate it first, or adopt a newer revision.");
-            var settings = new PersonaActivationSettingsV1(request.Attributes, request.Allowance, request.Scope);
+            var steering = personaId == SteeringPolicy.Id && source == PersonaSources.Catalogue
+                ? ConfirmSteering(state.WorkspaceId, request) : null;
+            var settings = new PersonaActivationSettingsV1(request.Attributes, request.Allowance,
+                steering is null ? request.Scope : new([steering.ProjectId], [steering.Area]));
             var (attributes, allowance, scope) = Effective(descriptor, settings, "invalid-activation");
             ValidatePool(state, personaId, allowance);
             _security.ConsumePersonaActivationStepUp(owner);
@@ -253,13 +261,13 @@ public sealed partial class PersonaActivationStore
                 now + (descriptor.Id == "operations-warden" ? TimeSpan.FromDays(14)
                     : PersonaDescriptorValidator.ReportPeriod(descriptor.Cadence)), null, null,
                 [.. (existing?.History ?? []), new PersonaActivationEventV1(now, owner.User.Id, "activate", PersonaStates.Shadow,
-                    revision, descriptor.Revision, digest, reason)]) { RoleId = descriptor.Id };
+                    revision, descriptor.Revision, digest, reason)]) { RoleId = descriptor.Id, Steering = steering };
             _security.ActivatePersonaPrincipal(state.WorkspaceId, activation, owner.User.Id);
             SaveLocked(state with { Activations = Replace(state.Activations, activation) });
             _security.AppendPersonaAudit(owner.User.Id, "persona.activate", state.WorkspaceId, personaId, new
             {
                 source, state = activation.State, activationRevision = revision, descriptorRevision = descriptor.Revision,
-                descriptorDigest = digest, attributes, allowance, scope, operations, activation.ShadowUntil, reason,
+                descriptorDigest = digest, attributes, allowance, scope, operations, activation.ShadowUntil, reason, steering,
             });
             return activation;
         }
@@ -273,6 +281,7 @@ public sealed partial class PersonaActivationStore
         {
             var state = StateLocked(Workspace(workspaceId));
             var current = ActivationOf(state, personaId) ?? throw NotActive();
+            if (current.Steering is not null) throw SteeringReactivationRequired();
             if (current.State is PersonaStates.Inactive or PersonaStates.Retired) throw NotActive();
             var settings = current.Settings with { Attributes = request.Attributes };
             var (attributes, _, _) = Effective(current.Descriptor, settings, "invalid-persona-attributes");
@@ -404,6 +413,8 @@ public sealed partial class PersonaActivationStore
     {
         var reason = Reason(request.Reason);
         _security.RequirePersonaOwner(owner);
+        if (personaId == SteeringPolicy.Id)
+            throw new SecurityOperationException(409, "persona-fork-denied", "Steering is bound to the approved workspace role.");
         lock (_gate)
         {
             var state = StateLocked(Workspace(workspaceId));
@@ -446,6 +457,7 @@ public sealed partial class PersonaActivationStore
         lock (_gate)
         {
             var state = StateLocked(Workspace(workspaceId));
+            if (personaId == SteeringPolicy.Id && !HasSteeringIdFork(state)) throw SteeringReactivationRequired();
             var now = Now;
             var fork = state.Forks.FirstOrDefault(candidate => candidate.Id == personaId);
             var catalogueEntry = fork is null ? _catalogue.Find(personaId) ?? throw PersonaNotFound(personaId) : null;
@@ -549,7 +561,8 @@ public sealed partial class PersonaActivationStore
 
     private (string Source, PersonaDescriptorV1 Descriptor, string Digest) Descriptor(PersonaWorkspaceStateV1 state, string personaId)
     {
-        if (_catalogue.Find(personaId) is { } entry) return (PersonaSources.Catalogue, entry.Descriptor, entry.Digest);
+        if (_catalogue.Find(personaId) is { } entry && (personaId != SteeringPolicy.Id || !HasSteeringIdFork(state)))
+            return (PersonaSources.Catalogue, entry.Descriptor, entry.Digest);
         var fork = state.Forks.FirstOrDefault(candidate => candidate.Id == personaId) ?? throw PersonaNotFound(personaId);
         return (PersonaSources.Fork, fork.Revisions[^1].Descriptor, fork.Revisions[^1].Digest);
     }
