@@ -51,6 +51,10 @@ public sealed record OrchestrationCanaryStatus(string Status, int Required, int 
     DateTime StartedAt, DateTime? EndedAt, IReadOnlyList<OrchestrationCanaryObservation> Observations,
     bool PassedOnThisInstance, bool Override = false, bool AwaitingRecoveryPass = false);
 
+/// <summary>One shadow occurrence whose monolith and engine receipts a pass compares.</summary>
+public sealed record OrchestrationShadowComparison(string Profile, OrchestrationDecisionReceipt Monolith,
+    OrchestrationDecisionReceipt Engine, DateTime? CreatedAt = null, long CreationSequence = 0);
+
 public sealed class OrchestrationRolloutStore
 {
     public static string LibraryVersion => typeof(TransitionDecisionPolicy).Assembly.GetName()
@@ -139,7 +143,7 @@ public sealed class OrchestrationRolloutStore
     {
         lock (Gate)
         {
-            var state = Read(_path);
+            var state = ReadState();
             return Profiles.Select(profile =>
             {
                 var item = state.Profiles.GetValueOrDefault(profile) ?? Initial(profile);
@@ -151,18 +155,18 @@ public sealed class OrchestrationRolloutStore
     public bool IsRolledBack(string? profile)
     {
         if (profile is null) return false;
-        lock (Gate) return Read(_path).Profiles.GetValueOrDefault(profile)?.State == "rolled-back";
+        lock (Gate) return ReadState().Profiles.GetValueOrDefault(profile)?.State == "rolled-back";
     }
 
     public IReadOnlyList<OrchestrationMismatch> Mismatches(string profile)
     {
         ValidateProfile(profile);
-        lock (Gate) return Read(_path).Profiles.GetValueOrDefault(profile)?.Mismatches.ToArray() ?? [];
+        lock (Gate) return ReadState().Profiles.GetValueOrDefault(profile)?.Mismatches.ToArray() ?? [];
     }
 
     public IReadOnlyList<OrchestrationSwitchReceipt> SwitchReceipts()
     {
-        lock (Gate) return Read(_path).Switches.ToArray();
+        lock (Gate) return ReadState().Switches.ToArray();
     }
 
     public OrchestrationProfileStatus Switch(string profile, string target, string actor, string reason)
@@ -180,7 +184,7 @@ public sealed class OrchestrationRolloutStore
                         : OrchestrationExecutionMode.Engine));
         lock (Gate)
         {
-            var state = Read(_path);
+            var state = ReadState();
             var item = state.Profiles.GetValueOrDefault(profile) ?? Initial(profile);
             // AGT-3218: shadow compares receipts and never runs the applier, so
             // Ready proves no effect. Engine needs a canary that passed here,
@@ -232,7 +236,7 @@ public sealed class OrchestrationRolloutStore
         if (!Profiles.Contains(profile, StringComparer.Ordinal)) return;
         lock (Gate)
         {
-            var state = Read(_path);
+            var state = ReadState();
             if (state.Profiles.GetValueOrDefault(profile) is not { State: "canary" or "engine" } item
                 || item.Canary is not { Status: "watching" } canary
                 || canary.Observations.Count(value => value.Status is "pending" or "verified") >= canary.Required
@@ -246,7 +250,7 @@ public sealed class OrchestrationRolloutStore
     public IReadOnlyList<(string Profile, OrchestrationCanaryObservation Observation)> PendingCanaryObservations()
     {
         lock (Gate)
-            return Read(_path).Profiles
+            return ReadState().Profiles
                 .Where(pair => pair.Value.Canary is { Status: "watching" })
                 .SelectMany(pair => pair.Value.Canary!.Observations
                     .Where(value => value.Status == "pending")
@@ -267,7 +271,7 @@ public sealed class OrchestrationRolloutStore
         ValidateProfile(profile);
         lock (Gate)
         {
-            var state = Read(_path);
+            var state = ReadState();
             var item = state.Profiles.GetValueOrDefault(profile) ?? Initial(profile);
             var canary = item.Canary is { Status: "watching" } watching ? watching : null;
             var index = canary?.Observations.FindIndex(value => value.Occurrence == check.Occurrence) ?? -1;
@@ -321,7 +325,7 @@ public sealed class OrchestrationRolloutStore
         ValidateProfile(profile);
         lock (Gate)
         {
-            var state = Read(_path);
+            var state = ReadState();
             var item = state.Profiles.GetValueOrDefault(profile) ?? Initial(profile);
             var canary = item.Canary is { Status: "watching" } watching ? watching : null;
             var index = canary?.Observations.FindIndex(value => value.Occurrence == check.Occurrence) ?? -1;
@@ -378,26 +382,109 @@ public sealed class OrchestrationRolloutStore
 
     public void Compare(string profile, OrchestrationDecisionReceipt monolith,
         OrchestrationDecisionReceipt engine, DateTime? createdAt = null, long creationSequence = 0)
+        => CompareAll([new(profile, monolith, engine, createdAt, creationSequence)]);
+
+    /// <summary>
+    /// AGT-4794: applies the comparisons of one pass in order with one read and
+    /// at most one write of the rollout state, with the outcome of calling
+    /// Compare for each. A pass whose occurrences this store already saw
+    /// recorded in the unchanged file reads nothing: a recorded outcome is
+    /// never compared again. Returns the number of newly recorded outcomes.
+    /// </summary>
+    public int CompareAll(IReadOnlyList<OrchestrationShadowComparison> comparisons)
     {
-        ValidateProfile(profile);
+        ArgumentNullException.ThrowIfNull(comparisons);
+        if (comparisons.Count == 0) return 0;
         lock (Gate)
         {
-            var state = Read(_path);
-            var item = state.Profiles.GetValueOrDefault(profile) ?? Initial(profile);
-            var matched = monolith.InputsDigest == engine.InputsDigest
-                && monolith.Action == engine.Action;
-            // Older journals have ComparedOccurrences but no ordered outcomes.
-            // Recovery supplies their creation time and backfills the order.
-            if (!item.Outcomes.TryAdd(engine.Occurrence,
-                    new(createdAt ?? engine.RecordedAt, creationSequence, matched))) return;
-            if (item.ComparedOccurrences.Add(engine.Occurrence) && !matched)
+            if (AllRecorded(comparisons)) return 0;
+            var stamp = Stamp();
+            var state = ReadState();
+            var touched = new Dictionary<string, ProfileRecord>(StringComparer.Ordinal);
+            var recorded = 0;
+            ArgumentException? invalid = null;
+            foreach (var comparison in comparisons)
             {
-                item.Mismatches.Add(new(monolith, engine));
+                // As one Compare call after another: an unknown profile stops
+                // the pass and keeps the comparisons applied before it.
+                if (!Profiles.Contains(comparison.Profile, StringComparer.Ordinal))
+                {
+                    invalid = new ArgumentException("Unknown orchestration transition profile.");
+                    break;
+                }
+                var item = state.Profiles.GetValueOrDefault(comparison.Profile) ?? Initial(comparison.Profile);
+                var matched = comparison.Monolith.InputsDigest == comparison.Engine.InputsDigest
+                    && comparison.Monolith.Action == comparison.Engine.Action;
+                // Older journals have ComparedOccurrences but no ordered outcomes.
+                // Recovery supplies their creation time and backfills the order.
+                if (!item.Outcomes.TryAdd(comparison.Engine.Occurrence,
+                        new(comparison.CreatedAt ?? comparison.Engine.RecordedAt, comparison.CreationSequence,
+                            matched))) continue;
+                if (item.ComparedOccurrences.Add(comparison.Engine.Occurrence) && !matched)
+                    item.Mismatches.Add(new(comparison.Monolith, comparison.Engine));
+                state.Profiles[comparison.Profile] = item;
+                touched[comparison.Profile] = item;
+                recorded++;
             }
-            RecomputeStreak(item);
-            state.Profiles[profile] = item;
-            Save(state);
+            // The streak and the shadow/ready state depend only on the ordered
+            // outcomes, so one recompute after the pass equals one per comparison.
+            foreach (var item in touched.Values) RecomputeStreak(item);
+            if (recorded > 0)
+            {
+                Save(state);
+                stamp = Stamp();
+            }
+            Remember(state, stamp);
+            if (invalid is not null) throw invalid;
+            return recorded;
         }
+    }
+
+    /// <summary>
+    /// True when every comparison names an occurrence this store saw recorded
+    /// in the file it last read or wrote, and the file is unchanged since then.
+    /// Recorded outcomes are never removed, so such a comparison changes nothing.
+    /// </summary>
+    private bool AllRecorded(IReadOnlyList<OrchestrationShadowComparison> comparisons)
+    {
+        if (_recorded is not { } recorded || _path is null || Stamp() != recorded.Stamp) return false;
+        foreach (var comparison in comparisons)
+            if (!recorded.Occurrences.TryGetValue(comparison.Profile, out var occurrences)
+                || !occurrences.Contains(comparison.Engine.Occurrence)) return false;
+        return true;
+    }
+
+    private void Remember(State state, FileStamp stamp)
+        => _recorded = _path is null ? null : new(stamp, state.Profiles.ToDictionary(
+            pair => pair.Key, pair => pair.Value.Outcomes.Keys.ToHashSet(StringComparer.Ordinal),
+            StringComparer.Ordinal));
+
+    private FileStamp Stamp()
+    {
+        if (_path is null) return default;
+        var file = new FileInfo(_path);
+        return file.Exists ? new(file.Length, file.LastWriteTimeUtc) : default;
+    }
+
+    /// <summary>Reads of the rollout state file by this store; tests count them.</summary>
+    internal int StateReads => Volatile.Read(ref _stateReads);
+
+    /// <summary>Writes of the rollout state file by this store; tests count them.</summary>
+    internal int StateWrites => Volatile.Read(ref _stateWrites);
+
+    private int _stateReads;
+    private int _stateWrites;
+    private RecordedOutcomes? _recorded;
+
+    private sealed record RecordedOutcomes(FileStamp Stamp,
+        Dictionary<string, HashSet<string>> Occurrences);
+
+    private readonly record struct FileStamp(long Length, DateTime Modified);
+
+    private State ReadState()
+    {
+        Interlocked.Increment(ref _stateReads);
+        return Read(_path);
     }
 
     /// <summary>
@@ -410,7 +497,7 @@ public sealed class OrchestrationRolloutStore
         ValidateProfile(profile);
         lock (Gate)
         {
-            var state = Read(_path);
+            var state = ReadState();
             var item = state.Profiles.GetValueOrDefault(profile) ?? Initial(profile);
             if (!item.Outcomes.TryAdd(occurrence, new(createdAt ?? DateTime.MaxValue,
                     creationSequence, false))) return;
@@ -469,6 +556,7 @@ public sealed class OrchestrationRolloutStore
     private void Save(State state)
     {
         if (_path is null) return;
+        Interlocked.Increment(ref _stateWrites);
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
         var temporary = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
