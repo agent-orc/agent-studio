@@ -189,6 +189,14 @@ public sealed record PostMergeProjectState(
     public string? InconclusiveRunId { get; init; }
     public IReadOnlyList<ProjectTestQuarantine> Quarantines { get; init; } = [];
     public IReadOnlyList<TestQuarantineHoldFact> Holds { get; init; } = [];
+    /// <summary>
+    /// AGT-4760: an owner or operator asked for one more measurement of this tip. A host runs it
+    /// even when the tip already has a receipt; the first terminal receipt started after the
+    /// request consumes it.
+    /// </summary>
+    public PostMergeFreshRunRequest? FreshRun { get; init; }
+    /// <summary>AGT-4760: owner lifts of a develop stop caused by an environment fault, oldest first.</summary>
+    public IReadOnlyList<PostMergeStopLift> StopLifts { get; init; } = [];
     public int QuarantinedCount => Quarantines.Count;
     public int HeldCount => Quarantines.Count(entry => entry.Kind == "held");
     public static PostMergeProjectState Empty(string project) => new(project, "green", null, null, null, [], []);
@@ -212,6 +220,30 @@ public sealed record PostMergeIncident(string Fingerprint, string RepairCardId, 
     public IReadOnlyList<PostMergeOwnerQuestion> OwnerQuestions { get; init; } = [];
     public double? RedMinutes => ResolvedAtUtc is { } resolved
         ? Math.Max(0, (resolved - FirstRedAtUtc).TotalMinutes) : null;
+}
+
+/// <summary>
+/// AGT-4760: one requested measurement of <see cref="TipSha"/>. <see cref="LiftedRunId"/> names the
+/// red receipt an owner lift marked as an environment fault, when the lift made the request.
+/// </summary>
+public sealed record PostMergeFreshRunRequest(string TipSha, DateTimeOffset RequestedAtUtc, string RequestedBy,
+    string Reason)
+{
+    public string? LiftedRunId { get; init; }
+}
+
+/// <summary>
+/// AGT-4760: the audit record of "Lift develop stop: environment fault". The red receipt itself
+/// stays unchanged as evidence; this record marks it as an environment fault. <see cref="LineStop"/>
+/// is the stop text that was lifted, <see cref="ApprovedBy"/> the owner whose approval admitted an
+/// operator request, and <see cref="ResolvedIncidents"/> the incident fingerprints the lift closed.
+/// </summary>
+public sealed record PostMergeStopLift(string RunId, string TipSha, string? LineStop, string Actor, string Reason,
+    DateTimeOffset LiftedAtUtc)
+{
+    public string? ApprovedBy { get; init; }
+    public string? ApprovalId { get; init; }
+    public IReadOnlyList<string> ResolvedIncidents { get; init; } = [];
 }
 
 /// <summary>

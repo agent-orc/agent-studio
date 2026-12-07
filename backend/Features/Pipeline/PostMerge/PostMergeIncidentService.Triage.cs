@@ -364,8 +364,12 @@ public sealed partial class PostMergeIncidentService
                 && attempt.Sha == run.TipSha)?.Result),
             // RT-6 supplies measured canary/reference facts. Older receipts remain
             // compatible unless an explicit negative fact contradicts their envelope.
-            EnvelopeCanary = run.EnvelopeCanaryPassed == false ? RedTestResult.Fail : RedTestResult.Pass,
-            FingerprintMatchesReference = EnvelopeMatches(run, observations.FirstOrDefault(previous =>
+            // AGT-4760: a failed canary anywhere in the receipt is environment evidence for every test.
+            EnvelopeCanary = PostMergeEnvironmentFault.CanaryFailed(run) ? RedTestResult.Fail : RedTestResult.Pass,
+            // AGT-4760: older red receipts recorded the missing envelope without the measured fact.
+            FingerprintMatchesReference = run.FingerprintMatchesReference is null && run.Status != "green"
+                && PostMergeEnvironmentFault.EnvelopeUnavailable(run) ? false
+                : EnvelopeMatches(run, observations.FirstOrDefault(previous =>
                 previous.Id == entry?.EvidenceRunIds.FirstOrDefault())
                 ?? observations.LastOrDefault(previous => previous.Id != run.Id && previous.Status == "green")),
             ReferenceEnvelopeRepeat = Result(test.Attempts.LastOrDefault(attempt => attempt.Phase == PostMergeRunPhases.Reference)?.Result),
@@ -388,6 +392,7 @@ public sealed partial class PostMergeIncidentService
             IncidentAge = incident is null ? TimeSpan.Zero : now - incident.FirstRedAtUtc,
             LineStopAge = incident?.LineStopReason is null ? TimeSpan.Zero : now - incident.FirstRedAtUtc,
             LineStopActive = incident?.LineStopReason is not null,
+            IncidentOpen = incident is not null,
             RevertAppliesCleanly = run.Failure?.RevertAppliesCleanly == true,
             LaterMergeCoupled = run.Failure?.LaterMergeDependsOnSuspect == true,
             AreaHasNewFailure = observations.Where(candidate => candidate.FinishedAtUtc > incident?.FirstRedAtUtc)
@@ -441,6 +446,7 @@ public sealed partial class PostMergeIncidentService
                         ? item with { AttributedMerge = null, FailingPaths = test.CoveringFolders ?? [] } : item).ToArray());
                 break;
             case RedTestAction.ResolveLineStop when incident is not null:
+            case RedTestAction.ResolveIncident when incident is not null:
                 _store.UpdateIncidents(project.Id, items => items.Select(item => item.Fingerprint == fingerprint
                     && item.TestId == test.Test && item.ResolvedAtUtc is null ? item with { ResolvedAtUtc = now } : item).ToArray());
                 break;

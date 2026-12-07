@@ -304,6 +304,8 @@ The existing advanced operator commands remain available:
 | `routing` | `GET /api/model-selection/policy`, `GET /api/operator/capacity` | Central model selection policy and pins. |
 | `routing set-step --step <id> --cli <cli> --host <runner> --project <p>` | `POST /api/projects/{p}/operator-admission/route-change/requests` | Preview one review aspect change. |
 | `routing apply <request> --project <p>` | `POST /api/projects/{p}/operator-admission/route-change/requests/{id}/apply` | Request exact Owner approval. |
+| `post-merge lift-stop --project <p> --reason <text> [--run <id>] [--approval <id>]` | `POST /api/projects/{p}/develop-check/lift-environment-stop` | `post-merge.stop-lift` (T2): without `--approval` exit 12 opens an Owner approval request; repeat the same command with `--approval`. See [develop stop from an environment fault](../develop-stop-environment-fault.md). |
+| `post-merge run-again --project <p> --reason <text>` | `POST /api/projects/{p}/develop-check/fresh-run` | `gate.rerun` (T1): one fresh post-merge run of the current develop tip, even when it has a receipt. |
 | `preflight restart\|deploy` | `GET /api/operator/preflight/{operation}` | Exit 8 with the named blockers. |
 | `deploy plan --target-version <v> [--window <minutes>]` | `POST /api/operator/deploy/plan` | Ordered, expiring plan: drain, Task Server, readiness, Engine, hosts. |
 | `host drain <client-id>` | `POST /api/clients/{id}/drain` | `host.drain` (T1): the runner identity claims no new run or review; running work finishes. |

@@ -73,6 +73,7 @@ public static class OperatorOperationIds
     public const string GrantChange = "grant.change";
     public const string CatalogueChange = "catalogue.change";
     public const string DeployBlockerOverride = "deploy.blocker-override";
+    public const string PostMergeStopLift = "post-merge.stop-lift";
     public const string PersonaItemPublish = "persona.item.publish";
     public const string PersonaReportPublish = "persona.report.publish";
     public const string PersonaProposalDraft = "persona.proposal.draft";
@@ -201,6 +202,8 @@ public static class OperatorOperationCatalog
             "Change the operation catalogue"),
         new(OperatorOperationIds.DeployBlockerOverride, OperatorTier.T2, OperatorScopeKinds.Workspace,
             "Override a deploy or restart preflight blocker"),
+        new(OperatorOperationIds.PostMergeStopLift, OperatorTier.T2, OperatorScopeKinds.Project,
+            "Lift a develop stop caused by an environment fault"),
         new(OperatorOperationIds.PersonaItemPublish, OperatorTier.T1, OperatorScopeKinds.Workspace, "Publish a persona item"),
         new(OperatorOperationIds.PersonaReportPublish, OperatorTier.T1, OperatorScopeKinds.Workspace, "Publish a persona report"),
         new(OperatorOperationIds.PersonaProposalDraft, OperatorTier.T1, OperatorScopeKinds.Workspace, "Draft a persona proposal"),
@@ -264,6 +267,7 @@ public static class OperatorOperationCatalog
         new("POST", "/api/tasks/{}/integration/retry", OperatorOperationIds.GateRerun),
         new("POST", "/api/tasks/{}/review/retry", OperatorOperationIds.GateRerun),
         new("POST", "/api/tasks/{}/pipeline/steps/{}/run", OperatorOperationIds.GateRerun),
+        new("POST", "/api/projects/{}/develop-check/fresh-run", OperatorOperationIds.GateRerun),
         new("POST", "/api/projects/{}/environments/releases", OperatorOperationIds.StageDeploy,
             OperatorRouteRefinement.GateEvidence),
         new("POST", "/api/projects/{}/environments/promotions/approve", OperatorOperationIds.ProductionPromote,
@@ -316,6 +320,7 @@ public static class OperatorOperationCatalog
         new("W", "/api/auth/iam/service-accounts/**", OperatorOperationIds.AccessChange),
         new("W", "/api/auth/iam/operator-agents/**", OperatorOperationIds.AccessChange),
         new("POST", "/api/operator/preflight/{}/override", OperatorOperationIds.DeployBlockerOverride),
+        new("POST", "/api/projects/{}/develop-check/lift-environment-stop", OperatorOperationIds.PostMergeStopLift),
     ];
 
     private static readonly Dictionary<string, OperatorOperation> ById =
