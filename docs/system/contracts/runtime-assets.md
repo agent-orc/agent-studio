@@ -60,6 +60,18 @@ managed DLL for the isolated assembly probe. An unavailable archive or unsupport
 probe holds publication. Only trusted deployment tooling or operators can write the
 catalog, archives and receipt directory.
 
+The networked monolith deploy provisions this directory as
+`<STUDIO_DATA_DIR>/runtime-compatibility`. The API mounts it read-only at
+`/run/runtime-compatibility`. Before admission reopens, the deploy writes one record
+and archive for each Studio, gate and runner release it installed. It keeps the records
+of the previous deploy and prunes older deploy generations. The server switch records the
+SSH gate release together with the gate worker path it describes. The
+[networked deploy runbook](../../operations/setup/networked-deploy.md#runtime-compatibility-catalog)
+lists the record values, retention and the steps to rebuild the catalog by hand. At startup
+Studio logs one warning and raises one `runtime_compatibility_unavailable` operator
+advisory when `RuntimeCompatibility:ArtifactRoot` is missing or not absolute, or when it
+has no readable `catalog.json`. Publication still holds in that state.
+
 The probe uses candidate Git bytes in a private fixture. The released project
 reader validates the definition with its strict parser, and the Studio reader
 exercises review planning and quality selection when affected. For required

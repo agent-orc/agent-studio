@@ -97,6 +97,19 @@ label.tsi__check input { min-height: auto; width: 1rem; height: 1rem; margin: 0;
 .tsi__classes legend { padding: 0 var(--studio-spacing-1); color: var(--studio-fg-dim); font-size: var(--studio-compat-type-10); }
 
 .tsi__factor { display: flex; flex-direction: column; gap: var(--studio-spacing-1); }
+.tsi__blocker { flex-basis: 100%; margin: 0; }
+// Nothing can be confirmed until an operator agent exists: a quiet muted surface, not an alarm.
+.tsi__blocked {
+  display: flex;
+  flex-direction: column;
+  gap: var(--studio-spacing-1);
+  padding: var(--studio-spacing-3);
+  border: 1px solid var(--studio-border);
+  border-radius: var(--studio-compat-radius-7);
+  background: var(--studio-surface-muted);
+}
+.tsi__blocked p { margin: 0; }
+.tsi__blocked-title { color: var(--studio-fg-strong); font-size: var(--studio-compat-type-26); font-weight: 600; }
 .tsi__actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--studio-spacing-2); }
 .tsi__outcome { display: flex; flex-direction: column; gap: var(--studio-spacing-3); font-size: var(--studio-compat-type-26); line-height: 1.5; }
 

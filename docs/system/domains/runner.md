@@ -58,6 +58,15 @@ artifact checkout retains its previous indexed history or legacy JSONL while
 other evidence can commit. A subsequent flush retries publication after the
 blocker clears.
 
+## Human co-author on runner commits
+
+Claims and permit acceptances carry the project's `commitCoAuthor`
+(`{name, email}` or absent) into the run spec. The runner adds one
+`Co-authored-by` trailer with it to the card commit and the merge commits it
+writes, and the integration daemon to its integration merge. An older runner
+ignores the field; an older server omits it. See
+[commit-co-author.md](../../operations/git/commit-co-author.md).
+
 ## Repeated status commands
 
 Detached Linux coding workers use the project setting `statusCommandIntervalSeconds`
@@ -3161,6 +3170,16 @@ the stalled-progress verdict, and whether any returned card has rejection
 evidence. The board mentions a latest rejection only when that evidence exists.
 The watchdog emits the rate-limited `remote-ready-starvation` warning event and
 clears the acute signal when claim progress, the queue, or capacity recovers.
+A recorded `completion-pending` refusal is a block cause like host disk
+pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
+
+`RemoteClaimDecisionLog` (AGT-4780) keeps the claim's decisions in memory for
+the operator: every refusal the claim records (also an unchanged one the
+rejection store skips), each refused lease acquire, each claimed card, and each
+starvation warning and recovery of the watchdog. Identical repeats coalesce
+with a count; each runner keeps at most 500 items of the last 60 minutes.
+`GET /api/operator/claim-decisions` serves it, and `studio-op queue` and
+`studio-op claims` read it, so a stalled queue is diagnosed without the log.
 
 ## Operator sweeps (AGT-3011)
 
@@ -3322,6 +3341,22 @@ settles its result without moving the queued card out of Ready. Its commits
 remain on the remote work branch, and the immutable delivery ref and commit
 become the queued follow-up's continuation base unless a newer base was already
 selected. The next claim consumes the prompt and starts from that delivery.
+
+A Ready card whose current attempt still owns a pending completion (AGT-4774)
+is skipped the same way. The attempt authority refuses a new lease until the
+server acknowledges that completion, so the claim scan records
+`completion-pending` with the attempt ID and the time the completion became
+pending, then continues with the next card. If the lease acquire for the chosen
+card is refused anyway, the claim records the refusal (`completion-pending`
+when that is the cause, otherwise `lease-acquire-refused`) and continues with
+the next card of the same window of at most `RemoteClaimScan.MaxCandidates`
+cards. It answers `Empty` only when no card in that window can be claimed, or
+when the refused acquire already recorded the claim's idempotency key on an
+attempt, so a replay of that key never names two attempts. The card line, the
+coding-capacity blocks behind `studio-op why`, and the starvation watchdog's
+`causes=` name the pending completion. An operator move of such a card to
+Ready is allowed. It appends a `ready_with_pending_completion` timeline event
+that names the attempt.
 
 **A kill never loses intent.** Every stop path that terminates a run still
 holding its execution slot - `ClearActiveJobIfMatches` (lane reconciliation and

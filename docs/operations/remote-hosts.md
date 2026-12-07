@@ -240,6 +240,7 @@ batch gates. Confirm a successful claim before restoring claimed routing.
 | `BatchGate:Execution` | `bridge`. Separate `bridge` or `claimed` switch. Leave it at its existing value for the merge canary. | Studio API deployment administrator. |
 | `TaskServer:GateAdmissionMode` | `slot`. The separate `canary` and `grant` modes use host grants. Leave the installed mode in place for the merge canary. | Task Server deployment administrator. |
 | `RemoteGate:SshHost`, `RemoteGate:WorkerPath` | Unset. Both must be configured for SSH bridge fallback. | Studio API deployment administrator. |
+| `RemoteGate:DetachedWorkerStartGraceSeconds` | 120. Clamped to 15–3600. A detached integration gate worker that never took its start lock this long after launch counts as lost. A started worker that no process runs any more counts as lost at the next probe. | Studio API deployment administrator. |
 | `RUNNER_POST_MERGE_STATE_URL` | Unset. The role uses `RUNNER_SERVER_URL` for post-merge state unless a separate Studio API URL is configured here. | Host administrator. |
 
 For ASP.NET environment configuration, replace colons in setting names with

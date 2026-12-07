@@ -1,0 +1,120 @@
+<div class="rtc" data-testid="run-time-checks">
+  <div class="rt-table-wrap">
+    <table class="rt-table rtc__checks" data-testid="run-time-check-table">
+      <caption>Checks per source and name, over all hosts and per host</caption>
+      <thead>
+        <tr>
+          <th scope="col">Check</th>
+          <th scope="col">Source</th>
+          <th scope="col">Host</th>
+          <th scope="col" class="rt-num">Runs</th>
+          <th scope="col" class="rt-num">Median</th>
+          <th scope="col" class="rt-num">p90</th>
+          <th scope="col" class="rt-num">Timed out</th>
+          <th scope="col" class="rt-num">Failed</th>
+          <th scope="col" class="rt-num">Hours</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of checks(); track rowKey(row)) {
+          <tr [class.rtc__host]="row.host !== null" [attr.data-check]="row.name" [attr.data-host]="row.host ?? 'all'">
+            @if (row.host === null) {
+              <th scope="row">{{ row.name }}</th>
+              <td>{{ source(row) }}</td>
+              <td>All hosts</td>
+            } @else {
+              <td></td>
+              <td></td>
+              <td>{{ row.host }}</td>
+            }
+            <td class="rt-num">{{ row.count }}</td>
+            <td class="rt-num">{{ minutes(row.p50Seconds) }}</td>
+            <td class="rt-num">{{ minutes(row.p90Seconds) }}</td>
+            <td class="rt-num">{{ share(row.timeoutShare) }} <span class="rtc__n">({{ row.timeouts }})</span></td>
+            <td class="rt-num">{{ share(row.failureShare) }} <span class="rtc__n">({{ row.failures }})</span></td>
+            <td class="rt-num">{{ hours(row.hours) }}</td>
+          </tr>
+        } @empty {
+          <tr><td colspan="9">No check ran in this window.</td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
+
+  <h4 class="rtc__title">Check duration by host load</h4>
+  <p class="rtc__note">Load average of the run host while the check ran, divided by its thread count (on a 12-thread host: below 12, 12 to 24, 24 to 48, 48 to 96, above 96).</p>
+  @if (loadBars().length) {
+    <div class="rtc__bars" role="img" aria-label="Median build check duration per host-load bucket" data-testid="run-time-load-chart">
+      @for (bar of loadBars(); track bar.bucket) {
+        <div class="rtc__bar-row" [attr.data-bucket]="bar.bucket">
+          <span class="rtc__bar-label">{{ bar.label }}</span>
+          <div class="rtc__bar-track"><div class="rtc__bar rt-fill--build" [style.width.%]="bar.percent"></div></div>
+          <span class="rtc__bar-value">{{ minutes(bar.p50Seconds) }} · {{ share(bar.timeoutShare) }} timed out · {{ bar.count }} runs</span>
+        </div>
+      }
+    </div>
+  }
+  <div class="rt-table-wrap">
+    <table class="rt-table" data-testid="run-time-load-table">
+      <caption>Check duration and timeout share per category and host-load bucket</caption>
+      <thead>
+        <tr>
+          <th scope="col">Category</th>
+          <th scope="col">Host load</th>
+          <th scope="col" class="rt-num">Runs</th>
+          <th scope="col" class="rt-num">Median</th>
+          <th scope="col" class="rt-num">p90</th>
+          <th scope="col" class="rt-num">Timed out</th>
+          <th scope="col" class="rt-num">Hours</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of loadBuckets(); track row.category + row.bucket) {
+          <tr [attr.data-bucket]="row.bucket" [attr.data-category]="row.category">
+            <th scope="row">{{ category(row.category) }}</th>
+            <td>{{ row.label }}</td>
+            <td class="rt-num">{{ row.count }}</td>
+            <td class="rt-num">{{ minutes(row.p50Seconds) }}</td>
+            <td class="rt-num">{{ minutes(row.p90Seconds) }}</td>
+            <td class="rt-num">{{ share(row.timeoutShare) }}</td>
+            <td class="rt-num">{{ hours(row.hours) }}</td>
+          </tr>
+        } @empty {
+          <tr><td colspan="7">No check ran in this window.</td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
+
+  <h4 class="rtc__title">Waiting for CPU</h4>
+  <p class="rtc__note">Share of check time measured while the run host's load average was two per thread or more (24 on a 12-thread host): the 2x buckets and above.</p>
+  <div class="rt-table-wrap">
+    <table class="rt-table" data-testid="run-time-load-pressure-table">
+      <caption>Check time at a host load of two per thread or more, per source and category</caption>
+      <thead>
+        <tr>
+          <th scope="col">Category</th>
+          <th scope="col">Source</th>
+          <th scope="col" class="rt-num">Check hours</th>
+          <th scope="col" class="rt-num">With load recorded</th>
+          <th scope="col" class="rt-num">At high load</th>
+          <th scope="col" class="rt-num">Share</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of loadPressure(); track row.source + row.category) {
+          <tr [attr.data-source]="row.source" [attr.data-category]="row.category">
+            <th scope="row">{{ pressureCategory(row) }}</th>
+            <td>{{ row.source === 'review' ? 'Review' : 'Coding' }}</td>
+            <td class="rt-num">{{ hours(row.checkHours) }}</td>
+            <td class="rt-num">{{ hours(row.measuredHours) }}</td>
+            <td class="rt-num">{{ hours(row.highLoadHours) }}</td>
+            <td class="rt-num">{{ share(row.highLoadShare) }}</td>
+          </tr>
+        } @empty {
+          <tr><td colspan="6">No check ran in this window.</td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</div>

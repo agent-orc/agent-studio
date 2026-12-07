@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Maps test files to the production areas they use (AGT-4750). Not part of
+       agent-taskboard.sln: it loads that solution with MSBuildWorkspace and runs
+       on demand, for example from scripts/split-backend-tests.py. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <IsPackable>false</IsPackable>
+    <AssemblyName>DependencyMap</AssemblyName>
+    <RootNamespace>AgentStudio.DependencyMap</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Keep the Roslyn version at the one of the SDK in global.json, so the
+         tool parses every language feature the repository uses. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="5.6.0" />
+    <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="5.6.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="DependencyMap.Tests" />
+  </ItemGroup>
+
+</Project>

@@ -6,7 +6,8 @@ import { usage } from './args.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { certifySession } from './device-key.mjs';
 import { renderQr } from './qr.mjs';
-import { AGENT_FILE, agentCall, startAgent, stopAgent, digest } from './agent.mjs';
+import { AGENT_FILE, activeAgent, agentCall, startAgent, digest } from './agent.mjs';
+import { ORIGIN_SUFFIX, writeWindowsPrivateFile } from './credential.mjs';
 import { OperationError, failure } from './studio.mjs';
 
 export { keyThumbprint } from './agent.mjs';
@@ -16,21 +17,26 @@ export { keyThumbprint } from './agent.mjs';
  * option S2): a terminal-started sign-in that the Owner confirms in Studio
  * with a fresh second factor. The terminal never sees a password, a factor or
  * a secret it would have to copy; the session it receives goes straight into
- * the operator-session file with mode 600 and is never printed.
+ * a private operator-session file and is never printed.
  */
 export const SESSION_FILE = 'operator-session';
 export const START_PATH = '/api/auth/operator-sign-in';
 export const POLL_PATH = '/api/auth/operator-sign-in/poll';
 const MAX_LABEL_LENGTH = 64;
+/** Printed before the code when login runs without --agent: the Owner cannot confirm a sign-in while no operator agent exists. */
+export const NO_AGENT_HINT = 'No --agent given. Confirming needs an operator agent; if none exists yet, create one in Settings > Access > Operator agents, then run studio-op login --agent "<name>".';
 const UNREACHABLE_RETRIES = 5;
 
-/** Writes a file with mode 600 through a temporary file and a rename, so no reader sees a partial or open file. */
+/** Creates a private file and replaces the destination atomically. */
 export function writePrivateFile(file, text) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const temporary = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
-  fs.writeFileSync(temporary, text, { mode: 0o600, flag: 'wx' });
+  const temporary = `${file}.${crypto.randomUUID()}.tmp`;
   try {
-    fs.chmodSync(temporary, 0o600);
+    if (process.platform === 'win32') writeWindowsPrivateFile(temporary, text);
+    else {
+      fs.writeFileSync(temporary, text, { mode: 0o600, flag: 'wx' });
+      fs.chmodSync(temporary, 0o600);
+    }
     fs.renameSync(temporary, file);
   } catch (error) {
     fs.rmSync(temporary, { force: true });
@@ -103,6 +109,8 @@ export async function login(ctx, options, { wait = sleep, now = () => Date.now()
         bindingNote = 'Device binding: memory. Studio could not verify the device certification; this device is unknown.';
     }
     ctx.output.note(bindingNote);
+    // The start route is anonymous, so Studio does not say whether an operator agent exists; without --agent, name the prerequisite.
+    if (!options.agent) ctx.output.note(NO_AGENT_HINT);
     ctx.output.note([
       '',
       `Confirm this sign-in in Studio as the Owner, with your second factor.`,
@@ -155,23 +163,32 @@ export async function login(ctx, options, { wait = sleep, now = () => Date.now()
           // From here on every line studio-op writes masks the new token.
           ctx.output.protect(body.token);
           const file = path.join(ctx.configDir, SESSION_FILE);
-          writePrivateFile(file, `${body.token}\n`);
-          await agentCall(key.endpoint, {
+          const attachment = await agentCall(key.endpoint, {
             operation: 'attach', token: body.token, expiresAt: body.expiresAt, sessionId: body.sessionId,
             keyExpiresAt: body.keyExpiresAt, bindingKind: body.bindingKind ?? 'memory', baseUrl: ctx.client.base.href,
           });
-          await stopAgent(ctx.configDir);
-          writePrivateFile(path.join(ctx.configDir, AGENT_FILE), JSON.stringify({ endpoint: key.endpoint, tokenHash: digest(body.token), thumbprint: key.thumbprint }));
+          if (attachment.attached !== true) throw new Error('The resident signer did not attach the session.');
+          const previous = activeAgent(ctx.configDir);
+          // Both tokens can find their signer while the session file is replaced, including if its write fails.
+          writePrivateFile(path.join(ctx.configDir, AGENT_FILE), JSON.stringify({
+            endpoint: key.endpoint, tokenHash: digest(body.token), thumbprint: key.thumbprint,
+            ...(previous && { previous: { endpoint: previous.endpoint, tokenHash: previous.tokenHash, thumbprint: previous.thumbprint } }),
+          }));
+          writePrivateFile(file, `${body.token}\n`);
+          // After the session file, so a failed write can never bind the previous session to this origin.
+          writePrivateFile(`${file}${ORIGIN_SUFFIX}`, `${ctx.client.base.origin}\n`);
           attached = true;
+          if (previous) await agentCall(previous.endpoint, { operation: 'stop' }).catch(() => {});
           const configUpdated = selectSessionCredential(ctx.configDir, ctx.config);
+          const mode = process.platform === 'win32' ? null : '600';
           const data = {
             operatorAgentId: body.operatorAgentId, sessionId: body.sessionId, actor: body.actor, delegatedBy: body.delegatedBy,
             expiresAt: body.expiresAt, chosenEnd: body.chosenEnd, idleEnd: body.idleEnd, classes: body.classes ?? [], keyThumbprint: body.keyThumbprint ?? key.thumbprint,
-            bindingKind: body.bindingKind ?? 'memory', deviceLabel: label, file, mode: '600', configUpdated,
+            bindingKind: body.bindingKind ?? 'memory', deviceLabel: label, file, origin: ctx.client.base.origin, mode, configUpdated,
           };
           return { data, text: [
             `Signed in as ${body.actor}, delegated by ${body.delegatedBy}, ${body.chosenEnd === null ? 'until revoked' : `until ${body.chosenEnd ?? body.expiresAt}`}.`,
-            `Session written to ${file} (mode 600); the token is not shown.`,
+            `Session written to ${file} (${mode ? `mode ${mode}` : 'owner-only ACL'}), bound to ${ctx.client.base.origin}.`,
             configUpdated ? 'studio-op.json now selects the operator-session file.' : null,
             (body.classes ?? []).length ? `Action classes recorded: ${body.classes.join(', ')}.` : null,
             'Check it with: studio-op auth status',

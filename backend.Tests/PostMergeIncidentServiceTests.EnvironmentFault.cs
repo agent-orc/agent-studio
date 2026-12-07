@@ -1,0 +1,191 @@
+using AgentStudio.OrchestrationDecisions;
+using AgentStudio.Pipeline;
+using AgentStudio.Tasks;
+using AgentStudio.TaskServer.Contracts;
+using Xunit;
+
+namespace AgentStudio.Tests;
+
+/// <summary>AGT-4760: develop stop from an environment fault, its owner question and stale incidents.</summary>
+public sealed partial class PostMergeIncidentServiceTests
+{
+    [Fact]
+    public void Owner_question_of_the_current_incident_appears_while_typed_incidents_are_open()
+    {
+        var (project, clock, _, _, _, store, service) = Setup();
+        // An older typed incident (held quarantine) and an older legacy question stay open.
+        Record(store, service, project, TypedRed() with { Id = "typed" });
+        store.UpdateIncidents(project.Id, items => [.. items, new("legacy", "legacy-card", "FixForward", Now.AddDays(-9),
+            null, null, ["Old.Tests.Fails"], [], OwnerAskedAtUtc: Now.AddDays(-9),
+            OwnerQuestion: new([nameof(RedDevelopOwnerOption.RevertAttributedMerge),
+                nameof(RedDevelopOwnerOption.KeepFixingForward), nameof(RedDevelopOwnerOption.SwitchProjectToStrict)],
+                nameof(RedDevelopOwnerOption.KeepFixingForward), "Old.", "old-run", Tip))]);
+        clock.Advance(TimeSpan.FromMinutes(5));
+        var current = Red() with { Id = "current", StartedAtUtc = clock.GetUtcNow(), FinishedAtUtc = clock.GetUtcNow(),
+            Failure = Red().Failure! with { Fingerprint = "962d4bf10feb910b", FailingTests = ["Current.Tests.Fails"] } };
+        Record(store, service, project, current);
+        Assert.NotNull(store.Read(project.Id).LineStop);
+
+        clock.Advance(TimeSpan.FromMinutes(119));
+        service.AskOwnerWhenOverdue(project);
+        Assert.All(store.Read(project.Id).Incidents!, item => Assert.Empty(item.OwnerQuestions));
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        service.AskOwnerWhenOverdue(project);
+        service.AskOwnerWhenOverdue(project);
+        var incidents = store.Read(project.Id).Incidents!;
+        Assert.Contains(incidents, item => item.TestId is not null && item.ResolvedAtUtc is null);
+        var asked = Assert.Single(incidents, item => item.OwnerQuestions.Count > 0);
+        Assert.Equal("962d4bf10feb910b", asked.Fingerprint);
+        var question = Assert.Single(asked.OwnerQuestions);
+        Assert.Equal("current", question.RedRunId);
+        Assert.Contains(nameof(RedDevelopOwnerOption.LiftEnvironmentStop), question.Options);
+
+        // The owner's row for the project is the current question with its options, not a legacy one.
+        var facts = OwnerItems(project, store);
+        var row = Assert.Single(AgentStudio.Operator.OperatorAttention.Project(facts,
+            new AgentStudio.Operator.OperatorDecisionReader(true, _ => true)).Items);
+        Assert.Contains("962d4bf10feb910b", row.Id);
+        Assert.Contains(row.OwnerOptions!, option => option.Id == nameof(RedDevelopOwnerOption.LiftEnvironmentStop));
+    }
+
+    [Fact]
+    public void A_stop_from_an_environment_fault_recommends_the_lift()
+    {
+        var (project, clock, _, _, _, store, service) = Setup();
+        var red = Red() with
+        {
+            Envelope = new("0123456789abcdef", "fedcba9876543210", PostMergeEnvironmentFaultPolicy.UnavailableEnvelope,
+                null, 3, "10.0.100", "backend-base=1", 0.2, 0.4),
+        };
+        Record(store, service, project, red);
+        clock.Advance(TimeSpan.FromHours(2));
+        service.AskOwnerWhenOverdue(project);
+        var question = Assert.Single(Assert.Single(store.Read(project.Id).Incidents!).OwnerQuestions);
+        Assert.Equal(nameof(RedDevelopOwnerOption.LiftEnvironmentStop), question.Recommended);
+    }
+
+    [Fact]
+    public void Owner_lift_clears_the_stop_logs_actor_reason_and_run_and_requests_a_fresh_run()
+    {
+        var (project, clock, scanner, _, _, store, service) = Setup();
+        var red = TypedRed(category: "base") with { Id = "213067d643674f17b3703bd4d0d661dc" };
+        Record(store, service, project, red);
+        var stopped = store.Read(project.Id);
+        Assert.Equal("red", stopped.DevelopState);
+        Assert.NotNull(stopped.LineStop);
+        var repair = Assert.Single(stopped.Incidents!).RepairCardId;
+        clock.Advance(TimeSpan.FromHours(1));
+
+        var (lift, refusal) = service.LiftEnvironmentStop(project, null, "operator-agent",
+            "kori-coding ran without the reference envelope", approvedBy: "owner-1", approvalId: "approval-1");
+
+        Assert.Null(refusal);
+        Assert.NotNull(lift);
+        var state = store.Read(project.Id);
+        Assert.Null(state.LineStop);
+        Assert.Equal("inconclusive", state.DevelopState);
+        Assert.Equal(red.Id, state.InconclusiveRunId);
+        var logged = Assert.Single(state.StopLifts);
+        Assert.Equal((red.Id, Tip, "operator-agent", "kori-coding ran without the reference envelope", "owner-1", "approval-1"),
+            (logged.RunId, logged.TipSha, logged.Actor, logged.Reason, logged.ApprovedBy, logged.ApprovalId));
+        Assert.Equal(stopped.LineStop, logged.LineStop);
+        Assert.Equal(clock.GetUtcNow(), Assert.Single(state.Incidents!).ResolvedAtUtc);
+        Assert.Equal(new PostMergeFreshRunRequest(Tip, clock.GetUtcNow(), "operator-agent",
+            "kori-coding ran without the reference envelope") { LiftedRunId = red.Id }, state.FreshRun);
+        Assert.Equal(TaskStates.Archive, scanner.FindJob(repair, project.StorageLocation)!.State);
+        // The red receipt stays unchanged as evidence and the decision journal names the lift.
+        Assert.Equal("red", state.Runs.Single(run => run.Id == red.Id).Status);
+        Assert.Contains(Quarantines(store).Read(project.Id).IncidentLog, log => log.RunId == red.Id
+            && log.Actions.Contains("LiftEnvironmentStop") && log.Principal == "operator-agent");
+
+        // The periodic check does not stop the line again, and a second lift has nothing to lift.
+        clock.Advance(TimeSpan.FromHours(3));
+        service.AskOwnerWhenOverdue(project);
+        Assert.Null(store.Read(project.Id).LineStop);
+        Assert.Equal("develop-not-stopped", service.LiftEnvironmentStop(project, null, "owner", "again").Refusal);
+
+        // The first measurement started after the request consumes it.
+        var fresh = Green("fresh", clock.GetUtcNow());
+        Record(store, service, project, fresh);
+        Assert.Null(store.Read(project.Id).FreshRun);
+    }
+
+    [Fact]
+    public void Owner_lift_refuses_an_older_red_receipt()
+    {
+        var (project, clock, _, _, _, store, service) = Setup();
+        Record(store, service, project, TypedRed(category: "base") with { Id = "older" });
+        clock.Advance(TimeSpan.FromMinutes(5));
+        Record(store, service, project, TypedRed(category: "base") with { Id = "newer",
+            StartedAtUtc = clock.GetUtcNow(), FinishedAtUtc = clock.GetUtcNow() });
+        Assert.Equal("newer-red-receipt", service.LiftEnvironmentStop(project, "older", "owner", "envelope").Refusal);
+        Assert.Equal("run-not-found", service.LiftEnvironmentStop(project, "missing", "owner", "envelope").Refusal);
+        Assert.NotNull(store.Read(project.Id).LineStop);
+        Assert.Empty(store.Read(project.Id).StopLifts);
+    }
+
+    [Fact]
+    public void A_red_receipt_without_the_envelope_is_inconclusive_and_never_stops_the_line()
+    {
+        var (project, _, _, _, _, store, service) = Setup();
+        var red = TypedRed(category: "base") with
+        {
+            Envelope = new("0123456789abcdef", "fedcba9876543210", PostMergeEnvironmentFaultPolicy.UnavailableEnvelope,
+                null, 3, "10.0.100", "backend-base=1", 0.2, 0.4),
+        };
+        var normalized = PostMergeEnvironmentFault.Normalize(red);
+        Assert.Equal("inconclusive", normalized.Status);
+        Assert.False(normalized.FingerprintMatchesReference);
+        Assert.StartsWith("Environment fault", normalized.Reason);
+        // Deterministic, so a runner's repeated delivery matches the stored receipt.
+        Assert.Equal(normalized, PostMergeEnvironmentFault.Normalize(red));
+        Record(store, service, project, normalized);
+        var state = store.Read(project.Id);
+        Assert.Null(state.LineStop);
+        Assert.NotEqual("red", state.DevelopState);
+        Assert.DoesNotContain(state.Incidents ?? [], item => item.LineStopReason is not null);
+    }
+
+    [Fact]
+    public void A_red_canary_marks_the_receipt_inconclusive_even_without_the_runner_flag()
+    {
+        var canary = "OrchestratorApi.Tests.TestEnvelopeCanaryTests.Test_process_has_the_declared_envelope";
+        var red = TypedRed(category: "base", test: canary) with
+        {
+            Verdicts = [new("dotnet test", 1, false, FailedTests: [canary])],
+        };
+        var normalized = PostMergeEnvironmentFault.Normalize(red);
+        Assert.Equal("inconclusive", normalized.Status);
+        Assert.False(normalized.EnvelopeCanaryPassed);
+        var green = Green("green", Now);
+        Assert.Same(green, PostMergeEnvironmentFault.Normalize(green));
+    }
+
+    [Fact]
+    public void An_incident_that_holds_nothing_closes_after_two_standard_envelope_passes()
+    {
+        var (project, clock, scanner, _, _, store, service) = Setup();
+        // A failing last-green control makes the failure environment evidence: a repair card,
+        // no hold and no stop. Before AGT-4760 no rule ever closed such an incident.
+        var environment = Red() with
+        {
+            TestVerdicts = [new("Demo.Tests.Fails", "backend-routine", "routine",
+                [new("initial", "fail", null, Tip), new("repeat", "fail", 10, Tip), new("control", "fail", 10, Tip)],
+                "environment")],
+        };
+        Record(store, service, project, environment);
+        var incident = Assert.Single(store.Read(project.Id).Incidents!);
+        Assert.Null(incident.LineStopReason);
+        Assert.Empty(service.ActiveQuarantines(project));
+
+        clock.Advance(TimeSpan.FromHours(1));
+        Record(store, service, project, Green("green-1", clock.GetUtcNow()));
+        Assert.Null(Assert.Single(store.Read(project.Id).Incidents!).ResolvedAtUtc);
+
+        clock.Advance(TimeSpan.FromHours(1));
+        Record(store, service, project, Green("green-2", clock.GetUtcNow()));
+        Assert.Equal(clock.GetUtcNow(), Assert.Single(store.Read(project.Id).Incidents!).ResolvedAtUtc);
+        Assert.Equal(TaskStates.Archive, scanner.FindJob(incident.RepairCardId, project.StorageLocation)!.State);
+    }
+}

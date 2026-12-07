@@ -112,6 +112,7 @@
     <span><b>Card</b> AGT-2798, programme AGT-2797</span>
   </div>
 </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> decided - the authority, decider and card-flow picture holds, but deployment forms, the separate Operations Server and runner-host-only execution are superseded by the k3s platform (AGT-W3479) and the any-host and one-application decisions; no work on this page runs now (AGT-4757).</p>
 
 <div class="box">
   <h3>Contents</h3>
@@ -230,10 +231,12 @@
   </tbody>
 </table>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the any-host decision of 28.11.2026 and the Owner decision that deploy, operations and access are areas of the one application: any work runs on any host (only the Task Server and the public web server have special roles), and host operations are no separate Operations Server role.</p>
 <div class="box accent">
   <h3>Five rules</h3>
   <p><b>One authority:</b> the Task Server. <b>One decider:</b> the Orchestrator Engine; nothing decides in the monolith once the programme in &sect;8 is through. <b>One execution path:</b> claims on runner hosts. <b>Host operations apart:</b> the Operations Server never touches task state. <b>Replaceable UIs:</b> closing every Studio window stops nothing.</p>
 </div>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the any-host decision of 28.11.2026 and the one-application decision: the rules "one execution path: claims on runner hosts" and "host operations apart" no longer hold; one authority, one decider and replaceable UIs stay.</p>
 
 <h3 id="actors">Who decides: two operators and two kinds of steps</h3>
 <p>The Orchestrator Engine is a runtime, not an actor. Two operators and two kinds of steps make the decisions and do the work; the engine runs the AI Operator and the decision steps. Decided on 11 October 2026 (<a href="../../orchestrator-rule-core/index.html#o1-actor-model">AGT-W73 O1 A</a>), in answer to the operator's question.</p>
@@ -386,6 +389,7 @@
 </div>
 <p>The pre-merge batch gate (AGT-W59 D1, AGT-W77 D1) stays as a stricter per-project mode and as the fallback while the post-merge path is proven; projects switch to post-merge mode one by one after the metrics baseline (<a href="../pipeline-delivery-target/index.html#cards">AGT-3276 implementation plan</a>).</p>
 <p>The ladder runs from one box to added runner hosts to a relocated authority (AGT-W63 D1). An installer-owned bootstrap feeds server-owned human, principal and project records (D5); one versioned installation manifest drives placement-specific updaters (D6); an installation counts as accepted only after a verified full recovery and an empty-target rehearsal (D7) and after detached coding, review, publication and recovery are proven (D8). The approved first step of the authority move places Task Server and engine in Docker on agent-runner-01.</p>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): the workstation, one-box Compose and distributed forms, the WireGuard links and the Docker authority move give way to one k3s cluster (KORI with gVisor and Kata, the memucho server as a Linux prod node, runner-01 and the web VM joining, the Studio moving in later).</p>
 
 <h2 id="guardrails"><span class="no">&sect;5</span>Guardrails in force</h2>
 <ul>
@@ -398,6 +402,7 @@
   <li><b>The browser never holds a service bearer.</b> <span class="muted">Owner: AGT-W49.</span></li>
   <li><b>No fallback authority.</b> When the Task Server is down nothing claims or decides; when the engine is down transitions wait visibly. <span class="muted">Owner: AGT-W49, AGT-W65.</span></li>
 </ul>
+<p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the any-host decision of 28.11.2026 and the one-application decision: the guardrail "claimable work stays on runner hosts; the Operations Server runs only host operations" is replaced, because any host does any work and operations are an area of the one application.</p>
 
 <h2 id="register"><span class="no">&sect;6</span>Decision register</h2>
 <p>Every decision the target picture rests on, with its date. The arguments live in the linked Dossier.</p>
@@ -406,14 +411,19 @@
   <thead><tr><th>Dossier</th><th>Decided</th><th>Outcome</th></tr></thead>
   <tbody>
     <tr><td><a href="../docker-ausfuehrungswelt-migration/index.html">AGT-W51</a> Isolated execution</td><td>12 September 2026</td><td>Preparation script per project, isolation per run by executor profile, Docker optional, healing orchestrator, tests as a product feature; migration M1 to M7.</td></tr>
+    <tr><td colspan="3"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): executor profiles per host and Docker as an option give way to k3s with gVisor and Kata; the preparation script per project stays.</p></td></tr>
     <tr><td><a href="../operations-server-backchannel/index.html">AGT-W49</a> Operations Server</td><td>25 September 2026, ADR-0076</td><td>New Operations Server beside the Task Server; one-box Docker as standard after parity; orchestrator sessions in the Task Server; AGT-2736 ships the bounded baseline.</td></tr>
+    <tr><td colspan="3"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Owner decision that deploy, operations and access are areas of the one application, and by the k3s platform (AGT-W3479): no separate Operations Server, no one-box Docker standard; sessions in the Task Server stay.</p></td></tr>
     <tr><td><a href="../delivery-chain/index.html">AGT-W57</a> Delivery chain</td><td>25 September 2026</td><td>D1 to D7: first-bounce rule and strong guardian (placement amended by AGT-W65 D14), batch assembly by shadow comparison, flaky quarantine with expiry and card, Human Review after integration, pull-request approval separate, mechanical rebase rounds resume the captured session.</td></tr>
     <tr><td><a href="../gates/index.html">AGT-W59</a> Gates</td><td>25 September 2026</td><td>D1 to D10: model review per round, full suite once as batch gate; batch gate primary; append-only member evidence; one publication lease; bounded red-path diagnosis; pilot thresholds; claimable gate step; fail closed on eligible hosts; SSH bridge removed after cutover; measure before a staging lane.</td></tr>
     <tr><td>ADR-0075, ADR-0077</td><td>24 and 26 September 2026</td><td>One-box Compose uses distributed authority and product-managed credentials; CodingAgentRunner is the only card-run CLI layer.</td></tr>
+    <tr><td colspan="3"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731) for the one-box Compose form, and by the access decisions of 28.11.2026 (host identity plus GitHub App, short-lived and revocable) for credentials.</p></td></tr>
     <tr><td><a href="../../task-server-bus/index.html">AGT-W65</a> Task Server bus</td><td>26 September 2026 (D5 to D13), 11 October 2026 (D14 to D18)</td><td>Task Server as the only steering boundary; versioned intents; durable stop; durable settlement; outage drill; correlated feedback; many runner hosts by capability; workstation is a runner host; quality as library steps. Engine as the only decider, out of the monolith; engine and Operations Server separate processes; claimable work on runner hosts; fix rounds on the reviewed delivery; one per-card round budget; review prefers another host; interchangeable engine instances under leases; Operations Broker as documentation and UI term.</td></tr>
+    <tr><td colspan="3"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> in part by the k3s platform (AGT-W3479) and the any-host decision of 28.11.2026: host classes and project host pins (D11), the separate Operations Server process (D15) and claimable work only on runner hosts (D16) are replaced; Task Server as the bus and the Engine as the only decider stay.</p></td></tr>
     <tr><td><a href="../../orchestrator-rule-core/index.html">AGT-W73</a> Orchestrator decisions between steps</td><td>11 October 2026</td><td>A strong model chooses the next typed action from bounded grounds; mechanical floors, one alternate-model retry then ask and hold, 24-hour emergency limit, cost caps per card and per host-day, versioned rules with dry run, bounded artefacts; actor model O1: two operators, two kinds of steps. AGT-W68 run budgets absorbed.</td></tr>
     <tr><td><a href="../../merge-gate-economics/index.html">AGT-W69</a>, <a href="../../integration-lane-throughput/index.html">AGT-W70</a></td><td>11 October 2026</td><td>Recommendations adopted after the batch gate is measured; measurement first (AGT-3070).</td></tr>
     <tr><td><a href="../deployment-story/index.html">AGT-W63</a> Deployment story</td><td>26 September 2026</td><td>D1 to D8: one-box first, then hosts, then authority; limited baseline with explicit deltas; one runner-host family; WireGuard target; installer bootstrap; versioned manifest; verified recovery; proven remote completion.</td></tr>
+    <tr><td colspan="3"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): the ladder, the Compose boundary, the WireGuard and reverse SSH links and the placement updaters (D1, D2, D4, D6) are replaced; recovery and remote-completion proofs (D7, D8) stay principles.</p></td></tr>
     <tr><td><a href="../pipeline-delivery-target/index.html">AGT-3276</a> Pipeline target picture</td><td>27 October 2026 (D1 to D10, recommended working options)</td><td>Affected tests per card, full suite after merge, nightly and before delivery (amends AGT-W77 D1 for projects in post-merge mode); red develop reverted when clean, else fixed forward, escalation after 2 hours; pre-delivery full suite per project, required where production is declared; promotion reuses the verdict for the exact SHA; Delivery section with one column per declared environment in lifecycle order, lane state unchanged; Task Server plus one producer for derived source data; host object cache for gate and review source; workspace repository becomes an export; lane <code>6-completed</code> displayed as Accepted.</td></tr>
     <tr><td><a href="../test-acceleration/index.html">AGT-W77</a> Test acceleration</td><td>11 October 2026 (D1, D2)</td><td>Per card: model review, build and the tests for the changed files; full suite per batch and before every release, amended by AGT-3276 D1 for projects in post-merge mode. End-to-end tests run on the production bundle unless specs need development helpers.</td></tr>
   </tbody>
@@ -451,6 +461,7 @@
     <tr><td>5 &middot; Monolith without decisions</td><td>Background deciders moved; decision code deleted and guarded.</td><td>AGT-3060</td></tr>
     <tr><td>6 &middot; Authority leaves the monolith</td><td>Standalone Task Server completes the loop; cutover with rollback drill and detached Studio proof.</td><td>AGT-3061, AGT-2737, AGT-2949</td></tr>
     <tr><td>7 &middot; Host operations</td><td>Full operation catalogue; Connector and BFF operations behind the Operations Server.</td><td>AGT-2907 follow-up stages</td></tr>
+    <tr><td colspan="3"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731) and the one-application decision: the authority move happens inside the k3s cluster, and host operations become the operations area of the one application rather than an Operations Server catalogue.</p></td></tr>
     <tr><td>8 &middot; Model decisions</td><td>The engine's choices become model decisions with receipts and cost caps; the AI Operator's periodic occurrences run on the same seam.</td><td>AGT-3063 to AGT-3068 (AGT-W73 OD-S1 to OD-S6)</td></tr>
   </tbody>
 </table>
@@ -620,6 +631,7 @@
   <div class="opt"><b>B. Decision Dossier until N2 is answered, then A</b><span>Status decision-pending and phase decision-ready while this page still carries an unanswered question, then back to A. This is the encoding the rewrite ships with, and it is the recommendation, because the page currently does carry an open question and the concept delivery contract expects a decision-ready descriptor.</span></div>
   <div class="opt"><b>C. Permanent decision Dossier</b><span>Keeps the entry point on the decision surface forever, which produces a standing empty decision block and trains readers to ignore it.</span></div>
   <p><b>Decision, 11 October 2026, operator: A</b> (following the recommendation). The page is a standing map: status active, phase informational.</p>
+  <p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the Dossier cleanup rule (AGT-4757, archiving routine AGT-4743): status active is kept only while work on a Dossier runs, so this decided target picture carries status decided; it stays a standing map in phase informational.</p>
 </div>
 
 <div class="decision">

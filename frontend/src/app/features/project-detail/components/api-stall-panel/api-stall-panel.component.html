@@ -4,6 +4,29 @@
       <h2>Studio API responsiveness</h2>
       <span class="api-stalls__state" data-testid="api-stall-status" [attr.data-status]="s.status">{{ statusLabel() }}</span>
     </header>
+    @if (memory(); as m) {
+      <div class="api-stalls__memory" data-testid="api-memory" [attr.data-status]="m.status">
+        <p class="api-stalls__note" data-testid="api-memory-summary">
+          Memory <strong class="api-stalls__num">{{ gib(m.usedBytes) }} of {{ gib(m.limitBytes) }} GiB</strong>
+          (<span class="api-stalls__num">{{ m.percent }}</span> %).
+          Startup peak <span class="api-stalls__num">{{ gib(m.startupPeakBytes) }}</span> GiB,
+          peak since start <span class="api-stalls__num">{{ gib(m.peakBytes) }}</span> GiB.
+          A warning is raised at {{ m.warningPercent }} %.
+        </p>
+        <span class="api-stalls__state" data-testid="api-memory-status" [attr.data-status]="m.status">{{ memoryLabel() }}</span>
+      </div>
+      @if (m.lastCrossing; as c) {
+        <p class="api-stalls__note" data-testid="api-memory-crossing">
+          Passed <span class="api-stalls__num">{{ c.percent }}</span> % at {{ time(c.detectedAtUtc) }}.
+          @if (c.topConsumers.length > 0) {
+            Largest owners:
+            @for (owner of c.topConsumers; track owner.owner + owner.field; let last = $last) {
+              {{ owner.owner }}.{{ owner.field }} about <span class="api-stalls__num">{{ mib(owner.estimatedBytes) }}</span> MiB{{ last ? '.' : ',' }}
+            }
+          }
+        </p>
+      }
+    }
     @if (s.recent.length === 0) {
       <p class="api-stalls__note">No stall since the API started. The API checks every {{ seconds(s.intervalMs) }} whether its own timer runs late.</p>
     } @else {

@@ -636,7 +636,11 @@ public sealed partial class TaskServerStore
             await AuditAsync(connection, transaction, actorId, "integration.claimed", "integration", selected.IntegrationId,
                 JsonSerializer.Serialize(new { lease.RunnerId, lease.Fence, lease.IntegrationRef, selected.TaskId }), ct);
             response = new IntegrationClaimResponse("claimed",
-                selected with { Status = IntegrationCommandStates.Leased, Attempts = selected.Attempts + 1, UpdatedAt = now },
+                selected with
+                {
+                    Status = IntegrationCommandStates.Leased, Attempts = selected.Attempts + 1, UpdatedAt = now,
+                    CommitCoAuthor = await ReadCommitCoAuthorAsync(connection, transaction, selected.ProjectId, ct),
+                },
                 lease);
         }, ct);
         return response!;

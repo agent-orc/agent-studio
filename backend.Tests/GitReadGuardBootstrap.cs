@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using AgentStudio.Git;
 
@@ -18,9 +17,15 @@ namespace AgentStudio.Tests;
 /// </summary>
 internal static class GitReadGuardBootstrap
 {
-    [ModuleInitializer]
+    private static int _armed;
+
+    /// <summary>
+    /// Called by <see cref="BackendTestModule"/>, the module initializer of every
+    /// backend test assembly; only the first call in a process arms the guard.
+    /// </summary>
     internal static void StrictReadGuard()
     {
+        if (Interlocked.Exchange(ref _armed, 1) == 1) return;
         var ledgerOut = Environment.GetEnvironmentVariable("GIT_READ_GUARD_LEDGER_OUT");
         if (string.IsNullOrWhiteSpace(ledgerOut))
         {

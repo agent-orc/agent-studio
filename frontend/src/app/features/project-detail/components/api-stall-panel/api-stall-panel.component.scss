@@ -32,12 +32,19 @@
   background: color-mix(in srgb, var(--severity-warn) 12%, var(--studio-surface));
 }
 
-.api-stalls__state[data-status='alarm'] {
+.api-stalls__state[data-status='alarm'],
+.api-stalls__state[data-status='critical'] {
   color: var(--severity-high);
   background: color-mix(in srgb, var(--severity-high) 12%, var(--studio-surface));
 }
 
 .api-stalls__num { font-variant-numeric: tabular-nums; }
+
+.api-stalls__memory {
+  display: flex;
+  align-items: baseline;
+  gap: var(--studio-spacing-3);
+}
 
 .api-stalls__table {
   margin-top: var(--studio-spacing-3);

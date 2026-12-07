@@ -212,7 +212,7 @@ public sealed partial class RemoteReviewPlanBuilder
             if (path is ".agent-studio/project.yml" or "frontend/package.json"
                 or "frontend/angular.json" or "backend/OrchestratorApi.csproj")
                 return $"Verify command inventory changed: {path}.";
-            if (path != "backend.Tests/OrchestratorApi.Tests.csproj") continue;
+            if (!IsBackendTestProjectFile(path)) continue;
             if (_git is null || string.IsNullOrWhiteSpace(integrationRef)
                 || !ReviewSubjectStore.IsValidResultSha(resultSha))
                 return $"Cannot classify verify command inventory change: {path}.";
@@ -230,6 +230,15 @@ public sealed partial class RemoteReviewPlanBuilder
         }
         return null;
     }
+
+    /// <summary>
+    /// A backend test project file, or the build file the backend test
+    /// projects share once backend.Tests is split into area projects (AGT-4750).
+    /// </summary>
+    internal static bool IsBackendTestProjectFile(string path)
+        => path.StartsWith("backend.Tests/", StringComparison.Ordinal)
+            && (path.EndsWith(".csproj", StringComparison.Ordinal)
+                || path is "backend.Tests/Directory.Build.props" or "backend.Tests/Directory.Build.targets");
 
     /// <param name="changedFiles">
     /// The delivery's paths against its merge base, when known. A diff that

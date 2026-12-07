@@ -95,6 +95,8 @@
         class="workbench-viewer__frame"
         #workbenchFrame
         data-testid="workbench-viewer-frame"
+        [appDossierFrameAnchors]="projectName()"
+        [dossierFrameAnchorsId]="workbenchId()"
         title="Dossier artifact: {{ doc.workbench.title }}"
         sandbox="allow-scripts"
         referrerpolicy="no-referrer"

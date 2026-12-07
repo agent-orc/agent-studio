@@ -34,6 +34,35 @@ export interface PersonaItem { id: string; personaId: string; roleId: string; ki
 export interface PersonaReport { id: string; personaId: string; publishedAtUtc: string; state: string;
   template: string; reason: string; openItems: { itemId: string; title: string; importance: number; body?: string | null }[];
   sourcesRead: string[]; sourcesMissing: string[]; tokensUsed: number; sessionsUsed?: number }
+export interface SteeringActivationPreview {
+  workspaceId: string;
+  projectName: string | null;
+  confirmation: string | null;
+  unavailableReason: string | null;
+  scope: {
+    projectId: string;
+    repository: string;
+    area: string;
+    allowedPaths: string[];
+    allowance: {
+      tokensPerWeek: number;
+      sessionsPerWeek: number;
+      proposalsPerWeek: number;
+      draftCardsPerWeek: number;
+      minutesPerSession: number;
+    };
+    descriptorRevision: string;
+    roleRevision: string;
+    grantRevision: string;
+  } | null;
+  evidence: {
+    source: string;
+    status: 'retained-green-receipts' | 'retained-stage-receipts' | 'missing' | 'unavailable' | 'source-join-pending';
+    retainedCount: number | null;
+    latestAtUtc: string | null;
+  }[];
+}
+
 export interface PersonaBudget { poolTokens: number; usedTokens: number; startUtc: string; endUtc: string;
   personas: Record<string, { allowanceTokens: number; usedTokens: number }> }
 export interface PersonaCard { entry: PersonaEntry; used: number; allowance: number; report: PersonaReport | null;

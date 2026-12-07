@@ -6,6 +6,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>
+    <!-- Build output of projects in sub-folders (the area projects of the split
+         backend.Tests, AGT-4750) is never a source of a project above them. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);*/bin/**;*/obj/**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

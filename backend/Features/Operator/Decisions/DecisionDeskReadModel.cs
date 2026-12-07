@@ -26,7 +26,8 @@ internal sealed partial class DecisionDeskReadModel(
     OperatorDecisionLog decisionLog,
     DecisionDeskPersonSteps personSteps,
     DecisionDeskGapTransfer gaps,
-    TimeProvider clock)
+    TimeProvider clock,
+    PostMergeRunStore postMergeRuns)
 {
     public Task<DecisionDeskDetail?> Read(HttpContext context, DecisionDeskQuery query, CancellationToken ct)
         => ReadCurrent(context, query, null, ct);
@@ -434,6 +435,12 @@ internal sealed partial class DecisionDeskReadModel(
         var step = configuredStep ?? personSteps.Approval(context, item);
         if (step is null && item.CanDismiss && Allows(context, project?.Id, IamPermissions.ProjectRunsOperate))
             actions.Add(new("dismiss", new("Operator attention", "/api/operator/attention/dismiss"), true));
+        // AGT-4760: only the Owner lifts a stop; the route asks for a fresh second factor.
+        if (item.Type == OperatorDecisionTypes.PostMergeRedIncident && project is not null
+            && TestQuarantineEndpoints.Owner(context) && Allows(context, project.Id, IamPermissions.ProjectRunsOperate)
+            && postMergeRuns.Read(project.Id) is { } develop && (develop.LineStop is not null || develop.DevelopState == "red"))
+            actions.Add(new("lift-develop-stop", new("Lift develop stop: environment fault",
+                PostMergeStopEndpoints.LiftPath(project.Id)), true));
         return new(item.Id, "attention", item.Id, project?.Id, Revision(item.Id, item.Reason, options, item.Evidence, step),
             item.Title ?? item.Type, owner, null, DeskEvidence<string>.Unavailable(), item.Reason, item.ObservedAt,
             DeskEvidence<IReadOnlyList<DeskWait>>.Known(waits), DeskEvidence<string>.Unavailable(),

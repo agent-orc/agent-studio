@@ -7,7 +7,7 @@
   "status": "decided",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-27T22:55:45Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-3950"
   ],
@@ -100,7 +100,8 @@
       },
       "recommended": "A",
       "rationale": "Smallest lazy chunk and fastest filter change in the prototype, one library for the Studio as the structure canvas Dossier already recommends; ECharts stays the measured fallback when a form is needed that is not worth building.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D2",
@@ -114,7 +115,8 @@
       },
       "recommended": "A",
       "rationale": "A small component, no second dependency to keep in step with Angular and the library, and the same host serves uPlot and the own forms.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D3",
@@ -128,7 +130,8 @@
       },
       "recommended": "A",
       "rationale": "Overview and flow replace the table and the long card column the owner criticised; they need no library, so the first slice proves data, filters and budget.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D4",
@@ -142,7 +145,8 @@
       },
       "recommended": "A",
       "rationale": "The third axis carries the run count and the view flattens into its 2D heat map; 2.4 kB gzip instead of a second renderer of more than 100 kB, in line with one canvas renderer for the Studio.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D5",
@@ -156,7 +160,8 @@
       },
       "recommended": "A",
       "rationale": "Answers what is live where and what is behind before any scrolling; a persona may reorder the views for its reader (D9).",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D6",
@@ -170,7 +175,8 @@
       },
       "recommended": "A",
       "rationale": "One drawing of the machines; the canvas has its own concept (AGT-3955) and renderer, and two copies would drift apart.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D7",
@@ -184,7 +190,8 @@
       },
       "recommended": "A",
       "rationale": "Backups, credentials and goals belong to the warden, failure clusters and flow to the reliability engineer; same choice as the structure canvas, so one occurrence can serve both views.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D8",
@@ -198,7 +205,8 @@
       },
       "recommended": "A",
       "rationale": "Fresh after a deploy or a failure, no model call when nothing changed, and inside the weekly allowance of each persona.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option A"
     },
     {
       "id": "D9",
@@ -212,7 +220,8 @@
       },
       "recommended": "B",
       "rationale": "Facts, scales and colours stay deterministic and comparable from day to day; the persona says what matters and what to do next, and an invalid answer falls back to the facts.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option B"
     },
     {
       "id": "D10",
@@ -226,7 +235,8 @@
       },
       "recommended": "A",
       "rationale": "One request and one consistent as-of for every view instead of 1 \u002B N requests; filters change the query, not the number of calls.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-3950 (Dossier set to decided): recommended option A"
     }
   ],
   "implementationTasks": [
@@ -374,5 +384,22 @@
     }
   ],
   "key": "AGT-W3471",
-  "editedBy": "AGT-3950"
+  "editedBy": "AGT-3950",
+  "statusReason": "Concept AGT-3950 accepted by the Owner on 2026-11-27 with the recommended options; slices DDC-1 to DDC-8 not found on develop (AGT-4253 built a simpler deployment dashboard without uPlot) (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "current",
+    "supersededBy": [],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Still the plan for Deploy charts inside the one application. Persona view specifications (D9 B) match the 17.11. decision on schema-validated LLM or persona views. Workspace deployment dashboard from AGT-4253 is the base; uPlot, aggregate endpoint and persona specs are not built yet."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "current",
+      "supersededBy": [],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Still the plan for Deploy charts inside the one application. Persona view specifications (D9 B) match the 17.11. decision on schema-validated LLM or persona views. Workspace deployment dashboard from AGT-4253 is the base; uPlot, aggregate endpoint and persona specs are not built yet."
+    }
+  ]
 }
