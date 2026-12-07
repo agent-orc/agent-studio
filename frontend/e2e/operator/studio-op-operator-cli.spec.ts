@@ -114,6 +114,7 @@ test('studio-op runs the operator working set against the prebuilt stack', async
   expect(factor.ok(), await factor.text()).toBeTruthy();
   const confirm = await owner.post('/api/auth/totp/confirm', { data: { code: totp((await factor.json()).secret) } });
   expect(confirm.ok(), await confirm.text()).toBeTruthy();
+  const recoveryCodes = (await confirm.json()).recoveryCodes as string[];
   const created = await owner.post('/api/auth/api-tokens', { data: { name: 'studio-op e2e', role: 'operator',
     projects: ['*'], expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString() } });
   expect(created.ok(), await created.text()).toBeTruthy();
@@ -309,6 +310,83 @@ test('studio-op runs the operator working set against the prebuilt stack', async
     const texts = read.json.entries.map((entry: any) => entry.text);
     expect(texts).toContain('Left the red card with the Owner.');
     expect(texts.some((text: string) => text.includes(`Accepted ${green.key} as the operator verdict`))).toBe(true);
+  });
+
+  await test.step('AGT-4782: attempts, park and unpark, brief, summary and delete of one card', async () => {
+    const briefFile = join(home, 'brief.md');
+    const created = await studioOp(home, 'create', '--ready', '--project', project, '--title', 'Park and brief acceptance',
+      '--prompt-file', promptFile, '--summary', 'Acceptance card for the single-card operations.');
+    expect(created.code, created.stdout + created.stderr).toBe(0);
+    const card = await ownerRead({ id: created.json.answer.id });
+    const key = card.key as string;
+    expect(card.state).toBe('2-ready');
+    expect(card.summary).toBe('Acceptance card for the single-card operations.');
+
+    const attempts = await studioOp(home, 'attempts', key);
+    expect(attempts.code, attempts.stdout + attempts.stderr).toBe(0);
+    expect(attempts.json.attempts).toEqual([]);
+
+    const parked = await studioOp(home, 'park', key, '--reason', 'Acceptance: hold this Ready card out of dispatch');
+    expect(parked.code, parked.stdout + parked.stderr).toBe(0);
+    expect(parked.json.parked.reason).toBe('Acceptance: hold this Ready card out of dispatch');
+    const held = await ownerRead({ id: card.id });
+    expect(held.state, 'parking keeps the lane').toBe('2-ready');
+    expect(held.operatorPark.reason).toBe('Acceptance: hold this Ready card out of dispatch');
+    expect(held.pickupHold.mechanism).toBe('operator-park');
+    const shown = await studioOp(home, 'card', key);
+    expect(shown.json.cards[0].parkedReason).toBe('Acceptance: hold this Ready card out of dispatch');
+    // The claim scan reads the same capacity facts the queue prints: the card's reason is the park.
+    await until(async () => {
+      const queue = await studioOp(home, 'queue', '--project', project);
+      const row = queue.json?.cards?.find((item: any) => item.key === key);
+      return row?.reasons?.[0]?.class === 'parked' && /Acceptance: hold this Ready card/.test(row.reasons[0].reason);
+    }, 'the park as the queue reason', 60_000);
+
+    const unparked = await studioOp(home, 'unpark', key);
+    expect(unparked.code, unparked.stdout + unparked.stderr).toBe(0);
+    expect(unparked.json.wasParked).toBe(true);
+    const released = await ownerRead({ id: card.id });
+    expect(released.operatorPark ?? null).toBeNull();
+    expect(released.pickupHold?.mechanism ?? null).not.toBe('operator-park');
+
+    writeFileSync(briefFile, '# Goal\n\nReplace the brief through studio-op.\n\n## Do\n\n1. Read it back.\n');
+    const replaced = await studioOp(home, 'brief', key, '--file', briefFile);
+    expect(replaced.code, replaced.stdout + replaced.stderr).toBe(0);
+    expect(replaced.json.changed).toBe(true);
+    const printed = await start(['brief', key], home).done;
+    expect(printed.stdout).toContain('Replace the brief through studio-op.');
+
+    const summary = await studioOp(home, 'summary', key, 'Summary set by studio-op summary.');
+    expect(summary.code, summary.stdout + summary.stderr).toBe(0);
+    expect((await ownerRead({ id: card.id })).summary).toBe('Summary set by studio-op summary.');
+
+    // Deleting is data.delete: the Owner confirms it with a second factor while the command waits.
+    const draft = await studioOp(home, 'create', '--project', project, '--title', 'Unstarted duplicate draft');
+    expect(draft.code, draft.stdout + draft.stderr).toBe(0);
+    const duplicate = await ownerRead({ id: draft.json.answer.id });
+    expect((await studioOp(home, 'delete', duplicate.key)).json.error).toBe('confirmation-required');
+    const deleting = start(['delete', duplicate.key, '--yes', '--reason', 'Duplicate of the acceptance card', '--wait', '--json'], home);
+    let exited = false;
+    void deleting.done.then(() => { exited = true; });
+    let approved = false;
+    await until(async () => {
+      if (exited) return true;
+      if (!/Waiting for the Owner/.test(deleting.stderr())) return false;
+      const pending = ((await (await owner.get('/api/auth/iam/operator-approvals')).json()) as any[])
+        .find(item => item.operation === 'data.delete' && item.state === 'pending');
+      if (!pending) return false;
+      expect((await owner.post('/api/auth/step-up', { data: { code: recoveryCodes[0] } })).ok()).toBeTruthy();
+      const decision = await owner.post(`/api/auth/iam/operator-approvals/${encodeURIComponent(pending.id)}/approve`,
+        { data: { note: 'Unstarted duplicate.' } });
+      expect(decision.ok(), await decision.text()).toBeTruthy();
+      approved = true;
+      return true;
+    }, 'the delete approval request', 60_000);
+    const deleted = await deleting.done;
+    expect(deleted.code, deleted.stdout + deleted.stderr).toBe(0);
+    expect(deleted.json.deleted).toMatchObject({ key: duplicate.key, title: 'Unstarted duplicate draft', lane: '0-backlog' });
+    expect((await owner.get(`/api/tasks/${encodeURIComponent(duplicate.id)}`, { params: { watchPath } })).status()).toBe(404);
+    writeFileSync(join(resultDir, 'card-ops.json'), JSON.stringify({ key, deleted: duplicate.key, ownerApproved: approved }, null, 2));
   });
 
   // No command printed the token, on success or refusal.

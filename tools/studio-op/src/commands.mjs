@@ -10,6 +10,7 @@ import { login } from './login.mjs';
 import { serveAgent } from './agent.mjs';
 import { watchDecisions } from './watch.mjs';
 import { hostCommands } from './hosts.mjs';
+import { cardCommands, checkedSummary } from './card-ops.mjs';
 
 const enc = encodeURIComponent;
 const MAX_TEXT_BYTES = 256 * 1024;
@@ -406,12 +407,13 @@ export const COMMANDS = {
   },
 
   create: {
-    summary: 'Create a card, in Ready with --ready.',
+    summary: 'Create a card, in Ready with --ready; --summary sets its short summary.',
     spec: { ready: 'boolean', project: 'string', title: 'string', promptFile: 'string', type: 'string', cli: 'string',
-      id: 'string' },
+      id: 'string', summary: 'string' },
     async run(ctx, _positionals, options) {
       const project = required(options, 'project');
       const title = checkedText(required(options, 'title'), 'title');
+      const summary = options.summary === undefined ? undefined : checkedSummary(options.summary);
       const prompt = options.promptFile ? readText(options.promptFile, 'prompt-file') : undefined;
       if (options.type && !['bug', 'feature', 'chore'].includes(options.type))
         throw usage('invalid-option', '--type must be bug, feature or chore.');
@@ -421,7 +423,7 @@ export const COMMANDS = {
         // The create route's `project` takes an id, short code or path, not a display
         // name, so the card goes to the readable project's resolved watch path.
         id: options.id, title, watchPath: target.path,
-        targetState: options.ready ? '2-ready' : '0-backlog', promptMarkdown: prompt, taskType: options.type ?? 'chore',
+        targetState: options.ready ? '2-ready' : '0-backlog', promptMarkdown: prompt, summary, taskType: options.type ?? 'chore',
         ...(options.cli ? { agent: options.cli, cliType: options.cli } : {}),
         creationSource: 'operator-agent', createdBy: 'studio-op' } });
       return { data: { project: target.name, lane: options.ready ? '2-ready' : '0-backlog', answer },
@@ -649,6 +651,9 @@ export const COMMANDS = {
 
   // AGT-3647 drain and resume; AGT-4781 hosts, host set, host reprobe and runner names.
   ...hostCommands,
+
+  // AGT-4782: attempts, park, unpark, brief, delete and summary of one card.
+  ...cardCommands,
 
   log: {
     summary: 'Read the operator log of a project.',

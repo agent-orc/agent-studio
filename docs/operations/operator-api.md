@@ -28,6 +28,7 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Continue round from the card's result ref | `studio-op continue <card> --prompt-file <file>` |
 | Lane moves and acceptance | `studio-op move <card> <lane>`, `studio-op accept <card>` (green evidence and no open decision, OA-D5) |
 | Create cards in Ready, repair titles | `studio-op create --ready`, `studio-op title` |
+| One card's run and review attempts, park, brief, delete a draft, summary | `studio-op attempts`, `studio-op park --reason`, `studio-op unpark`, `studio-op brief [--file]`, `studio-op delete --yes`, `studio-op summary` ([single-card operations](setup/studio-op.md#single-card-operations)) |
 | Review step models of all projects | `studio-op routing set-step ... --all` |
 | Quota and fallback | `studio-op capacity`, `studio-op routing` |
 | Why Ready cards are not claimed, recent claim decisions | `studio-op queue`, `studio-op claims --runner <name> --since 15m` |
@@ -444,6 +445,13 @@ ends an operator lease and appends a `handoff` entry to the log. An operator
 cannot replace another actor's active lease.
 Operator API tokens use the single-card move route; the batch move route
 cannot carry a separate revision for each card and refuses API tokens.
+
+`POST /api/tasks/{id}/park` with `{ "reason" }` holds a card out of dispatch
+in its lane, and `POST /api/tasks/{id}/unpark` releases it (AGT-4782). Both are
+card writes under the attention lease; an operator session uses them as
+`card.requeue` (T1, `free` by default). A park of a card with a live run
+returns 409 `run-live`. The contract is in
+[Operator park](../system/domains/tasks.md#operator-park).
 
 ## Decide one delivery from Needs you
 

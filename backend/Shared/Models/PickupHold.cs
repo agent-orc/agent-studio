@@ -31,6 +31,12 @@ public static class PickupHoldMechanisms
     /// a fixture, it is a human-decision marker, or intake has not passed it.
     /// </summary>
     public const string PickupPolicy = "pickup-policy";
+
+    /// <summary>
+    /// AGT-4782: an operator parked the card out of dispatch in its lane; it
+    /// stays held until the operator unparks it.
+    /// </summary>
+    public const string OperatorPark = "operator-park";
 }
 
 /// <summary>
@@ -234,6 +240,13 @@ public static class PickupHoldPolicy
                 PickupHoldMechanisms.PickupPolicy,
                 "This card is a fixture, which exists for tests and is never executed.",
                 laneEntry, facts.NowUtc, unsatisfiable: false);
+
+        // Dated from the park: the card stopped being pickable then, in its lane.
+        if (task.OperatorPark is { } park)
+            return Hold(
+                PickupHoldMechanisms.OperatorPark,
+                $"Parked by {Describe(park.ParkedBy)}: {park.Reason}. No runner takes the card until it is unparked.",
+                park.ParkedAt == default ? laneEntry : park.ParkedAt, facts.NowUtc, unsatisfiable: false);
 
         if (TaskSlugs.IsHumanDecisionNeeded(task.Id))
             return Hold(

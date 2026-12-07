@@ -184,7 +184,8 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   const f = await fixture(t);
   const file = path.join(f.home, 'cards.json');
   fs.writeFileSync(file, JSON.stringify([
-    { id: 'first', title: 'First', project: 'Demo', mode: 'coding', type: 'feature', level: 'high', cli: 'codex', model: 'demo-model', prompt: 'Implement one.' },
+    { id: 'first', title: 'First', project: 'Demo', mode: 'coding', type: 'feature', level: 'high', cli: 'codex', model: 'demo-model', prompt: 'Implement one.',
+      summary: '  Adds the parser.  ' },
     { id: 'second', title: 'Second', project: 'Demo', dependsOn: ['first'] },
   ]));
   const commands = [['snap'], ['card', 'DEMO-1', 'DEMO-3'], ['ready'], ['deps', 'ready'],
@@ -211,6 +212,8 @@ for (const json of [true, false]) test(`working-set commands have ${json ? 'JSON
   assert.ok(create.every(req => req.body.targetState === '0-backlog' && req.body.watchPath === '/resolved/demo'));
   assert.equal(create[0].body.mode, 'coding'); assert.equal(create[0].body.thinkingLevel, 'high');
   assert.equal(create[0].body.model, 'demo-model'); assert.equal(create[0].body.promptMarkdown, 'Implement one.');
+  // AGT-4782: a bulk card's summary travels with the create; a card without one sends none.
+  assert.equal(create[0].body.summary, 'Adds the parser.'); assert.equal(create[1].body.summary, undefined);
   const edges = f.requests.find(req => req.route === '/api/tasks/DEMO-7/references');
   assert.deepEqual(edges.body.dependsOn, ['DEMO-6']);
   const lastReferences = f.requests.findLastIndex(req => /DEMO-[67]\/references$/.test(req.route));
@@ -386,6 +389,9 @@ test('bulk create validates local references and cycles before any writes and re
     [{ id: 'a', title: 'A', project: 'Demo', dependsOn: ['missing'] }],
     [{ id: 'a', title: 'A', project: 'Demo', dependsOn: ['a'] }],
     [{ id: 'a', title: 'A', project: 'Demo' }, { id: 'a', title: 'B', project: 'Demo' }],
+    // AGT-4782: a summary over 1,000 characters, or not a string, is refused before any write.
+    [{ id: 'a', title: 'A', project: 'Demo', summary: 'x'.repeat(1001) }],
+    [{ id: 'a', title: 'A', project: 'Demo', summary: 42 }],
   ]) {
     fs.writeFileSync(file, JSON.stringify(cards));
     assert.equal((await f.run(['create', file])).code, 2);

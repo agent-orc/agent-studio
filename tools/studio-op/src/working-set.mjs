@@ -8,6 +8,7 @@ import { EXIT } from './exit-codes.mjs';
 import { acquireLocalLock } from './watch.mjs';
 import { isTokenShaped } from './credential.mjs';
 import { claimsText, queueText, readClaims, readQueue } from './queue.mjs';
+import { checkedSummary } from './card-ops.mjs';
 
 const enc = encodeURIComponent;
 const lanes = {
@@ -39,7 +40,8 @@ async function board(ctx) {
 function summary(card) {
   return { key: keyOf(card), lane: card.state, cli: card.cliType ?? card.agent ?? null,
     model: card.model ?? null, level: card.thinkingLevel ?? null,
-    parkedReason: card.parkedBlocker?.reason ?? null,
+    // AGT-4782: an operator park holds a card in its lane; a lane park waits for a decision.
+    parkedReason: card.operatorPark?.reason ?? card.parkedBlocker?.reason ?? null,
     reviewVerdict: card.orchestratorVerdict ?? card.reviewProjection?.latestOutcome ?? null,
     integration: card.integration ?? null };
 }
@@ -157,6 +159,10 @@ function validateCards(input) {
     if (typeof card.localId !== 'string' || byId.has(card.localId)) throw usage('invalid-local-id', 'Card local ids must be unique strings.');
     if (card.dependsOn !== undefined && (!Array.isArray(card.dependsOn) || card.dependsOn.some(key => typeof key !== 'string')))
       throw usage('invalid-dependencies', `${card.localId}: dependsOn must be an array of local ids.`);
+    if (card.summary !== undefined) {
+      if (typeof card.summary !== 'string') throw usage('invalid-summary', `${card.localId}: summary must be a string.`);
+      card.summary = checkedSummary(card.summary);
+    }
     byId.set(card.localId, card);
   }
   const visiting = new Set();
@@ -185,7 +191,7 @@ async function createCards(ctx, file) {
       const answer = await ctx.client.request('POST', '/api/tasks/', { body: {
         title: card.title, watchPath: projects.get(card.project).path, targetState: '0-backlog',
         mode: card.mode, taskType: card.type ?? 'chore', thinkingLevel: card.level,
-        cliType: card.cli, agent: card.cli, model: card.model, promptMarkdown: card.prompt,
+        cliType: card.cli, agent: card.cli, model: card.model, promptMarkdown: card.prompt, summary: card.summary,
         creationSource: 'operator-agent', createdBy: 'studio-op',
       } });
       const key = answer.taskKey ?? answer.key;

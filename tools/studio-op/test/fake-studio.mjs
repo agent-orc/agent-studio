@@ -238,6 +238,15 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
       return send(202, { accepted: true });
     if (method === 'POST' && (path === '/api/tasks' || path === '/api/tasks/'))
       return send(200, { id: 'demo-created', taskKey: 'DEMO-90', title: body?.title });
+    // AGT-4782: the attempt authority's record of a card; a card without one has no attempts.
+    const attempts = path.match(/^\/api\/attempts\/tasks\/([^/]+)$/);
+    if (method === 'GET' && attempts) {
+      const name = decodeURIComponent(attempts[1]);
+      // A legacy card files its record under another key (attemptsKey).
+      const entry = Object.values(cards).find(item => item.attempts && (item.attemptsKey ?? item.card.key) === name);
+      return send(200, entry?.attempts ?? { taskKey: name, authorityEpoch: 1, currentRunAttempt: null, currentReviewSubject: null,
+        currentReviewAttempt: null, runAttempts: [], reviewAttempts: [], legacyTask: true });
+    }
     if (cardMatch) {
       const entry = cards[decodeURIComponent(cardMatch[1])];
       const rest = cardMatch[2] ?? '';
@@ -246,7 +255,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
         entry.warming -= 1;
         return send(202, { state: 'warming', reason: 'task-index-warming' });
       }
-      if (method === 'GET' && rest === '') return send(200, { info: entry.card, promptMarkdown: '' });
+      if (method === 'GET' && rest === '') return send(200, { info: entry.card, promptMarkdown: entry.brief ?? '' });
       if (method === 'GET' && rest === '/review-projection') return send(200, entry.projection ?? reviewProjection({ attempts: [] }));
       if (method === 'POST' && rest === '/attention')
         return send(200, { lease: { holder: 'service-account:demo' }, revision: `"r${revision}"` });
@@ -261,6 +270,32 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
       if (method === 'POST' && rest === '/continue')
         return send(202, { status: 'queued', base: { ref: 'refs/heads/agent-studio/results/run_demo/fence-1/abc', sha: 'b'.repeat(40), source: 'latest-result' } });
       if (method === 'PUT' && rest === '/title') { entry.card.title = body?.title; return send(200, { title: body?.title }); }
+      // AGT-4782: the same refusals as Studio: a local CLI run blocks the brief, the summary and a park.
+      const running = () => entry.liveRuns > 0 ? (entry.liveRuns -= 1, true) : false;
+      if (method === 'PUT' && rest === '/files/prompt.md') {
+        if (running()) return send(409, { message: 'Cannot edit while the CLI is running for this task - stop it first.' });
+        entry.brief = body?.content; return send(200, {});
+      }
+      if (method === 'PUT' && rest === '/summary') {
+        if (running()) return send(409, { error: 'task-running', message: 'Stop the run before editing the summary.' });
+        entry.card.summary = body?.summary; return send(200, { summary: body?.summary, revision: `"r${revision}"` });
+      }
+      if (method === 'POST' && rest === '/stop') { entry.stopped = true; return send(202, { state: 'stop-requested' }); }
+      if (method === 'POST' && rest === '/park') {
+        if (running()) return send(409, { error: 'run-live', message: 'The card has a live run; stop it before parking.' });
+        entry.card.operatorPark = { reason: body?.reason, parkedAt: '2026-12-07T10:00:00Z', parkedBy: 'service-account:demo' };
+        return send(200, { state: entry.card.state, operatorPark: entry.card.operatorPark, revision: `"r${revision}"` });
+      }
+      if (method === 'POST' && rest === '/unpark') {
+        const wasParked = Boolean(entry.card.operatorPark);
+        entry.card.operatorPark = null;
+        return send(200, { state: entry.card.state, wasParked, revision: `"r${revision}"` });
+      }
+      if (method === 'DELETE' && rest === '') {
+        if (entry.deleteRefusal) return send(409, { error: 'card-delete-protected', message: entry.deleteRefusal });
+        delete cards[decodeURIComponent(cardMatch[1])];
+        res.writeHead(200); res.end(); return;
+      }
     }
     return send(404, { error: 'not-found' });
   }

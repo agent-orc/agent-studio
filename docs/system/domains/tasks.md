@@ -205,6 +205,31 @@ The runner prepends `## Summary` and the summary to the launch prompt. If the
 authored brief already opens with that heading, its section is reused. The
 stored brief stays in `prompt.md`.
 
+### Operator park
+
+An operator park takes a card out of dispatch without moving it (AGT-4782).
+`POST /api/tasks/{id}/park?project=<project>` accepts `{ "reason": "…" }`, one
+line of 1 to 500 characters, and stores `task.json.operatorPark` with `reason`,
+`parkedAt` and `parkedBy`. The card keeps its lane and its Ready position. The
+remote claim scan (`RemoteDispatchEligibility`, re-checked under the card's
+admission mark), the local pickup, the dispatcher plan and the starvation
+watchdog skip a parked card. `GET /api/tasks/{id}` returns `info.operatorPark`,
+the Ready card carries the `operator-park` pickup hold, and
+`/api/operator/coding-capacity` names it as a `parked` block with the reason.
+The park stays across lane moves until `POST /api/tasks/{id}/unpark`, which
+removes it and answers `wasParked`. Each change appends one `operator_parked`
+timeline row.
+
+The park answers `{ key, state, operatorPark }`. It refuses with HTTP 409:
+`run-live` while a local CLI run or an unexpired run lease (under the card's key,
+task key or id) exists, `card-terminal` in Completed or Archive, and
+`card-park-busy` while a claim, lease acquire or deletion holds the card's
+admission. A missing or multi-line reason is HTTP 400 `park-reason-required`.
+Parking never touches an attempt; stop the run first (`studio-op park --stop`).
+Both routes need `project.cards.write`; an operator session uses them as
+`card.requeue`, the authority of the Backlog move they replace. The standalone
+Task Server plane (`/api/v1`) does not read the field.
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update
