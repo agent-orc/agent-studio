@@ -31,6 +31,8 @@ public static class RemoteDeliveryParkReason
             return attribution;
         if (result.FailureCode == AcceptedIntegrationFailureCodes.ReviewedAttributionPending)
             return Prefix + result.Error;
+        if (AcceptedIntegrationFailureCodes.For(result) == AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible)
+            return result.Error ?? Contract.ProjectDefinitionIssueText.CompatibilityRecovery;
         return AcceptedIntegrationFailureCodes.For(result) is { } code ? ForCode(code) : null;
     }
 

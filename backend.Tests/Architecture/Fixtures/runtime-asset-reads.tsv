@@ -33,3 +33,4 @@ backend/Policies/prompt-rules/*.md	EmbeddedResource	backend/Features/Runner/Prom
 backend/Policies/personas/*.persona.json	EmbeddedResource	backend/Features/Personas/PersonaCatalogue.cs:LoadEmbedded	GetManifestResourceStream
 backend/Policies/personas/*.persona.json	EmbeddedResource	backend/Features/Personas/PersonaCatalogue.cs:LoadEmbedded	new StreamReader
 .agent-studio/review-base.json	Checkout	cli-hosting/RuntimeAssets/RuntimeAssetProbe.cs:CheckReview	File.ReadAllText
+.agent-studio/project.yml	Checkout	cli-hosting/RuntimeAssets/RuntimeAssetProbe.cs:ReadProjectIssues	File.ReadAllText

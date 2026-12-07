@@ -275,7 +275,8 @@ public static class IntegrationPublisher
             var evidence = await compatibility.VerifyAsync((args, token) => ReadPublicationGitAsync(directory, args, token),
                 branch, target, tip, ct);
             if (!evidence.Allowed)
-                return new(IntegrationOutcomeKinds.RuntimeCompatibilityHeld, null, $"{evidence.Status}: {evidence.Detail}");
+                return new(evidence.ProjectDefinitionIncompatible ? IntegrationOutcomeKinds.ProjectDefinitionIncompatible
+                    : IntegrationOutcomeKinds.RuntimeCompatibilityHeld, null, $"{evidence.Status}: {evidence.Detail}");
 
             // Both possible candidate topologies above are descendants of target.
             var push = await ProcessRunner.RunAsync("git",

@@ -1267,13 +1267,32 @@ delivery with `POST /api/v1/integrations/claims` under the project's
 publication lease: one holder per project and integration ref, with a fence
 that rises on every grant. `IntegrationPublisher` fetches the integration ref
 and the fenced result ref into a disposable repository below
-`RUNNER_STATE_DIR`. It fast-forwards or merges, pushes without force, and
-reports `integrated`, `already-integrated`, `conflict`, `stale-base`, or
-`failed` with `POST /api/v1/integrations/{id}/report`. The Task Server applies
-the lane through `IntegrationResultPolicy`. The command always names the
-registered project repository: a passed delivery without a fenced result ref
-and SHA (source bundle only), or recorded against another remote, escalates at
-settlement instead of being queued. While it publishes, the daemon renews the
+`RUNNER_STATE_DIR`. It fast-forwards or merges, checks compatibility before the
+push, and pushes without force. It reports the outcome to
+`POST /api/v1/integrations/{id}/report` with the current `runnerId`,
+`instanceId`, `leaseId`, `fence`, and an `idempotencyKey`. This route requires
+`tasks:read` and `runs:write`. Existing outcomes
+include `integrated`, `already-integrated`, `conflict`, `stale-base`,
+`blocked-failing-area`, `runtime-compatibility-held`, and `failed`.
+
+When a deployed reader refuses the candidate definition as incompatible, the
+executor reports `outcome: "project-definition-incompatible"` with the reader
+identity and finding in `detail` and omits `integratedSha`. The integration ref
+stays at its current tip. The Task Server applies `IntegrationResultPolicy` to
+release the publication lease, set `command.status` to `escalated`, and record
+`command.lastOutcome` as `project-definition-incompatible`. It moves a card
+still in Auto Review to `5e-escalated` and returns that lane as `taskState`.
+If the card has already left Auto Review, `taskState` is null. The response
+`reason` includes the finding and instructs the operator to integrate and deploy
+platform support first, then deliver the definition. Repeating the report with
+the same idempotency key returns the stored response. Deploy the Task Server
+before the integration executor so the report endpoint accepts the new outcome.
+Existing executors can keep sending their current outcomes, including
+`runtime-compatibility-held` for unavailable compatibility evidence.
+
+The command always names the registered project repository. A passed delivery
+escalates at settlement if it lacks a fenced result ref or SHA or was recorded
+against another remote. While it publishes, the daemon renews the
 lease at a third of its lifetime with
 `POST /api/v1/integrations/{id}/lease/renew`. A refused fence, or a lease that
 runs out without a renewal, stops the publication without a report. An
