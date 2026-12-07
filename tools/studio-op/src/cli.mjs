@@ -120,7 +120,8 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
     return result.exitCode ?? EXIT.OK;
   } catch (error) {
     if (error instanceof CredentialError) {
-      output.error(name, { code: error.code, message: error.message, exitCode: EXIT.CREDENTIAL });
+      output.error(name, { code: error.code, message: error.message, exitCode: EXIT.CREDENTIAL },
+        name === 'auth status' && error.credential ? { credential: error.credential } : {});
       return EXIT.CREDENTIAL;
     }
     if (error instanceof OperationError) {

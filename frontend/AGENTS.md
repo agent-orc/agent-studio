@@ -330,7 +330,7 @@ When you add a new component or service that needs to be reachable from outside 
 
 Existing deep imports across the codebase still work (they're just paths). Convert them to barrel imports as you touch the surrounding code; don't churn for its own sake.
 
-**Enforced by lint** (Cycle 10j): `eslint.config.js` carries a `no-restricted-imports` rule that blocks `**/features/*/{components,services,models,state}/**` from outside the feature. `npm run lint` runs the full ruleset. Files under the same feature and `**/*.spec.ts` / `**/e2e/**` are exempt.
+**Enforced by lint** (Cycle 10j): `.oxlintrc.json` carries a `no-restricted-imports` rule that blocks `**/features/*/{components,services,models,state}/**` from outside the feature. `npm run lint` runs the full ruleset. Files under the same feature and `**/*.spec.ts` / `**/e2e/**` are exempt.
 
 ## Folder-per-component layout
 
@@ -353,7 +353,7 @@ Shared utility files (e.g. `*.util.ts`, `*.parser.ts`, `*-types.ts`, fixtures) t
 
 Component size is a lint gate, not a review preference. `npm run lint:components` runs `scripts/check-component-size.mjs` and counts each Angular component across its controller (`.ts`), template (`.html`), stylesheet (`.scss`), and total lines. New or already-small components must stay under the global limits in `scripts/component-size-baseline.json`; existing oversized components are baseline debt and may not grow. Split templates, controllers, or styles before raising a baseline.
 
-The same guard requires external `templateUrl` files and rejects inline `template`, `style`, and `styles` metadata. This is intentionally redundant with ESLint so generated or LLM-authored components fail even before template-specific lint has to reason about the markup.
+The same guard requires external `templateUrl` files and rejects inline `template`, `style`, and `styles` metadata. This is intentionally redundant with the `@angular-eslint/component-max-inline-declarations` lint rule so generated or LLM-authored components fail even before template-specific lint has to reason about the markup.
 
 CSS linting runs with `npm run lint:css` (Stylelint, configured in `.stylelintrc.json`). CSS, component-size, and structure checks all run as part of `npm run lint`.
 
@@ -363,6 +363,29 @@ CSS linting runs with `npm run lint:css` (Stylelint, configured in `.stylelintrc
 The release workflow runs frontend lint and the studio-op `tools-contract`
 as separate required steps. The existing `npm run lint:ci` command still runs
 both checks for callers that use it as an aggregate.
+
+### Lint toolchain: Oxlint and the template checker (AGT-4754)
+
+ESLint is gone. `npm run lint` and `npm run ui:lint` run two linters instead:
+
+- **Oxlint** (`npm run lint:ts`, config `.oxlintrc.json`) checks every `.ts`
+  file under `src/`, `projects/studio-ui/` and `projects/studio-ui-catalogue/`:
+  the former `@eslint/js` recommended, typescript-eslint `recommended` and
+  `stylistic` rules natively, and the angular-eslint TypeScript rules through
+  the local JS plugin `scripts/lint/oxlint-angular-plugin.mjs`.
+- **The template checker** (`npm run lint:templates`,
+  `scripts/lint/template-lint/`) runs the angular-eslint template and
+  accessibility rules on every `.html` template and on inline `template:`
+  strings, on the Angular compiler's own template parser.
+
+Rule names stay `@angular-eslint/...` and `@typescript-eslint/...`, so existing
+`eslint-disable-next-line <rule> -- reason` comments keep working in `.ts`
+(`//`) and `.html` (`<!-- -->`) files, and an unused directive is a warning.
+`npm run lint:parity` proves the rule set against seeded fixtures in
+`scripts/lint/parity/` (one violation and one allowed case per rule, recorded
+from the old ESLint setup). When you add, drop or reconfigure a rule, extend the
+fixtures and `expected-findings.json` in the same change; an Oxlint upgrade that
+changes a finding fails that test.
 
 ## Chat surfaces (`coding-agent-chat` — `<cac-chat>` is canonical)
 

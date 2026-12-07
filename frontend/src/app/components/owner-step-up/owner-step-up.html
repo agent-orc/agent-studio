@@ -12,4 +12,4 @@
   }
 </div>
 @if (error()) { <p role="alert">{{ error() }}</p> }
-@if (accepted()) { <p role="status">Verification completed.</p> }
+@if (accepted()) { <p role="status">{{ acceptedText() }}</p> }

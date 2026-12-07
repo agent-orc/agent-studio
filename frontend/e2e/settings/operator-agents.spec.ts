@@ -877,3 +877,46 @@ for (const [kind, label] of [['tpm', 'TPM key (not yet verified on real hardware
     }
   });
 }
+
+test('terminal sign-in without an operator agent explains why and links to Operator agents', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  mkdirSync(resultDir, { recursive: true });
+  const state = await stubNetworkedOwner(page);
+  const agent = state.agents[0];
+  let agents: { id: string; name: string }[] = [];
+  await page.route('**/api/auth/iam/operator-sign-ins/lookup', route => json(route, {
+    signInId: 'signin-empty', userCode: 'WDJB-MJHT', state: 'pending', deviceLabel: 'agent@workstation',
+    keyThumbprint: 'NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs', knownForAgentIds: [], requestedAgent: null, requestedAgentId: null,
+    requestedClasses: [], requestedAddress: '198.51.100.7', browserAddress: '198.51.100.7', addressMatches: true,
+    createdAt: created, expiresAt: new Date(Date.now() + 600_000).toISOString(), lifetimeHours: [8], defaultLifetimeHours: 8, agents,
+  }));
+  await page.goto('/#/terminal-sign-in?code=WDJBMJHT');
+  const panel = page.getByTestId('terminal-sign-in');
+  await expect(panel.getByTestId('terminal-sign-in-no-agents')).toContainText('No operator agent is available. Create one first.');
+  await expect(panel.getByTestId('terminal-sign-in-agent')).toHaveCount(0);
+  await expect(panel.getByTestId('terminal-sign-in-factor')).toHaveCount(0);
+  await expect(panel.getByTestId('terminal-sign-in-confirm')).toHaveCount(0);
+  await expect(panel.getByTestId('terminal-sign-in-deny')).toBeVisible();
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await panel.screenshot({ path: join(resultDir, `terminal-sign-in-no-agent-${theme}--mocked.png`) });
+  }
+  await panel.getByTestId('terminal-sign-in-create-agent').click();
+  await expect(page).toHaveURL(/#\/workspace\/settings\/access$/);
+  await expect(page.locator('#access-operators')).toBeInViewport();
+
+  // With an agent but nothing chosen yet, the grey Confirm names the missing step.
+  agents = [{ id: agent.id, name: agent.name }, { id: 'opa_second', name: 'second agent' }];
+  await page.goto('/#/terminal-sign-in?code=WDJBMJHT');
+  await expect(panel.getByTestId('terminal-sign-in-confirm')).toBeDisabled();
+  await expect(panel.getByTestId('terminal-sign-in-confirm-reason')).toHaveText('Choose an operator agent.');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await panel.screenshot({ path: join(resultDir, `terminal-sign-in-confirm-reason-${theme}--mocked.png`) });
+  }
+  await panel.getByTestId('terminal-sign-in-agent').selectOption(agent.id);
+  await expect(panel.getByTestId('terminal-sign-in-confirm-reason')).toContainText('Compare the code with your terminal');
+  await panel.getByTestId('terminal-sign-in-code-match').check();
+  await expect(panel.getByTestId('terminal-sign-in-confirm')).toBeEnabled();
+  await expect(panel.getByTestId('terminal-sign-in-confirm-reason')).toHaveCount(0);
+});

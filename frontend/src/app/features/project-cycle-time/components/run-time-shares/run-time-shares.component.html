@@ -1,0 +1,56 @@
+<div class="rts" data-testid="run-time-shares">
+  @for (bar of bars(); track bar.kind) {
+    <div class="rts__row" [attr.data-kind]="bar.kind">
+      <div class="rts__label">
+        <strong>{{ bar.title }}</strong>
+        <span>{{ bar.detail }}</span>
+      </div>
+      @if (bar.segments.length) {
+        <div class="rts__bar" role="img" [attr.aria-label]="bar.title + ': share of wall time per category'">
+          @for (s of bar.segments; track s.category) {
+            <div [class]="'rts__segment rt-fill--' + s.category"
+                 [style.flex-basis.%]="s.percent"
+                 [attr.data-category]="s.category"
+                 [cacTooltip]="tooltip(s)"></div>
+          }
+        </div>
+        <ul class="rt-legend">
+          @for (s of bar.segments; track s.category) {
+            <li>
+              <span [class]="'rt-swatch rt-fill--' + s.category" aria-hidden="true"></span>
+              {{ s.label }} <strong>{{ share(s.share) }}</strong>
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="rts__empty">No attempt with command events in this window.</p>
+      }
+    </div>
+  }
+
+  <div class="rt-table-wrap">
+    <table class="rt-table" data-testid="run-time-shares-table">
+      <caption>Wall time per category, as hours and share of the kind's wall time</caption>
+      <thead>
+        <tr>
+          <th scope="col">Category</th>
+          @for (bar of bars(); track bar.kind) {
+            <th scope="col" class="rt-num">{{ bar.title }} hours</th>
+            <th scope="col" class="rt-num">Share</th>
+          }
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of rows(); track row.category) {
+          <tr [attr.data-category]="row.category">
+            <th scope="row">{{ row.label }}</th>
+            @for (cell of row.cells; track $index) {
+              <td class="rt-num">{{ hours(cell.seconds) }}</td>
+              <td class="rt-num">{{ share(cell.share) }}</td>
+            }
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</div>
