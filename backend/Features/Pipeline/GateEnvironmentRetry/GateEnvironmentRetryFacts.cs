@@ -173,12 +173,15 @@ public static class GateEnvironmentRetryFactsReader
     /// delivery, so a refusal the check itself caused (AGT-3951) or an
     /// operator-placed Dossier no longer needs a new agent round. A Git command
     /// timeout has already spent its automatic retries inside the integration.
+    /// AGT-4802: so has a mechanical rebase whose attribution write kept
+    /// failing; develop was rolled back and the reviewed delivery is unchanged.
     /// </summary>
     public static bool IsOperatorReplayable(TaskIntegrationStatus? integration)
         => IsGateEnvironmentFailure(integration)
            || IsTransportFailure(integration)
            || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.ServerCheckoutMissing, ReplayAvailable: true }
            || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.GitCommandTimeout, ReplayAvailable: true }
+           || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.RebaseAttributionFailed, ReplayAvailable: true }
            || integration?.Failure?.Code == AcceptedIntegrationFailureCodes.ConceptDossierRejected;
 
     /// <summary>
