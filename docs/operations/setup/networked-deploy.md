@@ -56,7 +56,7 @@ SignalR clients reconnect after the old API closes its streams.
 
 A replacement that misses the health window fails the deploy. Requests can
 still fail if the API remains unavailable beyond the edge retry window.
-Install the current `compose.yaml` and Caddyfiles of
+Install the current `compose.yaml`, `runtime-compatibility.yaml` and Caddyfiles of
 [`deploy/compose/monolith-networked/`](../../../deploy/compose/monolith-networked/).
 Pin Caddy 2.11.2 or newer in `STUDIO_EDGE_DIGEST` and recreate `edge` once
 before using this switch. The adapter checks the running edge version and
@@ -442,6 +442,139 @@ bash deploy/networked/deploy.sh resume-workers "$commit" --manifest "$manifest" 
   --journal "$journal" --plan-file "$plan" --approval "$approval"
 ```
 
+
+## Runtime compatibility catalog
+
+Deliveries that change runtime assets publish only with a receipt from the
+[runtime compatibility check](../../system/contracts/runtime-assets.md#integration-publication).
+It resolves every deployed reader in an artifact catalog. The networked deploy
+provisions and fills that catalog (AGT-4758).
+
+- **Directory.** `<STUDIO_DATA_DIR>/runtime-compatibility` on the Studio host.
+  `setup.sh` creates it with mode 0755. The server switch creates it on an
+  existing installation before Compose would create it as root. Its owner is the
+  account that runs `setup.sh` and the deploy's server SSH commands; that
+  account already owns the stack's `.env` and `web-assets`. The API mounts the
+  directory read-only at `/run/runtime-compatibility` and sets
+  `RuntimeCompatibility__ArtifactRoot` to that path. The API user, its agents
+  and every runner host have no write access.
+- **Contents.** `catalog.json`, one `<sha256>.zip` archive per reader release,
+  and `deploy-generations.json`, which lists the records each deploy wrote.
+  Only deploy tooling or the operator writes them.
+- **Compose files.** Install the current `compose.yaml` together with
+  `runtime-compatibility.yaml` from
+  [`deploy/compose/monolith-networked/`](../../../deploy/compose/monolith-networked/).
+  The switch refuses a rendered Compose configuration without the read-only
+  mount and the setting.
+- **Manifest.** Add the `runtime_catalog` command from
+  [`manifest.example.json`](../../../deploy/networked/manifest.example.json) to
+  the private manifest. Validation refuses a manifest without it. Take a new
+  snapshot and plan after you install this release: the server snapshot now
+  also records `gateRelease` and `gateRevision`.
+
+After the review hosts and before admission resumes, the `runtime_catalog`
+step writes one record and archive for each reader release the deploy
+installed:
+
+| Role | Release | Revision | Integrity | Archive and entry point |
+| --- | --- | --- | --- | --- |
+| `studio` | The tag of the API image's build manifest, or `untagged` for an image without one | `RELEASE-SHA`, else the build commit | The build manifest integrity, if any | `/app` of the pinned API image, `OrchestratorApi.dll` |
+| `gate` | The installed gate release directory, which is the gate archive SHA-256 | The deployed commit | none | The gate-worker archive, `OrchestratorApi.dll` |
+| `runner` (each coding host) | The installed release ID, `<commit:12>-<archive sha256:12>` | The deployed commit | none | The agent-host archive, `agent-host.dll` |
+| `runner` (each review host) | The image's `RUNNER_RELEASE_ID` | The deployed commit | The pinned review image | The agent-host archive, `agent-host.dll` |
+
+The entry points are managed assemblies, so the Studio runs the isolated
+assembly probe with its own runtime. The archives are deterministic zip files
+of the release's regular files. The networked monolith has no standalone Task
+Server, so the deploy writes no `task-server` record. An installation that
+proxies to one must add that record by hand.
+
+The SSH gate host is recorded as `RuntimeCompatibility:SshReleases:<host>`.
+The switch writes `STUDIO_GATE_RELEASE` and `STUDIO_GATE_REVISION` into the
+server environment together with `STUDIO_GATE_WORKER_PATH`, and
+`runtime-compatibility.yaml` renders them under the name of
+`STUDIO_GATE_SSH_HOST`. A rollback restores the recorded values of the captured
+release.
+
+Each deploy replaces its own generation in `deploy-generations.json`, so a
+retry adds nothing. The catalog keeps the records of the current deploy and of
+the previous one. Readers of the previous release are drained before the
+switch, but they can still hold unresolved work. Records of older generations
+are pruned, together with archives that no remaining record names. Records
+that no generation lists, such as records added by hand, stay until the
+operator removes them.
+
+The step fails and names the role when it cannot write a record, for example
+when an install returned no release identity or an archive lacks its entry
+point. It also fails when the existing `catalog.json` is unreadable. It
+writes archives first, then the catalog, then the retention list, so the
+catalog never names a missing archive. A failure leaves admission drained, like
+any other failure after a confirmed switch. Fix the cause, add the records by
+hand if needed, then reopen admission through the installation controls.
+
+A deploy with `workerRollout` does not learn the runner release identities of
+site-defined worker slots. It skips this step and records
+`runtimeCatalog.status: "manual"` in the journal. Add the new reader records by
+hand.
+
+At startup the API logs one warning and raises one `runtime_compatibility_unavailable`
+advisory in the operator feed when `RuntimeCompatibility:ArtifactRoot` is
+missing, not absolute, or has no readable `catalog.json`.
+
+### Rebuild the catalog by hand
+
+Use this after an unreadable catalog, a worker rollout, or a reader outside the
+manifest. A held delivery names the reader it could not resolve, for example
+`Expected one artifact for runner <release> (<revision>)`. Use those values.
+The Execution Hosts page shows each runner's release ID. A review container's
+`RUNNER_RELEASE_ID` and `RUNNER_REVIEW_IMAGE_REF` are its release and integrity.
+
+On the Studio host, as the stack owner, copy `agent_host.tar.gz`,
+`agent_host.sha256`, `gate_worker.tar.gz` and `gate_worker.sha256` from the
+deploy's `artifactDirectory/<commit>/` into one directory. From a checkout of
+the deployed commit, run the repository writer with the deployed values. It
+reads the Studio record from the pinned API image and replaces records with the
+same identity. If `catalog.json` is unreadable, move it aside first.
+
+```sh
+stack=/absolute/path/to/stack
+artifacts=/absolute/path/to/copied/releases
+commit=<full deployed commit>
+api_image=ghcr.io/agent-orc/agent-studio-api@sha256:<deployed API digest>
+gate_release=<gate release directory name>
+coding_release=<coding runner release ID>
+review_release=<review RUNNER_RELEASE_ID>
+review_image=<review RUNNER_REVIEW_IMAGE_REF>
+python3 - "$stack/.env" "$commit" "$api_image" "$artifacts" "$gate_release" \
+    "$coding_release" "$review_release" "$review_image" <<'PY' | python3 -I deploy/networked/remote_host.py
+import json, secrets, sys
+env, commit, image, artifacts, gate, coding, review, review_image = sys.argv[1:]
+def archive(name):
+    with open(f"{artifacts}/{name}.sha256") as digest:
+        return [f"{artifacts}/{name}.tar.gz", digest.read().strip()]
+spec = {"owner": secrets.token_hex(16), "commit": commit, "apiImage": image, "readers": [
+    {"role": "gate", "release": gate, "archive": "gate_worker"},
+    {"role": "runner", "release": coding, "archive": "agent_host"},
+    {"role": "runner", "release": review, "integrity": review_image, "archive": "agent_host"}]}
+print(json.dumps({"action": "runtime_catalog", "host": {"envFile": env},
+                  "settings": {"images": {"api": image.split("@")[0]}},
+                  "fields": [json.dumps(spec), *archive("agent_host"), *archive("gate_worker")]}))
+PY
+```
+
+Add one `readers` entry per runner release. A record for a reader outside the
+manifest, such as a Task Server, can also be added directly. Zip the release
+directory with its dependency files at the archive root, place it as
+`<sha256>.zip`, and append a `catalog.json` row with `role`, `release`, the full
+40-character `revision`, `integrity` (or `null`), `archive`, `sha256` and the
+managed `entryPoint`. Keep files mode 0644 and replace `catalog.json`
+atomically, for example by writing a temporary file in the same directory and
+renaming it.
+
+If the gate record is missing from the API, set `STUDIO_GATE_RELEASE` to the
+gate release directory name and `STUDIO_GATE_REVISION` to its full commit in
+the stack's `.env`, then recreate the API at a quiet point with
+`docker compose up -d --no-deps api`.
 
 ## Retry one artifact build
 
