@@ -121,7 +121,7 @@ real scripts against a simulated Compose, Docker and Task Server
 bounded drain, health without a canary, candidate boot failure, failure
 after a schema change, interrupted upgrade, an offline host, an
 incompatible protocol, a rollback rehearsal and a refused rollback.
-`backend.Tests/InstallationUpgradePolicyTests.cs` runs that script. It
+`backend.Tests/Operations/InstallationUpgradePolicyTests.cs` runs that script. It
 parses the manifest the script writes and checks the policy matrix directly.
 
 The simulation is not host evidence. A published-image N-1 to N run on a

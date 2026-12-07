@@ -21,7 +21,7 @@ namespace AgentStudio.Tests;
 public sealed class SharedHostTestOrder(IMessageSink diagnostics) : ITestCaseOrderer
 {
     public const string TypeName = "AgentStudio.Tests.SharedHostTestOrder";
-    public const string AssemblyName = "OrchestratorApi.Tests";
+    public const string AssemblyName = "OrchestratorApi.Support.Tests";
     public const string Variable = "AGENT_STUDIO_TEST_ORDER";
 
     private readonly DefaultTestCaseOrderer _default = new(diagnostics);

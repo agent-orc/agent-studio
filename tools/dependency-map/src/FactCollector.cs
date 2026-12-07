@@ -37,7 +37,8 @@ internal sealed class FactCollector(string repoRoot, SplitConfig config)
 
     /// <summary>
     /// Facts for every test source of <paramref name="testProjects"/>. A file
-    /// that two projects compile is an error, because no plan can place it.
+    /// that two projects compile is an error, because no plan can place it,
+    /// unless the cut lists it as shared: after the split every project compiles those.
     /// </summary>
     public async Task<IReadOnlyList<FileFacts>> CollectTestsAsync(IReadOnlyList<Project> testProjects,
         IReadOnlySet<string> orphans, CancellationToken ct)
@@ -49,7 +50,7 @@ internal sealed class FactCollector(string repoRoot, SplitConfig config)
             foreach (var document in project.Documents.Where(document => IsTestSource(document.FilePath)))
             {
                 var path = Relative(document.FilePath!);
-                if (!documents.TryAdd(path, document))
+                if (!documents.TryAdd(path, document) && !config.Shared.Contains(path, StringComparer.Ordinal))
                     throw new InvalidOperationException(
                         $"{path} is compiled by {documents[path].Project.Name} and {project.Name}");
             }

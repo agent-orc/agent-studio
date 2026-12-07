@@ -228,7 +228,7 @@ CAR's built-in descriptors and Windows helpers are also internal. T2 does not co
 | P21 | Kill-Pfad | kein verwaister CLI-Prozess, kein verwaister Worktree, Job-Object greift (lokal) |
 | P22 | Rate-Limit-Frame in camelCase **und** snake_case | CAR-E-Regression |
 
-**Guard-Test (Kartenpunkt 2).** Vorlage: `backend.Tests/Architecture/WikiPathCentralizationGuardTests.cs`. Regel: in `runner/**` und `backend/Features/{Cli,Runner}/**` darf kein `ProcessStartInfo`/`Process.Start` mit einem CLI-Binärnamen (`claude`, `codex`, `agentapi`, `gemini`) oder mit `RUNNER_CLI_*` vorkommen — außer in einer Allowlist mit Begründungskommentar (Git- und Verifikationskommandos). Zwei Instanzen: `backend.Tests/Architecture/` und `runner.Tests/`.
+**Guard-Test (Kartenpunkt 2).** Vorlage: `backend.Tests/Guards/Architecture/WikiPathCentralizationGuardTests.cs`. Regel: in `runner/**` und `backend/Features/{Cli,Runner}/**` darf kein `ProcessStartInfo`/`Process.Start` mit einem CLI-Binärnamen (`claude`, `codex`, `agentapi`, `gemini`) oder mit `RUNNER_CLI_*` vorkommen — außer in einer Allowlist mit Begründungskommentar (Git- und Verifikationskommandos). Zwei Instanzen: `backend.Tests/Architecture/` und `runner.Tests/`.
 
 **Abnahme:** Suite grün · Guard scharf (bewusst gebrochene Variante schlägt fehl) · Betriebsnachweis ≥ 3 Karten lokal und ≥ 3 remote mit Grade und Gate-Status · explizite Freigabenotiz „Karte 4 darf starten" **oder** Restliste.
 

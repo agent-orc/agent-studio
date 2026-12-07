@@ -17,7 +17,7 @@
 | `BusEndpoints` | `backend/Endpoints/BusEndpoints.cs` | ✅ GET /api/bus/{project}/summary, /recent, /messages, /messages/{id} |
 | `AgentBusService` | `frontend/src/app/services/agent-bus.service.ts` | ✅ HTTP polling wrapper with best-effort fallback |
 | `AgentBus.cs` models | `backend/Models/AgentBus.cs` | ✅ Full C# records: AgentMessage, AgentParticipant, AgentArtifactRef, AgentMessageTokens, AgentMessageQuery, AgentMessageSummary |
-| Backend tests | `backend.Tests/AgentMessageBusStoreTests.cs`, `AgentMessageBusBridgeTests.cs` | ✅ Contract tests for append, query, bridge mapping |
+| Backend tests | `backend.Tests/Orchestration/AgentMessageBusStoreTests.cs`, `AgentMessageBusBridgeTests.cs` | ✅ Contract tests for append, query, bridge mapping |
 | Bridge: OrchestratorChatLog | `OrchestratorChatLog.cs` → `AgentMessageBusBridge` | ✅ Decision/Reissue/HeuristicFallback/GiveUp mirrored |
 | Bridge: SupervisorAdvisories | `HardHealthCheckHostedService` | ✅ Advisories mirrored |
 | Bridge: SupervisorInterventions | `SupervisorInterventionService` | ✅ Interventions mirrored |

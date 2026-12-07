@@ -179,7 +179,7 @@ tests") is satisfied by `AcceptedIntegrationFailurePolicy` in
 `backend/Features/Pipeline/AcceptedIntegrationFailurePolicy.cs`. Both the
 pipeline writer and the card projection call it, so persisted codes, recovery
 eligibility and operator copy cannot drift. Its matrix is pinned directly by
-`FailureMatrix` in `backend.Tests/AcceptedIntegrationFailurePolicyTests.cs`.
+`FailureMatrix` in `backend.Tests/Pipeline/AcceptedIntegrationFailurePolicyTests.cs`.
 
 | Step verdict or reason signal | Code | Operator label | Rebase recovery offered |
 |---|---|---|---|
@@ -285,7 +285,7 @@ State machine:
    evidence.
 
 Budget matrix (`RemoteIntegrationContinuationPolicy`, pinned by `[Theory]`
-cases in `backend.Tests/RemoteDeliveryIntegrationTests.cs`):
+cases in `backend.Tests/Pipeline/RemoteDeliveryIntegrationTests.cs`):
 
 | Outcome | Automatic rounds used | Action |
 |---|---|---|
@@ -447,7 +447,7 @@ Open, and deliberately not documented as behaviour:
 - `backend/Shared/Models/TaskIntegrationRecord.cs`,
   `Shared/Models/TaskProvenance.cs`, `Shared/Models/TimelineEvent.cs`
 - `backend/Host/EndpointMapping.cs` (route group `/api/tasks`)
-- Tests: `backend.Tests/AcceptedIntegrationFailurePolicyTests.cs`,
+- Tests: `backend.Tests/Pipeline/AcceptedIntegrationFailurePolicyTests.cs`,
   `RemoteDeliveryIntegrationTests.cs`,
   `ImmediateIntegrationLineagePolicyTests.cs`,
   `AcceptanceIntegrationPolicyTests.cs`,

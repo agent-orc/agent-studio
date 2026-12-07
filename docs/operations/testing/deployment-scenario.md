@@ -51,7 +51,7 @@ production completion rejected on the legacy plane.
 `--target inproc --level full` also runs the Studio connector negative-test
 matrix (gate 4 of
 [Remote Task Server with local Studio](../remote-task-server-local-studio.md#current-cutover-gates),
-AGT-2984). It lives in `backend.Tests/ConnectorNegativeMatrixTests.cs`
+AGT-2984). It lives in `backend.Tests/Operations/ConnectorNegativeMatrixTests.cs`
 because the connector is the OrchestratorApi connector profile. It starts
 the built `task-server.dll` in bearer mode as a real process. The connector
 runs in-process with its production transport and its production credential

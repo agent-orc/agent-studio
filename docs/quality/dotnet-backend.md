@@ -27,7 +27,7 @@ and the pure-policy seams already used by runner, transition, and Git behavior.
   explicitly changes the public contract.
 
 The architecture test in
-`backend.Tests/Architecture/FeatureFolderBoundaryTests.cs` enforces the folder
+`backend.Tests/Guards/Architecture/FeatureFolderBoundaryTests.cs` enforces the folder
 and namespace rules.
 
 ## Pure policy first

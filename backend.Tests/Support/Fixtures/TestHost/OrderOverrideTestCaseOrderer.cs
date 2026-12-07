@@ -2,9 +2,6 @@ using Xunit;
 using Xunit.Abstractions;
 using Xunit.Sdk;
 
-[assembly: TestCaseOrderer(
-    "AgentStudio.Tests.OrderOverrideTestCaseOrderer", "OrchestratorApi.Tests")]
-
 namespace AgentStudio.Tests;
 
 /// <summary>

@@ -1787,7 +1787,7 @@ The backend route middleware denies with `403` and
 `{ "error": "role-denied", "message": ... }`; a backend handler check denies
 with `403` and no body. Task Server denies with `403` and
 `{ "error": "contributor-role-denied" }`. Tests:
-`backend.Tests/ContributorAccessTests.cs` and
+`backend.Tests/Guards/ContributorAccessTests.cs` and
 `task-server.Tests/IdentityBootstrapTests.cs`. The role summary is in
 [security overview](../../operations/security/overview.md).
 
@@ -3140,7 +3140,7 @@ reconciliation, volatile-marker refresh, move, create and deletion contracts sta
 in force. A scoped edit probes the edited folder's fingerprint; it still refreshes
 other resident cards' volatile markers to preserve in-place marker correctness.
 
-`backend.Tests/BoardEndpointBenchmarks.cs` builds isolated boards of 1,000 and
+`backend.Tests/Tasks/BoardEndpointBenchmarks.cs` builds isolated boards of 1,000 and
 5,000 cards, 85 percent completed, with task metadata, commit history, prompts,
 logs, timelines and result files. It measures grouped and full-detail reads,
 conditional reads, immediate post-mutation reads, ten concurrent readers,

@@ -212,7 +212,7 @@ not private keys or bearer values.
 
 ## Tests
 
-`backend.Tests/InstallationConnectivityTests.cs` covers the policy matrix
+`backend.Tests/Operations/InstallationConnectivityTests.cs` covers the policy matrix
 (single owner, host-key pin, duplicated listener and port, WireGuard DNS/TLS/CA,
 stale and mismatched advertisement, expired certificate, shipped examples).
 `ManagementApiTests` covers dropped tunnel and bounded backoff,

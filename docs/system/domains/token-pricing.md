@@ -264,7 +264,7 @@ must use this helper instead of composing local tooltip strings.
 
 ## Verification
 
-`backend.Tests/TokenPricingTests.cs` pins the provider adapter to the
+`backend.Tests/Orchestration/TokenPricingTests.cs` pins the provider adapter to the
 TokenEconomy catalog, including alias normalization, unknown-model behavior,
 no-price behavior, selection by run timestamp, and the configured provider
 identity. The adapter also preserves the four effective rates, source, and

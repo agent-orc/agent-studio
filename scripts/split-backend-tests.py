@@ -43,8 +43,10 @@ PROJECT_YML = Path(".agent-studio/project.yml")
 REVIEW_BASE = Path(".agent-studio/review-base.json")
 OLD_PROJECT = "backend.Tests/OrchestratorApi.Tests.csproj"
 OLD_ASSEMBLY = "OrchestratorApi.Tests"
+OLD_ASSEMBLY_CONSTANT = re.compile(rf'(\bconst string \w+ = )"{re.escape(OLD_ASSEMBLY)}";')
 SOLUTION_FILTER = "backend.Tests/OrchestratorApi.Tests.slnf"
 GUARD_TERMS = ("FullyQualifiedName~.Architecture.", "Category=Guard")
+SELECTION_CANDIDATE = "testdata/project-test-selection.project.yml"
 GUARD_CHECK = Path("backend/Features/Pipeline/IntegrationBackendGuardCheck.cs")
 
 # Files that record what was true when they were written, or fixture data that
@@ -560,6 +562,22 @@ def rewrite_project_yml(text, projects, classes, suites=None):
     return newline.join(out)
 
 
+def rewrite_selection_suites(text, suites):
+    """testSelection rows name every suite a split suite became, in its place."""
+    newline = newline_of(text)
+    out, section = [], None
+    for line in text.split(newline):
+        if re.match(r"^\S", line):
+            section = line.split(":")[0]
+        row = re.match(r"^(\s+suites: \[)([^\]]*)(\].*)$", line) if section == "testSelection" else None
+        if row:
+            names = [name.strip() for name in row.group(2).split(",")]
+            names = [new for name in names for new in ([new for _, new in suites[name]] if name in suites else [name])]
+            line = row.group(1) + ", ".join(names) + row.group(3)
+        out.append(line)
+    return newline.join(out)
+
+
 CATEGORY = re.compile(r'\[\s*Trait\s*\(\s*"Category"\s*,\s*"(?P<name>\w+)"\s*\)')
 
 
@@ -664,8 +682,18 @@ def planned_edits(config, projects, moves, files, classes):
             if f'<InternalsVisibleTo Include="{OLD_ASSEMBLY}" />' in text:
                 edits[path] = ensure_friend_assemblies(text, projects)
 
+    # A constant that names the old test assembly for an xUnit extensibility
+    # attribute ([TestCaseOrderer(type, assembly)]) names the assembly its file
+    # moves to; xUnit silently falls back to another orderer for a missing one.
+    assemblies = {project.name: project.assembly for project in projects}
+    for move in moves:
+        path = move.source if Path(move.source).is_file() else move.target
+        text = current(path)
+        if OLD_ASSEMBLY_CONSTANT.search(text):
+            edits[path] = OLD_ASSEMBLY_CONSTANT.sub(rf'\g<1>"{assemblies[move.project]}";', text)
+
     # A stage fixture that mirrors the live project definition's commands.
-    stages = "backend.Tests/Fixtures/project-stage-resources/studio-phase-2.yml"
+    stages ="backend.Tests/Fixtures/project-stage-resources/studio-phase-2.yml"
     if stages in files and OLD_PROJECT in current(stages):
         edits[stages] = rewrite_project_yml(current(stages), projects, classes)
 
@@ -682,6 +710,13 @@ def planned_edits(config, projects, moves, files, classes):
                     for match in CATEGORY.finditer(read(path)):
                         categories.setdefault(match.group("name"), set()).add(move.project)
                 edits[str(REVIEW_BASE)] = rewrite_review_base(current(str(REVIEW_BASE)), suites, classes, categories)
+
+    # The activation candidate of the shared affected-suite selection is the live
+    # definition plus testSelection rows; it is read with the live review-base checks.
+    if SELECTION_CANDIDATE in files and OLD_PROJECT in current(SELECTION_CANDIDATE):
+        suites = {}
+        text = rewrite_project_yml(current(SELECTION_CANDIDATE), projects, classes, suites)
+        edits[SELECTION_CANDIDATE] = rewrite_selection_suites(text, suites)
 
     # Scripts that run every backend test, and other named consumers.
     guards = next(project for project in projects if project.role == "guards")
@@ -846,11 +881,11 @@ def split(args):
         if move.source != move.target and Path(move.source).is_file():
             Path(move.target).parent.mkdir(parents=True, exist_ok=True)
             git("mv", move.source, move.target)
+    for path, text in edits.items():
+        write(moved.get(path, path), text)
     if orderer_file is not None:
         path = orderer_file.target
         write(path, ORDERER.sub("", read(path), count=1))
-    for path, text in edits.items():
-        write(moved.get(path, path), text)
     for path, text in generated.items():
         write(path, text)
     listed = solution_projects()

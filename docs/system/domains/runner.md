@@ -1774,7 +1774,7 @@ unreported claim expires with its lease and is queued again.
   the lease id. On the legacy plane the claim carries no run id, and before
   AGT-2985 the slot used the lease id, so Stable 0.9.3 rejected every
   production completion with continuation evidence. The legacy-plane contract
-  test (`backend.Tests/LegacyRunnerCompletionContractTests.cs`) and the
+  test (`backend.Tests/Runner/LegacyRunnerCompletionContractTests.cs`) and the
   deployment scenario's legacy-plane step keep that path under a gate. A resumed round stops at 300 charged seconds or the
   1,211,213-token observation threshold. On a worker with cgroup v2 CPU pressure
   accounting, charged duration excludes that worker group's `cpu.pressure` full

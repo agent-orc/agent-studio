@@ -785,7 +785,7 @@ and failed atomic writes keep promotion pending and log
 `local-content-admission-record-failed`; a later review sweep can retry.
 
 `CompletionContentAdmissionTests` in
-`backend.Tests/CompletionContentPolicyTests.cs` covers advisory and spent-budget
+`backend.Tests/Tasks/CompletionContentPolicyTests.cs` covers advisory and spent-budget
 concerns, repaired deliveries, durable transfer recovery, failed creation,
 historical claims, stale briefs, wrong aspects and missing reports across
 policy, authority, settlement and completion boundaries.
@@ -1549,8 +1549,8 @@ budget.
 Operator setup: [linux-runner-host.md](../../operations/setup/linux-runner-host.md#private-repositories).
 Tests: `runner.Tests/ReviewPrivateRepositoryTests.cs` (clone through a local
 Basic-auth smart-HTTP server), `runner.Tests/ReviewRepositoryAccessPolicyTests.cs`,
-`backend.Tests/PrivateRepositoryReviewClaimTests.cs`,
-`backend.Tests/GitHubAppBrokerTests.cs`, and
+`backend.Tests/Runner/PrivateRepositoryReviewClaimTests.cs`,
+`backend.Tests/Cross/GitHubAppBrokerTests.cs`, and
 `task-server.Tests/RemoteReviewAuthorityTests.PrivateRepository.cs`.
 
 ## Review-plane parallelism
@@ -2432,8 +2432,8 @@ baseline and reproduced by the clean repeat.
 
 For batch-deferred reviews, `RemoteReviewPlanBuilder` compares the delivered
 test project with its merge base before treating a change to a backend test
-project file (`backend.Tests/OrchestratorApi.Tests.csproj`, or after the split
-of AGT-4750 any `backend.Tests/**/*.csproj` and the shared
+project file (any `backend.Tests/**/*.csproj` since the split of AGT-4751,
+`backend.Tests/OrchestratorApi.Tests.csproj` before it, and the shared
 `backend.Tests/Directory.Build.props` or `.targets`) as a verify command
 inventory edit. A
 new or deleted project file is never a content-only change, so it disables
@@ -2606,9 +2606,9 @@ park deadlines. The fact clears when the retries start or their schedules end.
   `orchestration-decisions/ReviewPackageFormationPolicy.cs`,
   `backend/Features/Review/Packages/`, `task-server/TaskServerReviewPackageStore.cs`
   and `runner/PackageReview*.cs`: shadow package review (AGT-3400 S4), covered by
-  `backend.Tests/ReviewPackageFormationPolicyTests.cs`,
-  `backend.Tests/ReviewPackageContractTests.cs`,
-  `backend.Tests/ReviewPackageFormationServiceTests.cs`,
+  `backend.Tests/Orchestration/ReviewPackageFormationPolicyTests.cs`,
+  `backend.Tests/Cross/ReviewPackageContractTests.cs`,
+  `backend.Tests/Pipeline/ReviewPackageFormationServiceTests.cs`,
   `task-server.Tests/ReviewPackageStoreTests.cs` and
   `runner.Tests/PackageReviewExecutorTests.cs`.
 - `runner.Tests/RemoteReviewWorkspaceTests.cs`: exact docs-diff visibility and
@@ -2620,25 +2620,25 @@ park deadlines. The fact clears when the retries start or their schedules end.
   `runner.Tests/CommandProgressWatchdogTests.cs`: the two decision matrices.
 - `scripts/review-build-server-isolation-probe.sh`: operator probe that measures
   host-global build servers left behind by concurrent attempts.
-- `backend.Tests/ReviewGradingPolicyTests.cs`: uncited-block downgrade and cited
+- `backend.Tests/Cross/ReviewGradingPolicyTests.cs`: uncited-block downgrade and cited
   block preservation.
 - `backend/Features/Review/ReviewFindingDataBlock.cs` and
-  `backend.Tests/ReviewFindingDataBoundaryTests.cs`: the nonce-fenced data
+  `backend.Tests/Pipeline/ReviewFindingDataBoundaryTests.cs`: the nonce-fenced data
   boundary for reviewer findings, tested with instruction-like finding text.
 - `backend/Features/Runner/AttemptAuthorityService.cs`
   (`ScheduleReviewInfrastructureRetry`, `DueReviewInfrastructureRetries`,
   `ClearScheduledReviewInfrastructureRetry`) and
   `backend/Features/Runner/ReviewInfrastructureRetryScheduler.cs`: bounded
   backoff scheduling and firing of linked `ReviewInfra` retries.
-- `backend.Tests/AttemptAuthorityServiceTests.cs`
+- `backend.Tests/Runner/AttemptAuthorityServiceTests.cs`
   (`Schedule_review_infrastructure_retry_defers_the_successor_by_one_backoff_step`,
   `Schedule_review_infrastructure_retry_uses_widening_backoff_and_stops_at_the_cap`)
-  and `backend.Tests/RemoteRunnerEndToEndTests.cs`
+  and `backend.Tests/Runner/RemoteRunnerEndToEndTests.cs`
   (`Monolith_v1_review_plane_schedules_a_named_retry_for_a_fake_aspect_timeout_without_an_operator_move`):
   the backoff schedule, the two-retry cap, and the
   `review_infrastructure_retry_scheduled` timeline entry.
 - `backend/Features/Runner/ReviewVerifyReusePolicy.cs`,
-  `runner/ReviewVerifyResultCache.cs`, `backend.Tests/ReviewVerifyReusePolicyTests.cs`
+  `runner/ReviewVerifyResultCache.cs`, `backend.Tests/Runner/ReviewVerifyReusePolicyTests.cs`
   and `runner.Tests/ReviewVerifyResultReuseTests.cs`: which failed attempts a
   `ReviewInfra` predecessor identities, the historical per-host store, and the
   fake-aspect-timeout reproduction proving that every command executes again
@@ -2649,20 +2649,20 @@ park deadlines. The fact clears when the retries start or their schedules end.
   `runner.Tests/ReviewPlanResourcePolicyTests.cs`: CPU cap and node-reuse switch
   for every .NET command in a frozen plan.
 - `backend/Features/Runner/AdaptiveReviewParallelismPolicy.cs` and
-  `backend.Tests/V1ReviewPlaneDiagnosticsEndpointTests.cs`: the recommendation
+  `backend.Tests/Runner/V1ReviewPlaneDiagnosticsEndpointTests.cs`: the recommendation
   and the advertisement that delivers it to the review runner.
 - `backend/Features/Runner/RemoteReviewReportEvidence.cs` and
   `backend/Features/Review/ReviewProjection.cs`: the grade's baseline-reuse
   citation and the card projection that reads it back, covered by
-  `backend.Tests/RemoteReviewReportEvidenceTests.cs`.
+  `backend.Tests/Runner/RemoteReviewReportEvidenceTests.cs`.
 - `runner.Tests/RemoteReviewWorkspaceTests.cs`: baseline cache hit, miss,
   expiry, pruning, and a new-failure classification against a reused baseline.
 - `contracts/TaskServer.Contracts/ReviewFailureAttributionPolicy.cs` and
-  `backend.Tests/ReviewFailureAttributionPolicyTests.cs`: the attribution matrix.
+  `backend.Tests/Cross/ReviewFailureAttributionPolicyTests.cs`: the attribution matrix.
 - `backend/Features/TestRuns/TaskScopedTestEvidenceReader.cs` and
   `backend/Features/Review/ReviewProjection.cs`: the grade's release provenance
   read back onto the review projection, covered by
-  `backend.Tests/RemoteReviewReportEvidenceTests.cs`.
+  `backend.Tests/Runner/RemoteReviewReportEvidenceTests.cs`.
 - `runner/RunnerReleaseIdentity.cs`, `runner/DurableReviewProcess.cs`,
   `runner/ReviewReleaseDrainPolicy.cs`, and
   `contracts/TaskServer.Contracts/ReviewContracts.cs`
@@ -2670,15 +2670,15 @@ park deadlines. The fact clears when the retries start or their schedules end.
   provenance and the two restart modes, covered by
   `runner.Tests/ReviewWorkerReleaseProvenanceTests.cs`,
   `runner.Tests/RunnerReleaseIdentityTests.cs`, and
-  `backend.Tests/RemoteReviewWorkerReleaseProjectionTests.cs`.
+  `backend.Tests/Cross/RemoteReviewWorkerReleaseProjectionTests.cs`.
 - `runner/ReviewInfraAttributionPolicy.cs` and
   `runner.Tests/ReviewInfraAttributionPolicyTests.cs`: the separate,
   runner-local decision of whether a failed command is a torn-down-`/tmp`
   incident or product-owned, from that command's own output.
 - `backend/Features/Pipeline/IntegrationBranchGateHealthPolicy.cs`,
   `IntegrationBranchGateHealthStore.cs`, `IntegrationBranchGateReporter.cs` with
-  `backend.Tests/IntegrationBranchGateHealthPolicyTests.cs` and
-  `backend.Tests/IntegrationBranchGateReporterTests.cs`: red-transition alerting.
+  `backend.Tests/Pipeline/IntegrationBranchGateHealthPolicyTests.cs` and
+  `backend.Tests/Pipeline/IntegrationBranchGateReporterTests.cs`: red-transition alerting.
 - `runner.Tests/RemoteReviewWorkspaceTests.cs` and
   `task-server.Tests/RemoteReviewAuthorityTests.cs`: a lint gate red on the merge
   base settles as `IntegrationBranchDefect`; red only on the delivery still

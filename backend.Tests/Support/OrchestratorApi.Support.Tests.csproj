@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Test helpers and fixtures that several backend test projects use;
+       every other backend test project references this one (AGT-4750).
+       Packages, production references and settings come from
+       ../Directory.Build.props. -->
+  <ItemGroup>
+    <InternalsVisibleTo Include="OrchestratorApi.Pipeline.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Gates.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Runner.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Orchestration.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Tasks.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Projects.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Operations.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Agents.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Cross.Tests" />
+    <InternalsVisibleTo Include="OrchestratorApi.Guards.Tests" />
+  </ItemGroup>
+
+</Project>

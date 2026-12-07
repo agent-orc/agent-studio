@@ -208,6 +208,15 @@ class SplitBackendTestsTests(unittest.TestCase):
             {"suite": "orchestrator-engine-routine", "paths": ["task-server/"], "classes": ["Engine.Tests.CutoverTests"]},
         ])
 
+    def test_selection_rows_name_every_suite_a_split_suite_became(self):
+        text = ("testSuites:\n  - id: backend-routine\ntestSelection:\n  - paths: [backend/]\n"
+                "    suites: [backend-routine, runner-routine]\n  - paths: [docs/]\n    suites: [docs-check]\n")
+        suites = {"backend-routine": [(PROJECTS[0], "backend-runner-routine"), (PROJECTS[1], "backend-tasks-routine")]}
+        rewritten = split.rewrite_selection_suites(text, suites)
+        self.assertIn("    suites: [backend-runner-routine, backend-tasks-routine, runner-routine]\n", rewritten)
+        self.assertIn("    suites: [docs-check]\n", rewritten)
+        self.assertIn("  - id: backend-routine\n", rewritten)
+
     def test_friend_assemblies_replace_the_old_name_once(self):
         text = '<Project>\r\n  <ItemGroup>\r\n    <InternalsVisibleTo Include="OrchestratorApi.Tests" />\r\n  </ItemGroup>\r\n</Project>\r\n'
         once = split.ensure_friend_assemblies(text, PROJECTS)
@@ -234,12 +243,19 @@ class SplitBackendTestsTests(unittest.TestCase):
                 "runner.Tests/MirrorGuardTests.cs": "// Mirrors backend.Tests/Architecture/LayerTests.cs\n",
                 "backend.Tests/Architecture/Fixtures/baseline.txt": "backend.Tests/LeaseTests.cs 2\n",
                 "backend.Tests/Fixtures/TestHost/Orderer.cs": '[assembly: TestCaseOrderer(\n    "AgentStudio.Tests.Orderer", '
-                                                             '"OrchestratorApi.Tests")]\n\nnamespace AgentStudio.Tests;\n',
+                                                             '"OrchestratorApi.Tests")]\n\nnamespace AgentStudio.Tests;\n'
+                                                             'public sealed class Orderer { public const string '
+                                                             'AssemblyName = "OrchestratorApi.Tests"; }\n',
                 "backend.Tests/Fixtures/quota/claude/sample.json": "{}\n",
                 "backend/OrchestratorApi.csproj": '<Project Sdk="Microsoft.NET.Sdk">\n  <ItemGroup>\n'
                                                   '    <InternalsVisibleTo Include="OrchestratorApi.Tests" />\n  </ItemGroup>\n</Project>\n',
                 ".agent-studio/project.yml": "commands:\n  test:\n    - dotnet test backend.Tests/OrchestratorApi.Tests.csproj "
                                              "--no-build --filter Category!=MachineBound\n",
+                split.SELECTION_CANDIDATE: "commands:\n  test:\n    - dotnet test backend.Tests/OrchestratorApi.Tests.csproj "
+                                           "--no-build --filter Category!=MachineBound\ntestSuites:\n  - id: backend-routine\n"
+                                           "    category: routine\n    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj "
+                                           "--no-build --filter Category!=MachineBound\ntestSelection:\n  - paths: [backend/]\n"
+                                           "    suites: [backend-routine]\n",
                 "docs/guide.md": "See `backend.Tests/LeaseTests.cs` and the guards under `backend.Tests/Architecture/`.\n",
                 "scripts/scenario.sh": 'dotnet test "$repo_root/backend.Tests/OrchestratorApi.Tests.csproj" --no-build\n',
             }
@@ -289,7 +305,10 @@ class SplitBackendTestsTests(unittest.TestCase):
             self.assertTrue((repo / "backend.Tests/Runner/LeaseTests.cs").is_file())
             self.assertFalse((repo / "backend.Tests/OrchestratorApi.Tests.csproj").exists())
             self.assertTrue((repo / "backend.Tests/Fixtures/quota/claude/sample.json").is_file())
-            self.assertNotIn("[assembly:", (repo / "backend.Tests/Support/Fixtures/TestHost/Orderer.cs").read_text())
+            orderer = (repo / "backend.Tests/Support/Fixtures/TestHost/Orderer.cs").read_text()
+            self.assertNotIn("[assembly:", orderer)
+            # A class-level [TestCaseOrderer] names the assembly through this constant.
+            self.assertIn('const string AssemblyName = "OrchestratorApi.Support.Tests";', orderer)
             props = (repo / "backend.Tests/Directory.Build.props").read_text()
             self.assertIn("<_Parameter1>AgentStudio.Tests.Orderer</_Parameter1>", props)
             self.assertIn('Include="$(MSBuildThisFileDirectory)Module\\BackendTestModule.cs"', props)
@@ -305,6 +324,10 @@ class SplitBackendTestsTests(unittest.TestCase):
             self.assertEqual((repo / "backend.Tests/Architecture/Fixtures/baseline.txt").read_text(),
                              "backend.Tests/Runner/LeaseTests.cs 2\n")
             self.assertIn('"$repo_root/backend.Tests/OrchestratorApi.Tests.slnf"', (repo / "scripts/scenario.sh").read_text())
+            candidate = (repo / split.SELECTION_CANDIDATE).read_text()
+            self.assertNotIn("OrchestratorApi.Tests.csproj", candidate)
+            self.assertIn("    suites: [backend-runner-routine, backend-tasks-routine, backend-cross-routine, "
+                          "backend-guards-routine]\n", candidate)
             staged = subprocess.run(["git", "-C", str(repo), "status", "--porcelain"], capture_output=True, text=True).stdout
             self.assertIn("R  backend.Tests/LeaseTests.cs -> backend.Tests/Runner/LeaseTests.cs", staged)
             self.assertNotIn("??", staged)

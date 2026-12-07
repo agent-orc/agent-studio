@@ -363,7 +363,10 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
             (typeof(BatchGatePilotRecoveryTests), "Batch_deferred_actionable_concern_waits_for_a_fix_before_admission", 1),
             (typeof(MonolithOrchestrationEndpointTests), "Engine_switch_holds_coding_and_review_reports_until_each_decision_is_applied", 4),
         };
-        var tagged = typeof(TaskCoreEndpointTests).Assembly.GetTypes().SelectMany(type => type.GetMethods())
+        // Every backend test assembly next to this one: the area projects after the split, the single project before.
+        var tagged = Directory.GetFiles(AppContext.BaseDirectory, "OrchestratorApi.*Tests.dll")
+            .Select(path => System.Reflection.Assembly.Load(Path.GetFileNameWithoutExtension(path)))
+            .SelectMany(assembly => assembly.GetTypes()).SelectMany(type => type.GetMethods())
             .Where(method => HasCategory(method, "ReviewBase")).ToArray();
         Assert.Equal(expected.Select(item => item.Item2).Order(), tagged.Select(method => method.Name).Order());
         foreach (var (type, name, rows) in expected)
@@ -379,7 +382,11 @@ public sealed partial class PerCardReviewPlanTests : IDisposable
         var verify = VerifyCommandPlanner.Plan(root, null);
         var selection = new StagedVerifyPlan([], new TestSelectionAudit());
         var plan = PerCardVerifyPlanner.WithReviewBase(root, verify, selection, ["contracts/TaskServer.Contracts/ReviewPlan.cs"]);
-        Assert.Single(plan.Commands, command => command.Command.Contains("Category=ReviewBase", StringComparison.Ordinal));
+        // One review-base command per test project that holds the tagged methods.
+        Assert.Equal(expected.Select(item => item.Item1.Assembly.GetName().Name + ".csproj").Distinct().Order(),
+            plan.Commands.Where(command => command.Command.Contains("Category=ReviewBase", StringComparison.Ordinal))
+                .Select(command => Path.GetFileName(command.Command.Split(' ').Single(part => part.EndsWith(".csproj",
+                    StringComparison.Ordinal)))).Order());
         Assert.Single(plan.Commands, command => command.Command.Contains(
             "FullyQualifiedName~OrchestratorEngine.Tests.StandaloneReviewLoopCutoverTests", StringComparison.Ordinal));
         Assert.Contains("OrchestratorEngine.Tests.StandaloneReviewLoopCutoverTests", plan.Audit.SelectedTestClasses);

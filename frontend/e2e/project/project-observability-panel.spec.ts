@@ -83,7 +83,7 @@ test('Operations shows the current integration conflict reservation and clears i
   await page.route('**/pipeline-health', route => route.fulfill({ json: {
     integrationConflictReservations: active ? [{
       jobId: 'repair', cardKey: 'AGT-4099', target: 'develop', sinceUtc: '2026-11-27T08:03:00Z',
-      paths: ['docs/integration.md', 'backend.Tests/RemoteDeliveryIntegrationTests.cs'],
+      paths: ['docs/integration.md', 'backend.Tests/Pipeline/RemoteDeliveryIntegrationTests.cs'],
       heldDeliveries: ['AGT-4117', 'AGT-4049'],
     }] : [],
   } }));

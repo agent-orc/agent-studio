@@ -14,202 +14,202 @@
 # time zone Pacific/Chatham; the entries below are the files that stayed green under it.
 # New test files never go here: inject a clock instead.
 
-wall-clock backend.Tests/AcceptanceIntegrationRoundTripTests.cs 11
-wall-clock backend.Tests/AcceptanceRailHostedServiceTests.cs 4
-wall-clock backend.Tests/AcceptanceRailPolicyTests.cs 1
-wall-clock backend.Tests/AccessSecurityTests.cs 11
-wall-clock backend.Tests/AdHocUsageTests.cs 1
-wall-clock backend.Tests/AdrCodeDriftAnalysisServiceTests.cs 2
-wall-clock backend.Tests/AgentDocsReadAnalyticsTests.cs 2
-wall-clock backend.Tests/AgentEnvironmentDetectorTests.cs 1
-wall-clock backend.Tests/AgentMessageBusBridgeTests.cs 3
-wall-clock backend.Tests/AgentMessageBusStoreTests.cs 1
-wall-clock backend.Tests/AgentOutcomeAnalyzerTests.cs 9
-wall-clock backend.Tests/AntigravityCliServiceTests.cs 9
-wall-clock backend.Tests/Architecture/TempRootHygieneGuardTests.cs 1
-wall-clock backend.Tests/ArchivedResultRefPrunerTests.cs 3
-wall-clock backend.Tests/AspectConcernReaderTests.cs 1
-wall-clock backend.Tests/AspectRunnerTests.cs 6
-wall-clock backend.Tests/AtomicJsonFileWriterTests.cs 2
-wall-clock backend.Tests/AutoPushStrategyTests.cs 7
-wall-clock backend.Tests/AutoReviewPostProcessingRecoveryServiceTests.cs 4
-wall-clock backend.Tests/AutoReviewPostProcessingWorkerTests.cs 3
-wall-clock backend.Tests/AutoReviewQueueStagnationWatchdogAttemptAuthorityTests.cs 1
-wall-clock backend.Tests/AutoReviewRestartDrillTests.cs 12
-wall-clock backend.Tests/BackendCarExecutionParityTests.cs 3
-wall-clock backend.Tests/BackendCrashSurfaceTests.cs 2
-wall-clock backend.Tests/BatchMoveJobTests.cs 2
-wall-clock backend.Tests/BoardConditionalReadTests.cs 6
-wall-clock backend.Tests/BoardMergeStatusServiceTests.cs 1
-wall-clock backend.Tests/BranchRetentionEvidenceWriterTests.cs 5
-wall-clock backend.Tests/BranchSweepPolicyTests.cs 1
-wall-clock backend.Tests/BusAggregationCacheTests.cs 1
-wall-clock backend.Tests/CentralOrchestratorChatPersistenceStub.cs 2
-wall-clock backend.Tests/ClaudeCliServiceTests.cs 2
-wall-clock backend.Tests/CliContextModesTests.cs 1
-wall-clock backend.Tests/CliExecutionStaleOrphanReaperTests.cs 2
-wall-clock backend.Tests/CliKestrelHostingRepoTests.cs 4
-wall-clock backend.Tests/CliModelRoutesEndpointTests.cs 2
-wall-clock backend.Tests/CliOutputLogStoreTests.cs 1
-wall-clock backend.Tests/CliResumeContractTests.cs 4
-wall-clock backend.Tests/ClientDefaultsStoreTests.cs 1
-wall-clock backend.Tests/ClientDeletionPolicyTests.cs 1
-wall-clock backend.Tests/ClientIdentityTests.cs 4
-wall-clock backend.Tests/CodexCliServiceTests.cs 2
-wall-clock backend.Tests/CodexModelDiscoveryTests.cs 6
-wall-clock backend.Tests/CodexOneShotTests.cs 2
-wall-clock backend.Tests/CodexOutputRendererTests.cs 3
-wall-clock backend.Tests/CommitCandidateWithholdingTests.cs 1
-wall-clock backend.Tests/CompletedLaneAuditServiceTests.cs 2
-wall-clock backend.Tests/ConceptPipelineTests.cs 2
-wall-clock backend.Tests/ConnectorNegativeMatrixTests.cs 2
-wall-clock backend.Tests/ConnectorProfileTests.cs 5
-wall-clock backend.Tests/ContinueModeGuardServiceTests.cs 2
-wall-clock backend.Tests/CrashForensicsTests.cs 1
-wall-clock backend.Tests/CrashRecoveryServiceTests.cs 9
-wall-clock backend.Tests/CrossSlugInfraCircuitBreakerTests.cs 13
-wall-clock backend.Tests/CycleTimeBackfillTests.cs 2
-wall-clock backend.Tests/DecisionCardPolicyTests.cs 1
-wall-clock backend.Tests/DeliveryRefResolverTests.cs 2
-wall-clock backend.Tests/LeasePlacementEndpointsTests.cs 3
-wall-clock backend.Tests/DescribeContextSourcesTests.cs 1
-wall-clock backend.Tests/DocsMarketingDriftAnalysisServiceTests.cs 3
-wall-clock backend.Tests/DriftPostStepRunnerTests.cs 4
-wall-clock backend.Tests/DriftReportArchitectureModelTests.cs 1
-wall-clock backend.Tests/DurableLocalCliRestartTests.cs 2
-wall-clock backend.Tests/ExternalCompletionEndpointsTests.cs 2
-wall-clock backend.Tests/Fixtures/UpdateService/FakeBackendHarness.cs 2
-wall-clock backend.Tests/Fixtures/UpdateService/FakeStableCheckout.cs 2
-wall-clock backend.Tests/FollowUpAdmissionServiceTests.cs 2
-wall-clock backend.Tests/GateEnvironmentRetryServiceTests.cs 3
-wall-clock backend.Tests/GateResultCachePolicyTests.cs 1
-wall-clock backend.Tests/GateResultCacheTests.cs 1
-wall-clock backend.Tests/GitNetworkProcessRunnerTests.cs 4
-wall-clock backend.Tests/GitServiceFileContentTests.cs 1
-wall-clock backend.Tests/GitServiceRunLocationTests.cs 1
-wall-clock backend.Tests/GitStateIndexServiceTests.cs 11
-wall-clock backend.Tests/GlobalSearchDossierTests.cs 1
-wall-clock backend.Tests/GlobalSearchEndpointAccessTests.cs 6
-wall-clock backend.Tests/HostTelemetryStoreTests.cs 6
-wall-clock backend.Tests/HumanReviewVerdictBackfillTests.cs 4
-wall-clock backend.Tests/InMemoryStoreTests.cs 2
-wall-clock backend.Tests/IntegrationGateReusePolicyTests.cs 1
-wall-clock backend.Tests/InterruptedIntegrationGateRecoveryTests.cs 2
-wall-clock backend.Tests/JobCommitsAggregationTests.cs 10
-wall-clock backend.Tests/LaneChangeCauseLedgerTests.cs 2
-wall-clock backend.Tests/LintScssPostStepTests.cs 1
-wall-clock backend.Tests/LoadAwareCliOneShotTests.cs 1
-wall-clock backend.Tests/LoadThrottlePolicyTests.cs 1
-wall-clock backend.Tests/LogIngestionRotationTests.cs 3
-wall-clock backend.Tests/ManagementApiTests.cs 9
-wall-clock backend.Tests/MergeEndpointsIntegrationTests.cs 3
-wall-clock backend.Tests/MergeIntoDevelopRunnerTests.cs 10
-wall-clock backend.Tests/MergeServiceTests.cs 2
-wall-clock backend.Tests/MetaCycleResumeVerificationTests.cs 1
-wall-clock backend.Tests/MetaCycleRulesTests.cs 16
-wall-clock backend.Tests/ModelQualificationTests.cs 1
-wall-clock backend.Tests/NeedsInputArtifactTests.cs 1
-wall-clock backend.Tests/OrchestratorChatErrorTranslatorTests.cs 4
-wall-clock backend.Tests/OrchestratorChatRejectionRecoveryTests.cs 2
-wall-clock backend.Tests/OrchestratorContextChatEndpointsTests.cs 1
-wall-clock backend.Tests/OrchestratorContextEnvelopeTests.cs 13
-wall-clock backend.Tests/OrchestratorRunnerTests.cs 1
-wall-clock backend.Tests/OrchestratorSessionRegistryTests.cs 2
-wall-clock backend.Tests/ParkedCardEndpointsTests.cs 2
-wall-clock backend.Tests/PendingDecisionScannerTests.cs 1
-wall-clock backend.Tests/PerfBaseline/PerfStats.cs 1
-wall-clock backend.Tests/PickupLockFileTests.cs 14
-wall-clock backend.Tests/PickupLoopStrictIterationTests.cs 5
-wall-clock backend.Tests/PipelineExecutionParallelTests.cs 2
-wall-clock backend.Tests/PipelineExecutionRestartTests.cs 6
-wall-clock backend.Tests/PlanningSpawnContractTests.cs 1
-wall-clock backend.Tests/ProjectChatTests.cs 2
-wall-clock backend.Tests/ProjectCycleTimeServiceTests.cs 1
-wall-clock backend.Tests/ProjectObservationServiceTests.cs 4
-wall-clock backend.Tests/ProjectProposalManagementTests.cs 1
-wall-clock backend.Tests/ProjectRunnerModeTests.cs 6
-wall-clock backend.Tests/ProjectRunnerPickupAtomicityTests.cs 25
-wall-clock backend.Tests/ProjectSettingsServiceTests.cs 2
-wall-clock backend.Tests/ProjectTokenUsageEndpointPerfTests.cs 1
-wall-clock backend.Tests/ProjectUrlDiagnosticsTests.cs 2
-wall-clock backend.Tests/Projection/ConversationProjectionTests.cs 4
-wall-clock backend.Tests/ProviderLimitRegistryTests.cs 1
-wall-clock backend.Tests/PublicDemoReadOnlyEdgeTests.cs 1
-wall-clock backend.Tests/PublishTargetServiceTests.cs 1
-wall-clock backend.Tests/QuotaFallbackCrossPathTests.cs 4
-wall-clock backend.Tests/QuotaServiceGracefulDegradationTests.cs 1
-wall-clock backend.Tests/QuotaServiceSuspiciousSnapshotTests.cs 1
-wall-clock backend.Tests/RealTlsTransportTests.cs 5
-wall-clock backend.Tests/RecurringOutputPatternServiceTests.cs 6
-wall-clock backend.Tests/RegressionRadarServiceTests.cs 5
-wall-clock backend.Tests/RemoteChatWorkBrokerTests.cs 2
-wall-clock backend.Tests/RemoteResultFinalizationServiceTests.cs 4
-wall-clock backend.Tests/RemoteReviewReportEvidenceTests.cs 3
-wall-clock backend.Tests/RemoteRunnerEndToEndTests.cs 43
-wall-clock backend.Tests/RestoreFromFailedPickupTests.cs 1
-wall-clock backend.Tests/ReviewDecisionLogIndexTests.cs 1
-wall-clock backend.Tests/ReviewDecisionOrchestratorCompletionGateTests.cs 2
-wall-clock backend.Tests/ReviewDecisionOrchestratorGradeStepTests.cs 1
-wall-clock backend.Tests/ReviewDecisionOrchestratorTests.cs 24
-wall-clock backend.Tests/ReviewEvidenceLogTests.cs 1
-wall-clock backend.Tests/ReviewFailureAttributionPolicyTests.cs 2
-wall-clock backend.Tests/RoadmapAlignmentReviewServiceTests.cs 1
-wall-clock backend.Tests/RunLivenessMonitorTests.cs 4
-wall-clock backend.Tests/RunLogStoreTests.cs 2
-wall-clock backend.Tests/RunPipelineCommitAdvancedRegressionTests.cs 1
-wall-clock backend.Tests/RunbookRehearsalTests.cs 4
-wall-clock backend.Tests/SessionContinuationLedgerStoreTests.cs 2
-wall-clock backend.Tests/SessionEventsTests.cs 9
-wall-clock backend.Tests/SoftwareArchitectureDriftAnalysisServiceTests.cs 2
-wall-clock backend.Tests/SpecTaskDriftAnalysisServiceTests.cs 1
-wall-clock backend.Tests/StaleProgressArchiverTests.cs 5
-wall-clock backend.Tests/SteerTimeoutMonitorTests.cs 3
-wall-clock backend.Tests/SteeringDocsSummaryDriftServiceTests.cs 2
-wall-clock backend.Tests/StepPromptLogTests.cs 9
-wall-clock backend.Tests/SummaryGenerationValidationTests.cs 1
-wall-clock backend.Tests/SupersededCommitSweepTests.cs 1
-wall-clock backend.Tests/SupervisorContractTests.cs 1
-wall-clock backend.Tests/SupervisorInterventionTests.cs 1
-wall-clock backend.Tests/TaskAccessServiceTests.cs 1
-wall-clock backend.Tests/TaskCommitBindingTests.cs 1
-wall-clock backend.Tests/TaskCommitsAggregatorTests.cs 17
-wall-clock backend.Tests/TaskCommitsEndpointIntegrationTests.cs 12
-wall-clock backend.Tests/TaskCoreCacheTests.cs 1
-wall-clock backend.Tests/TaskCoreEndpointTests.cs 6
-wall-clock backend.Tests/TaskFailureContinuationSelectionTests.cs 3
-wall-clock backend.Tests/TaskFileHistoryEndpointsTests.cs 4
-wall-clock backend.Tests/TaskIndexInvalidationGuardTests.cs 3
-wall-clock backend.Tests/TaskIntegrationStatusServiceTests.cs 2
-wall-clock backend.Tests/TaskLanePipelineBusinessStateMachineTests.cs 2
-wall-clock backend.Tests/TaskListGitProjectionCacheTests.cs 4
-wall-clock backend.Tests/TaskPipelineEndpointTests.cs 1
-wall-clock backend.Tests/TaskProcessReaperTests.cs 4
-wall-clock backend.Tests/TaskProvenanceServiceTests.cs 7
-wall-clock backend.Tests/TaskReadModelLedgerMeshTests.cs 1
-wall-clock backend.Tests/TaskRunnerPlanTests.cs 2
-wall-clock backend.Tests/TaskSpawnerPostStepTests.cs 4
-wall-clock backend.Tests/TaskStateMachineOutcomeTests.cs 1
-wall-clock backend.Tests/TaskTransitionAutoCommitAttributionTests.cs 6
-wall-clock backend.Tests/TaskWatcherServiceTests.cs 7
-wall-clock backend.Tests/TasksEndpointPerfTests.cs 1
-wall-clock backend.Tests/TestRunServiceTests.cs 1
-wall-clock backend.Tests/UpdateServiceIntegrationTests.cs 10
-wall-clock backend.Tests/UpdateServicePreflightPreconditionTests.cs 2
-wall-clock backend.Tests/UpdateServiceRestartIdentityDrillTests.cs 2
-wall-clock backend.Tests/UpdateVerifierTests.cs 6
-wall-clock backend.Tests/UsageCockpitEndpointTests.cs 1
-wall-clock backend.Tests/V1ReviewExecutorAvailabilityTests.cs 3
-wall-clock backend.Tests/V1ReviewPlaneDiagnosticsEndpointTests.cs 13
-wall-clock backend.Tests/WatcherContingentTests.cs 5
-wall-clock backend.Tests/WatcherEndpointsTests.cs 2
-wall-clock backend.Tests/WatcherSuppressionStoreTests.cs 3
-wall-clock backend.Tests/WikiFolderViewTests.cs 3
-wall-clock backend.Tests/WikiGradingServiceTests.cs 2
-wall-clock backend.Tests/WikiSearchServiceTests.cs 1
-wall-clock backend.Tests/WorkspaceArtifactCommitServiceTests.cs 3
-wall-clock backend.Tests/WorkspaceRegistryTests.cs 3
-wall-clock backend.Tests/WorkspaceTokensTimelineCategoryTests.cs 2
-wall-clock backend.Tests/WorktreeOrphanDirectorySweeperTests.cs 4
+wall-clock backend.Tests/Cross/AcceptanceIntegrationRoundTripTests.cs 11
+wall-clock backend.Tests/Tasks/AcceptanceRailHostedServiceTests.cs 4
+wall-clock backend.Tests/Tasks/AcceptanceRailPolicyTests.cs 1
+wall-clock backend.Tests/Operations/AccessSecurityTests.cs 11
+wall-clock backend.Tests/Runner/AdHocUsageTests.cs 1
+wall-clock backend.Tests/Agents/AdrCodeDriftAnalysisServiceTests.cs 2
+wall-clock backend.Tests/Agents/AgentDocsReadAnalyticsTests.cs 2
+wall-clock backend.Tests/Agents/AgentEnvironmentDetectorTests.cs 1
+wall-clock backend.Tests/Orchestration/AgentMessageBusBridgeTests.cs 3
+wall-clock backend.Tests/Orchestration/AgentMessageBusStoreTests.cs 1
+wall-clock backend.Tests/Cross/AgentOutcomeAnalyzerTests.cs 9
+wall-clock backend.Tests/Agents/AntigravityCliServiceTests.cs 9
+wall-clock backend.Tests/Guards/Architecture/TempRootHygieneGuardTests.cs 1
+wall-clock backend.Tests/Projects/ArchivedResultRefPrunerTests.cs 3
+wall-clock backend.Tests/Pipeline/AspectConcernReaderTests.cs 1
+wall-clock backend.Tests/Runner/AspectRunnerTests.cs 6
+wall-clock backend.Tests/Cross/AtomicJsonFileWriterTests.cs 2
+wall-clock backend.Tests/Cross/AutoPushStrategyTests.cs 7
+wall-clock backend.Tests/Runner/AutoReviewPostProcessingRecoveryServiceTests.cs 4
+wall-clock backend.Tests/Runner/AutoReviewPostProcessingWorkerTests.cs 3
+wall-clock backend.Tests/Runner/AutoReviewQueueStagnationWatchdogAttemptAuthorityTests.cs 1
+wall-clock backend.Tests/Runner/AutoReviewRestartDrillTests.cs 12
+wall-clock backend.Tests/Agents/BackendCarExecutionParityTests.cs 3
+wall-clock backend.Tests/Operations/BackendCrashSurfaceTests.cs 2
+wall-clock backend.Tests/Tasks/BatchMoveJobTests.cs 2
+wall-clock backend.Tests/Tasks/BoardConditionalReadTests.cs 6
+wall-clock backend.Tests/Agents/BoardMergeStatusServiceTests.cs 1
+wall-clock backend.Tests/Projects/BranchRetentionEvidenceWriterTests.cs 5
+wall-clock backend.Tests/Projects/BranchSweepPolicyTests.cs 1
+wall-clock backend.Tests/Orchestration/BusAggregationCacheTests.cs 1
+wall-clock backend.Tests/Support/CentralOrchestratorChatPersistenceStub.cs 2
+wall-clock backend.Tests/Agents/ClaudeCliServiceTests.cs 2
+wall-clock backend.Tests/Agents/CliContextModesTests.cs 1
+wall-clock backend.Tests/Agents/CliExecutionStaleOrphanReaperTests.cs 2
+wall-clock backend.Tests/Agents/CliKestrelHostingRepoTests.cs 4
+wall-clock backend.Tests/Agents/CliModelRoutesEndpointTests.cs 2
+wall-clock backend.Tests/Agents/CliOutputLogStoreTests.cs 1
+wall-clock backend.Tests/Agents/CliResumeContractTests.cs 4
+wall-clock backend.Tests/Operations/ClientDefaultsStoreTests.cs 1
+wall-clock backend.Tests/Operations/ClientDeletionPolicyTests.cs 1
+wall-clock backend.Tests/Cross/ClientIdentityTests.cs 4
+wall-clock backend.Tests/Agents/CodexCliServiceTests.cs 2
+wall-clock backend.Tests/Agents/CodexModelDiscoveryTests.cs 6
+wall-clock backend.Tests/Agents/CodexOneShotTests.cs 2
+wall-clock backend.Tests/Agents/CodexOutputRendererTests.cs 3
+wall-clock backend.Tests/Projects/CommitCandidateWithholdingTests.cs 1
+wall-clock backend.Tests/Tasks/CompletedLaneAuditServiceTests.cs 2
+wall-clock backend.Tests/Pipeline/ConceptPipelineTests.cs 2
+wall-clock backend.Tests/Operations/ConnectorNegativeMatrixTests.cs 2
+wall-clock backend.Tests/Operations/ConnectorProfileTests.cs 5
+wall-clock backend.Tests/Runner/ContinueModeGuardServiceTests.cs 2
+wall-clock backend.Tests/Operations/CrashForensicsTests.cs 1
+wall-clock backend.Tests/Runner/CrashRecoveryServiceTests.cs 9
+wall-clock backend.Tests/Runner/CrossSlugInfraCircuitBreakerTests.cs 13
+wall-clock backend.Tests/Projects/CycleTimeBackfillTests.cs 2
+wall-clock backend.Tests/Cross/DecisionCardPolicyTests.cs 1
+wall-clock backend.Tests/Pipeline/DeliveryRefResolverTests.cs 2
+wall-clock backend.Tests/Runner/LeasePlacementEndpointsTests.cs 3
+wall-clock backend.Tests/Agents/DescribeContextSourcesTests.cs 1
+wall-clock backend.Tests/Agents/DocsMarketingDriftAnalysisServiceTests.cs 3
+wall-clock backend.Tests/Agents/DriftPostStepRunnerTests.cs 4
+wall-clock backend.Tests/Agents/DriftReportArchitectureModelTests.cs 1
+wall-clock backend.Tests/Agents/DurableLocalCliRestartTests.cs 2
+wall-clock backend.Tests/Tasks/ExternalCompletionEndpointsTests.cs 2
+wall-clock backend.Tests/Operations/Fixtures/UpdateService/FakeBackendHarness.cs 2
+wall-clock backend.Tests/Operations/Fixtures/UpdateService/FakeStableCheckout.cs 2
+wall-clock backend.Tests/Tasks/FollowUpAdmissionServiceTests.cs 2
+wall-clock backend.Tests/Gates/GateEnvironmentRetryServiceTests.cs 3
+wall-clock backend.Tests/Pipeline/GateResultCachePolicyTests.cs 1
+wall-clock backend.Tests/Pipeline/GateResultCacheTests.cs 1
+wall-clock backend.Tests/Projects/GitNetworkProcessRunnerTests.cs 4
+wall-clock backend.Tests/Projects/GitServiceFileContentTests.cs 1
+wall-clock backend.Tests/Projects/GitServiceRunLocationTests.cs 1
+wall-clock backend.Tests/Projects/GitStateIndexServiceTests.cs 11
+wall-clock backend.Tests/Tasks/GlobalSearchDossierTests.cs 1
+wall-clock backend.Tests/Operations/GlobalSearchEndpointAccessTests.cs 6
+wall-clock backend.Tests/Operations/HostTelemetryStoreTests.cs 6
+wall-clock backend.Tests/Runner/HumanReviewVerdictBackfillTests.cs 4
+wall-clock backend.Tests/Tasks/InMemoryStoreTests.cs 2
+wall-clock backend.Tests/Pipeline/IntegrationGateReusePolicyTests.cs 1
+wall-clock backend.Tests/Pipeline/InterruptedIntegrationGateRecoveryTests.cs 2
+wall-clock backend.Tests/Tasks/JobCommitsAggregationTests.cs 10
+wall-clock backend.Tests/Tasks/LaneChangeCauseLedgerTests.cs 2
+wall-clock backend.Tests/Pipeline/LintScssPostStepTests.cs 1
+wall-clock backend.Tests/Agents/LoadAwareCliOneShotTests.cs 1
+wall-clock backend.Tests/Runner/LoadThrottlePolicyTests.cs 1
+wall-clock backend.Tests/Tasks/LogIngestionRotationTests.cs 3
+wall-clock backend.Tests/Operations/ManagementApiTests.cs 9
+wall-clock backend.Tests/Tasks/MergeEndpointsIntegrationTests.cs 3
+wall-clock backend.Tests/Gates/MergeIntoDevelopRunnerTests.cs 10
+wall-clock backend.Tests/Tasks/MergeServiceTests.cs 2
+wall-clock backend.Tests/Runner/MetaCycleResumeVerificationTests.cs 1
+wall-clock backend.Tests/Runner/MetaCycleRulesTests.cs 16
+wall-clock backend.Tests/Pipeline/ModelQualificationTests.cs 1
+wall-clock backend.Tests/Tasks/NeedsInputArtifactTests.cs 1
+wall-clock backend.Tests/Runner/OrchestratorChatErrorTranslatorTests.cs 4
+wall-clock backend.Tests/Runner/OrchestratorChatRejectionRecoveryTests.cs 2
+wall-clock backend.Tests/Runner/OrchestratorContextChatEndpointsTests.cs 1
+wall-clock backend.Tests/Orchestration/OrchestratorContextEnvelopeTests.cs 13
+wall-clock backend.Tests/Runner/OrchestratorRunnerTests.cs 1
+wall-clock backend.Tests/Orchestration/OrchestratorSessionRegistryTests.cs 2
+wall-clock backend.Tests/Tasks/ParkedCardEndpointsTests.cs 2
+wall-clock backend.Tests/Runner/PendingDecisionScannerTests.cs 1
+wall-clock backend.Tests/Support/PerfBaseline/PerfStats.cs 1
+wall-clock backend.Tests/Runner/PickupLockFileTests.cs 14
+wall-clock backend.Tests/Runner/PickupLoopStrictIterationTests.cs 5
+wall-clock backend.Tests/Pipeline/PipelineExecutionParallelTests.cs 2
+wall-clock backend.Tests/Pipeline/PipelineExecutionRestartTests.cs 6
+wall-clock backend.Tests/Tasks/PlanningSpawnContractTests.cs 1
+wall-clock backend.Tests/Agents/ProjectChatTests.cs 2
+wall-clock backend.Tests/Projects/ProjectCycleTimeServiceTests.cs 1
+wall-clock backend.Tests/Runner/ProjectObservationServiceTests.cs 4
+wall-clock backend.Tests/Projects/ProjectProposalManagementTests.cs 1
+wall-clock backend.Tests/Runner/ProjectRunnerModeTests.cs 6
+wall-clock backend.Tests/Agents/ProjectRunnerPickupAtomicityTests.cs 25
+wall-clock backend.Tests/Projects/ProjectSettingsServiceTests.cs 2
+wall-clock backend.Tests/Agents/ProjectTokenUsageEndpointPerfTests.cs 1
+wall-clock backend.Tests/Projects/ProjectUrlDiagnosticsTests.cs 2
+wall-clock backend.Tests/Agents/Projection/ConversationProjectionTests.cs 4
+wall-clock backend.Tests/Runner/ProviderLimitRegistryTests.cs 1
+wall-clock backend.Tests/Operations/PublicDemoReadOnlyEdgeTests.cs 1
+wall-clock backend.Tests/Projects/PublishTargetServiceTests.cs 1
+wall-clock backend.Tests/Runner/QuotaFallbackCrossPathTests.cs 4
+wall-clock backend.Tests/Agents/QuotaServiceGracefulDegradationTests.cs 1
+wall-clock backend.Tests/Agents/QuotaServiceSuspiciousSnapshotTests.cs 1
+wall-clock backend.Tests/Runner/RealTlsTransportTests.cs 5
+wall-clock backend.Tests/Agents/RecurringOutputPatternServiceTests.cs 6
+wall-clock backend.Tests/Pipeline/RegressionRadarServiceTests.cs 5
+wall-clock backend.Tests/Runner/RemoteChatWorkBrokerTests.cs 2
+wall-clock backend.Tests/Pipeline/RemoteResultFinalizationServiceTests.cs 4
+wall-clock backend.Tests/Runner/RemoteReviewReportEvidenceTests.cs 3
+wall-clock backend.Tests/Runner/RemoteRunnerEndToEndTests.cs 43
+wall-clock backend.Tests/Runner/RestoreFromFailedPickupTests.cs 1
+wall-clock backend.Tests/Runner/ReviewDecisionLogIndexTests.cs 1
+wall-clock backend.Tests/Pipeline/ReviewDecisionOrchestratorCompletionGateTests.cs 2
+wall-clock backend.Tests/Pipeline/ReviewDecisionOrchestratorGradeStepTests.cs 1
+wall-clock backend.Tests/Runner/ReviewDecisionOrchestratorTests.cs 24
+wall-clock backend.Tests/Tasks/ReviewEvidenceLogTests.cs 1
+wall-clock backend.Tests/Cross/ReviewFailureAttributionPolicyTests.cs 2
+wall-clock backend.Tests/Agents/RoadmapAlignmentReviewServiceTests.cs 1
+wall-clock backend.Tests/Runner/RunLivenessMonitorTests.cs 4
+wall-clock backend.Tests/Agents/RunLogStoreTests.cs 2
+wall-clock backend.Tests/Tasks/RunPipelineCommitAdvancedRegressionTests.cs 1
+wall-clock backend.Tests/Operations/RunbookRehearsalTests.cs 4
+wall-clock backend.Tests/Runner/SessionContinuationLedgerStoreTests.cs 2
+wall-clock backend.Tests/Tasks/SessionEventsTests.cs 9
+wall-clock backend.Tests/Agents/SoftwareArchitectureDriftAnalysisServiceTests.cs 2
+wall-clock backend.Tests/Agents/SpecTaskDriftAnalysisServiceTests.cs 1
+wall-clock backend.Tests/Runner/StaleProgressArchiverTests.cs 5
+wall-clock backend.Tests/Runner/SteerTimeoutMonitorTests.cs 3
+wall-clock backend.Tests/Agents/SteeringDocsSummaryDriftServiceTests.cs 2
+wall-clock backend.Tests/Agents/StepPromptLogTests.cs 9
+wall-clock backend.Tests/Pipeline/SummaryGenerationValidationTests.cs 1
+wall-clock backend.Tests/Tasks/SupersededCommitSweepTests.cs 1
+wall-clock backend.Tests/Runner/SupervisorContractTests.cs 1
+wall-clock backend.Tests/Runner/SupervisorInterventionTests.cs 1
+wall-clock backend.Tests/Tasks/TaskAccessServiceTests.cs 1
+wall-clock backend.Tests/Tasks/TaskCommitBindingTests.cs 1
+wall-clock backend.Tests/Tasks/TaskCommitsAggregatorTests.cs 17
+wall-clock backend.Tests/Tasks/TaskCommitsEndpointIntegrationTests.cs 12
+wall-clock backend.Tests/Tasks/TaskCoreCacheTests.cs 1
+wall-clock backend.Tests/Cross/TaskCoreEndpointTests.cs 6
+wall-clock backend.Tests/Pipeline/TaskFailureContinuationSelectionTests.cs 3
+wall-clock backend.Tests/Tasks/TaskFileHistoryEndpointsTests.cs 4
+wall-clock backend.Tests/Agents/TaskIndexInvalidationGuardTests.cs 3
+wall-clock backend.Tests/Tasks/TaskIntegrationStatusServiceTests.cs 2
+wall-clock backend.Tests/Tasks/TaskLanePipelineBusinessStateMachineTests.cs 2
+wall-clock backend.Tests/Tasks/TaskListGitProjectionCacheTests.cs 4
+wall-clock backend.Tests/Pipeline/TaskPipelineEndpointTests.cs 1
+wall-clock backend.Tests/Agents/TaskProcessReaperTests.cs 4
+wall-clock backend.Tests/Tasks/TaskProvenanceServiceTests.cs 7
+wall-clock backend.Tests/Tasks/TaskReadModelLedgerMeshTests.cs 1
+wall-clock backend.Tests/Runner/TaskRunnerPlanTests.cs 2
+wall-clock backend.Tests/Pipeline/TaskSpawnerPostStepTests.cs 4
+wall-clock backend.Tests/Tasks/TaskStateMachineOutcomeTests.cs 1
+wall-clock backend.Tests/Runner/TaskTransitionAutoCommitAttributionTests.cs 6
+wall-clock backend.Tests/Tasks/TaskWatcherServiceTests.cs 7
+wall-clock backend.Tests/Cross/TasksEndpointPerfTests.cs 1
+wall-clock backend.Tests/Pipeline/TestRunServiceTests.cs 1
+wall-clock backend.Tests/Operations/UpdateServiceIntegrationTests.cs 10
+wall-clock backend.Tests/Operations/UpdateServicePreflightPreconditionTests.cs 2
+wall-clock backend.Tests/Operations/UpdateServiceRestartIdentityDrillTests.cs 2
+wall-clock backend.Tests/Operations/UpdateVerifierTests.cs 6
+wall-clock backend.Tests/Operations/UsageCockpitEndpointTests.cs 1
+wall-clock backend.Tests/Runner/V1ReviewExecutorAvailabilityTests.cs 3
+wall-clock backend.Tests/Runner/V1ReviewPlaneDiagnosticsEndpointTests.cs 13
+wall-clock backend.Tests/Orchestration/WatcherContingentTests.cs 5
+wall-clock backend.Tests/Orchestration/WatcherEndpointsTests.cs 2
+wall-clock backend.Tests/Orchestration/WatcherSuppressionStoreTests.cs 3
+wall-clock backend.Tests/Agents/WikiFolderViewTests.cs 3
+wall-clock backend.Tests/Agents/WikiGradingServiceTests.cs 2
+wall-clock backend.Tests/Agents/WikiSearchServiceTests.cs 1
+wall-clock backend.Tests/Projects/WorkspaceArtifactCommitServiceTests.cs 3
+wall-clock backend.Tests/Projects/WorkspaceRegistryTests.cs 3
+wall-clock backend.Tests/Agents/WorkspaceTokensTimelineCategoryTests.cs 2
+wall-clock backend.Tests/Runner/WorktreeOrphanDirectorySweeperTests.cs 4
 wall-clock operations-server.Tests/BoundaryPolicyTests.cs 1
 wall-clock orchestrator-engine.Tests/EngineContractTests.cs 3
 wall-clock retention.Tests/FileTreeFullBackupServiceTests.cs 4
@@ -287,180 +287,180 @@ wall-clock task-server.Tests/TopologyTests.cs 8
 wall-clock testsupport/ProcessWaiters.cs 10
 wall-clock testsupport/TestTempRoot.cs 1
 
-fixed-date backend.Tests/AcceptanceRailPolicyTests.cs
-fixed-date backend.Tests/AcceptedIntegrationBackstopPolicyTests.cs
-fixed-date backend.Tests/AdHocUsageTests.cs
-fixed-date backend.Tests/AgentMessageBusBridgeTests.cs
-fixed-date backend.Tests/AgentMessageBusStoreTests.cs
-fixed-date backend.Tests/AgentOutcomeAnalyzerTests.cs
-fixed-date backend.Tests/AgentWorkSummaryReaderTests.cs
-fixed-date backend.Tests/AgentsWikiSyncPostStepRunnerTests.cs
-fixed-date backend.Tests/AnalysisReportStoreTests.cs
-fixed-date backend.Tests/AppendIntegrationCommitEndpointTests.cs
-fixed-date backend.Tests/Architecture/CleanContextRetentionBreakerTest.cs
-fixed-date backend.Tests/Architecture/LocalCliRepairBreakerTest.cs
-fixed-date backend.Tests/AspectRunnerTests.cs
-fixed-date backend.Tests/AutoInterventionMappingTests.cs
-fixed-date backend.Tests/BetterCandidateUsageReportServiceTests.cs
-fixed-date backend.Tests/BranchReclaimTriggerWiringTests.cs
-fixed-date backend.Tests/BranchSweepPolicyTests.cs
-fixed-date backend.Tests/BuildIdentityTests.cs
-fixed-date backend.Tests/BusAggregationCacheTests.cs
-fixed-date backend.Tests/ClaudeOutcomeClassifierFixtureTests.cs
-fixed-date backend.Tests/ClaudeRateLimitEventParserTests.cs
-fixed-date backend.Tests/ClaudeSessionUsageAggregateTests.cs
-fixed-date backend.Tests/ClaudeTurnUsageBusEmitTests.cs
-fixed-date backend.Tests/CleanContextSessionStabilityTests.cs
-fixed-date backend.Tests/CliUsageParserTests.cs
-fixed-date backend.Tests/ClientDefaultsStoreTests.cs
-fixed-date backend.Tests/ClientIdentityTests.cs
-fixed-date backend.Tests/CodexCliServiceTests.cs
-fixed-date backend.Tests/CodexOutputRendererTests.cs
-fixed-date backend.Tests/CodexTurnUsageBusEmitTests.cs
-fixed-date backend.Tests/CommitAttributionServiceTests.cs
-fixed-date backend.Tests/CompletedLaneAuditServiceTests.cs
-fixed-date backend.Tests/CompletionClaimPersistenceTests.cs
-fixed-date backend.Tests/CycleTimeBackfillTests.cs
-fixed-date backend.Tests/DecisionCardPolicyTests.cs
-fixed-date backend.Tests/DesignEvidenceParserTests.cs
-fixed-date backend.Tests/DossierImplementationContractTests.cs
-fixed-date backend.Tests/DossierMaintenanceServiceTests.cs
-fixed-date backend.Tests/DriftReportValidatorTests.cs
-fixed-date backend.Tests/DuplicateTaskKeyTests.cs
-fixed-date backend.Tests/ExternalCompletionEndpointsTests.cs
-fixed-date backend.Tests/FileGenerationIndexTests.cs
-fixed-date backend.Tests/FixtureFilterTests.cs
-fixed-date backend.Tests/Fixtures/UpdateService/FakeBackendHarness.cs
-fixed-date backend.Tests/FollowUpAdmissionPolicyTests.cs
-fixed-date backend.Tests/GateEnvironmentReviewLookupTests.cs
-fixed-date backend.Tests/GateResultCachePolicyTests.cs
-fixed-date backend.Tests/GeminiEventAdapterTests.cs
-fixed-date backend.Tests/GitBranchRetentionTests.cs
-fixed-date backend.Tests/GitHygieneTests.cs
-fixed-date backend.Tests/GitServiceShaRangeCacheTests.cs
-fixed-date backend.Tests/GlobalSearchDossierTests.cs
-fixed-date backend.Tests/GlobalSearchIndexTests.cs
-fixed-date backend.Tests/HardHealthChecksTests.cs
-fixed-date backend.Tests/HostReleaseDriftPolicyTests.cs
-fixed-date backend.Tests/InMemoryStoreTests.cs
-fixed-date backend.Tests/IntegrationBranchGateHealthPolicyTests.cs
-fixed-date backend.Tests/JobsHubTests.cs
-fixed-date backend.Tests/LaneChangeCauseLedgerTests.cs
-fixed-date backend.Tests/LaneSortStrategyTests.cs
-fixed-date backend.Tests/LoadThrottlePolicyTests.cs
-fixed-date backend.Tests/LocalCliRepairServiceTests.cs
-fixed-date backend.Tests/LogIngestionRotationTests.cs
-fixed-date backend.Tests/MergeEndpointsIntegrationTests.cs
-fixed-date backend.Tests/MetaCycleReportRoundTripTests.cs
-fixed-date backend.Tests/ModelMigratedTimelineEventTests.cs
-fixed-date backend.Tests/ModelQualificationTests.cs
-fixed-date backend.Tests/ObservationParsingTests.cs
-fixed-date backend.Tests/OrchestratorChatNavigationContextTests.cs
-fixed-date backend.Tests/OrchestratorContextDigestServiceTests.cs
-fixed-date backend.Tests/OrchestratorContextEndpointsTests.cs
-fixed-date backend.Tests/OrchestratorSessionRegistryTests.cs
-fixed-date backend.Tests/OrchestratorTaskPromptContextComposerTests.cs
-fixed-date backend.Tests/OrchestratorWorkbenchPromptContextComposerTests.cs
-fixed-date backend.Tests/PickupHoldEndpointsTests.cs
-fixed-date backend.Tests/PickupHoldPolicyTests.cs
-fixed-date backend.Tests/PickupLoopStrictIterationTests.cs
-fixed-date backend.Tests/PipelineHealthNightReplayTests.cs
-fixed-date backend.Tests/PlanReaderTests.cs
-fixed-date backend.Tests/ProjectChatTests.cs
-fixed-date backend.Tests/ProjectGraphDiscoveryTests.cs
-fixed-date backend.Tests/ProjectIntegrationViewServiceTests.cs
-fixed-date backend.Tests/ProjectObservationServiceTests.cs
-fixed-date backend.Tests/ProjectOperatorDashboardServiceTests.cs
-fixed-date backend.Tests/ProjectProposalEvidencePerfTests.cs
-fixed-date backend.Tests/ProjectProposalManagementTests.cs
-fixed-date backend.Tests/ProjectRunnerModeTests.cs
-fixed-date backend.Tests/ProjectTokenReceiptReaderTests.cs
-fixed-date backend.Tests/ProjectVisualEvidenceServiceTests.cs
-fixed-date backend.Tests/ProjectWikiEnhancementsTests.cs
-fixed-date backend.Tests/Projection/ConversationProjectionTests.cs
-fixed-date backend.Tests/Projection/RunnerEventSourceTests.cs
-fixed-date backend.Tests/ProviderLimitRegistryTests.cs
-fixed-date backend.Tests/ProviderRejectionFleetServiceTests.cs
-fixed-date backend.Tests/QuotaAdmissionEventEmissionTests.cs
-fixed-date backend.Tests/QuotaFallbackMarkerTests.cs
-fixed-date backend.Tests/RecoveryChatLineTests.cs
-fixed-date backend.Tests/RecurringOutputPatternServiceTests.cs
-fixed-date backend.Tests/ReissueOpenItemsPreCheckTests.cs
-fixed-date backend.Tests/RemoteCommitAttributionGuardTests.cs
-fixed-date backend.Tests/RemoteDeliverySettlementStoreTests.cs
-fixed-date backend.Tests/RemotePipelineExecutionProjectionTests.cs
-fixed-date backend.Tests/RemoteProjectRepositoryResolverTests.cs
-fixed-date backend.Tests/RemoteQueueStarvationPolicyTests.cs
-fixed-date backend.Tests/RemoteResultFinalizationServiceTests.cs
-fixed-date backend.Tests/RemoteReviewReportEvidenceTests.cs
-fixed-date backend.Tests/RemoteReviewWorkerReleaseProjectionTests.cs
-fixed-date backend.Tests/RestoreFromFailedPickupTests.cs
-fixed-date backend.Tests/ResultVersionStoreTests.cs
-fixed-date backend.Tests/ReviewAttemptChainSummaryTests.cs
-fixed-date backend.Tests/ReviewDecisionOrchestratorTests.cs
-fixed-date backend.Tests/ReviewEvidenceLogTests.cs
-fixed-date backend.Tests/ReviewProjectionTests.cs
-fixed-date backend.Tests/RunLogStoreTests.cs
-fixed-date backend.Tests/RunOutcomeContractTests.cs
-fixed-date backend.Tests/RunPipelineCommitAdvancedRegressionTests.cs
-fixed-date backend.Tests/RunnerBadgeProjectionTests.cs
-fixed-date backend.Tests/RuntimeEventCaptureTests.cs
-fixed-date backend.Tests/SchemaRoundTripTests.cs
-fixed-date backend.Tests/SecurityReviewParserTests.cs
-fixed-date backend.Tests/SessionEventsTests.cs
-fixed-date backend.Tests/SleepDetectorTests.cs
-fixed-date backend.Tests/StableReleaseContractTests.cs
-fixed-date backend.Tests/StepPromptLogTests.cs
-fixed-date backend.Tests/SupersededCommitSweepTests.cs
-fixed-date backend.Tests/SupervisorContractTests.cs
-fixed-date backend.Tests/SupervisorInterventionTests.cs
-fixed-date backend.Tests/TaskAccessServiceTests.cs
-fixed-date backend.Tests/TaskAccessSkeletonTests.cs
-fixed-date backend.Tests/TaskArchiveEndpointTests.cs
-fixed-date backend.Tests/TaskCommitBindingTests.cs
-fixed-date backend.Tests/TaskCommitsEndpointIntegrationTests.cs
-fixed-date backend.Tests/TaskDetailHygieneScopeTests.cs
-fixed-date backend.Tests/TaskIndexInvalidationGuardTests.cs
-fixed-date backend.Tests/TaskIntegrationRecordEndpointTests.cs
-fixed-date backend.Tests/TaskJsonSchemaTests.cs
-fixed-date backend.Tests/TaskKeyStabilityTests.cs
-fixed-date backend.Tests/TaskLaneChangeLedgerTests.cs
-fixed-date backend.Tests/TaskListGitProjectionCacheTests.cs
-fixed-date backend.Tests/TaskReadModelLedgerMeshTests.cs
-fixed-date backend.Tests/TaskScannerArtifactsTests.cs
-fixed-date backend.Tests/TaskScannerLiveFolderMemoTests.cs
-fixed-date backend.Tests/TaskScannerOutcomeIssueTests.cs
-fixed-date backend.Tests/TaskTransitionAutoCommitAttributionTests.cs
-fixed-date backend.Tests/TestRunServiceTests.cs
-fixed-date backend.Tests/TokenPricingTests.cs
-fixed-date backend.Tests/TokenSummaryAggregateTests.cs
-fixed-date backend.Tests/TokenSummaryTests.cs
-fixed-date backend.Tests/UpdateServicePreflightPreconditionTests.cs
-fixed-date backend.Tests/UpdateServiceRestartIdentityDrillTests.cs
-fixed-date backend.Tests/UpdateVersionTruthTests.cs
-fixed-date backend.Tests/UsageCockpitContractTests.cs
-fixed-date backend.Tests/WaitsOnEndpointsTests.cs
-fixed-date backend.Tests/WatcherFixtureReplayTests.cs
-fixed-date backend.Tests/WikiFolderViewTests.cs
-fixed-date backend.Tests/WikiGradingServiceTests.cs
-fixed-date backend.Tests/WikiLearningsPostStepRunnerTests.cs
-fixed-date backend.Tests/WikiMaintenancePostStepRunnerTests.cs
-fixed-date backend.Tests/WikiPerformanceCacheTests.cs
-fixed-date backend.Tests/WikiPublicationPolicyTests.cs
-fixed-date backend.Tests/WikiPulseTests.cs
-fixed-date backend.Tests/WikiTaskCrossReferenceServiceTests.cs
-fixed-date backend.Tests/WithheldCommitCandidatePolicyTests.cs
-fixed-date backend.Tests/WorkbenchCatalogueTests.cs
-fixed-date backend.Tests/WorkbenchDecisionServiceTests.cs
-fixed-date backend.Tests/WorkbenchLifecycleServiceTests.cs
-fixed-date backend.Tests/WorkbenchOverviewPolicyTests.cs
-fixed-date backend.Tests/WorkbenchReviewPolicyTests.cs
-fixed-date backend.Tests/WorkbenchReviewServiceTests.cs
-fixed-date backend.Tests/WorkbenchTagServiceTests.cs
-fixed-date backend.Tests/WorkspaceSummaryDecisionsTests.cs
-fixed-date backend.Tests/WorkspaceTokensTimelineTests.cs
-fixed-date backend.Tests/WorktreeIsolationTests.cs
-fixed-date backend.Tests/WorktreeTaskLifecycleTests.cs
+fixed-date backend.Tests/Tasks/AcceptanceRailPolicyTests.cs
+fixed-date backend.Tests/Pipeline/AcceptedIntegrationBackstopPolicyTests.cs
+fixed-date backend.Tests/Runner/AdHocUsageTests.cs
+fixed-date backend.Tests/Orchestration/AgentMessageBusBridgeTests.cs
+fixed-date backend.Tests/Orchestration/AgentMessageBusStoreTests.cs
+fixed-date backend.Tests/Cross/AgentOutcomeAnalyzerTests.cs
+fixed-date backend.Tests/Tasks/AgentWorkSummaryReaderTests.cs
+fixed-date backend.Tests/Pipeline/AgentsWikiSyncPostStepRunnerTests.cs
+fixed-date backend.Tests/Agents/AnalysisReportStoreTests.cs
+fixed-date backend.Tests/Tasks/AppendIntegrationCommitEndpointTests.cs
+fixed-date backend.Tests/Guards/Architecture/CleanContextRetentionBreakerTest.cs
+fixed-date backend.Tests/Guards/Architecture/LocalCliRepairBreakerTest.cs
+fixed-date backend.Tests/Runner/AspectRunnerTests.cs
+fixed-date backend.Tests/Runner/AutoInterventionMappingTests.cs
+fixed-date backend.Tests/Agents/BetterCandidateUsageReportServiceTests.cs
+fixed-date backend.Tests/Projects/BranchReclaimTriggerWiringTests.cs
+fixed-date backend.Tests/Projects/BranchSweepPolicyTests.cs
+fixed-date backend.Tests/Operations/BuildIdentityTests.cs
+fixed-date backend.Tests/Orchestration/BusAggregationCacheTests.cs
+fixed-date backend.Tests/Cross/ClaudeOutcomeClassifierFixtureTests.cs
+fixed-date backend.Tests/Agents/ClaudeRateLimitEventParserTests.cs
+fixed-date backend.Tests/Agents/ClaudeSessionUsageAggregateTests.cs
+fixed-date backend.Tests/Orchestration/ClaudeTurnUsageBusEmitTests.cs
+fixed-date backend.Tests/Agents/CleanContextSessionStabilityTests.cs
+fixed-date backend.Tests/Agents/CliUsageParserTests.cs
+fixed-date backend.Tests/Operations/ClientDefaultsStoreTests.cs
+fixed-date backend.Tests/Cross/ClientIdentityTests.cs
+fixed-date backend.Tests/Agents/CodexCliServiceTests.cs
+fixed-date backend.Tests/Agents/CodexOutputRendererTests.cs
+fixed-date backend.Tests/Orchestration/CodexTurnUsageBusEmitTests.cs
+fixed-date backend.Tests/Tasks/CommitAttributionServiceTests.cs
+fixed-date backend.Tests/Tasks/CompletedLaneAuditServiceTests.cs
+fixed-date backend.Tests/Tasks/CompletionClaimPersistenceTests.cs
+fixed-date backend.Tests/Projects/CycleTimeBackfillTests.cs
+fixed-date backend.Tests/Cross/DecisionCardPolicyTests.cs
+fixed-date backend.Tests/Pipeline/DesignEvidenceParserTests.cs
+fixed-date backend.Tests/Agents/DossierImplementationContractTests.cs
+fixed-date backend.Tests/Agents/DossierMaintenanceServiceTests.cs
+fixed-date backend.Tests/Agents/DriftReportValidatorTests.cs
+fixed-date backend.Tests/Tasks/DuplicateTaskKeyTests.cs
+fixed-date backend.Tests/Tasks/ExternalCompletionEndpointsTests.cs
+fixed-date backend.Tests/Projects/FileGenerationIndexTests.cs
+fixed-date backend.Tests/Tasks/FixtureFilterTests.cs
+fixed-date backend.Tests/Operations/Fixtures/UpdateService/FakeBackendHarness.cs
+fixed-date backend.Tests/Cross/FollowUpAdmissionPolicyTests.cs
+fixed-date backend.Tests/Gates/GateEnvironmentReviewLookupTests.cs
+fixed-date backend.Tests/Pipeline/GateResultCachePolicyTests.cs
+fixed-date backend.Tests/Cross/GeminiEventAdapterTests.cs
+fixed-date backend.Tests/Projects/GitBranchRetentionTests.cs
+fixed-date backend.Tests/Projects/GitHygieneTests.cs
+fixed-date backend.Tests/Projects/GitServiceShaRangeCacheTests.cs
+fixed-date backend.Tests/Tasks/GlobalSearchDossierTests.cs
+fixed-date backend.Tests/Tasks/GlobalSearchIndexTests.cs
+fixed-date backend.Tests/Runner/HardHealthChecksTests.cs
+fixed-date backend.Tests/Runner/HostReleaseDriftPolicyTests.cs
+fixed-date backend.Tests/Tasks/InMemoryStoreTests.cs
+fixed-date backend.Tests/Pipeline/IntegrationBranchGateHealthPolicyTests.cs
+fixed-date backend.Tests/Tasks/JobsHubTests.cs
+fixed-date backend.Tests/Tasks/LaneChangeCauseLedgerTests.cs
+fixed-date backend.Tests/Projects/LaneSortStrategyTests.cs
+fixed-date backend.Tests/Runner/LoadThrottlePolicyTests.cs
+fixed-date backend.Tests/Agents/LocalCliRepairServiceTests.cs
+fixed-date backend.Tests/Tasks/LogIngestionRotationTests.cs
+fixed-date backend.Tests/Tasks/MergeEndpointsIntegrationTests.cs
+fixed-date backend.Tests/Runner/MetaCycleReportRoundTripTests.cs
+fixed-date backend.Tests/Tasks/ModelMigratedTimelineEventTests.cs
+fixed-date backend.Tests/Pipeline/ModelQualificationTests.cs
+fixed-date backend.Tests/Runner/ObservationParsingTests.cs
+fixed-date backend.Tests/Runner/OrchestratorChatNavigationContextTests.cs
+fixed-date backend.Tests/Orchestration/OrchestratorContextDigestServiceTests.cs
+fixed-date backend.Tests/Orchestration/OrchestratorContextEndpointsTests.cs
+fixed-date backend.Tests/Orchestration/OrchestratorSessionRegistryTests.cs
+fixed-date backend.Tests/Orchestration/OrchestratorTaskPromptContextComposerTests.cs
+fixed-date backend.Tests/Orchestration/OrchestratorWorkbenchPromptContextComposerTests.cs
+fixed-date backend.Tests/Tasks/PickupHoldEndpointsTests.cs
+fixed-date backend.Tests/Cross/PickupHoldPolicyTests.cs
+fixed-date backend.Tests/Runner/PickupLoopStrictIterationTests.cs
+fixed-date backend.Tests/Pipeline/PipelineHealthNightReplayTests.cs
+fixed-date backend.Tests/Tasks/PlanReaderTests.cs
+fixed-date backend.Tests/Agents/ProjectChatTests.cs
+fixed-date backend.Tests/Projects/ProjectGraphDiscoveryTests.cs
+fixed-date backend.Tests/Projects/ProjectIntegrationViewServiceTests.cs
+fixed-date backend.Tests/Runner/ProjectObservationServiceTests.cs
+fixed-date backend.Tests/Projects/ProjectOperatorDashboardServiceTests.cs
+fixed-date backend.Tests/Projects/ProjectProposalEvidencePerfTests.cs
+fixed-date backend.Tests/Projects/ProjectProposalManagementTests.cs
+fixed-date backend.Tests/Runner/ProjectRunnerModeTests.cs
+fixed-date backend.Tests/Agents/ProjectTokenReceiptReaderTests.cs
+fixed-date backend.Tests/Projects/ProjectVisualEvidenceServiceTests.cs
+fixed-date backend.Tests/Agents/ProjectWikiEnhancementsTests.cs
+fixed-date backend.Tests/Agents/Projection/ConversationProjectionTests.cs
+fixed-date backend.Tests/Agents/Projection/RunnerEventSourceTests.cs
+fixed-date backend.Tests/Runner/ProviderLimitRegistryTests.cs
+fixed-date backend.Tests/Operations/ProviderRejectionFleetServiceTests.cs
+fixed-date backend.Tests/Cross/QuotaAdmissionEventEmissionTests.cs
+fixed-date backend.Tests/Agents/QuotaFallbackMarkerTests.cs
+fixed-date backend.Tests/Runner/RecoveryChatLineTests.cs
+fixed-date backend.Tests/Agents/RecurringOutputPatternServiceTests.cs
+fixed-date backend.Tests/Runner/ReissueOpenItemsPreCheckTests.cs
+fixed-date backend.Tests/Tasks/RemoteCommitAttributionGuardTests.cs
+fixed-date backend.Tests/Pipeline/RemoteDeliverySettlementStoreTests.cs
+fixed-date backend.Tests/Pipeline/RemotePipelineExecutionProjectionTests.cs
+fixed-date backend.Tests/Tasks/RemoteProjectRepositoryResolverTests.cs
+fixed-date backend.Tests/Runner/RemoteQueueStarvationPolicyTests.cs
+fixed-date backend.Tests/Pipeline/RemoteResultFinalizationServiceTests.cs
+fixed-date backend.Tests/Runner/RemoteReviewReportEvidenceTests.cs
+fixed-date backend.Tests/Cross/RemoteReviewWorkerReleaseProjectionTests.cs
+fixed-date backend.Tests/Runner/RestoreFromFailedPickupTests.cs
+fixed-date backend.Tests/Tasks/ResultVersionStoreTests.cs
+fixed-date backend.Tests/Runner/ReviewAttemptChainSummaryTests.cs
+fixed-date backend.Tests/Runner/ReviewDecisionOrchestratorTests.cs
+fixed-date backend.Tests/Tasks/ReviewEvidenceLogTests.cs
+fixed-date backend.Tests/Pipeline/ReviewProjectionTests.cs
+fixed-date backend.Tests/Agents/RunLogStoreTests.cs
+fixed-date backend.Tests/Runner/RunOutcomeContractTests.cs
+fixed-date backend.Tests/Tasks/RunPipelineCommitAdvancedRegressionTests.cs
+fixed-date backend.Tests/Runner/RunnerBadgeProjectionTests.cs
+fixed-date backend.Tests/Operations/RuntimeEventCaptureTests.cs
+fixed-date backend.Tests/Agents/SchemaRoundTripTests.cs
+fixed-date backend.Tests/Operations/SecurityReviewParserTests.cs
+fixed-date backend.Tests/Tasks/SessionEventsTests.cs
+fixed-date backend.Tests/Cross/SleepDetectorTests.cs
+fixed-date backend.Tests/Operations/StableReleaseContractTests.cs
+fixed-date backend.Tests/Agents/StepPromptLogTests.cs
+fixed-date backend.Tests/Tasks/SupersededCommitSweepTests.cs
+fixed-date backend.Tests/Runner/SupervisorContractTests.cs
+fixed-date backend.Tests/Runner/SupervisorInterventionTests.cs
+fixed-date backend.Tests/Tasks/TaskAccessServiceTests.cs
+fixed-date backend.Tests/Tasks/TaskAccessSkeletonTests.cs
+fixed-date backend.Tests/Cross/TaskArchiveEndpointTests.cs
+fixed-date backend.Tests/Tasks/TaskCommitBindingTests.cs
+fixed-date backend.Tests/Tasks/TaskCommitsEndpointIntegrationTests.cs
+fixed-date backend.Tests/Projects/TaskDetailHygieneScopeTests.cs
+fixed-date backend.Tests/Agents/TaskIndexInvalidationGuardTests.cs
+fixed-date backend.Tests/Tasks/TaskIntegrationRecordEndpointTests.cs
+fixed-date backend.Tests/Tasks/TaskJsonSchemaTests.cs
+fixed-date backend.Tests/Tasks/TaskKeyStabilityTests.cs
+fixed-date backend.Tests/Tasks/TaskLaneChangeLedgerTests.cs
+fixed-date backend.Tests/Tasks/TaskListGitProjectionCacheTests.cs
+fixed-date backend.Tests/Tasks/TaskReadModelLedgerMeshTests.cs
+fixed-date backend.Tests/Tasks/TaskScannerArtifactsTests.cs
+fixed-date backend.Tests/Runner/TaskScannerLiveFolderMemoTests.cs
+fixed-date backend.Tests/Tasks/TaskScannerOutcomeIssueTests.cs
+fixed-date backend.Tests/Runner/TaskTransitionAutoCommitAttributionTests.cs
+fixed-date backend.Tests/Pipeline/TestRunServiceTests.cs
+fixed-date backend.Tests/Orchestration/TokenPricingTests.cs
+fixed-date backend.Tests/Agents/TokenSummaryAggregateTests.cs
+fixed-date backend.Tests/Agents/TokenSummaryTests.cs
+fixed-date backend.Tests/Operations/UpdateServicePreflightPreconditionTests.cs
+fixed-date backend.Tests/Operations/UpdateServiceRestartIdentityDrillTests.cs
+fixed-date backend.Tests/Operations/UpdateVersionTruthTests.cs
+fixed-date backend.Tests/Agents/UsageCockpitContractTests.cs
+fixed-date backend.Tests/Cross/WaitsOnEndpointsTests.cs
+fixed-date backend.Tests/Orchestration/WatcherFixtureReplayTests.cs
+fixed-date backend.Tests/Agents/WikiFolderViewTests.cs
+fixed-date backend.Tests/Agents/WikiGradingServiceTests.cs
+fixed-date backend.Tests/Pipeline/WikiLearningsPostStepRunnerTests.cs
+fixed-date backend.Tests/Pipeline/WikiMaintenancePostStepRunnerTests.cs
+fixed-date backend.Tests/Agents/WikiPerformanceCacheTests.cs
+fixed-date backend.Tests/Agents/WikiPublicationPolicyTests.cs
+fixed-date backend.Tests/Agents/WikiPulseTests.cs
+fixed-date backend.Tests/Pipeline/WikiTaskCrossReferenceServiceTests.cs
+fixed-date backend.Tests/Projects/WithheldCommitCandidatePolicyTests.cs
+fixed-date backend.Tests/Agents/WorkbenchCatalogueTests.cs
+fixed-date backend.Tests/Agents/WorkbenchDecisionServiceTests.cs
+fixed-date backend.Tests/Agents/WorkbenchLifecycleServiceTests.cs
+fixed-date backend.Tests/Agents/WorkbenchOverviewPolicyTests.cs
+fixed-date backend.Tests/Agents/WorkbenchReviewPolicyTests.cs
+fixed-date backend.Tests/Agents/WorkbenchReviewServiceTests.cs
+fixed-date backend.Tests/Agents/WorkbenchTagServiceTests.cs
+fixed-date backend.Tests/Runner/WorkspaceSummaryDecisionsTests.cs
+fixed-date backend.Tests/Agents/WorkspaceTokensTimelineTests.cs
+fixed-date backend.Tests/Projects/WorktreeIsolationTests.cs
+fixed-date backend.Tests/Runner/WorktreeTaskLifecycleTests.cs
 fixed-date demo-replay-runner.Tests/ReplayTraceTests.cs
 fixed-date operations-server.Tests/BoundaryPolicyTests.cs
 fixed-date retention.Tests/ArtifactClassifierTests.cs
@@ -489,17 +489,17 @@ fixed-date task-server.Tests/StudioWorkspaceTests.cs
 fixed-date task-server.Tests/TopologyTests.cs
 
 # Mixed fixtures already present when the CLI log check was added.
-wall-clock-cli-log backend.Tests/AspectRunnerTests.cs 2
-wall-clock-cli-log backend.Tests/AutoReviewPostProcessingWorkerTests.cs 2
-wall-clock-cli-log backend.Tests/LintScssPostStepTests.cs 2
-wall-clock-cli-log backend.Tests/LogIngestionRotationTests.cs 6
-wall-clock-cli-log backend.Tests/PipelineExecutionParallelTests.cs 2
-wall-clock-cli-log backend.Tests/ProjectObservationServiceTests.cs 2
-wall-clock-cli-log backend.Tests/Projection/ConversationProjectionTests.cs 2
-wall-clock-cli-log backend.Tests/RemoteRunnerEndToEndTests.cs 1
-wall-clock-cli-log backend.Tests/ReviewDecisionOrchestratorCompletionGateTests.cs 2
-wall-clock-cli-log backend.Tests/ReviewDecisionOrchestratorGradeStepTests.cs 2
-wall-clock-cli-log backend.Tests/ReviewDecisionOrchestratorTests.cs 42
-wall-clock-cli-log backend.Tests/RunLivenessMonitorTests.cs 1
-wall-clock-cli-log backend.Tests/StaleProgressArchiverTests.cs 4
-wall-clock-cli-log backend.Tests/TaskCommitsEndpointIntegrationTests.cs 1
+wall-clock-cli-log backend.Tests/Runner/AspectRunnerTests.cs 2
+wall-clock-cli-log backend.Tests/Runner/AutoReviewPostProcessingWorkerTests.cs 2
+wall-clock-cli-log backend.Tests/Pipeline/LintScssPostStepTests.cs 2
+wall-clock-cli-log backend.Tests/Tasks/LogIngestionRotationTests.cs 6
+wall-clock-cli-log backend.Tests/Pipeline/PipelineExecutionParallelTests.cs 2
+wall-clock-cli-log backend.Tests/Runner/ProjectObservationServiceTests.cs 2
+wall-clock-cli-log backend.Tests/Agents/Projection/ConversationProjectionTests.cs 2
+wall-clock-cli-log backend.Tests/Runner/RemoteRunnerEndToEndTests.cs 1
+wall-clock-cli-log backend.Tests/Pipeline/ReviewDecisionOrchestratorCompletionGateTests.cs 2
+wall-clock-cli-log backend.Tests/Pipeline/ReviewDecisionOrchestratorGradeStepTests.cs 2
+wall-clock-cli-log backend.Tests/Runner/ReviewDecisionOrchestratorTests.cs 42
+wall-clock-cli-log backend.Tests/Runner/RunLivenessMonitorTests.cs 1
+wall-clock-cli-log backend.Tests/Runner/StaleProgressArchiverTests.cs 4
+wall-clock-cli-log backend.Tests/Tasks/TaskCommitsEndpointIntegrationTests.cs 1

@@ -50,6 +50,6 @@ jobs:
 
       - name: Validate host-native shell and retained pickup state
         run: >-
-          dotnet test backend.Tests/OrchestratorApi.Tests.csproj
+          dotnet test backend.Tests/OrchestratorApi.Tests.slnf
           --filter "FullyQualifiedName=AgentStudio.Tests.BuildProfileValidationServiceTests.DotnetProfile_UsesHostShell_ValidatesGreenAndAllowsPickup|FullyQualifiedName=AgentStudio.Tests.ProjectSettingsServiceTests.ChangingOnlyTestFilter_PreservesPipelineReadyValidation"
           --logger "console;verbosity=normal"

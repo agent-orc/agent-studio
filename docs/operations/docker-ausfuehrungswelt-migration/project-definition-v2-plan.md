@@ -524,8 +524,8 @@ by this documentation change.
 | Rollback | Older consumers never receive an active v2 definition; reverting the reviewed migration restores the exact prior v1 preparation path without deleting findings or registries |
 
 Current regression starting points are
-[`ProjectPreparationTests`](../../../backend.Tests/ProjectPreparationTests.cs)
-and [`VerifyCommandPlannerTests`](../../../backend.Tests/VerifyCommandPlannerTests.cs).
+[`ProjectPreparationTests`](../../../backend.Tests/Projects/ProjectPreparationTests.cs)
+and [`VerifyCommandPlannerTests`](../../../backend.Tests/Pipeline/VerifyCommandPlannerTests.cs).
 They cover existing reader/validator and planning behavior, not the proposed v2
 selectors or start adapters. Documentation validation checks the draft schema,
 examples and links; it does not certify runtime compatibility.

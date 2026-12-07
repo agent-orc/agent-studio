@@ -24,7 +24,7 @@ import { join, resolve } from 'node:path';
  * copied into the job folder by the runner. Dual-backend lock-conflict
  * coverage (stable picks, dev refuses) needs the dev-backend fixture and
  * a stable-side counterpart; the unit-level lock semantics live in
- * `backend.Tests/PickupLockFileTests.cs`. This spec focuses on the parts
+ * `backend.Tests/Runner/PickupLockFileTests.cs`. This spec focuses on the parts
  * that can run without orchestrating both backends.
  */
 

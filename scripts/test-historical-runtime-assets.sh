@@ -27,8 +27,8 @@ tree=$(mktemp -d)
 trap 'rm -rf -- "$tree"' EXIT
 git -C "$repo" archive "$revision" | tar -x -C "$tree"
 cp -R "$repo/backend.Tests/Fixtures/runtime-assets" "$tree/backend.Tests/Fixtures/"
-{ echo '#define HISTORICAL_ASSET_READER'; cat "$repo/backend.Tests/RuntimeAssetMatrixTests.cs"; } > "$tree/backend.Tests/RuntimeAssetMatrixTests.cs"
-cp "$repo/backend.Tests/RuntimeAssetRollbackReaderTests.cs" "$tree/backend.Tests/"
+{ echo '#define HISTORICAL_ASSET_READER'; cat "$repo/backend.Tests/Pipeline/RuntimeAssetMatrixTests.cs"; } > "$tree/backend.Tests/RuntimeAssetMatrixTests.cs"
+cp "$repo/backend.Tests/Agents/RuntimeAssetRollbackReaderTests.cs" "$tree/backend.Tests/"
 # Keep the historical framework, package versions and friend assembly name.
 # Compile only the reader fixtures against the historical production projects.
 python3 - "$tree/backend.Tests/OrchestratorApi.Tests.csproj" <<'PYTHON'

@@ -11,7 +11,7 @@ public sealed record IntegrationBackendGuardEvidence(
 internal static class IntegrationBackendGuardCheck
 {
     internal const string ConfigKey = "Pipeline:FastIntegrationBackendGuards";
-    internal const string Project = "backend.Tests/OrchestratorApi.Tests.csproj";
+    internal const string Project = "backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj";
     private const string CliClass = "AgentStudio.Tests.CliInvocationCentralizationGuardTests";
     private const string WikiClass = "AgentStudio.Tests.WikiPathCentralizationGuardTests";
     internal const string Filter = "(Category!=MachineBound)&(FullyQualifiedName~" + CliClass

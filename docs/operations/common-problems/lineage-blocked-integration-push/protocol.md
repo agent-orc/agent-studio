@@ -95,7 +95,7 @@ publication"* - describing the `main`-only leg, never `develop` publication.
 
 ## Verification of the fix
 
-`backend.Tests/MergeIntoDevelopRunnerTests.cs`:
+`backend.Tests/Gates/MergeIntoDevelopRunnerTests.cs`:
 
 - `PushIntegrationBranch_MainLineageBlocked_StillPublishesDevelopToOrigin` -
   local `main` is advanced with a commit `develop` never carries (main not an
@@ -113,7 +113,7 @@ publication"* - describing the `main`-only leg, never `develop` publication.
   `IntegrationPushBlocked` code instead of the generic `environmental`
   bucket.
 
-`backend.Tests/TaskIntegrationStatusServiceTests.cs`:
+`backend.Tests/Tasks/TaskIntegrationStatusServiceTests.cs`:
 
 - `BuildLookup_MergePassedButPushBlocked_IsConflictSkippedNotPending` - merge
   step `Passed`, push step `Failed`/`lineage-blocked`. Asserts
@@ -123,7 +123,7 @@ publication"* - describing the `main`-only leg, never `develop` publication.
   accepted-integration backstop must not replay the merge for a card whose
   merge already succeeded and only the push is blocked.
 
-`backend.Tests/AcceptedIntegrationFailurePolicyTests.cs` - matrix coverage for
+`backend.Tests/Pipeline/AcceptedIntegrationFailurePolicyTests.cs` - matrix coverage for
 both the `lineage-blocked` and `push-blocked` verdicts mapping to
 `IntegrationPushBlocked`.
 

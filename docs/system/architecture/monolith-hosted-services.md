@@ -13,7 +13,7 @@ This inventory lists every hosted service and background handler that
 `backend/Host/Program.cs` and `OrchestrationLoopRegistration` register,
 classifies it, and names the owner of its decision. Update the table whenever a
 hosted service is added, moved or removed. The guard
-`backend.Tests/Architecture/MonolithDecisionBoundaryTests.cs` enforces the
+`backend.Tests/Guards/Architecture/MonolithDecisionBoundaryTests.cs` enforces the
 classes below and rejects backend construction of transition receipts without
 a baseline exception list.
 

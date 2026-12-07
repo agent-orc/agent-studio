@@ -160,7 +160,7 @@ Three layers, all reproducible:
 
 | Layer | Tool | Command |
 |---|---|---|
-| Backend in-process | xUnit + Stopwatch | `RUN_PERF_BASELINE=1 PERF_SCENARIO=<tag> dotnet test backend.Tests --filter BackendBaselineTests` |
+| Backend in-process | xUnit + Stopwatch | `RUN_PERF_BASELINE=1 PERF_SCENARIO=<tag> dotnet test backend.Tests/OrchestratorApi.Tests.slnf --filter BackendBaselineTests` |
 | Live HTTP (real backend) | Node + fetch | `node tools/perf-report/measure-live-api.mjs <tag>` |
 | Browser (per-surface) | Playwright | `RUN_PERF_BASELINE=1 PERF_SCENARIO=<tag> PERF_RUN_TAG=<tag>-runN npx playwright test e2e/perf-baseline.spec.ts` |
 

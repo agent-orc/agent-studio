@@ -343,7 +343,7 @@ production evidence must be attached before cutover:
      Forwarded requests carry the negotiated version. Refusals are answered
      `503 connector-attach-refused` with the reason and appear in `/readyz`.
      Contract tests: `task-server.Tests/StudioAttachTests.cs` and
-     `backend.Tests/ConnectorSecurityPolicyTests.cs`.
+     `backend.Tests/Operations/ConnectorSecurityPolicyTests.cs`.
    - **Route coverage.** `ConnectorProfileTests.Every_task_server_owned_inventory_route_is_forwarded_to_its_target`
      walks all 346 Task Server-owned operations in `routes.json` (309 when
      AGT-2984 closed the gate; AGT-2983 added the versioned core-attach routes). It sends
@@ -351,7 +351,7 @@ production evidence must be attached before cutover:
      approved target route with the Studio credential. The walk found, and
      AGT-2984 fixed, a dropped project value for parameters embedded in a
      literal segment (`workbench:{project}`).
-   - **Negative matrix.** `backend.Tests/ConnectorNegativeMatrixTests.cs`
+   - **Negative matrix.** `backend.Tests/Operations/ConnectorNegativeMatrixTests.cs`
      runs absent bearer, invalid bearer, cross-origin, missing-Origin, CSRF
      (missing, cross-session replay, replay after logout), and API and hub
      protocol mismatch against a real `task-server.dll` in bearer mode.

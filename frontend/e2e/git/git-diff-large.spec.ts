@@ -30,10 +30,10 @@ async function pickWatchPath(): Promise<string> {
  */
 function buildLargeDiff(): string {
   const out: string[] = [];
-  out.push('diff --git a/backend.Tests/OrchestratorChatProjectStateSnapshotTests.cs b/backend.Tests/OrchestratorChatProjectStateSnapshotTests.cs');
+  out.push('diff --git a/backend.Tests/Runner/OrchestratorChatProjectStateSnapshotTests.cs b/backend.Tests/Runner/OrchestratorChatProjectStateSnapshotTests.cs');
   out.push('index 1111111..2222222 100644');
-  out.push('--- a/backend.Tests/OrchestratorChatProjectStateSnapshotTests.cs');
-  out.push('+++ b/backend.Tests/OrchestratorChatProjectStateSnapshotTests.cs');
+  out.push('--- a/backend.Tests/Runner/OrchestratorChatProjectStateSnapshotTests.cs');
+  out.push('+++ b/backend.Tests/Runner/OrchestratorChatProjectStateSnapshotTests.cs');
   out.push('@@ -71,7 +71,7 @@ public class OrchestratorChatProjectStateSnapshotTests');
   for (let i = 0; i < 3; i++) out.push('     // context line ' + i);
   out.push('-    OrchestratorChat.AppendProjectStateSnapshot(sb, "Runbook", projects);');
@@ -60,10 +60,10 @@ function buildLargeDiff(): string {
  */
 function buildMultiFileDiff(): string {
   const out: string[] = [];
-  out.push('diff --git a/backend.Tests/OrchestratorChatProjectStateSnapshotTests.cs b/backend.Tests/OrchestratorChatProjectStateSnapshotTests.cs');
+  out.push('diff --git a/backend.Tests/Runner/OrchestratorChatProjectStateSnapshotTests.cs b/backend.Tests/Runner/OrchestratorChatProjectStateSnapshotTests.cs');
   out.push('index 1111111..2222222 100644');
-  out.push('--- a/backend.Tests/OrchestratorChatProjectStateSnapshotTests.cs');
-  out.push('+++ b/backend.Tests/OrchestratorChatProjectStateSnapshotTests.cs');
+  out.push('--- a/backend.Tests/Runner/OrchestratorChatProjectStateSnapshotTests.cs');
+  out.push('+++ b/backend.Tests/Runner/OrchestratorChatProjectStateSnapshotTests.cs');
   out.push('@@ -71,7 +71,7 @@ public class OrchestratorChatProjectStateSnapshotTests');
   for (let i = 0; i < 3; i++) out.push('     // context line ' + i);
   out.push('-    OrchestratorChat.AppendProjectStateSnapshot(sb, "Runbook", projects);');
@@ -92,7 +92,7 @@ const STATUS_PAYLOAD = {
   totalAdded: 2,
   totalRemoved: 2,
   files: [
-    { path: 'backend.Tests/OrchestratorChatProjectStateSnapshotTests.cs', status: ' M', added: 2, removed: 2 }
+    { path: 'backend.Tests/Runner/OrchestratorChatProjectStateSnapshotTests.cs', status: ' M', added: 2, removed: 2 }
   ],
   error: null
 };

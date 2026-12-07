@@ -59,6 +59,42 @@ public sealed class FactCollectorTests : IDisposable
     };
 
     [Fact]
+    public async Task A_shared_source_compiled_by_every_split_project_is_analysed_once()
+    {
+        using var workspace = new AdhocWorkspace();
+        var solution = workspace.CurrentSolution;
+        const string module = "backend.Tests/Module/BackendTestModule.cs";
+        const string twice = "backend.Tests/Twice.cs";
+        var full = Path.Combine(_root, module);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        await File.WriteAllTextAsync(full, "namespace App.Tests; internal static class BackendTestModule { }");
+        var projects = new List<ProjectId>();
+        foreach (var name in new[] { "Runner", "Tasks" })
+        {
+            var id = ProjectId.CreateNewId();
+            projects.Add(id);
+            solution = solution.AddProject(ProjectInfo.Create(id, VersionStamp.Default, name, name, LanguageNames.CSharp,
+                filePath: Path.Combine(_root, "backend.Tests", name, $"OrchestratorApi.{name}.Tests.csproj"),
+                compilationOptions: new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)));
+            solution = solution.AddDocument(DocumentId.CreateNewId(id), "BackendTestModule.cs",
+                SourceText.From(await File.ReadAllTextAsync(full)), filePath: full);
+        }
+        var collector = new FactCollector(_root, PlannerTests.Config() with { Shared = [module] });
+        var split = projects.Select(id => solution.GetProject(id)!).ToList();
+
+        var facts = await collector.CollectTestsAsync(split, new HashSet<string>(), CancellationToken.None);
+
+        Assert.Equal([module], facts.Select(file => file.Path));
+        // Any other source in two projects still stops the plan.
+        foreach (var id in projects)
+            solution = solution.AddDocument(DocumentId.CreateNewId(id), "Twice.cs",
+                SourceText.From("namespace App.Tests; public sealed class Twice { }"), filePath: Path.Combine(_root, twice));
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => collector.CollectTestsAsync(
+            projects.Select(id => solution.GetProject(id)!).ToList(), new HashSet<string>(), CancellationToken.None));
+        Assert.Contains(twice, error.Message);
+    }
+
+    [Fact]
     public async Task Counts_area_references_test_dependencies_collections_partials_subjects_and_guards()
     {
         using var workspace = new AdhocWorkspace();

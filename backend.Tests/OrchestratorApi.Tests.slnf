@@ -1,0 +1,18 @@
+{
+  "solution": {
+    "path": "../agent-taskboard.sln",
+    "projects": [
+      "backend.Tests\\Pipeline\\OrchestratorApi.Pipeline.Tests.csproj",
+      "backend.Tests\\Gates\\OrchestratorApi.Gates.Tests.csproj",
+      "backend.Tests\\Runner\\OrchestratorApi.Runner.Tests.csproj",
+      "backend.Tests\\Orchestration\\OrchestratorApi.Orchestration.Tests.csproj",
+      "backend.Tests\\Tasks\\OrchestratorApi.Tasks.Tests.csproj",
+      "backend.Tests\\Projects\\OrchestratorApi.Projects.Tests.csproj",
+      "backend.Tests\\Operations\\OrchestratorApi.Operations.Tests.csproj",
+      "backend.Tests\\Agents\\OrchestratorApi.Agents.Tests.csproj",
+      "backend.Tests\\Cross\\OrchestratorApi.Cross.Tests.csproj",
+      "backend.Tests\\Guards\\OrchestratorApi.Guards.Tests.csproj",
+      "backend.Tests\\Support\\OrchestratorApi.Support.Tests.csproj"
+    ]
+  }
+}

@@ -45,6 +45,6 @@ Reuse the shape that already works: the per-project integration lease is fenced,
 
 ## 5. Acceptance
 
-- `backend.Tests/RunLeaseServiceTests.cs` — §8.2C: single-holder race, idempotent re-acquire, higher-fenced takeover + stale-holder rejection (heartbeat/release/`IsCurrent`), heartbeat extension, monotonic fence across release, per-task independence, validation.
-- `backend.Tests/RunnerIdentityTests.cs` — identity resolution (defaults, explicit config, dev/stable) and the deterministic, opaque token precursor.
+- `backend.Tests/Runner/RunLeaseServiceTests.cs` — §8.2C: single-holder race, idempotent re-acquire, higher-fenced takeover + stale-holder rejection (heartbeat/release/`IsCurrent`), heartbeat extension, monotonic fence across release, per-task independence, validation.
+- `backend.Tests/Runner/RunnerIdentityTests.cs` — identity resolution (defaults, explicit config, dev/stable) and the deterministic, opaque token precursor.
 - `dotnet build backend/OrchestratorApi.csproj` green.

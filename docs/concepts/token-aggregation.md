@@ -27,7 +27,7 @@ Token usage has one runtime composition through `ITokenAggregator` and `TokenAgg
 | Aggregate | Folds in `Features/Tokens/Aggregation/` | Sum priced entries into one model bucket type, project/job summaries, and workspace timelines. |
 | Project | `TokenAggregationService` and endpoints | Compose stages, cache responses, and expose existing DTOs. |
 
-Folds receive priced entries and never call a pricing provider. Cost consumers elsewhere, including `PipelineCostCalculator`, receive `ITokenPricing`. The provider package is referenced in one production class, `TokenEconomyPriceProvider`. A fixed golden fixture in `backend.Tests/TokenUsageCharacterizationTests.cs` holds token and cost numbers across project, workspace, pipeline, ad-hoc, and timeline responses. `backend.Tests/Architecture/TokenPricingOwnershipTests.cs` guards pricing ownership.
+Folds receive priced entries and never call a pricing provider. Cost consumers elsewhere, including `PipelineCostCalculator`, receive `ITokenPricing`. The provider package is referenced in one production class, `TokenEconomyPriceProvider`. A fixed golden fixture in `backend.Tests/Agents/TokenUsageCharacterizationTests.cs` holds token and cost numbers across project, workspace, pipeline, ad-hoc, and timeline responses. `backend.Tests/Guards/Architecture/TokenPricingOwnershipTests.cs` guards pricing ownership.
 
 The earlier token services read overlapping sources and folded them independently. ASS-881 moved reads to bus-backed shims, and AGT-2542 added durable remote receipts to the project union. AGT-3037 removed the shims and parity-only tests, retaining the production ledger and pure folds. This leaves one implementation path for each output surface.
 

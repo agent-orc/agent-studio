@@ -184,10 +184,10 @@ rule would lie in both directions.
 - `frontend/src/app/models/parked-blocker-presentation.ts` - one source for how a
   park reads on the board and in the detail view.
 - `frontend/src/app/features/task-detail/components/parked-blocker/` - the panel.
-- Tests: `backend.Tests/ParkedCardRecallSweepTests.cs` (acceptance),
-  `backend.Tests/ParkedBlockerPolicyTests.cs` (matrix plus a real-Git
+- Tests: `backend.Tests/Tasks/ParkedCardRecallSweepTests.cs` (acceptance),
+  `backend.Tests/Tasks/ParkedBlockerPolicyTests.cs` (matrix plus a real-Git
   reproduction of the AGT-2220 remedy),
-  `backend.Tests/ParkedDecisionPolicyTests.cs` (question extraction, projection
+  `backend.Tests/Tasks/ParkedDecisionPolicyTests.cs` (question extraction, projection
   with park present / absent / stale, the open-items invariant),
   `parked-blocker-presentation.spec.ts` and `parked-blocker.component.spec.ts`.
 

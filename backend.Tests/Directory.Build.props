@@ -1,4 +1,12 @@
-<Project Sdk="Microsoft.NET.Sdk">
+<Project>
+
+  <!-- Shared settings of every backend test project (AGT-4750). Each project in
+       a sub-folder of backend.Tests imports this file automatically, so its
+       own csproj only adds project references between test projects.
+       scripts/split-backend-tests.py wrote this file from the former
+       OrchestratorApi.Tests.csproj; edit it here, not in the projects.
+       Template: tools/dependency-map/templates/backend-tests.props.template. -->
+  <Import Project="$([MSBuild]::GetPathOfFileAbove('Directory.Build.props', '$(MSBuildThisFileDirectory)../'))" />
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -9,6 +17,8 @@
     <!-- Build output of projects in sub-folders (the area projects of the split
          backend.Tests, AGT-4750) is never a source of a project above them. -->
     <DefaultItemExcludes>$(DefaultItemExcludes);*/bin/**;*/obj/**</DefaultItemExcludes>
+    <!-- Shared run settings; `dotnet test` reads them for every project. -->
+    <RunSettingsFilePath>$(MSBuildThisFileDirectory)backend.runsettings</RunSettingsFilePath>
   </PropertyGroup>
 
   <ItemGroup>
@@ -24,45 +34,48 @@
   </ItemGroup>
 
   <ItemGroup>
-    <None Include="Fixtures\cli\claude\outcome-classifier\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\cli\codex\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\quota\claude\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\quota\codex\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\pipeline-health\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\board-cards\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\failure-intervention\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\cause-breaker\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\gate-environment-retry\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\gate-failure-triage\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\token-aggregation\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\summary-assessment\**\*" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\otlp\*.pb;Fixtures\otlp\*.json;Fixtures\otlp\template\*.pb" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="Fixtures\batch-policy\*.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\cli\claude\outcome-classifier\**\*" LinkBase="Fixtures\cli\claude\outcome-classifier\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\cli\codex\**\*" LinkBase="Fixtures\cli\codex\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\quota\claude\**\*" LinkBase="Fixtures\quota\claude\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\quota\codex\**\*" LinkBase="Fixtures\quota\codex\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\pipeline-health\**\*" LinkBase="Fixtures\pipeline-health\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\board-cards\**\*" LinkBase="Fixtures\board-cards\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\failure-intervention\**\*" LinkBase="Fixtures\failure-intervention\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\cause-breaker\**\*" LinkBase="Fixtures\cause-breaker\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\gate-environment-retry\**\*" LinkBase="Fixtures\gate-environment-retry\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\gate-failure-triage\**\*" LinkBase="Fixtures\gate-failure-triage\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\token-aggregation\**\*" LinkBase="Fixtures\token-aggregation\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\summary-assessment\**\*" LinkBase="Fixtures\summary-assessment\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\otlp\*.pb" LinkBase="Fixtures\otlp\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\otlp\*.json" LinkBase="Fixtures\otlp\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\otlp\template\*.pb" LinkBase="Fixtures\otlp\template\" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="$(MSBuildThisFileDirectory)Fixtures\batch-policy\*.txt" LinkBase="Fixtures\batch-policy\" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\backend\OrchestratorApi.csproj" />
-    <ProjectReference Include="..\update-service\UpdateService.csproj">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\backend\OrchestratorApi.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\update-service\UpdateService.csproj">
       <Aliases>UpdSvc</Aliases>
     </ProjectReference>
     <!-- Aliased so the standalone runner's WireModels (RunLeaseAcquireRequest,
          LogIngestRequest, ArtifactIngestRequest, ...) do not collide with the
          backend's same-named server records. The RM-5 end-to-end test reaches
          them via `extern alias Runner;`. -->
-    <ProjectReference Include="..\runner\AgentRunner.csproj">
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\runner\AgentRunner.csproj">
       <Aliases>Runner</Aliases>
     </ProjectReference>
-    <ProjectReference Include="..\testsupport\AgentStudio.TestSupport.csproj" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\testsupport\AgentStudio.TestSupport.csproj" />
     <!-- The golden decision table calls the aliased Task Server adapter.
          ConnectorNegativeMatrixTests also starts its built output as a process. -->
-    <ProjectReference Include="..\task-server\TaskServer.csproj" Aliases="TaskServerAssembly" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\task-server\TaskServer.csproj" Aliases="TaskServerAssembly" />
     <!-- The kill switch acceptance (security model SM-2) hosts the Operations
          Server in process next to the Studio API. Aliased for its Program. -->
-    <ProjectReference Include="..\operations-server\OperationsServer.csproj" Aliases="OperationsServerAssembly" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)..\operations-server\OperationsServer.csproj" Aliases="OperationsServerAssembly" />
   </ItemGroup>
 
   <!-- Block 6: same library-type aliases as the app, so tests resolve the adopted
        types to the CodingAgentRunner package too. -->
+
   <ItemGroup>
     <Using Include="CodingAgentRunner.Model.CliTypes" Alias="CliTypes" />
     <Using Include="CodingAgentRunner.Model.CliPermissionModes" Alias="CliPermissionModes" />
@@ -132,6 +145,23 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="../orchestrator-engine/OrchestratorEngine.csproj" Aliases="EngineAssembly" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../orchestrator-engine/OrchestratorEngine.csproj" Aliases="EngineAssembly" />
   </ItemGroup>
+
+  <ItemGroup>
+    <!-- Every project compiles these sources: module initializers run once per
+         assembly (backend.Tests/Module/BackendTestModule.cs). -->
+    <Compile Include="$(MSBuildThisFileDirectory)Module\BackendTestModule.cs" Link="Module\BackendTestModule.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Module\OrchestrationDecisionUsings.cs" Link="Module\OrchestrationDecisionUsings.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)Module\TokenPricingAliases.cs" Link="Module\TokenPricingAliases.cs" />
+    <!-- Every test assembly orders its tests with this orderer; it lives in the
+         support project, which every backend test project references. -->
+    <AssemblyAttribute Include="Xunit.TestCaseOrdererAttribute">
+      <_Parameter1>AgentStudio.Tests.OrderOverrideTestCaseOrderer</_Parameter1>
+      <_Parameter2>OrchestratorApi.Support.Tests</_Parameter2>
+    </AssemblyAttribute>
+    <!-- The guards project reads test data and helpers of every other project. -->
+    <InternalsVisibleTo Include="OrchestratorApi.Guards.Tests" />
+  </ItemGroup>
+
 </Project>

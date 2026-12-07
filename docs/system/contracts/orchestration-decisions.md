@@ -819,7 +819,7 @@ activity added after submission restores the card's grace period.
 Run the guard with:
 
 ```sh
-dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter 'FullyQualifiedName~.Architecture.|Category=Guard'
+dotnet test backend.Tests/OrchestratorApi.Tests.slnf --no-build --filter 'FullyQualifiedName~.Architecture.|Category=Guard'
 ```
 
 

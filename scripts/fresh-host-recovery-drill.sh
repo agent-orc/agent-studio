@@ -42,7 +42,7 @@ printf 'disposable encrypted archive fixture\n' > "$drill_dir/off-host/studio-ba
 cp "$drill_dir/off-host/studio-backup-drill.tar.gz.sbk"{,.sha256} "$drill_dir/new-host/"
 (cd "$drill_dir/new-host" && sha256sum --check studio-backup-drill.tar.gz.sbk.sha256)
 
-dotnet test "$repo_root/backend.Tests/OrchestratorApi.Tests.csproj" --no-build \
+dotnet test "$repo_root/backend.Tests/OrchestratorApi.Tests.slnf" --no-build \
   --filter 'FullyQualifiedName~StudioBackupTests' \
   --logger 'console;verbosity=normal'
 echo 'Fresh-host recovery contract drill passed: linked steps, offline shell syntax, archive restore and owner sign-in.'

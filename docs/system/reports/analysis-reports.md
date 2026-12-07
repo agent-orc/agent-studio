@@ -177,7 +177,7 @@ The Task Access Layer (ADR-0024) is in phase 1 (contract only) at the time of wr
 - Backend validator: `AgentStudio.Analysis.AnalysisReportValidator`.
 - Backend store: `AgentStudio.Analysis.AnalysisReportStore` (extends `InMemoryStore<AnalysisReportRecord>`).
 - Disk paths: `AgentStudio.Analysis.AnalysisReportPaths`.
-- Tests: `backend.Tests/AnalysisReportStoreTests.cs`, `backend.Tests/SchemaRoundTripTests.cs`.
+- Tests: `backend.Tests/Agents/AnalysisReportStoreTests.cs`, `backend.Tests/Agents/SchemaRoundTripTests.cs`.
 
 ## 10. Named producers
 
@@ -196,7 +196,7 @@ Answers the recurring user question "are we on track?". Compares the active queu
   - Follow-up suggestions land in `1-preparation` only. The agent cannot bypass the user by emitting `targetState = "2-ready"`; the service silently coerces.
   - The action is analysis only. It does not move jobs between lanes, edit `job.json`, or modify source files.
   - Stray lane folders (no `job.json` or malformed `job.json`) are surfaced verbatim so the agent can flag the queue as too dirty to score.
-- Tests: `backend.Tests/RoadmapAlignmentReviewServiceTests.cs` covers scope selection (lane filtering, stray detection, doc list), prompt construction (placeholders, hard-constraint wording), JSON parse fallback (Structured / Unstructured / MalformedJson), and report assembly (validation, references, tags).
+- Tests: `backend.Tests/Agents/RoadmapAlignmentReviewServiceTests.cs` covers scope selection (lane filtering, stray detection, doc list), prompt construction (placeholders, hard-constraint wording), JSON parse fallback (Structured / Unstructured / MalformedJson), and report assembly (validation, references, tags).
 - UI: the project Analysis Reports surface already exposes a "Roadmap alignment" trigger button (slug `roadmapAlignment`); see [`frontend/src/app/components/project-analysis-reports-section.ts`](../../frontend/src/app/components/project-analysis-reports-section.ts). UI wiring to the dedicated `actions/roadmap-alignment` endpoint is a follow-up; the existing placeholder route still works for unstructured triggers.
 
 ### 10.1.1 Bus mirror (supporting-agent)
@@ -215,11 +215,11 @@ Answers "what are agents told today, and where has that drifted?". Inventories t
 - Constraints enforced by the service:
   - Follow-up suggestions land in `1-preparation` only; agent-supplied `targetState = "2-ready"` is silently coerced.
   - The action is analysis and proposal generation, not state mutation. It never rewrites a steering doc, never moves a job, and never changes the runner's slot policy, `maxParallelism`, or parallelisability decision.
-- Tests: [`backend.Tests/SteeringDocsSummaryDriftServiceTests.cs`](../../../backend.Tests/SteeringDocsSummaryDriftServiceTests.cs) covers scope selection (inventory of canonical sources, missing-file warnings, critical-source severity), prompt construction, JSON parse fallback (Structured / Unstructured / MalformedJson, plus targetState coercion and kind/schemaVersion validation), and report assembly.
+- Tests: [`backend.Tests/Agents/SteeringDocsSummaryDriftServiceTests.cs`](../../../backend.Tests/Agents/SteeringDocsSummaryDriftServiceTests.cs) covers scope selection (inventory of canonical sources, missing-file warnings, critical-source severity), prompt construction, JSON parse fallback (Structured / Unstructured / MalformedJson, plus targetState coercion and kind/schemaVersion validation), and report assembly.
 
 #### 10.2.1 Bus mirror (supporting-agent)
 
-When the agent narrative is supplied (POST with `agentResponse`), the endpoint records the report with `producer.kind = SupportingAgent`, `trigger = SupportingAgent`, and `participantId = support:steering-docs-summary-and-drift`, then emits one Agent Message Bus message via `AgentMessageBusBridge.EmitSupportingAgentReportAsync`. Identical policy to roadmap-alignment: bus emit is best-effort, the evidence-only path stays Manual and does not emit, parse failure (`MalformedJson`) lands as `kind:observation` with the raw fallback warning on `payload.parseError`. The bus contract lives in [docs/system/architecture/bus/agent-message-bus.md](../architecture/bus/agent-message-bus.md#9b-supporting-agents); the bridge tests at [`backend.Tests/AgentMessageBusBridgeTests.cs`](../../../backend.Tests/AgentMessageBusBridgeTests.cs) include `EmitSupportingAgentReportAsync_SteeringDocsDriftTopic_LandsAsCanonicalParticipantAndTags` which locks the topic mapping.
+When the agent narrative is supplied (POST with `agentResponse`), the endpoint records the report with `producer.kind = SupportingAgent`, `trigger = SupportingAgent`, and `participantId = support:steering-docs-summary-and-drift`, then emits one Agent Message Bus message via `AgentMessageBusBridge.EmitSupportingAgentReportAsync`. Identical policy to roadmap-alignment: bus emit is best-effort, the evidence-only path stays Manual and does not emit, parse failure (`MalformedJson`) lands as `kind:observation` with the raw fallback warning on `payload.parseError`. The bus contract lives in [docs/system/architecture/bus/agent-message-bus.md](../architecture/bus/agent-message-bus.md#9b-supporting-agents); the bridge tests at [`backend.Tests/Orchestration/AgentMessageBusBridgeTests.cs`](../../../backend.Tests/Orchestration/AgentMessageBusBridgeTests.cs) include `EmitSupportingAgentReportAsync_SteeringDocsDriftTopic_LandsAsCanonicalParticipantAndTags` which locks the topic mapping.
 
 ### 10.3 Runtime Log Analysis (`topic = "runtime-observability"`)
 
@@ -229,4 +229,4 @@ Answers "what did the built software actually do during this run?". Reads the st
 - Per-report contract: [`.agents/skills/runtime-log-analysis/references/report-contract.md`](../../../.agents/skills/runtime-log-analysis/references/report-contract.md). Pins the Markdown skeleton, the fenced JSON sidecar shape, the reference patterns, and the severity rubric for this topic.
 - Helper script: [`.agents/skills/runtime-log-analysis/scripts/aggregate-runtime-events.mjs`](../../../.agents/skills/runtime-log-analysis/scripts/aggregate-runtime-events.mjs). Reads one or more `ProductRuntimeEvent` JSONL files and prints a deterministic aggregate the skill turns into the report. Read-only; no network.
 - Storage: same as the generic contract (`<workspace>/logs/analysis/<project>/<reportId>.{md,json}`); the orchestrator persists via `AnalysisReportStore.AppendAsync`.
-- Tests: [`backend.Tests/RuntimeLogAnalysisSkillTests.cs`](../../../backend.Tests/RuntimeLogAnalysisSkillTests.cs) locks the SKILL.md frontmatter and section list, the report contract's stable headings, the aggregator's output shape against a fixture, malformed-line preservation, and a sample report's round-trip through `AnalysisReportStore`.
+- Tests: [`backend.Tests/Agents/RuntimeLogAnalysisSkillTests.cs`](../../../backend.Tests/Agents/RuntimeLogAnalysisSkillTests.cs) locks the SKILL.md frontmatter and section list, the report contract's stable headings, the aggregator's output shape against a fixture, malformed-line preservation, and a sample report's round-trip through `AnalysisReportStore`.

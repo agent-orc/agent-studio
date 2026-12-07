@@ -17,13 +17,76 @@ stages:
     kind: test
     command: node tools/studio-op/tools-contract.mjs
     memory: 1 GiB
-  - id: backend-tests
+  - id: backend-pipeline-tests
     kind: test
-    command: dotnet test backend.Tests/OrchestratorApi.Tests.csproj --no-build --filter Category!=MachineBound
+    command: dotnet test backend.Tests/Pipeline/OrchestratorApi.Pipeline.Tests.csproj --no-build --filter Category!=MachineBound
     memory: 16 GiB
     measuredFloor: 4 GiB
     peakMarginPercent: 25
-    measurementGroup: backend-routine
+    measurementGroup: backend-pipeline-routine
+  - id: backend-gates-tests
+    kind: test
+    command: dotnet test backend.Tests/Gates/OrchestratorApi.Gates.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-gates-routine
+  - id: backend-runner-tests
+    kind: test
+    command: dotnet test backend.Tests/Runner/OrchestratorApi.Runner.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-runner-routine
+  - id: backend-orchestration-tests
+    kind: test
+    command: dotnet test backend.Tests/Orchestration/OrchestratorApi.Orchestration.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-orchestration-routine
+  - id: backend-tasks-tests
+    kind: test
+    command: dotnet test backend.Tests/Tasks/OrchestratorApi.Tasks.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-tasks-routine
+  - id: backend-projects-tests
+    kind: test
+    command: dotnet test backend.Tests/Projects/OrchestratorApi.Projects.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-projects-routine
+  - id: backend-operations-tests
+    kind: test
+    command: dotnet test backend.Tests/Operations/OrchestratorApi.Operations.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-operations-routine
+  - id: backend-agents-tests
+    kind: test
+    command: dotnet test backend.Tests/Agents/OrchestratorApi.Agents.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-agents-routine
+  - id: backend-cross-tests
+    kind: test
+    command: dotnet test backend.Tests/Cross/OrchestratorApi.Cross.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-cross-routine
+  - id: backend-guards-tests
+    kind: test
+    command: dotnet test backend.Tests/Guards/OrchestratorApi.Guards.Tests.csproj --no-build --filter Category!=MachineBound
+    memory: 16 GiB
+    measuredFloor: 4 GiB
+    peakMarginPercent: 25
+    measurementGroup: backend-guards-routine
   - id: backend-isolated-tests
     kind: test
     command: dotnet test backend.Isolated.Tests/OrchestratorApi.Isolated.Tests.csproj --no-build --filter Category!=MachineBound

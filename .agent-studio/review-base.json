@@ -1,13 +1,19 @@
 [
   {
-    "suite": "backend-routine",
+    "suite": "backend-pipeline-routine",
+    "paths": ["*"],
+    "requiredClasses": ["AgentStudio.Tests.ConceptPipelineTests"]
+  },
+  {
+    "suite": "backend-gates-routine",
+    "paths": ["*"],
+    "category": "ReviewBase"
+  },
+  {
+    "suite": "backend-runner-routine",
     "paths": ["*"],
     "category": "ReviewBase",
     "requiredClasses": [
-      "AgentStudio.Tests.CliInvocationCentralizationGuardTests",
-      "AgentStudio.Tests.WikiPathCentralizationGuardTests",
-      "AgentStudio.Tests.OperatorDecisionPublisherTests",
-      "AgentStudio.Tests.ConceptPipelineTests",
       "AgentStudio.Tests.ReviewClaimCapabilityRegistrationTests",
       "AgentStudio.Tests.QuotaFallbackCrossPathTests",
       "AgentStudio.Tests.PrivateRepositoryReviewClaimTests",
@@ -15,8 +21,41 @@
     ]
   },
   {
+    "suite": "backend-orchestration-routine",
+    "paths": ["*"],
+    "requiredClasses": ["AgentStudio.Tests.OperatorDecisionPublisherTests"]
+  },
+  {
+    "suite": "backend-tasks-routine",
+    "paths": ["*"],
+    "category": "ReviewBase"
+  },
+  {
+    "suite": "backend-cross-routine",
+    "paths": ["*"],
+    "category": "ReviewBase"
+  },
+  {
+    "suite": "backend-guards-routine",
+    "paths": ["*"],
+    "requiredClasses": [
+      "AgentStudio.Tests.CliInvocationCentralizationGuardTests",
+      "AgentStudio.Tests.WikiPathCentralizationGuardTests"
+    ]
+  },
+  {
     "suite": "orchestrator-engine-routine",
-    "paths": ["task-server/", "task-server.Tests/", "contracts/", "runner/", "runner.Tests/", "orchestrator-engine/", "orchestrator-engine.Tests/", "orchestration-decisions/", "orchestration-decisions.Tests/"],
+    "paths": [
+      "task-server/",
+      "task-server.Tests/",
+      "contracts/",
+      "runner/",
+      "runner.Tests/",
+      "orchestrator-engine/",
+      "orchestrator-engine.Tests/",
+      "orchestration-decisions/",
+      "orchestration-decisions.Tests/"
+    ],
     "classes": ["OrchestratorEngine.Tests.StandaloneReviewLoopCutoverTests"]
   }
 ]

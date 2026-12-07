@@ -152,7 +152,7 @@ def main():
         "label": args.label, "command": actual_command, "exitCode": code,
         "startedAtUtc": started_at,
         "backendAssemblySha256": hashlib.sha256(
-            Path("backend.Tests/bin/Debug/net10.0/OrchestratorApi.dll").read_bytes()).hexdigest(),
+            Path("backend/bin/Debug/net10.0/OrchestratorApi.dll").read_bytes()).hexdigest(),
         "loadBefore": load, "ioSomeAvg10Before": io, "cpus": cpus,
         "loadAfter": load_after, "ioSomeAvg10After": io_after,
         "commandWallSeconds": elapsed, "wallSeconds": elapsed + cleanup_seconds,

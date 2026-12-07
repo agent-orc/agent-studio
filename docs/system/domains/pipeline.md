@@ -843,6 +843,8 @@ Agent Studio's base suite (measured on 22 November 2026 on agent-runner-01, 376 
 | `frontend-unit-base` | `test:ci` with `--include` for the app, the studio shell, the task service, the core routes and task detail (5 files, 100 tests) | 198 s |
 | `product-start` | `scripts/base-product-start.sh`: first `scripts/product-start-fixture-check.sh` starts the Debug build with the production start path (Production environment, networked profile, hosted services and repair sweeps on) on the production-shaped workspace of `scripts/startup-fixture.sh` (2,000 cards with commits, an interrupted integration journal, conflict receipts, an applying orchestration occurrence) and fails with the stuck start-up phase when `/healthz` does not answer within 90 s (AGT-4239); then it publishes the Debug build without rebuilding, starts backend and frontend on isolated ports, and runs `e2e/system/base-product-start.spec.ts` (health, create a card through the API, the board shows it) | 123 s (78 s of it a frontend rebuild that a clean post-merge checkout skips) plus about 25 s for the fixture start |
 
+Since the split of backend.Tests (AGT-4751), `backend-base` runs as one base suite per backend test project that holds its classes: `backend-guards-base` (architecture, guard and boundary tests), `backend-tasks-base`, `backend-projects-base` and `backend-cross-base`. Their budgets add up to the former 90 s.
+
 #### Stage deploy after a green window
 
 `delivery.deployAfterGreenWindow: true` in project.yml opts a project in. A
@@ -908,7 +910,7 @@ resource names do not change it. Digests never expose values. Old receipts
 remain readable. Verdict cache identities include the envelope revision and
 processor count, and reused review evidence retains its original fingerprint.
 
-`TestEnvelopeCanaryTests` belongs to `backend-base`. From inside the test host it
+`TestEnvelopeCanaryTests` belongs to the base suite (`backend-cross-base`). From inside the test host it
 checks forbidden variables, owned HOME and temp, configured processor count,
 and worker membership when delegation is available. It accepts only an explicit
 `unavailable` observation on a Linux host without delegation. A failed canary
@@ -2569,8 +2571,11 @@ as before.
   tests, took 20 minutes in four parallel processes with 6 processors each and a
   hash partition, next to a running batch gate, without a failure. One process
   with 12 processors took 33 minutes. Most of the time is spent waiting, so the
-  host load stayed between 10 and 21. `backend-routine` declares `shards: 4` since
+  host load stayed between 10 and 21. `backend-routine` declared `shards: 4` since
   then, with `RemoteGate:ProcessorCount` 6 so that four lanes fit on the host.
+  Since the split of backend.Tests (AGT-4751) every backend test project has
+  its own routine suite, `backend-<area>-routine` with `shards: auto`; their
+  budgets add up to the former 1,440 seconds.
 - **Count.** `shards: N` (1 to 16; 1 keeps the suite in one process) sets the
   count. `shards: auto` derives it from the measured serial duration of the
   last complete sharded run, or else `expectedDurationSeconds`, at 360 seconds
@@ -2865,7 +2870,7 @@ Coverage is written, ignored, under `coverage/`. Review and integration gates
 run the .NET test commands in `.agent-studio/project.yml` without a coverage
 collector: on agent-runner-01 the collector made the same backend tests 1.7 to
 2.5 times slower (test-acceleration Dossier, lever B11). The `release`-category
-suites `backend-coverage`, `runner-coverage` and `task-server-coverage` carry
+suites `backend-<area>-coverage` (one per backend test project), `runner-coverage` and `task-server-coverage` carry
 the coverage commands (`--collect "Code Coverage;Format=Cobertura"` with
 suite-specific results directories); `frontend-coverage` runs
 `npm --prefix frontend run test:release`, which writes
@@ -4887,11 +4892,11 @@ new fact even when its operator-facing summary is unchanged.
 
 - Catalogue changes need `PipelineCatalogueTests` and any step-specific test
   that pins display names, ordering, run mode, and enabled defaults.
-- Acceptance-rail changes need `backend.Tests/AcceptanceRailHostedServiceTests.cs`
+- Acceptance-rail changes need `backend.Tests/Tasks/AcceptanceRailHostedServiceTests.cs`
   (batch-independent acceptance, one refusal per state change, held cards stay
-  warning-free), `backend.Tests/AcceptanceRailPolicyTests.cs` (the pure decision
+  warning-free), `backend.Tests/Tasks/AcceptanceRailPolicyTests.cs` (the pure decision
   and attempt-fingerprint matrices), and
-  `backend.Tests/TaskIntegrationStatusServiceTests.cs` for the verdict itself.
+  `backend.Tests/Tasks/TaskIntegrationStatusServiceTests.cs` for the verdict itself.
 - Step condition, model, or order changes need `ProjectSettingsServiceTests`,
   `PipelineStepConditionTests`, and `PipelineStepModelDefaultsTests` coverage.
 - Review and abort-review changes need `ReviewDecisionOrchestrator*Tests`,
@@ -4938,11 +4943,11 @@ new fact even when its operator-facing summary is unchanged.
   infrastructure requeue/backoff/escalation matrix), `ReviewAspectTimeoutPolicyTests`,
   and `GateRunBudgetPolicyTests`.
 - Automatic-continuation changes need
-  `backend.Tests/RunTimeoutSalvageContinuationTests.cs` (the policy matrix, the
+  `backend.Tests/Orchestration/RunTimeoutSalvageContinuationTests.cs` (the policy matrix, the
   escalation summary with and without a salvage, the single started round with
   its intent / prompt note / timeline receipt, and the fresh budget after an
   operator requeue) plus the loop breaker
-  `backend.Tests/Architecture/RunTimeoutContinuationBreakerTest.cs`.
+  `backend.Tests/Guards/Architecture/RunTimeoutContinuationBreakerTest.cs`.
 
 ## Minimal repository execution definition (AOW-15)
 

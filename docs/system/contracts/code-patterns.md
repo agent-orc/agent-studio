@@ -337,7 +337,7 @@ severityIfBad: High
    it when you've seen a regression in production.
 2. **Write the minimal regex.** Two false positives are worse than two false
    negatives — the report loses credibility fast.
-3. **Add a goldenscript test.** In `backend.Tests/CodePatternDriftAnalysisServiceTests.cs`,
+3. **Add a goldenscript test.** In `backend.Tests/Agents/CodePatternDriftAnalysisServiceTests.cs`,
    write a test with a known-good and known-bad fixture file that the rule
    classifies correctly. The smoke test against the live repo catches
    regressions automatically thereafter.

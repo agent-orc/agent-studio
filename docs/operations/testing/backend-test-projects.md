@@ -1,11 +1,11 @@
 # Backend test projects
 
-The backend tests in `backend.Tests/` compile into one assembly,
-`OrchestratorApi.Tests`, until the split of AGT-4750 runs. After the split
-they are about ten small projects, so a change to one area recompiles one
-test project instead of all 450,000 test lines. This page describes the
-tooling that plans and applies the split, the layout it produces, and how to
-add and run tests in that layout.
+The backend tests in `backend.Tests/` are split into ten test projects and
+one helper project (AGT-4751, with the tooling of AGT-4750). Before that they
+compiled into one assembly, `OrchestratorApi.Tests`. A change to one area now
+recompiles one test project instead of all 450,000 test lines. This page
+describes the tooling that planned and applied the split, the layout it
+produced, and how to add and run tests in that layout.
 
 ## Tooling
 
@@ -84,6 +84,23 @@ backend. The tool is not part of the solution; its tests run with
   holds none).
 - Directly: `dotnet test backend.Tests/OrchestratorApi.Tests.slnf --no-build
   --filter <filter>` for all backend tests, or one project file.
+
+## Branches from before the split
+
+Git follows the moves: a branch that edits a moved test file merges into its
+new path. A test file such a branch adds lands in the `backend.Tests` root,
+where no project compiles it, and the layout guard fails. Place it with the
+move script on the merged tree, from the repository root on a clean tree:
+
+```sh
+dotnet restore agent-taskboard.sln
+python3 scripts/split-backend-tests.py --results "$JOB_RESULTS_DIR/split"
+```
+
+On a split tree the script keeps every reviewed placement, plans only the new
+files ("New files since the previous plan" in its summary), moves them with
+`git mv` and stages the result. A new feature area or a new `global using`
+file stops it, as before the split.
 
 ## Running the projects in parallel
 

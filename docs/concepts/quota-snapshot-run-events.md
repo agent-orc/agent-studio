@@ -101,5 +101,5 @@ Keep these in mind before reading the numbers as ground truth:
 - Payload + pure builder: `backend/Shared/Models/QuotaSnapshotEvent.cs`
 - Emit: `AgentMessageBusBridge.EmitQuotaSnapshotAsync`
 - Wiring: `ProjectRunner.EmitQuotaSnapshotToBus` (run-start + run-end call sites)
-- Tests: `backend.Tests/QuotaSnapshotBusEmitTests.cs` (builder age/stale/missing
+- Tests: `backend.Tests/Orchestration/QuotaSnapshotBusEmitTests.cs` (builder age/stale/missing
   projection + bus emission shape + one-JSON-line-per-event)

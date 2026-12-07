@@ -57,7 +57,7 @@ or to data quality. Do not bolt on findings the contract does not name.
 
 ### Tests
 
-Locked by [`backend.Tests/RuntimeLogAnalysisSkillTests.cs`](../../../../backend.Tests/RuntimeLogAnalysisSkillTests.cs):
+Locked by [`backend.Tests/Agents/RuntimeLogAnalysisSkillTests.cs`](../../../../backend.Tests/Agents/RuntimeLogAnalysisSkillTests.cs):
 
 - `Aggregator_OnSampleJsonl_ProducesExpectedFindingShape` runs the script
   against `tests/fixtures/sample-runtime.jsonl` and asserts the aggregate
@@ -70,7 +70,7 @@ Locked by [`backend.Tests/RuntimeLogAnalysisSkillTests.cs`](../../../../backend.
 - `SampleReport_ValidatesAgainstAnalysisReportSchema` asserts the example
   report fixture round-trips through `AnalysisReportStore`.
 
-Run them with `dotnet test backend.Tests --filter RuntimeLogAnalysisSkillTests`.
+Run them with `dotnet test backend.Tests/OrchestratorApi.Tests.slnf --filter RuntimeLogAnalysisSkillTests`.
 
 ### Project-specific invariants
 

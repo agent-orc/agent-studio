@@ -231,7 +231,7 @@ not publish versioned binaries. It runs, in order:
 7. .NET full non-machine-bound suite: runs every solution test project in
    bounded parallel shards, including the
    legacy-plane completion contract test
-   (`backend.Tests/LegacyRunnerCompletionContractTests.cs`);
+   (`backend.Tests/Runner/LegacyRunnerCompletionContractTests.cs`);
 8. Deployment regression scenario (smoke): runs the
    [deployment regression scenario](testing/deployment-scenario.md) at
    `smoke` level, which runs the coding attempt on the v1 plane and on the

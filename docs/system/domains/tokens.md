@@ -4,7 +4,7 @@ The runtime token path has five stages. `ProjectTokenLedger` reads a merged proj
 
 Project and workspace model totals use the same `ModelUsageFold` bucket. `PipelineCostCalculator` receives `ITokenPricing` and delegates each estimate. Cost consumers outside token aggregation receive that same service through dependency injection. The frontend builds model usage rows once in its shared token model helper; modal and detail views render those rows using CLI and provider fields from the backend.
 
-The fixed receipts and bus fixture in [`TokenUsageCharacterizationTests`](../../../backend.Tests/TokenUsageCharacterizationTests.cs) locks project, workspace, pipeline, ad-hoc, and timeline numbers across the refactor. [`TokenPricingOwnershipTests`](../../../backend.Tests/Architecture/TokenPricingOwnershipTests.cs) guards the sole TokenEconomy owner and the injected pricing path.
+The fixed receipts and bus fixture in [`TokenUsageCharacterizationTests`](../../../backend.Tests/Agents/TokenUsageCharacterizationTests.cs) locks project, workspace, pipeline, ad-hoc, and timeline numbers across the refactor. [`TokenPricingOwnershipTests`](../../../backend.Tests/Guards/Architecture/TokenPricingOwnershipTests.cs) guards the sole TokenEconomy owner and the injected pricing path.
 
 The runner token summary refresh publishes the shared cache from the complete
 watched project list for an unrestricted reader. Scoped readers receive a live

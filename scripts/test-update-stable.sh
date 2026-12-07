@@ -269,7 +269,7 @@ fi
 # untouched, that a slow-but-alive backend start within the extended restart
 # health-wait budget is treated as success, and that update history gets
 # exactly one record per run carrying both the pre-run and verified-healthy
-# identity, are covered by backend.Tests/UpdateServiceIntegrationTests.cs
+# identity, are covered by backend.Tests/Operations/UpdateServiceIntegrationTests.cs
 # (FailureBeforeRestart_LeavesCheckoutAndManifestUnchanged,
 # SlowBackendStart_WithinRestartHealthWaitBudget_IsTreatedAsSuccess,
 # History_GetsExactlyOneRecordPerRun_WithBeforeAndAfterIdentity). That suite

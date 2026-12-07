@@ -11,7 +11,7 @@ sentinel: TASKBOARD-CLI-SKILL-CODEX-2026
 OpenAI's Codex CLI. Distributed as the npm package `@openai/codex`. Headless invocation is via `codex exec`; live discovery (`CodexModelDiscovery`) keeps the model list current.
 
 > **Source:** [`backend/Services/Cli/CodexCliService.cs`](../../../backend/Services/Cli/CodexCliService.cs) (extends `CliExecutionServiceBase`).
-> **Tests:** [`backend.Tests/CodexModelDiscoveryTests.cs`](../../../../backend.Tests/CodexModelDiscoveryTests.cs).
+> **Tests:** [`backend.Tests/Agents/CodexModelDiscoveryTests.cs`](../../../../backend.Tests/Agents/CodexModelDiscoveryTests.cs).
 > **Contract:** [docs/system/cli/supported-clis.md §3.2](../supported-clis.md).
 
 ## Commit / push boundary
@@ -165,7 +165,7 @@ frontend `classifyAction` already buckets: `● Session` (vs Claude `● Session
 `● Turn completed (tokens: N)` (Codex analogue of Claude's `● Result (success)`), and
 `● Run`/`● Edit`/`● Search web`/`● Todo update` reuse Claude's verbs verbatim. The
 AC's literal `"Tool: pwsh.exe"` shape was **not** used: it would classify as `other`,
-not `command`. Frame→marker snapshots are locked in `backend.Tests/CodexOutputRendererTests.cs`.
+not `command`. Frame→marker snapshots are locked in `backend.Tests/Agents/CodexOutputRendererTests.cs`.
 
 ## Session-UUID capture
 
@@ -221,9 +221,9 @@ metadata. A best-effort boot warm-up can be disabled with
 `CodexModels:WarmupOnBoot=false`. The local probe can publish ladder details for
 allowlisted models and records the detected Sol offering for diagnostics.
 
-[CodexModelDiscoveryTests](../../../../backend.Tests/CodexModelDiscoveryTests.cs)
+[CodexModelDiscoveryTests](../../../../backend.Tests/Agents/CodexModelDiscoveryTests.cs)
 cover the local parser and merge.
-[CodexExecutionModelCatalogueTests](../../../../backend.Tests/CodexExecutionModelCatalogueTests.cs)
+[CodexExecutionModelCatalogueTests](../../../../backend.Tests/Agents/CodexExecutionModelCatalogueTests.cs)
 cover how the picker catalogue uses host evidence.
 
 ## Quirks (and what to do about them)
@@ -246,7 +246,7 @@ The watchdog tunings shipped for Claude in ADR-0030 are CLI-agnostic and apply u
 
 Codex-specific differences worth flagging during a hang:
 
-- Codex `--json` frames have two parallel surfaces: the typed-event `CodexEventAdapter` (what the watchdog reads) and the marker-line `CodexOutputRenderer` (what the Activity Log reads). They are independent pure mappers over the same frames; patching one does not touch the other. If you patch frame parsing, run the deterministic suite in [`backend.Tests/CliWatchdogIntegrationTests.cs`](../../../../backend.Tests/CliWatchdogIntegrationTests.cs), the typed-event tests in [`backend.Tests/CodexEventAdapterTests.cs`](../../../../backend.Tests/CodexEventAdapterTests.cs), and the marker-line tests in [`backend.Tests/CodexOutputRendererTests.cs`](../../../../backend.Tests/CodexOutputRendererTests.cs).
+- Codex `--json` frames have two parallel surfaces: the typed-event `CodexEventAdapter` (what the watchdog reads) and the marker-line `CodexOutputRenderer` (what the Activity Log reads). They are independent pure mappers over the same frames; patching one does not touch the other. If you patch frame parsing, run the deterministic suite in [`backend.Tests/CliWatchdogIntegrationTests.cs`](../../../../backend.Tests/CliWatchdogIntegrationTests.cs), the typed-event tests in [`backend.Tests/Agents/CodexEventAdapterTests.cs`](../../../../backend.Tests/Agents/CodexEventAdapterTests.cs), and the marker-line tests in [`backend.Tests/Agents/CodexOutputRendererTests.cs`](../../../../backend.Tests/Agents/CodexOutputRendererTests.cs).
 - Codex does not emit Claude's `rate_limit_event` shape; the rate-limit-aware budget multiplier (an ADR-0030 follow-up) will need its own probe before it can flip on for Codex runs.
 - Codex has no equivalent of Claude's `~/.claude/projects/<cwd>/<uuid>.jsonl` side-channel session file. The heartbeat helper documented for Claude does not have a Codex analogue today; the same pipe-buffer hypothesis would need a different signal (e.g. polling `codex` IPC or a process-level CPU heartbeat).
 
@@ -323,7 +323,7 @@ this detector.
 **Tests.** The pure detector + capture + analyzer + policy paths are
 locked by:
 
-- [`backend.Tests/CodexSilentCompletionDetectorTests.cs`](../../../../backend.Tests/CodexSilentCompletionDetectorTests.cs) (25 cases including the canonical 60 s boundary).
+- [`backend.Tests/Agents/CodexSilentCompletionDetectorTests.cs`](../../../../backend.Tests/Agents/CodexSilentCompletionDetectorTests.cs) (25 cases including the canonical 60 s boundary).
 - `AgentOutcomeAnalyzerTests.SilentCompletionMarker_Output_IsClassifiedAsSilentCompletion`.
 - `RunStatusClassifierTests.SilentCompletion_AnyExitCode_IsCompleted` (5 cases).
 - `RunOutcomePolicyTests.SilentCompletion_NotifiesUserAndAccepts_RoutesThroughAutoReview`.
@@ -397,7 +397,7 @@ To extend it for a new frame or `item.type`:
 2. Add a `case` to `CodexOutputRenderer.Render` (top-level frame) or `RenderItem`
    (item type), mapping to an existing marker in `cli-overview` § "Marker-line
    vocabulary". Do not invent a new marker shape — pick `read`/`search`/`command`/`edit`.
-3. Add a snapshot test to `backend.Tests/CodexOutputRendererTests.cs` (frame in → marker out).
+3. Add a snapshot test to `backend.Tests/Agents/CodexOutputRendererTests.cs` (frame in → marker out).
 4. Session capture stays in `MapLineToRunEvents` on the raw JSON — never move it onto
    the rendered marker line.
 
