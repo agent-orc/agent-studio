@@ -443,7 +443,8 @@ public static class RoutePermissionCatalog
         // address. They must not inherit project-scoped workspace.read.
         Add("R", IamPermissions.WorkspaceAdminister, "/api/filesystem-layer/**");
         Add("R", IamPermissions.WorkspaceOperate,
-            "/api/attempts/tasks/{}", "/api/attempts/runs/{}", "/api/attempts/reviews/{}");
+            "/api/attempts/tasks/{}", "/api/attempts/runs/{}", "/api/attempts/reviews/{}",
+            "/api/attempts/pending-completions");
         Add("R", IamPermissions.WorkspaceOperate,
             "/api/pipeline/acceptance-rail", "/api/pipeline/integration-bounce/metrics");
         // Static CLI catalogues carry no host state. Session transcripts,

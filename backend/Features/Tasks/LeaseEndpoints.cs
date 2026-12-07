@@ -2161,6 +2161,23 @@ public static class LeaseEndpoints
             }
             if (settled.RunAttempt?.CompletionReceipt is { } receipt)
                 return Results.Ok(receipt);
+            // AGT-4790: the authority matched this replay to a settlement whose
+            // settle key was trimmed. Once the card has left Progress, the
+            // completion's lane hand-off has been overtaken: record the receipt
+            // from server evidence and never move the card. A refusal is not a
+            // displacement, so the runner keeps its completion and retries.
+            if (settled.Message == AttemptAuthorityService.SettleReplayRecovered
+                && !string.Equals(task.State, TaskStates.Progress, StringComparison.OrdinalIgnoreCase))
+            {
+                var recovered = context.RequestServices.GetRequiredService<PendingCompletionRecoveryService>()
+                    .RecoverRunnerReplay(task, attemptId, req.RunnerId);
+                return recovered.Receipt is { } recoveredReceipt
+                    ? Results.Ok(recoveredReceipt)
+                    : Results.Conflict(new RemoteRunCompletionResponse(
+                        req.TaskKey, reportedOutcome, task.State, recovered.Message,
+                        RunAttemptId: attemptId,
+                        FailureClassification: AttemptWriteStatus.InvalidState.ToString()));
+            }
 
             IResult Acknowledge(RemoteRunCompletionResponse response)
             {

@@ -3331,6 +3331,49 @@ coding-capacity blocks behind `studio-op why`, and the starvation watchdog's
 Ready is allowed. It appends a `ready_with_pending_completion` timeline event
 that names the attempt.
 
+A pending completion is settled again in three ways (AGT-4790):
+
+- **Runner replay.** The runner keeps an unacknowledged completion in its slot
+  and replays it with the same idempotency key at startup and on every poll
+  tick, without a limit. The authority answers a replay that matches the
+  recorded settlement (same attempt, fence, epoch, lease, executor, task,
+  outcome, result SHA and result envelope) as a duplicate, even when the
+  settle key was trimmed before AGT-4774. While the card is still in Progress,
+  `POST /api/runner/completion` continues as for any duplicate delivery. Once
+  the card has left Progress, the lane hand-off has been overtaken: the server
+  checks the pushed immutable result ref and records the completion receipt
+  with the card's current lane, without moving the card or changing the result.
+  A refusal answers 409 `InvalidState`, which the runner retries; it never
+  answers a displacement code that would make the runner drop its completion.
+  A replay of a completion that already holds its receipt gets that receipt.
+- **Operator action.** `POST /api/attempts/runs/{attemptId}/recover-completion`
+  with `{ "reason": "..." }` (permission `workspace.operate`) settles a
+  completion pending for at least `Runner:CompletionPendingThresholdMinutes`
+  (default 30). A completed, failed or cancelled attempt keeps its outcome,
+  result SHA and envelope and gains the receipt. A successful attempt needs its
+  immutable result envelope to match the recorded digest and its result ref to
+  resolve to exactly the result SHA on the target repository. A leased attempt
+  that never became terminal is closed as `superseded` with outcome
+  `completion-abandoned` and no result, and the fence advances, but only when
+  its lease expired at least the threshold ago. Any disagreement answers 409
+  with a code (`pending-too-recent`, `lease-live`, `envelope-missing`,
+  `envelope-mismatch`, `result-ref-missing`, `result-ref-mismatch`,
+  `result-ref-unverified`, `not-pending`, `not-current`); a missing reason
+  answers 400 `reason-required`.
+- **Review subject.** Both paths restore the folder review subject from the
+  run's envelope when the card has none, a review of exactly that result
+  exists, and the card is not in Ready or Progress. An existing subject is
+  never replaced. Integration then reads the reviewed delivery again.
+
+Each recovery appends a `run_completion_recovered` timeline event with the
+source (`operator` or `runner-replay`), the action and the review subject
+result. `GET /api/attempts/pending-completions` lists the current attempts with
+a pending completion, when it became pending, and whether it is overdue.
+`CompletionPendingWatchdog` raises one `completion_pending_overdue`
+operator-feed alarm and one card timeline event per attempt pending longer than
+the threshold. It sweeps every `Runner:CompletionPendingIntervalSeconds` (60 by
+default), retries a failed alarm and settles nothing.
+
 **A kill never loses intent.** Every stop path that terminates a run still
 holding its execution slot - `ClearActiveJobIfMatches` (lane reconciliation and
 the move endpoint), the silence watchdog, and the quota-cap watchdog - calls
