@@ -198,11 +198,13 @@ named cards at the head of Ready.
 | `top KEY... [--project NAME]` | Put the cards first in their project's Ready queue in the given order. Cards outside Ready first move there with individually fenced moves (`targetIndex: 0`). If the queue does not then start with the named cards, `top` sends the whole lane in the new order to `POST /api/tasks/reorder`, as a drag and drop on the board does. This places every card in that lane. `top` then reads the queue back. It prints each card's position and exits 1 with `top-not-applied`, naming the actual positions, unless the named cards lead their project's queue in the given order. Cards of different projects each lead their own project. The guarantee is the claim order, not the next start: the claim still skips a head card that cannot run yet, such as one waiting for a dependency. |
 | `route CLI MODEL LEVEL KEY --host HOST --project PROJECT` | Preview a single atomic card route change for Owner confirmation. |
 | `depends KEY [DEP...]` | Replace dependencies, preserving the other reference relations; no DEP clears the list. |
-| `accept KEY...` | Apply the green-evidence check below, then request completion. An existing card with red or missing review evidence returns `accept-refused` and exits 4. |
+| `accept KEY...` | Apply the green-evidence check below, then request completion. An existing card with red or missing review evidence returns `accept-refused` and exits 4. `accept --batch FILE` takes no key; see [Override batches](#override-batches). |
 | `accept-with-reason KEY "reason"` | Submit `operatorOverride: true` and the written reason to the completion route. The server decides authority and may refuse, including when Owner approval is required. |
 | `create FILE` | Create the JSON array below in Backlog, resolve local ids to stable keys, set all dependencies, then promote and order each project's cards in Ready. |
 | `quota` | Per-subscription window used percent, reset time and reading status from `/api/operator/capacity` (also available as cached readings to project-scoped tokens). Missing readings stay unknown. |
-| `why KEY [--project NAME]` | Show every published dependency, dispatch-rule and quota blocker plus exhausted project coding slots. Uses `/api/operator/coding-capacity`; no blocker is reported as an unexplained wait, not a promise to dispatch. |
+| `queue [--project NAME]` | Ready in dispatch order with the reason each card is not claimed now. Reads `GET /api/tasks/ready-queue`, `GET /api/operator/coding-capacity` and [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions) in parallel, three calls for the whole queue. Header lines read `project NAME: limit USED of LIMIT (KEYS); slots USED/TOTAL used, FREE free, N admissible; ready R, claimable C` and `runner NAME: FREE free of TOTAL (USED used, N admissible)`. Each card line reads `POSITION KEY MODEL LEVEL CLASS[@RUNNER]: REASON`, with `(xN)` for a refusal repeated N times and `[+N]` when more reasons apply (JSON lists all under `reasons`). Classes: `dependency`, `parked`, `pending-completion`, `earlier-run-leased`, `overlap`, `project-limit`, `capability` (host capability or model acceptance), `quota`, `refused` (another claim refusal code), `dispatch-rule`, `admission`, `slot`, `behind` (claimable, but enough claimable cards are ahead for the admissible slots) and `claimable` (no blocker; names the starvation watchdog's cause when one is recorded). The runner is named when the reason comes from a runner's claim refusal. A refusal recorded before the card entered Ready is ignored. On a Studio without the claim decision route the reasons come from capacity alone and a line says so. |
+| `claims [--runner NAME] [--since 15m] [--card KEY] [--limit N]` | Recent claim decisions from [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions), oldest first: `TIME RUNNER KIND KEY [xN since TIME] CODE: REASON` for `claimed`, `rejected` and `lease-refused`, and `TIME fleet starvation waiting=N availableSlots=N: KEY: CAUSE; ...` for watchdog summaries. `--since` takes `90s`, `15m`, `2h` or bare minutes; the server keeps 60 minutes. `--runner` matches the runner name or id and keeps fleet summaries. |
+| `why [KEY] [--project NAME]` | With a key, for a Ready card: show every published dependency, dispatch-rule and quota blocker plus exhausted project coding slots. Uses `/api/operator/coding-capacity`; no blocker is reported as an unexplained wait, not a promise to dispatch. For a card in Auto Review, show the latest review host placement from `reviewPlacements` of `/api/runner/auto-review-queue` (class `review-host`, with the reason code, coding host and detail) and the oldest pending attempt's unclaimable reason when it is this card. Without a key: the same output as `queue`. |
 | `watch [--interval SECONDS] [--timeout SECONDS]` | Continuously poll board and batch snapshots for lane changes, new escalations and newly red batch or member gates. The default interval is 2 seconds. Ctrl-C or timeout releases the watcher lease and local lock and exits 0. |
 | `get PATH`, `post PATH JSON`, `put PATH JSON` | Call an API path on the configured Studio origin. Card writes automatically acquire attention using the same query and send `If-Match`. Authorization remains the server's responsibility. |
 
@@ -227,15 +229,30 @@ the owner-only token file beside it:
 ```sh
 export STUDIO_OP_CONFIG="$HOME/.config/agent-studio/connection.json"
 studio-op snap
-studio-op ready --json
+studio-op queue
+studio-op claims --runner kori-coding --since 15m
 studio-op why AGT-4100
 studio-op deps ready
 ```
 
-A `dependency` reason names the predecessor. A `dispatch-rule` reason retains
+`queue` gives one reason per Ready card in dispatch order; `claims` shows what
+the server decided for that runner, such as a head card refused every 7
+seconds with `completion-pending` while cards behind it wait. A `dependency` reason names the predecessor. A `dispatch-rule` reason retains
 the API's distinction between a current rejection and a last observed claim
 refusal. A `quota` reason names the wait; `slot` means the project's published
 coding pool has no free slot. Read `card` for the predecessor before acting.
+
+For a card in Auto Review, `why` prints the review host placement, for
+example:
+
+```text
+AGT-4100 review-host: review-host-other-hosts-loaded: Every other review host with a free slot is above its load target; coding host 'kori' reviews it. runner-01: load gate closed at 3.4 per core (threshold 1.5), load 40.8 on 12 cores.
+```
+
+`different-review-host-preferred` means the review waits up to five minutes
+for the named idle host; `different-review-host-required` means the project
+requires host separation. See
+[Review host placement](../../system/domains/review.md#review-host-placement-d19-a-agt-3069).
 
 **2. Create an ordered pair with a dependency.** Save this as `cards.json`:
 
@@ -292,9 +309,11 @@ takes its first snapshot as an in-memory baseline, so short-lived states
 between polls can be missed. Use [`watch --decisions`](#decision-watcher) to
 resume from a saved cursor and exit on the next actionable decision-stream
 event.
-`why` reads published capacity, not an atomic dispatch permit or an exhaustive
-scheduler trace. Only `ready` and `top` use an endpoint added for them,
-`GET /api/tasks/ready-queue`.
+`why` and `queue` read published capacity, not an atomic dispatch permit or an
+exhaustive scheduler trace. `ready`, `top` and `queue` use
+`GET /api/tasks/ready-queue`; `queue` and `claims` use
+`GET /api/operator/claim-decisions`, an in-memory record of the last 60 minutes
+that a restart empties.
 
 The existing advanced operator commands remain available:
 
@@ -490,15 +509,97 @@ with the code of the first refused card (6 for `archive-needs-owner`).
 T1 operation `card.archive`; see
 [operator agent](operator-agent.md#overrides-accept-or-archive-a-card-with-a-written-reason).
 
-`--batch <items.json>` is the protected path only: an elevated operator
-session submits up to 25 `{ "card", "reason", "project" }` items for the
-Owner's confirmation in one dialog. `--source` states where the instruction
-came from; Studio keeps the trust class (`owner-chat`, `card`, ... or
-`unstated`) and shows your text beside it. The first line, written at once
-to stderr, is `Batch <id>: Owner confirmation at <link>`. Without `--no-wait`
-the command then waits for the Owner and prints each item's result;
-`--no-wait` returns right after submitting. A batch item that needs no Owner
-says so and names the routine command.
+`--batch <items.json>` is the protected path only; see
+[Override batches](#override-batches). A batch item that needs no Owner says
+so and names the routine command.
+
+### Override batches
+
+An override batch asks the Owner to confirm card moves that the routine
+commands refuse: `accept --batch` completes Human Review cards without green
+evidence (class `cards.accept-override`), and `archive --batch` archives
+Completed cards whose delivery is not integrated (class
+`cards.archive-override`). Both submit typed items to
+`POST /api/auth/operator-session/batches`, and Studio executes only the items
+the Owner selects.
+
+```sh
+studio-op accept --batch items.json --source owner-chat
+studio-op archive --batch items.json --source owner-chat --no-wait
+```
+
+Prerequisites:
+
+1. **A live operator session.** Sign in with `studio-op login` and request the
+   class: `--class cards.accept-override` for acceptances,
+   `--class cards.archive-override` for archives (see [Login](#login)). An
+   API token, or no live session, gets 401 `operator-session-required`. A
+   session whose Owner confirmation does not include the class, or whose
+   elevation ended, gets 403 `batch-class-required`.
+2. **A role binding** that lets the operator agent change cards in each
+   item's project. Without it Studio still records the batch but refuses
+   that item and names the missing binding.
+
+The file is a JSON array of 1 to 25 items, at most 64 KB, with no
+token-shaped value. Each item has:
+
+| Field | Required | Meaning |
+|---|---|---|
+| `card` | yes | The card key, for example `AGT-4744`. |
+| `reason` | yes | Why this override is right. Studio records it on the card timeline. |
+| `project` | no | The project name. Defaults to `--project`. |
+| `reservation` | `accept` only | One line naming what the evidence does not prove. Studio shows the blocking review aspects instead when the review projection has any. |
+
+```json
+[
+  { "card": "AGT-4744", "project": "Agent Studio",
+    "reason": "Owner decision in chat: the delivery is integrated and every review command passed.",
+    "reservation": "The review projection showed no attempt when the batch was written." }
+]
+```
+
+`targetLane` is set by the command (`6-completed` or `7-archive`); a file
+that names another lane is refused. Name the cards in the file only:
+`accept --batch` ignores card keys on the command line, and
+`archive --batch` refuses them.
+
+`--source` states where the instruction came from. Studio keeps the trust
+class (`owner-chat`, `card`, ... or `unstated`) and shows your text beside
+it.
+
+Studio checks each item at submission and shows the Owner the refusal beside
+the item. For an acceptance the card must be in `5-human-review`, its
+delivery integrated, and its review projection must list at least one
+attempt ("The review has not run." otherwise). For an archive the card must
+be in `6-completed` with a delivery that could be discarded.
+
+The first line, written at once to stderr, is
+`Batch <id>: Owner confirmation at <link>`. Give the Owner the link. The
+Owner confirms or rejects the batch in Studio, from Needs you or through the
+link (**Settings > Access**), selects the items to run and confirms once with
+a passkey or authenticator step-up; see
+[Confirm a batch in Needs you](operator-agent.md#confirm-a-batch-in-needs-you-es-8).
+Never confirm on the Owner's behalf. A batch the Owner has not
+decided within **30 minutes** lapses as `expired`; a batch whose session or
+elevated class ends first is `cancelled`. A session holds at most 20
+undecided batches (429 `approval-queue-full`). Before each move Studio checks
+again that the card has not changed since submission and counts the item
+against the class's hourly limit (30 acceptances, 10 archives).
+
+Without `--no-wait` the command polls every 5 seconds until the batch leaves
+`pending` and `executing`, then prints the batch state (`confirmed`,
+`rejected`, `expired` or `cancelled`) and one line per item: `executed` or
+`skipped` with its reason. `--no-wait` returns right after submitting; open
+the link to follow the batch.
+
+Exit codes. The command exits 0 once the batch reaches a final state,
+whatever that state is, so read `state` and each item's `state` in `--json`.
+A malformed file or item exits 2 (`batch-file-invalid`, `batch-size-invalid`,
+`batch-item-invalid`, `batch-target-invalid`). Studio refusals follow each
+command's contract: `accept --batch` is a board working-set command, so 404
+exits 3 and every other refusal, including 401 `operator-session-required`
+and 403 `batch-class-required`, exits 4. `archive --batch` uses the advanced
+table in [Exit codes](#exit-codes): 401 exits 3, 403 exits 4, 409 exits 6.
 
 ### Magazine
 

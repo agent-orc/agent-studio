@@ -277,8 +277,9 @@ public sealed class GateFailureRouter
         if (!options.Enabled || GateEnvironmentRetryFactsReader.IsOomKilled(status) || deliverySha is null
             || !_settings.Get(card.ProjectName).AutomaticFailureContinuationsEnabled)
             return false;
-        // A gate the service's own stop interrupted resumes without spending a rung.
-        if (GateEnvironmentRetryFactsReader.IsServiceShutdownInterruption(status)) return true;
+        // A gate the service's own stop interrupted, or a merge another
+        // delivery's handoff held off (AGT-4805), resumes without spending a rung.
+        if (GateEnvironmentRetryFactsReader.ResumesWithoutRung(status)) return true;
         if (triage.CanReplayEvidence)
             return !ledger.EvidenceReplaySpent;
         return !ledger.Parked && ledger.AttemptsSpent < options.MaxAttempts;

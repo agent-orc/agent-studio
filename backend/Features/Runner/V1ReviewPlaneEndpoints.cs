@@ -471,6 +471,8 @@ public static class V1ReviewPlaneEndpoints
             CauseBreakerService causeBreakers,
             AgentStudio.Projects.ProjectRepositoryVisibility repositoryVisibility,
             AgentStudio.Clients.ClientIdentityStore clients,
+            ReviewHostPlacementLog placementLog,
+            TimeProvider time,
             CancellationToken ct) =>
         {
             if (!RunnerMatches(context, runnerId)
@@ -658,10 +660,29 @@ public static class V1ReviewPlaneEndpoints
                 .Where(review => review.Lease is not null)
                 .GroupBy(review => review.Lease!.ExecutorId, StringComparer.Ordinal)
                 .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
-            var now = DateTime.UtcNow;
-            var alternativeHosts = registry.ListCapabilitySnapshots()
+            var now = time.GetUtcNow().UtcDateTime;
+            var freshSnapshots = registry.ListCapabilitySnapshots()
+                .Where(snapshot => now - snapshot.LastSeenAt <= V1ReviewExecutorRegistry.ReviewExecutorHeartbeatStaleAfter)
+                .ToArray();
+            // AGT-4803: a free slot on a host above its load target is not an
+            // alternative. Every identity on a host reports for the same machine,
+            // so a closed coding load gate also rules out its review executor.
+            var hostLoad = new Dictionary<string, ReviewHostLoadVerdict>(StringComparer.Ordinal);
+            ReviewHostLoadVerdict LoadOf(string hostId)
+            {
+                if (hostLoad.TryGetValue(hostId, out var known)) return known;
+                return hostLoad[hostId] = ReviewHostLoadPolicy.Evaluate(freshSnapshots
+                    .Where(snapshot => string.Equals(snapshot.HostId, hostId, StringComparison.Ordinal))
+                    .Select(snapshot =>
+                    {
+                        var identity = clients.Find(snapshot.RunnerId);
+                        return new ReviewHostLoadReading(snapshot.RunnerId, snapshot.Telemetry,
+                            snapshot.RuntimeCapacity?.TargetLoadPercent ?? identity?.RunnerTargetLoadPercent,
+                            snapshot.RuntimeCapacity?.RampStrategy ?? identity?.RunnerRampStrategy);
+                    }), now);
+            }
+            var alternativeHosts = freshSnapshots
                 .Where(snapshot => !string.Equals(snapshot.RunnerId, runnerId, StringComparison.Ordinal)
-                    && now - snapshot.LastSeenAt <= V1ReviewExecutorRegistry.ReviewExecutorHeartbeatStaleAfter
                     && snapshot.HostAdmission.AdmissionState == "open"
                     && activeByRunner.GetValueOrDefault(snapshot.RunnerId)
                         < (snapshot.EffectiveMaxParallelism ?? snapshot.RoleMaxParallelism ?? 1))
@@ -670,6 +691,8 @@ public static class V1ReviewPlaneEndpoints
                     CheckoutReadProbeIssuedAt: registry.CheckoutReadProbeIssuedAt(snapshot.RunnerId, snapshot.InstanceId)))
                 .Where(item => item.Capabilities.Contains(Contract.ReviewCapabilities.ReviewExecutor))
                 .ToArray();
+            Contract.ReviewHostPlacementDto? hostWaitPlacement = null;
+            var admittedPlacements = new Dictionary<string, Contract.ReviewHostPlacementDto>(StringComparer.Ordinal);
             string? hostWaitReason = null;
             var checkoutReadProbeIssuedAt = registry.CheckoutReadProbeIssuedAt(runnerId, request.InstanceId);
             // AGT-4652: a host that failed this chain's checkout read stays
@@ -689,30 +712,71 @@ public static class V1ReviewPlaneEndpoints
                 if (string.IsNullOrWhiteSpace(codingHost)
                     || !string.Equals(codingHost, executor.HostId, StringComparison.Ordinal)) return true;
                 var task = FindTask(scanner, candidate.TaskKey);
-                var required = task is not null && settings.Get(task.ProjectName).RequireDifferentReviewHost;
-                var otherIdle = alternativeHosts.Any(other =>
-                    !string.Equals(other.HostId, codingHost, StringComparison.Ordinal)
-                    && !CheckoutRetryExcludes(candidate, other.HostId, other.CheckoutReadProbeIssuedAt)
-                    && CanServeReviewPlanOnHost(candidate.Subject.Plan, other.Capabilities)
-                    // AGT-3077: a host without this repository's read key
-                    // skips a private review, so yielding to it strands it.
-                    && ReviewClaimRepositoryAccessPolicy.MissingCapabilities(
-                        candidate.Subject.Plan,
-                        candidate.Subject.RepositoryUrl,
-                        repositoryFacts.GetValueOrDefault(candidate.TaskKey),
-                        other.Capabilities).Count == 0);
+                var required = task is not null && settings.Get(task.ProjectName).RequireDifferentReviewHost
+                    || candidate.Subject.Plan?.RequireDifferentHostFailureDomain == true;
+                var servingHosts = alternativeHosts
+                    .Where(other => !string.Equals(other.HostId, codingHost, StringComparison.Ordinal)
+                        && !CheckoutRetryExcludes(candidate, other.HostId, other.CheckoutReadProbeIssuedAt)
+                        && CanServeReviewPlanOnHost(candidate.Subject.Plan, other.Capabilities)
+                        // AGT-3077: a host without this repository's read key
+                        // skips a private review, so yielding to it strands it.
+                        && ReviewClaimRepositoryAccessPolicy.MissingCapabilities(
+                            candidate.Subject.Plan,
+                            candidate.Subject.RepositoryUrl,
+                            repositoryFacts.GetValueOrDefault(candidate.TaskKey),
+                            other.Capabilities).Count == 0)
+                    .Select(other => other.HostId)
+                    .Distinct(StringComparer.Ordinal)
+                    .Select(hostId => (HostId: hostId, Load: LoadOf(hostId)))
+                    .ToArray();
+                var idleHosts = servingHosts.Where(other => !other.Load.Loaded).ToArray();
+                var expired = Contract.ReviewHostPlacementPolicy.PreferenceExpired(
+                    placementLog.YieldingSince(candidate.AttemptId), now);
                 var placement = Contract.ReviewHostPlacementPolicy.Decide(
-                    codingHost, executor.HostId,
-                    required || candidate.Subject.Plan?.RequireDifferentHostFailureDomain == true,
-                    otherIdle);
-                hostWaitReason = placement switch
+                    codingHost, executor.HostId, required, idleHosts.Length > 0, expired);
+                static string Describe(IEnumerable<(string HostId, ReviewHostLoadVerdict Load)> hosts)
+                    => string.Join("; ", hosts.Select(host => $"{host.HostId}: {host.Load.Detail}"));
+                var (reason, detail) = placement switch
                 {
-                    Contract.ReviewHostPlacementDecision.WaitForRequiredHost =>
-                        Contract.ReviewClaimEmptyReasons.DifferentHostRequired,
-                    Contract.ReviewHostPlacementDecision.YieldToOtherHost =>
-                        hostWaitReason ?? Contract.ReviewClaimEmptyReasons.DifferentHostPreferred,
-                    _ => hostWaitReason,
+                    Contract.ReviewHostPlacementDecision.WaitForRequiredHost => (
+                        Contract.ReviewHostPlacementReasons.DifferentHostRequired,
+                        $"Review waits for an executor on a host other than coding host '{codingHost}' because this project requires host separation."),
+                    Contract.ReviewHostPlacementDecision.YieldToOtherHost => (
+                        Contract.ReviewHostPlacementReasons.DifferentHostPreferred,
+                        $"Review is reserved for an idle eligible executor on a host other than coding host '{codingHost}' "
+                        + $"for up to {Contract.ReviewHostPlacementPolicy.PreferenceWait.TotalMinutes:0} minutes. "
+                        + $"Idle: {Describe(idleHosts)}."),
+                    _ when expired && idleHosts.Length > 0 => (
+                        Contract.ReviewHostPlacementReasons.PreferenceExpired,
+                        $"No other host claimed the review within {Contract.ReviewHostPlacementPolicy.PreferenceWait.TotalMinutes:0} minutes; "
+                        + $"coding host '{codingHost}' reviews it. Idle but not claiming: {Describe(idleHosts)}."),
+                    _ when servingHosts.Length > 0 => (
+                        Contract.ReviewHostPlacementReasons.OtherHostsLoaded,
+                        $"Every other review host with a free slot is above its load target; coding host '{codingHost}' "
+                        + $"reviews it. {Describe(servingHosts)}."),
+                    _ => (
+                        Contract.ReviewHostPlacementReasons.NoOtherHost,
+                        $"No other review host has a free slot and open admission; coding host '{codingHost}' reviews it."),
                 };
+                var recorded = placementLog.Record(candidate.AttemptId, candidate.TaskKey, runnerId,
+                    placement, reason, detail, codingHost, now);
+                switch (placement)
+                {
+                    case Contract.ReviewHostPlacementDecision.WaitForRequiredHost:
+                        hostWaitReason = Contract.ReviewClaimEmptyReasons.DifferentHostRequired;
+                        hostWaitPlacement = recorded;
+                        break;
+                    case Contract.ReviewHostPlacementDecision.YieldToOtherHost:
+                        if (hostWaitReason is null)
+                        {
+                            hostWaitReason = Contract.ReviewClaimEmptyReasons.DifferentHostPreferred;
+                            hostWaitPlacement = recorded;
+                        }
+                        break;
+                    default:
+                        admittedPlacements[candidate.AttemptId] = recorded;
+                        break;
+                }
                 return placement == Contract.ReviewHostPlacementDecision.Admit;
             }
             IResult? planReaderRefusal = null;
@@ -775,11 +839,13 @@ public static class V1ReviewPlaneEndpoints
                     if (hostWaitReason is not null)
                         return Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(
                             hostWaitReason,
-                            hostWaitReason == Contract.ReviewClaimEmptyReasons.DifferentHostRequired
-                                ? $"Review waits for an executor on a host other than coding host '{executor.HostId}' because this project requires host separation."
-                                : hostWaitReason == Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired
-                                    ? $"Review retry needs a different host after a checkout read failure on '{executor.HostId}'."
-                                    : $"Review is reserved for an idle eligible executor on a host other than coding host '{executor.HostId}'."));
+                            hostWaitReason == Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired
+                                ? $"Review retry needs a different host after a checkout read failure on '{executor.HostId}'."
+                                : hostWaitPlacement!.Detail) with
+                        {
+                            Placement = hostWaitReason == Contract.ReviewClaimEmptyReasons.CheckoutRetryDifferentHostRequired
+                                ? null : hostWaitPlacement,
+                        });
                     if (quotaWaitReason is not null)
                         return Results.Ok(Contract.ReviewClaimEmptyResponses.Empty(
                             Contract.ReviewClaimEmptyReasons.QuotaDeferred,
@@ -1068,7 +1134,8 @@ public static class V1ReviewPlaneEndpoints
                     "claimed",
                     ToAttempt(review),
                     subject,
-                    lease));
+                    lease,
+                    Placement: admittedPlacements.GetValueOrDefault(review.AttemptId)));
             }
         }).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Claim).WithReviewClaimReprobes();
 

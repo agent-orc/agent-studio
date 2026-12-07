@@ -1592,7 +1592,11 @@ A merge that meets another delivery's handoff on its ref is refused with
 `gate-interrupted` and a reason that starts with `Integration handoff hold:` and
 names the handoff owner, fence and evidence file. Nothing is merged and no
 failure intervention is raised. The gate-environment ladder replays the same
-reviewed delivery, and Retry integration offers the same replay.
+reviewed delivery, and Retry integration offers the same replay. Such a refused
+merge waits like a queued delivery (AGT-4805): the ladder replays it on the
+first rung's timing with the receipt source `handoff-hold`, spends no rung and
+no gate host budget, and never parks it. A card is therefore never escalated
+because another card's publication holds the ref.
 
 ## Exact-SHA gate verdict cache
 

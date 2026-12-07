@@ -89,6 +89,16 @@ async function fixture(t) {
     if (route === '/api/projects/Demo/batch-gate/state') return send(200, { gateSlots: { busy: 1, total: 2 }, pending: [{ taskKey: 'DEMO-3' }] });
     if (route === '/api/operator/capacity') return send(200, { quota: [{ cliType: 'codex', fresh: true,
       snapshot: { subscriptionKey: 'subscription-1', windows: [{ label: 'weekly', usedPct: 64, resetAt: '2026-11-28T00:00:00Z' }] } }] });
+    if (route === '/api/runner/auto-review-queue') return send(200, {
+      pendingReviewAttempts: 1, oldestPendingTaskKey: 'DEMO-6', oldestPendingAttemptId: 'review-6',
+      reviewPlacements: state.reviewPlacement ? [
+        { attemptId: 'review-6', taskKey: 'DEMO-6', executorId: 'kori-review', observedAt: '2026-12-07T09:52:00Z',
+          placement: { decision: 'admit', reason: 'review-host-other-hosts-loaded', codingHostId: 'kori', yieldingSince: null,
+            detail: "Every other review host with a free slot is above its load target; coding host 'kori' reviews it. runner-01: load gate closed at 3.4 per core (threshold 1.5), load 40.8 on 12 cores." } },
+        { attemptId: 'review-9', taskKey: 'DEMO-9', executorId: 'kori-review', observedAt: '2026-12-07T09:52:00Z',
+          placement: { decision: 'admit', reason: 'review-host-no-other-host', codingHostId: 'kori', detail: 'Other card.' } },
+      ] : [],
+    });
     if (route === '/api/operator/coding-capacity') return send(200, {
       fleet: {}, projects: [{ project: 'Demo', totalSlots: 1, usedSlots: state.blocked ? 1 : 0, freeSlots: state.blocked ? 0 : 1,
         cards: [{ cardKey: 'DEMO-1', blocks: state.blocked ? [
@@ -105,6 +115,9 @@ async function fixture(t) {
       ? send(409, { error: 'watcher-lease-lost', holder: 'owner' }) : send(200, {});
     if (route === '/api/operator/watcher/lease/watch-1' && req.method === 'DELETE') { state.watcher = false; return send(200, {}); }
     if (route === '/api/operator/log') return send(200, {});
+    if (route === '/api/auth/operator-session/batches' && req.method === 'POST')
+      return send(200, { id: 'opb_1', state: 'executed', items: body.items.map(item =>
+        ({ request: item, state: 'executed', resultReason: 'Owner confirmed' })) });
     if (route === '/api/echo') return send(200, { method: req.method, body, echoed: token });
     if ((route === '/api/tasks' || route === '/api/tasks/') && req.method === 'POST') {
       const key = `DEMO-${cards.size + 1}`;
@@ -253,6 +266,19 @@ test('why reports all published blocks and project slot exhaustion, and admits u
   assert.equal((await f.run(['why', 'DEMO-2'])).data.lane, '3-progress');
 });
 
+test('why names the review host placement of a card in Auto Review', async t => {
+  const f = await fixture(t);
+  f.cards.set('DEMO-6', { key: 'DEMO-6', id: 'six', projectName: 'Demo', state: '4-auto-review', references: { dependsOn: [] } });
+  assert.equal((await f.run(['why', 'DEMO-6'])).data.reasons[0].class, 'unexplained');
+  f.state.reviewPlacement = true;
+  const held = await f.run(['why', 'DEMO-6']);
+  assert.equal(held.data.lane, '4-auto-review');
+  assert.deepEqual(held.data.reasons.map(reason => [reason.class, reason.code]), [['review-host', 'review-host-other-hosts-loaded']]);
+  assert.equal(held.data.reasons[0].codingHost, 'kori');
+  const text = await f.run(['why', 'DEMO-6'], { json: false });
+  assert.ok(text.stdout.includes('DEMO-6 review-host: review-host-other-hosts-loaded: Every other review host'));
+});
+
 test('server refusal preserves the full text on stderr and exit 4, including JSON mode', async t => {
   const f = await fixture(t);
   f.state.refuse = 'DEMO-3';
@@ -330,6 +356,27 @@ test('top preserves requested order; bulk acceptance and moves report completed 
   f.cards.get('DEMO-2').reviewProjection = reviewProjection();
   const accepted = await f.run(['accept', 'DEMO-2', 'DEMO-3']);
   assert.equal(accepted.code, 0); assert.equal(accepted.data.items.length, 2);
+});
+
+test('accept --batch submits the override batch with or without a card key (AGT-4801)', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'items.json');
+  fs.writeFileSync(file, JSON.stringify([{ card: 'DEMO-4', project: 'Demo', reason: 'All review commands passed.',
+    reservation: 'The review projection shows no attempt.' }]));
+  for (const keys of [[], ['DEMO-4']]) {
+    f.requests.length = 0;
+    const output = await f.run(['accept', ...keys, '--batch', file, '--source', 'owner-chat']);
+    assert.equal(output.code, 0, output.stderr);
+    assert.equal(output.data.state, 'executed');
+    const posts = f.requests.filter(req => req.route === '/api/auth/operator-session/batches');
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].body.class, 'cards.accept-override');
+    assert.equal(posts[0].body.instructionSource, 'owner-chat');
+    assert.deepEqual(posts[0].body.items.map(item => [item.card, item.targetLane]), [['DEMO-4', '6-completed']]);
+    // The batch never takes the per-card acceptance path.
+    assert.ok(!f.requests.some(req => req.route.startsWith('/api/tasks/')));
+  }
+  assert.equal((await f.run(['accept'])).code, 2);
 });
 
 test('bulk create validates local references and cycles before any writes and reports partial create keys', async t => {

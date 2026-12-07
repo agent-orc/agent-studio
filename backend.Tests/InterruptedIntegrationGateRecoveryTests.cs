@@ -785,6 +785,44 @@ public sealed class InterruptedIntegrationGateRecoveryTests : IDisposable
     }
 
     /// <summary>
+    /// AGT-4805, the 7 December 2026 incident: a delivery that changes runtime
+    /// assets holds the develop handoff while its gate and publication have not
+    /// settled. A queued delivery meets the hold. It is refused as a replayable
+    /// hold, its card stays queued (not conflict-skipped), and the bounded
+    /// ladder never spends a rung on it or parks it, however long the hold lasts.
+    /// </summary>
+    [Fact]
+    public async Task HeldRuntimeAssetHandoff_QueuedDeliveryWaitsWithoutSpendingOrParkingItsLadder()
+    {
+        using var worker = new HandoffWorker(_root, localHost: true);
+        var holder = Build(false, worker: worker);
+        var (folder, request) = SeedHandoff(holder, worker, runtimeAsset: true);
+        Assert.False((await MergeHandoff(holder, folder, request)).Outcome.IsSuccessfulIntegration());
+        Assert.NotNull(IntegrationGateJournal.Read(folder)?.Handoff);
+
+        var queued = Build(false);
+        var next = SeedDelivery(queued, "queued-behind-handoff");
+        var refused = await queued.Runner.RunAsync(
+            Project, "queued-behind-handoff", next, _repo, "develop", CancellationToken.None);
+
+        Assert.Equal(AcceptedIntegrationFailureCodes.GateInterrupted, refused.FailureCode);
+        var status = Status(queued, "queued-behind-handoff");
+        Assert.NotEqual(IntegrationStatuses.ConflictSkipped, status.Status);
+        Assert.True(GateEnvironmentRetryFactsReader.IsHandoffHold(status));
+        Assert.False(GateEnvironmentRetryFactsReader.IsPersistentHostFailure(status));
+        var card = queued.Scanner.FindJob("queued-behind-handoff", _watchPath)!;
+        var failedAt = worker.Clock.GetUtcNow();
+        foreach (var spent in new[] { 0, 3 })
+        {
+            var decision = GateEnvironmentRetryPolicy.Decide(GateEnvironmentRetryFactsReader.Facts(
+                card, status, reviewPassed: true, spent, lastAttemptAt: null, failedAt,
+                GateEnvironmentRetryOptions.Default, failedAt.AddDays(1)));
+            Assert.Equal(GateEnvironmentRetryAction.Retry, decision.Action);
+            Assert.Equal(0, decision.AttemptsSpent);
+        }
+    }
+
+    /// <summary>
     /// AGT-4749 live path: Studio keeps running, the gate host restarts under the
     /// detached worker, and the gate ends at the next probe instead of the run
     /// deadline, with the merge rolled back and the handoff released.

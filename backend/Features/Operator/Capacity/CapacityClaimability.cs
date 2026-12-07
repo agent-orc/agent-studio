@@ -67,10 +67,20 @@ internal static class CapacityClaimability
 
     internal static CapacityBlock? Overlap(TaskInfo task, ProjectSettings project, IEnumerable<TaskInfo> tasks,
         IReadOnlyDictionary<string, TaskIntegrationStatus> integration)
+        => Overlap(task, project, Comparison(task.ProjectName, project, tasks, integration));
+
+    /// <summary>
+    /// The overlap comparison set of one project. It does not depend on the
+    /// candidate, so one set serves every Ready card of the project.
+    /// </summary>
+    internal static OverlapComparisonSet.ProjectSet Comparison(string projectName, ProjectSettings project,
+        IEnumerable<TaskInfo> tasks, IReadOnlyDictionary<string, TaskIntegrationStatus> integration)
+        => OverlapComparisonSet.ForProject(tasks, projectName, OverlapWindows.Resolve(project),
+            TaskScopePrediction.Predict, integration, project.IntegrationBranch);
+
+    internal static CapacityBlock? Overlap(TaskInfo task, ProjectSettings project, OverlapComparisonSet.ProjectSet comparison)
     {
         var window = OverlapWindows.Resolve(project);
-        var comparison = OverlapComparisonSet.ForProject(tasks, task.ProjectName, window,
-            TaskScopePrediction.Predict, integration, project.IntegrationBranch);
         var scope = TaskScopePrediction.Predict(task) with { BypassScope = OverlapComparisonSet.IsDeliveryRecovery(task) };
         var verdict = ParallelSlotPolicy.DecideOverlap(task.Id, scope, comparison.Running,
             OverlapComparisonSet.For(task, comparison.InFlight), window);

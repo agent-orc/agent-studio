@@ -23,6 +23,7 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
     private readonly IConfiguration? _configuration;
     private readonly ReviewTargetMergeConflictHandoff? _targetMergeConflicts;
     private readonly RemoteReviewChangeSizeMeter? _changeSizes;
+    private readonly StableReleaseIdentity? _stable;
 
     // Keyed by task key; the value is the review generation it was observed for.
     // An archived card has no lane continuation: once its current review settled
@@ -31,6 +32,9 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
     private readonly ConcurrentDictionary<string, string> _settledArchive = new(StringComparer.OrdinalIgnoreCase);
     // A repair is logged once per task and review generation, not on every tick.
     private readonly ConcurrentDictionary<string, string> _reportedRepairs = new(StringComparer.OrdinalIgnoreCase);
+    // Keyed by task key; the value is the settled review generation whose
+    // grade files the Engine-mode backfill already wrote or found.
+    private readonly ConcurrentDictionary<string, string> _gradeEvidenceChecked = new(StringComparer.OrdinalIgnoreCase);
     // At most one Auto Review resume pass runs at a time, beside the ticks
     // rather than inside them (AGT-3091): a pass can await a whole merge gate.
     private readonly object _resumeGate = new();
@@ -48,9 +52,11 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
         TimelineLog? timeline = null,
         IConfiguration? configuration = null,
         ReviewTargetMergeConflictHandoff? targetMergeConflicts = null,
-        RemoteReviewChangeSizeMeter? changeSizes = null)
+        RemoteReviewChangeSizeMeter? changeSizes = null,
+        StableReleaseIdentity? stable = null)
     {
         _changeSizes = changeSizes;
+        _stable = stable;
         _scanner = scanner;
         _authority = authority;
         _queue = queue;
@@ -85,7 +91,11 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
 
     public async Task RunOnceAsync(CancellationToken ct = default)
     {
-        if (!OwnsReviewReport()) return;
+        if (!OwnsReviewReport())
+        {
+            await WriteMissingGradeEvidenceAsync(ct).ConfigureAwait(false);
+            return;
+        }
         foreach (var task in _scanner.ScanAllJobsWithArchive().Where(task => !task.Fixture))
         {
             ct.ThrowIfCancellationRequested();
@@ -173,6 +183,71 @@ public sealed class RemoteReviewSettlementReconciler : BackgroundService
             _logger.LogWarning(ex, "remote-review-change-size-write-failed task={TaskKey} attempt={AttemptId}",
                 review.TaskKey, review.AttemptId);
         }
+    }
+
+    /// <summary>
+    /// AGT-4801: while the engine owns ReviewReport nothing here replays a
+    /// settlement, and before AGT-4801 the evidence worker wrote no grade file
+    /// either. The review projection reads only those files, so an
+    /// engine-settled card such as AGT-4744 showed no review attempt although
+    /// the attempt authority held two. This pass writes the missing
+    /// attempt-named grade file of every journaled report the authority
+    /// accepted. It writes nothing else: no lane, timeline, pipeline step or
+    /// journal state, so the engine keeps sole ownership of the transition.
+    /// </summary>
+    internal async Task<int> WriteMissingGradeEvidenceAsync(CancellationToken ct = default)
+    {
+        var written = 0;
+        foreach (var task in _scanner.ScanAllJobsWithArchive().Where(task => !task.Fixture))
+        {
+            ct.ThrowIfCancellationRequested();
+            if (OwnsReviewReport()) break;
+            if (TaskKeyOf(task) is not { } taskKey || string.IsNullOrWhiteSpace(task.FolderPath)) continue;
+            var current = _authority.GetTaskProjection(taskKey).CurrentReviewAttempt;
+            // A generation is checked once it has an accepted report; an
+            // unreported one is checked again on the next tick.
+            if (current?.Reports.Any(report => report.AuthorityStatus == AttemptWriteStatus.Accepted) != true) continue;
+            if (_gradeEvidenceChecked.TryGetValue(taskKey, out var checkedGeneration)
+                && checkedGeneration == current.AttemptId) continue;
+            try
+            {
+                written += await WriteMissingGradeFilesAsync(task, ct).ConfigureAwait(false);
+                _gradeEvidenceChecked[taskKey] = current.AttemptId;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _logger.LogWarning(ex, "remote-review-grade-evidence-backfill-failed task={TaskKey}", taskKey);
+            }
+        }
+        return written;
+    }
+
+    private async Task<int> WriteMissingGradeFilesAsync(TaskInfo task, CancellationToken ct)
+    {
+        var logs = TaskPaths.LogsDir(task.FolderPath);
+        if (!Directory.Exists(logs)) return 0;
+        var written = 0;
+        foreach (var path in Directory.EnumerateFiles(logs, "remote-review-settlement-*.json"))
+        {
+            var attemptId = Path.GetFileNameWithoutExtension(path)["remote-review-settlement-".Length..];
+            if (File.Exists(Path.Combine(task.FolderPath, RemoteReviewReportEvidence.EvidenceFileName(attemptId))))
+                continue;
+            RemoteReviewSettlementRead read;
+            try { read = RemoteReviewSettlementJournal.Read(task.FolderPath, attemptId); }
+            catch (ArgumentException) { continue; }
+            if (read.Status != RemoteReviewSettlementReadStatus.Ready || read.Entry is not { } entry) continue;
+            var review = _authority.GetReview(attemptId);
+            if (!RemoteReviewSettlementPolicy.MatchesAcceptedReview(entry, review)) continue;
+            var accepted = review!.Reports.Last(report => report.AuthorityStatus == AttemptWriteStatus.Accepted
+                && report.IdempotencyKey == entry.IdempotencyKey);
+            await RemoteReviewReportEvidence.WriteAsync(task.FolderPath, attemptId, review.Subject.SubjectId,
+                entry.Report, RemoteReviewSettlementJournal.ReportHash(entry), accepted.ReceivedAt, ct, _stable)
+                .ConfigureAwait(false);
+            _logger.LogInformation("remote-review-grade-evidence-backfilled task={TaskKey} attempt={AttemptId}",
+                review.TaskKey, attemptId);
+            written++;
+        }
+        return written;
     }
 
     private static string? TaskKeyOf(TaskInfo task)
