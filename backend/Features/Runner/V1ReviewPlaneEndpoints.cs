@@ -339,6 +339,13 @@ public static class V1ReviewPlaneEndpoints
                         RoleMaxParallelism = Math.Min(recommended, bootstrap),
                     };
                 }
+                // AGT-4781: the runner record's claim load threshold rides the
+                // minutely advertisement answer of every role, so a review host
+                // and a gated coding host adopt a change without a restart.
+                snapshot = snapshot with
+                {
+                    ClaimLoadThreshold = new(clients.Find(runnerId)?.RunnerClaimMaxLoadPerCore),
+                };
                 return Results.Ok(snapshot);
             }
             catch (ArgumentException exception)

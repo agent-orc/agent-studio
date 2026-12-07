@@ -77,6 +77,8 @@ public sealed class OperatorCandidateVerificationEndpointTests : IDisposable
             }));
             builder.ConfigureTestServices(services =>
             {
+                services.RemoveAll<AccessSecurityStore>();
+                services.AddSingleton(provider => LowCostPasswordHashes.Store(provider));
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
                 services.RemoveAll<IHostedService>();

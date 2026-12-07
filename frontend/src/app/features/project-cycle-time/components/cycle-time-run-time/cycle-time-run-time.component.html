@@ -64,6 +64,17 @@
         }
       </section>
 
+      <section class="rt__section" aria-labelledby="rt-docs-only-title" data-testid="run-time-docs-only-section">
+        <h4 id="rt-docs-only-title" class="rt__heading">Documentation-only cards</h4>
+        @if (docsOnlyError(); as err) {
+          <div class="rt__error" role="alert" data-testid="run-time-docs-only-error">{{ err }}</div>
+        } @else if (docsOnly(); as docs) {
+          <app-run-time-docs-only [data]="docs" (openTask)="openTask.emit($event)" />
+        } @else {
+          <p class="rt__note">Loading documentation-only cards.</p>
+        }
+      </section>
+
       <section class="rt__section" aria-labelledby="rt-groups-title">
         <h4 id="rt-groups-title" class="rt__heading">By host, CLI and model</h4>
         <div class="rt-table-wrap">

@@ -113,6 +113,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | BreakGlassWindowService | always | apply-recover | Authority host. Closes expired break-glass windows, retries opening alerts, and creates one Human review card per closed window after control-plane recovery (security model SM-7). Makes no transition decision. |
 | OperatorApprovalNotifier | always | report | Authority host. Sends the operator-feed notice and the optional push link for a new Owner approval request (security model SM-5). Carries no decision route; makes no transition decision. |
 | HostReleaseDriftWatchdog | !PD | report | Authority host |
+| CompletionPendingWatchdog | !PD | report | Authority host. AGT-4790: raises one operator-feed alarm and one card timeline event per run attempt whose completion stays pending longer than `Runner:CompletionPendingThresholdMinutes` (30). Settles nothing; no lane move. |
 | RuntimeCompatibilityStartupCheck | !PD, once at startup | report | Authority host. Warns and raises one operator advisory when `RuntimeCompatibility:ArtifactRoot` cannot serve integration publication (AGT-4758); no lane transition. |
 | ReviewCapabilityBlockerService | always | report | Projects aged capability blockers from queued review attempts in local authority mode. Queue replacement is an operator action. |
 | AutoReviewQueueStagnationWatchdog | !PD | report | Authority host |
@@ -174,6 +175,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | AcceptanceRailHostedService | !PD | decide, operator | AI Operator decider `acceptance-rail` (`AcceptanceRailDecisionPolicy`). Effect: `AcceptanceRailHostedService` accepts, requeues, replays, escalates or records a held bounce (A0). |
 | AcceptanceCandidateObserver | !PD | report | Projects acceptance candidates and claim cutoffs through the scoped operator decision feed. |
 | FleetOperatorSubscriber | !PD | report | Reconciles scoped decision evidence and writes shadow cases for an activated fleet operator. |
+| SteeringCaseSubscriber | !PD | apply-recover | GP-D8 B. Every five minutes, maps Fleet operator cases and Reliability engineer reports to gate-stage and verification receipts for an Owner-activated Steering persona. It creates or continues one card per condition through the ordinary task APIs, as `SteeringCardPolicy` decides through `MonolithTransitionAdapter`, and reconciles interrupted effects by condition key and operation ID. It makes no per-run decision. |
 | GateEnvironmentRetryHostedService | !PD | decide, operator | AI Operator decider `gate-environment-retry` (`GateEnvironmentRetryPolicy`). Effect: `GateEnvironmentRetryService` replays or parks. The operator's Retry integration intent is validated, not decided. |
 | OperatorSweepHostedService | !PD | decide, switched | `OperatorSweep` profile (`OperatorSweepPolicy`). Effect: `MonolithOrchestrationApplier` with `OperatorSweepActions`. |
 | WatcherHostedService | !PD, off by default | report | Authority host (drafts proposals, no lane move) |

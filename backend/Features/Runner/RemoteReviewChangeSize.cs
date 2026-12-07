@@ -34,6 +34,12 @@ public sealed record RemoteReviewChangeSize
     public DateTime MeasuredAtUtc { get; init; }
     /// <summary>Measurements taken so far, the first included. Absent on older entries, read as one.</summary>
     public int Attempts { get; init; } = 1;
+    /// <summary>
+    /// AGT-4771: true when every changed path of the delivery is documentation
+    /// by <see cref="DocsOnlyDeliveryPolicy"/>, false when one is not. Null
+    /// when no path list was available and on entries written before it existed.
+    /// </summary>
+    public bool? DocsOnly { get; init; }
 
     /// <summary>Reasons that can change on a later try: Git failed or the repository was not resolvable yet.</summary>
     public const string GitFailedReason = "git-failed";
@@ -124,6 +130,7 @@ public sealed class RemoteReviewChangeSizeMeter
                     ResultSha = result,
                     Source = RemoteReviewChangeSize.GitMergeBaseSource,
                     MeasuredAtUtc = now,
+                    DocsOnly = DocsOnlyDeliveryPolicy.IsDocsOnly(paths),
                 };
         }
         var reason = contained ? "result-contained-in-target"
@@ -138,8 +145,36 @@ public sealed class RemoteReviewChangeSizeMeter
                 Source = RemoteReviewChangeSize.ReportPathsSource,
                 Reason = reason,
                 MeasuredAtUtc = now,
+                DocsOnly = DocsOnlyDeliveryPolicy.IsDocsOnly(delivered),
             };
         return Unavailable(result, reason, now);
+    }
+
+    /// <summary>
+    /// AGT-4771: the docs-only class of a stored measurement. A record written
+    /// before <see cref="RemoteReviewChangeSize.DocsOnly"/> existed keeps its
+    /// merge base and result, so the same diff is read again with Git; the
+    /// run-time recorder calls this off the request path. Null when the
+    /// record holds no diff or Git cannot read it.
+    /// </summary>
+    public bool? ClassifyDocsOnly(TaskInfo task, RemoteReviewChangeSize size)
+    {
+        if (size.DocsOnly is { } known) return known;
+        if (size.Source != RemoteReviewChangeSize.GitMergeBaseSource
+            || !ReviewSubjectStore.IsValidResultSha(size.BaseRef) || !ReviewSubjectStore.IsValidResultSha(size.ResultSha)
+            || _repositoryPath(task) is not { Length: > 0 } repository)
+            return null;
+        try
+        {
+            var paths = _git.ChangedPathsAgainstMergeBase(repository, size.BaseRef!, size.ResultSha!);
+            return paths is null ? null : DocsOnlyDeliveryPolicy.IsDocsOnly(paths);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException
+                                       or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            _logger.LogWarning(ex, "remote-review-docs-only-classify-failed result={ResultSha}", size.ResultSha);
+            return null;
+        }
     }
 
     private static RemoteReviewChangeSize Unavailable(string resultSha, string reason, DateTime now)

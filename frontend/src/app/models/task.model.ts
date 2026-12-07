@@ -1477,11 +1477,22 @@ export interface PromptEnrichmentReport {
     tokenizer: string;
     tokenBudget: number;
     optionalBlockLimit: number;
+    ruleCharacterLimit?: number | null;
     styleGuideSnapshotId?: string | null;
   };
   detectedAreas: string[];
   candidates: PromptEnrichmentCandidate[];
   appendedBlocks: PromptEnrichmentBlock[];
+  ruleBlocks?: {
+    id: string;
+    version?: string | null;
+    source: 'platform-default' | 'project';
+    sourcePath: string;
+    digestSha256?: string | null;
+    decision: 'included' | 'skipped';
+    reason: string;
+  }[];
+  ruleWarnings?: { code: string; sourcePath: string; message: string }[];
   tokens: {
     tokenizer: string;
     original: number;

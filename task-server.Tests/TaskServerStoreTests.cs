@@ -1157,6 +1157,30 @@ public sealed partial class TaskServerStoreTests(InitializedStoreFixture fixture
         Assert.Equal("2-ready", (await store.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
     }
 
+    [Fact]
+    public async Task Incompatible_project_definition_parks_on_first_release_and_replays_without_host_failure()
+    {
+        using var temp = _fixture.CreateDirectory();
+        var store = Store(temp.Path);
+        await store.InitializeAsync();
+        var (_, project, task) = await SeedReadyTaskAsync(store);
+        await store.RegisterRunnerAsync("runner-a", Runner("instance-a"), "test", default);
+        var claim = await store.ClaimAsync(new ClaimRequest("runner-a", "instance-a"), "test", default);
+        var run = claim.Run!.RunId;
+        var release = new LeaseReleaseRequest("runner-a", "instance-a", claim.Lease!.LeaseId,
+            claim.Lease.Fence, ProjectDefinitionIssueText.Incompatibility, Detail: "futureStageResources [unknown-field]");
+        Assert.Equal("released", (await store.ReleaseLeaseAsync(run, release, "runner-a", default)).Status);
+
+        var restarted = Store(temp.Path);
+        await restarted.InitializeAsync();
+        Assert.Equal("released", (await restarted.ReleaseLeaseAsync(run, release, "runner-a", default)).Status);
+        Assert.Equal("5e-escalated", (await restarted.GetTaskAsync(project.ProjectId, task.TaskId, default))!.State);
+        Assert.Empty(await restarted.ListRunnerInfrastructureFailuresAsync(default));
+        var audit = await restarted.ListAuditAsync(0, default);
+        Assert.Single(audit, item => item.Action == ProjectDefinitionIssueText.Incompatibility);
+        Assert.DoesNotContain(audit, item => item.Action == "runner-environment-broken");
+    }
+
     [Theory]
     [InlineData("continuation-base-missing")]
     [InlineData("continuation-base-moved")]
