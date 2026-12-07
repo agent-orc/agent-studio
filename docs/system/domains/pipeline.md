@@ -5425,6 +5425,31 @@ existing repository gate, three-attempt backoff, timeout escalation and typed
 A spent retry budget retains the receipt for a later sweep. Duplicate channel
 notifications do not restart that budget within a sweep interval.
 
+Card integrations publish from the detached integration worktree and never move
+the project checkout's local branch, so that branch falls behind origin until an
+operator sync or batch publication moves it (AGT-4759). Platform-owned commits
+therefore land on the published tip in two steps. Before a write that will be
+pushed, `ManagedRepositoryMutationService` takes the project's
+`RefMutationLeaseService` lease (10-second wait), fetches the branch and
+fast-forwards the checkout. A diverged branch, a busy lease or a failed fetch
+skips the step and leaves the commit to the replay below. When the fast-forward
+changed one of the write's paths, the write is refused with
+`PreconditionFailed`, because the caller built it from the older content. When
+origin rejects an exact-SHA push as non-fast-forward, the worker replays the
+original commit onto origin's tip in memory (`GitService.ReplayPlatformCommit`,
+the merge-tree replay of the integration rebase), pushes the new commit with the
+same non-force refspec, moves the local branch to it under the lease, and
+acknowledges the old receipt. One `workspace-artifact-push-replayed` log line
+names `replacedSha` and `publishedSha`. A replay whose change origin already
+carries retires the receipt without a push. The local branch moves only when
+every commit it holds outside origin is the replaced commit or patch-equivalent
+to a published one; a checked-out branch moves with `merge --ff-only` or
+`reset --keep`, so uncommitted files stay. A conflicting replay renames the
+receipt to `.conflict`, which no sweep reads, and raises one
+`platform-commit-replay-conflict` advisory naming the commit and files. The
+startup and periodic sweeps apply the same path to receipts written before the
+change. Nothing is force-pushed.
+
 Legacy workspace HEAD catch-up and Task Server export exclusions retain their
 existing behavior. This contract adds no orchestration transition, integration
 permission, force push or branch-tip approval. Pre-upgrade commits without an

@@ -70,7 +70,9 @@ public sealed record IntegrationCommandDto(
     DateTime UpdatedAt,
     string? IntegratedSha = null,
     string? LastOutcome = null,
-    string? Reason = null);
+    string? Reason = null,
+    // AGT-4784: the project's human co-author, filled when a lease is claimed.
+    CommitCoAuthor? CommitCoAuthor = null);
 
 /// <summary>
 /// The single-holder lease on one project's integration ref. Every grant
