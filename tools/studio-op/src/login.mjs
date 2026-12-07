@@ -23,6 +23,8 @@ export const SESSION_FILE = 'operator-session';
 export const START_PATH = '/api/auth/operator-sign-in';
 export const POLL_PATH = '/api/auth/operator-sign-in/poll';
 const MAX_LABEL_LENGTH = 64;
+/** Printed before the code when login runs without --agent: the Owner cannot confirm a sign-in while no operator agent exists. */
+export const NO_AGENT_HINT = 'No --agent given. Confirming needs an operator agent; if none exists yet, create one in Settings > Access > Operator agents, then run studio-op login --agent "<name>".';
 const UNREACHABLE_RETRIES = 5;
 
 /** Creates a private file and replaces the destination atomically. */
@@ -107,6 +109,8 @@ export async function login(ctx, options, { wait = sleep, now = () => Date.now()
         bindingNote = 'Device binding: memory. Studio could not verify the device certification; this device is unknown.';
     }
     ctx.output.note(bindingNote);
+    // The start route is anonymous, so Studio does not say whether an operator agent exists; without --agent, name the prerequisite.
+    if (!options.agent) ctx.output.note(NO_AGENT_HINT);
     ctx.output.note([
       '',
       `Confirm this sign-in in Studio as the Owner, with your second factor.`,
