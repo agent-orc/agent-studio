@@ -7,7 +7,7 @@
   "status": "decided",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-27T22:55:18Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-4028"
   ],
@@ -49,7 +49,8 @@
       "recommended": "B",
       "recommendation": "B. In the backend, a .NET engine that calls the decision library\u0027s policies; the browser plays back the event log",
       "rationale": "A simulated strategy must be the shipped strategy; rules live only in orchestration-decisions/.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option B"
     },
     {
       "id": "PS-D2",
@@ -64,7 +65,8 @@
       "recommended": "B",
       "recommendation": "B. Per-card discrete events, seeded, 200 runs for a range",
       "rationale": "Loops compound per card; averages hide the 7-round card.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option B"
     },
     {
       "id": "PS-D3",
@@ -79,7 +81,8 @@
       "recommended": "A",
       "recommendation": "A. Project hub section Pipeline world next to Throughput \u0026 cycle time",
       "rationale": "Gate, window, strategy and conflicts are per project; a full-bleed world needs its own section.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option A"
     },
     {
       "id": "PS-D4",
@@ -94,7 +97,8 @@
       "recommended": "B",
       "recommendation": "B. Snapshot on open, then events over /hubs/jobs",
       "rationale": "The events exist; a picture that lags 30 s cannot show a card moving.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option B"
     },
     {
       "id": "PS-D5",
@@ -109,7 +113,8 @@
       "recommended": "B",
       "recommendation": "B. Ground, figure style, mode pill with change chips, and a forked timeline together",
       "rationale": "A simulated queue must never be read as a real one, even in a screenshot.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option B"
     },
     {
       "id": "PS-D6",
@@ -124,7 +129,8 @@
       "recommended": "B",
       "recommendation": "B. Its principle with Studio tokens, lane tones and Inter at weight 800 with system fallback",
       "rationale": "One visual system, both themes, no font from another host; C stays open if the headline looks weak.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option B"
     },
     {
       "id": "PS-D7",
@@ -139,7 +145,8 @@
       "recommended": "B",
       "recommendation": "B. Canvas 2D for the world, inline SVG for charts",
       "rationale": "Hundreds of moving figures; charts stay in the existing SVG pattern; no new dependency.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option B"
     },
     {
       "id": "PS-D8",
@@ -154,7 +161,8 @@
       "recommended": "B",
       "recommendation": "B. Nightly dated set from a 7-day window, owner changes as a named layer, slots and quota read live at the fork",
       "rationale": "Reproducible comparisons need sets that never change once written.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option B"
     },
     {
       "id": "PS-D9",
@@ -169,7 +177,8 @@
       "recommended": "B",
       "recommendation": "B. Replay of 17, 18 and 23 November within 15 % throughput, 25 % median gate wait, 20 % USD; nightly fit shown",
       "rationale": "The first model misses the rework share by a factor of three; only a replay shows that.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option B"
     },
     {
       "id": "PS-D10",
@@ -184,7 +193,8 @@
       "recommended": "A",
       "recommendation": "A. No; statements and bottleneck readings are computed",
       "rationale": "The simulation is arithmetic over records; a narration can be added later as a persona action.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option A"
     },
     {
       "id": "PS-D11",
@@ -199,7 +209,8 @@
       "recommended": "B",
       "recommendation": "B. On this engine through DispatchPlanPolicy; DS-4 uses it",
       "rationale": "Two simulators of the same pipeline would disagree; one engine serves both.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option B"
     },
     {
       "id": "PS-D12",
@@ -214,7 +225,8 @@
       "recommended": "B",
       "recommendation": "B. Take findings from both into SIM-3, SIM-6 and SIM-8; engine from SIM-2",
       "rationale": "Prototype rules would be a copy outside the decision library; their visual findings are the value.",
-      "status": "open"
+      "status": "open",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of concept AGT-4028 (Dossier set to decided): recommended option B"
     }
   ],
   "implementationTasks": [
@@ -369,5 +381,6 @@
     }
   ],
   "key": "AGT-W3467",
-  "editedBy": "AGT-4028"
+  "editedBy": "AGT-4028",
+  "statusReason": "Concept AGT-4028 accepted by the Owner on 2026-11-27 with the recommended options; slices SIM-1 to SIM-9 not found on develop (2026-12-06, AGT-4757)"
 }

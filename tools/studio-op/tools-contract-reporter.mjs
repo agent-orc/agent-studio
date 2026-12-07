@@ -6,7 +6,7 @@ export default async function* (events) {
     } else if (type === 'test:pass' || type === 'test:fail') {
       const { file, name, skip, todo } = data;
       if (data.details?.type === 'test')
-        yield JSON.stringify({ type, file, name, passed: type === 'test:pass' && !skip && !todo }) + '\n';
+        yield JSON.stringify({ type, file, name, passed: type === 'test:pass' && !skip && !todo, skip }) + '\n';
     }
   }
 }

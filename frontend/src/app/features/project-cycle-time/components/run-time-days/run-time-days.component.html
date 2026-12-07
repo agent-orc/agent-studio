@@ -1,0 +1,48 @@
+<div class="rtd" data-testid="run-time-days">
+  <app-segmented-control [options]="kinds" [value]="kind()" ariaLabel="Attempt kind" (valueChange)="kind.set($event)" />
+
+  @if (columns().length) {
+    <div class="rtd__chart" role="img" [attr.aria-label]="'Hours per day by category, ' + (kind() === 'coding' ? 'coding runs' : 'reviews')">
+      @for (c of columns(); track c.day) {
+        <div class="rtd__day" [attr.data-day]="c.day" [cacTooltip]="tooltip(c)">
+          <div class="rtd__track">
+            <div class="rtd__stack" [style.height.%]="c.heightPercent">
+              @for (s of c.segments; track s.category) {
+                <div [class]="'rtd__segment rt-fill--' + s.category" [style.flex-basis.%]="s.percent"></div>
+              }
+            </div>
+          </div>
+          <span class="rtd__label">{{ c.short }}</span>
+        </div>
+      }
+    </div>
+
+    <div class="rt-table-wrap">
+      <table class="rt-table" data-testid="run-time-days-table">
+        <caption>Hours per day and category</caption>
+        <thead>
+          <tr>
+            <th scope="col">Day (UTC)</th>
+            @for (category of categories(); track category) {
+              <th scope="col" class="rt-num">{{ label(category) }}</th>
+            }
+            <th scope="col" class="rt-num">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (c of columns(); track c.day) {
+            <tr [attr.data-day]="c.day">
+              <th scope="row">{{ c.label }}</th>
+              @for (category of categories(); track category) {
+                <td class="rt-num">{{ cell(c, category) }}</td>
+              }
+              <td class="rt-num">{{ hours(c.totalSeconds) }}</td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p class="rtd__empty">No attempt with command events in this window.</p>
+  }
+</div>

@@ -326,7 +326,7 @@ describe('ProjectUrlPreviewTabComponent', () => {
     expect(consoleEl?.textContent).toContain('npm run website');
     expect(consoleEl?.textContent).toContain('c:/missing');
 
-    (failed?.querySelector('[data-testid="url-preview-edit-settings"]') as HTMLButtonElement).click();
+    (failed!.querySelector('[data-testid="url-preview-edit-settings"]') as HTMLButtonElement).click();
     expect(fixture.componentInstance.settingsOpen()).toBe(true);
   });
 

@@ -37,7 +37,7 @@ namespace AgentStudio.Tests;
 /// the descriptor revision, digest and shadow state; pause and deactivation
 /// need no step-up; every change is in the IAM audit.
 /// </summary>
-public sealed class PersonaEndpointsTests : IDisposable
+public sealed partial class PersonaEndpointsTests : IDisposable
 {
     private const string Password = "correct horse battery staple!";
     private readonly string _workspace = Path.Combine(Path.GetTempPath(), "persona-endpoints-" + Guid.NewGuid().ToString("N"));
