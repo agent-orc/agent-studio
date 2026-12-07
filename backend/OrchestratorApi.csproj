@@ -165,9 +165,9 @@
     <EmbeddedResource Include="Policies\personas\line-guardian.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\personas\dispatcher.*.v1.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
     <EmbeddedResource Include="Policies\personas\*.persona.json" LogicalName="Policies.personas.%(Filename)%(Extension)" />
-    <EmbeddedResource Include="..\docs\app\templates\article-document-v2.html"
-                      Link="Templates\article-document-v2.html"
-                      LogicalName="AgentStudio.Templates.ArticleDocumentV2" />
+    <EmbeddedResource Include="..\docs\app\templates\article-document-v3.html"
+                      Link="Templates\article-document-v3.html"
+                      LogicalName="AgentStudio.Templates.ArticleDocumentV3" />
     <EmbeddedResource Include="..\docs\studio-route-ownership\routes.json"
                       Link="Connector\routes.json"
                       LogicalName="AgentStudio.Connector.Routes" />

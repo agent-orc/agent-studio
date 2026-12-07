@@ -4407,7 +4407,7 @@ operator changes cause the step to fail before its writer runs.
   recommendation, evidence, open decisions, implementation-card source data,
   the own-card `sourceTaskKeys` entry, `status=decision-pending`, and the dossier
   path in both `results/deliverables.md` and `status.md`. New scaffolds use the
-  embedded canonical v2 article template and store `pattern: concept`; callers
+  embedded canonical v3 Dossier template and store `pattern: concept`; callers
   may request `ui`, while readers tolerate missing or unknown values as
   `concept`. The template includes the canonical append-only Implementation
   section and log markers. Its implementation convention requires one

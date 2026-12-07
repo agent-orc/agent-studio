@@ -41,7 +41,7 @@ its path and format only change together with the code that reads it.
 | [`app/schemas/`](../app/schemas/README.md) | JSON schemas for wire and disk shapes (validated by the backend). |
 | `app/help/` | Short Markdown help bodies served by the app next to non-obvious UI surfaces (`GET /api/concept-docs/{topic}`). |
 | `app/config/` | Wiki configuration: the curated home (`home.json`) and saved category/document order (`wiki-order.json`). |
-| [`app/templates/`](../app/templates/article-document-v2.html) | Embedded document templates consumed together with their backend rendering contracts. |
+| [`app/templates/`](../app/templates/article-document-v3.html) | Embedded document templates consumed together with their backend rendering contracts, plus the v3 [example page](../app/templates/article-document-v3-example.html). |
 
 **Rule:** `app/` = Code-Vertrag — Pfad und Format nur zusammen mit Code ändern.
 A guard test (`WikiPathCentralizationGuardTests`) keeps every hardcoded `docs/`
@@ -159,7 +159,7 @@ path either under `app/` or registered in `WikiProducerTargets`.
 | Batch Gate decision dossier: one single-flight full suite for a closed delivery wave, with exact-SHA publication, per-member evidence, bounded red isolation, and promotion-train authority (AGT-2648) | [decision dossier](../operations/batch-gate-concept/index.html) |
 | Rebase, merge, and bounce steering decision dossier: stage-specific Git policy through the attribution lens, exact candidate-SHA promotion, deterministic conflict requeue, guardian escalation, and Batch Gate interaction (AGT-2662) | [decision dossier](../operations/rebase-merge-and-steering/index.html) |
 | Concept task pipeline and sight-review defaults | [interactive Dossier](../operations/concept-pipeline/index.html) |
-| Article-style decision and evidence documents, including the full-bleed screenshot evidence standard | [authoring contract](../operations/article-document-authoring.md) · [copyable template](../app/templates/article-document-v2.html) |
+| Dossier and article-style decision and evidence documents: Dossier document style v3 (header band, key figures, stacked bars, matrix tables, SVG diagrams, decision blocks) and the screenshot evidence standard | [authoring contract](../operations/article-document-authoring.md) · [copyable template](../app/templates/article-document-v3.html) · [complete example page](../app/templates/article-document-v3-example.html) |
 | Board status model, lane-transition map, and integration/archive guard decisions (AGT-2424) | [interactive Dossier](../operations/board-statusmodell-ist-soll/index.html) |
 | Deck icon alternatives for a multi-faceted project console (AGT-2355, Round 2) | [interactive Dossier](../operations/deck-icon-exploration/index.html) · [standalone SVG proof](../operations/deck-icon-exploration/results/deck-icon-options-round-2.svg) |
 | Guided installer story for an all-Docker install on a fresh Linux or Windows machine, with per-step failure modes and a test protocol template (AGT-2503) | [interactive Dossier](../operations/installer-story/index.html) |
