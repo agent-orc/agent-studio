@@ -1,0 +1,322 @@
+{
+  "schemaVersion": 1,
+  "id": "studio-chat-claude-code-parity",
+  "title": "Studio chat at Claude Code level",
+  "summary": "Gap analysis of the Studio chat against Claude Code, 20 measured turns, a target design with mockups, eleven slices ordered by value (streamed steps and stop first, then parallel contexts, mid-turn messages, confirmed actions, document Drafts, option questions, model choice, attachments), and seven open decisions with recommendations.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-07T00:30:00Z",
+  "sourceTaskKeys": [
+    "AGT-4773"
+  ],
+  "relatedTaskKeys": [
+    "AGT-2163"
+  ],
+  "openDecisions": [
+    {
+      "id": "CH-D1",
+      "decisionId": "runtime",
+      "title": "Turn runtime",
+      "question": "How does a chat turn run so that it can stream and stop?",
+      "options": {
+        "A": "Stream the one-shot codex exec",
+        "B": "Persistent app-server session per context",
+        "C": "Direct provider API with an own tool loop"
+      },
+      "recommended": "A",
+      "recommendation": "A. Stream the one-shot codex exec",
+      "rationale": "Smallest change on the existing sandbox, quota admission and remote path; a persistent session can later feed the same events.",
+      "status": "open"
+    },
+    {
+      "id": "CH-D2",
+      "decisionId": "acting",
+      "title": "How the chat acts",
+      "question": "How does the chat change cards and documents?",
+      "options": {
+        "A": "Typed proposals executed by the Studio after confirmation",
+        "B": "studio-op with a token inside the sandbox",
+        "C": "MCP tools for the CLI"
+      },
+      "recommended": "A",
+      "recommendation": "A. Typed proposals executed by the Studio after confirmation",
+      "rationale": "No credential near the model, and confirmation is enforced by the product.",
+      "status": "open"
+    },
+    {
+      "id": "CH-D3",
+      "decisionId": "confirmation",
+      "title": "Which actions ask first",
+      "question": "Which actions run on one click and which need confirmation?",
+      "options": {
+        "A": "Drafts on one click with Undo; moves, continues, publications and goal changes confirm",
+        "B": "Every action confirms",
+        "C": "Permission modes like Claude Code"
+      },
+      "recommended": "A",
+      "recommendation": "A. Drafts on one click with Undo; moves, continues, publications and goal changes confirm",
+      "rationale": "Matches the first rule in docs/concepts/orchestrator-chat.md; modes can follow after use.",
+      "status": "open"
+    },
+    {
+      "id": "CH-D4",
+      "decisionId": "models",
+      "title": "Model choice",
+      "question": "Which models may the chat use?",
+      "options": {
+        "A": "GPT-only until the provider terms are checked; configurable allow-list and visible mismatch",
+        "B": "Open Claude via the Claude Code CLI now",
+        "C": "Other models only through API keys"
+      },
+      "recommended": "A",
+      "recommendation": "A. GPT-only until the provider terms are checked; configurable allow-list and visible mismatch",
+      "rationale": "The reason for the rule is not recorded; opening it without the terms check risks the subscriptions.",
+      "status": "open"
+    },
+    {
+      "id": "CH-D5",
+      "decisionId": "concurrency",
+      "title": "Concurrency",
+      "question": "How many chat turns may run at once?",
+      "options": {
+        "A": "Serial per context, global limit 2 by default",
+        "B": "Keep one process-wide gate",
+        "C": "No global limit"
+      },
+      "recommended": "A",
+      "recommendation": "A. Serial per context, global limit 2 by default",
+      "rationale": "Removes the measured 26 s waits and keeps a bound on quota.",
+      "status": "open"
+    },
+    {
+      "id": "CH-D6",
+      "decisionId": "mid-turn",
+      "title": "Messages during a turn",
+      "question": "What happens to a message typed while a turn runs?",
+      "options": {
+        "A": "Queue as follow-up; Send now stops and continues",
+        "B": "Always interrupt at once",
+        "C": "Keep the composer locked"
+      },
+      "recommended": "A",
+      "recommendation": "A. Queue as follow-up; Send now stops and continues",
+      "rationale": "Reliable with the one-shot runtime and keeps the user in control.",
+      "status": "open"
+    },
+    {
+      "id": "CH-D7",
+      "decisionId": "library",
+      "title": "Library or Studio",
+      "question": "Where do the new chat parts live?",
+      "options": {
+        "A": "Generic parts in coding-agent-chat, Studio-specific parts in the Studio",
+        "B": "Everything in the Studio"
+      },
+      "recommended": "A",
+      "recommendation": "A. Generic parts in coding-agent-chat, Studio-specific parts in the Studio",
+      "rationale": "The library owns conversation and composer; the install-time patches show the cost of B.",
+      "status": "open"
+    }
+  ],
+  "implementationTasks": [
+    {
+      "id": "CH-1",
+      "title": "Chat turns stream step events and can be stopped",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "CH-1",
+        "criteria": [
+          "A chat turn sent to the new turns route returns 202 with a turn id before the model finishes; step and text events reach a SignalR client of the existing context hub in order, and a replay route returns the same events after a given sequence number.",
+          "Stop kills the Codex process tree within 2 s (test with a fake one-shot that sleeps), persists the turn as stopped with its partial text and steps, and is idempotent; after a backend restart an unfinished turn is marked stopped, never left running.",
+          "The Codex JSON item mapping reuses the existing CodexOutputRenderer mapping (no second parser) and is covered by a recorded --experimental-json fixture test; transcripts written before this change still load.",
+          "The existing synchronous POST keeps working for current clients; architecture guards and every test class naming OrchestratorChat, CodexOneShot or RunnerEndpoints are green."
+        ]
+      },
+      "promptMarkdown": "# Chat turns stream step events and can be stopped\n\nRead AGENTS.md, docs/studio-chat-claude-code-parity/index.html and docs/concepts/orchestrator-chat.md first. Apply the Dossier recommendation of each decision named below unless a recorded Owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision CH-D1 (turn runtime): option A, stream the one-shot `codex exec`.\n\n## Scope\nStudio backend only. Files to start from: `backend/Features/Runner/OrchestratorChat.cs` (SendAsync, SessionGate, prompt preamble), `backend/Features/Runner/OrchestratorRunner.cs` (DecideCodexAsync), `backend/Features/Cli/Routing/OneShot/CodexOneShot.cs` (stdout is read to the end at line 65; a capture hook exists), `backend/Features/Cli/Execution/Rendering/CodexOutputRenderer.cs`, `backend/Features/Runner/RunnerEndpoints.cs`, `backend/Features/Orchestrator/OrchestratorChatPersistence.cs` (hub broadcaster) and `backend/Features/Orchestrator/OrchestratorTurnService.cs` (an existing queue with Park/cancel; decide whether to build on it and say why).\n\n## Build\n1. Read `codex exec --experimental-json` stdout line by line during the turn. Map `item.started` / `item.completed` items (command, file read or search, web search, tool call, reasoning summary, agent message) to chat events `step.started`, `step.completed`, `text.delta` (or `text.completed` when the CLI only emits whole messages), `turn.finished`, `turn.stopped`, `turn.failed`, each with `contextKey`, `turnId`, a monotonic `seq` and a short human label.\n2. Add `POST /api/runner/{contextKey}/orchestrator-chat/turns` (202, `{turnId, status}`), `GET .../turns/{turnId}/events?after={seq}` and `POST .../turns/{turnId}/stop`, for project, task and workbench context keys, with the same admission (`WithPublicDemoExecutionDenied`) and envelope validation as the current POST.\n3. Publish events through the existing orchestrator context hub; keep a bounded per-turn event log so a reconnecting client can replay.\n4. Persist an optional compact `steps` array and a `status` (`completed`, `stopped`, `failed`) on the orchestrator turn; absent fields mean completed, so old JSONL lines and Task Server records load unchanged. Write the same fields through the Task Server persistence.\n5. Stop: cancel the turn's token and kill the process tree; persist partial output. On startup, mark turns that were running as stopped.\n6. Remote runner turns: forward events when the runner provides them; otherwise emit only `turn.finished`. Document the behaviour in `docs/concepts/orchestrator-chat.md`.\n\n## Measure\nRun `python3 -I docs/studio-chat-claude-code-parity/evidence/measure-chat-turns.py <out.json>` against the isolated demo stack before and after, and report time to first event next to time to final answer in results.\n\n## Acceptance\n- A chat turn sent to the new turns route returns 202 with a turn id before the model finishes; step and text events reach a SignalR client of the existing context hub in order, and a replay route returns the same events after a given sequence number.\n- Stop kills the Codex process tree within 2 s (test with a fake one-shot that sleeps), persists the turn as stopped with its partial text and steps, and is idempotent; after a backend restart an unfinished turn is marked stopped, never left running.\n- The Codex JSON item mapping reuses the existing CodexOutputRenderer mapping (no second parser) and is covered by a recorded --experimental-json fixture test; transcripts written before this change still load.\n- The existing synchronous POST keeps working for current clients; architecture guards and every test class naming OrchestratorChat, CodexOneShot or RunnerEndpoints are green.\n"
+    },
+    {
+      "id": "CH-2",
+      "title": "coding-agent-chat 0.5.0: stop control, live steps, streaming text and turn metadata",
+      "dependsOn": [],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "CH-2",
+        "criteria": [
+          "`cac-chat` shows a Stop button (and handles Esc) while pending when stop is enabled, emits a stop output once per click, and a test proves it.",
+          "A `toolBurst` event updated by id while running renders as a live row (running, done, failed, duration) and collapses after the turn; streamed message text updates without scroll jumps; tests cover both.",
+          "The turn metadata binding (CAC-26) ships, and the Studio's model-selector `disabledReason` and technical-blocks fencing patches are implemented upstream with tests.",
+          "Version 0.5.0 is released to the package registry with a changelog."
+        ]
+      },
+      "promptMarkdown": "# coding-agent-chat 0.5.0: stop control, live steps, streaming text and turn metadata\n\nRead AGENTS.md, docs/studio-chat-claude-code-parity/index.html and docs/concepts/orchestrator-chat.md first. Apply the Dossier recommendation of each decision named below unless a recorded Owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision CH-D7 (library or Studio): option A. This slice belongs to the `coding-agent-chat` repository (https://github.com/agent-orc/chat, English), not to the Studio repository. Assign its card to that repository's project; it must not change Agent Studio files.\n\n## Build\n1. Composer (`cac-chat`): inputs `stoppable` (boolean) and `stopLabel`; output `stopRequested`. While `pending && stoppable`, the send button becomes Stop; Esc in the composer triggers it. Accessible name \"Stop reply\".\n2. Conversation view: `toolBurst` events with the same id update in place; show status (running, done, failed) and duration; collapse completed bursts into one summary row (\"3 steps · 11.2 s\") after the turn; keep `collapsedByDefault` semantics.\n3. Streaming text: a pending `ChatMessage` whose text grows renders incrementally and keeps the stick-to-bottom behaviour.\n4. Publish the prepared turn metadata binding (model, effort, tokens, cost, queue and run durations) that the Studio adapter `chat-turn-metadata.adapter.ts` already expects for 0.5.0.\n5. Upstream the two Studio install-time patches: per-CLI `disabledReason` in the model selector (Studio file `frontend/scripts/patch-coding-agent-chat-model-selector.mjs`) and the technical-blocks fencing (`frontend/scripts/patch-coding-agent-chat-technical-blocks.mjs`), so the Studio can delete them.\n\n## Acceptance\n- `cac-chat` shows a Stop button (and handles Esc) while pending when stop is enabled, emits a stop output once per click, and a test proves it.\n- A `toolBurst` event updated by id while running renders as a live row (running, done, failed, duration) and collapses after the turn; streamed message text updates without scroll jumps; tests cover both.\n- The turn metadata binding (CAC-26) ships, and the Studio's model-selector `disabledReason` and technical-blocks fencing patches are implemented upstream with tests.\n- Version 0.5.0 is released to the package registry with a changelog.\n"
+    },
+    {
+      "id": "CH-3",
+      "title": "Side sheet shows live steps, streamed text, Stop and turn metadata",
+      "dependsOn": [
+        "CH-1",
+        "CH-2"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "CH-3",
+        "criteria": [
+          "On the isolated demo stack a real turn shows at least one step row before the final answer, and Stop leaves a visible Stopped marker with the partial answer; Playwright captures in light and dark go to JOB_RESULTS_DIR.",
+          "`coding-agent-chat` is pinned to 0.5.0, both install-time patch scripts and their postinstall entry are removed, and the usage header and turn rows show model, tokens and cost from stored metadata.",
+          "A dropped hub connection recovers through the replay route without duplicate rows; the 30 s history poll remains the fallback.",
+          "Frontend lint, focused unit specs of the side sheet and the orchestrator e2e specs that mention the composer or `sending()` are green."
+        ]
+      },
+      "promptMarkdown": "# Side sheet shows live steps, streamed text, Stop and turn metadata\n\nRead AGENTS.md, docs/studio-chat-claude-code-parity/index.html and docs/concepts/orchestrator-chat.md first. Apply the Dossier recommendation of each decision named below unless a recorded Owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecisions CH-D1 and CH-D7: option A.\n\n## Scope\nStudio frontend: `frontend/src/app/features/orchestrator/components/orchestrator-side-sheet/` (onSubmit, `sending()`, template lines 150 to 215), `frontend/src/app/services/task.service.ts` (`sendOrchestratorChatByContext`), `frontend/src/app/features/orchestrator/chat-turn-metadata.adapter.ts`, `frontend/package.json`.\n\n## Build\n1. Bump `coding-agent-chat` to 0.5.0; delete `scripts/patch-coding-agent-chat-*.mjs` and the postinstall line; the metadata gate in `chatMetadataLibraryEnabled` opens by version.\n2. Send through the CH-1 turns route; subscribe to the context hub events for the turn; map step events to `toolBurst` events and text events to the pending message; pass `stoppable` and wire `stopRequested` to the stop route.\n3. Keep the context picker locked while a turn runs (CH-6 opens the composer).\n4. Replace the outdated comment about \"Opus replies often take 30-60s\" with the measured facts.\n5. Use design tokens and existing components only (frontend/AGENTS.md).\n\n## Acceptance\n- On the isolated demo stack a real turn shows at least one step row before the final answer, and Stop leaves a visible Stopped marker with the partial answer; Playwright captures in light and dark go to JOB_RESULTS_DIR.\n- `coding-agent-chat` is pinned to 0.5.0, both install-time patch scripts and their postinstall entry are removed, and the usage header and turn rows show model, tokens and cost from stored metadata.\n- A dropped hub connection recovers through the replay route without duplicate rows; the 30 s history poll remains the fallback.\n- Frontend lint, focused unit specs of the side sheet and the orchestrator e2e specs that mention the composer or `sending()` are green.\n"
+    },
+    {
+      "id": "CH-4",
+      "title": "Per-context chat turn gate with a global limit",
+      "dependsOn": [
+        "CH-1"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "CH-4",
+        "criteria": [
+          "Two turns in different contexts run at the same time; two turns in the same context run one after another; a unit test proves both with a fake one-shot.",
+          "The global limit is configurable (`Orchestrator:ChatMaxConcurrentTurns`, default 2) and quota admission still applies to every turn.",
+          "Local queued turns report their queue position so the existing waiting component shows it.",
+          "Re-running the burst of six from `evidence/measure-chat-turns.py` on the demo stack shows a maximum queue time below the longest single run time; the JSON goes to results."
+        ]
+      },
+      "promptMarkdown": "# Per-context chat turn gate with a global limit\n\nRead AGENTS.md, docs/studio-chat-claude-code-parity/index.html and docs/concepts/orchestrator-chat.md first. Apply the Dossier recommendation of each decision named below unless a recorded Owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision CH-D5 (concurrency): option A.\n\n## Build\nReplace the static process-wide `SemaphoreSlim(1,1)` `SessionGate` in `backend/Features/Runner/OrchestratorChat.cs` (around lines 505 and 627) with a per-context serial gate plus a global limit. Fix the log line at about line 633 that claims the wait is per project. Keep `queuedAt` / `startedAt` semantics so the stored metadata stays comparable. Do not touch the remote runner queue.\n\n## Acceptance\n- Two turns in different contexts run at the same time; two turns in the same context run one after another; a unit test proves both with a fake one-shot.\n- The global limit is configurable (`Orchestrator:ChatMaxConcurrentTurns`, default 2) and quota admission still applies to every turn.\n- Local queued turns report their queue position so the existing waiting component shows it.\n- Re-running the burst of six from `evidence/measure-chat-turns.py` on the demo stack shows a maximum queue time below the longest single run time; the JSON goes to results.\n"
+    },
+    {
+      "id": "CH-5",
+      "title": "coding-agent-chat 0.6.0: queued follow-ups, approval block, option questions, mermaid",
+      "dependsOn": [
+        "CH-2"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "CH-5",
+        "criteria": [
+          "The composer can stay enabled while a turn runs; queued messages render with Send now, Edit and Remove and emit typed outputs; tests cover queue order.",
+          "An approval block event (title, summary, field list, risk level) renders Approve, Edit and Reject and emits one decision per block; a decided block becomes read-only.",
+          "An option question event (2 to 6 options, one optional recommended, optional free text) emits the chosen option once and then shows the choice.",
+          "Mermaid code fences render as diagrams loaded lazily, with the source as fallback; version 0.6.0 is released with a changelog."
+        ]
+      },
+      "promptMarkdown": "# coding-agent-chat 0.6.0: queued follow-ups, approval block, option questions, mermaid\n\nRead AGENTS.md, docs/studio-chat-claude-code-parity/index.html and docs/concepts/orchestrator-chat.md first. Apply the Dossier recommendation of each decision named below unless a recorded Owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision CH-D7: option A. This slice belongs to the `coding-agent-chat` repository (https://github.com/agent-orc/chat); assign its card to that repository's project.\n\n## Build\n1. Composer: input `allowInputWhilePending`; outputs `followUpQueued`, `followUpSendNow`, `followUpRemoved`; the conversation view already has a `queuedFollowUp` input, so extend it to a list.\n2. Event kind `approval.request` with outputs `approvalDecided {id, decision: approve|reject, editedFields?}`.\n3. Event kind `question.options` (extends or replaces the display-only `agent.needsInput`) with output `optionChosen {id, optionId?, text?}`.\n4. Mermaid rendering in the markdown entry point, lazy-loaded, theme-aware through CSS variables.\nKeyboard access and screen-reader labels for every new control.\n\n## Acceptance\n- The composer can stay enabled while a turn runs; queued messages render with Send now, Edit and Remove and emit typed outputs; tests cover queue order.\n- An approval block event (title, summary, field list, risk level) renders Approve, Edit and Reject and emits one decision per block; a decided block becomes read-only.\n- An option question event (2 to 6 options, one optional recommended, optional free text) emits the chosen option once and then shows the choice.\n- Mermaid code fences render as diagrams loaded lazily, with the source as fallback; version 0.6.0 is released with a changelog.\n"
+    },
+    {
+      "id": "CH-6",
+      "title": "Messages during a running turn: queued follow-ups and Send now",
+      "dependsOn": [
+        "CH-3",
+        "CH-5"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "CH-6",
+        "criteria": [
+          "While a turn runs the composer accepts text; the message appears as queued and is sent automatically as the next turn when the current one ends (several queued messages are combined into one turn).",
+          "Send now stops the running turn and starts a new turn whose prompt contains the partial answer, a summary of the finished steps and the new message; the transcript shows both turns.",
+          "Queued messages survive a page reload (stored server-side per context) and can be removed before they are sent.",
+          "Playwright on the demo stack proves queue, automatic send and Send now; light and dark captures go to JOB_RESULTS_DIR."
+        ]
+      },
+      "promptMarkdown": "# Messages during a running turn: queued follow-ups and Send now\n\nRead AGENTS.md, docs/studio-chat-claude-code-parity/index.html and docs/concepts/orchestrator-chat.md first. Apply the Dossier recommendation of each decision named below unless a recorded Owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision CH-D6 (messages during a turn): option A. Decision CH-D1 option A means a running `codex exec` cannot receive input; never claim the model saw a queued message before its turn started.\n\n## Build\nBackend: a small per-context follow-up queue next to the CH-1 turn service with routes to add, list and remove queued messages; on `turn.finished` or `turn.stopped` it starts the next turn. Frontend: set `allowInputWhilePending`, wire the CH-5 outputs, and keep the context picker usable for the queued message.\n\n## Acceptance\n- While a turn runs the composer accepts text; the message appears as queued and is sent automatically as the next turn when the current one ends (several queued messages are combined into one turn).\n- Send now stops the running turn and starts a new turn whose prompt contains the partial answer, a summary of the finished steps and the new message; the transcript shows both turns.\n- Queued messages survive a page reload (stored server-side per context) and can be removed before they are sent.\n- Playwright on the demo stack proves queue, automatic send and Send now; light and dark captures go to JOB_RESULTS_DIR.\n"
+    },
+    {
+      "id": "CH-7",
+      "title": "Chat actions through confirmed, typed proposals",
+      "dependsOn": [
+        "CH-3",
+        "CH-5"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "CH-7",
+        "criteria": [
+          "The model can propose `card.create`, `card.move`, `card.continue` and `dossier.document`; each proposal is validated server-side against an allow-list and the calling user's permissions, shown as an approval block, and executed only after Approve through the same REST route the board uses.",
+          "A Wiki page or card text that instructs the model to move or create cards yields at most a proposal and never an execution (injection test); a proposal to move a card to the accepted lane is refused as in `studio-op`.",
+          "Approving twice creates one card (idempotency key per proposal); every executed action is written to the operator log with the chat context and turn id; draft-class actions offer Undo.",
+          "The prompt preamble no longer says the chat only reads; it tells the model to propose `studio-action` blocks and never to claim an action happened. Architecture guards and the tests that mention the preamble are green."
+        ]
+      },
+      "promptMarkdown": "# Chat actions through confirmed, typed proposals\n\nRead AGENTS.md, docs/studio-chat-claude-code-parity/index.html and docs/concepts/orchestrator-chat.md first. Apply the Dossier recommendation of each decision named below unless a recorded Owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecisions CH-D2 (how the chat acts) and CH-D3 (which actions ask first): option A for both. The Codex sandbox stays read-only and no Studio credential enters it.\n\n## Build\n1. Contract: a fenced `studio-action` JSON block per proposal `{kind, args, rationale}`; parse it from the final agent message in the backend, strip it from the displayed text, store proposals on the turn with status `proposed | approved | rejected | executed | failed`.\n2. Allow-list and execution service: `card.create` -> `POST /api/tasks/`, `card.move` -> `POST /api/tasks/{card}/move` (refuse the accepted lane), `card.continue` -> `POST /api/tasks/{card}/continue`, `dossier.document` -> `POST /api/projects/{project}/workbenches/{id}/document`. Add `document.*` and `goal.set` only when those API routes exist on develop; otherwise leave them out and say so in results.\n3. Routes: approve and reject per proposal; execution runs as the calling user, through the same services and IAM checks as the existing endpoints; no direct file writes.\n4. CH-D3 policy: `card.create` into Backlog runs on one click and offers Undo; move, continue and document always show the approval block with the effect stated.\n5. Reuse the same execution service for the existing `/bug` directive so there is one card-creation path from chat.\n\n## Acceptance\n- The model can propose `card.create`, `card.move`, `card.continue` and `dossier.document`; each proposal is validated server-side against an allow-list and the calling user's permissions, shown as an approval block, and executed only after Approve through the same REST route the board uses.\n- A Wiki page or card text that instructs the model to move or create cards yields at most a proposal and never an execution (injection test); a proposal to move a card to the accepted lane is refused as in `studio-op`.\n- Approving twice creates one card (idempotency key per proposal); every executed action is written to the operator log with the chat context and turn id; draft-class actions offer Undo.\n- The prompt preamble no longer says the chat only reads; it tells the model to propose `studio-action` blocks and never to claim an action happened. Architecture guards and the tests that mention the preamble are green.\n"
+    },
+    {
+      "id": "CH-8",
+      "title": "Documents created in chat open inline as Drafts",
+      "dependsOn": [
+        "CH-7"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "CH-8",
+        "criteria": [
+          "A `document.create` proposal approved in chat creates a document in Draft state through the same backend document API that `studio-op doc` uses; the Draft opens inline in the side sheet and in a tab, and is not on the published Documents list.",
+          "Publishing a Draft is a separate `document.publish` proposal with confirmation; afterwards the document is on the Documents list.",
+          "Git handling for the document stays in the backend (ADR-0052); the chat and the worker never commit.",
+          "Playwright on the demo stack covers create, inline open and publish in light and dark."
+        ]
+      },
+      "promptMarkdown": "# Documents created in chat open inline as Drafts\n\nRead AGENTS.md, docs/studio-chat-claude-code-parity/index.html and docs/concepts/orchestrator-chat.md first. Apply the Dossier recommendation of each decision named below unless a recorded Owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision CH-D3: option A (creating a Draft runs on one click, publishing asks).\n\n## Precondition\nOn develop `2bc014b29d` neither `studio-op doc` nor a document Draft state exists. If the shared document API (draft create, publish, move) is not on develop when this card starts, implement its minimal backend part first as one shared service used by both the chat action and `studio-op` (backend-owned git handling, ADR-0052), and add the `studio-op doc new|publish|move` commands on top of it in the same change. Do not build a chat-only second implementation.\n\n## Build\nAdd `document.create`, `document.publish` and `document.move` to the CH-7 allow-list; render the created Draft inline with Open in tab and Publish; document chips join the explicit context sources.\n\n## Acceptance\n- A `document.create` proposal approved in chat creates a document in Draft state through the same backend document API that `studio-op doc` uses; the Draft opens inline in the side sheet and in a tab, and is not on the published Documents list.\n- Publishing a Draft is a separate `document.publish` proposal with confirmation; afterwards the document is on the Documents list.\n- Git handling for the document stays in the backend (ADR-0052); the chat and the worker never commit.\n- Playwright on the demo stack covers create, inline open and publish in light and dark.\n"
+    },
+    {
+      "id": "CH-9",
+      "title": "Structured questions with option buttons",
+      "dependsOn": [
+        "CH-3",
+        "CH-5"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "CH-9",
+        "criteria": [
+          "When the model emits a `studio-question` block, the sheet renders the CH-5 option block with the recommended option marked and an Other field.",
+          "A click is sent as the next user message carrying the structured answer (question id, option id or text), and the transcript shows the decision after reload.",
+          "A malformed block falls back to plain text without breaking the turn; unit tests cover parsing and fallback.",
+          "Playwright on the demo stack covers a question round-trip in light and dark."
+        ]
+      },
+      "promptMarkdown": "# Structured questions with option buttons\n\nRead AGENTS.md, docs/studio-chat-claude-code-parity/index.html and docs/concepts/orchestrator-chat.md first. Apply the Dossier recommendation of each decision named below unless a recorded Owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision CH-D7: option A.\n\n## Build\nBackend: parse fenced `studio-question` JSON `{id, question, options:[{id,label,detail,recommended}], allowOther}` from the final agent message, store it on the turn and strip it from the text; mention the format in the chat preamble. Frontend: map it to the library `question.options` event and send `optionChosen` as the next message.\n\n## Acceptance\n- When the model emits a `studio-question` block, the sheet renders the CH-5 option block with the recommended option marked and an Other field.\n- A click is sent as the next user message carrying the structured answer (question id, option id or text), and the transcript shows the decision after reload.\n- A malformed block falls back to plain text without breaking the turn; unit tests cover parsing and fallback.\n- Playwright on the demo stack covers a question round-trip in light and dark.\n"
+    },
+    {
+      "id": "CH-10",
+      "title": "Configurable chat model allow-list and visible model mismatch",
+      "dependsOn": [
+        "CH-3"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "CH-10",
+        "criteria": [
+          "The GPT-only check at `OrchestratorChat.cs:651` reads a configured allow-list (`Orchestrator:ChatModelAllowList`, default only `gpt-` models), and the picker's disabled reasons follow the same list.",
+          "When the executed model differs from the configured model, the turn row shows both; a test uses a recorded turn with configured `gpt-6.2-sol` and executed `claude-haiku-5-5`.",
+          "The reason for the default and the Owner's recorded terms decision are written into `docs/system/domains/runner.md`.",
+          "No new CLI or provider route is enabled unless decision CH-D4 records it."
+        ]
+      },
+      "promptMarkdown": "# Configurable chat model allow-list and visible model mismatch\n\nRead AGENTS.md, docs/studio-chat-claude-code-parity/index.html and docs/concepts/orchestrator-chat.md first. Apply the Dossier recommendation of each decision named below unless a recorded Owner decision selects another option, and record in results/status.md which option you implemented.\n\nDecision CH-D4 (model choice): option A. Keep the default GPT-only until the Owner records a provider-terms decision; this slice only makes the rule configurable and honest.\n\n## Build\nMove the prefix check into a small policy that reads configuration; expose the allowed CLIs and model prefixes to the composer model service (`frontend/src/app/features/orchestrator/state/orchestrator-composer-model.service.ts`) so the picker and the backend never disagree; show configured versus executed model from the stored metadata.\n\n## Acceptance\n- The GPT-only check at `OrchestratorChat.cs:651` reads a configured allow-list (`Orchestrator:ChatModelAllowList`, default only `gpt-` models), and the picker's disabled reasons follow the same list.\n- When the executed model differs from the configured model, the turn row shows both; a test uses a recorded turn with configured `gpt-6.2-sol` and executed `claude-haiku-5-5`.\n- The reason for the default and the Owner's recorded terms decision are written into `docs/system/domains/runner.md`.\n- No new CLI or provider route is enabled unless decision CH-D4 records it.\n"
+    },
+    {
+      "id": "CH-11",
+      "title": "Image and text-file attachments in the chat",
+      "dependsOn": [
+        "CH-3"
+      ],
+      "acceptanceScope": {
+        "deliveryMode": "bounded-slice",
+        "slice": "CH-11",
+        "criteria": [
+          "The composer accepts pasted or picked images (png, jpeg, webp, up to 5 MB) through the existing `/orchestrator-chat/attachments` route; they reach Codex via `--image` and appear in the transcript after reload.",
+          "Text files up to 200 KB attach as explicit context sources with their token estimate in the chip.",
+          "Rejected types and sizes show a clear message; unit and Playwright tests cover image and text attachments in light and dark."
+        ]
+      },
+      "promptMarkdown": "# Image and text-file attachments in the chat\n\nRead AGENTS.md, docs/studio-chat-claude-code-parity/index.html and docs/concepts/orchestrator-chat.md first. Apply the Dossier recommendation of each decision named below unless a recorded Owner decision selects another option, and record in results/status.md which option you implemented.\n\n## Build\nSet `[allowAttachments]` from a capability flag instead of `false` (`orchestrator-side-sheet.component.html:210`), pass `maxAttachmentBytes`, wire the library attachment outputs to the existing upload route and the `attachments` array of the send body, and add text files as explicit context attachments in the context envelope. Images are stored under `.orchestrator/chat-attachments/` as today.\n\n## Acceptance\n- The composer accepts pasted or picked images (png, jpeg, webp, up to 5 MB) through the existing `/orchestrator-chat/attachments` route; they reach Codex via `--image` and appear in the transcript after reload.\n- Text files up to 200 KB attach as explicit context sources with their token estimate in the chip.\n- Rejected types and sizes show a clear message; unit and Playwright tests cover image and text attachments in light and dark.\n"
+    }
+  ]
+}
