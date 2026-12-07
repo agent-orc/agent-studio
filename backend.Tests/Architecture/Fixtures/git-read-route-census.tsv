@@ -90,6 +90,7 @@
 /api/devtools/e2e-jobs	free	-	-	-
 /api/devtools/fixtures/scan	free	-	-	-
 /api/devtools/update-stable/stream	free	-	-	-
+/api/diagnostics/api-memory	free	-	-	-
 /api/diagnostics/api-stalls	free	-	-	-
 /api/diagnostics/last-crash	free	-	-	-
 /api/diagnostics/last-silent-kill	free	-	-	-
@@ -150,6 +151,7 @@
 /api/operator/backups	free	-	-	-
 /api/operator/batch-triage	free	-	-	-
 /api/operator/capacity	free	-	-	-
+/api/operator/claim-decisions	free	-	-	-
 /api/operator/coding-capacity	free	-	-	-
 /api/operator/decisions	free	-	-	-
 /api/operator/decisions/stream	free	-	-	-
@@ -268,6 +270,7 @@
 /api/projects/{projectName}/design/references/{fileName}	free	-	-	-
 /api/projects/{projectName}/dispatch/overlap-evidence	free	-	-	-
 /api/projects/{projectName}/dispatch/overlap-window	free	-	-	-
+/api/projects/{projectName}/dossier-item-references	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{project}/dispatch/conflicts	free	-	-	-
 /api/projects/{project}/dispatch/forecasts	free	-	-	-
 /api/projects/{project}/dispatch/hub-files	free	-	-	-
@@ -354,6 +357,7 @@
 /api/projects/{projectName}/workbenches	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/workbenches/{id}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/workbenches/{id}/cards	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/workbenches/{id}/decision-references	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/workbenches/{key}/references	reachable	frozen	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{project}/auto-tag/	free	-	-	-
 /api/projects/{project}/auto-tag/backfill-jobs/{id}	free	-	-	-
@@ -437,6 +441,7 @@
 /api/tasks/code-review/defaults	free	-	-	-
 /api/tasks/commit-owner/{sha}	free	-	-	-
 /api/tasks/grouped	free	-	-	-
+/api/tasks/ready-queue	free	-	-	-
 /api/tasks/{jobId}	free	-	-	-
 /api/tasks/{jobId}/agent-work-detail	free	-	-	-
 /api/tasks/{jobId}/agent-work-summary	free	-	-	-

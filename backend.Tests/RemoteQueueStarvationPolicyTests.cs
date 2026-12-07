@@ -25,6 +25,34 @@ public sealed class RemoteQueueStarvationPolicyTests
     }
 
     [Fact]
+    public void A_pending_completion_is_the_named_cause_on_the_card_and_the_starvation_line()
+    {
+        // AGT-4774: AGT-4745 waited behind its own pending completion while
+        // the watchdog and the card had nothing to say about it.
+        var rejection = new RemoteDispatchRejection
+        {
+            Code = RemoteDispatchRejection.CompletionPendingCode,
+            Reason = "Earlier run attempt run_6a655e75 owns a pending completion since 2026-12-06T22:10:49.0000000Z; "
+                + "the card waits until the server acknowledges that completion.",
+            RejectedAtUtc = Now,
+        };
+        var task = ReadyTask(3) with { RemoteDispatchRejection = rejection };
+        var snapshot = RemoteQueueStarvationPolicy.Evaluate(Now, TimeSpan.FromMinutes(30),
+            [task], _ => RemoteSettings(), TaskReferenceIndex.Build([task]), [Runner(7, 0)]);
+
+        var item = Assert.Single(snapshot.Items);
+        Assert.True(snapshot.Active);
+        Assert.Equal(RemoteDispatchRejection.CompletionPendingCode, item.BlockReasonCode);
+        Assert.Contains($"{task.Key ?? task.TaskKey ?? task.Id}: completion-pending: Earlier run attempt run_6a655e75",
+            RemoteQueueStarvationCauses.Describe(snapshot.Items));
+        Assert.Equal($"completion pending: {rejection.Reason}", AgentStudio.Tasks.CardWaitingReason.Select(task));
+        Assert.Null(AgentStudio.Tasks.CardWaitingReason.Select(task with
+        {
+            RemoteDispatchRejection = rejection with { RejectedAtUtc = task.EnteredLaneAt.AddSeconds(-1) },
+        }));
+    }
+
+    [Fact]
     public void LocalCodingDenial_IsImmediatelyVisibleWithoutRemoteCapacity()
     {
         var task = ReadyTask(1) with { Mode = TaskModes.Coding };

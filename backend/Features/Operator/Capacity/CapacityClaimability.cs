@@ -67,10 +67,20 @@ internal static class CapacityClaimability
 
     internal static CapacityBlock? Overlap(TaskInfo task, ProjectSettings project, IEnumerable<TaskInfo> tasks,
         IReadOnlyDictionary<string, TaskIntegrationStatus> integration)
+        => Overlap(task, project, Comparison(task.ProjectName, project, tasks, integration));
+
+    /// <summary>
+    /// The overlap comparison set of one project. It does not depend on the
+    /// candidate, so one set serves every Ready card of the project.
+    /// </summary>
+    internal static OverlapComparisonSet.ProjectSet Comparison(string projectName, ProjectSettings project,
+        IEnumerable<TaskInfo> tasks, IReadOnlyDictionary<string, TaskIntegrationStatus> integration)
+        => OverlapComparisonSet.ForProject(tasks, projectName, OverlapWindows.Resolve(project),
+            TaskScopePrediction.Predict, integration, project.IntegrationBranch);
+
+    internal static CapacityBlock? Overlap(TaskInfo task, ProjectSettings project, OverlapComparisonSet.ProjectSet comparison)
     {
         var window = OverlapWindows.Resolve(project);
-        var comparison = OverlapComparisonSet.ForProject(tasks, task.ProjectName, window,
-            TaskScopePrediction.Predict, integration, project.IntegrationBranch);
         var scope = TaskScopePrediction.Predict(task) with { BypassScope = OverlapComparisonSet.IsDeliveryRecovery(task) };
         var verdict = ParallelSlotPolicy.DecideOverlap(task.Id, scope, comparison.Running,
             OverlapComparisonSet.For(task, comparison.InFlight), window);
@@ -105,6 +115,11 @@ internal static class CapacityClaimability
             blocks.Add(new("dispatch-rule", "Current pickup eligibility rejects this card"));
         if (dispatch is { Admit: false })
             blocks.Add(new("dispatch-rule", dispatch.Reason));
+        // AGT-4774: an admitting dispatch plan does not know that the lease
+        // authority refuses this card until its earlier completion settles.
+        else if (task.RemoteDispatchRejection is { IsCompletionPending: true } pending
+            && pending.RejectedAtUtc >= task.EnteredLaneAt)
+            blocks.Add(new("dispatch-rule", $"Last claim refusal: {pending.Code}: {pending.Reason}"));
         else if (dispatch is null && task.RemoteDispatchRejection is { } rejection && rejection.RejectedAtUtc >= task.EnteredLaneAt)
             blocks.Add(new(rejection.Code == "quota-admission" ? "quota" : "dispatch-rule", $"Last claim refusal: {rejection.Code}: {rejection.Reason}"));
         return blocks;

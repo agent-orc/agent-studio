@@ -7,7 +7,7 @@ import { EXIT } from './exit-codes.mjs';
 import { certifySession } from './device-key.mjs';
 import { renderQr } from './qr.mjs';
 import { AGENT_FILE, activeAgent, agentCall, startAgent, digest } from './agent.mjs';
-import { writeWindowsPrivateFile } from './credential.mjs';
+import { ORIGIN_SUFFIX, writeWindowsPrivateFile } from './credential.mjs';
 import { OperationError, failure } from './studio.mjs';
 
 export { keyThumbprint } from './agent.mjs';
@@ -175,6 +175,8 @@ export async function login(ctx, options, { wait = sleep, now = () => Date.now()
             ...(previous && { previous: { endpoint: previous.endpoint, tokenHash: previous.tokenHash, thumbprint: previous.thumbprint } }),
           }));
           writePrivateFile(file, `${body.token}\n`);
+          // After the session file, so a failed write can never bind the previous session to this origin.
+          writePrivateFile(`${file}${ORIGIN_SUFFIX}`, `${ctx.client.base.origin}\n`);
           attached = true;
           if (previous) await agentCall(previous.endpoint, { operation: 'stop' }).catch(() => {});
           const configUpdated = selectSessionCredential(ctx.configDir, ctx.config);
@@ -182,11 +184,11 @@ export async function login(ctx, options, { wait = sleep, now = () => Date.now()
           const data = {
             operatorAgentId: body.operatorAgentId, sessionId: body.sessionId, actor: body.actor, delegatedBy: body.delegatedBy,
             expiresAt: body.expiresAt, chosenEnd: body.chosenEnd, idleEnd: body.idleEnd, classes: body.classes ?? [], keyThumbprint: body.keyThumbprint ?? key.thumbprint,
-            bindingKind: body.bindingKind ?? 'memory', deviceLabel: label, file, mode, configUpdated,
+            bindingKind: body.bindingKind ?? 'memory', deviceLabel: label, file, origin: ctx.client.base.origin, mode, configUpdated,
           };
           return { data, text: [
             `Signed in as ${body.actor}, delegated by ${body.delegatedBy}, ${body.chosenEnd === null ? 'until revoked' : `until ${body.chosenEnd ?? body.expiresAt}`}.`,
-            `Session written to ${file} (${mode ? `mode ${mode}` : 'owner-only ACL'}).`,
+            `Session written to ${file} (${mode ? `mode ${mode}` : 'owner-only ACL'}), bound to ${ctx.client.base.origin}.`,
             configUpdated ? 'studio-op.json now selects the operator-session file.' : null,
             (body.classes ?? []).length ? `Action classes recorded: ${body.classes.join(', ')}.` : null,
             'Check it with: studio-op auth status',

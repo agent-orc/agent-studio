@@ -154,6 +154,14 @@ export type CompletionClaimBasis =
  * on the move into `6-completed` and replaced, never appended, so the card
  * always states its current grounds. Mirrors backend `TaskCompletionClaim`.
  */
+/** AGT-4743: an operator asks the Owner to archive a card whose delivery is not integrated. */
+export interface TaskArchiveRequest {
+  requestedBy: string;
+  reason: string;
+  requestedAt: string;
+  integrationStatus: string | null;
+}
+
 export interface TaskCompletionClaim {
   basis: CompletionClaimBasis;
   /** Human-readable evidence for `basis`, shown next to the completion claim. */
@@ -929,6 +937,14 @@ export interface TaskInfo {
    * existed; an absent claim is "not recorded", never "no ground".
    */
   completionClaim?: TaskCompletionClaim | null;
+
+  /**
+   * AGT-4743: an operator's open request that the Owner archive this card
+   * although its delivery is not integrated. Mirrors backend
+   * `TaskInfo.ArchiveRequest`; the server drops a request older than the
+   * card's current lane entry.
+   */
+  archiveRequest?: TaskArchiveRequest | null;
 
   /**
    * PUB-1: read-time "publishable to" signal for accepted (6-completed) cards -

@@ -27,7 +27,7 @@ async function fixture(t) {
   let routePreview;
   const revisions = new Map();
   const leases = new Set();
-  const state = { cards, requests, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false };
+  const state = { cards, requests, ignoreReorder: false, refuse: null, stale: false, blocked: true, boardReads: 0, mutateAfterBaseline: false, red: false, watcher: false, heartbeatSeconds: 30, loseWatcher: false };
   const refusal = 'Completion refused: ' + 'The delivery has not reached the integration branch. '.repeat(20) + 'Final refusal detail.';
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -67,6 +67,22 @@ async function fixture(t) {
       grouped.review = values.filter(card => card.state === '4-auto-review');
       return send(200, grouped);
     }
+    // The server's claim order within one project: by order, unplaced cards last.
+    const readyOf = project => [...cards.values()].filter(card => card.state === '2-ready' && (!project || card.projectName === project))
+      .sort((a, b) => (a.order ?? 999) - (b.order ?? 999));
+    if (route === '/api/tasks/ready-queue' && req.method === 'GET') {
+      const project = url.searchParams.get('project');
+      return send(200, { cards: readyOf(project).map((card, index) => ({ position: index + 1, projectPosition: index + 1,
+        key: card.key, id: card.id, project: card.projectName, watchPath: '/resolved/demo', order: card.order ?? 999,
+        cliType: card.cliType, model: card.model, thinkingLevel: card.thinkingLevel })) });
+    }
+    if (route === '/api/tasks/reorder' && req.method === 'POST') {
+      if (!state.ignoreReorder) body.jobs.forEach((job, index) => {
+        const card = [...cards.values()].find(item => item.id === job.jobId && job.watchPath === '/resolved/demo');
+        if (card) card.order = index + 1;
+      });
+      return send(200, {});
+    }
     if (route === '/api/operator/batch-triage') return send(200, { projects: [{ project: 'Demo',
       flights: [{ batchId: 'batch-1', phase: state.red ? 'red' : 'running', phaseReason: state.red ? 'Tests failed' : null }],
       members: state.red ? [{ taskKey: 'DEMO-5', red: true, status: 'red' }] : [] }] });
@@ -89,6 +105,9 @@ async function fixture(t) {
       ? send(409, { error: 'watcher-lease-lost', holder: 'owner' }) : send(200, {});
     if (route === '/api/operator/watcher/lease/watch-1' && req.method === 'DELETE') { state.watcher = false; return send(200, {}); }
     if (route === '/api/operator/log') return send(200, {});
+    if (route === '/api/auth/operator-session/batches' && req.method === 'POST')
+      return send(200, { id: 'opb_1', state: 'executed', items: body.items.map(item =>
+        ({ request: item, state: 'executed', resultReason: 'Owner confirmed' })) });
     if (route === '/api/echo') return send(200, { method: req.method, body, echoed: token });
     if ((route === '/api/tasks' || route === '/api/tasks/') && req.method === 'POST') {
       const key = `DEMO-${cards.size + 1}`;
@@ -118,7 +137,8 @@ async function fixture(t) {
       revisions.set(key, revision + 1);
       leases.delete(key);
       if (suffix === '/move') {
-        if (body.targetState === '2-ready' && body.targetIndex === 0) {
+        // Like the server, the slot applies only to a lane change.
+        if (body.targetState === '2-ready' && body.targetIndex === 0 && card.state !== '2-ready') {
           for (const other of cards.values()) if (other.state === '2-ready') other.order = (other.order ?? 0) + 1;
           card.order = 0;
         }
@@ -135,6 +155,9 @@ async function fixture(t) {
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}`;
+  // The config url is the origin every credential belongs to; STUDIO_OP_URL below only repeats it.
+  fs.mkdirSync(path.join(home, '.config', 'agent-studio'), { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(home, '.config', 'agent-studio', 'studio-op.json'), JSON.stringify({ url }));
   t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); fs.rmSync(home, { recursive: true, force: true }); });
   async function run(args, { json = true, env = {}, config = false } = {}) {
     let stdout = '', stderr = '';
@@ -260,15 +283,77 @@ test('not found is 3; attention-held and stale revisions are 4 and never blindly
   assert.equal(f.requests.filter(req => req.route.endsWith('/model')).length, 1);
 });
 
+const readyKeys = f => [...f.cards.values()].filter(card => card.state === '2-ready').sort((a, b) => (a.order ?? 999) - (b.order ?? 999)).map(card => card.key);
+
+test('top reorders cards already in Ready through the lane reorder and reads the order back', async t => {
+  const f = await fixture(t);
+  assert.deepEqual(readyKeys(f), ['DEMO-5', 'DEMO-1']);
+  const value = await f.run(['top', 'DEMO-1']);
+  assert.equal(value.code, 0, value.stderr);
+  assert.deepEqual(readyKeys(f), ['DEMO-1', 'DEMO-5']);
+  assert.ok(!f.requests.some(req => req.route.endsWith('/move')), 'a card in Ready is not moved');
+  const reorder = f.requests.find(req => req.route === '/api/tasks/reorder');
+  assert.deepEqual(reorder.body.jobs, [{ jobId: 'one', watchPath: '/resolved/demo' }, { jobId: 'five', watchPath: '/resolved/demo' }]);
+  assert.deepEqual(value.data.positions, [{ key: 'DEMO-1', project: 'Demo', position: 1, of: 2 }]);
+  assert.match((await f.run(['ready'], { json: false })).stdout, /^1 DEMO-1 Demo test-model high\n2 DEMO-5 Demo other-model low/);
+  const reads = f.requests.length;
+  assert.equal((await f.run(['top', 'DEMO-1'])).code, 0);
+  assert.ok(!f.requests.slice(reads).some(req => req.method === 'POST'), 'a card already first is left alone');
+});
+
+test('top with several keys leaves them first in the given order across lanes', async t => {
+  const f = await fixture(t);
+  f.cards.get('DEMO-4').state = '0-backlog';
+  const value = await f.run(['top', 'DEMO-5', 'DEMO-4', 'DEMO-1'], { json: false });
+  assert.equal(value.code, 0, value.stderr);
+  assert.deepEqual(readyKeys(f), ['DEMO-5', 'DEMO-4', 'DEMO-1']);
+  const moves = f.requests.filter(req => req.route.endsWith('/move'));
+  assert.deepEqual(moves.map(req => [req.route, req.body]), [['/api/tasks/DEMO-4/move', { targetState: '2-ready', targetIndex: 0 }]]);
+  assert.match(value.stdout, /DEMO-5 1 in Ready of Demo\nDEMO-4 2 in Ready of Demo\nDEMO-1 3 in Ready of Demo/);
+  assert.equal((await f.run(['top', 'DEMO-1', 'DEMO-1'])).code, 2);
+});
+
+test('top fails with the actual positions when the read-back differs', async t => {
+  const f = await fixture(t);
+  f.state.ignoreReorder = true;
+  for (const json of [true, false]) {
+    const value = await f.run(['top', 'DEMO-1'], { json });
+    assert.equal(value.code, 1);
+    assert.match(value.stderr, /Ready of Demo does not start with DEMO-1: DEMO-1 at 2 of 2\./);
+  }
+  assert.deepEqual(readyKeys(f), ['DEMO-5', 'DEMO-1']);
+});
+
 test('top preserves requested order; bulk acceptance and moves report completed items on partial failure', async t => {
   const f = await fixture(t);
   await f.run(['top', 'DEMO-2', 'DEMO-1', 'DEMO-5']);
-  assert.deepEqual([...f.cards.values()].filter(card => card.state === '2-ready').sort((a, b) => a.order - b.order).map(card => card.key), ['DEMO-2', 'DEMO-1', 'DEMO-5']);
+  assert.deepEqual(readyKeys(f), ['DEMO-2', 'DEMO-1', 'DEMO-5']);
   const moved = await f.run(['move', 'humanReview', 'DEMO-2', 'MISSING', 'DEMO-1']);
   assert.equal(moved.code, 3); assert.equal(moved.data.answer.completed[0].key, 'DEMO-2');
   f.cards.get('DEMO-2').reviewProjection = reviewProjection();
   const accepted = await f.run(['accept', 'DEMO-2', 'DEMO-3']);
   assert.equal(accepted.code, 0); assert.equal(accepted.data.items.length, 2);
+});
+
+test('accept --batch submits the override batch with or without a card key (AGT-4801)', async t => {
+  const f = await fixture(t);
+  const file = path.join(f.home, 'items.json');
+  fs.writeFileSync(file, JSON.stringify([{ card: 'DEMO-4', project: 'Demo', reason: 'All review commands passed.',
+    reservation: 'The review projection shows no attempt.' }]));
+  for (const keys of [[], ['DEMO-4']]) {
+    f.requests.length = 0;
+    const output = await f.run(['accept', ...keys, '--batch', file, '--source', 'owner-chat']);
+    assert.equal(output.code, 0, output.stderr);
+    assert.equal(output.data.state, 'executed');
+    const posts = f.requests.filter(req => req.route === '/api/auth/operator-session/batches');
+    assert.equal(posts.length, 1);
+    assert.equal(posts[0].body.class, 'cards.accept-override');
+    assert.equal(posts[0].body.instructionSource, 'owner-chat');
+    assert.deepEqual(posts[0].body.items.map(item => [item.card, item.targetLane]), [['DEMO-4', '6-completed']]);
+    // The batch never takes the per-card acceptance path.
+    assert.ok(!f.requests.some(req => req.route.startsWith('/api/tasks/')));
+  }
+  assert.equal((await f.run(['accept'])).code, 2);
 });
 
 test('bulk create validates local references and cycles before any writes and reports partial create keys', async t => {
@@ -298,7 +383,8 @@ test('origin and token configuration support env, explicit file, and config-rela
   assert.equal((await f.run(['quota'], { config: true, env: { AGENT_STUDIO_API_TOKEN: f.token } })).code, 0);
   assert.equal((await f.run(['quota', '--config', config], { config: true })).code, 0);
   assert.equal(fs.readFileSync(f.tokenFile, 'utf8'), f.token);
-  assert.deepEqual(fs.readdirSync(f.home).sort(), ['connection.json', 'credential', 'prompt.md']);
+  assert.deepEqual(fs.readdirSync(f.home).sort(), ['.config', 'connection.json', 'credential', 'prompt.md']);
+  assert.deepEqual(fs.readdirSync(path.join(f.home, '.config', 'agent-studio')), ['studio-op.json']);
   const invalid = await f.run(['post', 'https://elsewhere.invalid/api/echo', '{}']);
   assert.equal(invalid.code, 2); assert.match(invalid.data.message, /API path/);
 });

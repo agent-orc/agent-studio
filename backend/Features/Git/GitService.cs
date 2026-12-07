@@ -820,6 +820,8 @@ public partial class GitService
         new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan StatusTtl = TimeSpan.FromSeconds(1);
 
+    internal int StatusCacheCount { get { lock (_statusCacheLock) return _statusCache.Count; } }
+
     internal void InvalidateStatusCache()
     {
         lock (_statusCacheLock) _statusCache.Clear();
@@ -844,12 +846,21 @@ public partial class GitService
     // run-git viewer instant on re-open. Keys include the resolved
     // toplevel so two projects with overlapping SHAs (rare but possible
     // with shared subtrees) cannot collide.
+    // AGT-4744: the entries are whole diffs and file contents, so the count
+    // alone did not bound the memory: 512 large diffs could pin gigabytes.
+    // The cache also holds an estimated byte budget, and an answer larger
+    // than one entry's share is returned without being kept.
     private const int ShaRangeCacheLimit = 512;
+    internal const long ShaRangeCacheBudgetBytes = 64L * 1024 * 1024;
+    internal const long ShaRangeEntryMaxBytes = 8L * 1024 * 1024;
     private readonly object _shaRangeLock = new();
     private readonly LinkedList<string> _shaRangeOrder = new();
-    private readonly Dictionary<string, (LinkedListNode<string> Node, object Value)> _shaRangeCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (LinkedListNode<string> Node, object Value, long Bytes)> _shaRangeCache = new(StringComparer.Ordinal);
+    private long _shaRangeBytes;
 
-    private bool TryGetShaRangeCached<T>(string key, out T value) where T : class
+    internal long ShaRangeCachedBytes { get { lock (_shaRangeLock) return _shaRangeBytes; } }
+
+    internal bool TryGetShaRangeCached<T>(string key, out T value) where T : class
     {
         lock (_shaRangeLock)
         {
@@ -865,24 +876,37 @@ public partial class GitService
         return false;
     }
 
-    private void StoreShaRangeCached(string key, object value)
+    internal void StoreShaRangeCached(string key, object value)
     {
+        var bytes = EstimatedCacheBytes(value);
         lock (_shaRangeLock)
         {
-            if (_shaRangeCache.TryGetValue(key, out var existing))
+            if (_shaRangeCache.Remove(key, out var existing))
             {
                 _shaRangeOrder.Remove(existing.Node);
-                _shaRangeCache.Remove(key);
+                _shaRangeBytes -= existing.Bytes;
             }
+            if (bytes > ShaRangeEntryMaxBytes) return;
             var node = _shaRangeOrder.AddLast(key);
-            _shaRangeCache[key] = (node, value);
-            while (_shaRangeCache.Count > ShaRangeCacheLimit && _shaRangeOrder.First is { } first)
+            _shaRangeCache[key] = (node, value, bytes);
+            _shaRangeBytes += bytes;
+            while ((_shaRangeCache.Count > ShaRangeCacheLimit || _shaRangeBytes > ShaRangeCacheBudgetBytes)
+                   && _shaRangeOrder.First is { } first)
             {
                 _shaRangeOrder.RemoveFirst();
-                _shaRangeCache.Remove(first.Value);
+                if (_shaRangeCache.Remove(first.Value, out var evicted)) _shaRangeBytes -= evicted.Bytes;
             }
         }
     }
+
+    /// <summary>Retained size estimate: UTF-16 text, or a per-item allowance for lists of commits and files.</summary>
+    internal static long EstimatedCacheBytes(object value) => value switch
+    {
+        string text => 32 + 2L * text.Length,
+        System.Collections.ICollection items => 64 + 256L * items.Count,
+        WikiDocGitInfo info => 64 + 256L * info.Commits.Count,
+        _ => 1024,
+    };
 
     // ---- HEAD-keyed git memoization (AGT-2013, shared primitive with AGT-2007) ----
     //
@@ -2534,7 +2558,16 @@ public partial class GitService
             if (loc.Root == null)
                 return new GitStatusResult(false, null, 0, 0, 0, [], $"Not a git repository: {loc.Configured}");
             var fresh = ReadStatusAtRoot(loc.Root, loc.IsWorktree);
-            lock (_statusCacheLock) _statusCache[cacheKey] = (DateTime.UtcNow, fresh);
+            lock (_statusCacheLock)
+            {
+                // AGT-4744: an expired answer is never served again, so it
+                // must not stay resident for every card ever opened.
+                var now = DateTime.UtcNow;
+                foreach (var expired in _statusCache.Where(entry => now - entry.Value.At >= StatusTtl)
+                             .Select(entry => entry.Key).ToList())
+                    _statusCache.Remove(expired);
+                _statusCache[cacheKey] = (now, fresh);
+            }
             return fresh;
         }
 

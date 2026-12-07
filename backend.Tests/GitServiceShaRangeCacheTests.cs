@@ -123,6 +123,59 @@ public class GitServiceShaRangeCacheTests : IDisposable
         Assert.Null(result.Error);
     }
 
+    [Fact]
+    public void ShaRangeCache_HoldsItsByteBudget_AndEvictsTheOldestAnswersFirst()
+    {
+        // AGT-4744: the 512-entry count alone let large diffs pin gigabytes.
+        var git = BuildGitService(("Repo", _tempDir));
+        var chars = (int)(GitService.ShaRangeEntryMaxBytes / 2 / 2);
+        var stored = Enumerable.Range(0, 40).Select(index => $"diff|{index}").ToList();
+
+        foreach (var key in stored) git.StoreShaRangeCached(key, new string('d', chars));
+
+        Assert.InRange(git.ShaRangeCachedBytes, 1, GitService.ShaRangeCacheBudgetBytes);
+        Assert.False(git.TryGetShaRangeCached<string>(stored[0], out _));
+        Assert.True(git.TryGetShaRangeCached<string>(stored[^1], out var newest));
+        Assert.Equal(chars, newest.Length);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void GetDiffInShaRange_ReturnsButDoesNotRetainADiffLargerThanOneEntryShare()
+    {
+        var (repoRoot, baseSha, _) = BuildTwoCommitRepo();
+        var line = new string('x', 99) + "\n";
+        WriteFile(repoRoot, "generated.txt", string.Concat(Enumerable.Repeat(line, 60_000)));
+        RunGit(repoRoot, "add -A");
+        RunGit(repoRoot, "commit -q -m generated");
+        var headSha = CurrentSha(repoRoot);
+        var git = BuildGitService(("Repo", repoRoot));
+
+        var first = git.GetDiffInShaRange("any-job-id", repoRoot, baseSha, headSha, path: null);
+        var second = git.GetDiffInShaRange("any-job-id", repoRoot, baseSha, headSha, path: null);
+
+        Assert.True(GitService.EstimatedCacheBytes(first) > GitService.ShaRangeEntryMaxBytes);
+        Assert.Equal(first, second);
+        Assert.False(ReferenceEquals(first, second), "An oversized diff must be read again, not kept.");
+        Assert.Equal(0, git.ShaRangeCachedBytes);
+    }
+
+    [Fact]
+    [Trait("Category", "MachineBound")]
+    public void GetStatus_DropsExpiredAnswersInsteadOfKeepingOnePerCardEverOpened()
+    {
+        var (repoRoot, _, _) = BuildTwoCommitRepo();
+        SeedJob(repoRoot, "second-job-id");
+        var git = BuildGitService(("Repo", repoRoot));
+
+        Assert.True(git.GetStatus("any-job-id", repoRoot, preferRunLocation: true).IsRepo);
+        Assert.Equal(1, git.StatusCacheCount);
+        Thread.Sleep(TimeSpan.FromSeconds(1.1));
+        Assert.True(git.GetStatus("second-job-id", repoRoot, preferRunLocation: true).IsRepo);
+
+        Assert.Equal(1, git.StatusCacheCount);
+    }
+
     private (string repoRoot, string baseSha, string headSha) BuildTwoCommitRepo(
         params string[] extraFilesInSecondCommit)
     {

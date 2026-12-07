@@ -114,6 +114,82 @@ public sealed class PostMergeRunIntegrationTests : IDisposable
     [Trait("Category", "MachineBound")]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task A_fresh_run_request_measures_a_tip_that_already_has_a_receipt(bool requested)
+    {
+        // AGT-4760: the red window advanced LastWindowTipSha to the tip, so only a request runs it again.
+        Directory.CreateDirectory(_root);
+        var seed = Path.Combine(_root, "seed");
+        var checkout = Path.Combine(_root, "checkout");
+        await Git(_root, "init", "--quiet", "-b", "develop", seed);
+        await Git(seed, "config", "user.name", "Test");
+        await Git(seed, "config", "user.email", "test@example.invalid");
+        Directory.CreateDirectory(Path.Combine(seed, ".agent-studio"));
+        File.WriteAllText(Path.Combine(seed, ".agent-studio", "project.yml"), """
+            schemaVersion: 1
+            stack: [custom]
+            toolVersions:
+            commands:
+              prepare: .agent-studio/prepare
+              build:
+                - "true"
+              test:
+                - "sh suite.sh"
+              lint:
+            testSuites:
+              - id: routine
+                category: routine
+                expectedDurationSeconds: 5
+                command: "sh suite.sh"
+            cachePaths:
+            capabilities: [git]
+            """);
+        var prepare = Path.Combine(seed, ".agent-studio", "prepare");
+        File.WriteAllText(prepare, "#!/bin/sh\ntrue\n");
+        if (!OperatingSystem.IsWindows())
+            File.SetUnixFileMode(prepare, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        File.WriteAllText(Path.Combine(seed, "suite.sh"), "#!/bin/sh\necho attempt >> attempts\nexit 0\n");
+        await Git(seed, "add", ".");
+        await Git(seed, "commit", "--quiet", "-m", "base");
+        var green = (await Git(seed, "rev-parse", "HEAD")).Trim();
+        File.WriteAllText(Path.Combine(seed, "feature.txt"), "merged");
+        await Git(seed, "add", ".");
+        await Git(seed, "commit", "--quiet", "-m", "Integrate feature");
+        var tip = (await Git(seed, "rev-parse", "HEAD")).Trim();
+        await Git(_root, "clone", "--quiet", "--branch", "develop", seed, checkout);
+        var receipts = new List<PostMergeRunRecord>();
+        using var http = new HttpClient(new Handler(async request =>
+        {
+            if (request.Method == HttpMethod.Get)
+                return Json(PostMergeProjectState.Empty("PROJ-002") with
+                {
+                    LastGreenSha = green, LastWindowTipSha = tip,
+                    FreshRun = requested ? new PostMergeFreshRunRequest(tip, Now, "owner", "Environment fault") : null,
+                });
+            if (request.RequestUri!.AbsolutePath.EndsWith("/runs", StringComparison.Ordinal))
+                receipts.Add((await request.Content!.ReadFromJsonAsync<PostMergeRunRecord>())!);
+            return new HttpResponseMessage(HttpStatusCode.OK);
+        })) { BaseAddress = new Uri("http://test/") };
+        var options = new PostMergeRunOptions("demo", checkout, "http://test/", "develop", "origin", "unused",
+            "window", 5, TimeSpan.FromMinutes(30), 8, [], false);
+        var output = new StringWriter();
+        var exit = await new PostMergeRunCommand(options, output, new FixedClock(), http, () => new(0.1, 0))
+            .ExecuteAsync(CancellationToken.None);
+
+        Assert.True(exit == 0, output.ToString());
+        if (!requested)
+        {
+            Assert.Empty(receipts);
+            return;
+        }
+        Assert.True(receipts.Select(receipt => receipt.Status).SequenceEqual(["running", "green"]), output.ToString());
+        Assert.Equal(tip, receipts[^1].TipSha);
+        Assert.Equal(green, receipts[^1].WindowFromSha);
+    }
+
+    [Theory]
+    [Trait("Category", "MachineBound")]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task DocsOnlyWindowRepeatsRunnerFailureAndNeverBlamesTheDocsMerge(bool recovers)
     {
         Directory.CreateDirectory(_root);

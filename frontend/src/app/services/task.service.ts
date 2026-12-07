@@ -1017,6 +1017,19 @@ export class TaskService {
     ).pipe(this.afterMutation(jobId, watchPath, targetState));
   }
 
+  /**
+   * AGT-4743: the Owner confirms an operator's archive request. The card's
+   * delivery is not integrated, so this is an archive override with a reason;
+   * the server refuses it to anyone without project.cards.override.
+   */
+  archiveWithOverride(jobId: string, reason: string, watchPath?: string) {
+    return this.http.post(
+      `${this.taskV1Url(jobId)}/move`,
+      { targetState: TaskState.Archive, archiveOverride: true, reason },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath, TaskState.Archive));
+  }
+
   reviewContentAgainstCurrentBrief(jobId: string, watchPath?: string) {
     return this.http.post<{ reviewAttemptId: string; briefVersion: string }>(
       `${this.taskV1Url(jobId)}/content-review`, {}, this.withWatchPath(watchPath),

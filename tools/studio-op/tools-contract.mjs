@@ -20,10 +20,12 @@ const files = [
   'tools/studio-op/test/accept-policy.test.mjs',
   'tools/studio-op/test/credential.test.mjs',
   'tools/studio-op/test/working-set.test.mjs',
+  'tools/studio-op/test/queue.test.mjs',
   'tools/studio-op/test/watch-policy.test.mjs',
   'tools/studio-op/test/cli.test.mjs',
   'tools/studio-op/test/login.test.mjs',
   'tools/studio-op/test/qr.test.mjs',
+  'tools/studio-op/test/studio.test.mjs',
 ];
 const options = ['--test', '--test-concurrency=1', '--test-timeout=60000'];
 const testPaths = files.map(file => '../' + file);
