@@ -1521,6 +1521,9 @@ public sealed class AccessSecurityMiddleware
             if (HttpMethods.IsPost(method) && path.EndsWith("/reclaim", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
             if (HttpMethods.IsPost(method) && path.EndsWith("/report", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
             if (HttpMethods.IsPost(method) && path.EndsWith("/cleanup", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
+            // AGT-4753: verification receipts; reading them claims nothing, writing them settles results.
+            if (HttpMethods.IsPost(method) && path.EndsWith("/verify-receipts/lookup", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Claim;
+            if (HttpMethods.IsPost(method) && path.EndsWith("/verify-receipts", StringComparison.OrdinalIgnoreCase)) return RunnerScopes.Completion;
         }
         // AGT-3400 S4: shadow review package attempts.
         if (path.StartsWith("/api/v1/review-packages/attempts/", StringComparison.OrdinalIgnoreCase))

@@ -127,6 +127,8 @@ public sealed class HostRouteClassificationTests : IDisposable
         new("POST", "/api/v1/reviews/attempts/{}/lease/renew", Monolith.RunnerScope),
         new("POST", "/api/v1/reviews/attempts/{}/reclaim", Monolith.RunnerScope),
         new("POST", "/api/v1/reviews/attempts/{}/report", Monolith.RunnerScope),
+        new("POST", "/api/v1/reviews/attempts/{}/verify-receipts", Monolith.RunnerScope),
+        new("POST", "/api/v1/reviews/attempts/{}/verify-receipts/lookup", Monolith.RunnerScope),
         new("GET", "/api/v1/runner/tasks/{}/attachments/{}", Monolith.TaskServerOnly),
         new("PUT", "/api/v1/runners/{}", Monolith.RunnerScope),
         new("PUT", "/api/v1/runners/{}/capabilities", Monolith.RunnerScope),

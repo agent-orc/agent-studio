@@ -100,6 +100,7 @@ public static class EndpointMapping
         if (mapsLocalV1)
         {
             app.MapV1ReviewPlaneEndpoints();
+            app.MapReviewVerifyReceiptEndpoints();
             app.MapCombinedOneShotJobEndpoints();
             app.MapReviewPackagePlaneEndpoints();
             app.MapMonolithOrchestrationEndpoints();

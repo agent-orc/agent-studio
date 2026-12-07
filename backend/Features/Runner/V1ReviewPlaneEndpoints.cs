@@ -3972,7 +3972,7 @@ public static class V1ReviewPlaneEndpoints
             review.AuthorityEpoch);
     }
 
-    private static bool TryValidateLease(
+    internal static bool TryValidateLease(
         AttemptAuthorityService authority,
         string attemptId,
         string executorId,
@@ -4496,7 +4496,7 @@ public static class V1ReviewPlaneEndpoints
         return routes.Distinct().ToArray();
     }
 
-    private static bool RunnerMatches(HttpContext context, string runnerId)
+    internal static bool RunnerMatches(HttpContext context, string runnerId)
         => context.Items[AccessSecurityMiddleware.RunnerPrincipalItem] is not RunnerPrincipal principal
            || string.Equals(principal.RunnerId, runnerId, StringComparison.Ordinal);
 
