@@ -13,6 +13,7 @@ export class GridCellDirective<T = unknown> {
   readonly appGridCellOf = input<readonly T[] | undefined>(undefined);
   readonly template = inject<TemplateRef<{ $implicit: T }>>(TemplateRef);
 
+  // oxlint-disable-next-line no-unused-vars -- Oxlint does not count the type predicate as a use of `context`
   static ngTemplateContextGuard<T>(_directive: GridCellDirective<T>, context: unknown): context is { $implicit: T } {
     return true;
   }
