@@ -11,7 +11,7 @@ public sealed record IntegrationBackendGuardEvidence(
 internal static class IntegrationBackendGuardCheck
 {
     internal const string ConfigKey = "Pipeline:FastIntegrationBackendGuards";
-    private const string Project = "backend.Tests/OrchestratorApi.Tests.csproj";
+    internal const string Project = "backend.Tests/OrchestratorApi.Tests.csproj";
     private const string CliClass = "AgentStudio.Tests.CliInvocationCentralizationGuardTests";
     private const string WikiClass = "AgentStudio.Tests.WikiPathCentralizationGuardTests";
     internal const string Filter = "(Category!=MachineBound)&(FullyQualifiedName~" + CliClass
@@ -82,9 +82,14 @@ internal static class IntegrationBackendGuardCheck
 
     // The marker shares the worker's existing warm-worktree lease and lifetime.
     // Consume before any preparation or command can change the ignored build outputs.
-    private static string MarkerPath(string workspace) => Path.Combine(workspace, "backend.Tests", "bin", "integration-build.json");
-    private static bool HasAssembly(string workspace) => File.Exists(Path.Combine(workspace, "backend.Tests",
-        "bin", "Debug", "net10.0", "OrchestratorApi.Tests.dll"));
+    // Both paths follow Project, so moving the guard classes to another test
+    // project (scripts/split-backend-tests.py, AGT-4750) only changes Project.
+    internal static string MarkerPath(string workspace) => Path.Combine(OutputFolder(workspace), "integration-build.json");
+    internal static string AssemblyPath(string workspace) => Path.Combine(OutputFolder(workspace),
+        "Debug", "net10.0", Path.GetFileNameWithoutExtension(Project) + ".dll");
+    private static bool HasAssembly(string workspace) => File.Exists(AssemblyPath(workspace));
+    private static string OutputFolder(string workspace)
+        => Path.Combine(workspace, Path.GetDirectoryName(Project)!, "bin");
 
     internal sealed record BuildArtifact(string Tree, string ToolchainIdentity, IReadOnlyList<string> Commands);
 

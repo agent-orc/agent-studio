@@ -99,7 +99,7 @@ public sealed record GeneratedTestProjectMap
         var references = projects.ToDictionary(
             project => project,
             project => (IReadOnlyList<GeneratedProjectReference>)TestSelectionPlanner
-                .ProjectReferenceEntries(Path.Combine(repositoryPath, project))
+                .ProjectReferenceEntries(Path.Combine(repositoryPath, project), repositoryPath)
                 .Select(entry => new GeneratedProjectReference(
                     Normalize(Path.GetRelativePath(repositoryPath, entry.Path)), entry.ProcessLevel))
                 .Where(entry => known.Contains(entry.Project))

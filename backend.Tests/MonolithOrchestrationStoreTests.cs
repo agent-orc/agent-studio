@@ -210,6 +210,14 @@ public sealed class MonolithOrchestrationStoreTests
                 $"orchestration-application-recovery-pass applying=3 oldestAgeSeconds=1980 waitingRun={runs[0].RunId}",
                 Assert.Single(logger.Passes));
 
+            // The other two deliveries finish in real time. The fake clock must not
+            // reach the budget before they do: advancing it expires every open wait.
+            using (var settled = new CancellationTokenSource(deadline))
+            {
+                while (runs[1..].Any(run => recovered.Get(run.RunId)?.Status != "completed"))
+                    await Task.Delay(TimeSpan.FromMilliseconds(10), settled.Token);
+            }
+
             _time.Advance(MonolithOrchestrationStore.IntegrationWaitBudget);
             await pass.WaitAsync(deadline);
 

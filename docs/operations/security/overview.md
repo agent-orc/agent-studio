@@ -1855,7 +1855,10 @@ Dossier's guardrails in code:
   variable, no command-line option and no fallback between files; the retired
   `AGENT_STUDIO_API_TOKEN`, any token-shaped environment value and any
   token-shaped argument are refused before a request leaves. A token travels
-  only over HTTPS or to a loopback address.
+  only over HTTPS or to a loopback address (exactly `localhost`, `::1` or an
+  IPv4 address in 127.0.0.0/8), and only to the origin it belongs to: the
+  config `url`, or the origin `studio-op login` recorded beside the session.
+  `--url` and `STUDIO_OP_URL` cannot move it (`origin-mismatch`).
 - Every line it writes passes through redaction of the loaded token, every
   Studio-issued token shape and bearer header values, so an answer that echoes
   a credential is not printed. Prompt, title and log text holding a

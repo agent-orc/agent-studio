@@ -350,13 +350,17 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   task `results/` is optional. `workbench.json` names the source card in
   `sourceTaskKeys` and remains `status=decision-pending` until sight review.
   The published document, not `status.md`, is the promotion source.
-- New concept Dossiers use the embedded Article document v2 template at
-  `docs/app/templates/article-document-v2.html`. It keeps the house-style rules
-  for calm noun headings, factual copy, bounded reading width, theme variables,
-  and inline SVG diagrams, and includes a bounded append-only Implementation
-  section. The concept prompt retains
-  `docs/operations/haertung-verteilte-ausfuehrung/index.html` only as a
-  compatibility fallback when the canonical template is absent.
+- New concept Dossiers use the embedded Dossier document style v3 at
+  `docs/app/templates/article-document-v3.html`, with the complete example
+  page `docs/app/templates/article-document-v3-example.html` (AGT-4770): a
+  royal blue header band with the finding as headline, key figures and a jump
+  bar, alternating sections, categorical colours, stacked bars, matrix
+  tables, inline SVG diagrams, `light-dark()` theme variables, system fonts,
+  and a bounded append-only Implementation section. A concept card that
+  revises an existing Dossier moves it to v3; an implementation-log update
+  does not restyle. The concept prompt keeps the v2 template and
+  `docs/operations/haertung-verteilte-ausfuehrung/index.html` only as
+  compatibility fallbacks when v3 is absent.
 - Claims about visible product surfaces require full-bleed screenshot evidence.
   Each figure states the fact it proves, dates and labels the provenance of
   every capture, uses no more than one accented annotation per finding, and

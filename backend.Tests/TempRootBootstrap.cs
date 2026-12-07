@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Runtime.CompilerServices;
 using AgentStudio.TaskServer.Contracts;
 using AgentStudio.TestSupport;
 
@@ -19,7 +18,7 @@ namespace AgentStudio.Tests;
 /// </summary>
 internal static class TempRootBootstrap
 {
-    [ModuleInitializer]
+    /// <summary>Called by <see cref="BackendTestModule"/>, the module initializer of every backend test assembly.</summary>
     internal static void RedirectTempRoot()
     {
         TestTempRoot.Redirect();

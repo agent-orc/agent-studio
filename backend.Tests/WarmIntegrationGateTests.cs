@@ -32,7 +32,7 @@ public sealed class WarmIntegrationGateTests
             Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
             await Git(root, ["clone", "--bare", source, cache]);
             var warmPath = BuildTestGateRunner.WarmWorkspacePath(cache + ".integration.git");
-            var marker = Path.Combine(warmPath, "backend.Tests", "bin", "integration-build.json");
+            var marker = IntegrationBackendGuardCheck.MarkerPath(warmPath);
             for (var cycle = 0; cycle < 2; cycle++)
             {
                 if (cycle == 1)
@@ -74,7 +74,7 @@ public sealed class WarmIntegrationGateTests
                     await File.WriteAllTextAsync(Path.Combine(warmPath, "stale.txt"), "untracked residue");
                     if (markerState == "unreadable")
                     {
-                        var assembly = Path.Combine(Path.GetDirectoryName(marker)!, "Debug", "net10.0", "OrchestratorApi.Tests.dll");
+                        var assembly = IntegrationBackendGuardCheck.AssemblyPath(warmPath);
                         Directory.CreateDirectory(Path.GetDirectoryName(assembly)!);
                         await File.WriteAllTextAsync(assembly, "");
                         File.CreateSymbolicLink(marker, marker);

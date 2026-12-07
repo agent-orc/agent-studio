@@ -39,7 +39,7 @@ export function card(key, overrides = {}) {
  * Starts the fake. `cards` maps a card key to { card, projection }. Returns
  * helpers to push decision events to open streams and to inspect requests.
  */
-export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {}) {
+export async function startFakeStudio({ cards = {}, preflightBlockers = [], dispatch = null } = {}) {
   const requests = [];
   const streams = new Set();
   const events = [];
@@ -127,6 +127,27 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
           acquiredAt: '2026-11-05T10:00:00Z' }] });
     if (method === 'GET' && path === '/api/operator/capacity')
       return send(200, { quota: [], activeFallbacks: [], waitingCards: [], modelRoutingPins: [] });
+    // AGT-4780: the dispatch scenario behind queue, claims and why without a key.
+    if (dispatch && method === 'GET' && path === '/api/tasks/ready-queue') {
+      const project = url.searchParams.get('project');
+      return send(200, { cards: dispatch.ready.filter(item => !project || item.project === project)
+        .map((item, index) => ({ position: index + 1, projectPosition: index + 1, ...item })) });
+    }
+    if (dispatch && method === 'GET' && path === '/api/operator/coding-capacity') return send(200, dispatch.capacity);
+    if (dispatch && method === 'GET' && path === '/api/operator/claim-decisions') {
+      if (!dispatch.decisions) return send(404, { error: 'not-found' });
+      const same = (left, right) => String(left ?? '').toLowerCase() === String(right ?? '').toLowerCase();
+      const runner = url.searchParams.get('runner');
+      const key = url.searchParams.get('card');
+      const since = url.searchParams.get('sinceSeconds');
+      const from = since === null ? null : Date.parse(dispatch.now) - Number(since) * 1000;
+      const decisions = dispatch.decisions
+        .filter(item => from === null || Date.parse(item.lastAtUtc) >= from)
+        .filter(item => !runner || (!item.runnerName && !item.runnerId) || same(item.runnerName, runner) || same(item.runnerId, runner))
+        .filter(item => !key || same(item.taskKey, key) || (item.causes ?? []).some(cause => same(cause.taskKey, key)))
+        .sort((left, right) => Date.parse(left.lastAtUtc) - Date.parse(right.lastAtUtc));
+      return send(200, { observedAtUtc: dispatch.now, retentionMinutes: 60, capacityPerRunner: 500, truncated: false, decisions });
+    }
     if (method === 'GET' && path === '/api/security/posture')
       return send(200, { generatedAt: '2026-11-09T12:00:00Z',
         summary: { total: 2, critical: 1, high: 0, medium: 1, low: 0, info: 0, actionSoon: 1 },
