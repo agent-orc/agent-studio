@@ -287,7 +287,6 @@ internal sealed class DurableReviewProcess
         => slot.ProcessId is not null
            || File.Exists(Path.Combine(slot.WorkerDirectory, "review-worker.json"));
 
-    /// <summary>Removes a dead worker's spec, identity and checkpoint before a fresh run.</summary>
     /// <summary>
     /// AGT-4753: the verification receipts the daemon looked up for this
     /// launch. The worker holds no Task Server credential, so the daemon hands
@@ -320,6 +319,11 @@ internal sealed class DurableReviewProcess
         }
     }
 
+    /// <summary>
+    /// Removes a dead worker's spec, identity, checkpoint and receipt offer
+    /// before a fresh run. Callers clear before the launch step, which writes
+    /// a new offer immediately before it starts the worker.
+    /// </summary>
     internal static void ClearWorkerFiles(string workerDirectory)
     {
         foreach (var name in new[] { "review-spec.json", "review-worker.json", "review-progress.json", OfferedReceiptsFileName })
