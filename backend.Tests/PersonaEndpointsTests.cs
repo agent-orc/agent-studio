@@ -1807,6 +1807,10 @@ public sealed class PersonaEndpointsTests : IDisposable
             {
                 services.RemoveAll<TimeProvider>();
                 services.AddSingleton<TimeProvider>(_clock);
+                // Post-merge runs default to the process-wide local state root, where a
+                // sibling test's red runs for the same project id would become findings.
+                services.RemoveAll<PostMergeRunStore>();
+                services.AddSingleton(new PostMergeRunStore(Path.Combine(_workspace + "-state", "post-merge")));
                 if (taskServer is not null)
                     services.AddHttpClient(TaskServerPlaneProxy.ModelCallLedgerClientName).ConfigurePrimaryHttpMessageHandler(taskServer);
                 if (hostInventory is not null)
@@ -1827,5 +1831,6 @@ public sealed class PersonaEndpointsTests : IDisposable
     {
         if (Directory.Exists(_workspace)) Directory.Delete(_workspace, true);
         if (Directory.Exists(_workspace + "-keys")) Directory.Delete(_workspace + "-keys", true);
+        if (Directory.Exists(_workspace + "-state")) Directory.Delete(_workspace + "-state", true);
     }
 }

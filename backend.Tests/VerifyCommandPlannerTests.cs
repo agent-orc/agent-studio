@@ -642,7 +642,7 @@ public sealed class VerifyCommandPlannerTests : IDisposable
         Assert.Contains(review.Commands, command => command.Aspect == "build-tests"
             && command.Arguments.Contains(release.Command));
         Assert.Contains(plan.Commands, c =>
-            c.Kind == VerifyCommandKind.Test && c.Command.Contains("OrchestratorApi.Tests.csproj", StringComparison.Ordinal));
+            c.Kind == VerifyCommandKind.Test && c.Command.Contains("dotnet test backend.Tests/", StringComparison.Ordinal));
         // frontend/package.json declares build/test/lint scripts.
         Assert.Contains(plan.Commands, c =>
             c.Kind == VerifyCommandKind.Build && c.Command == "bash scripts/npm-frontend.sh run build");

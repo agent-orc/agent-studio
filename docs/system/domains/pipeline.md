@@ -3304,7 +3304,10 @@ comparison before Quality Studio's verdict contract can decide a review.
   strategy. Without that map, with `affected`,
   the plan builds `folderToTestProjects` at plan time from the `.csproj`
   `ProjectReference` graph (every project directory maps to the test projects
-  whose transitive closure contains it, process-level references included) and
+  whose transitive closure contains it, process-level references included;
+  references declared in a `Directory.Build.props` or `.targets` above a
+  project count for it, as the split backend test projects share theirs,
+  AGT-4750) and
   maps a Node package directory to the routine `testSuites` named after it
   (`frontend/` to `frontend-unit`). The audit records the map's
   `projectMapDigest`, and the digest joins the selection digest. A configured
