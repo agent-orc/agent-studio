@@ -800,20 +800,17 @@ public sealed partial class MergeIntoDevelopRunner
                 && result.Outcome == MergeIntoIntegrationOutcome.MergedAfterRebase
                 && result.RebasedCommits.Count > 0
                 && _taskMutations is not null
-                && !_taskMutations.RecordMechanicalRebaseOnFolder(
-                    jobFolderPath,
-                    result.RebasedCommits,
-                    seedEmptyChainFor: reviewSubject))
+                && await PersistMechanicalRebaseAttributionAsync(
+                    jobId, jobFolderPath, result.RebasedCommits, reviewSubject).ConfigureAwait(false)
+                    is { Write.Persisted: false } refused)
             {
                 var rollback = string.IsNullOrWhiteSpace(result.PreviousIntegrationSha)
                     ? null
                     : _git.ResetIntegrationBranch(repoRoot, branch, result.PreviousIntegrationSha);
-                var detail = rollback?.Success == true
-                    ? $"Mechanical rebase attribution could not be persisted; {branch} was rolled back and nothing was pushed."
-                    : $"Mechanical rebase attribution could not be persisted and rollback failed ({rollback?.Error ?? "missing rollback anchor"}); manual repair is required.";
                 result = MergeIntoIntegrationResult.Failed(
                     AcceptedIntegrationFailureCodes.RebaseAttributionFailed,
-                    detail);
+                    RebaseAttributionFailure(refused.Write, refused.Attempts,
+                        $"{branch} was rolled back and nothing was pushed", rollback));
             }
             if (pushBranch is null && result.Outcome.IsSuccessfulIntegration() && !noOpIntegration)
             {
@@ -1406,6 +1403,8 @@ public sealed partial class MergeIntoDevelopRunner
             || result.Outcome == MergeIntoIntegrationOutcome.BlockedFailingArea
             || result.FailureCode is AcceptedIntegrationFailureCodes.GitCredentialUnavailable
                 or AcceptedIntegrationFailureCodes.GitCommandTimeout
+            || result.FailureCode == AcceptedIntegrationFailureCodes.RebaseAttributionFailed
+                && RemoteDeliveryParkReason.ReplayableRebaseAttribution(result.Error) is not null
             || _failureInterventions is null
             || _taskScanner is null
             || _projectSettings is null)
@@ -1515,21 +1514,19 @@ public sealed partial class MergeIntoDevelopRunner
             && _taskMutations is not null)
         {
             attributionHandled = true;
-            if (!_taskMutations.RecordMechanicalRebaseOnFolder(
-                    jobFolderPath,
-                    developMerge.RebasedCommits,
-                    seedEmptyChainFor: ReviewSubjectStore.Read(jobFolderPath)))
+            var (write, attempts) = await PersistMechanicalRebaseAttributionAsync(
+                jobId, jobFolderPath, developMerge.RebasedCommits,
+                ReviewSubjectStore.Read(jobFolderPath)).ConfigureAwait(false);
+            if (!write.Persisted)
             {
                 var rollback = string.IsNullOrWhiteSpace(developMerge.PreviousIntegrationSha)
                     ? null
                     : _git.ResetIntegrationBranch(repoRoot, workBranch, developMerge.PreviousIntegrationSha);
-                var detail = rollback?.Success == true
-                    ? "Mechanical rebase attribution could not be persisted; develop was rolled back and main remained unchanged."
-                    : $"Mechanical rebase attribution could not be persisted and develop rollback failed ({rollback?.Error ?? "missing rollback anchor"}); manual repair is required.";
                 return new(
                     MergeIntoIntegrationResult.Failed(
                         AcceptedIntegrationFailureCodes.RebaseAttributionFailed,
-                        detail),
+                        RebaseAttributionFailure(write, attempts,
+                            "develop was rolled back and main remained unchanged", rollback)),
                     null,
                     preDevelopGate,
                     null,

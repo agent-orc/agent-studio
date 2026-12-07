@@ -1017,6 +1017,10 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
             isOperator && evaluation.MergeStep?.FailureCode == AcceptedIntegrationFailureCodes.GitCommandTimeout
                 ? $"Operator retried integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} "
                   + "after a Git command timeout, reusing review clearance."
+                : isOperator && evaluation.MergeStep?.FailureCode == AcceptedIntegrationFailureCodes.RebaseAttributionFailed
+                ? $"Operator retried integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} "
+                  + $"after [{AcceptedIntegrationFailureCodes.RebaseAttributionFailed}] "
+                  + $"{MergeIntoDevelopRunner.OneLine(evaluation.MergeStep?.Reason)}, reusing review clearance."
                 : evidenceReplay
                 ? $"Replaying the integration of {Short(deliverySha)} into {evaluation.IntegrationBranch} "
                   + "after inconclusive gate evidence, reusing the passed review."
@@ -1365,8 +1369,12 @@ public sealed class GateEnvironmentRetryService : AgentStudio.Runner.IAiOperator
            && blocker.BlockerType != GateFailureParkCategories.EnvironmentExhausted
            && !(gateEvidenceFailure && blocker.BlockerType == GateFailureParkCategories.Undecidable
                 && blocker.Cause == LaneChangeCauses.AcceptanceIntegrationFailed)
-           && !(failureCode == AcceptedIntegrationFailureCodes.GitCommandTimeout
-                && blocker.BlockerType == AcceptedIntegrationFailureCodes.GitCommandTimeout
+           && !(failureCode is AcceptedIntegrationFailureCodes.GitCommandTimeout
+                    or AcceptedIntegrationFailureCodes.RebaseAttributionFailed
+                && (blocker.BlockerType == failureCode
+                    // AGT-4802: parks from before the typed reason carry the code as their detail.
+                    || failureCode == AcceptedIntegrationFailureCodes.RebaseAttributionFailed
+                        && blocker.CauseDetail == failureCode)
                 && blocker.Cause is LaneChangeCauses.AcceptanceIntegrationFailed or LaneChangeCauses.ReviewVerdict);
 
     private static string EvaluationSubjectKey(GateEnvironmentRetryEvaluation evaluation)
