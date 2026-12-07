@@ -106,7 +106,7 @@ internal static partial class SteeringPolicy
 
 public sealed class SteeringScopeResolver(
     IConfiguration config, ProjectRegistry projects, ProjectSettingsService settings,
-    ProjectRepositoryVisibility visibility, GateRunLedger gateRuns, TimeProvider time)
+    ProjectRepositoryVisibility visibility, GateRunLedger gateRuns, TimeProvider time, SteeringEvidence evidence)
 {
     internal (SteeringBinding Scope, ProjectRecord Project)? Resolve(string workspaceId, PersonaCatalogueEntry entry)
     {
@@ -143,7 +143,7 @@ public sealed class SteeringScopeResolver(
             "verification-receipts" => new SteeringEvidenceCoverage(source,
                 receipts.Length > 0 ? "retained-green-receipts" : "missing",
                 receipts.Length, receipts.Length == 0 ? null : receipts.Max(receipt => receipt.RecordedAtUtc)),
-            _ => new SteeringEvidenceCoverage(source, "source-join-pending"),
+            _ => evidence.PreviewCoverage(project, source),
         }).ToArray();
     }
 

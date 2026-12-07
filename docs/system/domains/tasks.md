@@ -2340,8 +2340,11 @@ scheduling (PT-3) read these records.
   policy revisions and evidence coverage, or an `unavailableReason` with
   no scope or confirmation. Coverage counts revision-tagged stages from the
   latest seven UTC dates in the local gate ledger and retained green
-  verification receipts. Fleet operator case and Reliability engineer report
-  linkage remain pending in this slice.
+  verification receipts. It also counts `fleet.gates` and `fleet.guardian`
+  Fleet operator cases from the local case store (`retained-cases`) and
+  completed Reliability engineer reports that cite a watcher case of the
+  project (`retained-reports`). A Task Server case store reports
+  `linked-after-activation`; the Steering principal reads it.
   **Confirm Steering activation** sends the returned `confirmation` as
   `steeringConfirmation` to the existing `POST .../personas/steering/activate`.
   The server recalculates the binding before consuming the Owner's fresh,
@@ -2356,9 +2359,63 @@ scheduling (PT-3) read these records.
   Scoped observation and redacted findings require the live standing grant.
   Drafts and feedback require active status, current revisions, available
   allowance and approved build-data paths. The authorization is for ordinary
-  task APIs, with no T2 grant or generic operator session. Case-driven effects
-  and the reviewed diff boundary follow in the card slice.
+  task APIs, with no T2 grant or generic operator session.
   [Steering safety and activation](../../global-personas/index.html#steering-safety).
+- **Steering case-to-card path (AGT-4716, GP-D8 B).** `SteeringCaseSubscriber`
+  reconciles every workspace on start and every five minutes. Each evidence
+  read needs the Steering read grant for that source. A Fleet operator case
+  joins failing gate stages in a window from seven days before its
+  observation to one hour after it. The stage run must name the case subject
+  (card, batch or run) or the case host. A Reliability engineer report joins
+  failing stages of cards affected by the watcher cases it cites, in the seven
+  days before publication. Sources with the same project, area, stage and
+  failure class coalesce into one condition. A condition records the project,
+  stage, gate attempts (gate run IDs) and revision. It names each unknown
+  part: `stage`, `attempt`, `revision`, `peak-rss` or `stage-receipts`.
+  `SteeringCardPolicy` decides through `MonolithTransitionAdapter`:
+  - **Create.** The identity is complete, a retained green verification
+    receipt names the revert target, no other card of the project area is
+    open, the weekly draft-card allowance has room, and the live grant
+    admits the request at the current integration revision. The card is a
+    Ready coding card with the persona as author. It cites the case and
+    report IDs and states the hypothesis, allowed paths, seven-day baseline,
+    canary, GP-D9 B comparison window, stop criteria and revert target.
+  - **Steer.** New attempt evidence goes to a linked card through the
+    ordinary continuation, once per evidence digest. The card must be in
+    Backlog, Preparation, Ready, Progress, Failed pickup or Code not
+    complete, and the weekly update allowance must have room.
+  - **Coalesce.** A repeat already reached the card.
+  - **Hold.** Anything else is held and its reason recorded:
+    `identity-incomplete`, `revert-target-unknown`, `experiment-active`,
+    `experiment-closed`, `card-in-delivery`, an exhausted allowance or
+    `not-admitted`.
+
+  The Dispatcher sequences the card, and review, gates and integration keep
+  every per-run decision. The intent of each card or update is written to
+  `TaskRepository/.metadata/steering-cases/<workspaceId>.json` before its
+  effect. A restart or duplicate delivery then settles it by condition key
+  and operation ID, and the grant is checked again before any retry. A
+  revoked or paused grant stops reads and effects. The card's deterministic
+  ID and `steering-case:<workspaceId>/<conditionKey>` creation source are
+  reserved for the server path; an ordinary create with that source is
+  refused. The Owner-only
+  `GET /api/workspaces/{id}/personas/steering/cases` returns the ledger:
+  cards, updates and the latest decision per condition with sources and
+  unknowns.
+
+  `SteeringDiffPolicy` checks the rename-aware diff (`git diff -M`) of a
+  Steering delivery against its merge base. Remote run completion runs the
+  check before a review subject is minted. A refusal escalates the card with
+  `Steering scope refused: …` and the `steering:scope-refused` tag. The
+  merge runner checks again before every task-branch merge. A refusal there
+  records `steering-scope-refused` with nothing merged. Every changed and
+  deleted path, and both sides of a rename or copy, must be in both the
+  card's recorded paths and the live grant. An unreadable diff or a grant
+  that is no longer current also refuses. Script changes, deletions,
+  renames, type changes, binary files and removed declaration lines are
+  admitted as indirect effects and listed on the card timeline. The
+  acceptance rail holds every Steering card for a person, and the existing
+  isolated worktrees and mandatory verifications apply unchanged.
 - **One-off research cards.** In Team’s Persona catalogue, select **Run as
   research card** for an inactive built-in persona. The project picker
   (`GET .../personas/research-card-projects`) lists writable projects in the

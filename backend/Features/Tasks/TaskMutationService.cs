@@ -2523,6 +2523,12 @@ public partial class TaskMutationService
     internal string? CreateInstallationResearch(CreateTaskRequest req) =>
         CreateJob(req, initialReferences: null, authenticatedPersona: true);
 
+    /// <summary>GP-D8 B: the server-side Steering case path, after its scoped admission.</summary>
+    internal string? CreateSteeringCard(CreateTaskRequest req) =>
+        AgentStudio.Runner.MonolithTransitionAdapter.IsSteeringCard(req.CreationSource)
+            ? CreateJob(req, initialReferences: null, authenticatedPersona: true)
+            : null;
+
     internal string? CreatePostMergeTestRepair(string projectId, CreateTaskRequest req) =>
         CreateJob(req with
         {
@@ -2563,6 +2569,7 @@ public partial class TaskMutationService
         var entry = destination ?? ResolveCreationProject(req);
         if (entry == null) return null;
         if (!authenticatedPersona && (req.CreationSource?.Trim().StartsWith("installation-persona:", StringComparison.OrdinalIgnoreCase) == true
+            || AgentStudio.Runner.MonolithTransitionAdapter.IsSteeringCard(req.CreationSource?.Trim())
             || TimelineActors.IsPersona(req.CreatedBy))) return null;
         if (!AgentStudio.Dispatch.DispatchSourceMetadata.Valid(req)) return null;
 

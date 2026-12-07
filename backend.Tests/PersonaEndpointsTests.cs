@@ -1771,7 +1771,7 @@ public sealed partial class PersonaEndpointsTests : IDisposable
 
     private WebApplicationFactory<Program> BuildFactory(string creationSource = "human",
         Func<HttpMessageHandler>? taskServer = null, Func<HttpMessageHandler>? hostInventory = null,
-        string? maintenanceProject = null, bool bootstrapOwner = true)
+        string? maintenanceProject = null, bool bootstrapOwner = true, Action<IServiceCollection>? configureServices = null)
     {
         Directory.CreateDirectory(_workspace);
         var projectPath = Path.Combine(_workspace, "projects", "alpha");
@@ -1812,6 +1812,7 @@ public sealed partial class PersonaEndpointsTests : IDisposable
                 if (hostInventory is not null)
                     services.AddHttpClient(TaskServerPlaneProxy.ClientName, client =>
                         client.BaseAddress = new Uri("https://task-server.test")).ConfigurePrimaryHttpMessageHandler(hostInventory);
+                configureServices?.Invoke(services);
             });
         });
         if (!bootstrapOwner) return factory;

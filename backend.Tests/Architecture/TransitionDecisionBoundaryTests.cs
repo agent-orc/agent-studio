@@ -44,6 +44,8 @@ public sealed class TransitionDecisionBoundaryTests
         "DispatchPickupPolicy", "DispatchPlanPolicy", "DispatchConflictPolicy", "DispatchCompetitionPolicy", "DispatchRecutPolicy", "DispatchWavePolicy",
         // AGT-4656: red-develop repair priority in the integration lane.
         "IntegrationQueuePriorityPolicy",
+        // AGT-4716 (GP-D8 B): Steering case-to-card and authorized-diff rules.
+        "SteeringCardPolicy", "SteeringDiffPolicy",
     ];
 
     [Fact]

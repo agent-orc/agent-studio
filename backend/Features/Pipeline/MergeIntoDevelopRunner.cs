@@ -96,6 +96,7 @@ public sealed partial class MergeIntoDevelopRunner
         public RejectedPushReplayGate? Approval { get; set; }
     }
     private readonly AsyncLocal<bool> _holdsBatchReservation = new();
+    private readonly SteeringDeliveryScope? _steeringScope;
     private string? _integrationGateHolder;
 
     public MergeIntoDevelopRunner(
@@ -131,8 +132,10 @@ public sealed partial class MergeIntoDevelopRunner
         StartupRepairAdmission? startupRepairs = null,
         GateSlotUsageTracker? gateSlots = null,
         PullGateStore? pullGates = null,
-        GateCapacitySettings? gateCapacity = null)
+        GateCapacitySettings? gateCapacity = null,
+        SteeringDeliveryScope? steeringScope = null)
     {
+        _steeringScope = steeringScope;
         _startupRepairs = startupRepairs;
         _stackedGateSlots = gateSlots;
         _stackedPullGates = pullGates;
@@ -286,6 +289,11 @@ public sealed partial class MergeIntoDevelopRunner
                 ?? (string.IsNullOrWhiteSpace(watchPath) ? null : watchPath);
             await WaitForStartupAdmissionAsync(StartupAdmission.Integration, project, jobId, jobFolderPath,
                 reservationRepo, integrationBranch, ct).ConfigureAwait(false);
+            // GP-D8 B: a Steering card merges only a delivery inside its live grant.
+            if (_steeringScope is not null && !string.IsNullOrWhiteSpace(reservationRepo)
+                && _steeringScope.RefuseIntegration(jobId, jobFolderPath, watchPath, reservationRepo, integrationBranch,
+                    reviewedResultSha ?? ReviewSubjectStore.Read(jobFolderPath)?.ResultSha) is { } steeringRefusal)
+                return steeringRefusal;
             // Deliberately NOT the caller's token. Merge + gate + rollback form
             // one consistency boundary after acceptance is already durable.
             var mergeWait = System.Diagnostics.Stopwatch.StartNew();

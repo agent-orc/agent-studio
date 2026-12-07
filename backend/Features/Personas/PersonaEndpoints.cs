@@ -223,6 +223,17 @@ public static class PersonaEndpoints
                 Results.Ok(store.PreviewSteering(id, AccessSecurityEndpoints.RequireHuman(context, security)))))
             .RequirePermission(IamPermissions.WorkspaceAdminister);
 
+        // GP-D8 B: the case-to-card linkage, held decisions with their unknowns, and steering updates.
+        personas.MapGet("/steering/cases", (string id, HttpContext context, AccessSecurityStore security,
+            WorkspaceRegistry workspaces, SteeringCaseLedger ledger) => AccessSecurityEndpoints.Execute(() =>
+            {
+                security.RequirePersonaOwner(AccessSecurityEndpoints.RequireHuman(context, security));
+                return workspaces.Find(id) is null
+                    ? Results.NotFound(new { error = "workspace-not-found" })
+                    : Results.Ok(ledger.Read(id));
+            }))
+            .RequirePermission(IamPermissions.WorkspaceAdminister);
+
         personas.MapPost("/{personaId}/activate", (string id, string personaId, PersonaActivateRequest? request,
             HttpContext context, AccessSecurityStore security, PersonaActivationStore store) =>
             AccessSecurityEndpoints.Execute(() => Results.Ok(store.Activate(id, personaId, request ?? new PersonaActivateRequest(),
