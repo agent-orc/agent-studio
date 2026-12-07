@@ -96,6 +96,13 @@ public sealed record TaskCycleTime(
         new Dictionary<string, double>(StringComparer.Ordinal);
 }
 
+/// <summary>Build and test time of one remote review attempt, from its stored run-time breakdown.</summary>
+public sealed record ReviewGateTime(string AttemptId, DateTime StartedAt, double Seconds)
+{
+    public static ReviewGateTime From(RunTimeBreakdown review) => new(review.AttemptId, review.StartedAt,
+        review.Categories.GetValueOrDefault(RunTimeCategories.Build) + review.Categories.GetValueOrDefault(RunTimeCategories.Tests));
+}
+
 /// <summary>Outcome of analysing one task: either a row or the reason it was excluded.</summary>
 public sealed record TaskCycleAnalysis(TaskCycleTime? Row, string? ExclusionReason)
 {
@@ -171,7 +178,8 @@ public static class TaskCycleTimeAnalyzer
         PipelineExecutionRecord? pipeline,
         CycleTimeBackfillEntry? backfill = null,
         IReadOnlyList<FlowSegment>? gateEvidence = null,
-        IReadOnlyList<ReviewAttemptDto>? reviewAuthority = null)
+        IReadOnlyList<ReviewAttemptDto>? reviewAuthority = null,
+        IReadOnlyList<ReviewGateTime>? reviewGates = null)
     {
         if (RetiredContainerTask.IsRetired(task))
             return new TaskCycleAnalysis(null, TaskCycleAnalysis.ExcludedRetiredContainer);
@@ -349,7 +357,8 @@ public static class TaskCycleTimeAnalyzer
             }
             else if (interval.Lane == TaskStates.AutoReview)
             {
-                var split = SplitAutoReview(interval, postStepEvents, steps, integrationOutcomeEvents, integrationStarts, usedMergeSteps, gaps);
+                var split = SplitAutoReview(interval, postStepEvents, steps, integrationOutcomeEvents, integrationStarts, usedMergeSteps, gaps,
+                    reviewGates ?? []);
                 reviewWait += split.Wait;
                 reviewRun += split.Run;
                 testGate += split.TestGate;
@@ -490,7 +499,8 @@ public static class TaskCycleTimeAnalyzer
         List<TimelineEvent> outcomes,
         List<TimelineEvent> starts,
         HashSet<PipelineStepTiming> usedMergeSteps,
-        List<string> gaps)
+        List<string> gaps,
+        IReadOnlyList<ReviewGateTime> reviewGates)
     {
         var inWindowEvents = postStepEvents.Where(e => interval.Contains(e.Ts)).ToList();
         var inWindowSteps = steps.Where(s => interval.Contains(s.StartedAt)).ToList();
@@ -549,6 +559,10 @@ public static class TaskCycleTimeAnalyzer
                 .Where(s => s.StepId == PipelineCatalogue.BuildTestGateStepId)
                 .Sum(s => s.Seconds);
         }
+        // Remote reviews run build and tests inside the attempt, without a gate
+        // step: their stored run-time breakdown carries that time (AGT-4740).
+        if (gate <= 0)
+            gate = reviewGates.Where(g => interval.Contains(g.StartedAt)).Sum(g => g.Seconds);
 
         gate = Math.Min(gate, run);
         var integration = Math.Min(spans.Seconds, Math.Max(0, run - gate));

@@ -103,7 +103,7 @@ Tracker for the design-system convergence work. Each row is a **queueable task**
 | Stylelint `color-no-hex` on new SCSS                               | 🟢     | Already shipped; legacy files on a warning baseline                                          |
 | Stylelint `scale-unlimited/declaration-strict-value` for color    | 🟢     | Already shipped; same baseline                                                               |
 | Stylelint warning on common hardcoded spacing literals (`padding: 12px`, `gap: 8px`, ...) | 🟡 | Added in this PR as `warning` severity; promotion to `error` after baseline is shrunk |
-| ESLint warning on `style="..."` inline-style attributes in `*.html` templates | 🟡 | Added in this PR as `warning` severity; programmatic `[style.foo]=...` bindings are exempt |
+| Template-lint warning on `style="..."` inline-style attributes in `*.html` templates | 🟡 | Added in this PR as `warning` severity (ESLint until AGT-4754, now `scripts/lint/template-lint`); programmatic `[style.foo]=...` bindings are exempt |
 | Promote spacing warning to error                                   | ⚪     | After the per-family migrations shrink the baseline                                          |
 
 ## Phase 2 (not queued; intentionally deferred)

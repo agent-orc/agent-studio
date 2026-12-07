@@ -1,0 +1,46 @@
+@use '../cycle-time-run-time/run-time' as rt;
+
+:host {
+  @include rt.palette;
+
+  display: block;
+  min-width: 0;
+}
+
+@include rt.swatches;
+@include rt.table;
+@include rt.legend;
+
+.rts__row { margin-bottom: var(--studio-spacing-4); }
+
+.rts__label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--studio-spacing-1) var(--studio-spacing-3);
+  margin-bottom: var(--studio-spacing-1);
+  font-size: var(--studio-font-size-sm);
+  font-variant-numeric: tabular-nums;
+}
+.rts__label strong { color: var(--studio-fg-strong); font-weight: 650; }
+.rts__label span { color: var(--studio-fg-dim); }
+
+.rts__bar {
+  display: flex;
+  height: 18px;
+  gap: var(--studio-compat-space-4);
+  border-radius: var(--studio-compat-radius-9);
+  overflow: hidden;
+}
+
+.rts__segment { flex: 0 0 auto; min-width: 3px; }
+
+.rts__empty {
+  margin: 0;
+  font-size: var(--studio-font-size-sm);
+  color: var(--studio-fg-dim);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .rts__segment { transition: flex-basis var(--studio-compat-duration-13) ease; }
+}

@@ -104,6 +104,7 @@ public sealed class ProjectCycleTimeService
     private readonly AttemptAuthorityService? _attemptAuthority;
     private readonly Func<string, (IReadOnlyList<FlowSegment> Segments, bool Malformed)> _gateLogReader;
     private readonly Func<BatchGateStore, string, BatchGateCycleEvidence> _batchReader;
+    private readonly RunTimeStore? _runTime;
     private readonly ConcurrentDictionary<string, ((long Count, long Ticks) Stamp, BatchGateCycleEvidence Evidence)> _gateMemo = new();
 
     private readonly ConcurrentDictionary<string, TaskMemo> _taskMemo =
@@ -124,8 +125,10 @@ public sealed class ProjectCycleTimeService
         BatchGateStore? batchGate = null,
         AttemptAuthorityService? attemptAuthority = null,
         Func<string, (IReadOnlyList<FlowSegment> Segments, bool Malformed)>? gateLogReader = null,
-        Func<BatchGateStore, string, BatchGateCycleEvidence>? batchReader = null)
+        Func<BatchGateStore, string, BatchGateCycleEvidence>? batchReader = null,
+        RunTimeStore? runTime = null)
     {
+        _runTime = runTime;
         _scanner = scanner;
         _timeline = timeline;
         _pipeline = pipeline;
@@ -207,7 +210,7 @@ public sealed class ProjectCycleTimeService
             .Where(t => !string.IsNullOrWhiteSpace(t.Key))
             .GroupBy(t => t.Key!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-        var analysis = AnalyzeTask(task, tokens, GateEvidence(entry.Name), byKey);
+        var analysis = AnalyzeTask(task, tokens, GateEvidence(entry.Name), byKey, ReviewGates(entry.Path));
         if (analysis.Row is null) return (null, analysis.ExclusionReason ?? TaskCycleAnalysis.ExcludedNotCompleted);
         var now = (nowUtc ?? DateTime.UtcNow).ToUniversalTime();
         return (new ProjectCycleTimeTaskResponse(entry.Name, now, analysis.Row), null);
@@ -305,14 +308,17 @@ public sealed class ProjectCycleTimeService
         };
     }
 
-    private WatchPathEntry? ResolveWatchPath(string handle)
+    private WatchPathEntry? ResolveWatchPath(string handle) => ResolveWatchPath(_scanner, _projects, handle);
+
+    /// <summary>Resolves a project handle: watch-path name, registry id or short code, or the path itself.</summary>
+    internal static WatchPathEntry? ResolveWatchPath(TaskScannerService scanner, ProjectRegistry? projects, string handle)
     {
         if (string.IsNullOrWhiteSpace(handle)) return null;
-        var entries = _scanner.GetWatchPaths();
+        var entries = scanner.GetWatchPaths();
         var byName = entries.FirstOrDefault(e => string.Equals(e.Name, handle, StringComparison.OrdinalIgnoreCase));
         if (byName is not null) return byName;
 
-        var project = _projects?.FindByIdOrDisplayName(handle) ?? _projects?.FindByShortCode(handle);
+        var project = projects?.FindByIdOrDisplayName(handle) ?? projects?.FindByShortCode(handle);
         if (project is not null && !string.IsNullOrWhiteSpace(project.StorageLocation))
         {
             var byStorage = entries.FirstOrDefault(e => WatchPathComparison.PathsEqual(e.Path, project.StorageLocation));
@@ -374,7 +380,8 @@ public sealed class ProjectCycleTimeService
             .Where(t => !string.IsNullOrWhiteSpace(t.Key))
             .GroupBy(t => t.Key!, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
-        Parallel.ForEach(work, options, task => results.Add(AnalyzeTask(task, tokens, gates, byKey)));
+        var reviewGates = ReviewGates(watchPath);
+        Parallel.ForEach(work, options, task => results.Add(AnalyzeTask(task, tokens, gates, byKey, reviewGates)));
 
         var analyses = results.ToList();
         _projectMemo[memoKey] = new ProjectMemo(DateTime.UtcNow, since, tasks.Count, analyses);
@@ -382,8 +389,13 @@ public sealed class ProjectCycleTimeService
     }
 
     private TaskCycleAnalysis AnalyzeTask(TaskInfo task, IReadOnlyDictionary<string, TaskTokenSummary>? tokens = null,
-        BatchGateCycleEvidence? gates = null, IReadOnlyDictionary<string, TaskInfo>? byKey = null)
+        BatchGateCycleEvidence? gates = null, IReadOnlyDictionary<string, TaskInfo>? byKey = null,
+        IReadOnlyDictionary<string, IReadOnlyList<ReviewGateTime>>? reviewGates = null)
     {
+        var taskReviewGates = reviewGates is not null
+            && reviewGates.TryGetValue(!string.IsNullOrWhiteSpace(task.Key) ? task.Key! : task.TaskKey, out var foundGates)
+                ? foundGates : [];
+        var reviewGateStamp = (taskReviewGates.Count, taskReviewGates.Sum(g => g.Seconds));
         var (backfillEntries, backfillStamp) = BackfillFor(task.WatchPath);
         var backfill = FindBackfill(backfillEntries, task);
 
@@ -405,6 +417,7 @@ public sealed class ProjectCycleTimeService
             && memo.DependencyStamp == dependencyStamp
             && ReferenceEquals(memo.GateEvidence, gates)
             && memo.BackfillStamp == backfillStamp
+            && memo.ReviewGateStamp == reviewGateStamp
             && memo.State == task.State
             && memo.EnteredLaneAt == task.EnteredLaneAt)
         {
@@ -432,7 +445,7 @@ public sealed class ProjectCycleTimeService
             var inFlight = new TaskCycleAnalysis(null, TaskCycleAnalysis.ExcludedNotCompleted)
                 { Deliveries = deliveries };
             _taskMemo[folder] = new TaskMemo(timelineStamp, pipelineStamp, postStepsStamp, tokenStamp,
-                dependencyStamp, gates, backfillStamp, task.State, task.EnteredLaneAt, inFlight);
+                dependencyStamp, gates, backfillStamp, reviewGateStamp, task.State, task.EnteredLaneAt, inFlight);
             return inFlight;
         }
 
@@ -474,7 +487,7 @@ public sealed class ProjectCycleTimeService
         if (_attemptAuthority is not null)
             reviewAuthority = _attemptAuthority.GetTaskProjection(taskKey, includeArchived: false).ReviewAttempts;
         var analysis = TaskCycleTimeAnalyzer.Analyze(task, events, pipeline, backfill,
-            gateSpans, reviewAuthority);
+            gateSpans, reviewAuthority, taskReviewGates);
         analysis = analysis with { Deliveries = deliveries };
         if (gateLogs.Malformed && analysis.Row is not null)
             analysis = analysis with { Row = analysis.Row with
@@ -482,7 +495,7 @@ public sealed class ProjectCycleTimeService
         if (analysis.Row is not null)
             analysis = analysis with { Row = FlowTokenAttribution.Apply(analysis.Row, summary, events) };
         _taskMemo[folder] = new TaskMemo(timelineStamp, pipelineStamp, postStepsStamp, tokenStamp,
-            dependencyStamp, gates, backfillStamp, task.State, task.EnteredLaneAt, analysis);
+            dependencyStamp, gates, backfillStamp, reviewGateStamp, task.State, task.EnteredLaneAt, analysis);
         return analysis;
     }
 
@@ -554,6 +567,29 @@ public sealed class ProjectCycleTimeService
             return (count, newest);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return (-2, 0); }
+    }
+
+    /// <summary>
+    /// Build and test time of the project's remote review attempts per task, from
+    /// the stored run-time breakdowns (memoised day files, no task folder read).
+    /// </summary>
+    private IReadOnlyDictionary<string, IReadOnlyList<ReviewGateTime>>? ReviewGates(string watchPath)
+    {
+        if (_runTime is null) return null;
+        try
+        {
+            return _runTime.Read(null, DateTime.UtcNow.AddDays(1))
+                .Where(r => r.Kind == RunTimeAttemptKinds.Review && WatchPathComparison.PathsEqual(r.WatchPath, watchPath))
+                .GroupBy(r => r.TaskKey, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(g => g.Key,
+                    g => (IReadOnlyList<ReviewGateTime>)g.Select(ReviewGateTime.From).OrderBy(r => r.StartedAt).ToList(),
+                    StringComparer.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "cycle-time-run-time-read-failed watchPath={WatchPath}", watchPath);
+            return null;
+        }
     }
 
     private BatchGateCycleEvidence? GateEvidence(string project)
@@ -631,6 +667,7 @@ public sealed class ProjectCycleTimeService
         (long Count, long Ticks) DependencyStamp,
         BatchGateCycleEvidence? GateEvidence,
         (long Length, long Ticks) BackfillStamp,
+        (int Count, double Seconds) ReviewGateStamp,
         string State,
         DateTime EnteredLaneAt,
         TaskCycleAnalysis Analysis);

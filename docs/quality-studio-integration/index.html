@@ -354,6 +354,7 @@
       <span><b>Quality Studio snapshot</b> <code>7dd46b54</code> (27 Oct 2026)</span>
     </div>
   </header>
+<p class="cleanup-note"><strong>Status 6 December 2026:</strong> decided - the recommended options are in force and the project jump and sign-in hand-off are on develop; hosting (D3) follows the k3s decision (AGT-4757).</p>
 
   <nav aria-label="Contents">
     <p class="kicker">Contents</p>
@@ -386,6 +387,7 @@
         <tr><td>Jump per project</td><td>A "Quality Studio" row in the Deck's Quality group opens a status panel with "Open in Quality Studio" (new tab). The Explorer project tree also gets a one-click row. The target is the repository dashboard, <code>/?repo=&lt;id&gt;</code>.</td><td><a href="#d1">D1</a></td></tr>
         <tr><td>Project to repository</td><td>Studio stores the Quality Studio repository id per project, registers automatically on project creation, and reconciles later. The id is the lowercase project id, for example <code>proj-002</code>. Exact-path matching is retired.</td><td><a href="#d2">D2</a></td></tr>
         <tr><td>Hosting</td><td>Same host and compose stack, own sibling hostname, same Cloudflare edge mode. Repository checkouts are mounted read-only.</td><td><a href="#d3">D3</a></td></tr>
+        <tr><td colspan="3"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): Quality Studio runs as a service in the cluster instead of the Studio compose stack; the own sibling hostname and read-only checkouts stay.</p></td></tr>
         <tr><td>Sign-in</td><td>Signed hand-off now, shaped like OIDC so that OIDC can replace it later without touching Quality Studio's session model.</td><td><a href="#d4">D4</a></td></tr>
         <tr><td>Card change set</td><td>The reviewed range per delivery round, <code>merge-base(integration ref, Result-SHA)..Result-SHA</code>, plus a landed-range note after integration.</td><td><a href="#d5">D5</a></td></tr>
         <tr><td>Verdict model</td><td>One verdict. Agent Studio decides, and Quality Studio decides only the code-quality aspect inside it.</td><td><a href="#d6">D6</a></td></tr>
@@ -963,6 +965,7 @@
         <tr id="d1"><td>D1. Where the jump sits and what it opens</td><td>(a) Deck row with status panel and new-tab button, plus Explorer row; (b) Deck row that opens the new tab directly; (c) title bar button</td><td><b>(a)</b>. The panel can explain every unavailable state. The Explorer row gives one-click access. Target: repository dashboard.</td></tr>
         <tr id="d2"><td>D2. Project to repository mapping</td><td>(M1) exact path; (M2) stored id, <code>externalRef</code>, automatic registration with reconcile; (M3) Quality Studio imports from Studio</td><td><b>(M2)</b>, id = lowercase project id, registration non-blocking on create, 15-minute reconcile.</td></tr>
         <tr id="d3"><td>D3. Where Quality Studio runs</td><td>(a) Studio's compose stack, own sibling hostname; (b) path under the Studio origin; (c) stays on the workstation, reached through a tunnel</td><td><b>(a)</b> with <code>QUALITY_DOMAIN</code> defaulting to <code>quality-&lt;studio host&gt;</code>, same edge mode, read-only checkouts.</td></tr>
+        <tr><td colspan="3"><p class="superseded-note"><strong>Superseded on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479, AGT-4731): Quality Studio runs as a service in the cluster instead of the Studio compose stack; the own sibling hostname and read-only checkouts stay.</p></td></tr>
         <tr id="d4"><td>D4. Sign-in</td><td>(A) path proxy; (B) shared cookie; (C) signed hand-off; (D) OIDC provider</td><td><b>(C)</b>, claims OIDC-named so D can follow when an IdP exists.</td></tr>
         <tr id="d5"><td>D5. The card's change set</td><td>(a) <code>merge-base..Result-SHA</code> per round; (b) per-round delta <code>BaseSha..Result-SHA</code>; (c) attributed commits only</td><td><b>(a)</b>. Older rounds are selectable. The landed range appears when its patch differs. (b) is available as "this round only" inside Quality Studio.</td></tr>
         <tr id="d6"><td>D6. Verdict model</td><td>(V1) two verdicts; (V2) one verdict, QS decides the code-quality aspect; (V3) QS sole decider</td><td><b>(V2)</b>, through QS-W31's shadow and decide switch. With QS-W31 option A, the panel shows "Shadow".</td></tr>

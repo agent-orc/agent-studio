@@ -312,6 +312,7 @@
     <p class="lede">A fresh installation with only a Codex sign-in must run coding, every applicable review, and integration on each supported deployment type. The product needs a review boundary that works under customer container policies and a routing policy that explains when no worker can run a step.</p>
     <div class="meta"><span><b>Source</b> AGT-4729</span><span><b>State</b> Decision pending</span><span><b>Evidence date</b> 6 December 2026</span></div>
   </header>
+  <p class="cleanup-note"><strong>Status 6 December 2026:</strong> decided - the Owner decided that the product must work Codex-only on every host (AGT-4729), and the k3s decision (AGT-W3479) names the review boundary; CO-D1 to CO-D4 follow option B, and no slice is built yet (AGT-4757).</p>
 
   <nav aria-label="Contents">
     <a href="#alternatives">Alternatives</a> · <a href="#recommendation">Recommendation</a> · <a href="#evidence">Evidence</a> · <a href="#inventory">Inventory</a> · <a href="#proof">Acceptance proof</a> · <a href="#open-decisions">Open decisions</a> · <a href="#implementation">Implementation</a>
@@ -523,12 +524,16 @@
     <dl>
       <dt id="co-d1"><strong>CO-D1. Review isolation</strong></dt>
       <dd>Recommend B for shipped containers, native read-only sandbox on proven native review roles, and C if the pinned client fails the authentication and tool separation proof. A remains a site-specific Owner option. The working decision on existing KORI security settings is to retain the current settings through product qualification, then approve a named image and boundary separately.</dd>
+      <dd><p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479) and the Codex-only decision (AGT-4729): option B, a per-attempt review Job under a gVisor or Kata RuntimeClass with a separate authenticated transport; C only if the pinned client fails the separation proof; A is not pursued.</p></dd>
       <dt id="co-d2"><strong>CO-D2. Default provider and capability hold</strong></dt>
       <dd>Recommend verified installation provider defaults with same-Codex placement first, equivalent Codex routes next, then a typed hold and bounded escalation. An explicit existing hard pin keeps its priority and requires authorized change if unsatisfiable.</dd>
+      <dd><p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Codex-only decision (AGT-4729) and the any-host decision of 28.11.: option B, verified installation providers, capability-aware routing and a typed hold.</p></dd>
       <dt id="co-d3"><strong>CO-D3. Advisory and background transport</strong></dt>
       <dd>Recommend login-backed one-shots through the existing worker admission for advice, summaries and personas. Leave existing service-key adapters available by explicit configuration. Carry validated output, prompt bounds and model ledger attribution across the transport.</dd>
+      <dd><p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Codex-only decision (AGT-4729): option B, admission-backed native Codex jobs; service API adapters stay optional.</p></dd>
       <dt id="co-d4"><strong>CO-D4. Release proof</strong></dt>
       <dd>Recommend a deterministic routine fixture and live Codex-only candidate evidence for every supported image and runtime combination above. Keep billable verification isolated and bounded. Record a skipped live target as unverified with the missing prerequisite.</dd>
+      <dd><p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Codex-only decision (AGT-4729): option B, deterministic coverage plus a live Codex-only run per supported target, now the k3s profile.</p></dd>
     </dl>
   </section>
 

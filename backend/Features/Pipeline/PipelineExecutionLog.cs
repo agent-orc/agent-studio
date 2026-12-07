@@ -54,10 +54,14 @@ public sealed class PipelineExecutionLog
         new(StringComparer.OrdinalIgnoreCase);
     private readonly AsyncLocal<AttemptFence?> _attemptFence = new();
 
-    public PipelineExecutionLog(ITokenPricing pricing, ILogger<PipelineExecutionLog> logger)
+    private readonly PipelineStepRecordedRelay? _stepRecorded;
+
+    public PipelineExecutionLog(ITokenPricing pricing, ILogger<PipelineExecutionLog> logger,
+        PipelineStepRecordedRelay? stepRecorded = null)
     {
         _pricing = pricing;
         _logger = logger;
+        _stepRecorded = stepRecorded;
     }
 
     /// <summary>
@@ -324,9 +328,13 @@ public sealed class PipelineExecutionLog
                 }
             }
             if (!replaced)
-                updatedSteps.Add(Measure(jobFolderPath, StepCostMeasurement.CarryRuns(_pricing, null, stepResult)));
+            {
+                stepResult = Measure(jobFolderPath, StepCostMeasurement.CarryRuns(_pricing, null, stepResult));
+                updatedSteps.Add(stepResult);
+            }
 
-            WriteAtomic(jobFolderPath, current with { Steps = updatedSteps });
+            if (WriteAtomic(jobFolderPath, current with { Steps = updatedSteps }))
+                _stepRecorded?.Publish(jobFolderPath, stepResult, _logger);
         }
     }
 

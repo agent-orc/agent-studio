@@ -2,7 +2,7 @@ import { submitBatch } from './batches.mjs';
 import fs from 'node:fs';
 import { evaluateAcceptance } from './accept-policy.mjs';
 import { positiveInteger, required, usage } from './args.mjs';
-import { describeToken, inspectCredential, isTokenShaped } from './credential.mjs';
+import { credentialStatus, describeToken, inspectCredential, isTokenShaped } from './credential.mjs';
 import { ARTICLE_KINDS, MAX_BODY_BYTES, articlePath, parseArticle, parseSource, scopeOf, slugOf } from './magazine.mjs';
 import { EXIT } from './exit-codes.mjs';
 import { OperationError, failure } from './studio.mjs';
@@ -155,8 +155,7 @@ export const COMMANDS = {
     local: true,
     async run(ctx) {
       const info = inspectCredential(ctx.home, ctx.config);
-      const credential = { file: info.file, name: info.name, kind: info.kind, exists: info.exists,
-        mode: info.mode ?? null, ownerOnly: info.ownerOnly ?? null,
+      const credential = { ...credentialStatus(info),
         ...(ctx.credential ? describeToken(ctx.credential.token) : { prefix: null, id: null }) };
       const server = { url: ctx.url, reachable: false, authenticated: false, status: null, projects: [] };
       let exitCode = EXIT.OK;
@@ -185,11 +184,17 @@ export const COMMANDS = {
       const bindingKind = session?.device?.bindingKind ?? 'unbound';
       const bindingLabel = bindingKind === 'tpm' || bindingKind === 'secure-enclave'
         ? `${bindingKind} (not yet verified on real hardware)` : bindingKind;
+      const permissions = credential.ownerOnly === null ? 'permissions unknown'
+        : credential.ownerOnly ? 'owner-only' : 'accessible to others';
+      const fileStatus = credential.exists
+        ? [credential.mode && `mode ${credential.mode}`, permissions,
+          credential.ownedByUser === false && 'owned by another user'].filter(Boolean).join(', ')
+        : 'missing';
       const data = { credential, server, session, refusedRoutes: REFUSED_ROUTES, ownerKeeps: OWNER_KEEPS,
         securityModel: 'docs/security-model/index.html' };
       return { exitCode, ok: exitCode === EXIT.OK, data, text: lines(
         `Studio:      ${ctx.url}`,
-        `Credential:  ${credential.file} (${credential.exists ? `mode ${credential.mode}${credential.ownerOnly ? ', owner-only' : ', NOT owner-only'}` : 'missing'})`,
+        `Credential:  ${credential.file} (${fileStatus})`,
         credential.prefix ? `Token:       ${credential.kind}, prefix ${credential.prefix}${credential.id ? `, id ${credential.id}` : ''}` : null,
         session ? `Chosen end:  ${session.chosenEnd ?? 'until revoked'}\nIdle end:    ${session.idleEnd ?? 'none'}\nBinding:     ${bindingLabel}` : null,
         `Server:      ${server.authenticated ? 'authenticated' : `not authenticated (${server.error ?? server.status})`}`,

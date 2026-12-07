@@ -6,7 +6,7 @@
   "entrypoint": "index.html",
   "status": "decision-pending",
   "phase": "decision-ready",
-  "updatedAt": "2026-09-25T05:28:26Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-2800"
   ],
@@ -27,11 +27,14 @@
   "implementationTasks": [],
   "key": "AGT-W58",
   "review": {
-    "verdict": "current",
-    "supersededBy": [],
-    "reviewedAt": "2026-09-25T05:28:26Z",
-    "reviewedBy": "AGT-2896",
-    "note": "AGT-W58 remains the current Observation decision record: Watcher W1/W2 are delivered, while safe rescue, cross-app telemetry, feed policy, privacy, authority, and rollout choices remain open."
+    "verdict": "partially-superseded",
+    "supersededBy": [
+      "AGT-W73",
+      "AGT-W65"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Watcher W1 and W2 are delivered (AGT-2721). The Watcher repair authority (D1, D2) and the inert bus (D11) are now settled by the Engine decision: the AI Operator in the Orchestrator Engine acts in A0 and A1, proposes A2, asks a person for A3, through Task Server intents (AGT-W73 O1, AGT-W65 D14); the Studio observes. D8 follows the operator log that replaces local notes (06.12.2026). No OrgTelemetryEvent contract, collector, feed curation or rollups found on develop."
   },
   "reviewHistory": [
     {
@@ -40,6 +43,17 @@
       "reviewedAt": "2026-09-25T05:28:26Z",
       "reviewedBy": "AGT-2896",
       "note": "AGT-W58 remains the current Observation decision record: Watcher W1/W2 are delivered, while safe rescue, cross-app telemetry, feed policy, privacy, authority, and rollout choices remain open."
+    },
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W73",
+        "AGT-W65"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Watcher W1 and W2 are delivered (AGT-2721). The Watcher repair authority (D1, D2) and the inert bus (D11) are now settled by the Engine decision: the AI Operator in the Orchestrator Engine acts in A0 and A1, proposes A2, asks a person for A3, through Task Server intents (AGT-W73 O1, AGT-W65 D14); the Studio observes. D8 follows the operator log that replaces local notes (06.12.2026). No OrgTelemetryEvent contract, collector, feed curation or rollups found on develop."
     }
-  ]
+  ],
+  "statusReason": "Still decision-pending: D1, D2 and D11 are answered by AGT-W73 and AGT-W65 (A0 and A1 act, A2 proposes, only the Engine requests actions), D8 by the operator log; telemetry, feed and auto-approval choices stay open (2026-12-06, AGT-4757)"
 }
