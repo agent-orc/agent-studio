@@ -921,7 +921,12 @@ public class TaskRunnerPromptTests
         Assert.Contains("sourceTaskKeys", framing);
         Assert.Contains("results/deliverables.md", framing);
         Assert.Contains("status.md", framing);
+        Assert.Contains("docs/app/templates/article-document-v3.html", framing);
+        Assert.Contains("docs/app/templates/article-document-v3-example.html", framing);
         Assert.Contains("docs/app/templates/article-document-v2.html", framing);
+        Assert.Contains("header band", framing);
+        Assert.Contains("key figures", framing);
+        Assert.Contains("no web fonts", framing);
         Assert.Contains("docs/operations/haertung-verteilte-ausfuehrung/index.html", framing);
         Assert.Contains("plain nouns", framing);
         Assert.Contains("light and dark themes", framing);
@@ -955,6 +960,7 @@ public class TaskRunnerPromptTests
         Assert.Contains(DossierImplementationContract.LogStartMarker, framing);
         Assert.Contains("append-only", framing);
         Assert.Contains("YYYY-MM-DD", framing);
+        Assert.Contains("Do not restyle the page in this update", framing);
         Assert.DoesNotContain('\u2014', framing);
     }
 

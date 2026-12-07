@@ -30,6 +30,7 @@ are in the [operator skill](../../.agents/skills/operator/SKILL.md).
 | Create cards in Ready, repair titles | `studio-op create --ready`, `studio-op title` |
 | Review step models of all projects | `studio-op routing set-step ... --all` |
 | Quota and fallback | `studio-op capacity`, `studio-op routing` |
+| Why Ready cards are not claimed, recent claim decisions | `studio-op queue`, `studio-op claims --runner <name> --since 15m` |
 | Check before restart or deploy, server-first plan | `studio-op preflight restart\|deploy`, `studio-op deploy plan` |
 | Write down why | `studio-op log append`, `studio-op log` |
 | Know what it may do | `studio-op auth status` |
@@ -151,6 +152,12 @@ Each `fleet` and `projects[]` row also carries four admission fields:
 - `lastProgressAt`: the latest claim progress on the row's hosts, or null.
 - `allocations[]`: per runner `runnerId`, `bootstrapSlots`, `configuredSlots`,
   `adoptedSlots` and `state` (`adopted` or `pending adoption`).
+- `runners[]` (AGT-4780): per runner on the row's hosts `runnerId`,
+  `runnerName`, `totalSlots`, `usedSlots`, `freeSlots` and `admissibleSlots`.
+- `projectLimit` (AGT-4780, project rows only): `used`, `limit` and `cards`,
+  the readable Progress cards that count against the project concurrency
+  limit. `limit` is null when the project has no project limit, which is the
+  case for every project that is not class-placed.
 
 Used slots on a shared physical host include every coding role on that host,
 draining peers included. A class-routed project row is bounded by both its
@@ -201,6 +208,72 @@ an in-scope review claim follows the matching receipt. Otherwise it reports
 is retained in memory for up to 24 hours, subject to the evidence count bounds.
 Persisted watcher and checkout-recovery receipts can still appear after a
 server restart with an unconfirmed claim outcome.
+
+## Claim decisions
+
+`GET /api/operator/claim-decisions[?runner=<name or id>][&card=<key>][&sinceSeconds=<n>][&limit=<n>]`
+(AGT-4780) lists the recent decisions the remote claim took, oldest first, so
+nobody reads the API log for them. It needs `project.read` (declared in
+`RoutePermissionCatalog`) and leaves out decisions about cards of projects the
+caller cannot read.
+
+Each item has `kind`, `runnerId`, `runnerName`, `project`, `taskKey`, `code`,
+`reason`, `firstAtUtc`, `lastAtUtc` and `count`:
+
+- `claimed`: the runner claimed the card.
+- `rejected`: the claim skipped the card with a refusal `code` and `reason`,
+  the same values the card's `remoteDispatchRejection` records (for example
+  `completion-pending`, `earlier-run-still-leased`, `host-capability-missing`,
+  `quota-admission`, `project-concurrency-full`, `parallel-conflict`).
+- `lease-refused`: the scan chose the card and the lease authority refused the
+  lease (`completion-pending` or `lease-acquire-refused`).
+- `starvation`: a fleet-wide summary of the starvation watchdog, written when
+  it emits its `remote-ready-starvation` warning. `runnerId`, `runnerName`,
+  `project` and `taskKey` are null; `waitingTasks`, `availableSlots` and
+  `causes[]` (`project`, `taskKey`, `cause`) carry the summary, and `reason`
+  the operator action if any. `starvation-recovered` follows when it clears.
+
+Identical repeats coalesce into one item: a card refused every 7 seconds for
+7 minutes is one item with `count` 60 between `firstAtUtc` and `lastAtUtc`.
+`runner` keeps that runner's items and the fleet summaries; `card` keeps the
+card's items and the summaries naming it; `sinceSeconds` keeps items whose
+`lastAtUtc` is in the window; `limit` (1 to 2000, default 200) keeps the
+newest items and sets `truncated`. The response also carries `observedAtUtc`,
+`retentionMinutes` and `capacityPerRunner`.
+
+The record is in memory and bounded: per runner at most 500 distinct items and
+nothing older than 60 minutes, at most 64 runners. A restart starts it empty.
+
+## Ready queue order
+
+`GET /api/tasks/ready-queue[?project=<name>]` lists Ready cards in the order
+the remote claim scan offers them (AGT-4775). It needs `project.read` and lists
+only visible projects. It reads the workspace index that the claim reads and
+plans or records nothing. Within a project, the cards follow the project's
+Ready sort strategy: cards with an `order` value come first by that value,
+then unplaced cards (`order` 999) with the newest lane entry first. A
+`dispatch.mode: live` project follows the dispatch plan's rule instead,
+which places urgent unplaced cards before other unplaced cards. Across projects,
+the cards interleave by their rank in their own project, so every project's
+head comes before any project's second card.
+
+Each item has `position` (1-based, overall), `projectPosition`, `key`, `id`,
+`project`, `watchPath`, `order`, `enteredLaneAt`, `cliType`, `model`,
+`thinkingLevel` and `waitingForEngineDecision`. The claim then skips cards that
+are not eligible for the asking runner, for example because of an open
+dependency, a missing assignment or a quota wait. Those cards keep their
+position.
+
+The board (`GET /api/tasks/grouped`) shows each project's Ready lane one
+project after the other in alphabetical order. A card can therefore be first
+in its project and still appear far down a board list that spans projects.
+
+To change the order, `POST /api/tasks/reorder` with
+`{ "jobs": [{ "jobId": "<id or key>", "watchPath": "<path>" }, ...] }` writes
+`order` 1..N in the given sequence. This is the call a drag and drop within a
+board lane sends. A move with `targetIndex` applies the slot only when the lane
+changes. The move routes, `move-to-top` and the reorder accept a card key or
+its `id`.
 
 ## Attention
 

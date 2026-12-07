@@ -2,6 +2,7 @@ import { expect, test, type Page, type Route } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { dismissDevErrorDialog, setTheme } from '../helpers/theme';
+import { runTimeCardsFixture, runTimeFixture } from '../../src/app/features/project-cycle-time/components/cycle-time-run-time/run-time-fixtures';
 
 /**
  * Project Deck "Cycle Time" rail. Fully mocked (only the frontend is needed):
@@ -246,6 +247,18 @@ async function installRoutes(page: Page): Promise<void> {
     const url = new URL(route.request().url());
     return json(route, payload(url.searchParams.get('window') ?? '7d'));
   });
+  await page.route(/\/api\/projects\/[^/]+\/cycle-time\/run-time(?:\?|$)/, route => {
+    const url = new URL(route.request().url());
+    return json(route, { ...runTimeFixture(), window: url.searchParams.get('window') ?? '7d' });
+  });
+  await page.route(/\/api\/projects\/[^/]+\/cycle-time\/run-time\/cards(?:\?|$)/, route => {
+    const url = new URL(route.request().url());
+    return json(route, { ...runTimeCardsFixture(), window: url.searchParams.get('window') ?? '7d' });
+  });
+  await page.route(/\/api\/projects\/[^/]+\/cycle-time\/run-time\/tasks\/[^/?]+(?:\?|$)/, route => {
+    const key = decodeURIComponent(route.request().url().split('/run-time/tasks/')[1].split('?')[0]);
+    return json(route, { project: PROJECT_NAME, taskKey: key, capturedAt: '2026-12-06T12:00:00Z', attempts: taskRunTime(key) });
+  });
   await page.route(/\/api\/projects\/[^/]+\/cycle-time\/tasks\/[^/?]+(?:\?|$)/, route => {
     const key = decodeURIComponent(route.request().url().split('/cycle-time/tasks/')[1].split('?')[0]);
     const task = payload('all').tasks.find(t => t.taskKey === key);
@@ -297,11 +310,11 @@ test('cycle time rail renders aggregates, composition, drill-down, and both them
   await expect(page.getByTestId('cycle-time-outcomes')).toContainText('Merged 2');
 
   const keys = page.locator('[data-testid="cycle-time-tasks"] > tbody > tr[data-task-key]:not(.cyc__expansion)');
-  expect(await keys.evaluateAll(els => els.map(e => e.getAttribute('data-task-key')))).toEqual(['CYC-3', 'CYC-2', 'CYC-1']);
+  await expect.poll(() => keys.evaluateAll(els => els.map(e => e.getAttribute('data-task-key')))).toEqual(['CYC-3', 'CYC-2', 'CYC-1']);
   await page.getByTestId('cycle-time-sort-testGate').click();
-  expect(await keys.evaluateAll(els => els.map(e => e.getAttribute('data-task-key')))).toEqual(['CYC-2', 'CYC-3', 'CYC-1']);
+  await expect.poll(() => keys.evaluateAll(els => els.map(e => e.getAttribute('data-task-key')))).toEqual(['CYC-2', 'CYC-3', 'CYC-1']);
   await page.getByTestId('cycle-time-sort-testGate').click();
-  expect(await keys.evaluateAll(els => els.map(e => e.getAttribute('data-task-key')))).toEqual(['CYC-1', 'CYC-3', 'CYC-2']);
+  await expect.poll(() => keys.evaluateAll(els => els.map(e => e.getAttribute('data-task-key')))).toEqual(['CYC-1', 'CYC-3', 'CYC-2']);
 
   // Lane transitions: bounce causes, matrix with a backward cell, dwell, loops, and the per-task history.
   await expect(page.getByTestId('cycle-time-transitions-summary')).toContainText('2 backward');
@@ -350,3 +363,76 @@ test('cycle time rail renders aggregates, composition, drill-down, and both them
   await dayRequest;
   await expect(page.getByTestId('cycle-time-window-1d')).toHaveAttribute('aria-pressed', 'true');
 });
+
+test('run time section shows shares, hours per day, checks, host load, builds and waits per card in both themes and on a phone', async ({ page }, testInfo) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/#/projects/${PROJECT_ID}/cycle-time`);
+  const section = page.getByTestId('cycle-time-run-time');
+  await expect(section).toBeVisible({ timeout: 20_000 });
+  await dismissDevErrorDialog(page);
+
+  await expect(page.getByTestId('run-time-coverage')).toContainText('983');
+  await expect(section.locator('[data-metric="coding-model"] strong')).toHaveText('14.3 %');
+  await expect(section.locator('[data-metric="integration-median"] strong')).toHaveText('7.2 min');
+  const codingSegments = section.locator('[data-testid="run-time-shares"] [data-kind="coding"] .rts__segment');
+  expect(await codingSegments.evaluateAll(els => els.map(e => e.getAttribute('data-category'))))
+    .toEqual(['build', 'tests', 'lintGuards', 'e2e', 'other', 'model']);
+  await expect(page.locator('[data-testid="run-time-check-table"] tr[data-check="agent-check build"][data-host="all"]')).toContainText('43.0 %');
+  await expect(page.locator('[data-testid="run-time-load-table"] tr[data-bucket="above-8x"]')).toContainText('55.0 %');
+  await expect(page.locator('[data-testid="run-time-days-table"] tbody tr')).toHaveCount(7);
+  await page.getByTestId('run-time-days-review').click();
+  await expect(page.locator('[data-testid="run-time-days-table"] thead')).toContainText('Workspace preparation');
+  await page.getByTestId('run-time-days-coding').click();
+
+  // Follow-up: CPU waiting, builds per card by stage, and waits next to run time.
+  await expect(section.locator('[data-metric="high-load"] strong')).toHaveText('52.3 %');
+  await expect(page.locator('[data-testid="run-time-load-pressure-table"] tr[data-source="coding"][data-category="all"]')).toContainText('52.3 %');
+  await expect(page.locator('[data-testid="run-time-builds-table"] tr[data-stage="coding"]')).toContainText('1522');
+  await expect(page.locator('[data-testid="run-time-waits-table"] tr[data-wait="reviewSlot"]')).toContainText('5.9 h');
+  await expect(page.locator('[data-testid="run-time-card-days-table"] tbody tr')).toHaveCount(6);
+  await expect(page.locator('[data-testid="run-time-card-table"] tbody tr')).toHaveCount(25);
+
+  // The drill-down row carries the card's own attempts.
+  await page.getByTestId('cycle-time-expand-CYC-2').click();
+  await expect(page.locator('[data-testid="task-run-time"][data-task-key="CYC-2"] tbody tr')).toHaveCount(2);
+
+  // The section scrolls inside the project pane: grow the viewport to its height so one capture holds it.
+  const shoot = async (width: number, name: string) => {
+    await page.setViewportSize({ width, height: 900 });
+    const height = await section.evaluate(el => el.scrollHeight);
+    await page.setViewportSize({ width, height: Math.min(8000, height + 800) });
+    await section.evaluate(el => el.scrollIntoView({ block: 'start' }));
+    const shot = path.join(RESULTS_DIR, `${name}.png`);
+    await section.screenshot({ path: shot });
+    await testInfo.attach(name, { path: shot, contentType: 'image/png' });
+  };
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await shoot(1280, `project-cycle-time--run-time--1280--${theme}--mocked`);
+  }
+
+  await setTheme(page, 'light');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(section).toBeVisible();
+  const overflow = await section.evaluate(el => el.scrollWidth - el.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+  await shoot(390, 'project-cycle-time--run-time--390--light--mocked');
+});
+
+function taskRunTime(key: string) {
+  if (key !== 'CYC-2') return [];
+  const attempt = (id: string, kind: 'coding' | 'review', startedAt: string, categories: Record<string, number>) => ({
+    kind, attemptId: id, taskKey: key, startedAt, finishedAt: startedAt, finished: true,
+    host: kind === 'coding' ? 'agent-runner-01' : 'kori-docker', cli: kind === 'coding' ? 'codex' : null,
+    model: 'gpt-5.5', thinkingLevel: kind === 'coding' ? 'high' : null, outcome: kind === 'coding' ? 'SuccessfulCompletion' : 'Pass',
+    wallSeconds: Object.values(categories).reduce((a, b) => a + b, 0), categories, hasCommandEvents: true, commandCount: 9,
+    commandUnionSeconds: 1500, commandSumSeconds: 1600, aspectUnionSeconds: kind === 'review' ? 24 : null,
+    preparationSeconds: 40, cpuSeconds: 1800, cpuQuotaPercent: 300, aspects: null,
+    checks: [{ name: 'agent-check build', category: 'build', startedAt, seconds: 900, exitCode: 0, timedOut: false,
+      finished: true, failed: false, load1: 20, cpuCores: 12 }],
+  });
+  return [
+    attempt('rev_7', 'review', '2026-08-19T10:00:00Z', { preparation: 60, build: 450, tests: 300, model: 30 }),
+    attempt('run_7', 'coding', '2026-08-19T08:00:00Z', { build: 900, tests: 600, lintGuards: 300, model: 600 }),
+  ];
+}

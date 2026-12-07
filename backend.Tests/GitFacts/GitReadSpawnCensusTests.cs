@@ -85,8 +85,9 @@ public sealed class GitReadSpawnCensusTests(GitFactsBoardFixture board, ITestOut
             .ToList();
         Assert.Empty(missing);
         var root = AgentStudio.TestSupport.RepositoryRoot.Find();
+        var sources = Architecture.CSharpSourceScanner.SourceFiles(root, "backend.Tests").Select(Path.GetFileName).ToHashSet();
         Assert.All(GitReadSpawnScenarios.ExistingTestEvidence.Values.SelectMany(classes => classes), name =>
-            Assert.True(File.Exists(Path.Combine(root, "backend.Tests", name + ".cs")), $"evidence class {name} is gone"));
+            Assert.True(sources.Contains(name + ".cs"), $"evidence class {name} is gone"));
     }
 }
 

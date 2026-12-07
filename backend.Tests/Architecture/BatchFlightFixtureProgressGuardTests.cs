@@ -20,7 +20,7 @@ public sealed class BatchFlightFixtureProgressGuardTests
         var violations = fixtures.SelectMany(fixture =>
         {
             var name = $"BatchGatePilotServiceTests.{fixture}.cs";
-            var source = CSharpSourceScanner.Read(Path.Combine(root, "backend.Tests", name));
+            var source = CSharpSourceScanner.Read(CSharpSourceScanner.BackendTestSource(root, name));
             return FindFixedWaits(source).Select(line => $"{name}:{line}");
         });
         Assert.Empty(violations);

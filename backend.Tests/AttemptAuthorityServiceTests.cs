@@ -904,6 +904,38 @@ public sealed class AttemptAuthorityServiceTests : IDisposable
     }
 
     [Fact]
+    public void Completion_replay_stays_duplicate_after_the_key_bound_trims_a_long_run()
+    {
+        // AGT-4774: AGT-4745 shipped logs every few seconds. The trim kept the
+        // last keys in HashSet order, a reused free slot put the settle key
+        // first, and every completion replay failed as "no longer has write
+        // authority" while the completion stayed pending.
+        var now = new DateTime(2026, 12, 6, 22, 10, 49, DateTimeKind.Utc);
+        var service = NewService(() => now);
+        var run = service.AcquireRun("AGT-1", "PROJ-1", null, "runner-a", "host-a", 600, "claim-1").RunAttempt!;
+        AttemptWriteReference Write(string key) => new(run.AttemptId, run.LastFence, run.AuthorityEpoch, key);
+        for (var index = 0; index < 60; index++)
+            Assert.True(service.AcceptRunWrite(Write($"log-{index}")).Accepted);
+        var completion = new SettleRunAttemptRequest
+        {
+            Write = Write("completion:done"),
+            Outcome = "failed",
+            ExecutorId = "runner-a",
+            RequiresCompletionReceipt = true,
+        };
+
+        Assert.Equal(AttemptWriteStatus.Accepted, service.SettleRun(completion).Status);
+        var pending = service.GetTaskProjection("AGT-1").CurrentRunAttempt!;
+        Assert.True(pending.CompletionPending);
+        Assert.Equal(now, pending.CompletionPendingSince);
+        Assert.Equal(AttemptWriteStatus.Duplicate, service.SettleRun(completion).Status);
+        for (var index = 60; index < 120; index++)
+            service.ReleaseRun(Write($"cleanup-{index}"), "runner-a");
+        Assert.Equal(AttemptWriteStatus.Duplicate, service.SettleRun(completion).Status);
+        Assert.Equal(AttemptWriteStatus.Duplicate, NewService(() => now).SettleRun(completion).Status);
+    }
+
+    [Fact]
     public void Restart_preserves_attempt_lease_expiry_fence_epoch_and_review_subject()
     {
         var now = new DateTime(2026, 7, 20, 10, 0, 0, DateTimeKind.Utc);
