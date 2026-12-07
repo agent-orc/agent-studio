@@ -47,6 +47,8 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
   let leaseCounter = 0;
   let revision = 1;
   const log = [];
+  // Approval id -> state the requesting principal reads; an unknown id reads as approved.
+  const approvalStates = new Map();
   // Magazine articles by "scope/slug": the same revision rules as Studio.
   const articles = new Map();
   // Keys whose next read is followed by another writer's revision.
@@ -169,12 +171,32 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
       return preflightBlockers.length
         ? send(409, { operation: path.split('/').pop(), allowed: false, blockers: preflightBlockers })
         : send(200, { operation: path.split('/').pop(), allowed: true, blockers: [] });
-    // AGT-4760: the lift is T2; an operator token alone opens an approval request for the Owner.
+    // AGT-4760: the lift waits for the Owner; an operator token alone opens an approval request (level click, AGT-4747).
     if (method === 'POST' && /^\/api\/projects\/[^/]+\/develop-check\/lift-environment-stop$/.test(path))
       return req.headers['x-operator-approval'] === 'approval-1'
         ? send(200, { runId: body?.runId ?? 'red-run-1', tipSha: '2bc014b2'.padEnd(40, '0'), actor: 'operator-agent',
             reason: body?.reason, approvedBy: 'owner-1', approvalId: 'approval-1', resolvedIncidents: ['962d4bf10feb910b'] })
-        : send(403, { error: 'approval-required', message: 'The Owner decides approval request approval-1 in Studio.' });
+        : send(403, { error: 'approval-required', approvalId: 'approval-1', operation: 'post-merge.stop-lift', level: 'click',
+            levelSwitch: 'Settings > Access > Confirmation levels',
+            link: 'https://studio.example/#/workspace/settings/access?approval=approval-1',
+            message: "'post-merge.stop-lift' is at confirmation level click (Settings > Access > Confirmation levels). The Owner decides approval request approval-1 in Studio." });
+    // AGT-4747: the requesting principal reads its own approval while it waits.
+    const ownApproval = path.match(/^\/api\/operator\/approvals\/([^/]+)$/);
+    if (method === 'GET' && ownApproval) {
+      const id = decodeURIComponent(ownApproval[1]);
+      const state = approvalStates.get(id) ?? 'approved';
+      return send(200, { id, operation: 'post-merge.stop-lift', level: 'click', state, decisionNote: state === 'rejected' ? 'Not tonight' : null,
+        link: `https://studio.example/#/workspace/settings/access?approval=${id}` });
+    }
+    if (method === 'GET' && path === '/api/operator/access')
+      return send(200, { actor: 'service-account:demo', kind: 'api-token', delegatedBy: 'human:owner-1',
+        roles: [{ role: 'operator-agent', scope: 'project', project: 'Demo App' }],
+        levels: [
+          { operation: 'card.archive', level: 'free' }, { operation: 'card.accept', level: 'free' },
+          { operation: 'card.accept-override', level: 'click' }, { operation: 'card.archive-override', level: 'click' },
+          { operation: 'gate.bypass', level: 'second-factor' }, { operation: 'data.delete', level: 'second-factor' },
+        ],
+        switch: 'Settings > Access > Confirmation levels' });
     if (method === 'POST' && /^\/api\/projects\/[^/]+\/develop-check\/fresh-run$/.test(path))
       return send(200, { tipSha: '2bc014b2'.padEnd(40, '0'), requestedBy: 'operator-agent', reason: body?.reason });
     if (method === 'POST' && path === '/api/operator/deploy/plan')
@@ -256,6 +278,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [], disp
   return {
     url: `http://127.0.0.1:${server.address().port}`,
     requests,
+    approvalStates,
     articles,
     articleRaces,
     get lease() { return lease; },

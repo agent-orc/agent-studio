@@ -7,6 +7,7 @@ import {
   approvalIdFromHash,
   approvalResult,
   approvalStateLabel,
+  confirmationLevelLabel,
   instructionSourceLabel,
   isUntrustedSource,
   orderedApprovals,
@@ -18,11 +19,13 @@ import { AccessService } from '../../services/access.service';
 import { OperatorApprovalsService, type ApprovalDecision } from '../../services/operator-approvals.service';
 
 /**
- * Owner approval of T2 operator requests (SM-5, decision SM-D8 option A).
- * Each waiting request shows the operation, the exact request and its
+ * Owner approval of operator requests (SM-5, decision SM-D8 option A, revised
+ * by the Owner decision of 06.12.2026, AGT-4747). Each waiting request shows
+ * its confirmation level, the operation, the exact request and its
  * parameters, the parameter digest the approval binds, the target, the
- * session, where the instruction came from, and the agent's reason. Approving
- * or rejecting asks for a fresh second factor. A push link
+ * session or token, where the instruction came from, and the agent's reason.
+ * A click request is decided with a click; a second-factor request asks for a
+ * fresh second factor. A push link
  * (`#/workspace/settings/access?approval=<id>`) opens this list with that
  * request in focus.
  */
@@ -44,6 +47,7 @@ export class AccessOperatorApprovalsComponent {
   readonly sourceText = instructionSourceLabel;
   readonly untrusted = isUntrustedSource;
   readonly stateText = approvalStateLabel;
+  readonly levelText = confirmationLevelLabel;
   readonly resultText = approvalResult;
   readonly line = requestLine;
 

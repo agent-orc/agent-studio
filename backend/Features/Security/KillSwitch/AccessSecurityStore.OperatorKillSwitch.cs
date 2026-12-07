@@ -19,10 +19,11 @@ public sealed partial class AccessSecurityStore
     public bool OperatorKillRequested => File.Exists(OperatorKillRequestPath);
 
     /// <summary>
-    /// Disables every operator agent (<paramref name="agentIds"/> <c>null</c>)
-    /// or the named ones, revokes each of their sessions and standing grants,
-    /// and cancels their open approval requests in one save, so the next
-    /// request of any of them is refused and no approved request runs. A
+    /// Disables every operator agent and every operator API token
+    /// (<paramref name="agentIds"/> <c>null</c>) or the named agents, revokes
+    /// each of their sessions, tokens and standing grants, and cancels their
+    /// open approval requests in one save, so the next request of any of them
+    /// is refused and no approved request runs. A
     /// Studio kill requires an active Owner; the out-of-band command and a
     /// drill do not.
     /// </summary>
@@ -38,6 +39,9 @@ public sealed partial class AccessSecurityStore
                 && (agentIds is null || agentIds.Contains(account.Id, StringComparer.Ordinal))).ToList();
             if (agentIds is not null && targets.Count != agentIds.Distinct(StringComparer.Ordinal).Count())
                 throw new SecurityOperationException(404, "operator-agent-not-found", "Operator agent not found.");
+            // AGT-4747: ending every operator also revokes every operator API token.
+            var tokens = agentIds is null ? LiveOperatorTokensLocked(next, now, null) : [];
+            targets.AddRange(tokens);
             var sessions = targets.SelectMany(account => (account.Sessions ?? [])
                 .Where(session => session.RevokedAt is null && session.ExpiresAt > now).Select(session => session.Id)).ToList();
             foreach (var account in targets)
@@ -47,13 +51,35 @@ public sealed partial class AccessSecurityStore
             SaveLocked(next);
             AuditKilledGrants(actor.OwnerId, grants);
             AuditCancelledApprovals(actor.OwnerId, approvals);
-            return new OperatorAccessEnded(now, targets.Select(account => account.Id).ToList(), sessions)
+            return new OperatorAccessEnded(now, targets.Except(tokens).Select(account => account.Id).ToList(), sessions)
             {
                 StandingGrantIds = grants.Select(grant => grant.Id).ToList(),
                 ApprovalIds = approvals.Select(approval => approval.Id).ToList(),
+                ApiTokenIds = TokenIds(tokens, now),
             };
         }
     }
+
+    /// <summary>
+    /// The API token accounts bound to the operator agent role whose token
+    /// still admits requests (AGT-4747): the tokens the kill switch revokes.
+    /// With <paramref name="createdBefore"/> only those created before it.
+    /// </summary>
+    private static List<ServiceAccount> LiveOperatorTokensLocked(SecurityState state, DateTime now, DateTime? createdBefore)
+        => state.ServiceAccounts.Where(account => IsOperatorTokenLocked(state, account)
+            && (createdBefore is null || account.CreatedAt <= createdBefore)
+            && (account.DisabledAt is null || account.Tokens.Any(token => token.RevokedAt is null && token.ExpiresAt > now))).ToList();
+
+    /// <summary>An API token whose role bindings name the operator agent role: an operator token.</summary>
+    private static bool IsOperatorTokenLocked(SecurityState state, ServiceAccount account)
+        => account.Origin == ServiceAccountOrigins.ApiToken
+           && state.RoleBindings.Any(binding => binding.PrincipalKind == IamPrincipalKind.ServiceAccount
+               && binding.PrincipalId == account.Id && binding.Role == IamRoles.OperatorAgent);
+
+    /// <summary>The ids of the tokens a kill revoked in this save.</summary>
+    private static List<string> TokenIds(IEnumerable<ServiceAccount> accounts, DateTime now)
+        => accounts.SelectMany(account => account.Tokens.Where(token => token.RevokedAt is null && token.ExpiresAt > now)
+            .Select(token => token.Id)).ToList();
 
     /// <summary>
     /// Ends one session of an operator agent and cancels the open approval
@@ -90,8 +116,9 @@ public sealed partial class AccessSecurityStore
 
     /// <summary>
     /// Re-applies an out-of-band kill to the state this process holds: every
-    /// operator agent created before the request is disabled, its sessions and
-    /// grants revoked, and its open approvals cancelled. Changes nothing when
+    /// operator agent and operator API token created before the request is
+    /// disabled, its sessions, tokens and grants revoked, and its open
+    /// approvals cancelled. Changes nothing when
     /// the state already reflects the kill.
     /// </summary>
     public OperatorAccessEnded EnforceOperatorKill(DateTime requestedAt)
@@ -106,6 +133,12 @@ public sealed partial class AccessSecurityStore
                     || next.StandingGrants.Any(grant => grant.PrincipalId == account.Id && grant.RevokedAt is null)
                     || next.OperatorApprovals.Any(approval => approval.PrincipalId == account.Id
                         && OperatorApprovalPolicy.IsOpen(approval, now)))).ToList();
+            // AGT-4747: the out-of-band kill revokes the operator tokens created before it, like the Studio kill.
+            var tokens = LiveOperatorTokensLocked(next, now, requestedAt)
+                .Concat(next.ServiceAccounts.Where(account => IsOperatorTokenLocked(next, account) && account.CreatedAt <= requestedAt
+                    && next.OperatorApprovals.Any(approval => approval.PrincipalId == account.Id && OperatorApprovalPolicy.IsOpen(approval, now))))
+                .Distinct().ToList();
+            targets.AddRange(tokens);
             var sessions = targets.SelectMany(account => (account.Sessions ?? [])
                 .Where(session => session.RevokedAt is null && session.ExpiresAt > now).Select(session => session.Id)).ToList();
             if (targets.Count == 0)
@@ -120,10 +153,11 @@ public sealed partial class AccessSecurityStore
             SaveLocked(next);
             AuditKilledGrants(null, grants);
             AuditCancelledApprovals(null, approvals);
-            return new OperatorAccessEnded(now, targets.Select(account => account.Id).ToList(), sessions)
+            return new OperatorAccessEnded(now, targets.Except(tokens).Select(account => account.Id).ToList(), sessions)
             {
                 StandingGrantIds = grants.Select(grant => grant.Id).ToList(),
                 ApprovalIds = approvals.Select(approval => approval.Id).ToList(),
+                ApiTokenIds = TokenIds(tokens, now),
             };
         }
     }

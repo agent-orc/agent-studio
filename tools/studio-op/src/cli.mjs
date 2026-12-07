@@ -69,6 +69,8 @@ export function helpText() {
     'or operator-session when studio-op.json sets "credential": "operator-session".',
     'studio-op login writes operator-session after the Owner confirms the sign-in in Studio.',
     'Origin: "url" in studio-op.json (or --config <path>); --url and STUDIO_OP_URL may only repeat it.',
+    'Owner confirmation: a request at level click or second-factor prints its link at once and exits 12;',
+    '--wait waits for the Owner and repeats the exact request once it is approved.',
     'Exit codes and setup: docs/operations/setup/studio-op.md',
   ].join('\n');
 }
@@ -116,7 +118,8 @@ export async function main(argv, { env = process.env, home = os.homedir(), stdou
     let client = null;
     let clientError = null;
     try {
-      client = new StudioClient({ url, credential, clientId: config.clientId ?? 'local-default', anonymous: !!command.anonymous, configDir, origin });
+      client = new StudioClient({ url, credential, clientId: config.clientId ?? 'local-default', anonymous: !!command.anonymous, configDir,
+        origin, notify: text => output.note(text), waitForApproval: !!options.wait });
     }
     catch (error) {
       // auth status reports a missing or misplaced credential instead of failing on it.

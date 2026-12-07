@@ -107,7 +107,7 @@ public static class OperatorKillSwitchCommand
     {
         await output.WriteLineAsync($"Ended all operator access: {record.Id}, {record.OperatorAgentIds.Count} operator agents, "
             + $"{record.SessionIds.Count} live sessions, {record.StandingGrantIds.Count} standing grants, "
-            + $"{record.ApprovalIds.Count} approval requests. Audit event {OperatorKillEvents.All}.");
+            + $"{record.ApprovalIds.Count} approval requests, {record.ApiTokenIds.Count} operator tokens. Audit event {OperatorKillEvents.All}.");
         await output.WriteLineAsync($"Operations Server principals: {record.OperationsServer.State}"
             + (record.OperationsServer.LastError is { } error ? $" ({error})" : ""));
         if (record.OperationsServer.State == OperatorKillPropagationStates.Revoked) return ExitOk;
