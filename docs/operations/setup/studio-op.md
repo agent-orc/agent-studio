@@ -204,7 +204,7 @@ named cards at the head of Ready.
 | `quota` | Per-subscription window used percent, reset time and reading status from `/api/operator/capacity` (also available as cached readings to project-scoped tokens). Missing readings stay unknown. |
 | `queue [--project NAME]` | Ready in dispatch order with the reason each card is not claimed now. Reads `GET /api/tasks/ready-queue`, `GET /api/operator/coding-capacity` and [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions) in parallel, three calls for the whole queue. Header lines read `project NAME: limit USED of LIMIT (KEYS); slots USED/TOTAL used, FREE free, N admissible; ready R, claimable C` and `runner NAME: FREE free of TOTAL (USED used, N admissible)`. Each card line reads `POSITION KEY MODEL LEVEL CLASS[@RUNNER]: REASON`, with `(xN)` for a refusal repeated N times and `[+N]` when more reasons apply (JSON lists all under `reasons`). Classes: `dependency`, `parked`, `pending-completion`, `earlier-run-leased`, `overlap`, `project-limit`, `capability` (host capability or model acceptance), `quota`, `refused` (another claim refusal code), `dispatch-rule`, `admission`, `slot`, `behind` (claimable, but enough claimable cards are ahead for the admissible slots) and `claimable` (no blocker; names the starvation watchdog's cause when one is recorded). The runner is named when the reason comes from a runner's claim refusal. A refusal recorded before the card entered Ready is ignored. On a Studio without the claim decision route the reasons come from capacity alone and a line says so. |
 | `claims [--runner NAME] [--since 15m] [--card KEY] [--limit N]` | Recent claim decisions from [`GET /api/operator/claim-decisions`](../operator-api.md#claim-decisions), oldest first: `TIME RUNNER KIND KEY [xN since TIME] CODE: REASON` for `claimed`, `rejected` and `lease-refused`, and `TIME fleet starvation waiting=N availableSlots=N: KEY: CAUSE; ...` for watchdog summaries. `--since` takes `90s`, `15m`, `2h` or bare minutes; the server keeps 60 minutes. `--runner` matches the runner name or id and keeps fleet summaries. |
-| `why [KEY] [--project NAME]` | With a key: show every published dependency, dispatch-rule and quota blocker plus exhausted project coding slots. Uses `/api/operator/coding-capacity`; no blocker is reported as an unexplained wait, not a promise to dispatch. Without a key: the same output as `queue`. |
+| `why [KEY] [--project NAME]` | With a key, for a Ready card: show every published dependency, dispatch-rule and quota blocker plus exhausted project coding slots. Uses `/api/operator/coding-capacity`; no blocker is reported as an unexplained wait, not a promise to dispatch. For a card in Auto Review, show the latest review host placement from `reviewPlacements` of `/api/runner/auto-review-queue` (class `review-host`, with the reason code, coding host and detail) and the oldest pending attempt's unclaimable reason when it is this card. Without a key: the same output as `queue`. |
 | `watch [--interval SECONDS] [--timeout SECONDS]` | Continuously poll board and batch snapshots for lane changes, new escalations and newly red batch or member gates. The default interval is 2 seconds. Ctrl-C or timeout releases the watcher lease and local lock and exits 0. |
 | `get PATH`, `post PATH JSON`, `put PATH JSON` | Call an API path on the configured Studio origin. Card writes automatically acquire attention using the same query and send `If-Match`. Authorization remains the server's responsibility. |
 
@@ -241,6 +241,18 @@ seconds with `completion-pending` while cards behind it wait. A `dependency` rea
 the API's distinction between a current rejection and a last observed claim
 refusal. A `quota` reason names the wait; `slot` means the project's published
 coding pool has no free slot. Read `card` for the predecessor before acting.
+
+For a card in Auto Review, `why` prints the review host placement, for
+example:
+
+```text
+AGT-4100 review-host: review-host-other-hosts-loaded: Every other review host with a free slot is above its load target; coding host 'kori' reviews it. runner-01: load gate closed at 3.4 per core (threshold 1.5), load 40.8 on 12 cores.
+```
+
+`different-review-host-preferred` means the review waits up to five minutes
+for the named idle host; `different-review-host-required` means the project
+requires host separation. See
+[Review host placement](../../system/domains/review.md#review-host-placement-d19-a-agt-3069).
 
 **2. Create an ordered pair with a dependency.** Save this as `cards.json`:
 
