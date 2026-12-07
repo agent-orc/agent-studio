@@ -1,0 +1,6 @@
+<p>{{ !(ready$ | async) }}</p>
+<p>{{ !ready$ | async }}</p>
+<p>{{ (ready$ | async) === false }}</p>
+@if (!!(ready$ | async)) {
+  <p>Ready</p>
+}
