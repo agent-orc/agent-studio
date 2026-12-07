@@ -10,6 +10,15 @@ namespace AgentStudio.Operator;
 /// <summary>Explains the existing pickup and observed refusal facts, without changing them.</summary>
 internal static class CapacityClaimability
 {
+    /// <summary>
+    /// AGT-4734: the runner refreshes its 5-minute repository preflight proof only while it claims,
+    /// so a stale proof without a failed probe follows a stall instead of causing it.
+    /// </summary>
+    internal const string StalePreflight = "Project repository preflight is missing or stale; refreshes on the next claim";
+
+    internal static bool IsStalePreflight(CapacityBlock block)
+        => block.Class == "admission" && block.Reason.Contains(StalePreflight, StringComparison.Ordinal);
+
     internal static int AdmissibleSlots(HostCapacityTargets targets, HostAdmissionFacts facts,
         int roleSlots, List<CapacityBlock> blocks, List<string>? limits = null)
     {
@@ -57,7 +66,7 @@ internal static class CapacityClaimability
                 var proof = host.Identity?.RunnerProjectPreflights.FirstOrDefault(row => row.ProjectId == repository.ProjectId);
                 if (proof is null || proof.RegistrationFingerprint != ProjectDeliveryPreflightFingerprint.Create(repository)
                     || !ProjectDeliveryPreflightPolicy.IsFresh(proof, now))
-                    blocks.Add(new("admission", "Project repository preflight is missing or stale; awaiting delivery proof"));
+                    blocks.Add(new("admission", StalePreflight));
                 else if (!string.Equals(proof.Status, "ready", StringComparison.OrdinalIgnoreCase))
                     blocks.Add(new("admission", $"Project repository preflight failed: {proof.Detail}"));
             }

@@ -44,8 +44,7 @@ public static class OperatorBatchEndpoints
             ?? throw new SecurityOperationException(401, "operator-session-required", "A live operator session is required.");
         if (principal.Operator is null)
             throw new SecurityOperationException(403, "operator-session-required", "An operator session is required.");
-        if (principal.BoundKeyThumbprint is { } thumb && context.Items["OperatorSession.ProofThumbprint"] as string != thumb
-            && store.ValidateOperatorProof(context.Request, bearer!, thumb) is { } refusal)
+        if (store.BoundOperatorProofRefusal(context, bearer!, principal) is { } refusal)
             throw new SecurityOperationException(401, refusal, "A valid device proof is required.");
         // AGT-4743: recording the session use rewrites the whole access state
         // on every poll. A failed bookkeeping write answered the status read

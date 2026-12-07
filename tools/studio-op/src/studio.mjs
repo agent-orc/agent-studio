@@ -4,6 +4,12 @@ import { CredentialError } from './credential.mjs';
 import { EXIT, httpExitCode } from './exit-codes.mjs';
 
 const REQUEST_TIMEOUT_MS = 30_000;
+/**
+ * Git Bash on Windows rewrites an argument such as /api/tasks into
+ * C:/Program Files/Git/api/tasks before Node starts (AGT-4734): a drive
+ * letter, then the Git installation, then the API path.
+ */
+const MSYS_CONVERTED = /^[A-Za-z]:[\\/](?:.*[\\/])?Git[\\/]api(?:[\\/?]|$)/i;
 
 /** A failed operation with a stable code, the exit code, and the Studio answer. */
 export class OperationError extends Error {
@@ -77,6 +83,10 @@ export class StudioClient {
   url(path, query = {}) {
     // Keep a path prefix of the configured origin, such as https://host/studio/.
     const root = this.base.href.endsWith('/') ? this.base.href : `${this.base.href}/`;
+    if (MSYS_CONVERTED.test(path))
+      throw new OperationError('invalid-path', `Use an absolute API path on this Studio origin. "${path}" looks like a path Git Bash (MSYS) `
+        + 'converted to a Windows path before studio-op saw it. Run the command with MSYS_NO_PATHCONV=1, for example '
+        + 'MSYS_NO_PATHCONV=1 studio-op get /api/operator/coding-capacity.', { exitCode: EXIT.USAGE });
     if (!path.startsWith('/') || path.startsWith('//') || /[\\#]/.test(path))
       throw new OperationError('invalid-path', 'Use an absolute API path on this Studio origin.', { exitCode: EXIT.USAGE });
     const target = new URL(path.replace(/^\/+/, ''), root);

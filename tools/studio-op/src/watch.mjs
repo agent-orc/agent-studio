@@ -7,6 +7,45 @@ import { OperationError, failure } from './studio.mjs';
 export const LOCK_FILE = 'studio-op-watch.lock';
 export const CURSOR_FILE = 'studio-op-watch.cursor.json';
 const RECONNECT_MAX_MS = 15_000;
+/** Heartbeat retries after a 5xx or a lost connection before the watcher gives the lease up. */
+export const HEARTBEAT_RETRIES = 4;
+
+/**
+ * Renews a watcher lease at its heartbeat interval (AGT-4734). A 409 or 404
+ * (taken over or gone), 401 (session ended) or 403 (refused) loses the lease
+ * at once. A 5xx answer or a lost connection is retried with backoff, at most
+ * {@link HEARTBEAT_RETRIES} times, and then loses the lease as well, because
+ * Studio lets an unrenewed lease expire. `onLost({ code, held })` runs once;
+ * `held` is false when the lease belongs to nobody or someone else now.
+ */
+export function keepLease(client, lease, { output, onLost, backoffMs = attempt => 1000 * 2 ** (attempt - 1) }) {
+  const beatMs = Math.max(1, Number(lease.heartbeatSeconds) || 30) * 1000;
+  const path = `/api/operator/watcher/lease/${encodeURIComponent(lease.leaseId)}/heartbeat`;
+  let timer = null;
+  let stopped = false;
+  let failures = 0;
+  let pending = Promise.resolve();
+  const lost = (code, held) => { stopped = true; onLost({ code, held }); };
+  const schedule = ms => { if (!stopped) timer = setTimeout(() => { pending = beat(); }, ms); };
+  async function beat() {
+    let answer = null;
+    let error = null;
+    try { answer = await client.send('POST', path); } catch (caught) { error = caught; }
+    if (stopped) return;
+    if (answer && answer.status >= 200 && answer.status < 300) { failures = 0; schedule(beatMs); return; }
+    if (answer && [401, 403, 404, 409].includes(answer.status)) {
+      lost(failure('POST', path, answer).code, answer.status === 401 || answer.status === 403);
+      return;
+    }
+    const reason = answer ? `http-${answer.status}` : error?.code ?? error?.message;
+    if (++failures > HEARTBEAT_RETRIES) { lost('heartbeat-failed', true); return; }
+    const wait = Math.min(backoffMs(failures), beatMs);
+    output.note(`Heartbeat failed (${reason}); retrying in ${Math.round(wait / 1000)} s (${failures} of ${HEARTBEAT_RETRIES}).`);
+    schedule(wait);
+  }
+  schedule(beatMs);
+  return { async stop() { stopped = true; clearTimeout(timer); await pending; } };
+}
 
 /**
  * Guardrail "One watcher at a time". The local lock keeps a second watcher on
@@ -76,7 +115,7 @@ export async function watchDecisions({ client, output, directory, session, takeO
   const origin = client.base.origin;
   const lock = acquireLocalLock(directory, { origin, session: session ?? null });
   let lease = null;
-  let heartbeat = null;
+  let keeper = null;
   let timer = null;
   const streamAbort = new AbortController();
   const signals = [];
@@ -104,15 +143,12 @@ export async function watchDecisions({ client, output, directory, session, takeO
         done = true;
         resolve({ exitCode, event, reason: why, cursor });
       };
-      const beatMs = Math.max(1, Number(lease.heartbeatSeconds) || 30) * 1000;
-      heartbeat = setInterval(async () => {
-        try {
-          const answer = await client.send('POST', `/api/operator/watcher/lease/${encodeURIComponent(lease.leaseId)}/heartbeat`);
-          if (answer.status === 409) { lease = null; finish(EXIT.WATCHER_LEASE_LOST, null, 'watcher-lease-lost'); }
-        } catch (error) {
-          output.note(`Heartbeat failed (${error.code ?? error.message}); retrying.`);
-        }
-      }, beatMs);
+      keeper = keepLease(client, lease, { output, onLost: ({ code, held }) => {
+        // A lease that is gone or taken over is not released; it is no longer ours.
+        if (!held) lease = null;
+        output.note(`The watcher lease is lost (${code}).`);
+        finish(EXIT.WATCHER_LEASE_LOST, null, code);
+      } });
       if (timeoutSeconds) timer = setTimeout(() => finish(EXIT.OK, null, 'timeout'), timeoutSeconds * 1000);
       for (const name of ['SIGINT', 'SIGTERM']) {
         const handler = () => finish(EXIT.INTERRUPTED, null, 'interrupted');
@@ -155,7 +191,7 @@ export async function watchDecisions({ client, output, directory, session, takeO
             for await (const chunk of response.body) parser.push(decoder.decode(chunk, { stream: true }));
           } catch (error) {
             if (streamAbort.signal.aborted) return;
-            if (error.exitCode === EXIT.CREDENTIAL || error.exitCode === EXIT.FORBIDDEN) {
+            if (error.exitCode === EXIT.UNAUTHENTICATED || error.exitCode === EXIT.FORBIDDEN) {
               finish(error.exitCode, null, error.code);
               return;
             }
@@ -169,7 +205,7 @@ export async function watchDecisions({ client, output, directory, session, takeO
     });
     return await finished;
   } finally {
-    clearInterval(heartbeat);
+    await keeper?.stop();
     clearTimeout(timer);
     for (const [name, handler] of signals) process.removeListener(name, handler);
     streamAbort.abort();

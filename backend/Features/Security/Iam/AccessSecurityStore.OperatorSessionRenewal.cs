@@ -9,6 +9,12 @@ public sealed record OperatorSessionRenewalRequest(string SessionId, OperatorDev
 
 public sealed partial class AccessSecurityStore
 {
+    /// <summary>
+    /// AGT-4734: how long the replaced session key still proves requests after a renewal. The resident
+    /// retries a renewal whose answer was lost within seconds; two minutes cover a slow network.
+    /// </summary>
+    public static readonly TimeSpan OperatorRenewalGrace = TimeSpan.FromMinutes(2);
+
     public static string OperatorRenewalStatement(string sessionId, string thumbprint, long issuedAt)
         => $"studio-op-session-renewal-v1\n{sessionId}\n{thumbprint}\n{issuedAt.ToString(CultureInfo.InvariantCulture)}";
 
@@ -47,19 +53,42 @@ public sealed partial class AccessSecurityStore
                 AuditCancelledApprovals(session.CreatedBy, cancelled);
                 throw new SecurityOperationException(401, "limit-lowered", "A session limit was lowered. Run studio-op login.");
             }
-            var refusal = proof.HttpContext.Items["OperatorSession.ProofThumbprint"] as string == device.KeyThumbprint
-                ? null : ValidateOperatorProof(proof, bearer!, device.KeyThumbprint);
+            var grace = device.PreviousKeyValidUntil > Now ? device.PreviousKeyThumbprint : null;
+            var proven = proof.HttpContext.Items[ProofThumbprintItem] as string;
+            string? refusal = null;
+            if (proven is null || (proven != device.KeyThumbprint && proven != grace))
+            {
+                proven = device.KeyThumbprint;
+                refusal = ValidateOperatorProof(proof, bearer!, device.KeyThumbprint);
+                if (refusal == "dpop-key-mismatch" && grace is not null)
+                {
+                    proven = grace;
+                    refusal = ValidateOperatorProof(proof, bearer!, grace);
+                }
+            }
             if (refusal is not null)
                 throw new SecurityOperationException(401, refusal, "The current session key must prove renewal. Run studio-op login.");
             var key = ValidateDevicePublicKey(request.NewPublicKey);
             var seconds = _clock.GetUtcNow().ToUnixTimeSeconds();
-            if (request.IssuedAt < seconds - 60 || request.IssuedAt > seconds + 60
-                || key.Thumbprint() == device.KeyThumbprint || !ValidRenewalSignature(device.DevicePublicKey, request))
+            var signed = request.IssuedAt >= seconds - 60 && request.IssuedAt <= seconds + 60
+                && ValidRenewalSignature(device.DevicePublicKey, request);
+            // AGT-4734: the replaced key proves a retry whose first answer was lost. It may only ask
+            // for the key Studio already holds, and gets the same renewal again; nothing changes.
+            if (proven == grace)
+                return signed && key.Thumbprint() == device.KeyThumbprint
+                    ? ToOperatorSessionResponse(agent.Id, session)
+                    : throw new SecurityOperationException(401, "renewal-device-key-missing", "Device renewal proof failed. Run studio-op login.");
+            if (!signed || key.Thumbprint() == device.KeyThumbprint)
                 throw new SecurityOperationException(401, "renewal-device-key-missing", "Device renewal proof failed. Run studio-op login.");
             var newAddress = address is not null && !session.UsedAddresses.Contains(address);
             var renewed = session with
             {
-                Device = device with { KeyThumbprint = key.Thumbprint() }, KeyExpiresAt = Now.AddMinutes(60), RenewedAt = Now,
+                Device = device with
+                {
+                    KeyThumbprint = key.Thumbprint(), PreviousKeyThumbprint = device.KeyThumbprint,
+                    PreviousKeyValidUntil = Now.Add(OperatorRenewalGrace),
+                },
+                KeyExpiresAt = Now.AddMinutes(60), RenewedAt = Now,
                 LastAddress = address ?? session.LastAddress, UsedAddresses = RememberAddress(session.UsedAddresses, address),
                 NewAddressAt = newAddress ? Now : session.NewAddressAt,
             };

@@ -42,7 +42,11 @@ It names the token file, its mode, the identity check, the routes an operator
 credential never reaches, and what stays with the Owner. Installation and token
 setup are in [docs/operations/setup/studio-op.md](../../../docs/operations/setup/studio-op.md).
 If it reports `token-file-missing`, `token-file-permissions` or exit 3, stop
-and ask the Owner; do not work around it. When the Owner wants a fresh
+and ask the Owner; do not work around it. Exit 15 (or `Server: not
+authenticated (session-ended)`) means the session ended or the token was
+revoked: ask the Owner for a new login. A 403 with the role binding hint means
+the operator agent has no role binding; the Owner adds one in Settings >
+Access > Role bindings. When the Owner wants a fresh
 operator session, run `studio-op login --agent "<agent name>"` and tell the
 Owner the code it prints; the Owner confirms it in Studio with a second factor.
 Never ask for the token itself, and never confirm a sign-in on the Owner's
@@ -71,10 +75,12 @@ this text is the last line, not the only one.
 3. **Deploys run server first.** Task Server, then Engine, then hosts, in one
    window: `studio-op deploy plan` prints that order and an expiry. An expired
    plan is void; make a new one.
-4. **One watcher at a time.** `studio-op watch` takes the installation's
-   watcher lease and a local lock. Exit 9 means another watcher is active:
-   report the holder, do not start a second loop. `--take-over --reason` is
-   audited; use it only when the Owner says the other watcher is gone.
+4. **One watcher at a time.** Both `studio-op watch` modes take the
+   installation's watcher lease and a local lock. Exit 9 means another watcher
+   is active: report the holder, do not start a second loop. Exit 28 means the
+   lease is lost (taken over, refused, or not renewable); do not take it back
+   without the Owner. `--take-over --reason` is audited; use it only when the
+   Owner says the other watcher is gone.
 5. **No rounds to members of a batch under isolation.** During isolation,
    eject is the only member action. Studio refuses continue, steer and requeue
    with exit 11 (`batch-isolation-active`).
@@ -84,7 +90,7 @@ this text is the last line, not the only one.
 7. **Continue rounds carry the result ref.** Studio starts a round from the
    card's latest result ref and prints it as `Run base`. Do not type refs into
    prompts; pass `--base-ref` only to pick another ref of the same card.
-8. **Accept only green.** `studio-op accept` refuses (exit 7) unless the latest
+8. **Accept only green.** `studio-op accept` refuses (exit 7, `accept-refused`) unless the latest
    review passed with proven build and tests, nothing blocks, and no decision is
    open (OA-D5). A refused card needs an Owner decision: use the
    [batch confirmation workflow](#owner-confirmed-override-batches) when it
@@ -95,7 +101,8 @@ this text is the last line, not the only one.
    in-app chat. Read the log at each wake for `handoff` entries from the Owner.
 10. **The Owner always wins.** Card writes take a short attention lease and send
     the card revision. A 409 `attention-held` or 412 `stale-card-revision`
-    means someone else is acting: re-read the card, do not retry blindly.
+    (exit 6) means someone else is acting: re-read the card, do not retry
+    blindly. A missing card exits 5.
 
 ### What stays with the Owner
 
@@ -151,14 +158,18 @@ existing `studio-op accept <card>` path.
 
 ## The watch loop
 
-Run the watcher as a background command and act on what wakes it:
+Run the decision watcher as a background command and act on what wakes it:
 
 ```sh
-studio-op watch --session "<your session name>" --json
+studio-op watch --decisions --session "<your session name>" --json
 ```
 
 It blocks until the first actionable decision event, prints it and exits with
-its class code. The cursor is saved, so the next `watch` resumes after it.
+its class code. The cursor is saved, so the next run resumes after it.
+`--decisions` matters: a plain `studio-op watch` is the continuous board watch,
+which prints lane changes until Ctrl-C or `--timeout` and never exits on an
+event. All exit codes are in
+[studio-op setup](../../../docs/operations/setup/studio-op.md#exit-codes).
 
 | Exit | Class | First step |
 |---:|---|---|
@@ -166,14 +177,18 @@ its class code. The cursor is saved, so the next `watch` resumes after it.
 | 21 | `human-review.ready` | `studio-op accept <card>`; on exit 7 log the reasons and leave the card. |
 | 22 | `decision-card.opened` | Owner decision. Log it as `observed`; do not act. |
 | 23 | `backend.stalled`, `progress.idle-with-ready`, `gate-host.unreachable` | `studio-op capacity`, then `studio-op triage`. For an unreachable gate host the Owner brings it back or points `RemoteGate:SshHost` elsewhere; the gate resumes on its own. |
-| 24 | `batch.red`, `batch.isolating`, `batch.record-unreadable` | Runbook "Stuck batch flight", "Base-verdict quarantine" or "Unreadable batch record". |
+| 24 | `batch.red`, `batch.isolating`, `batch.running-without-gate`, `batch.record-unreadable` | Runbook "Stuck batch flight", "Base-verdict quarantine" or "Unreadable batch record"; for `batch.running-without-gate` (a Running batch has had no live gate flight past its timeout), read `studio-op triage` and tell the Owner; the gate retries on its own tick. |
 | 25 | `push.pending-overdue`, `push.blocked` | Runbook "Lost pending push"; for `push.blocked`, use the card's Retry integration. |
 | 26 | `quota.exhausted`, `quota.fallback-active` | `studio-op capacity`; wait for the reset or change a step model (below). |
 | 27 | `stream.gap` | Events were lost: `studio-op triage` and `studio-op capacity` before the next watch. |
-| 28 | watcher lease lost | Someone took over. Stop the loop and tell the Owner. |
+| 29 | an event type this release does not know | Read the event, `studio-op triage` and `studio-op capacity`; tell the Owner which type it was. |
+| 28 | watcher lease lost | Someone took over, the session ended (401) or Studio refused (403), or heartbeats kept failing: the `reason` names it. Stop the loop and tell the Owner. |
 | 9 | watcher active | Another watcher runs. Do not start a loop. |
+| 15 | session ended | The session ended or the token was revoked. Stop and ask the Owner for a new `studio-op login`. |
+| 10 | Studio unreachable | Wait a minute, then run the same watch command again; tell the Owner if it stays unreachable. |
 
-Then start `studio-op watch` again.
+Then run the same `studio-op watch --decisions --session "<your session name>" --json`
+command again. Stop the loop on 9, 15 and 28.
 
 ## Runbooks
 

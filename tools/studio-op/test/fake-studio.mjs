@@ -45,6 +45,9 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
   const events = [];
   let lease = null;
   let leaseCounter = 0;
+  // Scripted heartbeat answers (status codes), used in order before the normal answer.
+  const heartbeats = [];
+  let created = 0;
   let revision = 1;
   const log = [];
   // Magazine articles by "scope/slug": the same revision rules as Studio.
@@ -78,6 +81,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
     const cardMatch = path.match(/^\/api\/tasks\/([^/]+)(\/.*)?$/);
     if (method === 'GET' && path === '/api/watch-paths')
       return send(200, [{ name: 'Demo App', path: '/demo/app' }]);
+    if (path === '/api/test/unauthenticated') return send(401, { error: 'session-ended', message: 'The session ended. Run studio-op login.' });
     if (method === 'GET' && path === '/api/operator/decisions')
       return send(200, { events: [], cursor: '0', headCursor: String(events.length) });
     if (method === 'GET' && path === '/api/operator/decisions/stream') {
@@ -98,8 +102,11 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
       return send(200, { outcome: 'granted', lease });
     }
     const heartbeat = path.match(/^\/api\/operator\/watcher\/lease\/([^/]+)\/heartbeat$/);
-    if (heartbeat && method === 'POST')
+    if (heartbeat && method === 'POST') {
+      const scripted = heartbeats.shift();
+      if (scripted) return send(scripted, { error: scripted === 401 ? 'session-ended' : scripted === 403 ? 'permission-denied' : 'unavailable' });
       return lease?.leaseId === heartbeat[1] ? send(200, { lease }) : send(409, { error: 'watcher-lease-lost' });
+    }
     const release = path.match(/^\/api\/operator\/watcher\/lease\/([^/]+)$/);
     if (release && method === 'DELETE') {
       if (lease?.leaseId === release[1]) lease = null;
@@ -172,8 +179,16 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
     if (article) return magazine(req, method, decodeURIComponent(article[1]), decodeURIComponent(article[2]), body, send);
     if (method === 'POST' && /^\/api\/projects\/[^/]+\/batch-gate\/members\/[^/]+\/eject$/.test(path))
       return send(202, { accepted: true });
-    if (method === 'POST' && (path === '/api/tasks' || path === '/api/tasks/'))
-      return send(200, { id: 'demo-created', taskKey: 'DEMO-90', title: body?.title });
+    // The live create route answers { id, routing } and no key (TaskCrudEndpoints.CreateTask, AGT-4734);
+    // the card detail of that id carries the key.
+    if (method === 'POST' && (path === '/api/tasks' || path === '/api/tasks/')) {
+      const id = `demo-created-${++created}`;
+      const entry = { card: card(`DEMO-${89 + created}`, { id, title: body?.title, state: body?.targetState,
+        creationSource: body?.creationSource, createdAt: new Date().toISOString() }) };
+      cards[id] = entry;
+      cards[entry.card.key] = entry;
+      return send(200, { id, routing: null });
+    }
     if (cardMatch) {
       const entry = cards[decodeURIComponent(cardMatch[1])];
       const rest = cardMatch[2] ?? '';
@@ -238,6 +253,7 @@ export async function startFakeStudio({ cards = {}, preflightBlockers = [] } = {
     articles,
     articleRaces,
     get lease() { return lease; },
+    heartbeats,
     publish(type, overrides = {}) {
       const event = { id: `evt-${events.length + 1}`, cursor: String(events.length + 1), type,
         project: 'Demo App', cardKey: 'DEMO-1', reason: `Reason for ${type}`, suggestedOperations: [],

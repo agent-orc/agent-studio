@@ -65,7 +65,8 @@ test('the resident key stays in memory and signs commands, streams and 20 parall
     request: async () => ({ userCode: 'WDJB-MJHT', verificationUri: base, verificationUriComplete: base,
       pollHandle: fakeToken('osp'), interval: 1, expiresAt: new Date(Date.now() + 60_000).toISOString() }),
     send: async (method, route, options) => {
-      assert.ok(options.headers.DPoP, 'poll has proof'); polls++;
+      // After the session, login reads once with it to check the role binding; that read is signed too.
+      assert.ok(options.headers.DPoP, 'poll has proof'); if (method === 'POST') polls++;
       return { status: 200, body: { status: 'session', token, expiresAt: new Date(Date.now() + 60_000).toISOString(),
         actor: 'operator-agent:test/session:test', delegatedBy: 'human:owner' } };
     },

@@ -75,14 +75,14 @@ export function refuseTokenCarriers({ env, argv }) {
       'A token-shaped value was passed on the command line. Remove it; if it is a real token, ask the Owner to revoke it.');
 }
 
-/** A configured tokenFile path, or one of the two standard credential names. */
-export function credentialFile(home, config) {
+/** A configured tokenFile path, or one of the two standard credential names in the config directory. */
+export function credentialFile(home, config, directory = configDirectory(home)) {
   if (config.tokenFile) return { name: 'custom', file: path.resolve(config.tokenFile), kind: 'api-token' };
   const name = config.credential ?? DEFAULT_CREDENTIAL;
   if (!Object.hasOwn(CREDENTIAL_FILES, name))
     throw new CredentialError('credential-name-invalid',
       `The config value "credential" must be ${Object.keys(CREDENTIAL_FILES).join(' or ')}.`);
-  return { name, file: path.join(configDirectory(home), name), kind: CREDENTIAL_FILES[name] };
+  return { name, file: path.join(directory, name), kind: CREDENTIAL_FILES[name] };
 }
 
 function windowsCredentialAcl(operation, file, input) {
