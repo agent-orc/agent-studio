@@ -66,6 +66,31 @@ public sealed class IntegrationPublisherTests : IDisposable
     }
 
     [Fact]
+    public async Task A_merged_integration_carries_the_project_co_author_and_keeps_the_integration_identity()
+    {
+        var (origin, work) = await RepositoryAsync();
+        var baseSha = await RevParseAsync(work, "HEAD");
+        var result = await CommitAsync(work, "feature.txt", "feature", "Feature");
+        await Git(work, "push", "-q", origin, "HEAD:refs/heads/results/co");
+        await Git(work, "checkout", "-q", "--detach", baseSha);
+        await CommitAsync(work, "other.txt", "other", "Other work");
+        await Git(work, "push", "-q", origin, "HEAD:refs/heads/develop");
+
+        var merged = await IntegrationPublisher.PublishAsync(
+            Command(origin, "develop", "refs/heads/results/co", result) with
+            {
+                CommitCoAuthor = new CommitCoAuthor("Robin Owner", "4242+robin@users.noreply.github.com"),
+            }, 1, Path.Combine(_workspace.Path, "state"), _log.Add, default);
+
+        Assert.Equal(IntegrationOutcomeKinds.Integrated, merged.Outcome);
+        var tip = await RevParseAsync(origin, "refs/heads/develop");
+        Assert.Equal("Agent Studio Integration <integration@agent-studio.invalid>",
+            (await Run(origin, "log", "-1", "--format=%an <%ae>", tip)).StdOut.Trim());
+        Assert.Equal("Robin Owner <4242+robin@users.noreply.github.com>",
+            (await Run(origin, "log", "-1", "--format=%(trailers:key=Co-authored-by,valueonly)", tip)).StdOut.Trim());
+    }
+
+    [Fact]
     [Trait("Category", "MachineBound")]
     public async Task A_line_stop_holds_an_unrelated_delivery_and_allows_its_repair()
     {

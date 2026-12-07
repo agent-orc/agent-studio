@@ -42,6 +42,9 @@ services:
         ipv4_address: 172.30.83.5
 
   api:
+    # The installed release of the SSH gate host (AGT-4758). Its setting name carries the host name,
+    # which only the list form of a Compose environment can interpolate.
+    extends: {file: runtime-compatibility.yaml, service: api-runtime-compatibility}
     image: ghcr.io/agent-orc/agent-studio-api@sha256:${STUDIO_API_DIGEST:?Set the release API image digest}
     user: '10001:1654'
     read_only: true
@@ -73,6 +76,8 @@ services:
       Operations__Url: http://operations-server:5081
       RemoteGate__SshHost: ${STUDIO_GATE_SSH_HOST:-}
       RemoteGate__WorkerPath: ${STUDIO_GATE_WORKER_PATH:-}
+      # Deployed reader releases for integration publication; only the networked deploy writes them.
+      RuntimeCompatibility__ArtifactRoot: /run/runtime-compatibility
       Operations__ServiceTokenFile: /run/operations/client/token
       Operations__Agents__local: container-agent
       HostCertificates__CaPrivateKeyFile: /run/host-ca/ca
@@ -128,6 +133,7 @@ services:
       - ${STUDIO_HOST_CA_DIR:?Run setup.sh or set STUDIO_HOST_CA_DIR}:/run/host-ca:ro
       - ${STUDIO_DATA_DIR}/host-certificates:/data/host-certificates
       - ${STUDIO_DATA_DIR}/backups:/data/backups
+      - ${STUDIO_DATA_DIR}/runtime-compatibility:/run/runtime-compatibility:ro
       - ${STUDIO_BACKUP_KEY_DIR:-./keys/backup}:/run/secrets/studio-backup:ro
       - ${STUDIO_BACKUP_TARGET_DIR:-./backup-target}:/run/backup-target:ro
       - .:/run/backup-sources/stack:ro
