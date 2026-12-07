@@ -3017,12 +3017,14 @@ public class ProjectRunner
             }
 
             PromptEnrichmentPreparation? preparedPromptEnrichment = null;
-            if (_promptEnrichment is not null && ShouldForegroundIntakeEnrichment(plan))
+            if (_promptEnrichment is not null)
             {
                 preparedPromptEnrichment = _promptEnrichment.Prepare(
                     info,
                     ReadPromptText(promptPath),
-                    runModel);
+                    runModel,
+                    launchCli: cli.CliType,
+                    rulesOnly: !ShouldForegroundIntakeEnrichment(plan));
             }
 
             // Disk-backed pickup lock (ADR-0044). When the lock is configured
@@ -8905,6 +8907,8 @@ public class ProjectRunner
                 DeliveryFailureEvidence.Append(info.FolderPath, plan.PromptOverride), runWorkingDir, worktreeCheckout);
             if (dossierFraming.Length > 0)
                 rewrittenOverride = rewrittenOverride.TrimEnd() + "\n\n" + dossierFraming;
+            rewrittenOverride = PromptEnrichmentService.AppendContext(
+                rewrittenOverride, preparedPromptEnrichment?.ContextMarkdown);
             var containment = IsWorktreePath(runWorkingDir)
                 ? BuildWorktreeContainmentNotice(runWorkingDir, worktreeCheckout)
                 : "";

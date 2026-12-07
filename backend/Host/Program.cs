@@ -2108,6 +2108,8 @@ if (builder.Environment.IsEnvironment("Test"))
     builder.Services.ConfigureAll<Microsoft.Extensions.Http.HttpClientFactoryOptions>(options =>
         options.HandlerLifetime = Timeout.InfiniteTimeSpan);
 
+// Fail before accepting work if the installed mandatory rule catalogue is incomplete.
+_ = PromptRuleCatalogue.Default;
 var app = builder.Build();
 // Test-host overrides and deployment configuration are final only after Build().
 // Reject a mistyped public-edge setting before the host accepts requests.

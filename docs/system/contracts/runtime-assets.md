@@ -140,3 +140,11 @@ for each exercised boundary. The historical Studio parser runs from the pinned
 source build. The endpoint test models the older planner capability on the
 current host, and the completion test reopens the current store with a retained
 legacy wire payload.
+
+## Prompt rule blocks
+
+The [prompt enrichment step](../domains/pipeline.md#mandatory-prompt-rules)
+loads platform defaults from the installed backend assembly and project blocks
+from the configured project repository. The backend validates every required
+default before accepting work. A project rule read or validation failure is
+scoped to that file and appears as a typed warning in the enrichment report.

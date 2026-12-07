@@ -408,6 +408,9 @@ public sealed class IntakeRunner
         // Prompt markdown is composed with LF everywhere else in the enrichment
         // pipeline; AppendLine would emit CRLF on Windows, so the exact block
         // content would differ from its rendering on the Windows gate host.
+        if (constraint.SourceVerification is "platform-default" or "project-rule-file")
+            return $"### {constraint.Title}\n\n{constraint.Text}\n\n";
+
         var sb = new StringBuilder();
         sb.Append($"- **{constraint.Title}** (`{constraint.Id}`)").Append('\n');
         sb.Append($"  Source: `{constraint.Source}`").Append('\n');

@@ -1601,7 +1601,8 @@ public static class LeaseEndpoints
                             ? await File.ReadAllTextAsync(promptPath, ct)
                             : string.Empty;
                         enrichmentPreparation =
-                            promptEnrichment.Prepare(candidate, authoredPrompt, runSpec.Model);
+                            promptEnrichment.Prepare(candidate, authoredPrompt, runSpec.Model,
+                                launchCli: runSpec.CliType);
                     }
                     catch (Exception ex)
                     {
