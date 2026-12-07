@@ -508,6 +508,38 @@ export const COMMANDS = {
     },
   }])),
 
+  // AGT-4760: only the Owner lifts a develop stop. Without --approval Studio opens an approval
+  // request for the Owner; repeat the same command with --approval APPROVAL once approved.
+  'post-merge lift-stop': {
+    summary: 'Ask the Owner to lift a develop stop caused by an environment fault (redeem with --approval).',
+    spec: { project: 'string', reason: 'string', run: 'string', approval: 'string' },
+    async run(ctx, positionals, options) {
+      if (positionals.length) throw usage('unexpected-argument', 'post-merge lift-stop takes options only.');
+      const project = required(options, 'project');
+      const reason = checkedText(required(options, 'reason'), 'reason');
+      const data = await ctx.client.request('POST',
+        `/api/projects/${enc(project)}/develop-check/lift-environment-stop`, {
+          body: { reason, runId: options.run ?? null },
+          headers: options.approval ? { 'X-Operator-Approval': options.approval } : undefined,
+        });
+      return { data, text: lines(
+        `Develop stop of ${project} lifted: run ${data.runId} marked as an environment fault (approved by ${data.approvedBy ?? 'the Owner'}).`,
+        'A fresh post-merge run of the current tip was requested on an eligible host.') };
+    },
+  },
+
+  'post-merge run-again': {
+    summary: 'Request a fresh post-merge run of the current develop tip, even when it has a receipt.',
+    spec: { project: 'string', reason: 'string' },
+    async run(ctx, positionals, options) {
+      if (positionals.length) throw usage('unexpected-argument', 'post-merge run-again takes options only.');
+      const project = required(options, 'project');
+      const reason = checkedText(required(options, 'reason'), 'reason');
+      const data = await ctx.client.request('POST', `/api/projects/${enc(project)}/develop-check/fresh-run`, { body: { reason } });
+      return { data, text: `Fresh post-merge run of ${project} requested on ${String(data.tipSha ?? '').slice(0, 12)}.` };
+    },
+  },
+
   preflight: {
     summary: 'Check before a restart or deploy: pending pushes, publishing flights, cards mid-commit.',
     spec: {},

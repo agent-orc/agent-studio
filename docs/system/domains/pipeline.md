@@ -882,6 +882,23 @@ keeps compilation inside the command. Teardown kills remaining cgroup residents.
 A host without delegation records `cgroupKind: unavailable` and a null `cpuMax`
 and continues; it does not claim to have applied a worker limit.
 
+AGT-4760 keeps such a host out of post-merge measurements. A coding daemon
+prepares one test envelope, caches the result for ten minutes and reports it as
+the `test-envelope=<kind>` detail of its `coding:post-merge` capability. The
+claim route grants execution only to a host whose reported envelope is not
+`unavailable`; a runner that does not report the detail is judged by its latest
+receipt in the project. A host without the envelope keeps observing windows and
+placing them on gate hosts. The run route stores a red receipt whose envelope is
+`unavailable`, or whose envelope canary failed (the runner flag, a verdict's
+failed tests, a per-test verdict or the failure evidence), as `inconclusive`
+with an `Environment fault: ...` reason, `fingerprintMatchesReference: false`
+for the missing envelope and `envelopeCanaryPassed: false` for the canary. The
+normalisation is deterministic, so a runner's repeated delivery still matches
+the stored receipt. The rule lives in `PostMergeEnvironmentFaultPolicy`. A line
+stop names the reference envelope only when the receipt confirmed it. The
+runner also marks a run inconclusive when the canary appears only in a verdict's
+failed tests.
+
 Review environment and command receipts, gate process receipts and post-merge
 receipts carry `envelope`: allowlist-name and declared-environment digests,
 cgroup kind and measured quota, processor count, SDK version, shard plan, and
@@ -1193,7 +1210,12 @@ envelope is the working standard-envelope assumption. Explicit negative
 `envelopeCanaryPassed` or `fingerprintMatchesReference` facts override it.
 
 The periodic check re-evaluates open incidents even after unrelated green
-runs. A waiting repair can move up one rung at two hours. An in-progress repair
+runs. An incident that holds nothing (no active quarantine and no line stop)
+closes with `ResolveIncident` after its two latest covering runs passed in the
+standard envelope; no repair integration is required because nothing was held.
+Before AGT-4760 no rule closed such incidents, so environment, inconclusive
+and fix-forward-only incidents stayed open after later green runs.
+A waiting repair can move up one rung at two hours. An in-progress repair
 can receive the single held renewal at 24 hours. Expiry without admissible
 renewal and a confirmed failure beyond a quarantine cap record a line stop.
 The test and its repair still require covering evidence. The remote integration
@@ -1286,6 +1308,46 @@ the checkout is busy. The check re-evaluates repair and quarantine state.
 Legacy `ownerAskedAtUtc` and `ownerQuestion` fields remain readable as incident
 history. The old elapsed-time question projects as a repair observation until
 the incident resolves.
+
+AGT-4760: once develop has been stopped for two hours, the check asks the owner
+once about the stop's current incident (the incident of the latest red receipt,
+a line-stop incident first), even while typed incidents are open and whatever
+lane the repair is in. The question has the reason `DevelopStop` and the
+options revert, keep fixing forward, switch to strict and
+`LiftEnvironmentStop`; the lift is recommended when the red receipt lacks the
+envelope or its canary failed. Because the question carries a reason, older
+legacy questions cannot hide its options, and Needs you prefers it as the
+project's row.
+
+The Owner's "Lift develop stop: environment fault" is
+`POST /api/projects/{project}/develop-check/lift-environment-stop`
+with `{ "reason": "...", "runId": null }` (permission `project.runs.operate`).
+A human caller must be the Owner and consumes a step-up verified within five
+minutes. A service account needs the Owner's approval of the exact request:
+the route is the T2 operator operation `post-merge.stop-lift`, so an operator
+token alone opens an approval request (`studio-op post-merge lift-stop`). The
+lift refuses `develop-not-stopped`, `run-not-found`, `run-not-red` or
+`newer-red-receipt`. In one store write it appends a `stopLifts` record
+(run, tip, lifted stop text, actor, reason, approving Owner and approval,
+resolved incident fingerprints), sets `developState` to `inconclusive`, clears
+`lineStop`, records the run as `inconclusiveRunId`, resolves the incidents that
+carried a line stop or came from that run, and requests a fresh run. The red
+receipt stays unchanged. The decision journal records the lift, and the
+operator audit stream records `post-merge.stop-lift` `lifted`. Afterwards Studio
+archives repair cards of resolved incidents that never ran, as on a green run; a
+card whose archive move is refused (for example `integration-pending`) stays in
+its lane with a warning and the lift still succeeds. Release creation
+no longer treats a lifted legacy red receipt as a stop.
+
+`POST /api/projects/{project}/develop-check/fresh-run` with `{ "reason": "..." }`
+(T1 `gate.rerun` for operators, `studio-op post-merge run-again`) requests one
+fresh measurement without a lift. The request is `freshRun` on the post-merge
+state: the newest observed tip, the requester, the reason and, for a lift, the
+lifted run. Gate placement measures the newest pending tip while a request
+exists, and a coding runner in window mode runs the fetched tip, selecting
+suites from the last green tip, even when that tip is the last green or already
+has a receipt. The first terminal receipt started after the request consumes
+it.
 
 The integration executor reads that project state before publication. While
 the latest terminal T3 verdict is red, it compares the delivery's changed

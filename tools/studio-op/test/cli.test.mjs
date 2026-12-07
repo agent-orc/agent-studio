@@ -139,6 +139,25 @@ test('every working-set command answers with JSON and exit 0', async () => {
   assert.equal(step[0].body.target, 'aspect-code-quality');
 });
 
+test('post-merge lift-stop needs the Owner\'s approval; run-again asks for a fresh run (AGT-4760)', async () => {
+  const home = makeHome();
+  const lift = ['post-merge', 'lift-stop', '--project', 'Demo App', '--reason', 'Envelope unavailable on the claiming host', '--json'];
+  const asked = await run(lift, { home });
+  assert.equal(asked.code, 12, `${asked.stdout}${asked.stderr}`);
+  const lifted = await run([...lift, '--approval', 'approval-1'], { home });
+  assert.equal(lifted.code, 0, `${lifted.stdout}${lifted.stderr}`);
+  assert.equal(lifted.json?.approvedBy, 'owner-1');
+  const requests = studio.requests.filter(request => request.path.endsWith('/develop-check/lift-environment-stop'));
+  assert.deepEqual(requests.map(request => request.approval), [null, 'approval-1']);
+  // The approval binds the exact request, so the redeeming request repeats the same body.
+  assert.deepEqual(requests[0].body, requests[1].body);
+  assert.deepEqual(requests[1].body, { reason: 'Envelope unavailable on the claiming host', runId: null });
+  const again = await run(['post-merge', 'run-again', '--project', 'Demo App', '--reason', 'Measure again', '--json'], { home });
+  assert.equal(again.code, 0, `${again.stdout}${again.stderr}`);
+  assert.ok(studio.requests.some(request => request.path === '/api/projects/Demo%20App/develop-check/fresh-run'
+    && request.body?.reason === 'Measure again'));
+});
+
 test('the human-readable output is redacted as well', async () => {
   const home = makeHome();
   for (const command of [['auth', 'status'], ['triage'], ['capacity'], ['backups'], ['log', '--project', 'Demo App']]) {

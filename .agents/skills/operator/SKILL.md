@@ -263,6 +263,30 @@ batch keeps recovering, planning and publishing.
    or is gone, the next pilot tick clears the event.
 4. `studio-op log append --kind handoff --project <project> --text "Batch <id> <kind> record unreadable: <file>: <error>."`
 
+### 6. Develop stop from an environment fault
+
+Develop is stopped, only repair cards integrate, and the red post-merge run did
+not have the reference test envelope
+([runbook](../../../docs/operations/develop-stop-environment-fault.md)).
+
+1. Recognise it: read `GET /api/runner/post-merge/projects/<project>`. The stop
+   text names `TestEnvelopeCanaryTests`, or the red receipt in `runs` has
+   `envelope.cgroupKind` `unavailable` or `envelopeCanaryPassed: false`. No
+   newer run follows because the tip already has a receipt.
+2. Do not create a repair card for it and do not move cards past the stop.
+3. Only the Owner lifts the stop. Open the approval request:
+   `studio-op post-merge lift-stop --project <project> --reason "<host> ran without the reference envelope"`.
+   Exit 12 means the Owner decides it in Studio (or chooses "Lift develop
+   stop: environment fault" in Needs you directly). Once approved, repeat the
+   same command with `--approval <id>`.
+4. The lift requests a fresh post-merge run of the current tip. To ask for one
+   without a lift, for example after the host was repaired:
+   `studio-op post-merge run-again --project <project> --reason "<why>"`.
+5. Hand the host to the Owner: a coding host reporting
+   `test-envelope=unavailable` on its `coding:post-merge` capability needs a
+   delegated cgroup subtree or post-merge disabled.
+6. `studio-op log append --kind did --project <project> --text "Develop stop lifted as environment fault (run <id>); fresh run requested."`
+
 ## Other routine operations
 
 - Continue a card: write the prompt to a file, then
