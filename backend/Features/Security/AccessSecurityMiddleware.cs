@@ -811,6 +811,11 @@ public sealed class AccessSecurityMiddleware
     /// </summary>
     private async Task AuthorizeServiceAccount(HttpContext context, ServiceAccountPrincipal account, string path)
     {
+        if (account.ScopedSteering)
+        {
+            await Reject(context, 403, "steering-route-denied", "Steering uses server-side scoped admission.");
+            return;
+        }
         // SM-4: the policy step is the only way from an operator session to an
         // effect. A request outside the catalogue ends here, before any
         // binding is read; T1 waits for its grant below. A T2 request waits
