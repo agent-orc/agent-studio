@@ -218,6 +218,11 @@ public static class PersonaEndpoints
             .WithMetadata(new RequiredPermissionMetadata(IamPermissions.ProjectCardsWrite, ProjectBindingsSuffice: true))
             .WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Start);
 
+        personas.MapGet("/steering/activation-preview", (string id, HttpContext context,
+            AccessSecurityStore security, PersonaActivationStore store) => AccessSecurityEndpoints.Execute(() =>
+                Results.Ok(store.PreviewSteering(id, AccessSecurityEndpoints.RequireHuman(context, security)))))
+            .RequirePermission(IamPermissions.WorkspaceAdminister);
+
         personas.MapPost("/{personaId}/activate", (string id, string personaId, PersonaActivateRequest? request,
             HttpContext context, AccessSecurityStore security, PersonaActivationStore store) =>
             AccessSecurityEndpoints.Execute(() => Results.Ok(store.Activate(id, personaId, request ?? new PersonaActivateRequest(),

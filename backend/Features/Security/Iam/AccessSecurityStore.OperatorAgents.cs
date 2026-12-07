@@ -190,7 +190,10 @@ public sealed partial class AccessSecurityStore
             }
             return new ServiceAccountPrincipal(agent.Id, agent.Name, session.Id, agent.Origin, agent.CreatedBy,
                 new AgentStudio.Shared.OperatorActor(agent.Id, session.Id, session.CreatedBy, agent.PersonaId),
-                session.OccurrenceId, agent.PersonaWorkspaceId, agent.PersonaId, session.Device?.KeyThumbprint);
+                session.OccurrenceId, agent.PersonaWorkspaceId, agent.PersonaId, session.Device?.KeyThumbprint)
+            {
+                ScopedSteering = agent.SteeringActivationRevision is not null,
+            };
         }
     }
 

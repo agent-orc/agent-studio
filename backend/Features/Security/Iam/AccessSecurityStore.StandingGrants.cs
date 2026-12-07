@@ -111,18 +111,31 @@ public sealed partial class AccessSecurityStore
     {
         lock (_gate)
         {
-            var state = StateLocked();
-            var now = Now;
-            var decision = OperatorPolicy.DecideGrant(operation, principalId, target, state.StandingGrants, now, sameProject);
-            if (!decision.Admitted) return decision;
-            var grant = state.StandingGrants.First(candidate => candidate.Id == decision.GrantId);
-            state.StandingGrants[state.StandingGrants.IndexOf(grant)] = grant with
-            {
-                Uses = [.. grant.Uses.Where(use => use > now - OperatorPolicy.RateWindow), now],
-            };
-            SaveLocked(state);
-            return decision;
+            if (OperatorOperationCatalog.ScopedPersonaOperations.Contains(operation.Id))
+                return OperatorPolicyDecision.Refuse(OperatorPolicyReasons.GrantRequired, operation,
+                    "This operation requires scoped persona admission.");
+            return AdmitGrantLocked(principalId, operation, target, sameProject, recordUse: true);
         }
+    }
+
+    private OperatorPolicyDecision AdmitGrantLocked(
+        string principalId, OperatorOperation operation, OperatorGrantTarget target,
+        Func<string, string, bool> sameProject, bool recordUse)
+    {
+        var state = StateLocked();
+        var now = Now;
+        var decision = OperatorPolicy.DecideGrant(operation, principalId, target, state.StandingGrants, now, sameProject);
+        if (!decision.Admitted || !recordUse) return decision;
+
+        var next = Copy(state);
+        var index = next.StandingGrants.FindIndex(grant => grant.Id == decision.GrantId);
+        var grant = next.StandingGrants[index];
+        next.StandingGrants[index] = grant with
+        {
+            Uses = [.. grant.Uses.Where(use => use > now - OperatorPolicy.RateWindow), now],
+        };
+        SaveLocked(next);
+        return decision;
     }
 
     public StandingGrantResponse ToStandingGrantResponse(StandingGrant grant)
