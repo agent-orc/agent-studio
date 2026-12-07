@@ -1,0 +1,43 @@
+<section aria-labelledby="steering-preview-heading">
+  <h2 id="steering-preview-heading">Steering activation preview</h2>
+  @if (preview().scope; as scope) {
+    <dl>
+      <dt>Project</dt><dd>{{ preview().projectName }} ({{ scope.projectId }})</dd>
+      <dt>Area</dt><dd>Build and gates</dd>
+      <dt>Repository</dt><dd>{{ scope.repository }}</dd>
+      <dt>Approved paths</dt>
+      @for (path of scope.allowedPaths; track path) { <dd><code>{{ path }}</code></dd> }
+      <dt>Weekly allowance</dt>
+      <dd>{{ scope.allowance.tokensPerWeek | number }} tokens</dd>
+      <dd>Sessions {{ scope.allowance.sessionsPerWeek }} · Draft cards {{ scope.allowance.draftCardsPerWeek }} ·
+        Steering updates {{ scope.allowance.proposalsPerWeek }}</dd>
+      <dt>Minutes per session</dt><dd>{{ scope.allowance.minutesPerSession }}</dd>
+      <dt>Policy revisions</dt>
+      <dd>Persona {{ scope.descriptorRevision }} · Role {{ scope.roleRevision }} · Grants {{ scope.grantRevision }}</dd>
+    </dl>
+    <h3>Evidence coverage</h3>
+    <ul>
+      @for (source of preview().evidence; track source.source) {
+        <li>{{ evidenceLabels[source.source] }} ·
+          @switch (source.status) {
+            @case ('retained-green-receipts') {
+              {{ source.retainedCount | number }} retained green receipts
+              @if (source.latestAtUtc) { · Latest {{ source.latestAtUtc | date:'medium' }} }
+            }
+            @case ('retained-stage-receipts') {
+              {{ source.retainedCount | number }} receipts in the last seven UTC dates
+              @if (source.latestAtUtc) { · Latest {{ source.latestAtUtc | date:'medium' }} }
+            }
+            @case ('missing') { No matching receipts }
+            @case ('unavailable') { Evidence unavailable }
+            @case ('source-join-pending') { Source linkage pending }
+          }
+        </li>
+      }
+    </ul>
+    <p>Shadow permits observation and redacted findings. Scoped card creation and feedback require active status and follow the ordinary pipeline.</p>
+    <ng-content />
+  } @else {
+    <p>{{ preview().unavailableReason }}</p>
+  }
+</section>

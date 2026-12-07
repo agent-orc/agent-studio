@@ -229,6 +229,9 @@
 /api/projects/{projectName}/cli-context-modes	free	-	-	-
 /api/projects/{projectName}/cli-modes	free	-	-	-
 /api/projects/{projectName}/cycle-time	free	-	-	-
+/api/projects/{projectName}/cycle-time/run-time	free	-	-	-
+/api/projects/{projectName}/cycle-time/run-time/cards	free	-	-	-
+/api/projects/{projectName}/cycle-time/run-time/tasks/{taskKey}	free	-	-	-
 /api/projects/{projectName}/cycle-time/tasks/{taskKey}	free	-	-	-
 /api/projects/{projectName}/deploy/actions	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/audit	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -566,6 +569,7 @@
 /api/workspaces/{id}/personas/manager-actions	free	-	-	-
 /api/workspaces/{id}/personas/reports	free	-	-	-
 /api/workspaces/{id}/personas/reports/ratings	free	-	-	-
+/api/workspaces/{id}/personas/steering/activation-preview	free	-	-	-
 /api/workspaces/{id}/personas/research-card-projects	free	-	-	-
 /api/workspaces/{id}/personas/issues	free	-	-	-
 /api/workspaces/{id}/personas/issues/{issueId}	free	-	-	-

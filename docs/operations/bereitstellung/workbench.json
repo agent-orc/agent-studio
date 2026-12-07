@@ -4,10 +4,10 @@
   "title": "Bereitstellung nach Octopus-Muster",
   "summary": "Programm-Dossier nach den Operator-Vorgaben 16.10.2026 abends: Octopus Deploy weitgehend vollstaendig abbilden; Pipelines als YAML und Buerger erster Klasse; jede Karte weiss, in welchen Umgebungen sie laeuft; Oberflaeche nach Octopus-Vorbild, neu gedacht; zwei Umgebungen Staging und Production; Website zuerst, Staging remote; bestehendes Deployment-Panel ueberarbeiten; Secret-Management von Octopus verglichen. Inhalt: Landkarte Octopus -\u003E Agent Orchestrator mit Stufen P1-P4 (Environments, Lifecycles, Channels, Releases, Deployments, Process, Step Templates, Targets, Workers, Variables mit Praezedenz, Library Sets, Sensitive variables, Accounts, Certificates, OIDC, Runbooks, Tenants, Config as Code, Dashboard, Environment status, Pipeline Explorer, Deployment changes, Release notes, Insights, Live status, GitOps, Platform Hub, Spaces, RBAC, Audit), Oberflaeche mit Bereich Bereitstellung (sechs Ansichten) und Workspace-Dashboard, Karten und Umgebungen, Geheimnisse nach dem Octopus-Vergleich, Umbau des bestehenden Deployments, erste Projekte, Stufen, Entscheidungen BD-D1 bis BD-D4, Karten BD-1 bis BD-5.",
   "entrypoint": "index.html",
-  "status": "active",
+  "status": "decided",
   "phase": "decision-ready",
   "pattern": "architecture",
-  "updatedAt": "2026-11-22T13:00:00Z",
+  "updatedAt": "2026-12-06T12:00:00Z",
   "sourceTaskKeys": [],
   "relatedTaskKeys": [
     "AGT-3176",
@@ -52,5 +52,26 @@
       "promptMarkdown": "# Cards know their environments: badges per environment, board filter, cards since the last deploy, release notes from cards\n\nSource: docs/operations/bereitstellung/index.html (Programm-Dossier \u0022Bereitstellung nach Octopus-Muster\u0022, stage P1) and docs/operations/integrierte-plattform/index.html section 6. Read AGENTS.md first. Robert, 16.10.2026: \u0022Wir wollen den Octopus-Teil ziemlich vollst\u00E4ndig abbilden\u0022, every project gets an environment and a pipeline view, rethought; two environments for now: Staging and Production.\n\nImplement section 4 on top of BD-1: every card shows its environments (time, release, state, also \u0022not yet in Production\u0022); the board filters by environment state; each environment lists the cards that the next deploy adds; release notes are generated from the included cards in product language; a rollback marks the cards of the withdrawn release; a production failure creates a card linked to the release. The card-to-release mapping must survive merges, rebases and squash. Tests for the mapping, filters, notes and rollback marking.\n\nShared data contract for P1 (use these names in API and UI): Environment {id, projectId, name, order, kind: staging|production}; Release {id, projectId, version, commitSha, artifactDigests[], processVersion, variablesVersion, cardKeys[], createdAtUtc, channel}; Deployment {id, releaseId, environmentId, state: queued|running|succeeded|failed|cancelled|awaiting-approval, startedAtUtc, finishedAtUtc, approvedBy, steps: [{name, state, startedAtUtc, finishedAtUtc, logRef}]}; EnvironmentStatus {environment, currentRelease, currentDeployment, newerRelease, cardsSinceLastDeploy[], health: healthy|unhealthy|unknown}.\n\nRules: tests inject the clock (TestClockGuardTests), every ProcessStartInfo sets CreateNoWindow = true, no empty catch blocks, no whole-file line-ending rewrites, component-size baselines must not rise, new execution routes registered in PublicDemoExecutionProfileTests. Report the result SHA in status.md."
     }
   ],
-  "key": "AGT-W82"
+  "key": "AGT-W82",
+  "statusReason": "No work on this Dossier is running; Deploy is an area of the one application (BD-D1 A) and slices were built on the recommended options (AGT-3879, AGT-3949, AGT-4253); deploy targets now follow the k3s decision AGT-W3479 (2026-12-06, AGT-4757)",
+  "review": {
+    "verdict": "partially-superseded",
+    "supersededBy": [
+      "AGT-W3479"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "The Octopus map stays the reference for releases, lifecycles and variables. Deploy targets and workers change with the k3s decision of 06.12.2026 (AGT-4731): applications deploy to the k3s cluster with the rebuilt memucho server as prod node, so Kubernetes moves from stage P3 to the main target."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W3479"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "The Octopus map stays the reference for releases, lifecycles and variables. Deploy targets and workers change with the k3s decision of 06.12.2026 (AGT-4731): applications deploy to the k3s cluster with the rebuilt memucho server as prod node, so Kubernetes moves from stage P3 to the main target."
+    }
+  ]
 }

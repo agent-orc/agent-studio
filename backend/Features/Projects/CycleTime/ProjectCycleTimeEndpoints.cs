@@ -8,6 +8,13 @@ namespace AgentStudio.Projects;
 /// <c>GET /api/projects/{projectName}/cycle-time/tasks/{taskKey}</c>: one task
 /// with its full transition list, independent of the window. The project handle
 /// accepts the watch-path name, the registry id (<c>PROJ-NNN</c>), or the short code.
+/// <c>GET .../cycle-time/run-time?window=1d|7d|30d|all[&amp;until=ISO]</c>: where the
+/// time inside coding runs, reviews and integration checks goes, aggregated from
+/// stored breakdowns; <c>GET .../cycle-time/run-time/tasks/{taskKey}</c>: one card's
+/// stored attempt breakdowns; <c>GET .../cycle-time/run-time/cards?window=..</c>: builds per
+/// completed card by stage and each card's run time next to its cycle-time waits;
+/// <c>POST .../cycle-time/run-time/backfill?window=..&amp;recompute=true</c>:
+/// computes the breakdowns missing for a window.
 /// </summary>
 public static class ProjectCycleTimeEndpoints
 {
@@ -48,6 +55,68 @@ public static class ProjectCycleTimeEndpoints
             return response is null
                 ? Results.NotFound(new { error = $"Task '{taskKey}' has no cycle-time row", reason = exclusion })
                 : Results.Ok(response);
+        });
+
+        app.MapGet("/api/projects/{projectName}/cycle-time/run-time", (
+            string projectName,
+            string? window,
+            DateTime? until,
+            ProjectRunTimeService runTime) =>
+        {
+            if (string.IsNullOrWhiteSpace(projectName))
+                return Results.BadRequest(new { error = "project required" });
+            if (!ProjectCycleTimeService.TryParseWindow(window, out _, out _))
+                return Results.BadRequest(new { error = $"Invalid window '{window}'. Use 1d, 7d, 30d, or all." });
+            var response = runTime.Build(projectName, window, until);
+            return response is null
+                ? Results.NotFound(new { error = $"Unknown project '{projectName}'" })
+                : Results.Ok(response);
+        });
+
+        app.MapGet("/api/projects/{projectName}/cycle-time/run-time/cards", (
+            string projectName,
+            string? window,
+            DateTime? until,
+            ProjectRunTimeService runTime) =>
+        {
+            if (string.IsNullOrWhiteSpace(projectName))
+                return Results.BadRequest(new { error = "project required" });
+            if (!ProjectCycleTimeService.TryParseWindow(window, out _, out _))
+                return Results.BadRequest(new { error = $"Invalid window '{window}'. Use 1d, 7d, 30d, or all." });
+            var response = runTime.BuildCards(projectName, window, until);
+            return response is null
+                ? Results.NotFound(new { error = $"Unknown project '{projectName}'" })
+                : Results.Ok(response);
+        });
+
+        app.MapGet("/api/projects/{projectName}/cycle-time/run-time/tasks/{taskKey}", (
+            string projectName,
+            string taskKey,
+            ProjectRunTimeService runTime) =>
+        {
+            if (string.IsNullOrWhiteSpace(projectName) || string.IsNullOrWhiteSpace(taskKey))
+                return Results.BadRequest(new { error = "project and taskKey required" });
+            var response = runTime.BuildTask(projectName, taskKey);
+            return response is null
+                ? Results.NotFound(new { error = $"Unknown project '{projectName}'" })
+                : Results.Ok(response);
+        });
+
+        app.MapPost("/api/projects/{projectName}/cycle-time/run-time/backfill", (
+            string projectName,
+            string? window,
+            DateTime? until,
+            bool? recompute,
+            ProjectRunTimeService runTime) =>
+        {
+            if (string.IsNullOrWhiteSpace(projectName))
+                return Results.BadRequest(new { error = "project required" });
+            if (!ProjectCycleTimeService.TryParseWindow(window, out _, out _))
+                return Results.BadRequest(new { error = $"Invalid window '{window}'. Use 1d, 7d, 30d, or all." });
+            var result = runTime.Backfill(projectName, window, until, recompute ?? false);
+            return result is null
+                ? Results.NotFound(new { error = $"Unknown project '{projectName}'" })
+                : Results.Ok(result);
         });
     }
 }
