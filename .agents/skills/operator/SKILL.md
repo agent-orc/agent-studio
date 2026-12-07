@@ -159,7 +159,7 @@ its class code. The cursor is saved, so the next `watch` resumes after it.
 | 20 | `escalation.opened` | Read the card and its timeline in Studio; continue with a precise prompt or leave it to the Owner. |
 | 21 | `human-review.ready` | `studio-op accept <card>`; on exit 7 log the reasons and leave the card. |
 | 22 | `decision-card.opened` | Owner decision. Log it as `observed`; do not act. |
-| 23 | `backend.stalled`, `progress.idle-with-ready`, `gate-host.unreachable` | `studio-op capacity`, then `studio-op triage`. For an unreachable gate host the Owner brings it back or points `RemoteGate:SshHost` elsewhere; the gate resumes on its own. |
+| 23 | `backend.stalled`, `progress.idle-with-ready`, `gate-host.unreachable` | `studio-op capacity`, then `studio-op triage`. For idle slots with Ready work, runbook "Stalled Ready queue". For an unreachable gate host the Owner brings it back or points `RemoteGate:SshHost` elsewhere; the gate resumes on its own. |
 | 24 | `batch.red`, `batch.isolating`, `batch.record-unreadable` | Runbook "Stuck batch flight", "Base-verdict quarantine" or "Unreadable batch record". |
 | 25 | `push.pending-overdue`, `push.blocked` | Runbook "Lost pending push"; for `push.blocked`, use the card's Retry integration. |
 | 26 | `quota.exhausted`, `quota.fallback-active` | `studio-op capacity`; wait for the reset or change a step model (below). |
@@ -298,6 +298,32 @@ not have the reference test envelope
    `test-envelope=unavailable` on its `coding:post-merge` capability needs a
    delegated cgroup subtree or post-merge disabled.
 6. `studio-op log append --kind did --project <project> --text "Develop stop lifted as environment fault (run <id>); fresh run requested."`
+
+### 7. Stalled Ready queue
+
+Ready cards are not claimed while runners report free slots. Diagnose with the
+two reads below; do not read the API log or SSH to a host.
+
+1. `studio-op queue` (or `studio-op why` without a key). The header names each
+   project's limit with the cards that count against it and the free slots per
+   runner; each card line names its current reason in dispatch order.
+2. `studio-op claims --runner <runner> --since 15m` shows what the server
+   decided for that runner: `claimed`, `rejected` or `lease-refused` with the
+   code, repeat count and first time, and fleet `starvation` summaries.
+   `--card <key>` narrows to one card.
+3. Act on the head card's reason with the smallest operation:
+   - `dependency` or `parked`: read the predecessor with `studio-op card`.
+   - `pending-completion`: the card's earlier attempt still owns its completion;
+     the claim skips it and offers the cards behind it. If it lasts, report the
+     card and attempt to the Owner.
+   - `earlier-run-leased`: wait for the lease to end, or report a stale lease.
+   - `capability` or `quota`: `studio-op capacity`, then `studio-op routing`;
+     host and model admission stay with the Owner.
+   - `project-limit` or `slot`: the listed running cards hold the slots; wait.
+   - `overlap`: the card waits for a running card with the same scope.
+   - `claimable` or `behind` with idle slots for minutes: report the queue and
+     claims output to the Owner.
+4. `studio-op log append --kind observed --project <project> --text "<head card>: <reason> on <runner>"`.
 
 ## Other routine operations
 

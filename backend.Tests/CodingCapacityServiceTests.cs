@@ -329,7 +329,8 @@ public sealed class CodingCapacityServiceTests
             };
             var scanner = new TaskScannerService(config, NullLogger<TaskScannerService>.Instance,
                 new SummaryGenerationService(NullLogger<SummaryGenerationService>.Instance, config));
-            var cards = new List<TaskInfo> { head, waiting, Card("OUTSIDE", "unwatched", TaskStates.Ready) };
+            var cards = new List<TaskInfo> { head, waiting, Card("OUTSIDE", "unwatched", TaskStates.Ready),
+                Card("RUNNING", "watched", TaskStates.Progress) };
             if (duplicateProject is not null)
                 cards.Add(Card("waiting", duplicateProject, TaskStates.Ready) with { Id = "stale-copy" });
             var cache = new TaskIndexCache(scanner, NullLogger<TaskIndexCache>.Instance, config,
@@ -367,6 +368,10 @@ public sealed class CodingCapacityServiceTests
             var watched = Assert.Single(report.Projects, project => project.Project == "watched");
             Assert.Equal(1, watched.Ready);
             Assert.Equal(0, watched.ClaimableNow);
+            // AGT-4780: the cards that count against the project limit; without class placement there is no limit.
+            Assert.Equal((1, (int?)null), (watched.ProjectLimit!.Used, watched.ProjectLimit.Limit));
+            Assert.Equal(["RUNNING"], watched.ProjectLimit.Cards);
+            Assert.Empty(watched.Runners);
             if (!scoped) Assert.Equal(0, Assert.Single(report.Projects, project => project.Project == "second").Ready);
             if (scoped) Assert.Empty(report.Fleet.Heads);
             else Assert.Equal("HEAD", Assert.Single(report.Fleet.Heads).CardKey);

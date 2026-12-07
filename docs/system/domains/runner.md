@@ -3154,6 +3154,14 @@ clears the acute signal when claim progress, the queue, or capacity recovers.
 A recorded `completion-pending` refusal is a block cause like host disk
 pressure: the card's `causes=` entry reads `completion-pending: <reason>`.
 
+`RemoteClaimDecisionLog` (AGT-4780) keeps the claim's decisions in memory for
+the operator: every refusal the claim records (also an unchanged one the
+rejection store skips), each refused lease acquire, each claimed card, and each
+starvation warning and recovery of the watchdog. Identical repeats coalesce
+with a count; each runner keeps at most 500 items of the last 60 minutes.
+`GET /api/operator/claim-decisions` serves it, and `studio-op queue` and
+`studio-op claims` read it, so a stalled queue is diagnosed without the log.
+
 ## Operator sweeps (AGT-3011)
 
 `backend/Features/Runner/OperatorSweeps/` replaces the night-shift scripts
