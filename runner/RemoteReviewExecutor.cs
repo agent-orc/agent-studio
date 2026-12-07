@@ -1253,6 +1253,8 @@ public sealed class RemoteReviewExecutor
         if (action == ReviewLeaseRecoveryAction.ReRegister)
         {
             var lease = _authority.Lease;
+            PersistedReviewSlot workerSlot;
+            lock (_slotGate) workerSlot = _slot;
             var reportedAttempt = new RunnerActiveAttempt(
                 RunnerAttemptKinds.Review,
                 attemptId,
@@ -1260,7 +1262,8 @@ public sealed class RemoteReviewExecutor
                 lease.LeaseId,
                 lease.Fence,
                 lease.AuthorityEpoch,
-                lease.InstanceId);
+                lease.InstanceId,
+                RunnerReleaseIdentity.DescribeWorker(workerSlot.WorkerReleaseId, workerSlot.WorkerBinaryPath));
             var adopted = await TryReRegisterAttemptAsync(
                 reportedAttempt,
                 context,

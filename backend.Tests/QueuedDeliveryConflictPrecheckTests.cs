@@ -11,7 +11,7 @@ namespace AgentStudio.Tests;
 /// AGT-4657: a publication checks the waiting deliveries of its target and
 /// starts the conflict round of a delivery that now conflicts at once.
 /// </summary>
-public sealed class QueuedDeliveryConflictPrecheckTests : IDisposable
+public sealed class QueuedDeliveryConflictPrecheckTests : IAsyncLifetime
 {
     private const string Tip = "1111111111111111111111111111111111111111";
     private const string NextTip = "2222222222222222222222222222222222222222";
@@ -22,6 +22,9 @@ public sealed class QueuedDeliveryConflictPrecheckTests : IDisposable
     private readonly List<string> _rounds = [];
     private readonly TaskCompletionSource _headRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource _headEntered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    // Deliveries still queued when a test ends keep writing lane events into
+    // their job folders; teardown waits for them before deleting the root.
+    private readonly List<Task> _deliveries = [];
 
     [Fact]
     public async Task ConflictingQueuedDelivery_GetsItsReceiptAndRoundAtThePublication()
@@ -68,9 +71,9 @@ public sealed class QueuedDeliveryConflictPrecheckTests : IDisposable
     {
         var waiting = Request("waiting", 2);
         var first = Coordinator(_ => false);
-        _ = first.EnqueueAsync(Request("head", 1));
+        Track(first.EnqueueAsync(Request("head", 1)));
         await _headEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        _ = first.EnqueueAsync(waiting);
+        Track(first.EnqueueAsync(waiting));
 
         await first.PrecheckQueuedDeliveriesAsync(Publication(Tip));
         await first.PrecheckQueuedDeliveriesAsync(Publication(Tip));
@@ -79,15 +82,22 @@ public sealed class QueuedDeliveryConflictPrecheckTests : IDisposable
         // A restarted process queues the same delivery again and sees the push
         // backstop publish the same tip; the durable row prevents a second check.
         var blocker = new TaskCompletionSource<MergeIntoIntegrationResult>();
+        var otherHeadEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var restarted = new RemoteDeliveryIntegrationCoordinator(
-            _ => blocker.Task, NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
+            _ =>
+            {
+                otherHeadEntered.TrySetResult();
+                return blocker.Task;
+            }, NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance,
             precheck: (request, tip) =>
             {
                 _checked.Add((request.JobId, tip));
                 return new QueuedDeliveryPrecheck(QueuedDeliveryPrecheckVerdict.Clean, "direct-merge-clean");
             });
-        _ = restarted.EnqueueAsync(Request("other-head", 0));
-        _ = restarted.EnqueueAsync(waiting);
+        Track(restarted.EnqueueAsync(Request("other-head", 0)));
+        // As for the first process: the lane head must be merging, not waiting.
+        await otherHeadEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Track(restarted.EnqueueAsync(waiting));
         await restarted.PrecheckQueuedDeliveriesAsync(Publication(Tip));
         Assert.Equal([("waiting", Tip)], _checked);
 
@@ -110,10 +120,10 @@ public sealed class QueuedDeliveryConflictPrecheckTests : IDisposable
             .Record(inRound, ConflictAt("0000000000000000000000000000000000000000")));
         File.WriteAllText(Path.Combine(quarantined.JobFolderPath, IntegrationAgentRoundService.QuarantineFileName), "{}");
         var coordinator = Coordinator(_ => true);
-        _ = coordinator.EnqueueAsync(head);
+        Track(coordinator.EnqueueAsync(head));
         await _headEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var pending = new[] { inRound, quarantined, mainTarget, otherTarget }
-            .Select(request => coordinator.EnqueueAsync(request)).ToArray();
+            .Select(request => Track(coordinator.EnqueueAsync(request))).ToArray();
 
         await coordinator.PrecheckQueuedDeliveriesAsync(Publication(Tip));
         await coordinator.PrecheckQueuedDeliveriesAsync(Publication(Tip) with { IntegrationBranch = "main" });
@@ -143,7 +153,7 @@ public sealed class QueuedDeliveryConflictPrecheckTests : IDisposable
         recovery.Record(owner, ConflictAt(Tip));
         IntegrationConflictRecovery.MarkQueued(owner.JobFolderPath);
         var coordinator = Coordinator(_ => true, recovery);
-        _ = coordinator.EnqueueAsync(head);
+        Track(coordinator.EnqueueAsync(head));
         await _headEntered.Task.WaitAsync(TimeSpan.FromSeconds(5));
         var pending = coordinator.EnqueueAsync(held);
 
@@ -221,9 +231,20 @@ public sealed class QueuedDeliveryConflictPrecheckTests : IDisposable
                 System.Text.Encoding.UTF8.GetBytes(id))).ToLowerInvariant());
     }
 
-    public void Dispose()
+    private Task<T> Track<T>(Task<T> delivery)
+    {
+        _deliveries.Add(delivery);
+        return delivery;
+    }
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
     {
         _headRelease.TrySetResult();
+        // A delivery held for a conflict round may never finish; the bound
+        // only keeps teardown from deleting folders that are still written.
+        await Task.WhenAny(Task.WhenAll(_deliveries), Task.Delay(TimeSpan.FromSeconds(5)));
         if (Directory.Exists(_root)) Directory.Delete(_root, true);
     }
 }

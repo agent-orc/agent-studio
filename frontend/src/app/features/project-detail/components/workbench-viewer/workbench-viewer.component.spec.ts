@@ -6,7 +6,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { EMPTY, of } from 'rxjs';
 import type { WorkbenchDocument } from '../../../../models/project-docs.model';
 import {
+  ISOLATED_HTML_ANCHORS_READY_MESSAGE,
   ISOLATED_HTML_LINK_MESSAGE,
+  ISOLATED_HTML_SCROLL_ANCHOR_MESSAGE,
   WORKBENCH_DECISION_CHANGE_MESSAGE,
   WORKBENCH_DECISION_FOCUS_ACTION_MESSAGE,
 } from '../../../../services/sandboxed-html.util';
@@ -17,6 +19,7 @@ import { TaskReferenceNavigationService } from '../../../../services/task-refere
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { WorkbenchDecisionDraftStore } from '../../state/workbench-decision-draft.store';
 import { WorkbenchViewerComponent } from './workbench-viewer.component';
+import { DossierAnchorRequestService } from '../../../../services/dossier-anchor-request.service';
 import { preserveOwnProperty } from '../../../../../testing/preserve-own-property';
 
 const DOCUMENT: WorkbenchDocument = {
@@ -128,6 +131,45 @@ describe('WorkbenchViewerComponent', () => {
       legacyTaskKeys: [],
       items: [],
     }));
+  });
+
+  it('scrolls to the anchor a decision link asked for once the frame reports it (AGT-4756)', async () => {
+    await TestBed.configureTestingModule({
+      imports: [WorkbenchViewerComponent],
+      providers: [
+        provideZonelessChangeDetection(),
+        provideHttpClient(),
+        provideHttpClientTesting(),
+        { provide: TaskService, useValue: { getReferenceStatuses: () => of([]), getCliModelCatalog: () => of({ models: [], source: 'test' }), refresh: vi.fn() } },
+      ],
+    }).compileComponents();
+    const anchors = TestBed.inject(DossierAnchorRequestService);
+    anchors.ask('Demo', 'boundary', 'd12');
+    const fixture = TestBed.createComponent(WorkbenchViewerComponent);
+    fixture.componentRef.setInput('projectName', 'Demo');
+    fixture.componentRef.setInput('workbenchId', 'boundary');
+    fixture.detectChanges();
+    const http = TestBed.inject(HttpTestingController);
+    http.expectOne('/api/projects/Demo/workbenches/boundary').flush(DOCUMENT);
+    fixture.detectChanges();
+    http.match('/api/projects/Demo/workbenches/DEM-W4/references').forEach(request => request.flush({
+      projectName: 'Demo', workbenchKey: 'DEM-W4', workbenchId: 'boundary', legacyTaskKeys: [], items: [],
+    }));
+    const frame = fixture.nativeElement.querySelector('[data-testid="workbench-viewer-frame"]') as HTMLIFrameElement;
+    const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+    const report = (ids: string[]) => window.dispatchEvent(new MessageEvent('message', {
+      source: frame.contentWindow,
+      data: { type: ISOLATED_HTML_ANCHORS_READY_MESSAGE, anchors: ids },
+    }));
+
+    report(['scope']);
+    await fixture.whenStable();
+    expect(post).not.toHaveBeenCalledWith(expect.objectContaining({ type: ISOLATED_HTML_SCROLL_ANCHOR_MESSAGE }), '*');
+
+    report(['scope', 'd12']);
+    await fixture.whenStable();
+    expect(post).toHaveBeenCalledWith({ type: ISOLATED_HTML_SCROLL_ANCHOR_MESSAGE, id: 'd12' }, '*');
+    expect(anchors.wanted('Demo', 'boundary')).toBeNull();
   });
 
   it('normalises artifact HTML behind a policy-first fixed wrapper', async () => {

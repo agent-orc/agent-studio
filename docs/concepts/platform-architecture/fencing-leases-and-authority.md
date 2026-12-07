@@ -114,7 +114,7 @@ Routes are asymmetric by history and worth knowing exactly:
 |---|---|---|---|---|
 | Run lease | `POST /api/runner/lease/acquire` | `POST /api/runner/lease/renew` | `POST /api/runner/lease/release` | `GET /api/runner/lease/{taskKey}` |
 | Integration lease | `.../integration-lease/acquire` | `.../integration-lease/heartbeat` | `.../integration-lease/release` | `.../{projectName}/{integrationBranch}` |
-| Attempts | `POST /api/attempts/reviews/{id}/claim` | `.../renew` | settle via `.../settle` | `GET /api/attempts/tasks/{taskKey}` |
+| Attempts | `POST /api/attempts/reviews/{id}/claim` | `.../renew` | settle via `.../settle`; a pending run completion via `POST /api/attempts/runs/{id}/recover-completion` | `GET /api/attempts/tasks/{taskKey}`, `GET /api/attempts/pending-completions` |
 
 Revoked attempt references are recorded through
 `POST /api/runner/lease/{attemptId}/revoked-reference` on the legacy backend
@@ -259,6 +259,18 @@ Serialization has three layers:
 Idempotency keys are scoped per operation, not global: `DeliveryKey(scope, key)`
 produces `acquire:`, `renew:`, `release:`, `settle:`, `write:` and `evidence:`
 prefixes. The same raw key in two scopes is two different deliveries.
+The attempt store keeps at most 40 keys per attempt. It always keeps up to two
+`acquire:`/`create:` keys, the `settle:` key, and the latest two `release:`
+keys, then the newest of the rest in insertion order. A trimmed settle key made
+every completion replay a write-authority refusal, so the completion stayed
+pending (AGT-4774). Records trimmed before that fix are still replayable: a
+settle replay whose facts match the recorded settlement (attempt, fence, epoch,
+lease, executor, task, outcome, result SHA and envelope digest) is answered as
+a duplicate, and a completion that is still pending or holds its receipt is
+the only one that qualifies (AGT-4790). The recovery of such completions, the
+operator route `POST /api/attempts/runs/{attemptId}/recover-completion`, and
+the overdue alarm are described in the
+[runner domain](../../system/domains/runner.md).
 
 The host-side write-ahead journal is the runner's only durable delivery
 channel. `runner/DurableRunOutbox.cs` stores per run an `authority.json`

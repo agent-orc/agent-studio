@@ -350,13 +350,17 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   task `results/` is optional. `workbench.json` names the source card in
   `sourceTaskKeys` and remains `status=decision-pending` until sight review.
   The published document, not `status.md`, is the promotion source.
-- New concept Dossiers use the embedded Article document v2 template at
-  `docs/app/templates/article-document-v2.html`. It keeps the house-style rules
-  for calm noun headings, factual copy, bounded reading width, theme variables,
-  and inline SVG diagrams, and includes a bounded append-only Implementation
-  section. The concept prompt retains
-  `docs/operations/haertung-verteilte-ausfuehrung/index.html` only as a
-  compatibility fallback when the canonical template is absent.
+- New concept Dossiers use the embedded Dossier document style v3 at
+  `docs/app/templates/article-document-v3.html`, with the complete example
+  page `docs/app/templates/article-document-v3-example.html` (AGT-4770): a
+  royal blue header band with the finding as headline, key figures and a jump
+  bar, alternating sections, categorical colours, stacked bars, matrix
+  tables, inline SVG diagrams, `light-dark()` theme variables, system fonts,
+  and a bounded append-only Implementation section. A concept card that
+  revises an existing Dossier moves it to v3; an implementation-log update
+  does not restyle. The concept prompt keeps the v2 template and
+  `docs/operations/haertung-verteilte-ausfuehrung/index.html` only as
+  compatibility fallbacks when v3 is absent.
 - Claims about visible product surfaces require full-bleed screenshot evidence.
   Each figure states the fact it proves, dates and labels the provenance of
   every capture, uses no more than one accented annotation per finding, and
@@ -1402,6 +1406,17 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   target branch, current integration status, and recovery reference. If either
   evidence write fails, the archive move fails and the card is restored to
   Completed.
+- AGT-4743: archive is routine for operator principals (API tokens and operator
+  sessions). Their plain move into `7-archive` needs a one-line `reason` of 8
+  to 500 characters (400 `archive-reason-required`), is recorded on the lane
+  change row and in the operator log, and is refused with 409
+  `archive-needs-owner` when the delivery guard would refuse it or Git reach is
+  unavailable. For a Completed card that refusal stores `archiveRequest`
+  (`requestedBy`, `reason`, `requestedAt`, `integrationStatus`) in `task.json`
+  and appends `archive_requested`; the card detail and the attention view offer
+  the Owner the archive override. The guard admits an archive from Backlog,
+  Preparation, Orchestrator prep or Ready when the card's own status is
+  `no-branch`, for every caller.
 - `PUT /api/tasks/{jobId}/requires-integration` sets the delivery class with
   JSON body `{ "requiresIntegration": true }` or `{ "requiresIntegration": false }`.
   A `null` value (or omitted property) removes the card override and restores
@@ -2323,6 +2338,99 @@ scheduling (PT-3) read these records.
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
+- **Steering build mandate (GP-D8 B).** Team lists Steering as inactive until
+  an Owner activates it. Configure one target per workspace in the backend
+  configuration under `Steering:Workspaces:<workspaceId>` with `ProjectId`,
+  `Repository` (the registered remote in canonical `host/owner/repository`
+  form) and the indexed `AllowedPaths` list. Use a private workspace project.
+  A public visibility report, unknown visibility, the public Studio repository,
+  an archived or moved project, or a remote mismatch makes the scope unavailable.
+  A legacy custom persona with the `steering` ID keeps its identity and takes
+  precedence in that workspace.
+  The allowlist accepts exact paths for `.agent-studio/project.yml` and shell
+  scripts in `.agent-studio/build/`.
+  In Team's Persona catalogue, **Preview Steering activation** calls the
+  Owner-only `GET /api/workspaces/{id}/personas/steering/activation-preview`.
+  It returns the named project and scope, configured paths, weekly allowance,
+  policy revisions and evidence coverage, or an `unavailableReason` with
+  no scope or confirmation. Coverage counts revision-tagged stages from the
+  latest seven UTC dates in the local gate ledger and retained green
+  verification receipts. It also counts `fleet.gates` and `fleet.guardian`
+  Fleet operator cases from the local case store (`retained-cases`) and
+  completed Reliability engineer reports that cite a watcher case of the
+  project (`retained-reports`). A Task Server case store reports
+  `linked-after-activation`; the Steering principal reads it.
+  **Confirm Steering activation** sends the returned `confirmation` as
+  `steeringConfirmation` to the existing `POST .../personas/steering/activate`.
+  The server recalculates the binding before consuming the Owner's fresh,
+  single-use step-up. A missing or stale confirmation returns
+  `409 steering-preview-required`. Scope, allowance or attribute overrides
+  return `400 steering-fixed-scope`. The response includes the persisted
+  `steering` binding and the existing activation state and revision.
+  Steering's attribute and adopt routes return `409 steering-reactivation-required`.
+  Change the mandate by deactivating it and confirming a fresh preview.
+  Steering cannot be forked or commissioned as a one-off research card.
+  `run-now` returns `409 persona-not-running` for this case-driven role.
+  Scoped observation and redacted findings require the live standing grant.
+  Drafts and feedback require active status, current revisions, available
+  allowance and approved build-data paths. The authorization is for ordinary
+  task APIs, with no T2 grant or generic operator session.
+  [Steering safety and activation](../../global-personas/index.html#steering-safety).
+- **Steering case-to-card path (AGT-4716, GP-D8 B).** `SteeringCaseSubscriber`
+  reconciles every workspace on start and every five minutes. Each evidence
+  read needs the Steering read grant for that source. A Fleet operator case
+  joins failing gate stages in a window from seven days before its
+  observation to one hour after it. The stage run must name the case subject
+  (card, batch or run) or the case host. A Reliability engineer report joins
+  failing stages of cards affected by the watcher cases it cites, in the seven
+  days before publication. Sources with the same project, area, stage and
+  failure class coalesce into one condition. A condition records the project,
+  stage, gate attempts (gate run IDs) and revision. It names each unknown
+  part: `stage`, `attempt`, `revision`, `peak-rss` or `stage-receipts`.
+  `SteeringCardPolicy` decides through `MonolithTransitionAdapter`:
+  - **Create.** The identity is complete, a retained green verification
+    receipt names the revert target, no other card of the project area is
+    open, the weekly draft-card allowance has room, and the live grant
+    admits the request at the current integration revision. The card is a
+    Ready coding card with the persona as author. It cites the case and
+    report IDs and states the hypothesis, allowed paths, seven-day baseline,
+    canary, GP-D9 B comparison window, stop criteria and revert target.
+  - **Steer.** New attempt evidence goes to a linked card through the
+    ordinary continuation, once per evidence digest. The card must be in
+    Backlog, Preparation, Ready, Progress, Failed pickup or Code not
+    complete, and the weekly update allowance must have room.
+  - **Coalesce.** A repeat already reached the card.
+  - **Hold.** Anything else is held and its reason recorded:
+    `identity-incomplete`, `revert-target-unknown`, `experiment-active`,
+    `experiment-closed`, `card-in-delivery`, an exhausted allowance or
+    `not-admitted`.
+
+  The Dispatcher sequences the card, and review, gates and integration keep
+  every per-run decision. The intent of each card or update is written to
+  `TaskRepository/.metadata/steering-cases/<workspaceId>.json` before its
+  effect. A restart or duplicate delivery then settles it by condition key
+  and operation ID, and the grant is checked again before any retry. A
+  revoked or paused grant stops reads and effects. The card's deterministic
+  ID and `steering-case:<workspaceId>/<conditionKey>` creation source are
+  reserved for the server path; an ordinary create with that source is
+  refused. The Owner-only
+  `GET /api/workspaces/{id}/personas/steering/cases` returns the ledger:
+  cards, updates and the latest decision per condition with sources and
+  unknowns.
+
+  `SteeringDiffPolicy` checks the rename-aware diff (`git diff -M`) of a
+  Steering delivery against its merge base. Remote run completion runs the
+  check before a review subject is minted. A refusal escalates the card with
+  `Steering scope refused: …` and the `steering:scope-refused` tag. The
+  merge runner checks again before every task-branch merge. A refusal there
+  records `steering-scope-refused` with nothing merged. Every changed and
+  deleted path, and both sides of a rename or copy, must be in both the
+  card's recorded paths and the live grant. An unreadable diff or a grant
+  that is no longer current also refuses. Script changes, deletions,
+  renames, type changes, binary files and removed declaration lines are
+  admitted as indirect effects and listed on the card timeline. The
+  acceptance rail holds every Steering card for a person, and the existing
+  isolated worktrees and mandatory verifications apply unchanged.
 - **One-off research cards.** In Team’s Persona catalogue, select **Run as
   research card** for an inactive built-in persona. The project picker
   (`GET .../personas/research-card-projects`) lists writable projects in the
@@ -2528,6 +2636,25 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   query `GET /api/projects/{projectName}/workbenches/{key}/references` returns
   every referencing card. Descriptor `relatedTaskKeys` remain a separately
   labelled legacy bridge and do not replace the derived keyed edges.
+- Dossier items named in card text resolve per project (AGT-4756).
+  `GET /api/projects/{projectName}/dossier-item-references` returns every
+  valid Dossier of the project with its slice prefixes and slices, each slice
+  with the card created for it (primary `task.dossier` slice index, else the
+  source concept's promotion ledger; the newest implementation card wins over
+  a decision card). `prefixes` maps a prefix such as `ES` to the Dossier id; a
+  current Dossier owns its prefix over history, a prefix two candidates share
+  is listed in `ambiguousPrefixes` instead, and a prefix that is also a card
+  key prefix or project short code is never mapped.
+  `GET /api/projects/{projectName}/workbenches/{id}/decision-references` reads
+  the Dossier document without Git and returns its decisions: `code`
+  (`ES-D12`, or `D7` when the document writes no prefix), `anchor` (the
+  block's element id), `status` (`data-decision-status`, else `superseded`,
+  `decided` or `open`), and `chosenOption` with `chosenBy` (`operator`
+  response, `document` selection, or `recommendation`). The UI hydrator turns
+  slice, decision and summary Dossier-key tokens into links in Markdown,
+  results and card summaries; unknown or ambiguous ids, ids in code, and a bare
+  `D7` outside text that names exactly one Dossier stay plain text. Prompts
+  sent to agents are unchanged.
 - Dossier relevance is independent of lifecycle. An optional `review` block in
   `workbench.json` records `current`, `partially-superseded`, `superseded`, or
   `historical`, successor Dossier keys, the server-assigned review time,

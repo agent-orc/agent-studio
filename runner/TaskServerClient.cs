@@ -847,6 +847,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             // v1 plane, so a ceiling changed in Studio takes effect on the next
             // poll without restarting the daemon.
             AdoptCentralMaxParallelism(legacy.DesiredMaxParallelism);
+            AdoptClaimLoadThreshold(legacy.ClaimLoadThreshold);
             return legacy;
         }
 
@@ -1814,6 +1815,7 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             ct);
         _advertisementRoundTripMs = Math.Round(roundTrip.Elapsed.TotalMilliseconds, 1);
         AdoptRoleMaxParallelism(snapshot?.RoleMaxParallelism);
+        AdoptClaimLoadThreshold(snapshot?.ClaimLoadThreshold);
         if (snapshot is not null)
         {
             foreach (var sent in capabilities.Where(item => item.Category == "model-acceptance"))

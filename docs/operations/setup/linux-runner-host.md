@@ -1381,7 +1381,7 @@ identity values such as `RUNNER_ID=agent-runner-01` are not renamed.
 | `RUNNER_GIT_TERMINATION_TIMEOUT_SECONDS` | none | `3` | Maximum wait to kill Git and drain its output, capped at one quarter of the cleanup budget. |
 | `RUNNER_IDLE_WATCHDOG_MINUTES` | `--idle-watchdog-minutes` | `5` | A daemon with no active slots exits after this long without starting a claim poll. The fatal journal line is followed by a service-manager restart. |
 | `RUNNER_PROVIDER_UNKNOWN_LIMIT_MINUTES` | env only | `60` | Coding and review provider-auth caches release a limit with no reset time after this many minutes since the latest limit observation. Positive integers only; invalid values use the default. Recovery advertises `ready` with `unverified` health and logs `provider-auth recovered provider=... after=...`. Known reset times take precedence. |
-| `RUNNER_CLAIM_MAX_LOAD_PER_CORE` | `--claim-max-load-per-core` | `1.5` | Load-per-core ceiling for new work. Coding uses the sustained gate below; Review checks it immediately before each single-slot claim. |
+| `RUNNER_CLAIM_MAX_LOAD_PER_CORE` | `--claim-max-load-per-core` | `1.5` | Bootstrap load-per-core ceiling for new work. Coding uses the sustained gate below; Review checks it immediately before each single-slot claim. Since AGT-4781 the threshold is a central setting of the runner record: a value set in Studio (`studio-op host set <runner> --load-threshold <x>`) wins and applies without a restart; see [Claim load threshold](#claim-load-threshold). This variable applies only while the record has no central value. |
 | `RUNNER_LOAD_GATE_SUSTAINED_SECONDS` | none | `120` | Continuous high-load duration before Coding claim admission closes. Review admission does not use this delay. |
 | `RUNNER_DOCKER_DATA_ROOT` | none | `/var/lib/docker` | Filesystem the Review executor measures before a compose scenario step. Falls back to the review workspace when the path does not exist. See [Docker scenario image retention](#docker-scenario-image-retention). |
 | `RUNNER_ZONE_POLICY_STATE` | none | unset | Applied zone network policy state (`/var/lib/agent-studio/zone-policy/applied.json` on a host that applies it) the daemon reports as its informational `zone-policy` capability (version, zone, last verification). Unset or a missing file reports nothing. See [Zone network policy on Docker hosts](zone-network-policy.md). |
@@ -1530,6 +1530,31 @@ lower the value if load, memory, or I/O pressure persists. A Coding change sets
 the local bootstrap/fallback ceiling; the Task Server remains authoritative for
 its centrally versioned live capacity.
 
+### Claim load threshold
+
+The claim load threshold is a central setting of each runner record, like its
+slots (AGT-4781). Set it from any terminal with
+`studio-op host set <runner> --load-threshold <load per core>`; the write needs
+`workspace.settings.write`, the permission of the slots. Do not edit
+`RUNNER_CLAIM_MAX_LOAD_PER_CORE` in `/etc/agent-runner/runner-coding.env` or
+restart the unit to change it. The running daemon adopts the central value on
+its next claim poll (coding) or capability advertisement (every role, at most a
+minute) and logs:
+
+```text
+claim-load-gate threshold=2.00 previous=9.00 source=central; applied without a restart
+claim-load-gate closed loadPerCore=4.51 threshold=2.00 source=central sustainedSeconds=120 activeSlots=3
+```
+
+`RUNNER_CLAIM_MAX_LOAD_PER_CORE` stays the bootstrap value: the daemon starts
+with it and uses it while the record has no central value, after
+`studio-op host set <runner> --load-threshold default`, and against a server
+that does not carry the field (the standalone Task Server). Every runner
+reports the threshold it applies and its source (`central` or `bootstrap`) in
+the `claimLoadGate` of its heartbeat; `studio-op hosts` shows it per runner.
+The review role reports its immediate admission as the gate: closed while
+load per core is at or above the threshold.
+
 ### Review parallelism and build-server isolation
 
 Review slots used to be limited by a resource the workspace fence did not cover.
@@ -1602,8 +1627,8 @@ than a recommendation.
 
 2. Raise the role value by one through the sanctioned helper below, for example
    `config review RUNNER_MAX_PARALLELISM 3`.
-3. Watch one full review cycle. Load per core must stay under
-   `RUNNER_CLAIM_MAX_LOAD_PER_CORE`, and the host card must not raise a sustained
+3. Watch one full review cycle. Load per core must stay under the runner's
+   claim load threshold (`studio-op hosts`), and the host card must not raise a sustained
    oversubscribed, memory-pressure, or VM-throttled finding.
 4. Check that no attempt was reported as `ReviewInfra/NoCpuProgress`. One such
    report means a command still blocked on something shared; find the handle

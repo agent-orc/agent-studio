@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Pipeline;
 using AgentStudio.Clients;
 using AgentStudio.Projects;
@@ -79,6 +80,11 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             Assert.Equal(HttpStatusCode.NoContent, busy.StatusCode);
         using (var disabled = await excluded.PostAsJsonAsync(claimRoute, request))
             Assert.Equal(HttpStatusCode.NoContent, disabled.StatusCode);
+        // AGT-4760: a host that cannot build the reference envelope gets no execution grant.
+        using (var withoutEnvelope = Host("host-without-envelope", ["*"],
+                   envelope: PostMergeEnvironmentFaultPolicy.UnavailableEnvelope))
+        using (var refused = await withoutEnvelope.PostAsJsonAsync(claimRoute, request))
+            Assert.Equal(HttpStatusCode.NoContent, refused.StatusCode);
 
         // Either host may win the race. Only the winner receives a grant.
         var offers = await Task.WhenAll(first.PostAsJsonAsync(claimRoute, request), second.PostAsJsonAsync(claimRoute, request));
@@ -168,7 +174,7 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
         Assert.Equal(placement.SubjectId, gateClaim.Subject!.SubjectId);
         Assert.Equal(dueTip, gateClaim.Subject.ExpectedSha);
 
-        HttpClient Host(string machine, string[] bindings, bool enabled = true)
+        HttpClient Host(string machine, string[] bindings, bool enabled = true, string envelope = "worker")
         {
             var enrollment = security.EnrollRunner(security.CreateEnrollment(
                 new RunnerEnrollmentRequest(machine, null, null, null, bindings)).Code);
@@ -179,7 +185,8 @@ public sealed class PostMergeHostEndpointsTests : IDisposable
             hosts.AdvertiseCapabilities(id, new CapabilityAdvertisementRequest(id, instance,
                 CapabilityProtocol.CurrentSchemaVersion, _clock.GetUtcNow().UtcDateTime, 120, 1,
                 [new(CapabilityProtocol.CodingExecutor, "executor", Identity: "coding"),
-                 new(CapabilityProtocol.CodingPostMerge, "executor", enabled ? "ready" : "disabled")]));
+                 new(CapabilityProtocol.CodingPostMerge, "executor", enabled ? "ready" : "disabled",
+                     Detail: PostMergeEnvironmentFaultPolicy.CapabilityDetailPrefix + envelope)]));
             var client = factory.CreateClient(options);
             client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", enrollment.Secret);
             client.DefaultRequestHeaders.Add(PostMergeClaimProtocol.InstanceHeader, instance);

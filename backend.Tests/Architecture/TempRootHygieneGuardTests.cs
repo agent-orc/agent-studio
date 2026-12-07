@@ -52,7 +52,6 @@ public sealed class TempRootHygieneGuardTests
     /// </summary>
     private static readonly string[] RedirectedTestProjects =
     [
-        "backend.Tests",
         "runner.Tests",
         "task-server.Tests",
         "retention.Tests",
@@ -116,6 +115,11 @@ public sealed class TempRootHygieneGuardTests
         var missing = RedirectedTestProjects
             .Where(project => !HasModuleInitializer(Path.Combine(root, project, "TempRootBootstrap.cs")))
             .ToList();
+        // backend.Tests installs the redirect from the module initializer every backend test
+        // project compiles (AGT-4750).
+        if (!CSharpSourceScanner.BackendTestModuleRuns(root, "TempRootBootstrap.RedirectTempRoot()",
+                "TempRootBootstrap.cs", "TestTempRoot.Redirect()"))
+            missing.Add("backend.Tests");
 
         Assert.True(
             missing.Count == 0,

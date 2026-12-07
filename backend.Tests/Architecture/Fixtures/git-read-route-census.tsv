@@ -16,6 +16,7 @@
 /api/analysis/{project}/reports/{reportId}	free	-	-	-
 /api/analysis/{project}/schedule	free	-	-	-
 /api/attempts/health	free	-	-	-
+/api/attempts/pending-completions	free	-	-	-
 /api/attempts/reviews/{attemptId}	free	-	-	-
 /api/attempts/runs/{attemptId}	free	-	-	-
 /api/attempts/tasks/{taskKey}	free	-	-	-
@@ -33,6 +34,7 @@
 /api/auth/iam/operator-approvals/	free	-	-	-
 /api/auth/iam/operator-batches	free	-	-	-
 /api/auth/iam/operator-catalogue	free	-	-	-
+/api/auth/iam/operator-confirmation-levels	free	-	-	-
 /api/auth/iam/operator-kill-switch/	free	-	-	-
 /api/auth/iam/session-limits	free	-	-	-
 /api/auth/iam/standing-grants/	free	-	-	-
@@ -90,6 +92,7 @@
 /api/devtools/e2e-jobs	free	-	-	-
 /api/devtools/fixtures/scan	free	-	-	-
 /api/devtools/update-stable/stream	free	-	-	-
+/api/diagnostics/api-memory	free	-	-	-
 /api/diagnostics/api-stalls	free	-	-	-
 /api/diagnostics/last-crash	free	-	-	-
 /api/diagnostics/last-silent-kill	free	-	-	-
@@ -145,14 +148,18 @@
 /api/integrations/quality-studio/open	free	-	-	-
 /api/integrations/quality-studio/status	free	-	-	-
 /api/operations/deploy-records	free	-	-	-
+/api/operator/access	free	-	-	-
+/api/operator/approvals/{id}	free	-	-	-
 /api/operator/attention	free	-	-	-
 /api/operator/attention/{project}/receipts/{receiptId}	free	-	-	-
 /api/operator/backups	free	-	-	-
 /api/operator/batch-triage	free	-	-	-
 /api/operator/capacity	free	-	-	-
+/api/operator/claim-decisions	free	-	-	-
 /api/operator/coding-capacity	free	-	-	-
 /api/operator/decisions	free	-	-	-
 /api/operator/decisions/stream	free	-	-	-
+/api/operator/hosts	free	-	-	-
 /api/operator/log	free	-	-	-
 /api/operator/preflight/deploy	free	-	-	-
 /api/operator/preflight/restart	free	-	-	-
@@ -228,6 +235,10 @@
 /api/projects/{projectName}/cli-context-modes	free	-	-	-
 /api/projects/{projectName}/cli-modes	free	-	-	-
 /api/projects/{projectName}/cycle-time	free	-	-	-
+/api/projects/{projectName}/cycle-time/run-time	free	-	-	-
+/api/projects/{projectName}/cycle-time/run-time/cards	free	-	-	-
+/api/projects/{projectName}/cycle-time/run-time/docs-only	free	-	-	-
+/api/projects/{projectName}/cycle-time/run-time/tasks/{taskKey}	free	-	-	-
 /api/projects/{projectName}/cycle-time/tasks/{taskKey}	free	-	-	-
 /api/projects/{projectName}/deploy/actions	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
 /api/projects/{projectName}/deploy/audit	reachable	gap	Deploy and environments	Environment declarations from the Git fact store
@@ -265,6 +276,7 @@
 /api/projects/{projectName}/design/references/{fileName}	free	-	-	-
 /api/projects/{projectName}/dispatch/overlap-evidence	free	-	-	-
 /api/projects/{projectName}/dispatch/overlap-window	free	-	-	-
+/api/projects/{projectName}/dossier-item-references	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{project}/dispatch/conflicts	free	-	-	-
 /api/projects/{project}/dispatch/forecasts	free	-	-	-
 /api/projects/{project}/dispatch/hub-files	free	-	-	-
@@ -351,6 +363,7 @@
 /api/projects/{projectName}/workbenches	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/workbenches/{id}	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/workbenches/{id}/cards	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
+/api/projects/{projectName}/workbenches/{id}/decision-references	reachable	gap	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{projectName}/workbenches/{key}/references	reachable	frozen	Docs/Wiki	Wiki ref/config-generation projection
 /api/projects/{project}/auto-tag/	free	-	-	-
 /api/projects/{project}/auto-tag/backfill-jobs/{id}	free	-	-	-
@@ -434,6 +447,7 @@
 /api/tasks/code-review/defaults	free	-	-	-
 /api/tasks/commit-owner/{sha}	free	-	-	-
 /api/tasks/grouped	free	-	-	-
+/api/tasks/ready-queue	free	-	-	-
 /api/tasks/{jobId}	free	-	-	-
 /api/tasks/{jobId}/agent-work-detail	free	-	-	-
 /api/tasks/{jobId}/agent-work-summary	free	-	-	-
@@ -565,6 +579,8 @@
 /api/workspaces/{id}/personas/manager-actions	free	-	-	-
 /api/workspaces/{id}/personas/reports	free	-	-	-
 /api/workspaces/{id}/personas/reports/ratings	free	-	-	-
+/api/workspaces/{id}/personas/steering/activation-preview	free	-	-	-
+/api/workspaces/{id}/personas/steering/cases	free	-	-	-
 /api/workspaces/{id}/personas/research-card-projects	free	-	-	-
 /api/workspaces/{id}/personas/issues	free	-	-	-
 /api/workspaces/{id}/personas/issues/{issueId}	free	-	-	-

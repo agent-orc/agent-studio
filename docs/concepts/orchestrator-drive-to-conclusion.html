@@ -404,6 +404,27 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4790-pending-completion-recovery">
+          <td>2026-12-07</td>
+          <td><code>AGT-4790</code><br><span class="small">pending-completion-recovery</span></td>
+          <td>No CLI crashed. After the Task Server restart at 21:57:38 UTC on 2026-12-06, seven attempts (AGT-4719, 4721, 4735, 4738, 4739, 4742, 4745) kept a pending completion for hours. Six had settled <code>done</code>. The kori-coding runner replayed five of them every minute (706 to 716 retries per slot by 11:17 UTC) and got 409 <code>RunAttempt is Completed and no longer has write authority</code>; AGT-4735 ran on runner-01, whose state was not inspected. AGT-4719 never became terminal: its runner set the completion pending with a finalizing renew, pushed its result ref, and then dropped its slot without a server receipt. Every claim of the seven cards was refused.</td>
+          <td>The first deliveries settled the attempts but never reached the acknowledgement, and the idempotency-key trim then dropped their settle keys (fixed for new attempts by AGT-4774). Nothing alarmed on a completion pending for hours.</td>
+          <td>The authority answers a replay that matches the recorded settlement as a duplicate. Once the card has left Progress, the server records the receipt from its own evidence after checking the pushed result ref, and does not move the card. <code>POST /api/attempts/runs/{id}/recover-completion</code> lets an operator settle a terminal attempt pending for 30 minutes or more, or close a never-terminal attempt whose lease expired, with a written reason. A watchdog raises one <code>completion_pending_overdue</code> operator-feed alarm per attempt after 30 minutes. Terminal: the five kori-coding settled attempts reach their receipt by runner replay after the deploy; AGT-4735 does too if runner-01 still holds its completion, otherwise by the operator action; AGT-4719 needs the operator close.</td>
+        </tr>
+        <tr id="case-agt-4805-adopted-review-reader-hold">
+          <td>2026-12-07</td>
+          <td><code>AGT-4805</code><br><span class="small">adopted-review-reader-hold</span></td>
+          <td>No CLI crashed. A planned restart of the runner-01 review service at 12:57Z handed three running reviews to the replacement instance. From 12:58Z every publication that changes runtime assets failed with <code>runtime-compatibility-unavailable</code>, because Studio listed the handed-off leases under the old instance without a release identity. While the refused delivery AGT-4733 held the develop handoff, other integrations failed with a repository hold, and AGT-4791 was escalated.</td>
+          <td>Registration adoption renewed the old lease but recorded neither the adopting instance nor the worker release, so the reader cohort added each adopted worker as an unknown runner reader. A merge refused by another delivery's handoff spent a rung of the gate-environment ladder like a host fault.</td>
+          <td>The replacement reports each adopted worker's release in <code>ActiveAttempts</code>; Studio records the adopter and the worker release on the lease, and the cohort resolves the worker by that release (the adopter's reader when equal). A lease without a recorded release still holds publication. A merge refused by a handoff hold replays on the first rung's timing with source <code>handoff-hold</code>, spends no rung and never parks.</td>
+        </tr>
+        <tr id="case-agt-4749-held-publication-handoff">
+          <td>2026-12-06</td>
+          <td><code>AGT-4749</code><br><span class="small">held-publication-handoff</span></td>
+          <td>No CLI crashed. The detached develop integration gate of AGT-4732 finished green on <code>kori-gate</code> at 20:32Z. Its publication failed with <code>runtime-compatibility-unavailable</code> because <code>RuntimeCompatibility:ArtifactRoot</code> was not set (AGT-4758). The develop handoff (fence 1903) stayed reserved through an API restart. Every later merge into develop failed with a repository ref mutation hold. AGT-4725, AGT-4581, AGT-4715 and the repair card AGT-4737 escalated as <code>acceptance-integration-failed</code> until the operator released the handoff by hand at 22:46Z.</td>
+          <td>A failed push after a green gate kept the handoff and left the merge on the lane. Every 15 seconds the push backstop recovered the READY verdict and replayed the publication, which failed the same way. Startup recovery found the verdict recovered and kept the handoff for that replay. A merge refused by the hold was recorded as a generic integration error.</td>
+          <td>A definite publication failure records its push status on the handoff, rolls the unpublished merge back and releases the handoff through <code>RefMutationLeaseService</code>; the card shows <code>integration-push-blocked</code> with the status. Recovery never replays a handoff with a recorded failure or three replays, and settles it as an interrupted gate. A refused merge is a replayable <code>gate-interrupted</code> fault that names the handoff. A detached worker lost with its gate host also ends at the next probe. Regression fixtures publish a runtime asset change without compatibility evidence, live and across a restart, and reach a released handoff and a merge that enters.</td>
+        </tr>
         <tr id="case-agt-4215-review-command-cgroup-ownership">
           <td>2026-12-06</td>
           <td><code>AGT-4215</code><br><span class="small">review-command-cgroup-ownership</span></td>
@@ -3388,6 +3409,14 @@
           <td>The per-task fallback escalated every non-green gate result. A budget spent waiting for a slot was treated like a red suite, although the gate never ran.</td>
           <td>The observed terminal was <span class="lane">5e-escalated</span> with blocker <code>operator-decision</code>. A queue-phase overrun now keeps the card in <span class="lane">4-auto-review</span> and returns its request to the batch queue; one stall event is raised per queue episode, and a backlogged queue makes the planners prefer batches. An execution-phase overrun still escalates. Parked cards return to the queue by one release action in the escalation summary. Follow-up of 20.10.: the summed queue wait of a review generation is capped at four queue budgets, after which the card reaches <span class="lane">5e-escalated</span> with blocker <code>gate-capacity</code>; the stall episode is durable and re-raised every four hours while it stays open; cards deferred behind a backlog age out to a per-task gate after two batch deadlines. Follow-up of 20.10. (19./20.10. incident): a gate result that returned after a person moved the card, a follow-up was queued or a newer review generation started had parked the card in <span class="lane">5e-escalated</span> from <span class="lane">2-ready</span>, <span class="lane">3-progress</span> or <span class="lane">5-human-review</span>, because the escalation named no source lane. Such a result, of any verdict, now resolves as superseded and the card keeps its lane; the escalation requires <span class="lane">4-auto-review</span> as its source, and the release refuses cards parked from another lane or with a pending follow-up. A batch gate queue overrun requeues its members for the next batch instead of a same-candidate retry and a GateInfra pause.</td>
         </tr>
+        <tr id="case-agt-4722-project-definition-incompatible">
+          <td>2026-12-06</td>
+          <td><code>AGT-4722</code><br><span class="small">project-definition-incompatible</span></td>
+          <td>No CLI started. A follow-up to AGT-4714 checked out a definition with an unknown <code>stages</code> field.</td>
+          <td>Three preparation refusals parked the card in <code>5e-escalated</code> as <code>runner-environment-broken</code>.</td>
+          <td>Preparation now parks on the first incompatibility without spending the host budget. Gate refusals charge the delivery. Publication validates the exact Git definition with deployed readers, and a newer schema returns <code>requires-platform</code> with the required schema version.</td>
+        </tr>
+
         <tr id="case-verify-definition-missing">
           <td>2026-11-02</td>
           <td><code>AOW-15 / AGT-3428</code><br><span class="small">verify-definition-missing</span></td>
@@ -4374,6 +4403,13 @@
           <td>Six deliveries waited behind AGT-4449. Its engine occurrence remained <code>applying</code> and the delivery was absent from the integration queue. No coding CLI crashed.</td>
           <td>The receipt still reserved the shared file. Serial recovery waited on AGT-4298 before reaching the reserving card. The lane repeated Git eligibility checks once per second.</td>
           <td>The operator disabled the stale reservation and the lane head started one second later. The lane now requeues admitted owners from their durable settlement before selecting a delivery. Live holds are logged on change and alarm after 30 minutes. Engine completion acknowledges the durable decision before background application.</td>
+        </tr>
+        <tr id="case-agt-4802-rebase-attribution-persist">
+          <td>2026-12-07</td>
+          <td><code>AGT-4752</code><br><span class="small">rebase-attribution-failed (fix <code>AGT-4802</code>)</span></td>
+          <td>The merge into develop passed its build gate at 12:40:36Z. Three seconds later the integration rolled develop back with <code>rebase-attribution-failed</code> and no cause. The passed delivery reached Escalated. Retry integration refused it with <code>gate-environment-human-hold</code>, so only a new coding round could clear it. This was the second occurrence in 72 hours.</td>
+          <td>The commit-chain write returned only a boolean, so the log named neither the refused store nor the exception. The failure code was not operator-replayable, and its untyped park reason recorded an operator-decision hold.</td>
+          <td>The write now reports the refusal, the store (<code>task.json commits[]</code>, <code>review-subject.json</code>) and the exception, logged with job, run attempt and result SHA. An I/O or access error is retried twice with a fresh read before rollback. A rolled-back failure parks as <code>[rebase-attribution-failed] &lt;cause&gt;</code>, and Retry integration replays the same passed delivery. If the rollback itself failed, the card still needs manual repair.</td>
         </tr>
       </tbody>
     </table>

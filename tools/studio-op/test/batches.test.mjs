@@ -28,3 +28,24 @@ for (const kind of ['accept', 'archive']) {
     } finally { fs.rmSync(folder, { recursive: true, force: true }); }
   });
 }
+
+test('archive batch prints the batch id and link first and returns at once with --no-wait', async () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-batch-'));
+  const file = path.join(folder, 'items.json');
+  fs.writeFileSync(file, JSON.stringify([{ card: 'DEMO-1', reason: 'Owner asked to archive it' }]));
+  const notes = [];
+  const calls = [];
+  try {
+    const answer = await submitBatch({ url: 'https://studio.test', output: { note: text => notes.push(text) },
+      waitForBatchPoll: async () => { throw new Error('--no-wait must not poll'); },
+      client: { request: async (method, url, options) => {
+        calls.push({ method, url, options });
+        return { id: 'opb_first', state: 'pending', items: [] };
+      } } }, { batch: file, project: 'demo', source: 'Owner chat 06.12.2026', noWait: true }, 'archive');
+    assert.deepEqual(notes, ['Batch opb_first: Owner confirmation at https://studio.test/#/workspace/settings/access?batch=opb_first']);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].options.body.instructionSource, 'Owner chat 06.12.2026');
+    assert.equal(answer.data.state, 'pending');
+    assert.match(answer.text, /opb_first is pending/);
+  } finally { fs.rmSync(folder, { recursive: true, force: true }); }
+});

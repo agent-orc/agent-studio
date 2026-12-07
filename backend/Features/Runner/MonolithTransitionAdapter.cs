@@ -10,6 +10,13 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static bool ParksIncompatibleProjectDefinition(string? outcome)
+        => ProjectDefinitionCompatibilityPolicy.ParksPrelaunchRelease(outcome);
+
+    internal static bool ParksProjectDefinitionReview(IReadOnlyList<ProjectDefinitionIssue> issues,
+        int priorReissues, int maxReissues)
+        => ProjectDefinitionCompatibilityPolicy.ParksReviewRefusal(issues, priorReissues, maxReissues);
+
     internal static TimeSpan? ReviewLeaseRecoveryDelay(int retriesSpent, int retryBudget,
         bool previouslyExpired, IReadOnlyList<TimeSpan> retryBackoff)
         => ReviewLeaseExpiryPolicy.RecoveryDelay(retriesSpent, retryBudget, previouslyExpired, retryBackoff);
@@ -23,6 +30,14 @@ public static class MonolithTransitionAdapter
     internal static int AssignmentOutputLimit(long tokens, decimal usd, long inputTokens,
         decimal inputUsd, decimal outputUsdPerMillion, int maximumOutput)
         => AssignmentCardPolicy.OutputLimit(tokens, usd, inputTokens, inputUsd, outputUsdPerMillion, maximumOutput);
+
+    internal static bool IsSteeringCard(string? creationSource) => SteeringCardPolicy.IsSteering(creationSource);
+
+    internal static bool SteeringCardOpen(string state) => SteeringCardPolicy.IsOpen(state);
+
+    internal static SteeringCardDecision SteeringCard(SteeringCardFacts facts) => SteeringCardPolicy.Decide(facts);
+
+    internal static SteeringDiffVerdict SteeringDiff(SteeringDiffFacts facts) => SteeringDiffPolicy.Evaluate(facts);
 
     internal static IReadOnlyList<string> MissingReviewFleetCapabilities(IReadOnlyList<IReadOnlyList<string>> refusals)
         => ReviewCapabilityBlockerPolicy.MissingFromEveryHost(refusals);
@@ -76,6 +91,16 @@ public static class MonolithTransitionAdapter
     public static bool PostMergeMayShareGateLane(string? active, string? candidate)
         => PostMergeSchedulingPolicy.MayShareGateLane(active, candidate);
     public static int PostMergeQueuePriority(string? kind) => PostMergeSchedulingPolicy.QueuePriority(kind);
+    public static bool PostMergeHostMayExecute(string? advertisedEnvelope, string? lastReceiptEnvelope)
+        => PostMergeEnvironmentFaultPolicy.HostMayExecute(advertisedEnvelope, lastReceiptEnvelope);
+    public static bool PostMergeProvidesReferenceEnvelope(string? cgroupKind)
+        => PostMergeEnvironmentFaultPolicy.ProvidesReferenceEnvelope(cgroupKind);
+    public static string PostMergeTerminalStatus(string status, bool envelopeUnavailable, bool canaryFailed)
+        => PostMergeEnvironmentFaultPolicy.TerminalStatus(status, envelopeUnavailable, canaryFailed);
+    public static string PostMergeEnvironmentReason(bool envelopeUnavailable, bool canaryFailed)
+        => PostMergeEnvironmentFaultPolicy.EnvironmentReason(envelopeUnavailable, canaryFailed);
+    public static string? PostMergeStopLiftRefusal(bool developStopped, string? runStatus, bool newerRedReceipt)
+        => PostMergeEnvironmentFaultPolicy.LiftRefusal(developStopped, runStatus, newerRedReceipt);
 
     public static MachineBlockerDisposition ResolveIntegrationBlocker(IntegrationResolutionFacts facts)
         => IntegrationBlockerPolicy.Resolve(facts);
@@ -173,6 +198,8 @@ public static class MonolithTransitionAdapter
 
     public static DispatchPlan DispatchPlan(DispatchFacts facts, DispatchStrategy strategy)
         => DispatchPlanPolicy.Plan(facts, strategy);
+
+    public static int DispatchOrder(DispatchReadyCard a, DispatchReadyCard b) => DispatchPlanPolicy.CompareOrder(a, b);
 
     public static bool DispatchSemanticPair(bool deterministicRed, bool sameWindow, int members,
         bool namedByIsolation, IReadOnlyList<string> forecastOverlap)

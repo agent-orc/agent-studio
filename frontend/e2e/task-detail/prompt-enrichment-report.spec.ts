@@ -10,13 +10,14 @@ async function screenshotPath(
   testInfo: TestInfo,
   theme: 'light' | 'dark',
   viewport: 'wide' | 'narrow',
+  expanded = false,
 ): Promise<string> {
   const configured = process.env['JOB_RESULTS_DIR']?.trim();
   const resultsDir = configured ? path.resolve(configured) : testInfo.outputDir;
   await mkdir(resultsDir, { recursive: true });
   return path.join(
     resultsDir,
-    `mkt-17-task-layout-${EVIDENCE_PHASE}-${viewport}-${theme}--mocked.png`,
+    `mkt-17-task-layout-${EVIDENCE_PHASE}-${viewport}-${theme}${expanded ? '-rules' : ''}--mocked.png`,
   );
 }
 
@@ -129,6 +130,26 @@ function detail() {
           estimatedTokens: 72,
         },
       ],
+      ruleBlocks: [
+        {
+          id: 'wait-for-builds',
+          version: '1.0.0',
+          source: 'platform-default',
+          sourcePath: 'backend/Policies/prompt-rules/wait-for-builds.md',
+          digestSha256: 'a'.repeat(64),
+          decision: 'included',
+          reason: 'matched-cli-and-mode',
+        },
+        {
+          id: 'self-check-dotnet-guards',
+          version: '1.0.0',
+          source: 'project',
+          sourcePath: '.agent-studio/prompt-rules/self-check-dotnet-guards.md',
+          digestSha256: 'b'.repeat(64),
+          decision: 'skipped',
+          reason: 'already-in-brief',
+        },
+      ],
       appendedBlocks: [
         {
           id: 'repo-instructions-source',
@@ -226,6 +247,12 @@ async function installRoutes(page: Page): Promise<void> {
       }),
     ),
   );
+  await page.route('**/api/usage/cockpit**', (route) =>
+    route.fulfill(json({ workspaceId: 'ws-demo', clis: [], cost: null })),
+  );
+  await page.route('**/api/**/workbenches?**', (route) =>
+    route.fulfill(json({ items: [] })),
+  );
   await page.route('**/api/watch-paths**', (route) =>
     route.fulfill(json([{ name: 'Agent Taskboard', path: WATCH_PATH, rootPath: WATCH_PATH }])),
   );
@@ -307,7 +334,7 @@ for (const theme of ['light', 'dark'] as const) {
       const summary = page.getByTestId('enrichment-report-toggle');
       await expect(summary).toHaveAttribute('aria-expanded', 'false');
       await expect(summary).toContainText('542 +340 → 882');
-      await expect(summary).toContainText('3 decisions');
+      await expect(summary).toContainText('5 decisions');
       await expect(summary).toContainText('3 appended');
       await expect(summary).toContainText('1 message');
       await expect(page.getByTestId('enrichment-report-details')).toHaveCount(0);
@@ -339,6 +366,17 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(details).toContainText('Final882');
       await expect(details).toContainText('Selector: 0 tokens');
       await expect(details).toContainText('Angular component guide');
+      const rules = details.getByTestId('enrichment-decisions');
+      await expect(rules).toContainText('wait-for-builds · v1.0.0');
+      await expect(rules).toContainText('platform-default');
+      await expect(rules).toContainText('self-check-dotnet-guards · v1.0.0');
+      await expect(rules).toContainText('skipped · already-in-brief');
+      await expect(rules).toContainText('SHA-256 ' + 'b'.repeat(64));
+      await rules.scrollIntoViewIfNeeded();
+      await page.screenshot({
+        path: await screenshotPath(testInfo, theme, viewport, true),
+        fullPage: false,
+      });
       const detailsBox = await details.boundingBox();
       expect(detailsBox).not.toBeNull();
       expect(Math.abs(detailsBox!.width - reportBox!.width)).toBeLessThanOrEqual(2);

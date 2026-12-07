@@ -59,6 +59,14 @@ describe('AccessOperatorApprovalsComponent', () => {
     expect(byTestId('access-approval-reason-apr_web')?.textContent).toBe('Not stated');
   });
 
+  it('names the confirmation level of each waiting request; a request without one reads as second factor', () => {
+    approvals.approvals.update(list => list.map(item => item.id === 'apr_wait' ? { ...item, level: 'click' as const } : item));
+    fixture.detectChanges();
+    expect(byTestId('access-approval-level-apr_wait')?.textContent).toBe('Click');
+    expect(byTestId('access-approval-level-apr_wait')?.getAttribute('data-level')).toBe('click');
+    expect(byTestId('access-approval-level-apr_web')?.textContent).toBe('Second factor');
+  });
+
   it('marks content sources as untrusted and the owner chat as trusted', () => {
     expect(byTestId('access-approval-source-apr_web')?.getAttribute('data-tone')).toBe('untrusted');
     expect(byTestId('access-approval-source-apr_web')?.textContent).toBe('Web page');

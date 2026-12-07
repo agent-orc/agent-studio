@@ -4,10 +4,10 @@
   "title": "Portable skill library: selection, prompt delivery and evidence",
   "summary": "A CLI-independent, versioned skills library built on pre-prompt-enrichment, with complete instruction delivery, per-invocation pins and receipts, reverse usage/outcome evidence, controlled quality comparisons and portable release bundles. Reconciles AGT-3465 and the prior skills architecture; thirteen sequential implementation slices.",
   "entrypoint": "index.html",
-  "status": "decided",
+  "status": "documented",
   "phase": "decision-ready",
   "pattern": "concept",
-  "updatedAt": "2026-11-27T22:56:16Z",
+  "updatedAt": "2026-12-07T12:00:00Z",
   "sourceTaskKeys": [
     "AGT-4032"
   ],
@@ -43,7 +43,13 @@
       "recommended": "B",
       "recommendation": "B. Studio resolves and injects the complete bounded skill closure; native discovery is supplementary.",
       "rationale": "The owner requires CLI-independent delivery and auditable context; complete selected closures meet it without whole-library noise.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4032"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D2",
@@ -57,7 +63,13 @@
       "recommended": "B",
       "recommendation": "B. Use this Dossier as the umbrella, reconcile AGT-3465 criteria and merge its overlapping slices; retain source and decision history.",
       "rationale": "Rule delivery, card visibility and review need one receipt and one implementation backlog. Reconcile the unavailable original card before retiring work.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4032"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D3",
@@ -72,7 +84,13 @@
       "recommended": "B",
       "recommendation": "B. SKILL.md plus every declared instructional reference, fully rendered; resources shipped as files.",
       "rationale": "Required knowledge is complete and reviewable, while executable resources remain resources. Separate optional manuals into independently selectable modules.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4032"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D4",
@@ -87,7 +105,13 @@
       "recommended": "B",
       "recommendation": "B. Product, workspace and project scopes with explicit qualified replacements/extensions and digest pins.",
       "rationale": "Supports customer knowledge and sharing while preserving provenance. Workspace activation is not a native CLI name-collision rule.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4032"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D5",
@@ -102,7 +126,13 @@
       "recommended": "B",
       "recommendation": "B. Typed triggers, fixed task-kind sets and forecast paths; one bounded model call only for ambiguity.",
       "rationale": "Deterministic routing stays cheap and explainable. The forecast is reused as a versioned fact, and a failed classifier has a conservative fallback.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4032"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D6",
@@ -117,7 +147,13 @@
       "recommended": "B",
       "recommendation": "B. Target 800-1,800 tokens per skill; 6,000 default and 8,000 hard per-run addition, constrained by model context; migration procedure class up to 5,000.",
       "rationale": "Supports complete useful instructions without truncation. Required overflow stops preparation. Cache savings do not reduce occupied context.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4032"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D7",
@@ -131,7 +167,13 @@
       "recommended": "B",
       "recommendation": "B. A successful managed transport receipt counts as delivered; native observations, prepared-only context and legacy summaries remain separate.",
       "rationale": "Avoids fabricated usage. Count invocations, cards and requests separately and link immutable outcomes without double charging tokens.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4032"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D8",
@@ -145,7 +187,13 @@
       "recommended": "B",
       "recommendation": "B. Structural and routing checks plus independent, blinded comparisons protecting correctness and content depth; domain-owned rollout/rollback.",
       "rationale": "A skill can worsen results. Owner feedback and criterion-linked reviews produce testable revision candidates, not automatic edits to the live version.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4032"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D9",
@@ -159,7 +207,13 @@
       "recommended": "B",
       "recommendation": "B. Versioned self-contained exports and release bundles with explicit adoption; optional plugins group skills and tool declarations.",
       "rationale": "Works offline and across projects while preserving customer control. Imported scripts do not execute and connector grants remain separate.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4032"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     },
     {
       "id": "SL-D10",
@@ -173,7 +227,13 @@
       "recommended": "B",
       "recommendation": "B. Frontend best practice, backend best practice, then UX and visual standard; preserve existing hard rules and adopt the approved Access/one-look revision through a new version.",
       "rationale": "Separates engineering and user-task quality, protects content depth, and gives the parallel visual standard a single distribution path.",
-      "status": "open"
+      "status": "decided",
+      "resolved": "Answered on 2026-11-27 by the Owner\u0027s acceptance of the concept (AGT-4032), in line with the Owner decision of 24 November 2026 that skills are loaded per task into the prompt, CLI-agnostic: option B as recommended.",
+      "selectedOption": "B",
+      "decidedBy": [
+        "AGT-4032"
+      ],
+      "decisionNote": "decided by the Owner\u0027s acceptance of concept AGT-4032 on 2026-11-27; marked decided 2026-12-07"
     }
   ],
   "implementationTasks": [
@@ -409,5 +469,14 @@
     }
   ],
   "key": "AGT-W3470",
-  "editedBy": "AGT-4032"
+  "editedBy": "operator-cleanup-2026-12-07",
+  "statusReason": "SL-D1 to SL-D10 were decided by the Owner\u0027s acceptance on 2026-11-27 (AGT-4032) and every referenced card is terminal; the SL slices are not built, so new work needs new cards (2026-12-07, AGT-4762)",
+  "lifecycleHistory": [
+    {
+      "state": "documented",
+      "editedBy": "operator-cleanup-2026-12-07",
+      "editedAt": "2026-12-07T12:00:00Z",
+      "note": "all implementation cards terminal"
+    }
+  ]
 }

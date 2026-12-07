@@ -327,7 +327,9 @@ public sealed record RunnerClaimResponse(
     // "review-fix-round" base must be used as given; the worktree never falls
     // back to the integration branch for it.
     string? ContinuationBaseReason = null,
-    AgentStudio.TaskServer.Contracts.PhysicalHostGrant? PhysicalGrant = null);
+    AgentStudio.TaskServer.Contracts.PhysicalHostGrant? PhysicalGrant = null,
+    // AGT-4781: the runner record's claim load threshold, echoed on every poll.
+    AgentStudio.TaskServer.Contracts.CentralClaimLoadThresholdDto? ClaimLoadThreshold = null);
 
 public static class RemoteChatWorkKinds
 {

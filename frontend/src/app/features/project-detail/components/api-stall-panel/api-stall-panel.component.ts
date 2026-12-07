@@ -1,15 +1,21 @@
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal } from '@angular/core';
+import type { ApiMemorySnapshot } from '../../../../models/api-memory.model';
 import type { ApiStallSnapshot } from '../../../../models/api-stall.model';
+import { ApiMemoryService } from '../../../../services/api-memory.service';
 import { ApiStallService } from '../../../../services/api-stall.service';
 
 const POLL_MS = 60_000;
 const SHOWN_STALLS = 5;
+const GIB = 1024 ** 3;
+const MIB = 1024 ** 2;
 
 /**
  * Operations: responsiveness of the Studio API itself (AGT-3369). The API's
  * stall detector records every timer tick that ran late; a tick five seconds
  * late or more inside the last hour is an alarm. The panel stays quiet while
  * no stall is recorded and hides itself when the route is not readable.
+ * AGT-4744: it also shows the API's memory against its limit and, once the
+ * API passed its warning share, when that was and the largest owners.
  */
 @Component({
   selector: 'app-api-stall-panel',
@@ -20,7 +26,16 @@ const SHOWN_STALLS = 5;
 })
 export class ApiStallPanelComponent {
   private readonly stalls = inject(ApiStallService);
+  private readonly memoryReads = inject(ApiMemoryService);
   readonly snapshot = signal<ApiStallSnapshot | null>(null);
+  readonly memory = signal<ApiMemorySnapshot | null>(null);
+  readonly memoryLabel = computed(() => {
+    switch (this.memory()?.status) {
+      case 'critical': return 'Memory critical';
+      case 'warning': return 'Memory high';
+      default: return 'Memory normal';
+    }
+  });
   readonly shown = computed(() => this.snapshot()?.recent.slice(0, SHOWN_STALLS) ?? []);
   readonly statusLabel = computed(() => {
     switch (this.snapshot()?.status) {
@@ -41,6 +56,19 @@ export class ApiStallPanelComponent {
       next: value => this.snapshot.set(value),
       error: () => this.snapshot.set(null),
     });
+    this.memoryReads.getSnapshot().subscribe({
+      // A host without the route may answer with another shape; show nothing then.
+      next: value => this.memory.set(typeof value?.usedBytes === 'number' && value.limitBytes > 0 ? value : null),
+      error: () => this.memory.set(null),
+    });
+  }
+
+  gib(bytes: number): string {
+    return (bytes / GIB).toFixed(1);
+  }
+
+  mib(bytes: number): string {
+    return Math.round(bytes / MIB).toString();
   }
 
   seconds(ms: number): string {

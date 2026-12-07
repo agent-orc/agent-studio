@@ -113,6 +113,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | BreakGlassWindowService | always | apply-recover | Authority host. Closes expired break-glass windows, retries opening alerts, and creates one Human review card per closed window after control-plane recovery (security model SM-7). Makes no transition decision. |
 | OperatorApprovalNotifier | always | report | Authority host. Sends the operator-feed notice and the optional push link for a new Owner approval request (security model SM-5). Carries no decision route; makes no transition decision. |
 | HostReleaseDriftWatchdog | !PD | report | Authority host |
+| CompletionPendingWatchdog | !PD | report | Authority host. AGT-4790: raises one operator-feed alarm and one card timeline event per run attempt whose completion stays pending longer than `Runner:CompletionPendingThresholdMinutes` (30). Settles nothing; no lane move. |
 | RuntimeCompatibilityStartupCheck | !PD, once at startup | report | Authority host. Warns and raises one operator advisory when `RuntimeCompatibility:ArtifactRoot` cannot serve integration publication (AGT-4758); no lane transition. |
 | ReviewCapabilityBlockerService | always | report | Projects aged capability blockers from queued review attempts in local authority mode. Queue replacement is an operator action. |
 | AutoReviewQueueStagnationWatchdog | !PD | report | Authority host |
@@ -135,6 +136,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | PipelineHealthService | always | report | Authority host |
 | PostMergeCoverageRefresher | !PD | report | Authority host. Once a minute reads the develop tip and the post-merge receipts and publishes whether a fast or balanced project lacks post-merge runs (AGT-3965); no lane move and no fallback. |
 | ApiStallDetector | always | report | Every API host. Logs an `api-stall` warning when its own timer tick runs late (GC pause or starved thread pool); no lane transition (AGT-3369). |
+| ApiMemoryMonitor | always | report | Every API host. Reads the process memory against its limit every 15 s; at 70 % and 85 % logs an `api-memory-pressure` warning with the largest owners and appends one installation-wide `api_memory_pressure` operator-feed event; no lane transition (AGT-4744). |
 | ApiHostDiskService | always | report | API host. Measures instance data and gate evidence mounts, reports disk pressure, and supplies claim admission; makes no lane transition decision. |
 | PublishEnvironmentReconciliationService | always | infra | Authority host. Polls website deployment state and releases stopped hosting reservations; no lane transition. |
 | IntegrationReleaseReconciler | !PD | infra | Authority host. Every 15 seconds creates the release of a gated integration branch tip and queues its automatic Staging run (AGT-3891); no lane transition. |
@@ -151,6 +153,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | PostWorkSubjectReconcilerService | loop | apply-recover | Authority. Idle while `PostWork:Mode` is `off`; reports lane facts for DP-S8 post-work subjects and hands accepted host reports to the worker. |
 | RemoteReviewEvidenceProjectionWorker | loop | apply-recover | Authority |
 | RemoteReviewSettlementReconciler | loop | apply-recover | Authority |
+| RunTimeRecorder | always | report | API host. Computes one run-time breakdown per coding completion, accepted review settlement and recorded integration-check step from a bounded channel and appends it to the local run-time store; reads a CLI log once per attempt and makes no lane transition (AGT-4740). |
 | ReviewPackageFormationHostedService | loop | report | AGT-3400 S4. Forms shadow review packages for projects with `review.package: shadow` through `ReviewPackageFormationPolicy` (via `MonolithTransitionAdapter`) and logs each formation decision. No lane move, verdict or settlement; the per-card review is unchanged. |
 | BatchGatePilotHostedService | loop | decide, switched | `GateResult` profile for every batch gate outcome, releases and red per-task gates (`HoldForEngineBatchDecision`, AGT-3234). A per-task gate whose budget ran out in the machine gate queue is requeued through `GateQueueStallPolicy` (AGT-3219). Batch forming, closing and the advisor move with AGT-3055. |
 | IntakeHostedService | !PD, per project | decide, operator | AI Operator decider `intake-routing` (`IntakeRoutingPolicy`): an already-done card goes to a person in Human Review. Effect: `IntakeRoutingEffect`. |
@@ -172,6 +175,7 @@ Registration abbreviations: `!PD` means not the PublicDemo execution profile;
 | AcceptanceRailHostedService | !PD | decide, operator | AI Operator decider `acceptance-rail` (`AcceptanceRailDecisionPolicy`). Effect: `AcceptanceRailHostedService` accepts, requeues, replays, escalates or records a held bounce (A0). |
 | AcceptanceCandidateObserver | !PD | report | Projects acceptance candidates and claim cutoffs through the scoped operator decision feed. |
 | FleetOperatorSubscriber | !PD | report | Reconciles scoped decision evidence and writes shadow cases for an activated fleet operator. |
+| SteeringCaseSubscriber | !PD | apply-recover | GP-D8 B. Every five minutes, maps Fleet operator cases and Reliability engineer reports to gate-stage and verification receipts for an Owner-activated Steering persona. It creates or continues one card per condition through the ordinary task APIs, as `SteeringCardPolicy` decides through `MonolithTransitionAdapter`, and reconciles interrupted effects by condition key and operation ID. It makes no per-run decision. |
 | GateEnvironmentRetryHostedService | !PD | decide, operator | AI Operator decider `gate-environment-retry` (`GateEnvironmentRetryPolicy`). Effect: `GateEnvironmentRetryService` replays or parks. The operator's Retry integration intent is validated, not decided. |
 | OperatorSweepHostedService | !PD | decide, switched | `OperatorSweep` profile (`OperatorSweepPolicy`). Effect: `MonolithOrchestrationApplier` with `OperatorSweepActions`. |
 | WatcherHostedService | !PD, off by default | report | Authority host (drafts proposals, no lane move) |

@@ -1,0 +1,59 @@
+<div class="trt" data-testid="task-run-time" [attr.data-task-key]="taskKey()">
+  @if (collapsible()) {
+    <button type="button" class="trt__toggle" data-testid="task-run-time-toggle" [attr.aria-expanded]="open()" (click)="toggle()">
+      <app-disclosure-marker [open]="open()" [size]="10" /> Run time breakdown
+    </button>
+  } @else {
+    <h4 class="trt__title">Run time per attempt</h4>
+  }
+
+  @if (!collapsible() || open()) {
+    @if (error(); as err) {
+      <p class="trt__error" role="alert">{{ err }}</p>
+    }
+    @if (attempts(); as list) {
+      @if (list.length === 0) {
+        <p class="trt__empty">No measured attempt for this card yet.</p>
+      } @else {
+        <div class="trt__wrap">
+          <table class="trt__table" data-testid="task-run-time-table">
+            <caption>Run time of each attempt of this card, newest first</caption>
+            <thead>
+              <tr>
+                <th scope="col">Attempt</th>
+                <th scope="col">Started</th>
+                <th scope="col">Host, CLI, model</th>
+                <th scope="col" class="trt__num">Wall time</th>
+                <th scope="col">Split</th>
+                <th scope="col" class="trt__num">Checks</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of rows(); track row.attempt.kind + row.attempt.attemptId) {
+                <tr [attr.data-attempt]="row.attempt.attemptId">
+                  <th scope="row">{{ row.kind }}</th>
+                  <td>{{ row.started }}</td>
+                  <td>{{ row.executor }}</td>
+                  <td class="trt__num">{{ row.wall }}</td>
+                  <td>
+                    <span class="trt__split">
+                      @if (row.segments.length) {
+                        <span class="trt__bar" aria-hidden="true">
+                          @for (s of row.segments; track s.category) {
+                            <span [class]="'trt__segment rt-fill--' + s.category" [style.flex-basis.%]="s.percent"></span>
+                          }
+                        </span>
+                      }
+                      {{ row.split }}
+                    </span>
+                  </td>
+                  <td class="trt__num">{{ row.checks }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    }
+  }
+</div>

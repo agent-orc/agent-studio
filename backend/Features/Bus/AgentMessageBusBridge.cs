@@ -868,6 +868,27 @@ public sealed class AgentMessageBusBridge
             topic: "line_guardian_" + kind, summary: TruncateSummary(summary),
             payload: new { incident, kind }, tags: ["line-guardian", "incident:" + incident]), ct);
 
+    /// <summary>
+    /// AGT-4744: the Studio API passed a share of its memory limit. The event
+    /// belongs to the installation, not a project. The monitor raises one
+    /// event per level and crossing and sends it again while the append fails.
+    /// </summary>
+    public Task<bool> EmitApiMemoryPressureAsync(AgentStudio.Diagnostics.ApiMemoryCrossing crossing, CancellationToken ct = default)
+    {
+        var critical = crossing.Level == AgentStudio.Diagnostics.ApiMemoryPolicy.Critical;
+        var top = crossing.TopConsumers.FirstOrDefault();
+        var summary = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"Studio API memory at {crossing.Percent:0.#} % of its limit "
+            + $"({crossing.UsedBytes / 1073741824.0:0.0} of {crossing.LimitBytes / 1073741824.0:0.0} GiB).")
+            + (top is null ? "" : string.Create(System.Globalization.CultureInfo.InvariantCulture,
+                $" Largest owner: {top.Owner}.{top.Field}, about {top.EstimatedBytes / 1048576.0:0} MiB."));
+        return TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system",
+            kind: critical ? "error" : "observation", severity: critical ? "High" : "Warn",
+            project: null, jobId: null, topic: "api_memory_pressure",
+            summary: TruncateSummary(summary), payload: crossing,
+            tags: ["api-memory", "installation", "level:" + crossing.Level]), ct);
+    }
+
     public Task<bool> EmitCredentialLifecycleWarningAsync(CredentialLifecycleWarningDto warning, CancellationToken ct = default)
         => TryEmitAsync(NewMessage(participantId: ParticipantRuntime, role: "system", kind: "observation",
             severity: "High", project: null, jobId: null, topic: "credential_lifecycle_warning",
@@ -987,6 +1008,42 @@ public sealed class AgentMessageBusBridge
         var workspace = Workspace();
         if (string.IsNullOrWhiteSpace(workspace))
             throw new InvalidOperationException("Host release alarm requires TaskRepository.");
+        return _store.AppendAsync(workspace, msg, ct);
+    }
+
+    /// <summary>
+    /// AGT-4790: emits one operator-feed alarm for a run attempt whose
+    /// completion has stayed pending longer than the threshold. The card's
+    /// next claim is refused until the server acknowledges that completion.
+    /// The caller de-duplicates per attempt and retries a failed append.
+    /// </summary>
+    public Task EmitCompletionPendingOverdueAsync(
+        string project,
+        string jobId,
+        string taskKey,
+        string attemptId,
+        string? executorId,
+        DateTime pendingSince,
+        string summary,
+        string recovery,
+        CancellationToken ct = default)
+    {
+        var msg = NewMessage(
+            participantId: ParticipantRuntime,
+            role: "system",
+            kind: "error",
+            severity: "Warn",
+            project: project,
+            jobId: jobId,
+            runId: attemptId,
+            topic: "completion_pending_overdue",
+            summary: TruncateSummary(summary),
+            body: recovery,
+            payload: new { taskKey, attemptId, executorId, pendingSince },
+            tags: new[] { "completion-pending", $"task:{taskKey}", $"attempt:{attemptId}" });
+        var workspace = Workspace();
+        if (string.IsNullOrWhiteSpace(workspace))
+            throw new InvalidOperationException("Completion pending alarm requires TaskRepository.");
         return _store.AppendAsync(workspace, msg, ct);
     }
 

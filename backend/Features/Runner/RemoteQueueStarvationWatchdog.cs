@@ -122,11 +122,13 @@ public static class RemoteQueueStarvationPolicy
                 LastRejection = candidate.Task.RemoteDispatchRejection,
                 BlockReasonCode = candidate.LocalPlacementBlocked ? RemoteExecutionRequirement.Code
                     : !candidate.Gate.AllowsPickup ? "build-profile-gate"
-                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } disk ? disk.Code : null,
+                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } disk ? disk.Code
+                    : candidate.Task.RemoteDispatchRejection is { IsCompletionPending: true } completion ? completion.Code : null,
                 BlockReason = candidate.LocalPlacementBlocked
                     ? $"Project {candidate.Task.ProjectName} is placed at local execution, but local agent execution is disabled on this orchestrator."
                     : !candidate.Gate.AllowsPickup ? candidate.Gate.Reason
-                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } pressure ? pressure.Reason : null,
+                    : candidate.Task.RemoteDispatchRejection is { Code: "host-disk-pressure" } pressure ? pressure.Reason
+                    : candidate.Task.RemoteDispatchRejection is { IsCompletionPending: true } pending ? $"{pending.Code}: {pending.Reason}" : null,
             })
             .ToList();
         var hasRejections = items.Any(item => item.LastRejection is not null);
@@ -261,6 +263,7 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
     private readonly TaskRunnerService? _runner;
     private readonly TaskListGitProjectionCache? _dependencyGitProjection;
     private readonly V1ReviewExecutorRegistry? _executors;
+    private readonly RemoteClaimDecisionLog? _claimDecisions;
     private readonly object _gate = new();
     private RemoteQueueStarvationSnapshot _current = new() { ObservedAt = DateTime.UtcNow };
     private string? _warningSignature;
@@ -274,9 +277,11 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
         ILogger<RemoteQueueStarvationWatchdog> logger,
         TaskRunnerService? runner = null,
         TaskListGitProjectionCache? dependencyGitProjection = null,
-        V1ReviewExecutorRegistry? executors = null)
+        V1ReviewExecutorRegistry? executors = null,
+        RemoteClaimDecisionLog? claimDecisions = null)
     {
         _executors = executors;
+        _claimDecisions = claimDecisions;
         _scanner = scanner;
         _settings = settings;
         _clients = clients;
@@ -365,7 +370,10 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
         if (!next.Active)
         {
             if (previous.Active)
+            {
                 _logger.LogInformation("remote-ready-starvation-recovered");
+                _claimDecisions?.StarvationRecovered();
+            }
             _warningSignature = null;
             _lastWarningAt = null;
             return;
@@ -385,6 +393,9 @@ public sealed class RemoteQueueStarvationWatchdog : BackgroundService
             next.Items.Count(item => item.LastRejection is not null),
             RemoteQueueStarvationCauses.Describe(next.Items),
             next.OperatorAction ?? "none");
+        _claimDecisions?.Starvation(next.WaitingTaskCount, next.AvailableSlots,
+            next.Items.Select(item => new RemoteClaimStarvationCause(item.ProjectName, item.TaskKey,
+                RemoteQueueStarvationCauses.Cause(item))).ToArray(), next.OperatorAction);
         _warningSignature = signature;
         _lastWarningAt = now;
     }

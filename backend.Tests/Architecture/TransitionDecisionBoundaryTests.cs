@@ -30,7 +30,7 @@ public sealed class TransitionDecisionBoundaryTests
         // AGT-3207: interventions on operational stall events.
         "StallInterventionPolicy",
         // AGT-3219: queue overrun, backlog and release rule of the batch gate.
-        "GateQueueStallPolicy", "PostMergeSchedulingPolicy",
+        "GateQueueStallPolicy", "PostMergeSchedulingPolicy", "PostMergeEnvironmentFaultPolicy",
         "LineGuardianPolicy", "RedDevelopRepairPolicy", "RedTestTriagePolicy", "TestQuarantineLifecyclePolicy", "HoldScopePolicy", "BisectVerdictPolicy",
         // AGT-3563: batch phase changes and the batch claim invariants.
         "BatchPhaseTransitionPolicy", "BatchGateInvariantPolicy", "BatchPendingRecoveryPolicy",
@@ -44,6 +44,8 @@ public sealed class TransitionDecisionBoundaryTests
         "DispatchPickupPolicy", "DispatchPlanPolicy", "DispatchConflictPolicy", "DispatchCompetitionPolicy", "DispatchRecutPolicy", "DispatchWavePolicy",
         // AGT-4656: red-develop repair priority in the integration lane.
         "IntegrationQueuePriorityPolicy",
+        // AGT-4716 (GP-D8 B): Steering case-to-card and authorized-diff rules.
+        "SteeringCardPolicy", "SteeringDiffPolicy",
     ];
 
     [Fact]

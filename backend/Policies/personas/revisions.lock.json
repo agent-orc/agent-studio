@@ -47,6 +47,9 @@
     "area-warden": {
       "2026.11.1": "sha256:ecdda8add1d70add5e70acd52ae4038375a42f3b348e8066f4b45e0a69610829"
     },
+    "steering": {
+      "2026.12.1": "sha256:9b8c240438ebf6c8478933c5193725f860452997adceab3158f7c79620b4bbf1"
+    },
     "surveyor": {
       "2026.11.1": "sha256:acab661a1db43258577caf7e349baf559bca0cd9342b0bb6c6a5737338005e53"
     },
@@ -58,6 +61,14 @@
     },
     "line-guardian": {
       "2026.11.1": "sha256:292c403d13f050ba5f93cbedfa908a6f3bd301f09489cc3f6a1d0c9901a67e07"
+    }
+  },
+  "policyRevisions": {
+    "steering.role": {
+      "2026.12.1": "sha256:fb15e286afdc2a1f2edda61336ca65e6b25919f2be97676cf36e18a9735814f1"
+    },
+    "steering.grants": {
+      "2026.12.1": "sha256:c555615b2c8c1835c6ccb1796379e6616b7f5c5a20d5c9cd41299363f253504f"
     }
   }
 }

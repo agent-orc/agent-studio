@@ -1,0 +1,185 @@
+<div class="rtk" data-testid="run-time-cards">
+  <p class="rtk__note">
+    {{ data().cards }} cards completed in this window, {{ data().cardsWithRunTime }} with measured attempts.
+    Counts cover the attempts inside each card's latest completion episode.
+  </p>
+
+  <div class="rt-table-wrap">
+    <table class="rt-table" data-testid="run-time-builds-table">
+      <caption>Builds per completed card by stage</caption>
+      <thead>
+        <tr>
+          <th scope="col">Stage</th>
+          <th scope="col" class="rt-num">Cards with builds</th>
+          <th scope="col" class="rt-num">Builds</th>
+          <th scope="col" class="rt-num">Median per card</th>
+          <th scope="col" class="rt-num">p90 per card</th>
+          <th scope="col" class="rt-num">Max</th>
+          <th scope="col" class="rt-num">Build hours</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (b of builds(); track b.stage) {
+          <tr [attr.data-stage]="b.stage">
+            <th scope="row">{{ stage(b.stage) }}</th>
+            <td class="rt-num">{{ b.cardsWithBuilds }} of {{ b.cards }}</td>
+            <td class="rt-num">{{ b.builds }}</td>
+            <td class="rt-num">{{ perCard(b.p50PerCard) }}</td>
+            <td class="rt-num">{{ perCard(b.p90PerCard) }}</td>
+            <td class="rt-num">{{ b.maxPerCard }}</td>
+            <td class="rt-num">{{ hours(b.hours * 3600) }}</td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  <p class="rtk__note" data-testid="run-time-reviews-per-card">
+    Coding builds are build checks the agent ran; a review counts once when it reached its build step; every
+    integration check builds once.
+    @if (data().reviewsPerCard.count > 0) {
+      Review attempts per card: median {{ data().reviewsPerCard.p50 }}, mean {{ data().reviewsPerCard.mean }}.
+    }
+  </p>
+
+  <h4 class="rtk__title">Run time and waits per completion day</h4>
+  @if (days().length) {
+    <div class="rtk__chart" role="img" aria-label="Hours of run time and waiting per completion day" data-testid="run-time-card-days-chart">
+      @for (d of days(); track d.day) {
+        <div class="rtk__day" [attr.data-day]="d.day" [cacTooltip]="tooltip(d)">
+          <span class="rtk__day-label">{{ d.label }}</span>
+          <div class="rtk__track">
+            <div class="rtk__stack" [style.width.%]="d.widthPercent">
+              @for (s of d.segments; track s.key) {
+                <div [class]="'rtk__segment rt-fill--' + s.fill" [style.flex-basis.%]="s.percent"></div>
+              }
+            </div>
+          </div>
+          <span class="rtk__day-value">{{ hours(d.runSeconds) }} run · {{ hours(d.waitSeconds) }} wait</span>
+        </div>
+      }
+    </div>
+    <ul class="rt-legend">
+      @for (p of legend(); track p.key) {
+        <li><span [class]="'rt-swatch rt-fill--' + p.fill" aria-hidden="true"></span>{{ p.label }}</li>
+      }
+    </ul>
+
+    <div class="rt-table-wrap">
+      <table class="rt-table" data-testid="run-time-card-days-table">
+        <caption>Run time and waits of the cards completed per day</caption>
+        <thead>
+          <tr>
+            <th scope="col">Day (UTC)</th>
+            <th scope="col" class="rt-num">Cards</th>
+            @for (k of runKeys; track k) {
+              <th scope="col" class="rt-num">{{ runLabel(k) }}</th>
+            }
+            @for (k of waitKeys; track k) {
+              <th scope="col" class="rt-num">{{ waitLabel(k) }}</th>
+            }
+          </tr>
+        </thead>
+        <tbody>
+          @for (d of data().days; track d.day) {
+            <tr [attr.data-day]="d.day">
+              <th scope="row">{{ completed(d.day) }}</th>
+              <td class="rt-num">{{ d.cards }}</td>
+              @for (k of runKeys; track k) {
+                <td class="rt-num">{{ run(d, k) }}</td>
+              }
+              @for (k of waitKeys; track k) {
+                <td class="rt-num">{{ wait(d, k) }}</td>
+              }
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  } @else {
+    <p class="rtk__empty">No card completed in this window.</p>
+  }
+
+  <h4 class="rtk__title">Waits</h4>
+  <p class="rtk__note">The cycle-time report's own waits for the same window; share of the machine cycle where the report gives one.</p>
+  <div class="rt-table-wrap">
+    <table class="rt-table" data-testid="run-time-waits-table">
+      <caption>Wait per resource and human wait, per card</caption>
+      <thead>
+        <tr>
+          <th scope="col">Wait</th>
+          <th scope="col" class="rt-num">Cards</th>
+          <th scope="col" class="rt-num">Median</th>
+          <th scope="col" class="rt-num">p90</th>
+          <th scope="col" class="rt-num">Total</th>
+          <th scope="col" class="rt-num">Share of machine cycle</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (w of waits(); track w.id) {
+          <tr [attr.data-wait]="w.id">
+            <th scope="row">{{ w.label }}</th>
+            <td class="rt-num">{{ w.aggregate.count }}</td>
+            <td class="rt-num">{{ hours(w.aggregate.p50) }}</td>
+            <td class="rt-num">{{ hours(w.aggregate.p90) }}</td>
+            <td class="rt-num">{{ hours(w.aggregate.total) }}</td>
+            <td class="rt-num">{{ share(w.share) }}</td>
+          </tr>
+        } @empty {
+          <tr><td colspan="6">No wait recorded in this window.</td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
+
+  <h4 class="rtk__title">Cards</h4>
+  <div class="rt-table-wrap">
+    <table class="rt-table" data-testid="run-time-card-table">
+      <caption>Builds, run time and waits per completed card</caption>
+      <thead>
+        <tr>
+          <th scope="col">Card</th>
+          <th scope="col">Completed</th>
+          <th scope="col" class="rt-num">Coding builds</th>
+          <th scope="col" class="rt-num">Review builds</th>
+          <th scope="col" class="rt-num">Integration checks</th>
+          <th scope="col" class="rt-num">Build</th>
+          <th scope="col" class="rt-num">Tests</th>
+          <th scope="col" class="rt-num">Model</th>
+          @for (k of waitKeys; track k) {
+            <th scope="col" class="rt-num">{{ waitLabel(k) }}</th>
+          }
+          <th scope="col" class="rt-num">Checks at high load</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of rows(); track row.taskId) {
+          <tr [attr.data-task]="row.taskKey">
+            <th scope="row">
+              <button type="button" class="rtk__task" [cacTooltip]="row.title" (click)="open(row)">{{ row.taskKey }}</button>
+            </th>
+            <td>{{ completed(row.completedAt) }}</td>
+            <td class="rt-num">{{ row.codingBuilds }}</td>
+            <td class="rt-num">{{ row.reviewBuilds }}</td>
+            <td class="rt-num">{{ row.integrationChecks }}</td>
+            <td class="rt-num">{{ run(row, 'build') }}</td>
+            <td class="rt-num">{{ run(row, 'tests') }}</td>
+            <td class="rt-num">{{ run(row, 'model') }}</td>
+            @for (k of waitKeys; track k) {
+              <td class="rt-num">{{ wait(row, k) }}</td>
+            }
+            <td class="rt-num">{{ highLoad(row) }}</td>
+          </tr>
+        } @empty {
+          <tr><td colspan="13">No card completed in this window.</td></tr>
+        }
+      </tbody>
+    </table>
+  </div>
+  @if (hiddenRows() > 0) {
+    <button type="button" class="btn btn--ghost rtk__more" data-testid="run-time-cards-toggle"
+            [attr.aria-expanded]="showAll()" (click)="showAll.set(!showAll())">
+      <app-disclosure-marker [open]="showAll()" [size]="10" />
+      {{ showAll() ? 'Show fewer cards' : 'Show all ' + data().rows.length + ' cards' }}
+    </button>
+  }
+</div>

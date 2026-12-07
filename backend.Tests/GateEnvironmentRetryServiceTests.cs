@@ -838,6 +838,67 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         Assert.Equal(0, stack.Gate.Invocations);
     }
 
+    /// <summary>
+    /// AGT-4802: a rolled-back rebase attribution write parks the passed
+    /// delivery in Escalated. Retry integration replays the same delivery with
+    /// the same review, for the typed park and for a park recorded before the
+    /// typed reason existed. A failed rollback still needs manual repair.
+    /// </summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task RetryNow_AfterARolledBackRebaseAttributionFailure_ReplaysTheParkedDelivery(
+        bool typedPark, bool rollbackFailed)
+    {
+        var stack = Build();
+        var reason = rollbackFailed
+            ? "Mechanical rebase attribution could not be persisted after 3 attempt(s) (commit-state-write-failed "
+              + "in task.json commits[]: IOException: sharing violation) and rollback failed (missing rollback anchor); "
+              + AcceptedIntegrationFailureCodes.RebaseAttributionManualRepair + "."
+            : "Mechanical rebase attribution could not be persisted after 3 attempt(s) (commit-state-write-failed "
+              + "in task.json commits[]: IOException: sharing violation); develop was rolled back and nothing was pushed.";
+        var delivery = SeedGateEnvironmentFailure(stack, "attribution", failedMinutesAgo: 1,
+            failureCode: AcceptedIntegrationFailureCodes.RebaseAttributionFailed,
+            state: TaskStates.Escalated, failureReason: reason);
+        var job = stack.Scanner.FindJob("attribution", _watchPath)!;
+        var status = stack.Integration.BuildLookup([job])[job.TaskKey];
+        Assert.Equal(AcceptedIntegrationFailureCodes.RebaseAttributionFailed, status.Failure?.Code);
+        Assert.Equal(!rollbackFailed, status.Failure?.ReplayAvailable);
+        var parkReason = RemoteDeliveryParkReason.ReplayableRebaseAttribution(reason);
+        Assert.Equal(rollbackFailed, parkReason is null);
+        ParkedBlockerMarker.Write(job.FolderPath, ParkedBlockerCatalog.Build(TaskStates.Escalated,
+            typedPark ? parkReason ?? reason : "The delivery could not be integrated: " + reason,
+            new DateTime(2026, 12, 7, 12, 40, 39, DateTimeKind.Utc), LaneChangeCauses.AcceptanceIntegrationFailed,
+            AcceptedIntegrationFailureCodes.RebaseAttributionFailed)!);
+        if (typedPark && !rollbackFailed)
+        {
+            var park = ParkedBlockerMarker.TryRead(job.FolderPath)!;
+            Assert.Equal(AcceptedIntegrationFailureCodes.RebaseAttributionFailed, park.BlockerType);
+            Assert.Contains("commit-state-write-failed in task.json commits[]: IOException", park.Reason);
+            Assert.Contains("Use Retry integration", park.Reason);
+        }
+        var reviews = stack.Authority.GetTaskProjection(job.Key ?? job.TaskKey).ReviewAttempts.Count;
+
+        var result = await stack.Retries.RetryNowAsync(job);
+
+        if (rollbackFailed)
+        {
+            Assert.Equal(GateEnvironmentRetryStatus.NotApplicable, result.Status);
+            Assert.NotEqual(GateEnvironmentRetryReasons.HumanHold, result.Code);
+            Assert.False(IsAncestor(delivery, "develop"));
+            return;
+        }
+        Assert.Equal(GateEnvironmentRetryStatus.Replayed, result.Status);
+        Assert.Equal(delivery, result.DeliverySha);
+        Assert.True(result.Outcome!.Value.IsSuccessfulIntegration());
+        Assert.True(IsAncestor(delivery, "develop"));
+        Assert.Equal(reviews, stack.Authority.GetTaskProjection(job.Key ?? job.TaskKey).ReviewAttempts.Count);
+        var receipt = Assert.Single(Receipts(stack, "attribution"));
+        Assert.Contains($"[{AcceptedIntegrationFailureCodes.RebaseAttributionFailed}]", receipt.Summary);
+        Assert.Contains("commit-state-write-failed", receipt.Summary);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
@@ -1067,6 +1128,24 @@ public sealed class GateEnvironmentRetryServiceTests : IDisposable
         var ledger = GateEnvironmentRetryReceipts.Read(stack.Timeline, folder, delivery);
 
         Assert.Equal(1, ledger.AttemptsSpent);
+        Assert.NotNull(ledger.LastAttemptAt);
+    }
+
+    [Fact]
+    public void Receipts_of_a_resume_after_another_deliverys_handoff_hold_spend_no_rung()
+    {
+        var stack = Build();
+        var folder = Path.Combine(_watchPath, TaskStates.AutoReview, "ledger-handoff-hold");
+        Directory.CreateDirectory(folder);
+        var delivery = new string('b', 40);
+        for (var hold = 0; hold < 4; hold++)
+            GateEnvironmentRetryReceipts.RecordRetry(
+                stack.Timeline, folder, delivery, GateEnvironmentRetrySources.HandoffHold, 0, "handoff hold");
+
+        var ledger = GateEnvironmentRetryReceipts.Read(stack.Timeline, folder, delivery);
+
+        Assert.Equal(0, ledger.AttemptsSpent);
+        Assert.False(ledger.Parked);
         Assert.NotNull(ledger.LastAttemptAt);
     }
 
