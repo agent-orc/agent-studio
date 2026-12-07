@@ -85,4 +85,35 @@ public sealed class PostMergeAttributorTests
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
     }
+
+    /// <summary>
+    /// AGT-4750: the split backend test projects take their production
+    /// references from backend.Tests/Directory.Build.props.
+    /// </summary>
+    [Fact]
+    public void SuspectMapIncludesReferencesOfDirectoryBuildFiles()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "post-merge-map-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            foreach (var folder in new[] { "backend", "other", Path.Combine("backend.Tests", "Runner") })
+                Directory.CreateDirectory(Path.Combine(root, folder));
+            File.WriteAllText(Path.Combine(root, "backend", "App.csproj"), "<Project />");
+            File.WriteAllText(Path.Combine(root, "other", "Other.csproj"), "<Project />");
+            File.WriteAllText(Path.Combine(root, "backend.Tests", "Directory.Build.props"),
+                "<Project><ItemGroup><ProjectReference Include=\"$(MSBuildThisFileDirectory)..\\backend\\App.csproj\" />"
+                + "</ItemGroup></Project>");
+            File.WriteAllText(Path.Combine(root, "backend.Tests", "Runner", "Runner.Tests.csproj"), "<Project />");
+            var definition = new ProjectExecutionDefinition(1, [], new Dictionary<string, string>(),
+                new("", [], [], []),
+                [new("backend-runner-routine", "routine", 10, "dotnet test backend.Tests/Runner/Runner.Tests.csproj")],
+                [], [], new Dictionary<string, string>(), null, null, null, null, null);
+            var map = new PostMergeProjectMap(root,
+                ["backend/App.csproj", "other/Other.csproj", "backend.Tests/Runner/Runner.Tests.csproj"]);
+            const string failed = "dotnet test backend.Tests/Runner/Runner.Tests.csproj --no-build";
+            Assert.True(map.CouldAffect(definition, ["backend/Changed.cs"], failed));
+            Assert.False(map.CouldAffect(definition, ["other/Changed.cs"], failed));
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }

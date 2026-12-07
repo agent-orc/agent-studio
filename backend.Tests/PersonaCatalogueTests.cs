@@ -1,4 +1,3 @@
-using System.Runtime.CompilerServices;
 using System.Text.Json;
 using AgentStudio.Personas;
 using Xunit;
@@ -207,6 +206,5 @@ public sealed class PersonaCatalogueTests
 
     private static string SchemaPath() => Path.Combine(RepoRoot(), "docs", "app", "schemas", "persona.schema.json");
 
-    private static string RepoRoot([CallerFilePath] string sourceFile = "")
-        => Path.GetFullPath(Path.Combine(Path.GetDirectoryName(sourceFile)!, ".."));
+    private static string RepoRoot() => AgentStudio.TestSupport.RepositoryRoot.Find();
 }

@@ -115,9 +115,30 @@ def local_path(directory, value):
     return Path(os.path.normpath(directory / value.replace("\\", "/")))
 
 
+BUILD_FILES = ("Directory.Build.props", "Directory.Build.targets")
+THIS_FILE = "$(MSBuildThisFileDirectory)"
+CHAINED_IMPORT = re.compile(r"GetPathOfFileAbove\('Directory\.Build\.(props|targets)'")
+
+
+def build_files(project):
+    """Directory.Build files from the project folder up to the checkout root.
+
+    MSBuild imports the nearest of each name, which by convention imports the
+    next one up, so counting all of them can only overinclude references.
+    """
+    directory = project.parent
+    while True:
+        yield from (directory / name for name in BUILD_FILES if (directory / name).is_file())
+        if directory == directory.parent:
+            return
+        directory = directory.parent
+
+
 def affected_projects(solution, projects, changed, owners):
     # Solution-only edges and imported or computed references require MSBuild's
     # full solution. Literal conditional references are safe to overinclude.
+    # Directory.Build files may chain to the next one up and declare literal
+    # references relative to themselves (the backend test projects, AGT-4750).
     if "ProjectSection(ProjectDependencies)" in solution:
         return None
     references = {}
@@ -127,14 +148,30 @@ def affected_projects(solution, projects, changed, owners):
         if xml.tag != "Project" or xml.findall(".//Import") or xml.findall(".//MSBuild"):
             return None
         references[project] = set()
-        for item in xml.iter("ProjectReference"):
-            value = item.get("Include", "")
-            if not value or re.search(r"[$@%*?;]", value):
+        for source in (project, *build_files(project)):
+            document = xml if source == project else ET.parse(source).getroot()
+            if source != project and (document.findall(".//MSBuild") or any(
+                    not CHAINED_IMPORT.search(item.get("Project", "")) for item in document.iter("Import"))):
                 return None
-            dependency = local_path(project.parent, value)
-            if dependency not in projects:
-                return None
-            references[project].add(dependency)
+            # A source every project below a Directory.Build file compiles (a module
+            # initializer) makes each of them a root when it changes.
+            for item in document.iter("Compile") if source != project else ():
+                value = item.get("Include", "")
+                if not value.startswith(THIS_FILE) or re.search(r"[$@%*?;]", value[len(THIS_FILE):]):
+                    return None
+                if local_path(source.parent, value[len(THIS_FILE):]) in changed:
+                    roots.add(project)
+            for item in document.iter("ProjectReference"):
+                value = item.get("Include", "")
+                base = project.parent
+                if source != project and value.startswith(THIS_FILE):
+                    value, base = value[len(THIS_FILE):], source.parent
+                if not value or re.search(r"[$@%*?;]", value):
+                    return None
+                dependency = local_path(base, value)
+                if dependency not in projects:
+                    return None
+                references[project].add(dependency)
         for item in xml.iter("Compile"):
             value = item.get("Include")
             if value:
@@ -162,11 +199,9 @@ def build_scope(solution, projects, changed, inputs, tests, full):
     owners = source_owners(changed, {path for path in inputs if path.suffix == ".csproj"})
     if full or not changed or owners is None or not owners <= projects:
         return "solution", projects
-    # Repository-wide imports currently contain only version and warning policy.
-    # A local props/targets file can inject references into any affected project.
-    if any(path.suffix in {".props", ".targets"} and path not in {
-        Path("Directory.Build.props"), Path("Directory.Build.targets"),
-    } for path in inputs):
+    # Directory.Build files are read for references above; any other local
+    # props/targets file can inject references into any affected project.
+    if any(path.suffix in {".props", ".targets"} and path.name not in BUILD_FILES for path in inputs):
         return "solution", projects
     graph = affected_projects(solution, projects, changed, owners)
     if graph is None:
