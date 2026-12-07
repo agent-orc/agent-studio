@@ -374,6 +374,7 @@ export class TaskDetailPrefetchService {
       ...entry.core,
       lane: info.state,
       ...(info.title !== undefined ? { title: info.title } : {}),
+      ...(info.summary !== undefined ? { summary: info.summary } : {}),
       ...(info.order !== undefined ? { order: info.order } : {}),
       ...(info.archiveState !== undefined ? { archiveState: info.archiveState } : {}),
     };
@@ -383,7 +384,8 @@ export class TaskDetailPrefetchService {
   private boardCoreFactsChanged(info: TaskInfo, core: TaskCore): boolean {
     const pins = core.pins;
     const runtime = core.runtime;
-    return (info.archiveState !== undefined && (info.archiveState ?? null) !== (core.archiveState ?? null))
+    return (info.summary ?? null) !== (core.summary ?? null)
+      || (info.archiveState !== undefined && (info.archiveState ?? null) !== (core.archiveState ?? null))
       || (info.enteredLaneAt !== undefined && (info.enteredLaneAt ?? null) !== (core.enteredLaneAt ?? null))
       || (info.released !== undefined && info.released !== core.released)
       || (info.pendingIntent != null) !== core.pendingIntent

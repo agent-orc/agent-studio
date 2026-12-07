@@ -52,6 +52,41 @@ public sealed partial class TaskServerStore
                 ON studio_project_urls(project_id);
             """, ct);
         await EnsureColumnAsync(connection, "studio_project_settings", "status_command_interval_seconds", "INTEGER", ct);
+        await EnsureColumnAsync(connection, "studio_project_settings", "commit_co_author_json", "TEXT", ct);
+    }
+
+    /// <summary>AGT-4784: sets or clears the project's human commit co-author.</summary>
+    public async Task<StudioProjectSettingsDto> SetCommitCoAuthorAsync(
+        string projectIdentity, SetCommitCoAuthorRequest request, string actorId, CancellationToken ct)
+    {
+        if (!CommitCoAuthor.TryCreate(request.Name, request.Email, out var coAuthor, out var error))
+            throw new ArgumentException(error);
+        return await UpsertProjectSettingAsync(
+            projectIdentity, "commit_co_author_json",
+            coAuthor is null ? DBNull.Value : JsonSerializer.Serialize(coAuthor),
+            actorId, "project-settings.commit-co-author.updated", ct);
+    }
+
+    private static async Task<CommitCoAuthor?> ReadCommitCoAuthorAsync(
+        SqliteConnection connection, SqliteTransaction transaction, string projectId, CancellationToken ct)
+    {
+        await using var command = Command(connection, """
+            SELECT commit_co_author_json FROM studio_project_settings WHERE project_id = $project;
+            """, transaction, ("$project", projectId));
+        return ParseCommitCoAuthor(await command.ExecuteScalarAsync(ct) as string);
+    }
+
+    private static CommitCoAuthor? ParseCommitCoAuthor(string? json)
+    {
+        if (string.IsNullOrWhiteSpace(json)) return null;
+        try
+        {
+            return CommitCoAuthor.Normalize(JsonSerializer.Deserialize<CommitCoAuthor>(json));
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     public async Task<StudioProjectSettingsDto> SetStatusCommandIntervalAsync(
@@ -169,7 +204,8 @@ public sealed partial class TaskServerStore
         await using var command = Command(connection, """
             SELECT project_id, auto_commit, auto_push_strategy, cli_context_mode, cli_mode,
                    crash_recovery_enabled, lane_sort_strategy, max_parallelism, orchestrator_model,
-                   quota_wait_policy_json, updated_at, status_command_interval_seconds
+                   quota_wait_policy_json, updated_at, status_command_interval_seconds,
+                   commit_co_author_json
               FROM studio_project_settings
              WHERE project_id = $project;
             """, transaction, ("$project", projectId));
@@ -191,7 +227,8 @@ public sealed partial class TaskServerStore
             reader.IsDBNull(8) ? "default" : reader.GetString(8),
             reader.IsDBNull(9) ? null : reader.GetString(9),
             Parse(reader.GetString(10)),
-            reader.IsDBNull(11) ? StatusCommandInterval.DefaultSeconds : reader.GetInt32(11));
+            reader.IsDBNull(11) ? StatusCommandInterval.DefaultSeconds : reader.GetInt32(11),
+            ParseCommitCoAuthor(reader.IsDBNull(12) ? null : reader.GetString(12)));
     }
 
     public async Task<ProjectDto> UpdateProjectAsync(

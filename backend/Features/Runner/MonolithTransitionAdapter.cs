@@ -10,6 +10,10 @@ namespace AgentStudio.Runner;
 /// <summary>Host boundary for the shared decision library. No transition rules belong here.</summary>
 public static class MonolithTransitionAdapter
 {
+    internal static TimeSpan? ReviewLeaseRecoveryDelay(int retriesSpent, int retryBudget,
+        bool previouslyExpired, IReadOnlyList<TimeSpan> retryBackoff)
+        => ReviewLeaseExpiryPolicy.RecoveryDelay(retriesSpent, retryBudget, previouslyExpired, retryBackoff);
+
     internal static bool IsInstallationAssignment(string creationSource)
         => AssignmentCardPolicy.IsAssignment(creationSource);
 
@@ -72,6 +76,16 @@ public static class MonolithTransitionAdapter
     public static bool PostMergeMayShareGateLane(string? active, string? candidate)
         => PostMergeSchedulingPolicy.MayShareGateLane(active, candidate);
     public static int PostMergeQueuePriority(string? kind) => PostMergeSchedulingPolicy.QueuePriority(kind);
+    public static bool PostMergeHostMayExecute(string? advertisedEnvelope, string? lastReceiptEnvelope)
+        => PostMergeEnvironmentFaultPolicy.HostMayExecute(advertisedEnvelope, lastReceiptEnvelope);
+    public static bool PostMergeProvidesReferenceEnvelope(string? cgroupKind)
+        => PostMergeEnvironmentFaultPolicy.ProvidesReferenceEnvelope(cgroupKind);
+    public static string PostMergeTerminalStatus(string status, bool envelopeUnavailable, bool canaryFailed)
+        => PostMergeEnvironmentFaultPolicy.TerminalStatus(status, envelopeUnavailable, canaryFailed);
+    public static string PostMergeEnvironmentReason(bool envelopeUnavailable, bool canaryFailed)
+        => PostMergeEnvironmentFaultPolicy.EnvironmentReason(envelopeUnavailable, canaryFailed);
+    public static string? PostMergeStopLiftRefusal(bool developStopped, string? runStatus, bool newerRedReceipt)
+        => PostMergeEnvironmentFaultPolicy.LiftRefusal(developStopped, runStatus, newerRedReceipt);
 
     public static MachineBlockerDisposition ResolveIntegrationBlocker(IntegrationResolutionFacts facts)
         => IntegrationBlockerPolicy.Resolve(facts);
@@ -95,9 +109,12 @@ public static class MonolithTransitionAdapter
         => IntegrationConflictPolicy.Precheck(facts);
     public static bool IntegrationConflictRetry(bool deliveryChanged, bool targetChanged, bool pathsChanged)
         => IntegrationConflictPolicy.MayRetry(deliveryChanged, targetChanged, pathsChanged);
-    public static IEnumerable<IntegrationRecoveryReservation> IntegrationConflictBlockers(string card, string target, DateTimeOffset at,
+    public static IReadOnlyList<string> IntegrationConflictReservationPaths(IReadOnlyList<string> paths,
+        IReadOnlySet<string>? registeredPaths = null)
+        => IntegrationConflictPolicy.ReservationPaths(paths, registeredPaths);
+    public static IEnumerable<IntegrationRecoveryReservation> IntegrationConflictBlockers(string card, string target, DateTimeOffset at, DateTimeOffset now,
         IReadOnlyList<string>? paths, IReadOnlyList<IntegrationRecoveryReservation> reservations)
-        => IntegrationConflictPolicy.BlockingReservations(card, target, at, paths, reservations);
+        => IntegrationConflictPolicy.BlockingReservations(card, target, at, now, paths, reservations);
     public static DateTimeOffset IntegrationConflictOrder(string card, string target, DateTimeOffset at,
         IReadOnlyList<IntegrationRecoveryReservation> reservations)
         => IntegrationConflictPolicy.OrderAt(card, target, at, reservations);
@@ -166,6 +183,8 @@ public static class MonolithTransitionAdapter
 
     public static DispatchPlan DispatchPlan(DispatchFacts facts, DispatchStrategy strategy)
         => DispatchPlanPolicy.Plan(facts, strategy);
+
+    public static int DispatchOrder(DispatchReadyCard a, DispatchReadyCard b) => DispatchPlanPolicy.CompareOrder(a, b);
 
     public static bool DispatchSemanticPair(bool deterministicRed, bool sameWindow, int members,
         bool namedByIsolation, IReadOnlyList<string> forecastOverlap)

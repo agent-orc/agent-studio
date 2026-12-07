@@ -40,6 +40,8 @@ public enum BuildTestGateFailureKind
     /// </summary>
     Environment,
     DiskFull,
+    InvalidStageDeclaration,
+    StageCapacity,
 }
 
 public sealed record BuildTestGateRequest(
@@ -54,6 +56,7 @@ public sealed record BuildTestGateRequest(
     public bool DeliveryIntegratedAtStart { get; init; }
     public string GateId { get; init; } = PipelineCatalogue.BuildTestGateStepId;
     public string? Project { get; init; }
+    public string? ResourceProject { get; init; }
     public string? WatchPath { get; init; }
     public string? JobId { get; init; }
     public IReadOnlyList<string>? LedgerCards { get; init; }
@@ -110,6 +113,9 @@ public sealed record BuildTestGateRequest(
     public bool ReplayAfterOomKill { get; init; }
     /// <summary>Stacked candidates use ordinary host slots and isolated workspaces.</summary>
     public bool StackedIntegration { get; init; }
+
+    internal IntegrationGateHandoffBinding? IntegrationHandoff { get; init; }
+
     /// <summary>Worker-owned persistent repository, serialized by its integration workspace lease.</summary>
     public bool WarmIntegrationWorkspace { get; init; }
     public string? BackendGuardTree { get; init; }
@@ -170,6 +176,8 @@ public sealed record BuildTestGateProcessEvidence
     public PostMergeEnvelopeFingerprint? Envelope { get; init; }
     public string? Host { get; init; }
     public GateResourceEvidence? Resources { get; init; }
+    public GateStageEvidence? Stage { get; init; }
+    public string? AdmissionError { get; init; }
     public GateBudgetExtensionEvidence? BudgetExtension { get; init; }
     public bool FailedTestsObserved { get; init; }
     public IReadOnlyList<GateSlowTest> SlowTests { get; init; } = [];
@@ -466,12 +474,12 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
     private readonly GitStaleLockGuard _staleLocks;
     private readonly BuildTestMachineGateMode _machineGateMode;
     internal GateHostMemory? HostMemory { get; set; }
+    internal Func<ProcessStartInfo, Process?> StartStage { get; init; } = Process.Start;
 
     private readonly MachineGateSlots _machineSlots = new(MachineGateLockPath);
     private readonly int _localGateSlots;
     private static readonly AsyncLocal<int?> ActiveSlot = new();
     private static readonly AsyncLocal<TestEnvelopeWorkspace?> ActiveTestWorkspace = new();
-    private static readonly AsyncLocal<IReadOnlyDictionary<string, string>?> ActiveDeclaredEnvironment = new();
     private readonly Func<int, IGateProcessResources> _resourceFactory = pid => new GateProcessResources(pid);
     private readonly Func<CancellationToken, Task<bool>> _composeRenderHost = ComposeRenderHostProbe.IsAvailableAsync;
     internal TimeSpan? ShardIdleBoundForTesting { get; set; }
@@ -700,6 +708,14 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 testedSha = await ReadHeadShaAsync(repositoryPath, infrastructureTimeout, ct).ConfigureAwait(false);
             }
 
+            var resolvedPlan = completed is not null ? null : request.RequireExactSubject && testedSha is { } revision
+                ? VerifyCommandPlanner.PlanAtRevision(workspace!, profile, revision)
+                : VerifyCommandPlanner.Plan(workspace!, profile) with { Revision = testedSha };
+            if (resolvedPlan is { StageIssues.Count: > 0 })
+                completed = InfrastructureFailure(BuildTestGateFailureKind.InvalidStageDeclaration,
+                    "Invalid stage declaration: " + string.Join(" | ", resolvedPlan.StageIssues.Select(issue => issue.Message)),
+                    string.Empty) with { ProjectDefinitionIssues = resolvedPlan.StageIssues };
+
             // AGT-2981: a diff that can change the Compose stack owes a render
             // step. A delivery without an owed render script, or a host that
             // cannot render, fails closed before any preparation is spent; the
@@ -752,7 +768,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             {
                 try
                 {
-                    var preflightPlan = VerifyCommandPlanner.Plan(workspace!, profile);
+                    var preflightPlan = resolvedPlan!;
                     if (!preflightPlan.IsEmpty || composeRender.Required)
                     {
                         var preflight = DeterministicTestScope.Plan(
@@ -796,7 +812,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 }
             }
 
-            var preparationPlan = completed is null ? VerifyCommandPlanner.Plan(workspace!, profile) : null;
+            var preparationPlan = completed is null ? resolvedPlan : null;
             var integrationPlan = preparationPlan is not null ? IntegrationCompilePlan.TryPlan(workspace!, request,
                 preparationPlan, changedFiles) : null;
             var affectedPreparation = completed is null
@@ -891,7 +907,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
 
             if (completed is null)
             {
-                var plan = VerifyCommandPlanner.Plan(workspace!, profile);
+                var plan = resolvedPlan!;
                 if (plan.IsEmpty && !composeRender.Required && request.BackendGuardTree is null)
                 {
                     _logger.LogInformation(
@@ -981,7 +997,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                             workspace!, preparation, executionCommands,
                             plan.Source, mode, timeout,
                             [], projectPreparation, ct, ShardContext(request),
-                            guardFirst: request.NarrowCheck is null, serverQuarantines: request.Quarantines)
+                            guardFirst: request.NarrowCheck is null, serverQuarantines: request.Quarantines,
+                            stageContext: StageContext(request, plan))
                             .ConfigureAwait(false);
                     if (completed.VerdictSource != GateVerdictSource.CacheHit)
                     {
@@ -1049,6 +1066,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             if (completed is { Verdict: BuildTestGateVerdict.Fail }
                 && completed.TerminationSignal != GateEnvironmentKinds.OomKilled
                 && !string.IsNullOrWhiteSpace(request.JobId)
+                && completed.FailureKind is not (BuildTestGateFailureKind.InvalidStageDeclaration or BuildTestGateFailureKind.StageCapacity)
                 && !IsDefinitionFailure(projectPreparation) && completed.BackendGuards?.TestMs is null
                 && (request.BackendGuardTree is null || completed.FailedStepKind == VerifyCommandKind.Build))
             {
@@ -1489,7 +1507,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 if (lease is null) return null;
                 workspacePath = lease.Path;
             }
-            var plan = VerifyCommandPlanner.Plan(workspacePath, profile);
+            var plan = VerifyCommandPlanner.PlanAtRevision(workspacePath, profile, sha);
+            if (plan.StageIssues.Count > 0) return null;
             var selected = DeterministicTestScope.Plan(
                 workspacePath, plan, changedFiles, request.ChangedFileStatuses, request.TestExecution,
                 request.Lane, request.RequiredTestLevel);
@@ -1514,7 +1533,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     : GatePreparationPlanner.Plan(workspacePath, profile, commands);
             return await RunCommandsAsync(
                 workspacePath, prepCommands, commands, $"diagnostic-{role}",
-                PostStepMode.Fail, timeout, [], preparation, ct, ShardContext(request), serverQuarantines: request.Quarantines).ConfigureAwait(false);
+                PostStepMode.Fail, timeout, [], preparation, ct, ShardContext(request),
+                serverQuarantines: request.Quarantines, stageContext: StageContext(request, plan)).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
@@ -1639,6 +1659,11 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         }
     }
 
+    private GateStageContext StageContext(BuildTestGateRequest request, VerifyPlan plan)
+        => new(GateStageContext.ProjectKey(request), plan,
+            HostMemory ?? (_machineGateMode == BuildTestMachineGateMode.Shared && plan.HasStageDeclarations
+                ? GateHostMemory.ForWorker(request.ReplayAfterOomKill) : null));
+
     private async Task<BuildTestGateResult> RunCommandsAsync(
         string repositoryPath,
         IReadOnlyList<GatePreparationCommand> preparation,
@@ -1651,12 +1676,11 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         CancellationToken ct,
         GateShardContext? sharding = null,
         bool guardFirst = true,
-        IReadOnlyList<ProjectTestQuarantine>? serverQuarantines = null)
+        IReadOnlyList<ProjectTestQuarantine>? serverQuarantines = null,
+        GateStageContext? stageContext = null)
     {
-        ActiveDeclaredEnvironment.Value = ProjectDefinitionReader.ReadWorkspace(repositoryPath).Definition?.Environment
-            ?? TestEnvelope.EmptyEnvironment;
         var sw = Stopwatch.StartNew();
-        var budget = new GateContentionBudget(timeout);
+        var budget = new GateContentionBudget(timeout) { Stages = stageContext };
         var output = new RingOutput(MaxOutputLines);
         var evidence = new List<BuildTestGateProcessEvidence>();
         var findings = new List<BuildTestGateFinding>();
@@ -1673,7 +1697,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         foreach (var issue in quarantine.Issues) output.AppendLine($"# test quarantine issue: {issue}");
         // A narrow check is already exactly the steps it repeats.
         if (guardFirst) commands = GuardFirstGatePlan.Apply(commands);
-        var shardSuites = sharding is null ? [] : ShardSuites(repositoryPath);
+        var shardSuites = sharding is null ? [] : stageContext?.Plan.Definition?.TestSuites ?? [];
         var testShards = new List<GateShardSuiteEvidence>();
 
         foreach (var command in preparation)
@@ -1825,7 +1849,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                     output,
                     ct,
                     phase: "verification",
-                    projectPreparation)
+                    projectPreparation, verification: command,
+                    useMeasurement: !guardStep && (command.Stage is null || command.Stage.Command.Trim() == command.Command.Trim()))
                     .ConfigureAwait(false);
             }
             process = process with { CommandKind = command.Kind, CommandEcosystem = command.Ecosystem };
@@ -1901,7 +1926,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                         output,
                         ct,
                         phase: FlakyRerunPhase,
-                        projectPreparation)
+                        projectPreparation, verification: command, useMeasurement: false)
                         .ConfigureAwait(false);
                     evidence.Add(rerunProcess);
                     if (rerunProcess.OomKilled)
@@ -2093,6 +2118,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
     {
         if (process.OomKilled)
             return $"{GateEnvironmentKinds.OomReasonPrefix}{process.Phase} stage `{process.Command}`";
+        if (process.AdmissionError is { } refusal) return $"{commandDescription}: {refusal}";
         if (process.ShardHang is { } hang)
             return hang.Summary();
         if (process.StageStall is { } stall)
@@ -2633,7 +2659,9 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         string phase,
         ProjectPreparationResult? projectPreparation,
         GateShardHangWatch? shardWatch = null,
-        string? measuredCommand = null)
+        VerifyCommand? verification = null,
+        bool useMeasurement = true,
+        string? shardMeasurementCommand = null)
     {
         var executableCommand = command;
         string? reportDirectory = null;
@@ -2665,7 +2693,8 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             BashExecutable.Path, File.Exists(BashExecutable.Path));
         return RunProcessAsync(
             workingDirectory, command, fileName, args,
-            budget, elapsedBefore, output, ct, phase, projectPreparation, reportDirectory, reportPrefix, shardWatch, measuredCommand);
+            budget, elapsedBefore, output, ct, phase, projectPreparation, reportDirectory, reportPrefix, shardWatch, verification,
+            useMeasurement, shardMeasurementCommand);
     }
 
     private async Task<BuildTestGateProcessEvidence> RunProcessAsync(
@@ -2682,13 +2711,25 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         string? reportDirectory,
         string? reportPrefix,
         GateShardHangWatch? shardWatch,
-        string? measuredCommand)
+        VerifyCommand? verification,
+        bool useMeasurement,
+        string? shardMeasurementCommand)
     {
         var startedAt = DateTimeOffset.UtcNow;
-        var declared = ActiveDeclaredEnvironment.Value ?? ProjectDefinitionReader.ReadWorkspace(workingDirectory).Definition?.Environment
-            ?? TestEnvelope.EmptyEnvironment;
+        var stage = verification?.Stage;
+        var context = budget.Stages;
+        var hostMemory = context?.Memory;
+        var allowExclusive = context?.Plan.HasStageDeclarations == true
+            && verification?.Kind is VerifyCommandKind.Build or VerifyCommandKind.Test;
+        var admission = GateHostMemory.Request.Resolve(stage, command, shardMeasurementCommand, allowExclusive);
+        var resourcesDeclaration = stage?.Resources;
+        var stageId = stage?.Id ?? GateStageContext.LegacyStageId(
+            verification is null ? phase : $"{verification.Kind}:{verification.WorkingSubdir}",
+            verification?.Command ?? command);
+        var stageLimit = stage?.TimeoutSeconds is { } seconds ? TimeSpan.FromSeconds(seconds) : (TimeSpan?)null;
+        var declared = ProjectExecutionStagePolicy.MergeEnvironment(
+            context?.Plan.Environment ?? TestEnvelope.EmptyEnvironment, stage);
         using var envelope = new TestCommandEnvelope(declared, output.AppendLine, ActiveTestWorkspace.Value?.Home, ActiveTestWorkspace.Value?.Temp);
-        await envelope.ProbeSdkAsync(workingDirectory, ct);
         var launch = envelope.Launch(fileName, args);
         var psi = new ProcessStartInfo
         {
@@ -2724,51 +2765,100 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
         // command does needs an inherited listener, so the boundary is unconditional
         // and runs after every layer that builds this environment.
         HostListenerEnvironment.RemoveFrom(psi.Environment);
-        if (HostMemory is not null && GateHostMemory.IsFrontendBuild(command))
-            psi.Environment["GOMEMLIMIT"] = GateHostMemory.FrontendGoMemoryLimit;
-        output.AppendLine($"> {fileName} {string.Join(' ', args)}");
-
+        if (hostMemory is not null) admission.ApplyEnvironment(psi.Environment, stage);
         var queueClock = Stopwatch.StartNew();
+        var admissionBudget = budget.Limit - elapsedBefore;
+        GateHostMemory.CapacityException? refusal = null;
         using var memory = await AcquireMemoryAsync().ConfigureAwait(false);
-        if (HostMemory is not null)
+        queueClock.Stop();
+        elapsedBefore += queueClock.Elapsed;
+        var remainingAtLaunch = budget.Limit - elapsedBefore;
+        GateStageEvidence Receipt(GateStageOutcome outcome, long durationMs = 0, long? peak = null)
+            => new(context?.Project ?? "", context?.Plan.Revision, stageId, Environment.MachineName,
+                memory?.Source ?? (hostMemory is null ? "ungated" : admission.Source),
+                stage is null ? null : context?.Plan.Source, memory?.RequestedBytes ?? refusal?.RequestedBytes ?? resourcesDeclaration?.MemoryBytes, memory?.ReservedBytes,
+                resourcesDeclaration?.MaxPerHost, resourcesDeclaration?.MeasurementGroup,
+                hostMemory is null ? 0 : queueClock.ElapsedMilliseconds, durationMs, peak,
+                (long)Math.Max(0, Math.Min(stageLimit?.TotalMilliseconds ?? double.MaxValue, remainingAtLaunch.TotalMilliseconds)),
+                (long)budget.Limit.TotalMilliseconds, outcome) { CapacityBytes = refusal?.CapacityBytes };
+
+        if (queueClock.ElapsedMilliseconds >= 250)
+            output.AppendLine($"# host stage admission waited {queueClock.ElapsedMilliseconds}ms");
+        if (ct.IsCancellationRequested || refusal is not null || remainingAtLaunch <= TimeSpan.Zero
+            || hostMemory is not null && memory is null)
         {
-            elapsedBefore += queueClock.Elapsed;
-            if (queueClock.ElapsedMilliseconds >= 250)
-                output.AppendLine($"# host memory admission waited {queueClock.ElapsedMilliseconds}ms");
-            if (memory is null || elapsedBefore >= budget.Limit)
-                return NewProcessEvidence(startedAt, command, fileName, args, workingDirectory, phase) with
-                {
-                    CompletedAtUtc = DateTimeOffset.UtcNow,
-                    TimedOut = true,
-                    TerminationSignal = "timeout",
-                    ViolatedBudget = NewBudgetEvidence("gate-run", budget.Limit, elapsedBefore, phase),
-                };
+            var cancelled = ct.IsCancellationRequested;
+            var expired = !cancelled && refusal is null;
+            return NewProcessEvidence(startedAt, command, fileName, args, workingDirectory, phase) with
+            {
+                CompletedAtUtc = DateTimeOffset.UtcNow,
+                Stage = Receipt(cancelled ? GateStageOutcome.Cancelled
+                    : expired ? GateStageOutcome.AdmissionTimedOut : GateStageOutcome.CapacityRefused),
+                AdmissionError = refusal?.Message,
+                TimedOut = expired,
+                Cancelled = cancelled,
+                TerminationSignal = cancelled ? "cancellation" : expired ? "timeout" : null,
+                ViolatedBudget = expired ? NewBudgetEvidence("gate-run", budget.Limit, elapsedBefore, phase) : null,
+            };
         }
 
         async Task<GateHostMemory.Lease?> AcquireMemoryAsync()
         {
-            if (HostMemory is not { } hostMemory || budget.Limit <= elapsedBefore) return null;
+            if (hostMemory is null || admissionBudget <= TimeSpan.Zero) return null;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            deadline.CancelAfter(budget.Limit - elapsedBefore);
+            deadline.CancelAfter(admissionBudget);
             try
             {
-                return await hostMemory.AcquireAsync(
-                    command, measuredCommand ?? (reportPrefix is not null ? command : null), deadline.Token)
-                    .ConfigureAwait(false);
+                return await hostMemory.AcquireAsync(context!.Project, stageId,
+                    useMeasurement && stage is not null ? context.Plan.MeasurementRevision(stage) : null,
+                    admission.Resources, deadline.Token, trackStage: stage is not null,
+                    centralFallback: admission.CentralFallback, legacyMeasuredCommand: admission.LegacyMeasuredCommand).ConfigureAwait(false);
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested)
             {
+                return null;
+            }
+            catch (GateHostMemory.CapacityException exception)
+            {
+                refusal = exception;
                 return null;
             }
         }
 
+        var probeClock = Stopwatch.StartNew();
+        using (var probeDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct))
+        {
+            probeDeadline.CancelAfter(remainingAtLaunch);
+            try { await envelope.ProbeSdkAsync(workingDirectory, probeDeadline.Token); }
+            catch (OperationCanceledException exception) when (probeDeadline.IsCancellationRequested)
+            {
+                SilentCatch.Note(exception, "Gate SDK probe reached its deadline.");
+            }
+        }
+        elapsedBefore += probeClock.Elapsed;
+        remainingAtLaunch = budget.Limit - elapsedBefore;
+        if (ct.IsCancellationRequested || remainingAtLaunch <= TimeSpan.Zero)
+        {
+            var cancelled = ct.IsCancellationRequested;
+            return NewProcessEvidence(startedAt, command, fileName, args, workingDirectory, phase) with
+            {
+                CompletedAtUtc = DateTimeOffset.UtcNow,
+                Stage = Receipt(cancelled ? GateStageOutcome.Cancelled : GateStageOutcome.ExecutionTimedOut),
+                TimedOut = !cancelled,
+                Cancelled = cancelled,
+                TerminationSignal = cancelled ? "cancellation" : "timeout",
+                ViolatedBudget = cancelled ? null : NewBudgetEvidence("gate-run", budget.Limit, elapsedBefore, phase),
+            };
+        }
+
         startedAt = DateTimeOffset.UtcNow;
-        var oomBaseline = HostMemory?.ReadOomKills();
+        var oomBaseline = hostMemory?.ReadOomKills();
+        output.AppendLine($"> {fileName} {string.Join(' ', args)}");
         Process? process;
         try
         {
             Directory.CreateDirectory(npmCache);
-            process = Process.Start(psi);
+            process = StartStage(psi);
         }
         catch (Exception ex)
         {
@@ -2778,6 +2868,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             {
                 CompletedAtUtc = DateTimeOffset.UtcNow,
                 LaunchError = ex.Message,
+                Stage = Receipt(GateStageOutcome.LaunchFailed),
             };
         }
         if (process is null)
@@ -2788,6 +2879,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             {
                 CompletedAtUtc = DateTimeOffset.UtcNow,
                 LaunchError = error,
+                Stage = Receipt(GateStageOutcome.LaunchFailed),
             };
         }
 
@@ -2807,22 +2899,24 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             var timedOut = false;
             var cancelled = false;
             var oomKilled = false;
+            var stageExpired = false;
             GateShardHangEvidence? shardHang = null;
             GateStageStallEvidence? stageStall = null;
             try
             {
                 var exit = process.WaitForExitAsync(bounded.Token);
                 var resourcePoll = shardWatch is null
-                    ? TimeSpan.FromSeconds(memory is not null && reportPrefix is not null ? 1 : 5)
+                    ? TimeSpan.FromSeconds(memory is not null && (reportPrefix is not null
+                        || stage?.Resources?.MeasuredFloorBytes is not null) ? 1 : 5)
                     : ShardCompletedGraceForTesting is null ? TimeSpan.FromSeconds(1)
                     : TimeSpan.FromMilliseconds(250);
                 // AGT-4696: sample often enough that the stall watch sees its window.
                 if (stallWatch.Window < resourcePoll * 4) resourcePoll = stallWatch.Window / 4;
-                var oomPoll = HostMemory?.CanWatchOom == true ? TimeSpan.FromMilliseconds(250) : resourcePoll;
+                var oomPoll = hostMemory?.CanWatchOom == true ? TimeSpan.FromMilliseconds(250) : resourcePoll;
                 var lastSample = processClock.Elapsed;
                 while (!exit.IsCompleted)
                 {
-                    if (oomBaseline is { Length: > 0 } && HostMemory!.OomKillSince(oomBaseline))
+                    if (oomBaseline is { Length: > 0 } && hostMemory!.OomKillSince(oomBaseline))
                     {
                         oomKilled = true;
                         bounded.Cancel();
@@ -2843,6 +2937,16 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                         break;
                     }
                     var remaining = budget.Limit - elapsedBefore - processClock.Elapsed;
+                    if (stageLimit is { } limit && limit - processClock.Elapsed <= remaining)
+                    {
+                        remaining = limit - processClock.Elapsed;
+                        if (remaining <= TimeSpan.Zero)
+                        {
+                            stageExpired = true;
+                            bounded.Cancel();
+                            break;
+                        }
+                    }
                     if (remaining <= TimeSpan.Zero)
                     {
                         measurement = resources.Sample();
@@ -2879,7 +2983,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             }
 
             if (!timedOut && !cancelled && process.ExitCode != 0 && oomBaseline is { Length: > 0 })
-                oomKilled |= HostMemory!.OomKillSince(oomBaseline);
+                oomKilled |= hostMemory!.OomKillSince(oomBaseline);
             var stdout = await stdoutTask.ConfigureAwait(false);
             var stderr = await stderrTask.ConfigureAwait(false);
             if (!oomKilled && shardHang is null && shardWatch is not null
@@ -2916,13 +3020,14 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
             {
                 var consumed = shardHang is not null ? TimeSpan.FromMilliseconds(shardHang.StallMs)
                     : stageStall is not null ? TimeSpan.FromMilliseconds(stageStall.StalledMs)
-                    : elapsedBefore + (completedAt - startedAt);
+                    : stageExpired ? processClock.Elapsed : elapsedBefore + processClock.Elapsed;
                 violatedBudget = shardHang is not null
                     ? NewBudgetEvidence("test-shard-hang",
                         shardHang.Kind == "completed report but host still alive"
                             ? shardWatch!.CompletedGrace : shardWatch!.IdleBound, consumed, phase)
                     : stageStall is not null
                     ? NewBudgetEvidence(GateStageStallEvidence.Reason, stallWatch.Window, consumed, phase)
+                    : stageExpired ? NewBudgetEvidence("stage", stageLimit!.Value, consumed, phase)
                     : NewBudgetEvidence("gate-run", budget.Limit, consumed, phase);
                 output.AppendLine(
                     $"{fileName} violated {violatedBudget.Name} budget " +
@@ -2948,6 +3053,10 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
                 StandardError = stderr,
                 ViolatedBudget = violatedBudget,
                 Resources = measurement,
+                Stage = Receipt(oomKilled ? GateStageOutcome.OomKilled : cancelled ? GateStageOutcome.Cancelled
+                    : timedOut ? GateStageOutcome.ExecutionTimedOut : exitCode == 0 ? GateStageOutcome.Passed : GateStageOutcome.Failed,
+                    processClock.ElapsedMilliseconds,
+                    measurement.PeakProcessTreeRssBytes > 0 ? measurement.PeakProcessTreeRssBytes : null),
                 BudgetExtension = budget.Extension,
                 OriginalBudgetMs = (long)budget.OriginalLimit.TotalMilliseconds,
                 FailedTestsObserved = timings.Failed,
@@ -3006,6 +3115,7 @@ public sealed partial class BuildTestGateRunner : IBuildTestGateRunner
 
     internal static BuildTestGateFailureKind ClassifyFailure(BuildTestGateProcessEvidence process)
     {
+        if (process.AdmissionError is not null) return BuildTestGateFailureKind.StageCapacity;
         if (process.OomKilled) return BuildTestGateFailureKind.Environment;
         // AGT-4696: a stalled stage never becomes a code verdict, red tests before the stall included.
         if (process.StageStall is not null) return BuildTestGateFailureKind.Environment;

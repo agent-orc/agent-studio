@@ -56,7 +56,7 @@ SignalR clients reconnect after the old API closes its streams.
 
 A replacement that misses the health window fails the deploy. Requests can
 still fail if the API remains unavailable beyond the edge retry window.
-Install the current `compose.yaml` and Caddyfiles of
+Install the current `compose.yaml`, `runtime-compatibility.yaml` and Caddyfiles of
 [`deploy/compose/monolith-networked/`](../../../deploy/compose/monolith-networked/).
 Pin Caddy 2.11.2 or newer in `STUDIO_EDGE_DIGEST` and recreate `edge` once
 before using this switch. The adapter checks the running edge version and
@@ -279,7 +279,7 @@ bash deploy/networked/deploy.sh deploy "$commit" --manifest "$manifest" --journa
 ```
 
 The live run starts with a fresh journal, or continues a journal whose artifact
-retry completed. It rechecks the approved live identities, drains the listed
+retry completed. In the default quiet-point procedure it rechecks the approved live identities, drains the listed
 runner identities, waits for a quiet point, then checks pending pushes,
 publishing, active commits, integration gates, drain and review
 occupancy after server drain and immediately before the switch. The server lock
@@ -320,6 +320,261 @@ this record.
 ```sh
 bash deploy/networked/deploy.sh observe "$commit" --manifest "$manifest" --journal "$journal"
 ```
+
+
+### Rolling worker generations
+
+AGT-4549 implements the AGT-4527 D5 recommendation. Enable it for a known
+compatible release pair with `workerRollout` in the operator-owned manifest.
+The exact approval includes the manifest digest. Confirm the previous workers
+can claim, renew and settle against the candidate Task Server and decision
+plane. This includes any worker binary retained because its host has no
+capacity. The old and candidate hosts must already support role barriers.
+The API must use a serving authority initialized before this deployment.
+
+The regular preflight and fenced server switch still apply. The coordinator
+verifies the live previous worker slots before the switch. It then starts spare
+slots with admission closed, checks their exact revision and role acknowledgements,
+opens them, and closes admission on the corresponding previous slots. A claim
+already in flight at closure belongs to the previous slot. Its existing
+identity, fence and attempt resources stay with that slot through completion.
+The coordinator retires a previous slot after every role in it acknowledges
+zero outstanding work. Other slots can advance while a role drains.
+
+Use the same SSH target and rollout state directory for entries sharing a
+physical host. Use distinct slots with independent service units or Compose
+projects, runner and client identities, provider CLI homes and writable state
+directories. Keep both versions installed for the duration of the procedure.
+Point each control at the role's own `RUNNER_STATE_DIR`. For the engine, mount
+its control directory read-write and set `ENGINE_CONTROL_DIRECTORY` to that
+mount inside the container. A slot may host multiple roles when its start and
+stop commands operate on exactly those roles.
+
+Add this policy to the manifest. Each configured gate, engine, coding and
+review host needs a `workerGenerations` object. Include the `post` role on the
+host that provides it. This example shows a coding host with a post adapter.
+Use the full old and new release SHAs and the actual local command paths.
+
+```json
+{
+  "workerRollout": {
+    "previousServerCommit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "candidateCommit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "canarySeconds": 120,
+    "deadlineSeconds": 3600,
+    "pollSeconds": 10
+  },
+  "workerGenerations": {
+    "stateDirectory": "/var/lib/agent-host/rollout",
+    "capacity": ["/usr/local/libexec/studio-slot-capacity", "green"],
+    "previous": {
+      "id": "blue",
+      "commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "controls": {
+        "coding": "/var/lib/agent-host/blue/coding",
+        "post": "/var/lib/agent-host/blue/post"
+      },
+      "health": ["/usr/local/libexec/studio-slot-health", "blue"],
+      "stop": ["/usr/local/libexec/studio-slot-stop", "blue"]
+    },
+    "candidate": {
+      "id": "green",
+      "commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "controls": {
+        "coding": "/var/lib/agent-host/green/coding",
+        "post": "/var/lib/agent-host/green/post"
+      },
+      "start": ["/usr/local/libexec/studio-slot-start", "green"],
+      "health": ["/usr/local/libexec/studio-slot-health", "green"],
+      "stop": ["/usr/local/libexec/studio-slot-stop", "green"]
+    }
+  }
+}
+```
+
+Put `workerGenerations` inside the host record. Keep the existing manifest
+commands and add:
+
+```json
+"worker_roll": ["python3", "{adapter}", "--config", "{manifest}",
+                "worker-roll", "{host_id}", "{worker_rollout}", "{agent_host_ref}"]
+```
+
+The host commands are installation-owned argv arrays. Setup must provide these
+behaviors before enabling the policy.
+
+- **Capacity** reports `{"available":true}` only when the combined generations
+  fit the host's runtime and work-container allocations. It runs under the
+  shared host lock. Account for other slot reservations on the same host.
+- **Start** idempotently reserves the capacity and starts the exact installed
+  `STUDIO_WORKER_RELEASE` or pinned `STUDIO_ENGINE_IMAGE`. For supervised
+  adapters, call the candidate binary's `host-agent prepare-role` for each
+  role before starting its supervisor. This command requires the standby
+  marker that the deploy adapter has already installed. Leave that marker in
+  place. Use a generation-specific supervisor configuration and state directory.
+- **Health** observes the revision, process or container health and authority
+  compatibility for the requested slot. It returns an object with boolean
+  `healthy` and `compatible`, the observed full `commit`, the observed slot ID
+  as `generation`, and the sorted `roles` array. The commands receive
+  `STUDIO_WORKER_GENERATION` and `STUDIO_WORKER_COMMIT` as expected inputs.
+  The deploy helper also requires live standby acknowledgements from each
+  candidate role before opening admission.
+- **Stop** idempotently stops only the named slot and releases its capacity
+  reservation. The deploy adapter invokes it after a closed canary fails, or
+  after the previous roles acknowledge their work. Keep role state directories
+  and immutable attempt resources available to their owners.
+
+A host lacking capacity records `deferred` with its previous admission open.
+A canary that fails before admission opens records `rejected` and leaves the
+previous slot serving. If candidate health drops after opening and before
+retirement, the helper restores previous admission before it drains the
+candidate. The journal and deploy record contain per-role progress. When the
+convergence deadline passes, the journal retains the last observation and any
+unretired slot retains ownership of its attempts.
+
+Continue a partial rollout after freeing capacity or restoring reachability.
+Use the original manifest and journal. If the approval expired, use a fresh
+plan and approval for the same manifest, candidate and original fleet
+identities. The live server must still prove ownership of the same switch.
+
+```bash
+bash deploy/networked/deploy.sh resume-workers "$commit" --manifest "$manifest" \
+  --journal "$journal" --plan-file "$plan" --approval "$approval"
+```
+
+
+## Runtime compatibility catalog
+
+Deliveries that change runtime assets publish only with a receipt from the
+[runtime compatibility check](../../system/contracts/runtime-assets.md#integration-publication).
+It resolves every deployed reader in an artifact catalog. The networked deploy
+provisions and fills that catalog (AGT-4758).
+
+- **Directory.** `<STUDIO_DATA_DIR>/runtime-compatibility` on the Studio host.
+  `setup.sh` creates it with mode 0755. The server switch creates it on an
+  existing installation before Compose would create it as root. Its owner is the
+  account that runs `setup.sh` and the deploy's server SSH commands; that
+  account already owns the stack's `.env` and `web-assets`. The API mounts the
+  directory read-only at `/run/runtime-compatibility` and sets
+  `RuntimeCompatibility__ArtifactRoot` to that path. The API user, its agents
+  and every runner host have no write access.
+- **Contents.** `catalog.json`, one `<sha256>.zip` archive per reader release,
+  and `deploy-generations.json`, which lists the records each deploy wrote.
+  Only deploy tooling or the operator writes them.
+- **Compose files.** Install the current `compose.yaml` together with
+  `runtime-compatibility.yaml` from
+  [`deploy/compose/monolith-networked/`](../../../deploy/compose/monolith-networked/).
+  The switch refuses a rendered Compose configuration without the read-only
+  mount and the setting.
+- **Manifest.** Add the `runtime_catalog` command from
+  [`manifest.example.json`](../../../deploy/networked/manifest.example.json) to
+  the private manifest. Validation refuses a manifest without it. Take a new
+  snapshot and plan after you install this release: the server snapshot now
+  also records `gateRelease` and `gateRevision`.
+
+After the review hosts and before admission resumes, the `runtime_catalog`
+step writes one record and archive for each reader release the deploy
+installed:
+
+| Role | Release | Revision | Integrity | Archive and entry point |
+| --- | --- | --- | --- | --- |
+| `studio` | The tag of the API image's build manifest, or `untagged` for an image without one | `RELEASE-SHA`, else the build commit | The build manifest integrity, if any | `/app` of the pinned API image, `OrchestratorApi.dll` |
+| `gate` | The installed gate release directory, which is the gate archive SHA-256 | The deployed commit | none | The gate-worker archive, `OrchestratorApi.dll` |
+| `runner` (each coding host) | The installed release ID, `<commit:12>-<archive sha256:12>` | The deployed commit | none | The agent-host archive, `agent-host.dll` |
+| `runner` (each review host) | The image's `RUNNER_RELEASE_ID` | The deployed commit | The pinned review image | The agent-host archive, `agent-host.dll` |
+
+The entry points are managed assemblies, so the Studio runs the isolated
+assembly probe with its own runtime. The archives are deterministic zip files
+of the release's regular files. The networked monolith has no standalone Task
+Server, so the deploy writes no `task-server` record. An installation that
+proxies to one must add that record by hand.
+
+The SSH gate host is recorded as `RuntimeCompatibility:SshReleases:<host>`.
+The switch writes `STUDIO_GATE_RELEASE` and `STUDIO_GATE_REVISION` into the
+server environment together with `STUDIO_GATE_WORKER_PATH`, and
+`runtime-compatibility.yaml` renders them under the name of
+`STUDIO_GATE_SSH_HOST`. A rollback restores the recorded values of the captured
+release.
+
+Each deploy replaces its own generation in `deploy-generations.json`, so a
+retry adds nothing. The catalog keeps the records of the current deploy and of
+the previous one. Readers of the previous release are drained before the
+switch, but they can still hold unresolved work. Records of older generations
+are pruned, together with archives that no remaining record names. Records
+that no generation lists, such as records added by hand, stay until the
+operator removes them.
+
+The step fails and names the role when it cannot write a record, for example
+when an install returned no release identity or an archive lacks its entry
+point. It also fails when the existing `catalog.json` is unreadable. It
+writes archives first, then the catalog, then the retention list, so the
+catalog never names a missing archive. A failure leaves admission drained, like
+any other failure after a confirmed switch. Fix the cause, add the records by
+hand if needed, then reopen admission through the installation controls.
+
+A deploy with `workerRollout` does not learn the runner release identities of
+site-defined worker slots. It skips this step and records
+`runtimeCatalog.status: "manual"` in the journal. Add the new reader records by
+hand.
+
+At startup the API logs one warning and raises one `runtime_compatibility_unavailable`
+advisory in the operator feed when `RuntimeCompatibility:ArtifactRoot` is
+missing, not absolute, or has no readable `catalog.json`.
+
+### Rebuild the catalog by hand
+
+Use this after an unreadable catalog, a worker rollout, or a reader outside the
+manifest. A held delivery names the reader it could not resolve, for example
+`Expected one artifact for runner <release> (<revision>)`. Use those values.
+The Execution Hosts page shows each runner's release ID. A review container's
+`RUNNER_RELEASE_ID` and `RUNNER_REVIEW_IMAGE_REF` are its release and integrity.
+
+On the Studio host, as the stack owner, copy `agent_host.tar.gz`,
+`agent_host.sha256`, `gate_worker.tar.gz` and `gate_worker.sha256` from the
+deploy's `artifactDirectory/<commit>/` into one directory. From a checkout of
+the deployed commit, run the repository writer with the deployed values. It
+reads the Studio record from the pinned API image and replaces records with the
+same identity. If `catalog.json` is unreadable, move it aside first.
+
+```sh
+stack=/absolute/path/to/stack
+artifacts=/absolute/path/to/copied/releases
+commit=<full deployed commit>
+api_image=ghcr.io/agent-orc/agent-studio-api@sha256:<deployed API digest>
+gate_release=<gate release directory name>
+coding_release=<coding runner release ID>
+review_release=<review RUNNER_RELEASE_ID>
+review_image=<review RUNNER_REVIEW_IMAGE_REF>
+python3 - "$stack/.env" "$commit" "$api_image" "$artifacts" "$gate_release" \
+    "$coding_release" "$review_release" "$review_image" <<'PY' | python3 -I deploy/networked/remote_host.py
+import json, secrets, sys
+env, commit, image, artifacts, gate, coding, review, review_image = sys.argv[1:]
+def archive(name):
+    with open(f"{artifacts}/{name}.sha256") as digest:
+        return [f"{artifacts}/{name}.tar.gz", digest.read().strip()]
+spec = {"owner": secrets.token_hex(16), "commit": commit, "apiImage": image, "readers": [
+    {"role": "gate", "release": gate, "archive": "gate_worker"},
+    {"role": "runner", "release": coding, "archive": "agent_host"},
+    {"role": "runner", "release": review, "integrity": review_image, "archive": "agent_host"}]}
+print(json.dumps({"action": "runtime_catalog", "host": {"envFile": env},
+                  "settings": {"images": {"api": image.split("@")[0]}},
+                  "fields": [json.dumps(spec), *archive("agent_host"), *archive("gate_worker")]}))
+PY
+```
+
+Add one `readers` entry per runner release. A record for a reader outside the
+manifest, such as a Task Server, can also be added directly. Zip the release
+directory with its dependency files at the archive root, place it as
+`<sha256>.zip`, and append a `catalog.json` row with `role`, `release`, the full
+40-character `revision`, `integrity` (or `null`), `archive`, `sha256` and the
+managed `entryPoint`. Keep files mode 0644 and replace `catalog.json`
+atomically, for example by writing a temporary file in the same directory and
+renaming it.
+
+If the gate record is missing from the API, set `STUDIO_GATE_RELEASE` to the
+gate release directory name and `STUDIO_GATE_REVISION` to its full commit in
+the stack's `.env`, then recreate the API at a quiet point with
+`docker compose up -d --no-deps api`.
 
 ## Retry one artifact build
 

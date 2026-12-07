@@ -154,6 +154,7 @@ async function stubNetworkedOwner(page: Page): Promise<ReturnType<typeof operato
     bindings: [{ id: 'rb_owner', principalKind: 'user', principalId: 'usr_owner', role: 'owner', scope: { kind: 'workspace' }, source: 'bootstrap', createdAt: created }],
   }));
   await page.route('**/api/auth/runner-enrollments', route => json(route, []));
+  await page.route('**/api/auth/runner-enrollment-requests', route => json(route, []));
   await page.route('**/api/auth/runners', route => json(route, []));
   await page.route(url => url.pathname === '/api/auth/audit/factors', route => json(route, []));
   await stubGrantRoutes(page);
@@ -615,7 +616,122 @@ async function stubApprovalRoutes(page: Page) {
   return state;
 }
 
+for (const refreshed of ['pending', 'read failed', 'read denied', 'expired', 'rejected'] as const) {
+  test(`owner sees a refused T2 decision when the refresh returns ${refreshed}`, async ({ page }) => {
+    test.setTimeout(90_000);
+    await page.setViewportSize({ width: 1440, height: 1200 });
+    await stubNetworkedOwner(page);
+    const { approvals } = approvalState();
+    const target = approvals[0];
+    const reason = 'Owner confirmation expired before the decision was recorded.';
+    const code = String(100_000 + Math.floor(Math.random() * 899_999));
+    const note = 'Duplicate confirmed';
+    let listReads = 0;
+    let decisions = 0;
+    let stepUps = 0;
+    let releaseDecision!: () => void;
+    const holdDecision = new Promise<void>(resolve => { releaseDecision = resolve; });
+    await page.route('**/api/auth/step-up', route => {
+      stepUps++;
+      expect(route.request().postDataJSON()).toEqual({ code });
+      return json(route, {});
+    });
+    await page.route('**/api/auth/iam/operator-approvals', route => {
+      listReads++;
+      if (listReads === 2) {
+        if (refreshed === 'read failed') return json(route, { message: 'The approval list is temporarily unavailable.' }, 503);
+        if (refreshed === 'read denied') return json(route, { message: 'Access to the approval list was refused.' }, 403);
+        target.state = refreshed;
+      }
+      return json(route, approvals);
+    });
+    await page.route('**/api/auth/iam/operator-approvals/*/approve', async route => {
+      decisions++;
+      expect(route.request().postDataJSON()).toEqual({ note });
+      await holdDecision;
+      return json(route, { message: reason }, 409);
+    });
+
+    await page.goto('/#/workspace/settings/access', { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    const section = page.getByTestId('access-area').getByTestId('access-operator-approvals');
+    const row = section.getByTestId('access-approval-apr_wait');
+    const approve = row.getByTestId('access-approval-approve-apr_wait');
+    const reject = row.getByTestId('access-approval-reject-apr_wait');
+    const draft = row.getByTestId('access-approval-note-apr_wait');
+    const factor = section.getByTestId('access-approval-code');
+    await expect(draft).toBeVisible({ timeout: 30_000 });
+    await draft.fill(note);
+    await factor.fill(code);
+    await section.getByRole('button', { name: 'Verify code', exact: true }).click();
+    await expect(section.getByText('Verification completed.', { exact: true })).toBeVisible();
+    await approve.click();
+    try {
+      await expect(approve).toHaveAttribute('aria-busy', 'true');
+      await expect(approve).toHaveAttribute('data-pending-label', 'Approving…');
+      await expect(approve).toBeDisabled();
+      await expect(reject).toBeDisabled();
+      await expect(section.getByTestId('access-approval-approve-apr_web')).not.toHaveAttribute('aria-busy', 'true');
+      await expect(draft).toHaveValue(note);
+      await expect(factor).toHaveValue('');
+    } finally {
+      releaseDecision();
+    }
+
+    if (refreshed === 'read failed' || refreshed === 'read denied') {
+      const readError = section.getByTestId('access-approval-error');
+      await expect(readError).toContainText(refreshed === 'read failed'
+        ? 'The approval list is temporarily unavailable.' : 'Access to the approval list was refused.');
+      await expect(readError).not.toContainText(reason);
+      if (refreshed === 'read failed') {
+        await expect(row.getByRole('alert')).toContainText(reason);
+        await expect(row).toContainText('Refresh approval requests to check the current state');
+        await expect(approve).toBeDisabled();
+        await expect(reject).toBeDisabled();
+        await expect(draft).toHaveValue(note);
+      } else {
+        await expect(row).toHaveCount(0);
+        await expect(section).toContainText(reason);
+      }
+      await section.getByRole('button', { name: 'Refresh approval requests' }).click();
+      await expect(readError).toHaveCount(0);
+      expect(listReads).toBe(3);
+    }
+
+    if (refreshed === 'expired' || refreshed === 'rejected') {
+      await expect(row).toHaveAttribute('data-state', refreshed);
+      await expect(row).toContainText(reason);
+      await expect(row).toContainText(note);
+      await expect(approve).toHaveCount(0);
+      await expect(reject).toHaveCount(0);
+      if (refreshed === 'expired') await expect(row).toContainText('Ask the operator for a new request.');
+    } else {
+      await expect(row.getByRole('alert')).toContainText(reason);
+      await expect(row).toContainText('You can confirm again with a fresh second factor.');
+      await expect(draft).toHaveValue(note);
+      await expect(reject).toBeEnabled();
+      await expect(approve).toBeEnabled();
+    }
+    expect(decisions).toBe(1);
+    expect(stepUps).toBe(1);
+
+    if (refreshed === 'pending') {
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 1200 });
+        await shoot(page, '[data-testid="access-approval-apr_wait"]', `operator-approval-refused-${width}`);
+      }
+      await factor.fill(code);
+      await section.getByRole('button', { name: 'Verify code', exact: true }).click();
+      await expect(section.getByText('Verification completed.', { exact: true })).toBeVisible();
+      await approve.click();
+      await expect.poll(() => decisions).toBe(2);
+      await expect(approve).toBeEnabled();
+      expect(stepUps).toBe(2);
+    }
+  });
+}
+
 test('owner reviews a T2 request with its digest and source, and approves or rejects it after a step-up', async ({ page }) => {
+  test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 1600 });
   await stubNetworkedOwner(page);
   const approvals = await stubApprovalRoutes(page);
@@ -761,3 +877,46 @@ for (const [kind, label] of [['tpm', 'TPM key (not yet verified on real hardware
     }
   });
 }
+
+test('terminal sign-in without an operator agent explains why and links to Operator agents', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 1200 });
+  mkdirSync(resultDir, { recursive: true });
+  const state = await stubNetworkedOwner(page);
+  const agent = state.agents[0];
+  let agents: { id: string; name: string }[] = [];
+  await page.route('**/api/auth/iam/operator-sign-ins/lookup', route => json(route, {
+    signInId: 'signin-empty', userCode: 'WDJB-MJHT', state: 'pending', deviceLabel: 'agent@workstation',
+    keyThumbprint: 'NzbLsXh8uDCcd-6MNwXF4W_7noWXFZAfHkxZsRGC9Xs', knownForAgentIds: [], requestedAgent: null, requestedAgentId: null,
+    requestedClasses: [], requestedAddress: '198.51.100.7', browserAddress: '198.51.100.7', addressMatches: true,
+    createdAt: created, expiresAt: new Date(Date.now() + 600_000).toISOString(), lifetimeHours: [8], defaultLifetimeHours: 8, agents,
+  }));
+  await page.goto('/#/terminal-sign-in?code=WDJBMJHT');
+  const panel = page.getByTestId('terminal-sign-in');
+  await expect(panel.getByTestId('terminal-sign-in-no-agents')).toContainText('No operator agent is available. Create one first.');
+  await expect(panel.getByTestId('terminal-sign-in-agent')).toHaveCount(0);
+  await expect(panel.getByTestId('terminal-sign-in-factor')).toHaveCount(0);
+  await expect(panel.getByTestId('terminal-sign-in-confirm')).toHaveCount(0);
+  await expect(panel.getByTestId('terminal-sign-in-deny')).toBeVisible();
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await panel.screenshot({ path: join(resultDir, `terminal-sign-in-no-agent-${theme}--mocked.png`) });
+  }
+  await panel.getByTestId('terminal-sign-in-create-agent').click();
+  await expect(page).toHaveURL(/#\/workspace\/settings\/access$/);
+  await expect(page.locator('#access-operators')).toBeInViewport();
+
+  // With an agent but nothing chosen yet, the grey Confirm names the missing step.
+  agents = [{ id: agent.id, name: agent.name }, { id: 'opa_second', name: 'second agent' }];
+  await page.goto('/#/terminal-sign-in?code=WDJBMJHT');
+  await expect(panel.getByTestId('terminal-sign-in-confirm')).toBeDisabled();
+  await expect(panel.getByTestId('terminal-sign-in-confirm-reason')).toHaveText('Choose an operator agent.');
+  for (const theme of ['light', 'dark'] as const) {
+    await setTheme(page, theme);
+    await panel.screenshot({ path: join(resultDir, `terminal-sign-in-confirm-reason-${theme}--mocked.png`) });
+  }
+  await panel.getByTestId('terminal-sign-in-agent').selectOption(agent.id);
+  await expect(panel.getByTestId('terminal-sign-in-confirm-reason')).toContainText('Compare the code with your terminal');
+  await panel.getByTestId('terminal-sign-in-code-match').check();
+  await expect(panel.getByTestId('terminal-sign-in-confirm')).toBeEnabled();
+  await expect(panel.getByTestId('terminal-sign-in-confirm-reason')).toHaveCount(0);
+});

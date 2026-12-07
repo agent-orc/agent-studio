@@ -2,7 +2,10 @@ import { CardWaitingLineComponent } from '../../../../../../components/card-wait
 import {
   ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewChild, computed, effect, inject, input, output, signal,
 } from '@angular/core';
-import { TaskState, type PromoteToCodingResponse, type TaskInfo } from '../../../../../../models/task.model';
+import { resolveProtocolImageSrc } from '../../../protocol-pane/protocol-image-resolver';
+import { DisclosureMarkerComponent } from '@studio/ui/components/disclosure-marker/disclosure-marker.component';
+import { MarkdownViewComponent } from 'coding-agent-chat/markdown';
+import { TaskState, TASK_SUMMARY_MAX_LENGTH, type PromoteToCodingResponse, type TaskInfo } from '../../../../../../models/task.model';
 import { CreateTaskFormService, type PendingAttachment } from '../../../../../board';
 import { TooltipDirective } from 'coding-agent-chat/shared';
 import { ConceptDossierNoticeComponent } from '../../../concept-dossier-notice/concept-dossier-notice.component';
@@ -11,6 +14,7 @@ import { DeliveryClaimPanelComponent } from '../../../delivery-claim-panel/deliv
 import { ContinueRoundPanelComponent } from '../../../continue-round-panel/continue-round-panel.component';
 import { HumanReviewDecisionPanelComponent } from '../../../human-review-decision-panel/human-review-decision-panel.component';
 import { OffStableGradeNoticeComponent } from '../../../off-stable-grade-notice/off-stable-grade-notice.component';
+import { ArchiveRequestNoticeComponent } from '../../../archive-request-notice/archive-request-notice.component';
 import { ReviewerSession } from '../../../../../../services/reviewer-session.service';
 import { CopyableTaskKeyComponent } from '../../../../../../components/copyable-task-key/copyable-task-key.component';
 import { ConceptPromotionComponent } from '../../../../../../components/concept-promotion/concept-promotion.component';
@@ -58,8 +62,11 @@ function makeAttachmentId(): string {
     ContinueRoundPanelComponent,
     HumanReviewDecisionPanelComponent,
     OffStableGradeNoticeComponent,
+    ArchiveRequestNoticeComponent,
     CopyableTaskKeyComponent,
     TaskPromptPopoverComponent,
+    DisclosureMarkerComponent,
+    MarkdownViewComponent,
     DossierSliceLinkComponent,
     StatusIndicatorComponent,
   ],
@@ -74,6 +81,25 @@ export class OverviewTitleBlockComponent {
   readonly job = input.required<TaskInfo>();
   /** Raw task prompt markdown, surfaced through the sub-line's popover. */
   readonly promptMarkdown = input<string | null | undefined>('');
+  readonly isRunning = input(false);
+  readonly summarySaved = output<void>();
+  readonly summaryMaxLength = TASK_SUMMARY_MAX_LENGTH;
+  readonly summaryDraft = signal<string | null>(null);
+  readonly savingSummary = signal(false);
+  private readonly briefDisclosure = signal<boolean | null>(null);
+  readonly briefOpen = computed(() => this.briefDisclosure() ?? !this.job().summary);
+  readonly briefImageResolver = computed(() => {
+    const { id, watchPath } = this.job();
+    return (src: string) => resolveProtocolImageSrc(src, id, watchPath);
+  });
+
+  private readonly taskIdentity = computed(() => this.job().taskKey);
+  private readonly resetSummaryEditor = effect(() => {
+    this.taskIdentity();
+    // A card identity change replaces the draft and disclosure state.
+    this.summaryDraft.set(null);
+    this.briefDisclosure.set(null);
+  });
   /**
    * The pane's live tick. Passed in rather than owned here so the phase chip's
    * elapsed wording advances on the same clock as the pipeline step timings
@@ -280,6 +306,30 @@ export class OverviewTitleBlockComponent {
     if (!text) return;
     copyTextToClipboard(text).then(ok => {
       if (ok) this.notifs.success('Task title copied to clipboard', 'Title copied');
+    });
+  }
+
+  toggleBrief(): void {
+    this.briefDisclosure.set(!this.briefOpen());
+  }
+
+  saveSummary(): void {
+    const draft = this.summaryDraft();
+    if (draft === null || draft.length > this.summaryMaxLength || this.isRunning() || this.savingSummary()) return;
+    const job = this.job();
+    this.savingSummary.set(true);
+    this.jobService.setJobSummary(job.id, draft.trim() || null, job.watchPath).subscribe({
+      next: () => {
+        this.savingSummary.set(false);
+        if (this.job().taskKey !== job.taskKey) return;
+        this.summaryDraft.set(null);
+        this.briefDisclosure.set(null);
+        this.summarySaved.emit();
+      },
+      error: () => {
+        this.savingSummary.set(false);
+        this.notifs.warning('The summary could not be saved. Try again.', 'Summary save failed');
+      },
     });
   }
 

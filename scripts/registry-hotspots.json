@@ -52,6 +52,13 @@
       "bytes": 37353
     },
     {
+      "path": "backend.Tests/PersonaEndpointsTests.cs",
+      "status": "split-by-feature",
+      "strategy": "Keep Steering activation and grant admission tests in PersonaEndpointsTests.Steering.cs. Put future persona-specific scenarios in feature partials and share the existing workspace, Owner session and host fixtures.",
+      "lines": 1831,
+      "bytes": 119854
+    },
+    {
       "path": "backend/Features/Dispatch/DispatchRegistration.cs",
       "status": "measured-backlog",
       "strategy": "Extract ordered registration partials per dispatch feature.",
@@ -117,9 +124,9 @@
     {
       "path": "backend/Features/Runner/AttemptAuthorityService.cs",
       "status": "measured-backlog",
-      "strategy": "Extract review claim and lease operations, run claim and lease operations, and journal checkpoint and migration code into responsibility-specific partial files. Preserve the shared authority lock, persistence ordering, and public API.",
-      "lines": 5032,
-      "bytes": 245271
+      "strategy": "Extract review planning alongside ReviewPlanReader. Split review claim and lease operations, review report settlement, run attempt lifecycle, and journal checkpoint and migration code into responsibility-specific partials. Preserve the shared authority lock, persistence ordering, receipt replay, and public API.",
+      "lines": 5095,
+      "bytes": 248615
     },
     {
       "path": "backend/Features/Runner/MonolithTransitionAdapter.cs",
@@ -248,6 +255,13 @@
       "bytes": 130924
     },
     {
+      "path": "docs/global-personas/index.html",
+      "status": "bounded-union",
+      "strategy": "Register add/add-only union inside the existing implementation log's comment bounds. Recommendation, evidence and decision edits outside the log use normal merge handling.",
+      "lines": 798,
+      "bytes": 93000
+    },
+    {
       "path": "docs/operations/security/overview.md",
       "status": "bounded-union",
       "strategy": "Registered add/add-only union inside comment bounds.",
@@ -302,6 +316,13 @@
       "strategy": "Split frontend feature sections into linked domain pages with stable anchors; keep this map as the navigation entry.",
       "lines": 1783,
       "bytes": 122320
+    },
+    {
+      "path": "docs/system/domains/magazine.md",
+      "status": "measured-backlog",
+      "strategy": "Move workspace editions, installation issue evidence, and model-call reporting into feature-owned contract pages. Keep the scope and access contract and links to the existing section anchors in the Magazine domain map.",
+      "lines": 590,
+      "bytes": 36994
     },
     {
       "path": "docs/system/domains/pipeline.md",

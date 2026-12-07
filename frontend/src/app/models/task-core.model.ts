@@ -19,6 +19,7 @@ export interface TaskCore {
   folderPath: string;
   key?: string | null;
   title: string;
+  summary?: string | null;
   kind: string;
   taskType: string;
   lane: string;

@@ -364,19 +364,16 @@
 <main class="article">
   <header class="page">
     <h1>Global personas</h1>
-    <p class="lede">Give a small installation team standing duties, a direct line from the Owner, and goals measured against Studio records. Start with the model watch and prove that a dated provider change can reach a verified routing outcome.</p>
-    <div class="meta"><span><b>Source</b> AGT-4377</span><span><b>State</b> Decision pending</span><span><b>Date</b> 28 November 2026</span></div>
+    <p class="lede">Four installation roles have standing duties, Owner assignments and measured goals. The Steering persona extends the Dossier with workspace ownership of the versioned build and gate process for a named project.</p>
+    <div class="meta"><span><b>Source</b> AGT-4377 · AGT-4710</span><span><b>State</b> Decision pending</span><span><b>Date</b> 6 December 2026</span></div>
   </header>
   <nav class="contents" aria-label="Dossier sections">
-    <a href="#recommendation">Recommendation</a><a href="#duties">Duties</a><a href="#assignments">Assignments</a><a href="#goals">Goals</a><a href="#authority">Authority</a><a href="#magazine">Magazine</a><a href="#alternatives">Alternatives</a><a href="#evidence">Evidence</a><a href="#decisions">Open decisions</a><a href="#implementation">Implementation</a>
+    <a href="#recommendation">Recommendation</a><a href="#steering">Steering persona</a><a href="#duties">Duties</a><a href="#assignments">Assignments</a><a href="#goals">Goals</a><a href="#authority">Authority</a><a href="#magazine">Magazine</a><a href="#alternatives">Alternatives</a><a href="#evidence">Evidence</a><a href="#decisions">Open decisions</a><a href="#implementation">Implementation</a>
   </nav>
-  <section lang="de" id="owner-brief">
-    <h2>Entscheidungsvorlage</h2>
-    <p>Das Team erhält vier Rollen für die gesamte Installation. Die Kostenkontrolle übernimmt Modelle und Verbrauch. Die Betriebsaufsicht beobachtet Hosts, Sicherheit und Backups. Die Qualitätsleitung überwacht Integrationszweige, Tests und Schutzregeln. Der Stabschef hält die offenen Entscheidungen und das Magazin zusammen. Die vorhandene Operator-Persona bearbeitet weiterhin konkrete Betriebsfälle. Die Dispatcher bleiben für die Reihenfolge und Freigabe ihrer jeweiligen Projekte zuständig.</p>
-    <p>Der erste Schritt macht die Modellwache auf dieser Installation nutzbar. Sie prüft alle sechs Stunden, Anbieterpreise, Modellfreigaben, CLI-Versionen und die tatsächlich geerbten Routen. Ein neuer Kandidat erhält einen Vergleich mit belegten Kosten, einem Qualitätstest und einem Test auf einem geeigneten Host. Eine freigegebene, rücknehmbare Standardroute kann die Persona innerhalb der erteilten Grenzen selbst umstellen. Für die Umstellung bleiben laufende Versuche und ausdrückliche Modellbindungen maßgeblich. Bei fehlenden Belegen oder einer Änderung außerhalb des Mandats erscheint eine konkrete Empfehlung mit Frist in der bestehenden Entscheidungsansicht.</p>
-    <p>Ein Satz im Team-Bereich oder Chat genügt für einen Auftrag. Die Persona zeigt ihre Lesart, die Kostenobergrenze und das erwartete Ergebnis. Der Eigentümer bestätigt dies mit einem Klick. Für einen verständlichen Auftrag kann er die angebotene Fassung direkt mit dem Absenden bestätigen. Die Aktivierung und jede Ausweitung der Schreibrechte verlangen weiterhin einen frischen Bestätigungscode. Eine befristete Freigabe erspart Einzelbestätigungen für genau benannte Änderungen.</p>
-    <p>Auf der Persona stehen zuerst verfehlte Ziele mit Istwert, Sollwert, Zeitraum und Trend. Darunter folgen die offenen Pflichten, die letzten Entscheidungen mit Belegen sowie die Kosten pro Pflicht und Auftrag. Das tägliche Magazin meldet Abweichungen und getroffene Entscheidungen. Die Wochenausgabe zeigt, welche Abweichungen sich wiederholen, wer übernimmt und welche Wirkung gemessen wurde.</p>
-    <p><strong>Empfehlung.</strong> Mit der Modellwache und GPT-6.2 Sol auf Stufe <code>medium</code> beginnen. Sie startet nach der Aktivierung im Beobachtungsmodus. Nach einer belegten Probeperiode und einer befristeten Freigabe übernimmt sie passende Änderungen selbst. Ohne Freigabe bleiben Vorschläge und Belege verfügbar. Die übrigen Rollen folgen erst mit ihren jeweiligen Datenquellen.</p>
+  <section id="owner-brief">
+    <h2>Owner brief</h2>
+    <p>The installation team owns model and spend oversight, host and backup posture, integration quality, and the decision and reporting cadence. The Cost controller starts with model watch. Owner assignments and per-duty measurements tie each role’s work to its evidence and budget.</p>
+    <p>The Steering persona adds a workspace duty for a named project. Its first area is the build and gate process. The project version defines how to build and verify. The platform supplies the same execution and evidence contract for every project. The Owner activates the persona in Studio after the implementation slices are ready.</p>
   </section>
 
   <section id="recommendation" data-concept-section="recommendation">
@@ -393,6 +390,71 @@
     </table>
     <p>The installation covers every registered active workspace and project, active runner and review hosts, configured providers, and attributable installation costs. Include disconnected hosts as stale rather than dropping them. Retain historical projects in historical periods. Each fact carries an installation ID, source ID, source revision, measured and observed timestamps, and workspace, project, host or provider identity where applicable. Installation access is an explicit Owner-granted read capability. Facts crossing workspace boundaries are minimized and redacted. Viewers see only authorized subtrees and totals calculated from their visible rows. See the <a href="../persona-team/index.html">Persona team Dossier</a>, the <a href="../dispatcher-personas/index.html">Dispatcher Personas Dossier</a>, and the <a href="../operator-persona/index.html">Fleet operator Dossier</a>.</p>
     <p>Keep the specialist catalogue entries available at workspace or project scope. Dispatchers and the line guardian retain their existing authorities. The Operations warden consumes their facts through APIs; it has no dispatch lease. The installation roles use one registry and one Team area.</p>
+    <h3 id="steering">Steering persona</h3>
+    <p>Give the Steering persona a workspace identity and a mandate for the build and gate process of each named project. Its first duty is to improve the versioned project data that defines builds and verification. It changes that data through ordinary cards. Each attempt uses the stage plan resolved from its pinned revision. The four installation roles retain the duties agreed in AGT-4377.</p>
+
+    <h4 id="project-data-boundary">Project data boundary</h4>
+    <p>Apply the same contract to a project that uses a different toolchain. If the behavior can change for one project with the same platform binary and authority rules, declare it in the project repository. If it defines how to validate, admit, execute, contain or attest a declared stage for any project, implement it in the platform. Project preferences cannot weaken platform limits or required checks. A new project preference belongs in a typed stage declaration or a project script. A capability missing from the shared contract goes to the platform owner.</p>
+    <figure>
+      <svg viewBox="0 0 460 260" role="img" aria-labelledby="boundary-title boundary-desc" style="font-family: var(--article-sans)">
+        <title id="boundary-title">Project data and platform execution</title>
+        <desc id="boundary-desc">The reviewed project revision declares ordered stages, scripts, resources, environment, budgets and flake policy. The platform consumes the declaration and validates, admits, runs, measures and reports each stage under shared limits.</desc>
+        <rect x="14" y="12" width="432" height="90" rx="8" fill="var(--article-link-soft)" stroke="var(--article-line)"/>
+        <rect x="14" y="157" width="432" height="90" rx="8" fill="var(--article-surface)" stroke="var(--article-line)"/>
+        <g fill="var(--article-ink)" text-anchor="middle" font-size="17">
+          <text x="230" y="39" font-weight="700">Project repository</text>
+          <text x="230" y="64">Stage order, scripts and environment</text>
+          <text x="230" y="87">Resources, limits, budgets and flake policy</text>
+          <text x="230" y="184" font-weight="700">Gate platform</text>
+          <text x="230" y="209">Validate, admit and run under shared limits</text>
+          <text x="230" y="232">Measure and report stage evidence</text>
+        </g>
+        <path d="M75 110v37m-5-6 5 6 5-6" fill="none" stroke="var(--article-link)" stroke-width="2"/>
+        <text x="91" y="135" fill="var(--article-muted)" font-size="16">Pinned project declaration</text>
+      </svg>
+      <figcaption>The platform consumes the declaration from the revision it runs. The Steering persona changes future revisions through reviewed cards.</figcaption>
+    </figure>
+    <ul>
+      <li><b>Platform.</b> Use the same typed declaration, validation, process isolation, cancellation, process-tree RSS and duration sampling, capacity admission, lease rules, budget enforcement and typed receipts for every project. Keep actual host capacity, safety headroom, mandatory gate rules and replay authority with the platform. Count admission wait against the gate-run ceiling and execution against the applicable stage budget. Report the effective value and its provenance.</li>
+      <li><b>Project data.</b> Version the stage IDs, commands, ordered stage list, stage classes, memory needs, non-secret environment such as <code>GOMEMLIMIT</code> and worker counts, project and stage parallelism ceilings, budgets per stage class and handling of named flaky tests. Bound flake handling with an owner, evidence, an expiry and a replacement verification where required. Use the existing repository-first planning and project build profile contracts. For this project, keep the canonical declaration in <a href="../../.agent-studio/project.yml"><code>.agent-studio/project.yml</code></a>, with behavior in the versioned preparation and build scripts.</li>
+    </ul>
+    <p>Resolve the effective declaration at the pinned execution revision and bind it to the plan and receipt. Validate before executing. Refuse malformed or contradictory declarations with typed evidence. When a valid resource request exceeds a host’s admissible capacity, route it to a suitable host within the existing run ceiling or report a typed capacity refusal. Existing projects with no resource declaration keep their legacy command resolution and start with exclusive host-memory admission on the gated path. Use the build-profile dry run to validate the declaration and show the effective resources before rollout. Central compatibility inputs and cached measurements follow the same precedence and revision rules.</p>
+
+    <h4 id="steering-loop">Steering loop</h4>
+    <figure>
+      <svg viewBox="0 0 460 330" role="img" aria-labelledby="steering-title steering-desc" style="font-family: var(--article-sans)">
+        <title id="steering-title">Steering through cards and measurements</title>
+        <desc id="steering-desc">The Steering persona reads evidence and writes a hypothesis and card. The normal pipeline reviews, gates and integrates it. The persona measures the deployed outcome and records a result or files a revert through the same pipeline.</desc>
+        <g fill="var(--article-surface)" stroke="var(--article-line)">
+          <rect x="28" y="12" width="351" height="45" rx="8"/>
+          <rect x="28" y="76" width="351" height="45" rx="8"/>
+          <rect x="28" y="140" width="351" height="45" rx="8"/>
+          <rect x="28" y="204" width="351" height="45" rx="8"/>
+          <rect x="28" y="268" width="351" height="45" rx="8"/>
+        </g>
+        <g fill="var(--article-ink)" text-anchor="middle" font-size="18">
+          <text x="203" y="41">Read stage evidence</text>
+          <text x="203" y="105">Form a hypothesis and steer a card</text>
+          <text x="203" y="169">Review, gate and integrate</text>
+          <text x="203" y="233">Measure the deployed outcome</text>
+          <text x="203" y="297">Record the outcome or file a revert</text>
+        </g>
+        <path d="M203 58v16m-4-5 4 5 4-5 M203 122v16m-4-5 4 5 4-5 M203 186v16m-4-5 4 5 4-5 M203 250v16m-4-5 4 5 4-5 M381 290h45V98h-44m6-4-6 4 6 4"
+              fill="none" stroke="var(--article-link)" stroke-width="2"/>
+      </svg>
+      <figcaption>The feedback loop changes project revisions. A revert is a new card and passes through the same delivery path.</figcaption>
+    </figure>
+    <ol>
+      <li><b>Evidence.</b> Read failure classes, per-stage peak process-tree RSS and duration, admission wait, hangs, run-budget breaches and red verification receipts. Join them by workspace, project, host class, gate attempt, candidate revision and stage ID. Use the Fleet operator’s case for the incident and affected deliveries, and the Reliability engineer’s report for patterns and coverage. Keep scope and source IDs and expose missing measurements.</li>
+      <li><b>Card.</b> Record a falsifiable hypothesis, baseline, allowed project-data paths, smallest proposed change, comparison window, stop criteria and revert target. Create or update the linked card via the normal task API and steer it with new evidence through supported feedback. Coalesce repeats for one case and keep one active experiment per project area. The Dispatcher sequences eligible work and applies existing pins, budgets, leases and dependencies. The Steering persona never decides an individual run’s admission, retry, priority or verdict.</li>
+      <li><b>Outcome.</b> Start the comparison when the gate receipt proves the new revision is in use. Compare adjacent seven-day baseline and trial windows with at least 30 eligible attempts per arm in comparable host and stage classes. Record denominators and coverage, failure and timeout rates, p95 peak RSS and duration, admission wait, verification reds and completed throughput. Predeclare tolerances and workload filters. Mark incomplete or incomparable windows inconclusive. A new attributable verification failure, unsafe resource event or breached stop criterion triggers containment immediately. On measured regression, submit a revert card against the last known green declaration and verify the restored revision. A superseding human edit requires reconciliation before the revert proceeds.</li>
+    </ol>
+    <p>To reuse the mechanism, register a project-data area with a named owner and allowed paths, link its evidence feed, grant scoped card creation and steering, and measure the result against a declared baseline. Test selection and review routing are candidates for separate charters and decisions.</p>
+
+    <h4 id="steering-safety">Safety and activation</h4>
+    <p>The role may read scoped evidence and publish redacted findings. After Owner activation, a conditional T1 grant may permit card creation and steering within the named project and build-data paths, allowance and current revisions. A T2 request, where applicable, requires separate explicit, expiring Owner approval. Steering has no T2 grant for the first area. Deny access to credentials, access roles, human gates, Owner-only routes, platform code and the public repository, including changes requested through a card. Limit execution to authorized workspace project repositories. Public changes and platform migration remain with their separately authorized maintainers.</p>
+    <p>Check scope and current grants at card admission and feedback. Enforce the authorized diff before review and integration, including deletions and renames. Require human review of indirect effects such as a script that disables verification. Use existing isolated worktrees, minimum verification, gate limits and human approval. A failing canary lets the gate block the candidate. A regression after rollout pauses that experiment and keeps the failed evidence visible. Use the existing red-tip recovery path if normal delivery is blocked. The Owner can pause or revoke future steering. Any rollback card still needs ordinary review, a green verification of the restored revision and normal integration.</p>
+    <p>Ship the catalogue entry, scoped grants, evidence wiring and an Owner activation preview with the named project, paths, allowance and current evidence coverage. Present the Steering persona inactive in Studio. The Owner performs the existing fresh step-up and confirms activation. The existing Team verification illustrates the activation mechanism. The Steering entry is available for scoped Owner preview. The pilot follows the case and outcome slices. <a href="#team-activation-evidence">Team verification</a></p>
   </section>
 
   <section id="duties">
@@ -548,10 +610,32 @@
       </tbody>
     </table>
     <p>For route adoption, manual recommendations are available during shadow. A narrow live grant makes eligible changes self-service with a verified rollback. A general settings grant would cover unrelated controls and weaken the evidence boundary. For individual work, creating a card immediately gives an execution artifact, while an assignment record keeps an enduring mandate and connects successive cards to it.</p>
+    <h3>Project steering</h3>
+    <ul>
+      <li><b>Platform-owned toolchain rules.</b> Shipping Angular-specific heuristics and reservations with the worker gives a quick fleet fix. A project change then requires a platform release and the same heuristics apply to unrelated projects.</li>
+      <li><b>Versioned project declarations and scoped steering.</b> The Owner delegates a project-data area. A persona can improve it through normal cards, while every gate uses the same bounded execution contract. Recommended.</li>
+      <li><b>Per-run persona decisions or live settings.</b> A persona or runtime parameter registry could tune individual runs. The resulting behavior would depend on mutable state outside the candidate revision and would be harder to replay and review.</li>
+    </ul>
   </section>
 
   <section id="evidence" data-concept-section="evidence">
     <h2>Evidence</h2>
+
+    <h3 id="esbuild-case">Gate memory case</h3>
+    <p>The 6 December owner brief reports 11 affected runs out of about 200 on <code>kori-gate</code> from 2 to 6 December 2026. Overlapping frontend builds exhausted gate memory, the kernel killed esbuild and Angular could wait after the esbuild service reported <q>The service was stopped</q> until the 25-minute run budget elapsed. The parked deliveries and host quarantine delayed dependent cards. The incident log records two individual cases. The count from the owner brief is approximate and does not supply a stage-level trial baseline. AGT-4698 was integrated for the next release at the time of this brief. <a href="../concepts/orchestrator-drive-to-conclusion.html#case-agt-4698-integration-gate-oom">Integration incident</a> · <a href="../concepts/orchestrator-drive-to-conclusion.html#case-agt-4698-gate-train-oom">Post-merge incident</a></p>
+    <table>
+      <thead><tr><th>AGT-4698 behavior</th><th>Destination</th></tr></thead>
+      <tbody>
+        <tr><td>Host and cgroup limits, live headroom, weighted memory leases, process-tree peak RSS, budget accounting and OOM evidence</td><td>Shared platform. Keep host safety policy and the existing generic bounded replay for an admitted OOM case. A cgroup-wide counter alone cannot identify the killed child.</td></tr>
+        <tr><td>Frontend command matching, 16 GiB build reservation and <code>GOMEMLIMIT=8GiB</code></td><td>Declare an explicit frontend stage in the project build profile, with 16 GiB and <code>GOMEMLIMIT=8GiB</code> as migration values. The launch path applies declared environment. The Go setting is a soft runtime target. Remove the Angular command heuristic and environment injection from the platform.</td></tr>
+        <tr><td>16 GiB for unmeasured tests, 4 GiB floor for measured tests and 25% margin on measured peak</td><td>Declare the startup reservation, floor, margin and suite-to-shard measurement grouping for these test stages in the project build profile. Keep generic evidence sampling and calculation for stages that opt into measured reservations. Key measurements to compatible project, stage or declared measurement group, workload revision and host class.</td></tr>
+      </tbody>
+    </table>
+    <p>The migration card moves the values while preserving the gate’s current protection. In the first Steering trial, diagnose correlated OOMs and service death, then file a canary card to cap frontend builds at one per gate host. Enforce that cap across independent workers while other stages may use available capacity. A follow-up project script can make an affirmative esbuild service-death signal terminate the build, collect the error and exit nonzero before the full gate-run timeout. Prove ordinary successful builds and ordinary compiler failures still behave as expected. Keep service-death classification scoped to the project script and distinguish it in evidence from shared cgroup OOM and generic stalls. Test the changes separately where possible and use the outcome window above to decide whether to retain or revert them.</p>
+    <p>AGT-4720 delivers the stage declaration reader and keeps the central AGT-4698 admission defaults during rollout. Under GP-D7 B, an uncovered build or test in a plan using stage declarations takes an exclusive lease when no classified fallback applies. Deploy the reader to run hosts, the Task Server, review hosts and gate hosts before adding the Studio declaration. Stage receipts identify the tested revision. <a href="../operations/setup/onboard-a-project.md#declare-gate-stage-resources">Stage declaration contract</a></p>
+    <p>AGT-4709’s runtime parameter registry framing is superseded. The migration and canary draw on AGT-4698 and related AGT-4706 work, with the original installation charter from AGT-4377 and the fleet handoff from AGT-4056. <a href="../operations/remote-hosts.md#gate-stage-memory-agt-4698">Host behavior</a> · <a href="../../backend/Features/Pipeline/GateHostMemory.cs">Memory admission source</a> · <a href="../../backend/Features/Pipeline/BuildTestGateRunner.cs">Gate launch source</a> · <a href="../../frontend/scripts/build-studio.mjs">Project build entry point</a> · <a href="../operator-persona/index.html#persona">Fleet operator charter</a></p>
+
+    <h3>Installation evidence</h3>
     <div class="evidence-list">
       <a id="model-evidence" class="evidence" href="../system/domains/model-routing-policy.md#model-families-and-migrations"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>AGT-3958, routing policy</b><small>Documented release on 17 November 2026, explicit-pin-only admission and Codex CLI 0.166.0 discovery. Qualification placed both models in the catalogue without promoting inherited routes.</small></span></a>
       <a class="evidence" href="../system/domains/tasks.md#persona-catalogue-and-workspace-activation-pt-1"><span class="evidence-class" data-evidence-class="observed">Observed</span><span><b>Persona activation contract</b><small>Workspace-scoped activation snapshots, fresh single-use Owner step-up, and report-derived character sheet metrics.</small></span></a>
@@ -562,7 +646,7 @@
     <p><b>Operator handoff, 27–28 November.</b> The log at <code>/home/agent/operator-evidence/operator-log-2026-11-26-27.md</code> records the temporary research-card workaround at 22:51 and 00:35, the published Chief of staff digest at 03:21, and the queue promotion of the operator persona and decision desk cuts at 08:45. AGT-4260 through AGT-4269 published the nine reports and digest while no persona was activated, as recorded for this period. The distinct AGT-4263 weekly cost report quantified USD 109.05 repeat-review spend, 6.92% of USD 1,576.11 measured at list-price equivalent. AGT-4351 covers repeated review attributable to delivery changes, and AGT-4352 covers scoped usage writes contaminating a workspace total. The proposed spend duty makes both existing facts visible with their own coverage and attribution.</p>
     <p><b>Evidence limits.</b> The report artifacts and policy support the need for installation ownership and a measured trial. They give no prospective benchmark for default route adoption. The first occurrence freezes a fresh inventory and records the qualifying result or remaining evidence gap.</p>
 
-    <figure class="evidence-figure media-breakout">
+    <figure id="team-activation-evidence" class="evidence-figure media-breakout">
       <div class="evidence-captures">
           <div class="evidence-capture"><span class="capture-theme">Light</span><img src="assets/team-catalogue-light--agt-3600.png" alt="Light theme. The Team page shows a workspace selector, a verification-code input and persona activation controls above two example roster entries." loading="lazy"></div>
           <div class="evidence-capture"><span class="capture-theme">Dark</span><img src="assets/team-catalogue-dark--agt-3600.png" alt="Dark theme. The Team page shows a workspace selector, a verification-code input and persona activation controls above two example roster entries." loading="lazy"></div>
@@ -614,19 +698,62 @@
   <section id="decisions" data-concept-section="open-decisions">
     <h2>Open decisions</h2>
     <p>Promoted slices use the recommendation when the recorded Owner decision does not select a different option. Activation and live grants retain their own step-up.</p>
-    <ol class="decision-list" lang="de">
-      <li id="gp-d1" data-decision-id="GP-D1" data-decision-kind="single" data-decision-status="pending" data-decision-label="Installation roster"><b>GP-D1 · Besetzung</b><ul><li data-option-id="A" data-option-label="One installation supervisor">Eine zentrale Persona</li><li data-option-id="B" data-option-label="Four existing catalogue roles with installation instances (recommended)">Vier vorhandene Rollen mit Installationsmandat</li><li data-option-id="C" data-option-label="Promote every specialist">Alle Spezialisten global einsetzen</li></ul><p><strong>Empfehlung B.</strong> Vier klare Zuständigkeiten. Standard ist zunächst nur die Kostenkontrolle mit Modellwache. Die übrigen Rollen werden nach Lieferung ihrer Aufgaben angeboten.</p></li>
-      <li id="gp-d2" data-decision-id="GP-D2" data-decision-kind="single" data-decision-status="pending" data-decision-label="Model roll-in authority"><b>GP-D2 · Modellfreigabe</b><ul><li data-option-id="A" data-option-label="Require a person for every change">Jede Änderung einzeln bestätigen</li><li data-option-id="B" data-option-label="Time-box an exact rollbackable route grant after seven days of shadow evidence (recommended)">Befristete Freigabe einer benannten Route mit Vergleich, Probe und Rücknahme</li><li data-option-id="C" data-option-label="Allow general route mutations">Alle Routen freigeben</li></ul><p><strong>Empfehlung B.</strong> Die Modellwache sammelt sofort nach Aktivierung Belege. Nach sieben belegten Tagen kann der Eigentümer das begrenzte Mandat einmal freigeben. Ohne wirksames Mandat bleibt der begründete Vorschlag der Standard.</p></li>
-      <li id="gp-d3" data-decision-id="GP-D3" data-decision-kind="single" data-decision-status="pending" data-decision-label="Individual assignments"><b>GP-D3 · Einzelaufträge</b><ul><li data-option-id="A" data-option-label="Create a card immediately">Sofort eine Karte anlegen</li><li data-option-id="B" data-option-label="Confirm a bounded assignment and schedule its execution cards (recommended)">Auslegung und Kostenobergrenze einmal bestätigen, dann passende Karten ausführen</li><li data-option-id="C" data-option-label="Keep the request in chat">Nur im Chat protokollieren</li></ul><p><strong>Empfehlung B.</strong> Ein eindeutiger Auftrag startet standardmäßig als einmalige Recherche. Wiederholungen brauchen einen Rhythmus und ein sichtbares Ende. Die Bestätigung verleiht keine zusätzlichen Rechte.</p></li>
-      <li id="gp-d4" data-decision-id="GP-D4" data-decision-kind="single" data-decision-status="pending" data-decision-label="Goal measurement"><b>GP-D4 · Zielmessung</b><ul><li data-option-id="A" data-option-label="One combined score">Eine Gesamtpunktzahl</li><li data-option-id="B" data-option-label="Per-goal measured value, target, trend and evidence coverage (recommended)">Messwert, Zielwert und Belegabdeckung pro Ziel</li><li data-option-id="C" data-option-label="Narrative assessment">Freitextbewertung</li></ul><p><strong>Empfehlung B.</strong> Die vorgeschlagenen Grenzwerte gelten als Startwerte. Unvollständige Daten erscheinen als offen oder unbekannt. Neue Zielwerte gelten ab der nächsten Periode.</p></li>
-      <li id="gp-d5" data-decision-id="GP-D5" data-decision-kind="single" data-decision-status="pending" data-decision-label="Budget and model"><b>GP-D5 · Kostenrahmen</b><ul><li data-option-id="A" data-option-label="Single undivided budget">Gemeinsamer Kostentopf</li><li data-option-id="B" data-option-label="Installation, persona and duty ceilings with GPT-6.2 Sol medium by default (recommended)">Installations-, Rollen- und Pflichtgrenzen mit Sol auf <code>medium</code></li><li data-option-id="C" data-option-label="Open model choice per run">Freie Modellwahl je Lauf</li></ul><p><strong>Empfehlung B.</strong> Die Modellwache beginnt mit 100.000 Tokens und 3,50 USD je sieben Tage innerhalb des Limits der Kostenkontrolle. Ohne Restbudget erscheinen die verfügbaren Fakten und der nächste Termin. Mehrausgaben erfordern eine eigene Freigabe.</p></li>
-      <li id="gp-d6" data-decision-id="GP-D6" data-decision-kind="single" data-decision-status="pending" data-decision-label="Issues and decisions"><b>GP-D6 · Magazin und Entscheidungen</b><ul><li data-option-id="A" data-option-label="Separate report stream per role">Ein Bericht pro Rolle</li><li data-option-id="B" data-option-label="Daily and weekly installation issues and the existing decision desk (recommended)">Eine Tages- und eine Wochenausgabe mit Beleglinks und bestehender Entscheidungsansicht</li><li data-option-id="C" data-option-label="Exception notices only">Nur Meldungen bei Ausnahmezuständen</li></ul><p><strong>Empfehlung B.</strong> Verfehlte Ziele und getroffene Entscheidungen stehen oben. Tagesausgabe um 09:30, Wochenausgabe montags um 11:00. Bei fehlendem Redaktionsbudget erscheint die Ausgabe aus den belegten Fakten.</p></li>
+    <ol class="decision-list">
+      <li id="gp-d7" data-decision-id="GP-D7" data-decision-kind="single" data-decision-status="pending" data-decision-label="Undeclared stage resources">
+        <b>GP-D7 · Undeclared stage resources</b>
+        <p data-decision-question>How should the gate admit older projects without resource declarations?</p>
+        <ul>
+          <li data-option-id="A" data-option-label="Require declarations before the project can run">Require declarations before the project can run</li>
+          <li data-option-id="B" data-option-label="Use exclusive host-memory admission for undeclared stages during migration (recommended)">Use exclusive host-memory admission for undeclared stages during migration (recommended)</li>
+          <li data-option-id="C" data-option-label="Use a fixed shared reservation for undeclared stages">Use a fixed shared reservation for undeclared stages</li>
+        </ul>
+        <p><strong>Recommendation B.</strong> Preserve legacy command resolution and serialize undeclared gate stages on the host. A malformed declaration gets a typed refusal. Migrate known declarations in the same release as the classifier removal.</p>
+      </li>
+      <li id="gp-d8" data-decision-id="GP-D8" data-decision-kind="single" data-decision-status="pending" data-decision-label="Steering grant">
+        <b>GP-D8 · Steering grant</b>
+        <p data-decision-question>What authority should the Owner be able to activate for a named project area?</p>
+        <ul>
+          <li data-option-id="A" data-option-label="Observation and human-authored cards only">Observation and human-authored cards only</li>
+          <li data-option-id="B" data-option-label="Scoped T1 card creation and steering through the normal pipeline (recommended)">Scoped T1 card creation and steering through the normal pipeline (recommended)</li>
+          <li data-option-id="C" data-option-label="Direct writes to project settings or repositories">Direct writes to project settings or repositories</li>
+        </ul>
+        <p><strong>Recommendation B.</strong> Permit scoped card creation and feedback after Owner activation. Enforce path and budget limits, accountable authorship, ordinary gates and the prohibited action boundary.</p>
+      </li>
+      <li id="gp-d9" data-decision-id="GP-D9" data-decision-kind="single" data-decision-status="pending" data-decision-label="Outcome window">
+        <b>GP-D9 · Outcome window</b>
+        <p data-decision-question>What evidence should close the first build-process trial?</p>
+        <ul>
+          <li data-option-id="A" data-option-label="One successful gate">One successful gate</li>
+          <li data-option-id="B" data-option-label="A canary followed by comparable baseline and trial windows with stop criteria (recommended)">A canary followed by comparable baseline and trial windows with stop criteria (recommended)</li>
+          <li data-option-id="C" data-option-label="A fixed calendar window regardless of sample or coverage">A fixed calendar window regardless of sample or coverage</li>
+        </ul>
+        <p><strong>Recommendation B.</strong> Use adjacent seven-day windows with at least 30 eligible attempts per arm and predeclared regression tolerances. Treat insufficient evidence as inconclusive and contain attributable failures immediately.</p>
+      </li>
     </ol>
+    <h3>Installation decisions</h3>
+    <p>AGT-4377 established the four-role installation charter. Its implementation records the following working choices.</p>
+    <ul>
+      <li id="gp-d1"><b>GP-D1 · Installation roster.</b> Four existing catalogue roles with installation instances. Four bounded roles with existing charters. Start with the Cost controller and add roles as their duties land.</li>
+      <li id="gp-d2"><b>GP-D2 · Model roll-in authority.</b> Time-box an exact rollbackable route grant after seven days of shadow evidence. Use a narrow live grant. Default to recommendation until the Owner grants it after shadow.</li>
+      <li id="gp-d3"><b>GP-D3 · Individual assignments.</b> Confirm a bounded assignment and schedule its execution cards. Default to one-off research with a fit-for-purpose receipt, stated cap and one confirmation.</li>
+      <li id="gp-d4"><b>GP-D4 · Goal measurement.</b> Per-goal measured value, target, trend and evidence coverage. Start with the thresholds in Goals. Keep incomplete and missing coverage visible and version changes prospectively.</li>
+      <li id="gp-d5"><b>GP-D5 · Budget and model.</b> Installation, persona and duty ceilings with GPT-6.2 Sol medium by default. Start model watch at 100k metered tokens and USD 3.50 per seven days within the parent ceiling. Publish a fact-only receipt when the budget is exhausted.</li>
+      <li id="gp-d6"><b>GP-D6 · Issues and decisions.</b> Daily and weekly installation issues and the existing decision desk. Publish daily at 09:30 and weekly on Monday at 11:00. Lead with misses and decisions taken. Reuse decision IDs and publish facts without an editor when needed.</li>
+    </ul>
   </section>
 
   <!-- agent-studio:implementation-section:start -->
   <section id="implementation" data-document-section="implementation">
     <h2>Implementation</h2>
+    <p>The Steering slices are the active promotion plan in <a href="workbench.json">workbench.json</a>.</p>
+    <ol>
+      <li><b>Stage resource declaration.</b> Add generic admission inputs and move AGT-4698’s project constants into the repository build profile.</li>
+      <li><b>Persona role and grants.</b> Register the inactive Steering entry and prepare Owner activation.</li>
+      <li><b>Evidence and cards.</b> Connect operator cases and verification evidence to authorized project cards.</li>
+      <li><b>Outcome and revert.</b> Measure the live revision and route regressions back through the pipeline.</li>
+      <li><b>Frontend pilot.</b> Prepare cap and fail-fast changes for scoped verification and the Owner’s activation decision.</li>
+    </ol>
+    <h3>Installation plan history</h3>
     <ol>
       <li><b>GP-1 · Model watch.</b> The first installation duty goes from schedule through sources, comparison, route preview, bounded canary write and rollback to a Team receipt and installation article.</li>
       <li><b>GP-2 · Duties and measurement.</b> Generalizes the occurrence and goal snapshot contracts tested in GP-1. Adds the spend and quality projections.</li>
@@ -635,7 +762,7 @@
       <li><b>GP-5 · Team detail.</b> Brings the measured goals, receipts, grants, costs and open work into one view.</li>
       <li><b>GP-6 · Decision watch and issues.</b> Links the desk journal and publishes the daily and weekly issue using the existing Magazine infrastructure.</li>
     </ol>
-    <p>The internal chain is explicit in <a href="workbench.json">workbench.json</a>. GP-1 owns installation defaults and reads project/review route outcomes. The existing operator cut AGT-4288 to AGT-4303 owns fleet responses and its review-route experiment (AGT-4296). AGT-4293 owns shared intervention admission. Keep GP-1's new work in the model-watch adapter and existing settings owner paths. When any edit overlaps a queued shared change, link the authoritative card dependency through the Task API before pickup. Before GP-3 consumes operator and backup additions, link the required external read contracts, initially AGT-4289 and AGT-4324/4325 as applicable. Before GP-6 touches Magazine or the desk, link the required external producer cards, especially the desk read and journal (AGT-4304 and AGT-4310) and the Magazine issue/store slices of AGT-4312 to AGT-4323. Existing contracts supply explicit missing facts while a producer is pending. The Workbench fields enforce the internal sequence. The promotion coordinator adds and verifies external edges against the current card state.</p>
+    <p>The AGT-4377 plan used a sequential GP-1 through GP-6 chain. GP-1 owns installation defaults and reads project/review route outcomes. The existing operator cut AGT-4288 to AGT-4303 owns fleet responses and its review-route experiment (AGT-4296). AGT-4293 owns shared intervention admission. Keep GP-1's new work in the model-watch adapter and existing settings owner paths. When any edit overlaps a queued shared change, link the authoritative card dependency through the Task API before pickup. Before GP-3 consumes operator and backup additions, link the required external read contracts, initially AGT-4289 and AGT-4324/4325 as applicable. Before GP-6 touches Magazine or the desk, link the required external producer cards, especially the desk read and journal (AGT-4304 and AGT-4310) and the Magazine issue/store slices of AGT-4312 to AGT-4323. Existing contracts supply explicit missing facts while a producer is pending. The original promotion plan enforced the internal sequence. The promotion coordinator adds and verifies external edges against the current card state.</p>
     <ol class="implementation-log">
 <!-- agent-studio:implementation-log:start -->
       <li data-implementation-entry="" data-task-key="AGT-4420" data-delivered-at="2026-11-28" data-slice="GP-1 Model watch in shadow">
@@ -648,7 +775,15 @@
       </li>
       <li data-implementation-entry="" data-task-key="AGT-4424" data-delivered-at="2026-12-01" data-slice="GP-5 Team detail">
         <strong>AGT-4424 · GP-5 Team detail.</strong>
-        <span>Used option B for GP-D1 through GP-D6. In Team, an Owner can open the four-role installation roster and see the selected persona’s goal measurements, deadlines, evidence, assignments and seven-day budget. Receipt links check both installation access and the owning role. Budget subtotals use the same role scope as the visible duty and assignment rows. The Owner API adds Owner-only routes under <code>/api/personas/installation/team</code>: <code>GET</code> returns the roster, <code>GET /{role}</code> the role detail, <code>GET /{role}/receipt?key=&lt;receipt&gt;</code> one authorized receipt, and <code>POST /{role}/{activate|pause|resume|stop}</code> controls a role’s model watch; the installation chief and unknown roles return 404. <code>GET /api/personas/installation/assignments?persona=&lt;role&gt;</code> takes an optional <code>persona</code> query: without it the response lists every assignable role and the full assignment history; with it the roster holds only that role and the history holds only that role’s assignments, each limited to the revisions drafted for that role. Each call requires workspace administration and the persona Owner. Model watch remains in shadow with the available observation and proposal evidence. Decision-watch measurements and publication follow in GP-6.</span>
+        <span>Used option B for GP-D1 through GP-D6. In Team, an Owner can open the four-role installation roster and see the selected persona’s goal measurements, deadlines, evidence, assignments and seven-day budget. Receipt links check both installation access and the owning role. Budget subtotals use the same role scope as the visible duty and assignment rows. The Owner API adds Owner-only routes under <code>/api/personas/installation/team</code>: <code>GET</code> returns the roster, <code>GET /{role}</code> the role detail, <code>GET /{role}/receipt?key=&lt;receipt&gt;</code> one authorized receipt, and <code>POST /{role}/{activate|pause|resume|stop}</code> controls a role’s model watch; the installation chief and unknown roles return 404. <code>GET /api/personas/installation/assignments?persona=&lt;role&gt;</code> now filters the assignment history to that role: it returns only that role in the roster, only assignments whose current revision targets that role, and within each only the revisions and occurrences that targeted the role; without <code>persona</code> the full history is returned unchanged. <code>GET /api/personas/installation/assignments?persona=&lt;role&gt;</code> takes an optional <code>persona</code> query: without it the response lists every assignable role and the full assignment history; with it the roster holds only that role and the history holds only that role’s assignments, each limited to the revisions drafted for that role. Each call requires workspace administration and the persona Owner. Model watch remains in shadow with the available observation and proposal evidence. Decision-watch measurements and publication follow in GP-6.</span>
+      </li>
+      <li data-implementation-entry="" data-task-key="AGT-4425" data-delivered-at="2026-12-06" data-slice="GP-6 Decision watch and issues">
+        <strong>AGT-4425 · GP-6 Decision watch and issues.</strong>
+        <span>Uses option B for GP-D1 through GP-D6. An Owner activates Chief of staff in Team using the existing step-up. The Watcher records hourly decision age, overdue occurrence IDs and one reminder per occurrence on its existing decision desk row. Owner-only installation Magazine issues publish at 09:30 Berlin time and Mondays at 11:00 for the previous local week. They cite persona receipts, decision journal receipts and pinned article revisions. Publication is deterministic with zero editor tokens. Late evidence appends a dated revision and preserves the original issue. See the <a href="../system/domains/magazine.md#installation-issue-evidence-gp-6">installation issue evidence API</a> for revision reads and access requirements. The GP-6 promotion dependencies were the decision desk read and journal (AGT-4304, AGT-4310) and the Magazine issue and storage slices (AGT-4312, AGT-4318, AGT-4320).</span>
+      </li>
+      <li data-implementation-entry="" data-task-key="AGT-4715" data-delivered-at="2026-12-06" data-slice="Steering role and grants">
+        <strong>AGT-4715 · Steering role and grants.</strong>
+        <span>Uses GP-D8 B. Team shows the inactive Steering entry and lets an Owner preview and confirm a named private workspace project, approved build paths, allowance and retained evidence through single-use step-up. Standing grants allow scoped evidence, redacted findings and conditional T1 card operations, with no T2 grant. GP-D7 B remains the migration rule and GP-D9 B remains the canary and outcome rule for their respective slices. Case-driven card effects follow separately. <a href="../system/domains/tasks.md#persona-catalogue-and-workspace-activation-pt-1">Workspace activation contract</a></span>
       </li>
 <!-- agent-studio:implementation-log:end -->
     </ol>

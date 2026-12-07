@@ -71,7 +71,9 @@ public sealed class PullGateTransport(PullGateStore store, TimeProvider clock,
             var invocation = new RemoteGateInvocation(1, runId, digest,
                 request with
                 {
-                    RepositoryPath = "source.git", SubjectRef = "refs/heads/gate-subject",
+                    RepositoryPath = "source.git",
+                    ResourceProject = GateStageContext.ProjectKey(request),
+                    SubjectRef = "refs/heads/gate-subject",
                     WatchPath = null, JobFolderPath = null, ToolchainIdentity = null,
                     InfrastructureTimeout = infra, OnMachineGateAcquired = null,
                     OnMachineGateWaiting = null, OnMachineGateSlotAcquired = null,

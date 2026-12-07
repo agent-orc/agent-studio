@@ -25,7 +25,7 @@ public sealed partial class AccessSecurityStore
             return account?.CreatedBy is { } owner && ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(owner)
                 && state.StandingGrants.Any(grant => grant.PrincipalId == account.Id && OperatorPolicy.IsLive(grant, Now)
                     && grant.Operations.Contains(OperatorOperationIds.PersonaReportPublish)
-                    && (role == InstallationMeasurements.OperationsRole
+                    && (role is InstallationMeasurements.OperationsRole or InstallationAssignments.Chief
                         || grant.Operations.Contains(OperatorOperationIds.PersonaProposalDraft)))
                 ? account.Id : null;
         }
@@ -119,11 +119,13 @@ public sealed partial class AccessSecurityStore
                 Origin = ServiceAccountOrigins.Persona, PersonaWorkspaceId = workspaceId,
                 PersonaId = activation.PersonaId, PersonaRoleId = activation.RoleId ?? activation.Descriptor.Id,
                 PersonaProjects = [.. activation.Scope.Projects], Sessions = [],
+                SteeringActivationRevision = activation.Steering is null ? null : activation.ActivationRevision,
             } : existing with
             {
                 DisabledAt = null, Name = activation.Descriptor.Title, Description = activation.Descriptor.Charter,
                 CreatedBy = ownerId, PersonaRoleId = activation.RoleId ?? activation.Descriptor.Id,
                 PersonaProjects = [.. activation.Scope.Projects],
+                SteeringActivationRevision = activation.Steering is null ? null : activation.ActivationRevision,
             };
             if (existing is null) next.ServiceAccounts.Add(account);
             else next.ServiceAccounts[next.ServiceAccounts.IndexOf(existing)] = account;
@@ -149,6 +151,28 @@ public sealed partial class AccessSecurityStore
         }
     }
 
+    internal bool AdmitSteeringGrant(SteeringRequest request, bool recordUse)
+    {
+        lock (_gate)
+        {
+            if (OperatorKillRequested || !SteeringPolicy.Operations.Contains(request.Operation) ||
+                OperatorOperationCatalog.Find(request.Operation) is not { Tier: OperatorTier.T1 } operation)
+                return false;
+            var state = StateLocked();
+            var account = state.ServiceAccounts.FirstOrDefault(candidate => candidate.Id == request.PrincipalId &&
+                candidate.Origin == ServiceAccountOrigins.Persona && candidate.PersonaId == SteeringPolicy.Id &&
+                candidate.PersonaRoleId == SteeringPolicy.Id && candidate.PersonaWorkspaceId == request.WorkspaceId &&
+                candidate.DisabledAt is null && candidate.SteeringActivationRevision == request.ActivationRevision &&
+                candidate.PersonaProjects is [var project] && project == request.ProjectId);
+            if (account?.CreatedBy is not { } owner ||
+                !ActiveOwnerIds(state.Users, state.RoleBindings, state.Groups).Contains(owner))
+                return false;
+
+            return AdmitGrantLocked(account.Id, operation, new(Project: request.ProjectId),
+                (left, right) => left == right, recordUse).Admitted;
+        }
+    }
+
     /// <summary>The platform alone calls this when it admits an occurrence; no public session-start route exists.</summary>
     public (ServiceAccount Principal, OperatorAgentSession Session, string Secret) MintPersonaOccurrenceSession(
         string workspaceId, string personaId, string occurrenceId, int minutes = 30)
@@ -163,6 +187,9 @@ public sealed partial class AccessSecurityStore
         {
             var next = Copy(StateLocked());
             var account = ActivePersonaLocked(next, workspaceId, personaId);
+            if (account.SteeringActivationRevision is not null)
+                throw new SecurityOperationException(403, "steering-session-refused",
+                    "Steering uses server-side scoped admission.");
             var now = Now;
             if (!next.StandingGrants.Any(grant => grant.PrincipalId == account.Id && OperatorPolicy.IsLive(grant, now)))
                 throw new SecurityOperationException(403, OperatorPolicyReasons.GrantRequired, "The persona has no live grant.");

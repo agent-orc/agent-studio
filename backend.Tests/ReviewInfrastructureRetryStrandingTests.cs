@@ -33,7 +33,7 @@ namespace AgentStudio.Tests;
 /// due time the scheduler found the card outside Auto Review and cleared the
 /// retry without a word. No review ran again.
 /// </summary>
-public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
+public sealed partial class ReviewInfrastructureRetryStrandingTests : IDisposable
 {
     private const string ProjectName = "agent-runner-01";
     private const string TaskKey = "AGT-STRANDED-RETRY";
@@ -1075,6 +1075,64 @@ public sealed class ReviewInfrastructureRetryStrandingTests : IDisposable
         Assert.Null(review.Lease);
         Assert.Contains("prompt.md", authority.DeferredPlanFailure(attempt)!.Reason);
         Assert.Contains("review-plan-unavailable", await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
+    /// AGT-4655 (research AGT-4644: one attempt claimed 656 times in 51 minutes
+    /// and never settled): after three identical hand-out failures the attempt
+    /// is held with a typed cause. The fourth poll claims nothing and names the
+    /// hold, and the scheduler parks the card with that cause.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public async Task Fourth_poll_reports_the_handout_hold_with_only_handout_failures_counted(int preparationFailures)
+    {
+        SeedTask(TaskStates.AutoReview, _time.GetUtcNow().UtcDateTime);
+        using var factory = BuildFactory();
+        var attempt = SeedReviewAttempt(factory.Services);
+        OversizeBrief();
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        for (var failure = 0; failure < preparationFailures; failure++)
+        {
+            var recorded = authority.RecordPlanFailure(attempt, "plan preparation failed")!;
+            Assert.Equal(ReviewPlanFailure.PreparationStage, recorded.Stage);
+            Assert.Equal(failure + 1, recorded.Count);
+            _time.Advance(TimeSpan.FromMinutes(10));
+        }
+
+        using var http = factory.CreateClient();
+        http.DefaultRequestHeaders.Add("X-Client-Id", DefaultClientIdentity.Id);
+        await RegisterReviewerAsync(http, RunnerId, Instance, "review-host");
+
+        var responses = new List<Contract.ReviewClaimResponse>();
+        for (var poll = 0; poll < 4; poll++)
+        {
+            using var response = await http.PostAsJsonAsync($"/api/v1/runners/{RunnerId}/review-claims",
+                new Contract.ReviewClaimRequest(RunnerId, Instance));
+            response.EnsureSuccessStatusCode();
+            responses.Add((await response.Content.ReadFromJsonAsync<Contract.ReviewClaimResponse>())!);
+            _time.Advance(TimeSpan.FromMinutes(10));
+        }
+
+        Assert.All(responses, item => Assert.NotEqual("claimed", item.Status));
+        var card = factory.Services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
+        var timeline = factory.Services.GetRequiredService<TimelineLog>().ReadAll(card.FolderPath);
+        Assert.Equal(3, timeline.Count(item => item.Kind == TimelineEventKinds.ReviewAttemptClaimed && item.RunId == attempt));
+        var held = authority.PlanFailure(attempt)!;
+        Assert.Null(held.RetryAtUtc);
+        Assert.Equal(3, held.Count);
+        Assert.Equal(ReviewPlanFailure.HandOutStage, held.Stage);
+        Assert.Equal("review-plan-unavailable", responses[3].Reason);
+        Assert.Contains("failed 3 times", responses[3].Message);
+        Assert.Contains(ReviewPlanFailure.HandOutStage, responses[3].Message);
+        Assert.Contains("prompt.md", responses[3].Message);
+        Assert.Null(authority.GetReview(attempt)!.Lease);
+
+        factory.Services.GetRequiredService<ReviewInfrastructureRetryScheduler>().RunOnce();
+        var parked = factory.Services.GetRequiredService<TaskScannerService>().FindJob(TaskKey, _watchPath)!;
+        Assert.Equal(TaskStates.Escalated, parked.State);
+        Assert.Contains(ReviewPlanFailure.HandOutStage, parked.ParkedBlocker!.Reason);
     }
 
     [Fact]

@@ -24,6 +24,7 @@ public static class OperatorDecisionTypes
     public const string PushBlocked = "push.blocked";
     public const string QuotaExhausted = "quota.exhausted";
     public const string QuotaFallbackActive = "quota.fallback-active";
+    public const string IntegrationConflictHold = "integration.conflict-hold";
     public const string GateHostUnreachable = "gate-host.unreachable";
     public const string OperatorApprovalPending = "operator-approval.pending";
     public const string ElevationRateEnded = "elevation.rate-ended";
@@ -47,7 +48,7 @@ public static class OperatorDecisionTypes
     [
         EscalationOpened, HumanReviewReady, AcceptanceCandidateChanged, DecisionCardOpened, BackendStalled, BatchGateStuck, ProgressIdleWithReady,
         BatchRed, BatchIsolating, BatchRecordUnreadable, BatchRunningWithoutGate, PushPendingOverdue, PushBlocked, QuotaExhausted, QuotaFallbackActive,
-        GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
+        IntegrationConflictHold, GateHostUnreachable, OperatorApprovalPending, ElevationRateEnded, AuditAlert, HostModelUnavailable, HostDiskPressure, ReviewHostDrift, ReviewRetrySchedulerStalled, EnvironmentIncidentOpen, PostMergeRunsMissing,
         PostMergeRedIncident,
         CapacityUnderused, OverlapStarved, DeployCompleted, WardenHandoff, WatcherHeartbeat,
     ];
@@ -103,6 +104,7 @@ public static class OperatorOperations
         OperatorDecisionTypes.QuotaExhausted => [CapacityRead, RoutingChange],
         OperatorDecisionTypes.QuotaFallbackActive => [CapacityRead, RoutingChange],
         // The repair is the gate host itself or the RemoteGate:SshHost setting (AGT-3792).
+        OperatorDecisionTypes.IntegrationConflictHold => [CardInspect],
         OperatorDecisionTypes.GateHostUnreachable => [StallsInspect, BatchTriage],
         OperatorDecisionTypes.AuditAlert => [OwnerDecide],
         OperatorDecisionTypes.OperatorApprovalPending => [OwnerDecide],

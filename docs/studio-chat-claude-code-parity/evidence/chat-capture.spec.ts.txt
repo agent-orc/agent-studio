@@ -1,0 +1,76 @@
+import { test, expect, type Page } from '@playwright/test';
+import * as fs from 'node:fs';
+import * as path from 'node:path';
+import { dismissDevErrorDialog, setTheme, type Theme } from '../helpers/theme';
+
+/**
+ * AGT-4773 evidence: the Orchestrator chat side sheet on the isolated pinned
+ * ADR-0056 demo stack (scripts/worktree-test-stack.sh up --demo). Every state
+ * is real: the seeded transcript, the live model picker, and a real turn sent
+ * through the composer. Temporary spec; a copy is kept with the card results.
+ */
+test.describe.configure({ mode: 'serial' });
+test.use({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, reducedMotion: 'reduce' });
+
+const root = path.resolve(__dirname, '..', '..', '..');
+const out = path.join(root, 'docs/studio-chat-claude-code-parity/assets');
+
+async function openChat(page: Page): Promise<void> {
+  await page.goto('/');
+  await page.addStyleTag({ content: 'body::before,.dev-banner,[data-testid="dev-banner"],[role="tooltip"]{display:none!important}' });
+  const picker = page.getByTestId('studio-project-picker-trigger');
+  await expect(picker).toBeVisible({ timeout: 30_000 });
+  // ng serve raises a dev-only NG0919 dialog (see helpers/theme.ts); clear it
+  // and retry, it never appears in the production build.
+  for (let attempt = 0; attempt < 5; attempt++) {
+    await page.waitForTimeout(800);
+    await dismissDevErrorDialog(page);
+    const panel = page.getByTestId('studio-project-picker-panel');
+    if (!(await panel.isVisible().catch(() => false))) await picker.click({ timeout: 3_000 }).catch(() => {});
+    await dismissDevErrorDialog(page);
+    const clicked = await panel.getByText('Demo App', { exact: true }).click({ timeout: 3_000 }).then(() => true, () => false);
+    if (clicked) break;
+  }
+  await expect(page.getByTestId('studio-project-picker-trigger')).toContainText('Demo App');
+  await dismissDevErrorDialog(page);
+  const sheet = page.getByTestId('orch-side-sheet');
+  if (!(await sheet.isVisible().catch(() => false))) await page.getByTestId('studio-titlebar-chat').click();
+  await page.waitForTimeout(800);
+  await dismissDevErrorDialog(page);
+  await expect(sheet).toBeVisible();
+  await expect(page.getByTestId('orchestrator-conversation')).toContainText('MVP walkthrough');
+  await page.mouse.move(1, 1);
+}
+
+async function shoot(page: Page, name: string, theme: Theme): Promise<void> {
+  await expect(page.getByTestId('error-dialog-overlay')).toHaveCount(0);
+  await setTheme(page, theme);
+  await page.evaluate(() => new Promise<void>(r => requestAnimationFrame(() => requestAnimationFrame(() => r()))));
+  fs.mkdirSync(out, { recursive: true });
+  await page.getByTestId('orch-side-sheet').screenshot({ path: path.join(out, `${name}-${theme}--pinned.png`), animations: 'disabled', caret: 'hide' });
+}
+
+test('side sheet at rest', async ({ page }) => {
+  await openChat(page);
+  await expect(page.locator('cac-chat textarea')).toBeEnabled();
+  for (const theme of ['light', 'dark'] as const) await shoot(page, 'chat-side-sheet-at-rest', theme);
+});
+
+test('model picker', async ({ page }) => {
+  await openChat(page);
+  await page.getByTestId('cac-model-selector-trigger').click();
+  await expect(page.getByText('Unavailable in this GPT-only chat').first()).toBeVisible();
+  for (const theme of ['light', 'dark'] as const) await shoot(page, 'chat-model-picker-gpt-only', theme);
+});
+
+test('reply in progress', async ({ page }) => {
+  await openChat(page);
+  const composer = page.locator('cac-chat textarea');
+  await composer.fill('Which cards are escalated right now, and why?');
+  await page.locator('cac-chat').getByRole('button', { name: 'Send' }).click();
+  await expect(composer).toBeDisabled();
+  for (const theme of ['light', 'dark'] as const) await shoot(page, 'chat-reply-in-progress', theme);
+  await expect(composer).toBeEnabled({ timeout: 300_000 });
+  await page.waitForTimeout(500);
+  for (const theme of ['light', 'dark'] as const) await shoot(page, 'chat-reply-arrived', theme);
+});

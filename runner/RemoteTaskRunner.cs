@@ -183,7 +183,8 @@ public sealed class RemoteTaskRunner
             continuationBaseReason: continuationBaseReason,
             taskTitle: runSpec?.TaskTitle,
             requiresContinuationBase: mechanicalDelta is not null
-                || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(freshRunReason))
+                || MechanicalRoundFallbackPolicy.RequiresPreparedCheckout(freshRunReason),
+            commitCoAuthor: runSpec?.CommitCoAuthor)
         {
             PushRecovery = PushRecovery,
         };
@@ -463,7 +464,8 @@ public sealed class RemoteTaskRunner
             restoredBaseSha: slot.BaseSha,
             sourceRunAttemptId: slot.RunId ?? slot.Lease.AttemptId ?? slot.AttemptId,
             fencingToken: slot.Lease.FencingToken,
-            taskTitle: slot.RunSpec?.TaskTitle)
+            taskTitle: slot.RunSpec?.TaskTitle,
+            commitCoAuthor: slot.RunSpec?.CommitCoAuthor)
         {
             PushRecovery = PushRecovery,
         };
@@ -1587,7 +1589,7 @@ public sealed class RemoteTaskRunner
                         workspace.BaseSha
                         ?? throw new InvalidOperationException(
                             "Durable coding execution has no base SHA."),
-                        slot.RunSpec?.TaskTitle),
+                        slot.RunSpec?.TaskTitle, slot.RunSpec?.CommitCoAuthor),
                     new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         }
         if (workspace.PickupReconciliation is { } recovery)
@@ -1614,7 +1616,8 @@ public sealed class RemoteTaskRunner
                 followUpApplication.Prompt,
                 runSpec?.ModeFraming,
                 ResultsDir(taskKey),
-                artifactLimits);
+                artifactLimits,
+                runSpec?.TaskSummary);
             var attachments = await TaskAttachmentMaterializer.MaterializeAsync(
                 _client, taskKey, (runSpec?.FollowUp?.Prompt ?? "") + "\n" + runSpec?.ModeFraming,
                 workspace.RepoPath, artifactLimits.MaxRequestBodyBytes, shutdown);
@@ -1912,7 +1915,8 @@ public sealed class RemoteTaskRunner
                 CliSelection.Resolve(_options, slot.RunSpec));
         outbox.Enqueue("run-context", JsonSerializer.Serialize(new DurableRunContextPayload(
             slot.ProjectId ?? throw new InvalidDataException("Container result has no repository identity."),
-            workspace.RepositoryUrl, slot.DefaultBranch, slot.BaseSha!, slot.RunSpec?.TaskTitle), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
+            workspace.RepositoryUrl, slot.DefaultBranch, slot.BaseSha!, slot.RunSpec?.TaskTitle,
+            slot.RunSpec?.CommitCoAuthor), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         outbox.Enqueue("terminal", JsonSerializer.Serialize(new DurableTerminalPayload(
             execution.Decision.Outcome.ToString(), execution.Outcome.Reason), new JsonSerializerOptions(JsonSerializerDefaults.Web)));
         shipper.Add("system", $"[runner] imported container result tree={payload.OutputTree} typedOutcome={execution.Decision.Outcome}");
@@ -2239,15 +2243,12 @@ public sealed class RemoteTaskRunner
     private void ReportWorkerEnvelope(PersistedRunnerSlot slot, LogShipper shipper)
     {
         var envelope = WorkerResourceEnvelope.FromOptions(_options);
-        var usage = WorkerCgroup.ReadUsageFor(slot.WorkerDirectory);
+        var observation = WorkerCgroup.ObserveWorker(slot.WorkerDirectory, slot.ProcessId);
         // AGT-2868: the release kills whatever the run left behind in its own
         // cgroup, so the count has to be taken before the line is composed.
         var leftovers = ReleaseWorkerCgroup(slot);
-        var line = usage is null
-            ? $"[runner] worker-envelope attempt={slot.AttemptId} applied=no {envelope.Describe()}; "
-              + "no per-worker cgroup on this host, so CPU seconds and peak tasks were not measured"
-            : $"[runner] worker-envelope attempt={slot.AttemptId} applied=yes "
-              + $"{envelope.Describe()} {usage.Describe()} killedLeftovers={leftovers}";
+        var line = $"[runner] worker-envelope attempt={slot.AttemptId} "
+            + $"{observation.Describe()} {envelope.Describe()} killedLeftovers={leftovers}";
         _log(line);
         shipper.Add("system", line);
     }

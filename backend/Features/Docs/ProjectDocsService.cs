@@ -689,6 +689,16 @@ public class ProjectDocsService
                 snapshot.Workbenches);
     }
 
+    /// <summary>The entry HTML of one Dossier from the published Wiki snapshot, without Git.</summary>
+    public string? ReadWikiWorkbenchHtml(string projectName, WorkbenchListItem item)
+    {
+        var snapshot = _wikiContentCache.GetSnapshot(projectName);
+        return snapshot == null ? null : WorkbenchCatalogueService.ReadEntryHtml(snapshot.Source, item);
+    }
+
+    internal WorkbenchCatalogue? ListDecisionWorkbenches(ProjectRecord project)
+        => _workbenches?.ListForDecisionDesk(project, _wikiContentCache.TryGetPublished(project.Id));
+
     internal WorkbenchDocument? ReadDecisionWorkbench(ProjectRecord project, string id)
         => _workbenches?.ReadForDecisionDesk(project, id, _wikiContentCache.TryGetPublished(project.Id));
 

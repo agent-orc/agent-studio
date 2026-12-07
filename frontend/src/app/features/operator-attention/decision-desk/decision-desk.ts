@@ -13,6 +13,7 @@ import { attentionActionLabel, attentionCard, attentionTarget } from '../models/
 import { OperatorAttentionService, attentionReadDenied } from '../services/operator-attention.service';
 import { DecisionEnrollmentComponent } from './decision-enrollment/decision-enrollment';
 import { DecisionActionComponent } from './decision-action/decision-action';
+import { DevelopStopLiftComponent } from './develop-stop-lift/develop-stop-lift';
 import { PersonRequiredStepComponent } from './person-required-step/person-required-step';
 import { DecisionBatchComponent } from './decision-batch/decision-batch';
 import { DecisionActionService, decisionError } from './decision-action.service';
@@ -81,7 +82,7 @@ class DecisionDeskReads {
 @Component({
   selector: 'app-decision-desk',
   standalone: true,
-  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
+  imports: [CountBadgeComponent, DecisionBatchComponent, DatePipe, NgTemplateOutlet, DecisionActionComponent, DevelopStopLiftComponent, DecisionDetailComponent, DecisionEnrollmentComponent, DecisionHistoryComponent, PersonRequiredStepComponent, DisclosureMarkerComponent, SegmentedControlComponent, StudioIconComponent],
   templateUrl: './decision-desk.html',
   styleUrl: './decision-desk.scss',
   changeDetection: ChangeDetectionStrategy.OnPush,

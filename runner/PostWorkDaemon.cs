@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
@@ -127,7 +128,9 @@ public sealed class PostWorkDaemon
                 // A host drain is a claim barrier: no new claim, then acknowledge zero.
                 if (HostRoleDrainControl.ReadRequest(_stateDir, "post") is { } drain)
                 {
-                    HostRoleDrainControl.Acknowledge(_stateDir, "post", drain, 0);
+                    var occupied = ReadPersistedClaim(_stateDir) is null ? 0 : 1;
+                    HostRoleDrainControl.Acknowledge(_stateDir, "post", drain, occupied);
+                    if (occupied == 0 && !drain.Standby) return;
                     await Task.Delay(_poll, shutdown);
                     continue;
                 }

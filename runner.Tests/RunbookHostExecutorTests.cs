@@ -123,6 +123,62 @@ public sealed class RunbookHostExecutorTests
     }
 
     [Fact]
+    [Trait("Category", "MachineBound")]
+    public async Task Rollback_rejects_the_surviving_installed_helper_and_accepts_other_work()
+    {
+        if (!OperatingSystem.IsLinux()) return;
+        var root = Directory.CreateTempSubdirectory("runbook-rollback-");
+        try
+        {
+            var scripts = root.CreateSubdirectory("demo").FullName;
+            var helper = Path.Combine(scripts, "switch-release.sh");
+            const string baseline = "echo original-release\n";
+            File.WriteAllText(helper, baseline);
+            File.WriteAllText(Path.Combine(scripts, "status.sh"), "echo healthy\n");
+            var oldPlan = Plan(scripts, "switch-release");
+            var unrelated = Plan(scripts, "status");
+
+            File.WriteAllText(helper, "echo candidate-release\n");
+            var newPlan = Plan(scripts, "switch-release");
+            var rollout = await Execute(newPlan);
+            Assert.True(rollout.Success);
+            Assert.Equal("candidate-release", Assert.Single(rollout.Steps).Output);
+
+            // The approved plan rolls back while the installed helper survives.
+            var rejected = await Execute(oldPlan);
+            Assert.False(rejected.Success);
+            var failure = Assert.Single(rejected.Steps);
+            Assert.Equal("runbook-script-mismatch", failure.ScriptError);
+            Assert.Equal(newPlan.Scripts[0].Sha256, failure.ScriptSha256);
+            var status = await Execute(unrelated);
+            Assert.True(status.Success);
+            Assert.Equal("healthy", Assert.Single(status.Steps).Output);
+
+            File.WriteAllText(helper, baseline);
+            var restored = await Execute(oldPlan);
+            Assert.True(restored.Success);
+            Assert.Equal("original-release", Assert.Single(restored.Steps).Output);
+
+            var evidence = Environment.GetEnvironmentVariable("RUNTIME_ROLLOUT_HELPER_EVIDENCE");
+            if (evidence is not null)
+                File.WriteAllText(evidence, System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    binary = RunnerReleaseIdentity.CurrentBinary,
+                    binarySha256 = Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(typeof(RunbookHostExecutor).Assembly.Location))),
+                    approved = oldPlan.Scripts[0],
+                    installed = newPlan.Scripts[0],
+                    failure.ScriptError,
+                    failure.ScriptSha256,
+                }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true }));
+        }
+        finally { root.Delete(recursive: true); }
+
+        Task<RunbookHostResult> Execute(RunbookScriptPlan plan) => RunbookHostExecutor.ExecuteAsync(
+            "demo", "stage", "8081", plan, new Dictionary<string, string>(), new Dictionary<string, string>(), [],
+            root.FullName, root.FullName, CancellationToken.None);
+    }
+
+    [Fact]
     public async Task Earlier_step_cannot_replace_the_approved_bytes_of_a_later_step()
     {
         if (!OperatingSystem.IsLinux()) return;

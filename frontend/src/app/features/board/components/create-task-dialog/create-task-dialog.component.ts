@@ -1,3 +1,4 @@
+import { TASK_SUMMARY_MAX_LENGTH } from '../../../../models/task.model';
 import { SegmentedControlComponent } from '@studio/ui/components/segmented-control/segmented-control.component';
 import { AfterViewInit, ChangeDetectionStrategy, Component, DestroyRef, ElementRef, ViewChild, computed, effect, inject, input, model, output, signal } from '@angular/core';
 import { ModalStackService } from '@studio/ui/services/modal-stack.service';
@@ -66,6 +67,8 @@ export class CreateTaskDialogComponent implements AfterViewInit {
   readonly newWatchPath = model<string>('');
   readonly newModel = model<string>('');
   readonly newThinkingLevel = model<string | null>(null);
+  readonly newSummary = model('');
+  readonly summaryMaxLength = TASK_SUMMARY_MAX_LENGTH;
   readonly newPrompt = model<string>('');
   readonly attachments = model<PendingAttachment[]>([]);
   /** Backlog-lane spec: structural classification picker. */

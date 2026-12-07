@@ -6,6 +6,27 @@
     <button type="button" [appPendingButton]="loading()" pendingLabel="Refreshing…" (click)="load(projectName())">Refresh</button>
   </header>
   <app-review-capability-blockers [projectName]="projectName()" />
+  @if (conflictReservations().length) {
+    <section aria-labelledby="conflict-reservations-title" data-testid="operations-conflict-reservations">
+      <h3 id="conflict-reservations-title">Integration conflict reservations</h3>
+      <div class="project-operations__table-wrap">
+        <table>
+          <thead><tr><th scope="col">Reserving card</th><th scope="col">Target</th><th scope="col">Since</th><th scope="col">Files</th><th scope="col">Held deliveries</th></tr></thead>
+          <tbody>
+            @for (reservation of conflictReservations(); track reservation.jobId + ':' + reservation.target) {
+              <tr>
+                <td><button type="button" (click)="openCard.emit(reservation.cardKey)">{{ reservation.cardKey }}</button></td>
+                <td>{{ reservation.target }}</td>
+                <td><time [attr.datetime]="reservation.sinceUtc">{{ reservation.sinceUtc | date:'medium':'UTC' }} UTC</time></td>
+                <td>{{ reservation.paths.join(', ') }}</td>
+                <td>{{ reservation.heldDeliveries.join(', ') || 'None' }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  }
   @if (pendingWindow(); as window) {
     @if (window.starved) {
       <p role="alert" data-testid="operations-starved-window">Post-merge tests overdue. Integration branch waiting since {{ window.openedAtUtc | date:'medium':'UTC' }} UTC. Host admission: {{ window.admissionReason }}.</p>

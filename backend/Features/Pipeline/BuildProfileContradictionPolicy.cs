@@ -41,6 +41,15 @@ public static class BuildProfileContradictionPolicy
         var contradictions = new List<BuildProfileContradiction>();
         AddIfContradicted("build", profile.BuildCmds, repositoryDefinition.Commands.Build);
         AddIfContradicted("test", profile.TestCmds, repositoryDefinition.Commands.Test);
+        if (profile.Stages is { Count: > 0 } stages)
+        {
+            var central = stages.Where(stage => stage is not null).ToArray();
+            var repository = repositoryDefinition.Stages;
+            if (central.Length != stages.Count || central.Length != repository.Count
+                || central.Any(stage => !repository.Any(candidate => SameStage(stage, candidate))))
+                contradictions.Add(new("stages", central.Select(stage => stage.Id).ToArray(),
+                    repository.Select(stage => stage.Id).ToArray()));
+        }
         return contradictions;
 
         void AddIfContradicted(
@@ -60,4 +69,11 @@ public static class BuildProfileContradictionPolicy
             contradictions.Add(new BuildProfileContradiction(field, declared, repositoryCommands));
         }
     }
+
+    private static bool SameStage(AgentStudio.TaskServer.Contracts.ProjectExecutionStage left,
+        AgentStudio.TaskServer.Contracts.ProjectExecutionStage right)
+        => left.Id == right.Id && left.Kind == right.Kind && left.Command?.Trim() == right.Command.Trim()
+            && left.Resources == right.Resources && left.TimeoutSeconds == right.TimeoutSeconds
+            && left.Environment is not null && left.Environment.Count == right.Environment.Count
+            && left.Environment.All(pair => right.Environment.TryGetValue(pair.Key, out var value) && pair.Value == value);
 }

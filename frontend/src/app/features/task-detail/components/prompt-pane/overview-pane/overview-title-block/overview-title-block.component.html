@@ -49,7 +49,7 @@
       <span class="ov-subline__sep" aria-hidden="true">·</span>
       <span class="ov-phase-chip" data-testid="overview-created-by-orchestrator">Created by Orchestrator</span>
     }
-    @if (promptMarkdown()) {
+    @if (!job().summary && promptMarkdown()) {
       <span class="ov-subline__sep" aria-hidden="true">·</span>
       <app-task-prompt-popover
         [markdown]="promptMarkdown()"
@@ -57,6 +57,50 @@
         [watchPath]="job().watchPath" />
     }
   </div>
+
+  @if (summaryDraft() !== null) {
+    <form class="ov-summary" (submit)="$event.preventDefault(); saveSummary()">
+      <label for="overview-summary-input">Summary</label>
+      <textarea id="overview-summary-input" data-testid="overview-summary-input" rows="4"
+                [attr.maxlength]="summaryMaxLength" [value]="summaryDraft()"
+                [readOnly]="savingSummary() || isRunning()"
+                (input)="summaryDraft.set($any($event.target).value)"></textarea>
+      <div class="ov-summary__actions">
+        <button type="submit" class="studio-button studio-button--primary"
+                [disabled]="savingSummary() || isRunning()">Save summary</button>
+        <button type="button" class="studio-button studio-button--ghost"
+                [disabled]="savingSummary()" (click)="summaryDraft.set(null)">Cancel</button>
+      </div>
+    </form>
+  } @else {
+    @if (job().summary; as summary) {
+      <p class="ov-summary__text" data-testid="overview-summary"
+         [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
+    }
+    @if (!isRunning() && !reviewsOnly()) {
+      <button type="button" class="studio-button studio-button--ghost ov-summary__edit"
+              data-testid="overview-summary-edit"
+              (click)="summaryDraft.set(job().summary ?? '')">
+        {{ job().summary ? 'Edit summary' : 'Add summary' }}
+      </button>
+    }
+  }
+
+  @if (promptMarkdown()) {
+    <section class="ov-brief">
+      <h2 class="ov-brief__heading">
+        <button type="button" class="ov-brief__control" data-testid="overview-agent-brief"
+                [attr.aria-expanded]="briefOpen()" (click)="toggleBrief()">
+          <app-disclosure-marker [open]="briefOpen()" />
+          Agent brief
+        </button>
+      </h2>
+      @if (briefOpen()) {
+        <cac-markdown data-testid="overview-agent-brief-body" [source]="promptMarkdown() ?? ''"
+                      [dense]="true" [resolveImageSrc]="briefImageResolver()" />
+      }
+    </section>
+  }
 
   <app-card-waiting-line [task]="job()" [detail]="true" />
 
@@ -89,6 +133,7 @@
       (promoted)="referencesChanged.emit()" />
   }
   <app-off-stable-grade-notice [job]="job()" />
+  <app-archive-request-notice [job]="job()" />
   <app-delivery-claim-panel [job]="job()" />
   <app-human-review-decision-panel [job]="job()" />
   @if (!reviewsOnly()) {

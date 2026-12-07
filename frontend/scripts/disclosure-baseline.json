@@ -9,6 +9,8 @@
     "(covered by the rule, not yet migrated). A template in neither list fails the check."
   ],
   "enforced": [
+    "src/app/features/project-cycle-time/components/cycle-time-task-run-time/cycle-time-task-run-time.component.html",
+    "src/app/features/project-cycle-time/components/run-time-cards/run-time-cards.component.html",
     "src/app/features/operator-attention/decision-desk/decision-desk.html",
     "src/app/features/credentials/credential-inventory/credential-inventory.component.html",
     "src/app/features/tokens/components/model-call-explorer/model-call-explorer.component.html",
@@ -30,6 +32,7 @@
     "src/app/features/remote-hosts/components/remote-host-detail-summary/remote-host-detail-summary.html",
     "src/app/features/task-detail/components/prompt-pane/agent-work-detail/agent-work-detail.component.html",
     "src/app/features/task-detail/components/prompt-pane/overview-pane/overview-pane.component.html",
+    "src/app/features/task-detail/components/prompt-pane/overview-pane/overview-title-block/overview-title-block.component.html",
     "src/app/features/task-detail/components/prompt-pane/overview-pane/pipeline-decision-chain/pipeline-decision-chain.component.html",
     "src/app/features/task-detail/components/prompt-pane/pipeline-token-usage/pipeline-token-usage.component.html",
     "src/app/features/task-detail/components/parked-blocker/parked-blocker.component.html",

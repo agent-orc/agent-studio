@@ -31,7 +31,11 @@ export async function submitBatch(ctx, options, kind) {
     instructionSource: options.source ?? 'unstated',
     items: items.map(item => ({ ...item, targetLane, project: item.project ?? options.project })),
   } });
-  ctx.output?.note(`Owner confirmation: ${ctx.url}/#/workspace/settings/access?batch=${encodeURIComponent(batch.id)}`);
+  const link = `${ctx.url}/#/workspace/settings/access?batch=${encodeURIComponent(batch.id)}`;
+  // The first line names the batch and the link at once, before any wait (AGT-4743).
+  ctx.output?.note(`Batch ${batch.id}: Owner confirmation at ${link}`);
+  if (options.noWait)
+    return { data: { ...batch, link }, text: `Batch ${batch.id} is ${batch.state}; it waits for the Owner. Read it later with the link above.` };
   while (['pending', 'executing'].includes(batch.state)) {
     await (ctx.waitForBatchPoll ?? (ms => new Promise(resolve => setTimeout(resolve, ms))))(5000);
     batch = await ctx.client.request('GET', `${PATH}/${encodeURIComponent(batch.id)}`);

@@ -257,6 +257,19 @@ public sealed class OperatorBatchGateFactSource(BatchGateStore store, BatchGateP
     }
 }
 
+/// <summary>Routes the integration lane's current health alarms to the reserving cards.</summary>
+public sealed class OperatorIntegrationConflictHoldFactSource(PipelineHealthService health) : IOperatorDecisionFactSource
+{
+    public IReadOnlyList<string> Types { get; } = [OperatorDecisionTypes.IntegrationConflictHold];
+
+    public IReadOnlyList<OperatorDecisionFact> Collect(DateTime nowUtc)
+        => health.ReadIntegrationConflictHoldAlerts().Select(item => new OperatorDecisionFact(
+            OperatorDecisionTypes.IntegrationConflictHold,
+            $"{OperatorDecisionTypes.IntegrationConflictHold}|{item.Project}|{item.Occurrence}",
+            item.Project, item.Alert.ReservingCardKey ?? item.Alert.JobId, $"{item.Alert.Summary}. {item.Alert.Detail}",
+            item.Alert.DetectedAtUtc, [])).ToArray();
+}
+
 /// <summary>
 /// AGT-3792: the gate host health state while the host is unreachable. One
 /// installation-wide fact per outage, naming the waiting batch members and
@@ -487,6 +500,7 @@ public sealed class OperatorPostMergeRedIncidentFactSource(
         "CapExceeded" => "Quarantine cap reached",
         "Relapse" => "Test relapsed",
         "T2Request" => "Owner permission required",
+        RedDevelopRepairPolicy.StoppedLineQuestionReason => "Develop stopped for two hours",
         _ => "Test incident needs a decision",
     };
 
@@ -499,6 +513,8 @@ public sealed class OperatorPostMergeRedIncidentFactSource(
         nameof(RedDevelopOwnerOption.KeepFixingForward) or nameof(RedDevelopRepairAction.FixForward) => "keep fixing forward",
         nameof(AgentStudio.OrchestrationDecisions.RedDevelopOwnerOption.SwitchProjectToStrict) =>
             "switch the project to strict until develop is green",
+        nameof(AgentStudio.OrchestrationDecisions.RedDevelopOwnerOption.LiftEnvironmentStop) =>
+            "lift the develop stop as an environment fault and measure the current tip again",
         nameof(AgentStudio.OrchestrationDecisions.RedTestOwnerOption.Extend24Hours) => "extend 24 hours",
         nameof(AgentStudio.OrchestrationDecisions.RedTestOwnerOption.ReportOnlyWithCard) => "report-only with a card",
         nameof(AgentStudio.OrchestrationDecisions.RedTestOwnerOption.StopLine) => "stop the line",

@@ -70,7 +70,8 @@ public static class OperatorLogEndpoints
                 ? context.Items[AccessSecurityMiddleware.HumanPrincipalItem] is HumanPrincipal { User.Role: StudioRoles.Owner }
                 : ProjectAccessAuthorization.AllowsTasks(context, [entry.Project], IamPermissions.ProjectRead, projects))
             .Select(entry => entry.Article is { } article
-                && MagazineAccess.Resolve(context, article.Scope, IamPermissions.MagazineRead, projects, workspaces).Scope is null
+                && (MagazineAccess.Resolve(context, article.Scope, IamPermissions.MagazineRead, projects, workspaces).Scope is not { } scope
+                    || !MagazineEndpoints.CanReadInstallationIssue(context, scope, article.Slug))
                     ? entry with { Article = null, ArticleRestricted = true }
                     : entry).ToArray();
         return Results.Ok(new { entries, cursor = page.LastOrDefault()?.Cursor ?? after ?? 0 });
@@ -111,6 +112,8 @@ public static class OperatorLogEndpoints
         if (scope.Kind != MagazineScopeKind.Installation && (project is null
             || scope.Id != (scope.Kind == MagazineScopeKind.Project ? project.Id : project.WorkspaceId)))
             return Results.NotFound(new { error = "magazine-revision-not-found" });
+        if (!MagazineEndpoints.CanReadInstallationIssue(context, scope, request.Slug))
+            return Results.StatusCode(StatusCodes.Status403Forbidden);
         if (magazine.Get(scope, request.Slug, request.Revision) is not { } article)
             return Results.NotFound(new { error = "magazine-revision-not-found" });
 

@@ -8,6 +8,11 @@
     </span>
   </header>
 
+  @if (job().summary; as summary) {
+    <p class="task-status-card__summary" data-testid="task-status-card-summary"
+       [attr.data-dossier-item-scope]="job().projectName" [textContent]="summary"></p>
+  }
+
   <div class="task-status-card__chips" data-testid="task-status-card-chips">
     <span class="task-status-card__chip task-status-card__lane"
           [attr.data-state]="job().state"

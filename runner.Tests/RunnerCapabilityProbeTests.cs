@@ -8,35 +8,54 @@ namespace AgentRunner.Tests;
 public sealed class RunnerCapabilityProbeTests
 {
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Codex_read_only_sandbox_proof_is_advertised_with_the_command_result(bool ready)
+    [InlineData(false, "read")]
+    [InlineData(true, "read")]
+    [InlineData(false, "namespace-denied")]
+    [InlineData(false, "wrong-output")]
+    public async Task Codex_read_only_sandbox_proof_is_advertised_with_the_command_result(bool legacy, string outcome)
     {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsMacOS()) return;
+        using var temp = new TempDirectory();
+        var codex = Path.Combine(temp.Path, "codex");
+        var platform = OperatingSystem.IsMacOS() ? "macos" : "linux";
+        const string failure = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted";
+        await File.WriteAllTextAsync(codex, $$"""
+            #!/bin/sh
+            [ "$1" = -c ] && [ "$2" = 'sandbox_mode="read-only"' ] && [ "$3" = sandbox ] || exit 64
+            shift 3
+            if [ "$1" = --help ]; then
+                [ "$#" -eq 1 ] && [ ! -e help-read ] || exit 64
+                touch help-read
+                printf '%s\n' 'Commands:' '{{(legacy ? $"  {platform}    Run commands under the sandbox" : "  uninstall  Remove legacy Windows sandbox accounts")}}' '  help       Print help'
+                exit 0
+            fi
+            {{(legacy ? $"[ \"$1\" = {platform} ] || exit 64; shift" : "")}}
+            [ -e help-read ] && [ "$#" -eq 3 ] && [ "$1" = -- ] && [ "$2" = /bin/cat ] && [ "$3" = probe.txt ] || { echo 'Unexpected probe arguments' >&2; exit 64; }
+            case '{{outcome}}' in
+                namespace-denied)
+                    printf '%s%450s%s\n%s\n' 'sandbox' '' 'startup diagnostic' '{{failure}}' >&2
+                    exit 1 ;;
+                wrong-output) echo 'unexpected file content' ;;
+                read) exec "$2" "$3" ;;
+            esac
+            """);
+        File.SetUnixFileMode(codex, UnixFileMode.UserRead | UnixFileMode.UserExecute);
         var options = new RunnerOptions
         {
-            Role = "review", CodexCliBin = "configured-codex", ServerUrl = "http://127.0.0.1:5031",
+            Role = "review", CodexCliBin = codex, ServerUrl = "http://127.0.0.1:5031",
             RunnerId = "review-a", RunnerName = "review-a", Hostname = "host-a", BackendName = "test",
-            WorkDir = Path.GetTempPath(), BaseBranch = "main",
+            WorkDir = temp.Path, BaseBranch = "main",
         };
-        var calls = 0;
-        const string failure = "bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted";
-        var proof = await CodexReviewSandboxProbe.RunAsync(options, default, (binary, args, cwd, _) =>
-        {
-            calls++;
-            Assert.Equal(options.CodexCliBin, binary);
-            Assert.Equal(new[] { "-c", "sandbox_mode=\"read-only\"", "sandbox" }, args.Take(3));
-            Assert.Equal("probe.txt", args[^1]);
-            return Task.FromResult(ready
-                ? new ProcessResult(0, File.ReadAllText(Path.Combine(cwd, "probe.txt")), "")
-                : new ProcessResult(1, "", failure));
-        });
+        var proof = await CodexReviewSandboxProbe.RunAsync(options, default);
 
         var capability = Assert.Single(RunnerCapabilityProbe.Advertise(options, gitPushReady: false,
             codexReviewSandbox: proof), item => item.Key == ReviewCapabilities.CodexCheckoutRead);
-        Assert.Equal(1, calls);
+        var ready = outcome == "read";
+        Assert.Equal(ready, proof.Ready);
         Assert.Equal(ready ? "ready" : "unavailable", capability.Status);
-        Assert.Equal(ready ? null : failure, proof.NamespaceFailure);
-        if (!ready) Assert.Contains(failure, capability.Detail);
+        Assert.Equal(outcome == "namespace-denied" ? failure : null, proof.NamespaceFailure);
+        if (outcome == "namespace-denied") Assert.Contains(failure, capability.Detail);
+        if (outcome == "wrong-output") Assert.Contains("unexpected file content", capability.Detail);
     }
 
     [Fact]
@@ -52,8 +71,10 @@ public sealed class RunnerCapabilityProbeTests
         Assert.Null(evidence.LimitedUntil);
     }
 
-    [Fact]
-    public void Gate_role_advertises_dedicated_claim_and_materialization_capabilities()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Gate_role_advertises_dedicated_claim_and_materialization_capabilities(bool hostAdapter)
     {
         var options = new RunnerOptions
         {
@@ -63,6 +84,7 @@ public sealed class RunnerCapabilityProbeTests
             Hostname = "host-a",
             BackendName = "test",
             Role = "gate",
+            HostAdapter = hostAdapter,
             WorkDir = Path.GetTempPath(),
             BaseBranch = "main",
         };
@@ -73,6 +95,8 @@ public sealed class RunnerCapabilityProbeTests
         Assert.Contains(GateCapabilities.PostMerge, registered);
         Assert.Contains(advertised, item => item.Key == GateCapabilities.PostMerge);
         Assert.Contains(advertised, item => item.Key == GateCapabilities.Executor);
+        Assert.Equal(hostAdapter, advertised.Any(item => item.Key == CapabilityProtocol.HostAgentAdapter
+            && item.Identity == "gate" && item.Status == "ready"));
         Assert.Contains(advertised, item => item.Key == GateCapabilities.GitMaterialization);
         Assert.Contains(advertised, item => item.Key == GateCapabilities.BundleMaterialization);
         Assert.DoesNotContain(advertised, item => item.Key == CapabilityProtocol.ReviewExecutor);

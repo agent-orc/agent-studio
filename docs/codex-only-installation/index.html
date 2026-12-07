@@ -1,0 +1,552 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Codex-only installation</title>
+  <style data-article-template="v2">
+    :root {
+      color-scheme: light;
+      --article-paper: #fcfcfb;
+      --article-surface: #f2f1ee;
+      --article-surface-strong: #e9e8e3;
+      --article-ink: #151515;
+      --article-muted: #5f5e59;
+      --article-faint: #696762;
+      --article-line: #d8d6cf;
+      --article-link: #1f67b2;
+      --article-link-soft: #eaf1fb;
+      --article-good: #18753a;
+      --article-good-soft: #eaf4ea;
+      --article-warn: #8b6100;
+      --article-warn-soft: #f8f0dd;
+      --article-bad: #b72f2f;
+      --article-bad-soft: #fbecec;
+      --article-serif: Georgia, "Times New Roman", serif;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --article-paper: #1a1a19;
+        --article-surface: #232322;
+        --article-surface-strong: #2c2c2a;
+        --article-ink: #f7f7f4;
+        --article-muted: #c3c2b7;
+        --article-faint: #9d9c94;
+        --article-line: #3d3d3a;
+        --article-link: #78aef0;
+        --article-link-soft: #1e2a3a;
+        --article-good: #67b867;
+        --article-good-soft: #1f2f1f;
+        --article-warn: #d9a63f;
+        --article-warn-soft: #33301e;
+        --article-bad: #e66767;
+        --article-bad-soft: #382222;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 17px/1.75 var(--article-serif);
+      text-rendering: optimizeLegibility;
+    }
+    main,
+    .article {
+      width: min(70ch, calc(100% - 48px));
+      margin: 0 auto;
+      padding: 0 0 80px;
+    }
+    header.page {
+      margin-bottom: 12px;
+      padding: 48px 0 28px;
+      border-bottom: 1px solid var(--article-line);
+    }
+    h1,
+    h2,
+    h3,
+    h4,
+    .kicker,
+    .meta,
+    .number,
+    nav,
+    table,
+    figcaption,
+    .box,
+    .callout,
+    .evidence-figure,
+    .variant-grid,
+    .evidence-list {
+      font-family: var(--article-sans);
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2.2rem, 6vw, 3.4rem);
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+    }
+    h2 {
+      margin: 56px 0 10px;
+      font-size: 1.55rem;
+      line-height: 1.25;
+    }
+    h3 { margin: 34px 0 8px; font-size: 1.08rem; line-height: 1.35; }
+    h4 { margin: 0 0 8px; font-size: 0.94rem; }
+    p { margin: 0 0 18px; }
+    p:last-child { margin-bottom: 0; }
+    .kicker,
+    .number {
+      margin: 0 0 12px;
+      color: var(--article-faint);
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      line-height: 1;
+      text-transform: uppercase;
+    }
+    .lede { margin: 0; color: var(--article-muted); font-size: 1.18rem; line-height: 1.6; }
+    .meta { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 20px; color: var(--article-faint); font-size: 0.78rem; }
+    .meta b { color: var(--article-muted); font-weight: 650; }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    a:focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 2px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.84em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 24px 0;
+      padding: 16px 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+    ul,
+    ol { margin: 0 0 18px; padding-left: 24px; }
+    li + li { margin-top: 6px; }
+    table { width: 100%; margin: 24px 0; border-collapse: collapse; font-size: 0.88rem; line-height: 1.5; }
+    th,
+    td { padding: 10px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    th { color: var(--article-faint); font-size: 0.74rem; letter-spacing: 0.06em; text-transform: uppercase; }
+    .box,
+    .callout {
+      margin: 24px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+      font-size: 0.92rem;
+      line-height: 1.65;
+    }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 30%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 30%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 30%, var(--article-line)); background: var(--article-bad-soft); }
+    figure { margin: 30px 0; }
+    figure > img,
+    figure > svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.8rem; line-height: 1.5; }
+    .evidence-figure { margin-top: 38px; margin-bottom: 38px; }
+    .evidence-captures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+      gap: 12px;
+    }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      line-height: 1.35;
+    }
+    .capture-theme {
+      top: 10px;
+      left: 10px;
+      padding: 3px 8px;
+      text-transform: uppercase;
+    }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+      letter-spacing: 0;
+      text-transform: none;
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.84rem; }
+    .figure-as-of {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 14px;
+      margin-top: 6px;
+      color: var(--article-faint);
+      font-size: 0.72rem;
+    }
+    .breakout,
+    .media-breakout {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+    }
+    .variant-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 24px 0; }
+    .variant {
+      min-width: 0;
+      padding: 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    [data-document-pattern="ui"] .mockup { width: min(1120px, calc(100vw - 48px)); margin-left: 50%; transform: translateX(-50%); }
+    .evidence-list { display: grid; gap: 10px; margin: 24px 0; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 9px;
+      background: var(--article-surface);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    .evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.88rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.78rem; line-height: 1.45; }
+    .dim { color: var(--article-muted); }
+
+    @media (max-width: 760px) {
+      main,
+      .article { width: min(100% - 28px, 70ch); padding-bottom: 52px; }
+      header.page { padding-top: 32px; }
+      .breakout,
+      .media-breakout,
+      [data-document-pattern="ui"] .variant-grid,
+      [data-document-pattern="ui"] .mockup { width: calc(100vw - 20px); }
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures { grid-template-columns: 1fr; }
+      table { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+  </style>
+</head>
+<body>
+<main class="article">
+  <header class="page">
+    <h1>Codex-only installation</h1>
+    <p class="lede">A fresh installation with only a Codex sign-in must run coding, every applicable review, and integration on each supported deployment type. The product needs a review boundary that works under customer container policies and a routing policy that explains when no worker can run a step.</p>
+    <div class="meta"><span><b>Source</b> AGT-4729</span><span><b>State</b> Decision pending</span><span><b>Evidence date</b> 6 December 2026</span></div>
+  </header>
+  <p class="cleanup-note"><strong>Status 6 December 2026:</strong> decided - the Owner decided that the product must work Codex-only on every host (AGT-4729), and the k3s decision (AGT-W3479) names the review boundary; CO-D1 to CO-D4 follow option B, and no slice is built yet (AGT-4757).</p>
+
+  <nav aria-label="Contents">
+    <a href="#alternatives">Alternatives</a> · <a href="#recommendation">Recommendation</a> · <a href="#evidence">Evidence</a> · <a href="#inventory">Inventory</a> · <a href="#proof">Acceptance proof</a> · <a href="#open-decisions">Open decisions</a> · <a href="#implementation">Implementation</a>
+  </nav>
+
+  <section id="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <div class="variant-grid">
+      <article class="variant">
+        <h3>A. Nested Codex sandbox</h3>
+        <p>Ship a review-only seccomp profile derived from the runtime default that permits the specific user-namespace operation the pinned Codex and bubblewrap require. Keep the CLI's read-only filesystem and command-network policy. This adds kernel interfaces reachable from the review process. An exact seccomp allowance for user namespaces may still be insufficient. UID mapping, AppArmor or SELinux, additional mount or network namespace operations, and inherited runtime restrictions also affect startup. Any additional allowance needs separate justification and proof.</p>
+        <p>Docker needs an approved profile on the engine host. Rootless Docker adds outer namespace and UID-map constraints. Kubernetes <code>Localhost</code> seccomp needs an approved profile on every eligible node and may be refused by cluster policy. A passing probe on one host establishes only that host and image combination. Agent Studio already has a Compose override for loading a site-derived profile. <a href="../../deploy/compose/review/codex-read-only.yaml">Compose override</a> · <a href="../operations/setup/linux-runner-host.md#codex-read-only-sandbox-on-review-hosts">Existing runbook</a></p>
+      </article>
+      <article class="variant">
+        <h3>B. Container-enforced read-only review</h3>
+        <p>Use a dedicated semantic review container or pod for each attempt, with the exact delivery and admitted images mounted read-only and a separate unprivileged reviewer identity. The runtime supplies the boundary and Codex uses an explicit externally isolated launch. This works in principle with runtime-default seccomp and no nested namespace. The inner filesystem and command-network guard is gone. Any directory, credential, service, or network destination accessible to the reviewer becomes reachable by a review command.</p>
+        <p>Require effective mount, identity and egress checks before admission. A read-only review checkout inside today's writable worker is insufficient. Separate the trusted preparation and submission side from the semantic review process and prove credential separation with the real Codex sign-in before enabling this route.</p>
+      </article>
+      <article class="variant">
+        <h3>C. Brokered evidence access</h3>
+        <p>Keep authentication in a trusted Codex client and give the model bounded diff and screenshot input plus typed tools for reading, listing and searching the immutable review snapshot. The tools resolve paths and enforce size and scope outside the model process. This reduces the reach of a prompt-driven command and avoids nested namespace dependencies, at the cost of changing the review tool contract. A prompt consisting only of a clipped diff cannot stand in for checkout access. Full Dossier reads, unchanged references, image evidence and verdict citations need parity tests. Prototype against the pinned client and its supported tool controls. <a href="https://learn.chatgpt.com/docs/app-server">Codex app-server</a></p>
+      </article>
+    </div>
+    <p>Rootless engines and restricted clusters can enforce an outer boundary, but their filesystem mapping and network-policy support vary. Verify the effective configuration of the launched workload on each target. <a href="https://docs.docker.com/engine/security/seccomp/">Docker seccomp</a> · <a href="https://docs.docker.com/engine/security/rootless/">Rootless Docker</a> · <a href="https://kubernetes.io/docs/tutorials/security/seccomp/">Kubernetes seccomp</a> · <a href="https://kubernetes.io/docs/concepts/security/pod-security-standards/">Pod Security Standards</a></p>
+  </section>
+
+  <section id="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent">
+      <p><strong>Use B as the portable container target, keep the native sandbox on proven native review hosts, and qualify C if the pinned Codex client cannot separate tool access from native authentication.</strong> Reserve A for an Owner-approved deployment that can install and retest a narrow profile. Existing deployments, including KORI, require an Owner decision for any change to security settings.</p>
+    </div>
+    <figure>
+      <svg viewBox="0 0 640 263" role="img" aria-labelledby="boundary-title boundary-desc" font-family="var(--article-sans)">
+        <title id="boundary-title">Review attempt trust boundary</title>
+        <desc id="boundary-desc">A trusted worker prepares a sealed snapshot. The reviewer reads it in a separate container and returns evidence to the worker. A trusted authentication process handles the provider session outside reviewer tool reach.</desc>
+        <g fill="var(--article-surface)" stroke="var(--article-line)">
+          <rect x="20" y="24" width="270" height="80" rx="10"/>
+          <rect x="350" y="24" width="270" height="80" rx="10"/>
+          <rect x="20" y="157" width="270" height="80" rx="10"/>
+          <rect x="350" y="157" width="270" height="80" rx="10"/>
+        </g>
+        <g fill="var(--article-ink)" font-size="18" font-weight="650">
+          <text x="35" y="58">Trusted review worker</text>
+          <text x="365" y="58">Semantic review container</text>
+          <text x="35" y="191">Provider session</text>
+          <text x="365" y="191">Review evidence</text>
+        </g>
+        <g fill="var(--article-muted)" font-size="15">
+          <text x="35" y="83">Seals checkout and images</text>
+          <text x="365" y="83">Reads immutable inputs</text>
+          <text x="35" y="216">Authentication outside tool reach</text>
+          <text x="365" y="216">Verdict, citations and usage</text>
+        </g>
+        <g fill="none" stroke="var(--article-link)" stroke-width="2">
+          <path d="M296 64h47m-8-7 8 7-8 7"/>
+          <path d="M485 109v42m-7-8 7 8 7-8"/>
+          <path d="M296 196h47m-8-7 8 7-8 7"/>
+        </g>
+      </svg>
+      <figcaption>Proposed review boundary. The trusted worker binds the verdict to the sealed attempt and retains the authority to report it.</figcaption>
+    </figure>
+
+    <h3>Containment contract</h3>
+    <p>Prepare the immutable Result-SHA snapshot outside the semantic worker. Mount a sanitized source tree and bounded artifacts read-only. Expose read-only Git facts or a sanitized Git object view when an aspect needs history. Exclude host bind paths, mutable refs, executable Git hooks and credential helpers, and verify that links cannot expose paths outside the snapshot. Give the worker private bounded scratch and a read-only root filesystem, a dedicated non-root UID, no privilege escalation, dropped capabilities, and no engine socket, host namespace, or service credentials. Deterministic build, test and lint use a separate writable tool workspace with the same subject identity. The authority owns leases, artifact upload, repo credentials and git writes.</p>
+    <p>The authenticated Codex transport must hold the login outside the reach of model-driven shell and file tools. A raw OAuth cache, API key, broker bearer token, or provider-injected environment variable visible to those tools fails the design. First prove a supported split between native authentication and tool execution using the pinned client, a separate process or service identity, and a narrow per-attempt request channel unavailable as a general network proxy. Treat the trusted transport as the only provider egress path. Disable user and project tool extensions, hooks, external delegation and implicit config in this review context, and verify that supported file and image tools still work. If the split fails, implement C with the authenticated client confined to bounded evidence tools. If neither has a qualified proof, the executor advertises unavailable and routing holds the affected work. <a href="https://learn.chatgpt.com/docs/agent-approvals-security">Codex sandbox and approval behavior</a> · <a href="https://learn.chatgpt.com/docs/auth">Codex authentication</a></p>
+    <p>Bind attestation to the registered executor instance, runtime, CLI version, effective policy and image digest. The no-cost startup probe reads a known file and checks that source and screenshot writes, secret reads and forbidden egress are denied through the actual tool boundary. A separate bounded live probe verifies sign-in, model acceptance, structured output and image input. Add modality-specific proof to admission. Today's <code>review:codex-checkout-read</code> proves a text file read and carries no evidence of an image turn. On sandbox or containment failure, keep the subject and report infrastructure failure. Admit the same host for a retry only after a new successful challenge and matching evidence. Keep launch policy under trusted executor control. <a href="../system/contracts/review-plane.md#checkout-access-for-codex-aspects">Checkout-read contract</a></p>
+
+    <h3>Fresh installation defaults</h3>
+    <p>Resolve one installation policy before route selection. When Codex is the only proven provider, use Codex for every enabled call. Use native Codex login on its execution role. Keep API-key-only adapters optional and supply a login-backed runner route for the same feature. Resolve CLI, model, reasoning level and required capabilities as one unit. The model names below identify the current family and starting tier. Resolve them through the accepted host catalogue and the existing correctness floors. <a href="../system/domains/model-routing-policy.md">Routing policy</a> · <a href="../../backend/Features/Pipeline/PipelineStepModelDefaults.cs">Pipeline defaults</a></p>
+    <table>
+      <thead><tr><th scope="col">Work</th><th scope="col">Codex-only default</th></tr></thead>
+      <tbody>
+        <tr><td>Coding, concept, report, recovery and writable conflict rounds</td><td>Standard Sol at medium. Use the existing stronger or higher-effort route when the pinned policy requires it. Writable conflict rounds stay in the scoped coding worktree.</td></tr>
+        <tr><td>Requirement fit, code quality, documentation impact, tests and evidence, concept fit, grade, review decision, abort review, intervention, task spawner and semantic drift</td><td>Sol at medium. Checkout-reading steps require a fresh read proof. Keep a separate qualified verifier route, including the finder’s higher effort when paired. Deep review keeps its independent correctness floor and trigger.</td></tr>
+        <tr><td>Visual review, UI iteration visual verdict and multimodal chat</td><td>A live-proven image-capable Sol route at medium, with the modality receipt. Visual review also requires the review snapshot and image access proof.</td></tr>
+        <tr><td>Title, enrichment, tags, summary, commit message and routine one-shots</td><td>Sol at low when the consumer's floor permits it. Use the ordinary quality route for checks that require it. Keep deterministic prep, result finalization where already deterministic, and gate steps provider-free.</td></tr>
+        <tr><td>Project and global orchestration, advisor, personas and maintenance</td><td>Codex one-shot on a qualified host, with the selected consumer tier, isolation and budget. Keep advanced advisory and persona jobs opt-in. Preserve authorized chat transcript context when starting a new Codex session after a provider change.</td></tr>
+      </tbody>
+    </table>
+
+    <h3>Capability routing</h3>
+    <ol>
+      <li><strong>Preflight.</strong> Resolve required work classes during installation and at project enablement. Check executable and version, healthy sign-in, model and effort acceptance, toolchain, repository authorization, image input, checkout boundary and worker role. Evaluate the intersection on one eligible executor for the actual plan. A capability reported on a different worker cannot qualify that plan.</li>
+      <li><strong>Placement.</strong> Try another fresh, policy-eligible host for the same Codex route first. If necessary consider a compatible Codex model, then a proven equivalent boundary, preserving modality, read scope, repository grant, grade protection and correctness floor. A multi-provider installation may use a configured equivalent provider when the step permits it. A Codex-only installation continues within Codex.</li>
+      <li><strong>Hold.</strong> When no executor qualifies, return a first-class capability hold on the first complete eligibility scan, with stable reason, exact missing keys by applicable pool, last evidence time, step and recommended recovery. Distinguish stale evidence, unavailable model, exhausted quota and temporary capacity. Keep the attempt unleased while waiting. Refresh on relevant capability or approved route changes, with bounded backoff and one deduplicated escalation after an explicit policy deadline. Use the existing hold, operator feed and decision library contracts where applicable.</li>
+      <li><strong>Recovery.</strong> Keep subject, brief, step digests and fencing intact. Store requested and effective routes and the capability evidence or fallback reason. Keep a leased plan unchanged. An authorized route edit that changes the plan goes through resealing for an eligible pending or successor attempt. Consume neither product retry budget nor a pass verdict for an infrastructure hold. A hard pin outside the available provider set needs an explicit change. Fresh installs have no such pin and existing project choices stay traceable.</li>
+    </ol>
+    <p>Recommended rollout order is capability reporting and an isolated transport qualification first, then default selection and container rollout, followed by the production-style proof. Keep the KORI Claude override until a Codex route passes the read and image proofs there and the Owner approves the migration. <a href="../../backend/Features/Runner/V1ReviewPlaneEndpoints.cs">Combined claim path</a> · <a href="../../task-server/TaskServerReviewStore.cs">Standalone claim path</a> · <a href="../system/contracts/orchestration-decisions.md">Decision boundary</a></p>
+  </section>
+
+  <section id="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <ul>
+      <li><strong>Owner incident record, 6 December.</strong> AGT-4729 reports three KORI <code>agent-review-host:0.9.44</code> containers running as <code>agent</code> under Docker default seccomp without privileged mode. The VM reported <code>kernel.unprivileged_userns_clone=1</code>. Inside the container, <code>unshare -Ur</code> returned <code>Operation not permitted</code> and the Codex sandbox probe reported <code>bwrap: No permissions to create a new namespace</code>. The reported cause was Docker's filter. A denial by itself leaves other inherited policy or kernel checks possible. The card reports concept-fit routed to Claude as a stopgap and project pins for code-quality and visual-review on Claude Opus. It cites the AGT-4710 wait and manual reroute. The elapsed time and live settings are owner-reported here.</li>
+      <li><strong>Incident history.</strong> AGT-4652 records 17 KORI Codex visual-review infrastructure failures on 30 November, with pending retries up to 19 hours and three review containers sharing <code>kori-docker</code>. It added checkout-read admission for visual review and fresh-challenge recovery from host exclusion. The supplied profile work requires an effective host-side rollout and a passing probe. <a href="../concepts/orchestrator-drive-to-conclusion.html#case-agt-4652-review-checkout-host-exclusion">AGT-4652 case log</a> · <a href="../operations/setup/linux-runner-host.md#codex-read-only-sandbox-on-review-hosts">Review host runbook</a></li>
+      <li><strong>Local scratch probe, 6 December.</strong> In the assigned Linux coding environment, Codex CLI <code>0.166.0</code> ran the same read-only sandbox command as the Review Executor against a temporary marker and exited 1 with <code>bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted</code>. The sysctl was 1 and <code>unshare -Ur true</code> failed writing <code>/proc/self/uid_map</code>. Docker API access was denied. This establishes a distinct local failure. The KORI images, native review service and container candidates have no fresh live measurement from this run. The scratch probe made no model call. <a href="../../runner/CodexReviewSandboxProbe.cs">Probe source</a></li>
+      <li><strong>Source audit.</strong> The inventory below is tied to repository revision <code>a0788816ee8f838ad5359a3cd2a0b9e5b85f0584</code>. The search started at pipeline catalogue and CLI invocation boundaries, then followed service registration, review plans, the one-shot broker, persona leases, manual entry points and direct provider HTTP calls. Generated prompts, saved configuration and a CLI binary are weaker evidence than an actual launch and verdict. <a href="../../backend.Tests/Architecture/CliInvocationCentralizationGuardTests.cs">CLI spawn guard</a> · <a href="../../backend/Host/Program.cs">Host wiring</a></li>
+    </ul>
+
+    <section id="inventory">
+      <h3>Inventory</h3>
+      <p><strong>Conditional</strong> means the current code has a Codex path and still needs the listed execution proof. <strong>Override</strong> means the Codex adapter exists and a current default or pin needs replacing. <strong>Gap</strong> means the native Codex sign-in alone cannot cover the current path. <strong>Provider-free</strong> means the named process makes no model call on that path. These states describe the audited source and the reported installation, with no inference of a live pass.</p>
+      <p><strong>Common requirements.</strong> A native Codex route needs the pinned CLI binary, isolated CLI home and a verified Codex sign-in, DNS and TLS egress to the configured provider, accepted model and effort, and platform authority connectivity where remotely claimed. This is separate from shell egress. A repository route needs the exact subject and its project-scoped Git access. A read-only review route additionally needs the effective checkout boundary. The scratch one-shots below use clean working directories, prompt inputs and, when needed, bounded image attachments. Today's Codex one-shot launches with <code>--sandbox read-only</code>. A successful text turn establishes text inference only. <a href="../../runner/OneShotJobAdmission.cs">Worker one-shot launch</a> · <a href="../../backend/Features/Cli/Routing/OneShot/CodexOneShot.cs">Local one-shot launch</a></p>
+      <div class="breakout">
+        <table>
+          <caption>Role, placement and host requirements at the audited revision</caption>
+          <thead><tr><th scope="col">Role or deployment</th><th scope="col">Calls and placement</th><th scope="col">Codex-only today and evidence</th></tr></thead>
+          <tbody>
+            <tr><td>Coding host, native Linux systemd on run host</td><td>Core coding, report, concept, continue and recovery, plus claimed one-shots, project chat and persona work. Uses runtime CLI mode, service-owned login and writable task worktree where the task allows edits. Model asset and dependency access depend on the trigger.</td><td>Conditional for Codex core and chat, gaps for Claude-pinned auxiliary jobs listed below. <a href="../../setup/CodingRoleAttachment.cs">Native setup</a> · <a href="../../runner/RemoteRunnerDaemon.cs">Coding worker</a></td></tr>
+            <tr><td>Coding role container, including the installation's <code>setup-coding-role.sh</code> type</td><td>Same role and provider capabilities, with a writable delivery workspace, scoped credentials, toolchain and a container coding boundary. Repository release Compose uses <code>agent-host</code> in coding role. It documents container-level coding isolation.</td><td>Conditional. The installation-specific setup script and running image digest were unavailable at the audited revision. Inventory and verify them as a separate deployment, including their resolved permission mode. <a href="../../docker-compose.yml">Compose coding service</a> · <a href="../../runner/Dockerfile">Role image</a></td></tr>
+            <tr><td>Review host, native Linux systemd on run host</td><td>Fenced Remote Review, package shadow review and auxiliary one-shots. The Codex review path uses read-only mode. Kernel/LSM and installed CLI must allow the read probe. Private fetch needs a scoped read identity. Tool commands have a separate dependency and scratch requirement.</td><td>Conditional. The configured service user and exact launcher must pass the probe and provider checks. <a href="../../runner/RemoteReviewDaemon.cs">Review worker</a> · <a href="../operations/setup/multi-machine.md">Role installation</a></td></tr>
+            <tr><td>Review container, KORI role image and released Compose <code>agent-host</code> review role</td><td>Same review and one-shot work. KORI currently uses the nested Codex CLI sandbox on a runtime that refuses it. An image file beside the review checkout still needs the Codex read proof.</td><td>Gap for KORI checkout-reading routes, with other text-only routes conditional. The separate Compose image needs its own real proof. <a href="#evidence">Incident and probe evidence</a> · <a href="../../docker-compose.yml">Review service</a> · <a href="../../contracts/TaskServer.Contracts/ReviewCheckoutReadPolicy.cs">Requirement policy</a></td></tr>
+            <tr><td>Optional per-attempt Docker and Kubernetes executors</td><td>Digest-pinned <code>agent-work</code> image has Codex. The role manifest can pin coding, review and gate independently. Verify each deployed adapter and actual command, mount shape, egress, credential projection and cleanup. An installed binary or role digest establishes neither semantic review execution nor containment.</td><td>Conditional wiring and live proof required per role. Qualify B or C on default seccomp and restricted nodes before advertising semantic review. <a href="../../deploy/work-container/Dockerfile">Work image</a> · <a href="../../scripts/release/work-container-image-manifest.sh">Role pins</a> · <a href="../../runner/WorkContainers/WorkContainerLaunchPlan.cs">Docker planner</a> · <a href="../../runner/WorkContainers/KubernetesJobExecutor.cs">Kubernetes executor</a></td></tr>
+            <tr><td>Gate host / Integration check worker, systemd or container</td><td>Claims and runs deterministic commands for the exact integration subject. Needs Git, configured toolchain, server and result transport. Includes same-review tool commands and separate post-merge gates as distinct invocations. Batch advice and conflict repair run under their coordinator or coding identity.</td><td>Provider-free. Prove with an empty model home and denied provider egress. <a href="../../runner/RemoteGateDaemon.cs">Gate worker</a> · <a href="../../runner/PostMergeRunCommand.cs">Post-merge worker</a> · <a href="../../docker-compose.yml">Integration service</a></td></tr>
+            <tr><td>Standalone Task Server, native or <code>agent-task-server</code></td><td>Admission, queued one-shot work, chat and result persistence, ledger, orchestration runs and lane custody. Its registered result finalizer renders durable evidence deterministically.</td><td>Provider-free on these paths. The actual CLI call is on the claiming worker. <a href="../../task-server/Program.cs">Task Server registrations</a> · <a href="../../task-server/TaskServerOneShotJobs.cs">One-shot queue</a> · <a href="../../task-server/ResultFinalizationSummaryGenerator.cs">Result finalization</a></td></tr>
+            <tr><td>Orchestrator Engine, native or <code>agent-orchestrator-engine</code></td><td>Stage handlers and fenced transition decisions. Shadow decision work calls an admitted runner via Task Server. Batch advisor can call Anthropic Messages or OpenAI Responses directly. The latter needs an API key distinct from the native login.</td><td>Conditional for shadow decisions, gap for active API-only advisor. Engine chat and model summary are owned by the Studio backend paths below. <a href="../../orchestrator-engine/Program.cs">Stage registration</a> · <a href="../../orchestrator-engine/ShadowDecisionStep.cs">Shadow jobs</a> · <a href="../../orchestrator-engine/BatchPlanStage.cs">Direct advisor</a></td></tr>
+            <tr><td>Studio backend / orchestrator API, native or <code>agent-studio-api</code></td><td>Owns compatibility pipeline and background jobs. Local profile runs registered one-shots on the Studio host. Networked profile dispatches the same request to an eligible coding or review worker, except direct HTTP calls and separately managed sessions identified below.</td><td>Mixed. Installation auth on a worker is distinct from a local CLI session and an API key. <a href="../../backend/Host/Program.cs">One-shot registration</a> · <a href="../../backend/Features/Cli/Routing/OneShot/RemoteCliOneShot.cs">Remote broker</a> · <a href="../../backend/Dockerfile">API image</a></td></tr>
+            <tr><td>Studio BFF, web, edge, credential manager, Operations Agent and Operations Server</td><td>Request forwarding, serving assets, credential custody, deployment and operational actions. None is a model execution role in the standard delivery. Device login and auth probes run under the target execution identity.</td><td>Provider-free for delivery. <a href="../../docker-compose.yml">Deployment topology</a> · <a href="../../runner/DeviceLoginExecutor.cs">Host login</a> · <a href="../../operations-agent/Program.cs">Operations Agent</a> · <a href="../../operations-server/Program.cs">Operations Server</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="breakout">
+        <table>
+          <caption>Pipeline and delivery model calls</caption>
+          <thead><tr><th scope="col">Step or trigger</th><th scope="col">Current route and place</th><th scope="col">Codex-only today and evidence</th></tr></thead>
+          <tbody>
+            <tr><td><code>core-agent-run</code></td><td>Task, project and owner selection, with Codex driver support. Coding worker or local project runner. Writable task workspace for implementation, read-only or concept context as selected. Fresh start, resume, reissue and recovery use the same execution rail. Concept promotion currently falls back to Claude when source, project and owner have no CLI route.</td><td>Conditional on native login, CLI mode and writable or read-only tool access as applicable. <a href="../../runner/RemoteTaskRunner.cs">Remote core</a> · <a href="../../backend/Features/Tasks/TaskMutationService.cs">Task defaults</a> · <a href="../../backend/Features/Pipeline/ConceptPromotionService.cs">Promotion route</a></td></tr>
+            <tr><td><code>aspect-requirement-fit</code></td><td>Codex quality default via review host policy. Standard code delivery and report-only requirement fit. Local compatibility aspects also use one-shots.</td><td>Conditional. Prompt and exact delivery evidence are required. Add checkout proof when the plan declares reads. <a href="../../backend/Features/Runner/RemoteReviewPlanBuilder.cs">Plan builder</a> · <a href="../../backend/Features/Runner/AspectRunnerService.cs">Aspect runner</a></td></tr>
+            <tr><td><code>aspect-code-quality</code></td><td>Codex quality default with project overrides. Finder can use high effort when the verifier is paired. Installation pin reported as Claude Opus.</td><td>Override on this installation. Codex requires checkout proof only when the effective command requires reads. <a href="../../backend/Features/Runner/ReviewAspectModels/ReviewAspectModelPolicy.cs">Finder policy</a></td></tr>
+            <tr><td><code>aspect-documentation-impact</code></td><td>Codex quality default. Review host examines diff, scope and documentation rules.</td><td>Conditional, with checkout proof if declared. <a href="../../backend/Features/Runner/AspectRunnerService.cs">Catalogue</a></td></tr>
+            <tr><td><code>aspect-tests-and-evidence</code></td><td>Codex quality default. Review host reads the diff and factual verification evidence. Test execution is a separate tool step.</td><td>Conditional, with checkout proof if declared. <a href="../../backend/Features/Runner/RemoteReviewPlanBuilder.cs">Plan builder</a></td></tr>
+            <tr><td><code>aspect-visual-review</code></td><td>Codex route exists for standard frontend template or style changes. Installation pin reported as Claude Opus. Remote review copies and validates bounded delivered images, then asks the model to open the files. A separate local visual route can attach images.</td><td>Override plus KORI capability gap. Verify image viewing on the pinned model and runner, the real screenshot bytes, and visual citations. Chat attachment success alone establishes a different path. <a href="../../backend.Tests/VisualReviewPlanTests.cs">Codex plan test</a> · <a href="../../runner/VisualReviewScreenshotBundle.cs">Remote screenshot staging</a></td></tr>
+            <tr><td><code>aspect-concept-fit</code></td><td>Codex quality default in the Remote concept plan. Always reads the Result-SHA Dossier and current brief. Installation reportedly uses Claude during the incident.</td><td>KORI gap for Codex without a qualified checkout boundary, even when excerpts are in the prompt. <a href="../../contracts/TaskServer.Contracts/ReviewCheckoutReadPolicy.cs">Read requirement</a> · <a href="../system/domains/review.md#versioned-review-library-steps">Concept plan</a></td></tr>
+            <tr><td>Code-quality verifier and configured non-blocking reviewers</td><td>Verifier is opt-in and defaults to Claude Opus 5.5. It runs on finder candidates. Non-blocking reviewers inherit their explicit configured pair and use the review executor and aspect material.</td><td>Override for the verifier. Codex is selectable. Each enabled secondary route needs its own capability and modality checks. <a href="../../backend/Features/Pipeline/PipelineStepModelDefaults.cs">Defaults</a> · <a href="../../backend/Features/Runner/RemoteReviewPlanBuilder.cs">Secondary commands</a></td></tr>
+            <tr><td><code>post-deep-review</code></td><td>Conditional decision policy with Codex Sol default and rule-based alternatives. Shadow selection can record its decision without launching an aspect. Active dispatch runs on the review worker.</td><td>Conditional. Apply its distinct correctness floor and plan requirements. <a href="../../orchestration-decisions/DeepReviewPolicy.cs">Deep review policy</a> · <a href="../../backend/Features/Runner/RemoteReviewPlanBuilder.cs">Dispatch</a></td></tr>
+            <tr><td>Package shadow review and cross-card consistency</td><td>Optional package worker uses frozen member routes for package aspects, including cross-card consistency when planned. Package grade is derived from verdicts.</td><td>Conditional on Codex member routes and shared package, repository and review capabilities. <a href="../../backend/Features/Review/Packages/ReviewPackagePlanBuilder.cs">Package plan</a> · <a href="../../runner/PackageReviewExecutor.cs">Package execution</a></td></tr>
+            <tr><td><code>post-orchestrator-review</code>, <code>post-orchestrator-decision</code> and review-decision fallback</td><td>Studio review orchestration can use the configured Codex quality route. Local post-core and final decision passes differ from Remote settlement, which can settle from fenced evidence and deterministic facts. Engine receipts are a separate route below.</td><td>Conditional. Prove any active compatibility model branch and parse its verdict envelope. <a href="../../backend/Features/Runner/ReviewDecisionOrchestrator.cs">Review decisions</a> · <a href="../../orchestrator-engine/OrchestrationStageHandlers.cs">Engine settlement</a></td></tr>
+            <tr><td><code>post-code-review-grade</code> and manual grade</td><td>Studio one-shot with Codex quality default. Remote report grading has a deterministic grade derived from the returned verdicts.</td><td>Conditional on the model-backed route. A deterministic grade is evidence of aggregation. <a href="../../backend/Features/Review/CodeReviewGradeModelSelector.cs">Grade selector</a> · <a href="../../backend/Features/Review/CodeReviewStepService.cs">Grade service</a></td></tr>
+            <tr><td><code>post-summary-assessment</code>, interim and regenerate summary</td><td>Studio summary service defaults to Claude Haiku 5.5 low. Supports Codex step override and networked one-shot. Standalone Task Server result finalization uses its own deterministic renderer.</td><td>Override for the model-backed summary. Prove assessment JSON and summary persistence separately from standalone finalization. <a href="../../backend/Features/Review/SummaryGenerationService.cs">Summary service</a> · <a href="../../task-server/ResultFinalizationSummaryGenerator.cs">Standalone renderer</a></td></tr>
+            <tr><td><code>post-abort-review</code> and <code>post-failure-intervention</code></td><td>Conditional Studio one-shots, Codex quality defaults. Inputs include bounded logs, attempt facts and error evidence. Abort and recovery actions remain governed by their transition policy.</td><td>Conditional. Exercise failure triggers with bounded retries and validate the structured reply. <a href="../../backend/Features/Runner/PostAbortReviewStepService.cs">Abort review</a> · <a href="../../backend/Features/Pipeline/FailureIntervention/FailureInterventionService.cs">Intervention</a></td></tr>
+            <tr><td><code>post-conflict-resolution</code> and integration agent continuation</td><td>Managed coding agent run on a scoped writable worktree. Codex quality default and policy-selected route. The gate worker still runs deterministic checks.</td><td>Conditional on a qualified writable runner and fenced merge custody. <a href="../../backend/Features/Runner/ProjectRunner.cs">Local resolver</a> · <a href="../../backend/Features/Pipeline/IntegrationAgentRoundService.cs">Integration continuation</a></td></tr>
+            <tr><td><code>post-ui-visual-verdict</code></td><td>UI iteration pipeline calls a separate Studio one-shot with captured images. Codex route exists. Capture uses the browser and the verdict carries image evidence.</td><td>Conditional. Prove the Codex image-attachment path and keep UI iteration selection separate from standard visual review. <a href="../../backend/Features/Runner/VisualQa/VisualQaService.cs">Visual QA</a> · <a href="../../runner/OneShotJobAdmission.cs">Codex image attachment</a></td></tr>
+            <tr><td><code>post-task-spawner</code></td><td>Opt-in Studio one-shot with Codex quality default. The text reply proposes follow-ups under repository/project authority.</td><td>Conditional. Preserve proposal bounds and deduplication. <a href="../../backend/Features/Pipeline/TaskSpawnerPostStepRunner.cs">Spawner</a> · <a href="../../backend/Features/Pipeline/TaskSpawnerModelSelector.cs">Route default</a></td></tr>
+            <tr><td><code>post-drift-adr-code</code>, <code>post-drift-software-architecture</code>, <code>post-drift-docs-marketing</code>, <code>post-drift-spec-task-job</code></td><td>Opt-in Studio one-shots with Codex quality default. Studio gathers scoped repository or cross-project material, then invokes on the configured one-shot role.</td><td>Conditional. Each drift dimension has its own prompt and report parser. <a href="../../backend/Features/Drift/DriftPostStepRunner.cs">Drift dispatch</a></td></tr>
+            <tr><td><code>post-drift-code-pattern</code> and optional per-finding enrich</td><td>Scheduled post-step scans deterministically. Manual <code>withLlmVerdict</code> mode invokes a Claude one-shot per drift finding.</td><td>Provider-free scheduled route, gap for on-demand enrichment. <a href="../../backend/Features/Drift/DriftPostStepRunner.cs">Scheduled path</a> · <a href="../../backend/Features/Drift/DriftReportEndpoints.cs">Manual path</a></td></tr>
+            <tr><td>Commit message and semantic commit candidate review</td><td>Codex Sol low. Studio sends a bounded diff and intent to the local CLI or a claimed one-shot. Git mutation is platform-owned.</td><td>Conditional. Preserve typed concern and withheld-commit outcomes. <a href="../../backend/Features/Git/GitService.cs">Commit message path</a></td></tr>
+            <tr><td><code>auto-tag</code> at card, Dossier and Wiki intake</td><td>Studio classifier defaults to Claude Sonnet. CLI and model have project-step overrides. Requires bounded prompt input and a valid tag schema.</td><td>Override. Prove Codex classification and its model-specific output-limit behavior. <a href="../../backend/Features/Tags/AutoTaggingService.cs">Classifier</a></td></tr>
+            <tr><td>PRE guard, model qualification, enrichment composition, orchestration prep, open-item carry-forward, build/test/lint, concept hand-offs, git push/merge, evidence, Radar, Wiki maintenance and sync</td><td>Catalogue and platform logic. The pre-orchestrator prep row may record a model selection while its execution is heuristic. Prompt composition consumes inputs. User-triggered enhancement has its own call below. Concept review projects the actual aspect receipt. Quality Studio analysis invokes the configured scanner adapter or reports an unavailable axis.</td><td>Provider-free on these paths. <a href="../../backend/Features/Pipeline/PipelineCatalogue.cs">Pipeline catalogue</a> · <a href="../../backend/Features/Supervisor/OrchestratorPrepHostedService.cs">Prep rules</a> · <a href="../../backend/Features/Pipeline/ConceptDeliveryPostSteps.cs">Concept hand-off</a> · <a href="../../backend/Features/Pipeline/QualityAnalysis/QualityAnalysisStepRunner.cs">Scanner adapter</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="breakout">
+        <table>
+          <caption>Background, interactive and operator model calls</caption>
+          <thead><tr><th scope="col">Job or entry point</th><th scope="col">Current route and requirements</th><th scope="col">Codex-only today and evidence</th></tr></thead>
+          <tbody>
+            <tr><td>Project and global orchestrator session boot, reissue advice, missing-signal follow-up and resume</td><td>Studio owns context and session custody. Legacy project and unscoped boot/resume use Claude one-shots. Explicit Codex one-shot methods exist. Provider session IDs are provider-specific.</td><td>Mixed. Codex chat and explicit turn support do not supply a Codex route to each legacy caller. <a href="../../backend/Features/Runner/GlobalOrchestratorBootstrap.cs">Global boot</a> · <a href="../../backend/Features/Runner/ProjectRunner.cs">Project paths</a> · <a href="../../backend/Features/Runner/OrchestratorRunner.cs">Session runner</a></td></tr>
+            <tr><td>Orchestrator chat and explicit orchestrator turns</td><td>Chat defaults to Codex with quota fallback. Networked project chat claims a coding worker with scoped repository read access and clean read-only context. Inline media uses the one-shot adapter where selected. Other orchestrator turns can still default to Claude.</td><td>Conditional for Codex chat, override or caller migration for legacy turn defaults. Prove a multi-turn transcript and image-only observation. <a href="../../backend/Features/Runner/OrchestratorChat.cs">Chat routes</a> · <a href="../../runner/RemoteProjectChatRunner.cs">Remote chat</a> · <a href="../../backend/Features/Orchestrator/OrchestratorTurnService.cs">Turn service</a></td></tr>
+            <tr><td>Batch plan advisor</td><td>Opt-in model advice with a Codex default when enabled, separate from the deterministic planner and gate. Monolith can route a Codex one-shot. Separated Engine calls Anthropic Messages or OpenAI Responses with the matching API credential and HTTPS egress.</td><td>Conditional on the monolith Codex route. Gap for live Engine advice with login alone. Keep deterministic planning available and add a runner-backed advisor transport with bounded input and parsed output. <a href="../../backend/Features/Pipeline/BatchGate/BatchGatePolicy.cs">Advisor defaults</a> · <a href="../../backend/Features/Pipeline/BatchGate/BatchGateAdvisorService.cs">Monolith advisor</a> · <a href="../../orchestrator-engine/BatchPlanStage.cs">Engine advisor</a></td></tr>
+            <tr><td>Rule-backed AI Operator and shadow decision receipts</td><td>Control plane freezes configured grounds. Default route Codex. Engine submits a bounded one-shot via the Task Server and applies returned facts through the existing decision rail. Ordinary deterministic sweeps and rule evaluation do not make a separate call.</td><td>Conditional on one-shot worker eligibility and bounded reply schema. <a href="../../backend/Features/Runner/DecisionReceipts/DecisionGroundsCollector.cs">Grounds and default</a> · <a href="../../orchestrator-engine/ShadowDecisionStep.cs">Dispatch and receipt</a></td></tr>
+            <tr><td>Scheduled workspace personas, including Fleet Operator leases</td><td>Studio coordinator holds the persona scope, facts and grants. Coding worker runs the lease. Current pins, admission, bounded Claude launch and parser are Claude-specific.</td><td>Gap. Replace the Claude restriction end-to-end, including bounded tool-free evidence use, validated output, quota, replay and authority. <a href="../../backend/Features/Personas/PersonaSweepCoordinator.cs">Persona routing</a> · <a href="../../runner/PersonaLeaseRunner.cs">Lease process</a> · <a href="../../backend/Features/Cli/CliEndpoints.cs">Policy validation</a></td></tr>
+            <tr><td>Line guardian decision classifier</td><td>Studio classifier uses Claude Haiku on bounded integration facts. Any follow-up runs through existing scoped authority.</td><td>Gap. <a href="../../backend/Features/Personas/LineGuardianClassifier.cs">Classifier</a></td></tr>
+            <tr><td>Installation persona assignments</td><td>Studio calls OpenAI Responses for both input-token count and generation using <code>InstallationPersonas:AssignmentOpenAiApiKey</code>. No repository tools. A result can enqueue a distinct Codex coding card.</td><td>Gap with native login alone, even though telemetry labels the call Codex. Preserve the input budget using a supported estimator and reject over-budget work. <a href="../../backend/Features/Personas/Installation/InstallationAssignmentModel.cs">API transport</a> · <a href="../../backend/Features/Personas/Installation/InstallationAssignments.cs">Assignment queue</a></td></tr>
+            <tr><td>Model acceptance, coverage and diagnostics</td><td>Runner model acceptance probes may issue bounded live turns for a demanded CLI/model. Auth status, quota and catalogue probes have separate contracts. Coverage runs real tasks under configured policy. Supervisor system review is an operator script with a Codex branch.</td><td>Conditional for Codex live probes and coverage. Login status, catalogue lookup, release watch and sandbox test alone do not prove a model invocation. <a href="../../runner/RunnerModelAcceptanceProbe.cs">Acceptance probe</a> · <a href="../../runner/ModelAcceptanceProbeProcess.cs">Live probe</a> · <a href="../../runner/CoverageRunCommand.cs">Coverage task</a> · <a href="../../scripts/supervisor/run-system-review.sh">System review</a></td></tr>
+            <tr><td>Watcher analysis and supervisor soft reasoning</td><td>Studio one-shots. Watcher defaults to Claude Sonnet with configurable CLI/model. Soft reasoning uses Claude Haiku and a Claude-specific launch or envelope.</td><td>Override for watcher, gap for soft reasoning. <a href="../../backend/Features/Watcher/WatcherAnalysisService.cs">Watcher</a> · <a href="../../backend/Features/Supervisor/SoftReasoningHostedService.cs">Supervisor</a></td></tr>
+            <tr><td>Title generation and prompt enhancement</td><td>Studio ad hoc calls use Claude Haiku and the Claude one-shot selector, with local compatibility launch paths.</td><td>Gap for the model-backed action. <a href="../../backend/Features/Tasks/TitleGenerationService.cs">Title</a> · <a href="../../backend/Features/Prompts/PromptEnhancementService.cs">Enhancement</a></td></tr>
+            <tr><td>Project proposal generation and feedback refinement</td><td>Studio one-shots default to Claude Haiku and accept an explicit provider/model. Both use bounded draft context.</td><td>Override. Verify the parsed draft and revised draft for Codex. <a href="../../backend/Features/Proposals/ProjectProposalDraftingService.cs">Proposal drafting</a></td></tr>
+            <tr><td>Dispatch recut drafting</td><td>Studio asks a Claude Haiku one-shot to recut deferred work with bounded conflict and task evidence.</td><td>Gap in model drafting. <a href="../../backend/Features/Dispatch/DispatchRecutDrafting.cs">Recut call</a></td></tr>
+            <tr><td>Wiki grading and query expansion</td><td>Studio one-shots. Grading defaults to Claude Sonnet and can take a CLI/model pair. Search expansion defaults to Claude Haiku and is separately configurable. Baseline search works deterministically.</td><td>Override for both model paths. <a href="../../backend/Features/Docs/Grading/WikiMaintenanceModelService.cs">Grading defaults</a> · <a href="../../backend/Features/Docs/Grading/WikiPageGrader.cs">Grader</a> · <a href="../../backend/Features/Docs/WikiSearchService.cs">Search expansion</a></td></tr>
+            <tr><td>Tag maintenance synthesis and golden-set evaluation</td><td>Studio uses Claude Sonnet, with a call per bounded classifier input during evaluation.</td><td>Gap. <a href="../../backend/Features/Tags/Maintenance/TagMaintenanceService.cs">Synthesis</a> · <a href="../../backend/Features/Tags/Maintenance/TagGoldenSetEvaluation.cs">Evaluation</a></td></tr>
+            <tr><td>Magazine weekly editor and presenter deck</td><td>Studio text synthesis uses Claude Haiku by default and explicitly selects Claude for both jobs.</td><td>Gap. <a href="../../backend/Features/Magazine/WeeklyIssueService.cs">Weekly editor</a> · <a href="../../backend/Features/Magazine/PresenterDeckService.cs">Presenter</a></td></tr>
+            <tr><td>Roadmap alignment, steering-docs drift and caller-run analysis prompts</td><td>Analysis endpoints generate prompt and accept a caller's response. The operator or existing task runs the actual model on its own role.</td><td>Conditional via a Codex caller, provider-free within the analysis endpoint. External integrations and customer-declared commands can add model calls and must declare their own credentials and capabilities. <a href="../../backend/Features/Analysis/AnalysisReportEndpoints.cs">Analysis actions</a></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </section>
+
+  <section id="proof">
+    <h2>Acceptance proof</h2>
+    <p>Extend the installation scenario harness with a live, opt-in Codex-only case and a deterministic companion. The existing Compose full scenario uses a fake CLI and stops at Human Review. Reuse its isolated topology and task API flow, then add a real signed-in execution path and integration assertions. Run the live case in protected candidate verification on disposable infrastructure, with a bounded token, time and retry budget and a dedicated native Codex login. A missing login or runner type yields a named unverified matrix cell and cannot satisfy the release claim for that target. <a href="../../scripts/scenario.sh">Scenario launcher</a> · <a href="../../scripts/release/installation-scenarios.py">Candidate verification driver</a> · <a href="../operations/testing/installation-scenarios.md">Current proof limits</a></p>
+    <ol>
+      <li><strong>Isolate.</strong> Create a fresh authority database, workspace, loopback or private fixture origin, repository and integration branch, disposable service homes and network. Pin the candidate revision and every image digest. Give the coding and review transports only a dedicated Codex sign-in. Remove other provider homes and API keys, and make other provider egress a test failure. Gate and control services need only their scoped platform and fixture credentials. Seed the safe profile and verify the role capability snapshot before card creation.</li>
+      <li><strong>Deliver.</strong> Create a standard implementation card through the real Task API. Make it change a frontend template or stylesheet, one coupled behavior and its test, and produce bounded light and dark screenshots. Use a standard pipeline so it retains the standard aspect fan-out. The coding worker must claim, execute the Codex turn, upload evidence and publish its result through platform custody. Read the resulting plan and compare it with the fixture's expected applicable aspects. Keep the fixture narrowly scoped so normal model variance does not hide an infrastructure failure.</li>
+      <li><strong>Review.</strong> Require settled Codex receipts for requirement-fit, code-quality, documentation-impact, tests-and-evidence and visual-review. Include an unchanged exact-SHA fixture file outside the diff and give a required step a checkout-read requirement, with a citation verified against that file. For visual-review, place an independently generated signal in the delivered screenshot pixels with no value in text or filenames. Check a matching model observation and artifact citation. Record the read or image tool receipt, plan digest, report, and pass verdict. A prompt echo or tool-command exit code alone is insufficient.</li>
+      <li><strong>Integrate.</strong> Complete the fixture's authorized acceptance through the ordinary API if its lane requires it. Require a claim and pass from the isolated Integration check worker for the platform-prepared integration tree. Assert the delivery is contained on the fixture's remote integration branch, that the integration receipt binds to the checked SHA or tree, and that replay after a worker restart preserves the result. Inspect the ledger for the expected Codex routes, including auxiliary calls in this topology, and verify zero model calls on the gate worker.</li>
+      <li><strong>Exercise conditional paths.</strong> Run a companion concept card with a Dossier reference beyond prompt excerpts to require a real concept-fit read. Separate targeted cards or trigger fixtures exercise the verifier with a seeded actionable finding, active deep review, non-blocking and package review where supported, and the UI iteration visual verdict. A capability and caller matrix also exercises model-backed summary, project chat with an image, Engine advice, a scheduled persona lease, direct-API replacements and each opt-in or manual job in the inventory. Use deterministic fixture responses for exhaustive trigger and retry coverage, plus bounded live turns for every distinct transport, isolation mode, session and modality. Record conditional skips by explicit reason and assertions. A successful code card gives no credit for a conditional path it never exercised.</li>
+      <li><strong>Prove failure and recovery.</strong> Run a disposable worker without the checkout-read or image capability and leave another qualified Codex worker available. Assert the bad worker cannot claim, while the good one settles the same subject. Repeat with no eligible worker and require a typed hold in the first full scan, no consumed lease or product retry, no provider substitution, and one bounded escalation. Re-enable the proven route and require a new challenge before retry. Include stale advertisement, wrong image digest, auth expiry, unavailable model and missing private repository grant. Test denied checkout writes, attempts to read inert credential markers and denied egress under the same runtime policy as the successful run. Tear down jobs, volumes and secrets and verify residue and revoked grants.</li>
+    </ol>
+
+    <div class="breakout">
+      <table>
+        <caption>Required verification targets and image coverage</caption>
+        <thead><tr><th scope="col">Target</th><th scope="col">Coverage</th><th scope="col">Acceptance evidence</th></tr></thead>
+        <tbody>
+          <tr><td>Native Linux with systemd</td><td>Candidate native coding, review and Integration check services, plus separated Task Server and Engine. Add the supported local Studio profile for compatibility one-shots. Exercise any published Windows or macOS execution role separately with its platform sandbox.</td><td>Service-user capability proof, real delivery chain and role-specific tests. The native run establishes no container coverage.</td></tr>
+          <tr><td>Docker Engine with runtime-default seccomp</td><td>Released Compose <code>agent-host</code> as coding, review and integration workers, <code>agent-task-server</code>, <code>agent-orchestrator-engine</code> and <code>agent-studio-api</code>. Include Studio BFF, web and edge if the release topology uses them. Run the installation-specific coding role image and <code>agent-review-host:0.9.44</code> as separate reproduction targets where available, and qualify their replacement digests.</td><td>Full live scenario on candidate worker images. The reported KORI baseline is a negative control. A positive proof must identify the replacement image and effective launch policy. Probe every distinct role image, even where one digest supplies several roles.</td></tr>
+          <tr><td>Rootless Docker</td><td>Same worker and control-plane image families under the rootless engine, including the <code>agent-work</code> digest when the deployment uses per-attempt workers.</td><td>Full live chain plus UID-mapped read-only mount checks and effective denied access checks. Use disposable host configuration.</td></tr>
+          <tr><td>Kubernetes restricted namespace</td><td>Candidate control and worker images, including digest-pinned <code>agent-work</code> Jobs for enabled coding, review and gate adapters. Assert actual placement rather than falling back to an external native worker.</td><td>Full live chain with runtime-default seccomp, non-root policy and verified egress restrictions. Retain admission and job cleanup receipts. A role whose adapter has no qualified path remains an explicit gap.</td></tr>
+          <tr><td>Optional Owner-approved A profile</td><td>Same review image under the approved service-specific profile, with exact engine and OS versions recorded. Exercise rootless or cluster placement only where the profile is allowed.</td><td>Retain profile digest and successful containment and namespace probes. This evidence qualifies that profile and target.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Persist the scenario manifest, product and CLI versions, image digests, effective security probes, per-step requested and effective routes, capability holds, attempt and fence identifiers, verdict and image receipts, integration receipt, remote Git observation and cleanup result. Redact secrets and payloads outside the fixture requirement. The deterministic companion runs in routine verification. Each supported container target requires a live Codex result in candidate verification. This Dossier specifies those checks and records the scratch sandbox diagnostic. Live model, image and integration outcomes remain to be produced by the implementation slices.</p>
+  </section>
+
+  <section id="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+    <dl>
+      <dt id="co-d1"><strong>CO-D1. Review isolation</strong></dt>
+      <dd>Recommend B for shipped containers, native read-only sandbox on proven native review roles, and C if the pinned client fails the authentication and tool separation proof. A remains a site-specific Owner option. The working decision on existing KORI security settings is to retain the current settings through product qualification, then approve a named image and boundary separately.</dd>
+      <dd><p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the k3s execution platform decision (AGT-W3479) and the Codex-only decision (AGT-4729): option B, a per-attempt review Job under a gVisor or Kata RuntimeClass with a separate authenticated transport; C only if the pinned client fails the separation proof; A is not pursued.</p></dd>
+      <dt id="co-d2"><strong>CO-D2. Default provider and capability hold</strong></dt>
+      <dd>Recommend verified installation provider defaults with same-Codex placement first, equivalent Codex routes next, then a typed hold and bounded escalation. An explicit existing hard pin keeps its priority and requires authorized change if unsatisfiable.</dd>
+      <dd><p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Codex-only decision (AGT-4729) and the any-host decision of 28.11.: option B, verified installation providers, capability-aware routing and a typed hold.</p></dd>
+      <dt id="co-d3"><strong>CO-D3. Advisory and background transport</strong></dt>
+      <dd>Recommend login-backed one-shots through the existing worker admission for advice, summaries and personas. Leave existing service-key adapters available by explicit configuration. Carry validated output, prompt bounds and model ledger attribution across the transport.</dd>
+      <dd><p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Codex-only decision (AGT-4729): option B, admission-backed native Codex jobs; service API adapters stay optional.</p></dd>
+      <dt id="co-d4"><strong>CO-D4. Release proof</strong></dt>
+      <dd>Recommend a deterministic routine fixture and live Codex-only candidate evidence for every supported image and runtime combination above. Keep billable verification isolated and bounded. Record a skipped live target as unverified with the missing prerequisite.</dd>
+      <dd><p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Codex-only decision (AGT-4729): option B, deterministic coverage plus a live Codex-only run per supported target, now the k3s profile.</p></dd>
+    </dl>
+  </section>
+
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>The Workbench descriptor defines the promotable slices, their acceptance scope and dependency order. Containment qualification and worker admission precede rollout. Integration proof depends on the review boundary, routing defaults and auxiliary callers. Existing-host changes follow the Owner decision for the named deployment. <a href="workbench.json">Implementation tasks</a></p>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+  <!-- agent-studio:implementation-section:end -->
+</main>
+</body>
+</html>

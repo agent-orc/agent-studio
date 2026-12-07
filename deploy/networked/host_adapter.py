@@ -284,11 +284,35 @@ def main():
                 filename = f"/tmp/networked-{fields[1]}.tar.gz"
                 copy_release(host, fields[0], fields[1], filename)
                 fields = [filename, *fields]
+            elif action == "runtime_catalog":
+                # AGT-4758: the Studio host converts both release archives into catalog archives.
+                if len(fields) != 5:
+                    raise AdapterError("runtime catalog needs its spec and both release archives")
+                spec, runner, runner_sha, gate, gate_sha = fields
+                staged = []
+                for path, archive_digest in ((runner, runner_sha), (gate, gate_sha)):
+                    if not hex_value(archive_digest, 64):
+                        raise AdapterError("runtime catalog needs pinned release archives")
+                    filename = f"/tmp/networked-{archive_digest}.tar.gz"
+                    copy_release(host, path, archive_digest, filename)
+                    staged += [filename, archive_digest]
+                fields = [spec, *staged]
             elif action == "gate_verify":
                 if len(fields) != 2:
                     raise AdapterError("gate verify needs release digest and commit")
                 fields = [f"/tmp/networked-{fields[0]}.tar.gz", fields[0], fields[1]]
-            result = remote(config, host, action, fields)
+            if action == "worker_roll":
+                payload, archive = fields
+                rollout = json.loads(payload)
+                result = remote(config, host, action, [payload])
+                if result.get("phase") == "needs-artifact":
+                    owner, archive_digest = rollout["owner"], rollout["agentHostSha256"]
+                    if not hex_value(owner, 32) or not hex_value(archive_digest, 64):
+                        raise AdapterError("invalid worker rollout archive staging identity")
+                    copy_release(host, archive, archive_digest, f"/tmp/networked-{owner}-{archive_digest}.tar.gz")
+                    result = remote(config, host, action, [payload])
+            else:
+                result = remote(config, host, action, fields)
         print(json.dumps(result, separators=(",", ":")))
     except (AdapterError, DeployError, OSError, ValueError, KeyError, IndexError, TypeError, subprocess.CalledProcessError) as error:
         print(f"host-adapter: {error}", file=sys.stderr)

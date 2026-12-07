@@ -360,6 +360,19 @@ public partial class ProjectSettingsService
         }
     }
 
+    /// <summary>AGT-4784: sets or clears (null) the project's human commit co-author.</summary>
+    public void SetCommitCoAuthor(string projectName, AgentStudio.TaskServer.Contracts.CommitCoAuthor? coAuthor)
+    {
+        EnsureLoaded();
+        lock (_lock)
+        {
+            var key = ResolveAliasLocked(projectName);
+            var current = _cache.TryGetValue(key, out var value) ? value : new ProjectSettings();
+            _cache[key] = current with { CommitCoAuthor = AgentStudio.TaskServer.Contracts.CommitCoAuthor.Normalize(coAuthor) };
+            Persist();
+        }
+    }
+
     /// <summary>
     /// AGT-3011: pause or resume one operator sweep for one project. The sweep
     /// id is validated by the calling boundary; resuming a sweep that is not
@@ -1007,6 +1020,7 @@ public partial class ProjectSettingsService
             InstallCmd = string.IsNullOrWhiteSpace(profile.InstallCmd) ? null : profile.InstallCmd.Trim(),
             BuildCmds = Clean(profile.BuildCmds),
             TestCmds = Clean(profile.TestCmds),
+            Stages = profile.Stages is { Count: > 0 } ? profile.Stages : null,
             Lockfiles = Clean(profile.Lockfiles),
             InstallCoveredByLockfiles = profile.InstallCoveredByLockfiles,
             PreserveGlobs = Clean(profile.PreserveGlobs),

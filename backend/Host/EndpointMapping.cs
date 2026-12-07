@@ -83,6 +83,7 @@ public static class EndpointMapping
         app.MapOperatorEndpoints();
         app.MapOperatorCapacityEndpoints();
         app.MapCodingCapacityEndpoints();
+        app.MapClaimDecisionEndpoints();
         app.MapOperatorBackupEndpoints();
         app.MapOperatorLogEndpoints();
         app.MapOperatorAdmission();
@@ -152,6 +153,7 @@ public static class EndpointMapping
         app.MapPipelineHealthEndpoints();
         app.MapGateEconomicsEndpoints();
         app.MapPostMergeRunEndpoints();
+        app.MapPostMergeStopEndpoints();
         app.MapTestQuarantineEndpoints();
         AgentStudio.Personas.LineGuardianEndpoints.MapLineGuardianEndpoints(app);
         app.MapOperatorSweepEndpoints();
@@ -190,6 +192,7 @@ public static class EndpointMapping
         app.MapSupervisorEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapDiagnosticsEndpoints();
         app.MapApiStallEndpoints();
+        app.MapApiMemoryEndpoints();
         app.MapCpuSampleEndpoints();
         if (SecurityProfiles.IsLocal(app.Configuration)) app.MapInternalProbeEndpoints();
         app.MapTitleGenerationEndpoints();

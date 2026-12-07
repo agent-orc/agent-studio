@@ -237,8 +237,12 @@
           partial work is not thrown away.</li>
     </ol>
     <p>For a sleeping runner host, resume is admitted only by a fresh fenced Task Server confirmation. The persisted stop-before deadline also gates result replay; a wake after that deadline stops the worker generation before another offline retry. A restarted Windows workstation kills the proven expired worker tree by persisted PID and start time. This is a synthetic sleep contract, not an observed incident. See the <a href="../operations/setup/workstation-runner-host.md">workstation runner-host runbook</a>.</p>
+    <p>A detached Linux review records its command cgroup hierarchy before launch. Recovery releases
+      the prior worker and removes its owned command hierarchy before spending a relaunch attempt.
+      A failed removal retains the slot for reconciliation. Planned handoff keeps the active hierarchy
+      available to the adopted worker.</p>
 
-    <p>A claimed work container has a durable launch handle before start. A replacement coding or review daemon renews the exact lease, fence and authority epoch before it observes the existing container or publishes its result. An interrupted launch settles through the role's lost-attempt path. Authority loss ends that generation and leaves any already-spooled result in local custody. A drain closes claim admission while active attempts renew through reporting and cleanup.</p>
+    <p>A claimed work container has a durable launch handle before start. A replacement coding or review daemon renews the exact lease, fence and authority epoch before it observes the existing container or publishes its result. An interrupted launch settles through the role's lost-attempt path. Authority loss ends that generation and leaves any already-spooled result in local custody. A drain closes claim admission while active attempts renew through reporting and cleanup. The networked deploy can admit a compatible worker generation after a standby acknowledgement and retire the previous slot after its final role acknowledgement.</p>
 
     <h3>The four-terminal model</h3>
     <p>Every post-run path ends in exactly one of four owned terminals. Two transient states feed them:</p>
@@ -400,6 +404,20 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4749-held-publication-handoff">
+          <td>2026-12-06</td>
+          <td><code>AGT-4749</code><br><span class="small">held-publication-handoff</span></td>
+          <td>No CLI crashed. The detached develop integration gate of AGT-4732 finished green on <code>kori-gate</code> at 20:32Z. Its publication failed with <code>runtime-compatibility-unavailable</code> because <code>RuntimeCompatibility:ArtifactRoot</code> was not set (AGT-4758). The develop handoff (fence 1903) stayed reserved through an API restart. Every later merge into develop failed with a repository ref mutation hold. AGT-4725, AGT-4581, AGT-4715 and the repair card AGT-4737 escalated as <code>acceptance-integration-failed</code> until the operator released the handoff by hand at 22:46Z.</td>
+          <td>A failed push after a green gate kept the handoff and left the merge on the lane. Every 15 seconds the push backstop recovered the READY verdict and replayed the publication, which failed the same way. Startup recovery found the verdict recovered and kept the handoff for that replay. A merge refused by the hold was recorded as a generic integration error.</td>
+          <td>A definite publication failure records its push status on the handoff, rolls the unpublished merge back and releases the handoff through <code>RefMutationLeaseService</code>; the card shows <code>integration-push-blocked</code> with the status. Recovery never replays a handoff with a recorded failure or three replays, and settles it as an interrupted gate. A refused merge is a replayable <code>gate-interrupted</code> fault that names the handoff. A detached worker lost with its gate host also ends at the next probe. Regression fixtures publish a runtime asset change without compatibility evidence, live and across a restart, and reach a released handoff and a merge that enters.</td>
+        </tr>
+        <tr id="case-agt-4215-review-command-cgroup-ownership">
+          <td>2026-12-06</td>
+          <td><code>AGT-4215</code><br><span class="small">review-command-cgroup-ownership</span></td>
+          <td>The AGT-4088 source audit traced a detached review worker crash that could strand a reparented command helper with a working directory outside the review workspace.</td>
+          <td>Random command cgroup siblings could only be identified by the worker that created them.</td>
+          <td>The modeled recovery keeps the slot when an owned leaf cannot be removed and permits relaunch after teardown. The audit observed no production crash or terminal outcome for this path.</td>
+        </tr>
         <tr id="case-agt-4652-review-checkout-host-exclusion">
           <td>2026-11-30</td>
           <td><code>AGT-4652</code><br><span class="small">review-checkout-host-exclusion</span></td>
@@ -455,6 +473,13 @@
           <td>Codex's read-only bubblewrap sandbox failed before it could read the complete Concept Dossier. The second review encountered the same namespace permission error.</td>
           <td>Both reviews settled as <code>ReviewInfra / ReviewMaterialUnavailable</code>. The card parked at 12:33 UTC and the unchanged-delivery retry returned <code>card-changed-since-park</code> after the park refreshed its result scaffold.</td>
           <td>At 13:00 UTC the operator routed concept-fit to Claude and returned the card for unchanged redelivery. AGT-4429 adds startup proof, a host-attributed checkout-read failure, and retry placement away from the failed host. Operator retry recognizes the engine's fenced park and the watchdog's post-park card state.</td>
+        </tr>
+        <tr id="case-deploy-66-integration-handoff">
+          <td>2026-11-28</td>
+          <td><code>AGT-4546</code><br><span class="small">deploy-66-integration-handoff</span></td>
+          <td>No CLI crashed. AGT-4182 entered integration 55 seconds after the lane was sampled idle. The Deploy 66 restart cut its build gate.</td>
+          <td>Startup rolled the unchecked candidate back. A rerun integrated the same reviewed delivery 13 minutes and 31 seconds after the interruption was recorded.</td>
+          <td>A journaled SSH gate now retains its original candidate and verdict through coordinator replacement. Publication acknowledges the exact remote result or returns a changed base to integration.</td>
         </tr>
         <tr id="case-post-merge-lint-signer-socket">
           <td>2026-11-28</td>
@@ -3849,6 +3874,13 @@
           <td>The boundary scan interpreted captured output as a new result and treated its stack as detached.</td>
           <td>The scan honors captured indentation before checking result headings. Matching proof reaches <code>ProductFailure</code>. A detached stack after the output separator still reaches <code>ReviewInfra</code>.</td>
         </tr>
+        <tr id="case-agt-4512-review-lease-expiry">
+          <td>2026-11-29</td>
+          <td><code>AGT-4512</code><br><span class="small">review-lease-expiry</span></td>
+          <td>The 72-hour inventory recorded 48 review leases that expired without a report. Eight cards had five expiries each. The evidence does not establish whether each worker crashed.</td>
+          <td>The claim queue created a successor at every expiry without checking the review infrastructure retry budget.</td>
+          <td>The authority now records an immediate first replacement, gives a second expiry the existing retry backoff when budget remains, and otherwise records an operator hold for the delivery. The stranding watchdog can park the held card in Escalated. Late reports cannot change that decision.</td>
+        </tr>
         <tr id="case-agt-4511-review-plan-reader-hold">
           <td>2026-11-29</td>
           <td><code>AGT-4511</code><br><span class="small">review-plan-reader-hold</span></td>
@@ -3974,6 +4006,20 @@
           <td>Review found that a worker stopped before staging its result could leave the container, volume and reservation held on every replay.</td>
           <td>The executor treated the export helper's confirmed absence of a staged result as a retryable launcher failure.</td>
           <td>The runner records the missing result under the exact claim before cleanup. Replay resumes cleanup and reaches the existing lost-worker release for coding or the infrastructure failure report for review.</td>
+        </tr>
+        <tr id="case-agt-4655-review-failure-stage">
+          <td>2026-12-01</td>
+          <td><code>AGT-4655</code><br><span class="small">review-failure-stage</span></td>
+          <td>No CLI started. Review found that two preparation failures followed by one hand-out failure held the attempt and reported three hand-out failures.</td>
+          <td>Changing the recorded stage carried forward the previous stage's retry count.</td>
+          <td>The counter starts again at a stage change. The third hand-out failure holds the attempt, and the card reaches <code>Escalated</code> with the hand-out cause.</td>
+        </tr>
+        <tr id="case-agt-4549-worker-generation-overlap">
+          <td>2026-12-06</td>
+          <td><code>AGT-4549</code><br><span class="small">worker-generation-overlap</span></td>
+          <td>Deploy 67 left an active review on the earlier image until 01:38:45. An engine process stop also cancelled an active orchestration stage.</td>
+          <td>The coordinator closed all configured identities before its quiet point. The engine claim loop used the process stop token for stage execution.</td>
+          <td>With an approved compatible release pair, each candidate first acknowledges standby. Its previous slot finishes admitted claims and stops after the last role acknowledgement. Capacity exhaustion leaves the previous slot admitting. A failed canary terminates with the previous slot serving.</td>
         </tr>
         <!-- append-only:drive-to-conclusion:end -->
         <tr id="case-stale-red-review-baseline">
@@ -4314,6 +4360,13 @@
           <td>Integration gate <code>493806b3</code> for AGT-4310 exceeded its 25-minute run budget during the frontend build.</td>
           <td>Overlapping workloads exhausted the gate container's memory, leaving Angular waiting after esbuild was killed.</td>
           <td>The delivery parked after one replay and kori-gate was quarantined. Verified OOM kills now trigger one memory-admitted replay and do not quarantine the host.</td>
+        </tr>
+        <tr id="case-agt-4720-stage-reader-rollout">
+          <td>2026-12-06</td>
+          <td><code>AGT-4720</code><br><span class="small">stage declaration rollout</span></td>
+          <td>AGT-4714 follow-up runs failed in repository preparation. The deployed reader reported <code>unknown-field</code> for <code>stages</code> before the CLI launched.</td>
+          <td>The candidate added project data before the reader was deployed to the execution hosts.</td>
+          <td>The platform delivery keeps the live definition compatible and tests the declaration as a fixture. The project declaration follows the reader deployment.</td>
         </tr>
         <tr id="case-agt-4700-applying-integration-stall">
           <td>2026-12-02</td>

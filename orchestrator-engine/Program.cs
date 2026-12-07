@@ -31,6 +31,7 @@ if (args is ["--help"] or ["-h"])
           POLL_SECONDS
           LEASE_SECONDS
           HEALTH_PORT
+          ENGINE_CONTROL_DIRECTORY
           SHADOW_DECISION_CONCURRENCY
           SHADOW_DECISION_TIMEOUT_SECONDS
 
@@ -55,6 +56,7 @@ try
     var builder = Host.CreateApplicationBuilder(args);
     builder.Services.AddSingleton(options);
     builder.Services.AddSingleton<EngineTaskServerClient>();
+    builder.Services.AddSingleton<EngineAdmission>();
     builder.Services.AddSingleton<IDecisionReceiptPlane>(services =>
         services.GetRequiredService<EngineTaskServerClient>());
     builder.Services.AddSingleton(TimeProvider.System);

@@ -29,6 +29,8 @@ public static class CapabilityProtocol
     public const string Disk = "host:disk";
     public const string TaskServerConnectivity = "task-server:connectivity";
     public const string LeaseAuthority = "task-server:lease-authority";
+    // Informational evidence that this role runs under the host agent.
+    public const string HostAgentAdapter = "host-agent:adapter";
     public const string HostNetwork = "host:network";
     public const string RepositoryFileSystem = "repository:filesystem";
     public const string TaskServerAuthority = "task-server:authority";

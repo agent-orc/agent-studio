@@ -25,7 +25,10 @@ public sealed record PersonaItemDraftV1(string Kind, string Title, string Body, 
     string FingerprintKey, DateTime? DeadlineUtc = null, bool DraftCard = false,
     IReadOnlyList<string>? Options = null, string? RecommendedOption = null,
     string? DossierKey = null, string? DossierSection = null,
-    string? DraftTitle = null, string? DraftPrompt = null, string? Area = null);
+    string? DraftTitle = null, string? DraftPrompt = null, string? Area = null)
+{
+    public string? Summary { get; init; }
+}
 public sealed record PersonaItemChangeV1(DateTime AtUtc, int PreviousImportance, int Importance,
     string Reason, string OccurrenceKey, int? ManagerAdjustment = null)
 {
@@ -41,6 +44,7 @@ public sealed record PersonaItemV1(string Id, string PersonaId, string RoleId, s
     string? DraftTitle = null, string? DraftPrompt = null, string? Area = null,
     DateTime? DeferredUntilUtc = null, string? PromotedTaskKey = null)
 {
+    public string? Summary { get; init; }
     public int ActivationRevision { get; init; }
     public DateTime? FirstPublishedAtUtc { get; init; }
 }
@@ -183,6 +187,7 @@ public sealed class PersonaItemStore
                 {
                     ActivationRevision = grounds?.ActivationRevision ?? 0,
                     FirstPublishedAtUtc = now,
+                    Summary = draft.Summary,
                 };
                 items.Add(item);
             }
@@ -197,7 +202,7 @@ public sealed class PersonaItemStore
         Title = draft.Title, Body = draft.Body, Evidence = draft.Evidence,
         Impact = draft.Impact, Urgency = draft.Urgency, Confidence = confidence,
         DossierKey = draft.DossierKey, DossierSection = draft.DossierSection, DraftTitle = draft.DraftTitle,
-        DraftPrompt = draft.DraftPrompt, Area = draft.Area,
+        DraftPrompt = draft.DraftPrompt, Area = draft.Area, Summary = draft.Summary,
     };
 
     public PersonaItemV1? Find(string workspaceId, string itemId)

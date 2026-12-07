@@ -74,6 +74,10 @@
   background: var(--studio-bg-editor);
 }
 
+.create-dialog__summary-input {
+  font-family: inherit;
+}
+
 /* Shared accent focus ring (AGT-3834): the 1 px border tint alone was too
    faint to find the focused field. Text fields always match :focus-visible. */
 .field__input:focus-visible {

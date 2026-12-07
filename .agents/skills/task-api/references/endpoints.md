@@ -113,6 +113,7 @@ Create a job. Body:
   "agent": "codex",
   "cliType": "codex",
   "watchPath": "C:\\Projects\\agent-taskboard-workspace\\projects\\agent-taskboard",
+  "summary": "Optional plain-text summary for people.",
   "promptMarkdown": "..."
 }
 ```
@@ -132,6 +133,14 @@ Move a job to another lane. Body:
 ```
 
 Returns `200` (empty body). 404 if slug not found at the resolved watchPath.
+
+### `PUT /api/tasks/{jobId}/summary?watchPath=...`
+
+Send `{ "summary": "..." }` to replace the card summary. Use null or blank
+text to clear it. Both create and update accept up to 1,000 characters before
+trimming. Longer input returns HTTP 400 with `error: "summary-too-long"` and
+`field: "summary"`. The update returns `summary` and `revision` after the
+write. See the [card summary contract](../../../../docs/system/domains/tasks.md#card-summary).
 
 ### `POST /api/tasks/{jobId}/move?watchPath=...`
 

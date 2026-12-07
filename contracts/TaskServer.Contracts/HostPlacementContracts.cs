@@ -53,6 +53,7 @@ public sealed record PlacementShadowReceipt(
     long? Fence,
     long AuthorityEpoch,
     DateTime ObservedAt,
+    string? ProjectId = null,
     CodingPlacementEvidence? CodingEvaluation = null);
 
 public sealed record CodingPlacementEvidence(

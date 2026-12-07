@@ -317,6 +317,8 @@ function uniqueJobsFromGrouped(grouped: GroupedJobs): TaskInfo[] {
  * from the clicked card before its own resources load, on the full shape.
  */
 export function restoreBoardCardDefaults(job: TaskInfo): void {
+  // Older compact completed-card responses used a boolean at this key.
+  if (job.summary != null && typeof job.summary !== 'string') job.summary = null;
   const tokens = job.tokenSummary;
   if (tokens) {
     tokens.totalTokens ??= (tokens.inputTokens ?? 0) + (tokens.outputTokens ?? 0)
@@ -1013,6 +1015,19 @@ export class TaskService {
       body,
       this.withWatchPath(watchPath),
     ).pipe(this.afterMutation(jobId, watchPath, targetState));
+  }
+
+  /**
+   * AGT-4743: the Owner confirms an operator's archive request. The card's
+   * delivery is not integrated, so this is an archive override with a reason;
+   * the server refuses it to anyone without project.cards.override.
+   */
+  archiveWithOverride(jobId: string, reason: string, watchPath?: string) {
+    return this.http.post(
+      `${this.taskV1Url(jobId)}/move`,
+      { targetState: TaskState.Archive, archiveOverride: true, reason },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath, TaskState.Archive));
   }
 
   reviewContentAgainstCurrentBrief(jobId: string, watchPath?: string) {
@@ -2394,6 +2409,14 @@ export class TaskService {
   // QuotaApiService (`features/quota/services/`). Caller migration:
   // `inject(QuotaApiService)` instead of `inject(TaskService)` + the
   // method names stay identical.
+
+  setJobSummary(jobId: string, summary: string | null, watchPath?: string) {
+    return this.http.put<{ summary: string | null; revision: string }>(
+      `${this.baseUrl}/tasks/${encodeURIComponent(jobId)}/summary`,
+      { summary },
+      this.withWatchPath(watchPath),
+    ).pipe(this.afterMutation(jobId, watchPath));
+  }
 
   setJobTitle(jobId: string, title: string, watchPath?: string) {
     return this.http.put(

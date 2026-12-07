@@ -53,6 +53,11 @@ public static class BuildProfileGate
         };
     }
 
+    internal static Decision Evaluate(BuildProfile? profile, AgentStudio.Pipeline.VerifyPlan plan)
+        => plan.StageIssues.Count > 0
+            ? new(false, "stage declaration is invalid")
+            : Evaluate(profile);
+
     /// <summary>Convenience boolean for the pickup loop.</summary>
     public static bool AllowsAutoPickup(BuildProfile? profile) => Evaluate(profile).AllowsPickup;
 }
@@ -83,6 +88,8 @@ public static class BuildProfileValidationFingerprint
         var payload = profile.InstallCoveredByLockfiles
             ? JsonSerializer.Serialize(new { fields, installCoveredByLockfiles = true })
             : JsonSerializer.Serialize(fields);
+        if (profile.Stages is { Count: > 0 })
+            payload = JsonSerializer.Serialize(new { payload, stages = profile.Stages });
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(payload)))
             .ToLowerInvariant();
     }

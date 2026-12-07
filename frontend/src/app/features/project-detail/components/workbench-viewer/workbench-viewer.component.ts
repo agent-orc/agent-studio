@@ -5,11 +5,7 @@ import {
 import { HttpClient } from '@angular/common/http';
 import { ProjectDocsService } from '../../../../services/project-docs.service';
 import { JobsHubClient } from '../../../../services/jobs-hub-client.service';
-import {
-  WorkbenchDecisionResponse,
-  WorkbenchDocument,
-  DocumentWorkbenchResult,
-} from '../../../../models/project-docs.model';
+import { WorkbenchDecisionResponse, WorkbenchDocument, DocumentWorkbenchResult } from '../../../../models/project-docs.model';
 import { PendingButtonDirective } from '@studio/ui/components/async-feedback/index';
 import { StudioIconComponent } from '@studio/ui/components/studio-icon/studio-icon.component';
 import { WorkbenchViewerHeaderComponent } from '../workbench-viewer-header/workbench-viewer-header.component';
@@ -39,6 +35,7 @@ import { ConceptPromotionComponent } from '../../../../components/concept-promot
 import { ActionPanelCoordinator } from '../../../../services/action-panel-coordinator.service';
 import { NotificationService } from '@studio/ui/services/notification.service';
 import { DossierPromotionNoticeComponent } from '../dossier-promotion-notice/dossier-promotion-notice.component';
+import { DossierFrameAnchorsDirective } from './dossier-frame-anchors.directive';
 import { ThemeService } from '../../../studio-shell/services/theme.service';
 
 /**
@@ -59,7 +56,7 @@ import { ThemeService } from '../../../studio-shell/services/theme.service';
     WorkbenchDecisionPanelComponent,
     DossierCardListComponent,
     ConceptPromotionComponent,
-    DossierPromotionNoticeComponent,
+    DossierPromotionNoticeComponent, DossierFrameAnchorsDirective,
   ],
   // One open action panel per Dossier view (AGT-3875).
   providers: [ActionPanelCoordinator],

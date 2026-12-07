@@ -196,6 +196,7 @@ builder.Services.AddSingleton<OrchestratorDecisionStore>();
 builder.Services.AddSingleton<DecisionRuleVersionStore>();
 // Persona team PT-1: built-in catalogue and per-workspace activations.
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaCatalogue>(_ => new AgentStudio.Personas.PersonaCatalogue());
+builder.Services.AddSingleton<AgentStudio.Personas.SteeringScopeResolver>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaActivationStore>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaSchedulingService>();
 builder.Services.AddSingleton<AgentStudio.Personas.PersonaItemStore>();
@@ -209,6 +210,12 @@ builder.Services.AddSingleton<AgentStudio.Personas.PersonaSweepCoordinator>();
 builder.Services.AddSingleton<AgentStudio.Personas.FleetDiagnosisGrounds>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationModelWatch>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationDuties>();
+builder.Services.AddSingleton(sp => new AgentStudio.Personas.InstallationChiefOfStaff(
+    sp.GetRequiredService<AgentStudio.Personas.InstallationModelWatch>(), sp.GetRequiredService<AccessSecurityStore>(),
+    sp.GetRequiredService<AgentStudio.Personas.PersonaSchedulingService>(), sp.GetRequiredService<DecisionDeskReadModel>(),
+    sp.GetRequiredService<DecisionDeskJournal>(), sp.GetRequiredService<OperatorCoordinationStore>(),
+    sp.GetRequiredService<AgentStudio.Magazine.MagazineStore>(),
+    sp.GetRequiredService<ILogger<AgentStudio.Personas.InstallationChiefOfStaff>>()));
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationTeam>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationOperationsDuty>();
 builder.Services.AddSingleton<AgentStudio.Personas.InstallationOperationsSources>();
@@ -737,6 +744,14 @@ builder.Services.AddSingleton(sp => new AgentStudio.Pipeline.PullGateStore(
     sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<IConfiguration>(),
     sp.GetRequiredService<AgentStudio.Pipeline.GateCapacitySettings>()));
 builder.Services.AddSingleton<ProjectCycleTimeService>();
+// AGT-4740: run-time breakdowns are computed once per attempt and kept in local state.
+builder.Services.AddSingleton(sp => new AgentStudio.Projects.RunTimeStore(
+    AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(
+        builder.Environment.ContentRootPath, builder.Configuration["TaskRepository"], "run-time")));
+builder.Services.AddSingleton<AgentStudio.Pipeline.PipelineStepRecordedRelay>();
+builder.Services.AddSingleton<AgentStudio.Projects.RunTimeRecorder>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>());
+builder.Services.AddSingleton<AgentStudio.Projects.ProjectRunTimeService>();
 builder.Services.AddSingleton<ProjectVisualEvidenceService>();
 builder.Services.AddSingleton<ProjectGraphDiscoveryService>();
 // T2b (ASS-1740): the single per-task read layer. Loads all raw sources
@@ -781,8 +796,11 @@ builder.Services.AddSingleton<AutoReviewPostProcessingQueue>();
 builder.Services.AddSingleton<IAutoReviewPostProcessingQueue>(sp =>
     sp.GetRequiredService<AutoReviewPostProcessingQueue>());
 builder.Services.AddSingleton<RemoteReviewEvidenceProjectionQueue>();
+// AGT-4740: the run-time report records each accepted review next to its evidence projection.
 builder.Services.AddSingleton<IRemoteReviewEvidenceProjectionQueue>(sp =>
-    sp.GetRequiredService<RemoteReviewEvidenceProjectionQueue>());
+    new AgentStudio.Projects.RunTimeReviewQueue(
+        sp.GetRequiredService<RemoteReviewEvidenceProjectionQueue>(),
+        sp.GetRequiredService<AgentStudio.Projects.RunTimeRecorder>()));
 builder.Services.AddSingleton<TaskProvenanceService>();
 builder.Services.AddSingleton<BoardMergeStatusService>();
 builder.Services.AddSingleton<ProjectGitGraphService>();
@@ -937,6 +955,9 @@ builder.Services.AddHostedService<TaskIndexCacheDiagnosticsService>();
 builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensus>();
 builder.Services.AddSingleton<AgentStudio.Diagnostics.MemoryFootprintCensusService>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.MemoryFootprintCensusService>());
+// AGT-4744: warns at 70 % of the API's memory limit, before an OutOfMemoryException.
+builder.Services.AddSingleton<AgentStudio.Diagnostics.ApiMemoryMonitor>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<AgentStudio.Diagnostics.ApiMemoryMonitor>());
 // Board card enrichment shared by the board routes and the persisted board
 // (Git facts S5): the persister writes the slim cards of each published
 // generation to board-summaries.db, and a cold board read answers from them
@@ -1063,6 +1084,7 @@ builder.Services.AddSingleton<ReviewClaimUnclaimableLog>();
 builder.Services.AddSingleton<ReviewQueueEvidence>();
 builder.Services.AddSingleton<AgentStudio.Watcher.QueueEvidenceProjection>();
 builder.Services.AddSingleton<RemoteDispatchRejectionStore>();
+builder.Services.AddSingleton<RemoteClaimDecisionLog>();
 builder.Services.AddSingleton<RemoteQueueStarvationWatchdog>();
 builder.Services.AddSingleton<AutoReviewQueueStagnationWatchdog>();
 builder.Services.AddSingleton<ReviewClaimStallRecovery>();
@@ -1508,6 +1530,8 @@ builder.Services.AddSingleton<IAiOperatorEffect, IntakeRoutingEffect>();
 if (!publicDemoExecutionProfile)
     builder.Services.AddHostedService<IntakeHostedService>();
 builder.Services.AddSingleton<AgentStudio.Pipeline.StudioRuntimeReaders>();
+if (!publicDemoExecutionProfile)
+    builder.Services.AddHostedService<AgentStudio.Pipeline.RuntimeCompatibilityStartupCheck>();
 builder.Services.AddSingleton(sp => new RuntimeAssetPublication(
     builder.Configuration["RuntimeCompatibility:ArtifactRoot"],
     AgentStudio.Pipeline.BatchGateStorageRoot.ForInstance(builder.Environment.ContentRootPath,
@@ -1756,8 +1780,10 @@ builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorPro
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorGateHostFactSource(
     sp.GetRequiredService<AgentStudio.Pipeline.GateHostOutageMonitor>(),
     sp.GetRequiredService<AgentStudio.Pipeline.BatchGateStore>()));
+builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorIntegrationConflictHoldFactSource>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorReviewHostDriftFactSource>();
 builder.Services.AddSingleton<IOperatorDecisionFactSource, OperatorHostDiskFactSource>();
+builder.Services.AddSingleton<IOperatorDecisionFactSource, AgentStudio.Tasks.ArchiveRequestFactSource>();
 builder.Services.AddSingleton<OperatorPressureReader>();
 // Resolved per read: the deploy fact titles a job by the Deploy area's names (AGT-3987).
 builder.Services.AddSingleton<IOperatorDecisionFactSource>(sp => new OperatorDeployFactSource(
@@ -1883,6 +1909,7 @@ builder.Services.AddSingleton<PromptEnrichmentService>();
 builder.Services.AddSingleton<ManagedRepositoryMutationService>();
 builder.Services.AddSingleton<WorkbenchCatalogueService>();
 builder.Services.AddSingleton<DossierCardsService>();
+builder.Services.AddSingleton<DossierItemReferenceService>();
 builder.Services.AddSingleton<DossierMaintenanceService>();
 builder.Services.AddSingleton<WorkbenchChangeNotifier>();
 builder.Services.AddSingleton<IWorkbenchSpawnedCardCleanup, WorkbenchSpawnedCardCleanup>();

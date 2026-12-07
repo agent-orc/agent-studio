@@ -3,6 +3,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 
+using AgentStudio.Pipeline;
 using AgentStudio.Runner;
 using AgentStudio.Tasks;
 
@@ -425,6 +426,45 @@ public sealed class BoardConditionalReadTests : IClassFixture<BoardConditionalRe
         Assert.NotEqual(after.ETag, scheduled.ETag);
         Assert.Contains("retry-scheduled", scheduled.Body, StringComparison.Ordinal);
         Assert.Contains("Automatic retry 1 of 2", scheduled.Body, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task IntegrationHoldChange_AnswersTwoHundredUnderANewTag()
+    {
+        const string id = "held-delivery";
+        Seed(id, "Held delivery", TaskStates.AutoReview);
+        using var client = CreateClient();
+        var board = _host.Services.GetRequiredService<DeliveryIntegrationQueueBoard>();
+        var since = DateTimeOffset.UnixEpoch;
+        var hold = new ObservedConflictHold("reserving-card", "develop", since, null, ["shared.cs"])
+        {
+            CardKey = "AGT-4099",
+            HeldSinceUtc = since,
+        };
+        try
+        {
+            var row = new DeliveryIntegrationQueueRow(id, DeliveryIntegrationQueueBoard.Waiting, since);
+            board.Publish(ProjectName, [row]);
+            await WaitForBoardQuiescenceAsync(_host.Services);
+            await WaitForSettledValidatorAsync(client, "/api/tasks/grouped");
+            var before = await GetAsync(client, "/api/tasks/grouped");
+
+            board.Publish(ProjectName, [row with { Holds = [hold] }]);
+            var held = await GetAsync(client, "/api/tasks/grouped", before.ETag);
+            Assert.Equal(HttpStatusCode.OK, held.Status);
+            Assert.NotEqual(before.ETag, held.ETag);
+            Assert.Contains("held by the conflict recovery of AGT-4099 for shared.cs", held.Body, StringComparison.Ordinal);
+
+            board.Publish(ProjectName, [row with { Holds = [hold with { ConflictPaths = ["other.cs"] }] }]);
+            var changed = await GetAsync(client, "/api/tasks/grouped", held.ETag);
+            Assert.Equal(HttpStatusCode.OK, changed.Status);
+            Assert.NotEqual(held.ETag, changed.ETag);
+            Assert.Contains("held by the conflict recovery of AGT-4099 for other.cs", changed.Body, StringComparison.Ordinal);
+        }
+        finally
+        {
+            board.Clear(ProjectName);
+        }
     }
 
     [Fact]

@@ -245,17 +245,20 @@ internal sealed class ReviewSlotReconciler
                         process.Reason));
                     break;
                 case ReviewSlotRecoveryAction.PurgeInvalidAuthority:
-                    await MarkCleanedAndDeleteAsync(slot, reason, shutdown);
-                    purged++;
+                    if (await MarkCleanedAndDeleteAsync(slot, reason, shutdown)) purged++;
+                    else deferred++;
                     break;
                 case ReviewSlotRecoveryAction.PurgeAged:
-                    await MarkCleanedAndDeleteAsync(
+                    if (await MarkCleanedAndDeleteAsync(
                         slot,
                         $"record age {Math.Max(0, dormantAge.TotalHours):0.0}h exceeded " +
                         $"the {MaximumDormantAge.TotalHours:0}h dormant limit",
-                        shutdown);
-                    purged++;
-                    agedPurged++;
+                        shutdown))
+                    {
+                        purged++;
+                        agedPurged++;
+                    }
+                    else deferred++;
                     break;
                 case ReviewSlotRecoveryAction.Defer:
                     deferred++;
@@ -292,14 +295,14 @@ internal sealed class ReviewSlotReconciler
         return slot with { AdoptionFailure = reason };
     }
 
-    private async Task MarkCleanedAndDeleteAsync(PersistedReviewSlot slot, string reason, CancellationToken ct)
+    private async Task<bool> MarkCleanedAndDeleteAsync(PersistedReviewSlot slot, string reason, CancellationToken ct)
     {
         if (WorkContainerResultSpool.For(slot).IsPending)
             await WorkContainerExecutor.RecoverPendingResultAsync(
                 Path.GetDirectoryName(_state.Root)!, WorkResultOwner.From(slot),
                 slot.Claim.Subject!.ExpectedResultSha, ct, abandon: true);
-        if (slot.Claim.PhysicalGrant is { } grant)
-            WorkerCgroup.ReleasePhysical(slot.WorkerDirectory, grant, _log);
+        if (!WorkerCgroup.TryReleaseReviewFor(slot.WorkerDirectory, slot.Claim.PhysicalGrant, _log, out _))
+            return false;
         try
         {
             slot = _state.Save(slot with
@@ -318,6 +321,7 @@ internal sealed class ReviewSlotReconciler
         {
             _state.Delete(slot);
         }
+        return true;
     }
 
     private static ReviewProcessObservation ObserveProcess(PersistedReviewSlot slot)

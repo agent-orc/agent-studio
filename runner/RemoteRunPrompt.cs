@@ -110,7 +110,8 @@ public static class RemoteRunPrompt
         string taskPrompt,
         string? modeFraming,
         string? resultsDirectory = null,
-        ArtifactTransferLimitsResponse? artifactLimits = null)
+        ArtifactTransferLimitsResponse? artifactLimits = null,
+        string? summary = null)
     {
         ArgumentNullException.ThrowIfNull(taskPrompt);
         var framingBlock = string.IsNullOrWhiteSpace(modeFraming)
@@ -130,7 +131,8 @@ public static class RemoteRunPrompt
                     + "Playwright traces and videos are not kept unless the task explicitly asks for them; "
                     + "do not copy node_modules or bin/obj output into results.")
               + PromptText.NewLine + PromptText.NewLine;
-        return taskPrompt.TrimEnd() + PromptText.NewLine + PromptText.NewLine
+        return AgentStudio.TaskServer.Contracts.TaskSummaryText.PrependToLaunch(taskPrompt.TrimEnd(), summary)
+            + PromptText.NewLine + PromptText.NewLine
             + "---" + PromptText.NewLine + PromptText.NewLine
             + framingBlock
             + resultsBlock

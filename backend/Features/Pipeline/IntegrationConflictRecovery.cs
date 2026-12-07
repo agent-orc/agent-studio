@@ -1,4 +1,6 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
+using AgentStudio.Git;
 using AgentStudio.OrchestrationDecisions;
 using AgentStudio.Runner;
 
@@ -7,20 +9,23 @@ namespace AgentStudio.Pipeline;
 /// <summary>Durable collision receipt, retained when the card moves or the coordinator restarts.</summary>
 internal sealed record IntegrationConflictReceipt(
     string DeliverySha, string Target, DateTimeOffset OriginalDeliveredAtUtc,
-    MergeIntoIntegrationResult Result, bool RecoveryQueued = false, IReadOnlyList<string>? ReservedPaths = null);
+    MergeIntoIntegrationResult Result, bool RecoveryQueued = false, IReadOnlyList<string>? ReservedPaths = null,
+    DateTimeOffset? ReservedAtUtc = null);
 
 internal sealed record ObservedConflictHold(string Holder, string Target, DateTimeOffset SinceUtc,
     string? ReceiptDeliverySha, IReadOnlyList<string> OverlappingPaths)
 {
     internal DateTimeOffset HeldSinceUtc { get; init; }
+    internal string CardKey { get; init; } = Holder;
+    internal IReadOnlyList<string> ConflictPaths { get; init; } = OverlappingPaths;
 
     internal const int ReservationLimit = 8;
     internal const int FileLimit = 20;
 }
 
 /// <summary>
-/// Collects Git and task facts for the conflict policy. This receipt has no TTL:
-/// a review id, explicit retry or unrelated target commit cannot erase a collision.
+/// Collects Git and task facts for the conflict policy. The collision receipt
+/// survives the reservation deadline and still governs retries of the delivery.
 /// </summary>
 public sealed class IntegrationConflictRecovery
 {
@@ -34,6 +39,10 @@ public sealed class IntegrationConflictRecovery
     private readonly TaskScannerService? _scanner;
 
     private readonly TimelineLog? _timeline;
+    private readonly TimeProvider _time;
+    private readonly Func<RemoteDeliveryIntegrationRequest, string, bool> _isRegistered;
+    private readonly Serilog.ILogger? _logger;
+    private readonly ConcurrentDictionary<string, ProjectObservations> _observations = new(StringComparer.OrdinalIgnoreCase);
 
     public IntegrationConflictRecovery(GitService git, TaskScannerService scanner, TimelineLog timeline)
         : this(request => git.GetBranchTip(Repository(git, request), git.IntegrationBaseRef(Repository(git, request), request.IntegrationBranch)),
@@ -41,7 +50,8 @@ public sealed class IntegrationConflictRecovery
                 git.GetBranchTip(Repository(git, request), git.IntegrationBaseRef(Repository(git, request), request.IntegrationBranch)), paths),
             request => git.DeliveryChangedPaths(Repository(git, request), Sha(request), request.IntegrationBranch),
             request => string.IsNullOrWhiteSpace(request.WatchPath) ? []
-                : scanner.ScanAutomationJobsWithArchive(request.WatchPath), timeline)
+                : scanner.ScanAutomationJobsWithArchive(request.WatchPath), timeline,
+            isRegistered: (request, path) => AppendOnlyRegistry.Find(Repository(git, request), path) is not null)
     {
         _ownership = new IntegrationConflictOwnership(scanner);
         _scanner = scanner;
@@ -54,8 +64,15 @@ public sealed class IntegrationConflictRecovery
         Func<RemoteDeliveryIntegrationRequest, string?> tip,
         Func<RemoteDeliveryIntegrationRequest, string, IReadOnlyList<string>, bool> touches,
         Func<RemoteDeliveryIntegrationRequest, IReadOnlyList<string>?> paths,
-        Func<RemoteDeliveryIntegrationRequest, IReadOnlyList<TaskInfo>> cards, TimelineLog? timeline = null)
-        => (_tip, _touches, _paths, _cards, _timeline) = (tip, touches, paths, cards, timeline);
+        Func<RemoteDeliveryIntegrationRequest, IReadOnlyList<TaskInfo>> cards, TimelineLog? timeline = null,
+        TimeProvider? time = null, Func<RemoteDeliveryIntegrationRequest, string, bool>? isRegistered = null,
+        Serilog.ILogger? logger = null)
+    {
+        (_tip, _touches, _paths, _cards, _timeline) = (tip, touches, paths, cards, timeline);
+        _time = time ?? TimeProvider.System;
+        _isRegistered = isRegistered ?? ((_, _) => false);
+        _logger = logger;
+    }
 
     private static string Sha(RemoteDeliveryIntegrationRequest request)
         => request.ReviewedResultSha ?? ReviewSubjectStore.Read(request.JobFolderPath)?.ResultSha ?? string.Empty;
@@ -133,6 +150,7 @@ public sealed class IntegrationConflictRecovery
             // A hold or infrastructure error retains priority. A landed result releases it.
             if (result.Outcome.IsSuccessfulIntegration())
             {
+                CloseObservedReservations(request, _time.GetUtcNow());
                 try
                 {
                     File.Delete(Path.Combine(request.JobFolderPath, FileName));
@@ -161,21 +179,30 @@ public sealed class IntegrationConflictRecovery
         var paths = previous is { RecoveryQueued: true } && previous.Target == request.IntegrationBranch
             ? (previous.ReservedPaths ?? previous.Result.ConflictedFiles).Concat(result.ConflictedFiles)
                 .Distinct(StringComparer.Ordinal).ToArray() : result.ConflictedFiles;
-        return new(sha, request.IntegrationBranch, at, result, ReservedPaths: paths);
+        return new(sha, request.IntegrationBranch, at, result, ReservedPaths: paths,
+            ReservedAtUtc: previous?.Target == request.IntegrationBranch ? previous.ReservedAtUtc : null);
     }
 
-    internal static string? PrepareQueued(RemoteDeliveryIntegrationRequest request, string sha, MergeIntoIntegrationResult result)
+    internal static string? PrepareQueued(RemoteDeliveryIntegrationRequest request, string sha,
+        MergeIntoIntegrationResult result, DateTimeOffset? now = null)
     {
         var previous = Read(request.JobFolderPath);
         var receipt = previous is not null && previous.DeliverySha == sha && previous.Target == request.IntegrationBranch
             ? previous : ConflictReceipt(request, sha, result, previous);
-        return Write(request.JobFolderPath, receipt with { RecoveryQueued = true });
+        return Write(request.JobFolderPath, QueueReceipt(receipt, now ?? DateTimeOffset.UtcNow));
     }
 
     internal static void MarkQueued(string folder)
     {
-        if (Read(folder) is { } receipt) Write(folder, receipt with { RecoveryQueued = true });
+        if (Read(folder) is { } receipt) Write(folder, QueueReceipt(receipt, DateTimeOffset.UtcNow));
     }
+
+    private static IntegrationConflictReceipt QueueReceipt(IntegrationConflictReceipt receipt, DateTimeOffset now)
+        => receipt with
+        {
+            RecoveryQueued = true,
+            ReservedAtUtc = receipt.ReservedAtUtc ?? (receipt.RecoveryQueued ? receipt.OriginalDeliveredAtUtc : now),
+        };
 
     /// <param name="tier">
     /// AGT-4656: the queue tier of a request, given whether it holds a conflict-recovery reservation on
@@ -185,37 +212,161 @@ public sealed class IntegrationConflictRecovery
         Action<RemoteDeliveryIntegrationRequest, IReadOnlyList<ObservedConflictHold>>? observe = null,
         Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null,
         IReadOnlyList<RemoteDeliveryIntegrationRequest>? active = null,
-        Func<TaskInfo, string, bool>? recover = null)
+        Func<TaskInfo, string, bool>? recover = null,
+        Action<IReadOnlyList<IntegrationConflictReservationStatus>>? observeReservations = null)
     {
-        if (queue.Count == 0) return [];
-        var reservations = Reservations(queue[0], active ?? queue, recover, out var recovered);
+        var sample = queue.FirstOrDefault() ?? (observeReservations is null ? null : active?.FirstOrDefault());
+        if (sample is null) return [];
+        var now = _time.GetUtcNow();
+        var cards = _cards(sample);
+        var known = Reservations(sample, cards, active ?? queue, queue.Count == 0 ? null : recover, out var recovered);
         // Re-select from a fresh queue snapshot after admitting missing owners.
         if (recovered) return [];
-        if (reservations.Count == 0) return ByTier(queue, reservations, tier);
-        return ByTier(queue.Where(request =>
+        var reservations = known.Where(reservation => reservation.IsActive(now)).ToArray();
+        observeReservations?.Invoke(reservations.Select(reservation => new IntegrationConflictReservationStatus(
+            reservation.Card, CardKey(cards, reservation.Card), reservation.Target, reservation.DeliveredAtUtc,
+            reservation.Paths, [])).ToArray());
+        var trackHolds = observeReservations is not null;
+        var holds = new List<(RemoteDeliveryIntegrationRequest Request, IntegrationRecoveryReservation Reservation)>();
+        var eligible = ByTier(queue.Where(request =>
             {
                 var order = MonolithTransitionAdapter.IntegrationConflictOrder(request.JobId,
                     request.IntegrationBranch, request.DeliveredAtUtc, reservations);
                 var possible = MonolithTransitionAdapter.IntegrationConflictBlockers(request.JobId,
-                    request.IntegrationBranch, order, null, reservations).ToArray();
+                    request.IntegrationBranch, order, now, null, reservations).ToArray();
                 if (possible.Length == 0) return true;
                 var paths = _paths(request);
                 var blockers = MonolithTransitionAdapter.IntegrationConflictBlockers(request.JobId,
-                    request.IntegrationBranch, order, paths, possible).ToArray();
+                    request.IntegrationBranch, order, now, paths, possible).ToArray();
                 if (observe is not null && blockers.Length > 0)
-                    observe(request, blockers.Select(reservation => new ObservedConflictHold(reservation.Card,
-                        reservation.Target, reservation.DeliveredAtUtc, reservation.ReceiptDeliverySha,
-                        paths is null ? [] : reservation.Paths.Intersect(paths, StringComparer.Ordinal)
-                            .Take(ObservedConflictHold.FileLimit + 1).ToArray())).ToArray());
+                    observe(request, blockers.Select(reservation => ObserveHold(reservation, cards, paths)).ToArray());
+                if (trackHolds)
+                    holds.AddRange(blockers.Select(reservation => (request, reservation)));
                 return blockers.Length == 0;
             }), reservations, tier);
+        if (trackHolds) ObserveReservations(sample.Project, cards, reservations, holds, now);
+        return eligible;
     }
 
     internal IReadOnlyList<RemoteDeliveryIntegrationRequest> Order(IReadOnlyList<RemoteDeliveryIntegrationRequest> queue,
         Func<RemoteDeliveryIntegrationRequest, bool, IntegrationQueuePlacement>? tier = null)
     {
         if (queue.Count == 0) return [];
-        return ByTier(queue, Reservations(queue[0], queue, null, out _), tier);
+        var now = _time.GetUtcNow();
+        return ByTier(queue, Reservations(queue[0], _cards(queue[0]), queue, null, out _)
+            .Where(reservation => reservation.IsActive(now)).ToArray(), tier);
+    }
+
+    private static ObservedConflictHold ObserveHold(IntegrationRecoveryReservation reservation,
+        IReadOnlyList<TaskInfo> cards, IReadOnlyList<string>? changedPaths)
+    {
+        var files = (changedPaths is null ? reservation.Paths.Distinct(StringComparer.Ordinal)
+            : reservation.Paths.Intersect(changedPaths, StringComparer.Ordinal)).ToArray();
+        return new(reservation.Card, reservation.Target, reservation.DeliveredAtUtc, reservation.ReceiptDeliverySha,
+            changedPaths is null ? [] : files.Take(ObservedConflictHold.FileLimit + 1).ToArray())
+        {
+            CardKey = CardKey(cards, reservation.Card),
+            ConflictPaths = files,
+        };
+    }
+
+    private static string CardKey(IReadOnlyList<TaskInfo> cards, string id)
+    {
+        var card = cards.First(item => item.Id == id);
+        return !string.IsNullOrWhiteSpace(card.Key) ? card.Key
+            : !string.IsNullOrWhiteSpace(card.TaskKey) ? card.TaskKey : id;
+    }
+
+    private readonly record struct ReservationKey(string Card, string Target, DateTimeOffset StartedAtUtc)
+    {
+        internal static ReservationKey From(IntegrationRecoveryReservation reservation)
+            => new(reservation.Card, reservation.Target, reservation.StartedAtUtc);
+    }
+
+    private sealed class ReservationObservation(string cardKey)
+    {
+        internal string CardKey { get; } = cardKey;
+        internal IReadOnlyList<string> Paths { get; set; } = [];
+        internal HashSet<(string Card, string? Sha)> Deliveries { get; } = [];
+        internal Dictionary<(string Card, string? Sha), DateTimeOffset> HeldSince { get; set; } = new();
+        internal TimeSpan LongestHold { get; private set; }
+
+        internal void MeasureThrough(DateTimeOffset now)
+        {
+            foreach (var since in HeldSince.Values)
+                if (now - since > LongestHold) LongestHold = now - since;
+        }
+    }
+
+    private sealed class ProjectObservations
+    {
+        internal DateTimeOffset ObservedAtUtc { get; set; }
+        internal Dictionary<ReservationKey, ReservationObservation> Reservations { get; } = new();
+    }
+
+    private void ObserveReservations(string project, IReadOnlyList<TaskInfo> cards,
+        IReadOnlyList<IntegrationRecoveryReservation> reservations,
+        List<(RemoteDeliveryIntegrationRequest Request, IntegrationRecoveryReservation Reservation)> holds,
+        DateTimeOffset now)
+    {
+        var observations = _observations.GetOrAdd(project, _ => new());
+        var current = reservations.ToDictionary(ReservationKey.From);
+        var byReservation = holds.ToLookup(item => ReservationKey.From(item.Reservation), item => item.Request);
+        lock (observations)
+        {
+            if (now < observations.ObservedAtUtc) return;
+            observations.ObservedAtUtc = now;
+            var observed = observations.Reservations;
+            foreach (var (key, snapshot) in observed)
+                snapshot.MeasureThrough(ObservationEnd(key, now));
+            foreach (var key in observed.Keys.Where(key => !current.ContainsKey(key)).ToArray())
+                CloseObservation(project, observed, key, now, "inactive");
+            foreach (var (key, reservation) in current)
+            {
+                if (!observed.TryGetValue(key, out var snapshot))
+                    observed.Add(key, snapshot = new(CardKey(cards, reservation.Card)));
+                snapshot.Paths = reservation.Paths;
+                var previous = snapshot.HeldSince;
+                snapshot.HeldSince = new();
+                foreach (var request in byReservation[key])
+                {
+                    var delivery = (request.JobId, request.ReviewedResultSha);
+                    snapshot.Deliveries.Add(delivery);
+                    snapshot.HeldSince[delivery] = previous.GetValueOrDefault(delivery, now);
+                }
+            }
+        }
+    }
+
+    private void CloseObservedReservations(RemoteDeliveryIntegrationRequest request, DateTimeOffset now)
+    {
+        if (!_observations.TryGetValue(request.Project, out var observations)) return;
+        lock (observations)
+        {
+            if (now > observations.ObservedAtUtc) observations.ObservedAtUtc = now;
+            var observed = observations.Reservations;
+            foreach (var key in observed.Keys.Where(key => key.Card == request.JobId
+                         && key.Target == request.IntegrationBranch).ToArray())
+                CloseObservation(request.Project, observed, key, now, "integrated");
+        }
+    }
+
+    private static DateTimeOffset ObservationEnd(ReservationKey key, DateTimeOffset now)
+        => now - key.StartedAtUtc >= IntegrationConflictPolicy.ReservationLimit
+            ? key.StartedAtUtc + IntegrationConflictPolicy.ReservationLimit : now;
+
+    private void CloseObservation(string project, Dictionary<ReservationKey, ReservationObservation> observed,
+        ReservationKey key, DateTimeOffset now, string reason)
+    {
+        var snapshot = observed[key];
+        var end = ObservationEnd(key, now);
+        snapshot.MeasureThrough(end);
+        if (end - key.StartedAtUtc == IntegrationConflictPolicy.ReservationLimit) reason = "reservation-limit";
+        (_logger ?? Serilog.Log.Logger).Information(
+            "Integration conflict reservation released project={Project} card={Card} target={Target} reservedAtUtc={ReservedAtUtc} reason={Reason} files={Files} heldDeliveries={HeldDeliveries} longestHoldMs={LongestHoldMs}",
+            project, snapshot.CardKey, key.Target, key.StartedAtUtc, reason, snapshot.Paths,
+            snapshot.Deliveries.Count, (long)snapshot.LongestHold.TotalMilliseconds);
+        observed.Remove(key);
     }
 
     // Stable: equal keys keep the caller's delivery order. Tiers apply only while a red repair waits;
@@ -241,21 +392,29 @@ public sealed class IntegrationConflictRecovery
         => card.State is TaskStates.Ready or TaskStates.Progress or TaskStates.AutoReview
             && Read(card.FolderPath) is { RecoveryQueued: true } receipt ? receipt : null;
 
-    private IReadOnlyList<IntegrationRecoveryReservation> Reservations(RemoteDeliveryIntegrationRequest request,
+    private IReadOnlyList<IntegrationRecoveryReservation> Reservations(RemoteDeliveryIntegrationRequest sample,
+        IReadOnlyList<TaskInfo> cards,
         IReadOnlyList<RemoteDeliveryIntegrationRequest> active, Func<TaskInfo, string, bool>? recover, out bool recovered)
     {
         recovered = false;
         var owners = active.Select(item => (item.JobId, item.IntegrationBranch)).ToHashSet();
         var targets = active.Select(item => item.IntegrationBranch).ToHashSet(StringComparer.Ordinal);
         var reservations = new List<IntegrationRecoveryReservation>();
-        foreach (var card in _cards(request))
+        var registered = new Dictionary<string, bool>(StringComparer.Ordinal);
+        foreach (var card in cards)
         {
             if (ReadReservation(card) is not { } receipt || !targets.Contains(receipt.Target)
                 || _ownership?.ClaimHold(card, receipt.Target) is not null) continue;
             if (owners.Contains((card.Id, receipt.Target)) || HasActiveConflictRound(card))
             {
+                var gitPaths = MonolithTransitionAdapter.IntegrationConflictReservationPaths(
+                    receipt.ReservedPaths ?? receipt.Result.ConflictedFiles);
+                foreach (var path in gitPaths)
+                    if (!registered.ContainsKey(path)) registered[path] = _isRegistered(sample, path);
+                var registeredPaths = gitPaths.Where(path => registered[path]).ToHashSet(StringComparer.Ordinal);
                 reservations.Add(new(card.Id, receipt.Target, receipt.OriginalDeliveredAtUtc,
-                    receipt.ReservedPaths ?? receipt.Result.ConflictedFiles, receipt.DeliverySha));
+                    MonolithTransitionAdapter.IntegrationConflictReservationPaths(gitPaths, registeredPaths),
+                    receipt.DeliverySha, receipt.ReservedAtUtc));
             }
             else if (card.State == TaskStates.AutoReview && recover is not null)
             {

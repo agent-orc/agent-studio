@@ -44,7 +44,7 @@ export class TaskReferenceMicrocardHydratorService extends RenderedReferenceHydr
       for (const node of this.textNodes(root, node => {
         const parent = node.parentElement;
         return !!parent
-          && !parent.closest('code, pre, kbd, samp, app-task-reference-microcard')
+          && !parent.closest('code, pre, kbd, samp, app-task-reference-microcard, app-dossier-item-link')
           && taskReferenceCandidates(node.textContent || '').length > 0;
       })) {
         const text = node.textContent || '';

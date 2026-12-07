@@ -496,6 +496,17 @@ public sealed class RemoteRunnerDaemon
                 shutdown);
         }
 
+        // A newly staged generation has a separate, empty attempt directory.
+        // Keep auxiliary claim loops behind the same barrier as coding admission.
+        while (_options.HostAdapter
+               && HostRoleDrainControl.ReadRequest(_options.StateDir, "coding") is { Standby: true } standby)
+        {
+            idleWatchdog.RecordPollStarted();
+            var occupied = Math.Max(active.Count, state.LoadAll().Count) + hostJournal.RecoverAcceptedWork().Count;
+            HostRoleDrainControl.Acknowledge(_options.StateDir, "coding", standby, occupied);
+            await Task.Delay(TimeSpan.FromSeconds(_options.PollSeconds), shutdown);
+        }
+
         var finalizationReconciler = new CodingFinalizationReconciler(
             _options,
             _client,
@@ -555,6 +566,7 @@ public sealed class RemoteRunnerDaemon
         var quotaPoll = !string.IsNullOrWhiteSpace(_options.AuthToken)
             ? new HostQuotaPoller(_client, _options, _log).PollAsync(auxiliaryStop.Token)
             : Task.CompletedTask;
+        HostRoleDrainControl.Request? completedDrain = null;
         while (!shutdown.IsCancellationRequested)
         {
             idleWatchdog.RecordActiveSlots(active.Count);
@@ -619,10 +631,11 @@ public sealed class RemoteRunnerDaemon
                                    + hostJournal.RecoverAcceptedWork().Count + (postMergePoll.IsCompleted ? 0 : 1);
                     if (drain is not null)
                         CodingDrainGuard.Acknowledge(_options.StateDir, drain, occupied);
-                    if (hostDrain is not null)
+                    if (hostDrain is not null && occupied != 0)
                         HostRoleDrainControl.Acknowledge(_options.StateDir, "coding", hostDrain, occupied);
                     if (occupied == 0)
                     {
+                        completedDrain = hostDrain;
                         _log("coding daemon drained: no persisted attempts remain");
                         break;
                     }
@@ -934,7 +947,8 @@ public sealed class RemoteRunnerDaemon
                                 sourceRunAttemptId: claim.RunId
                                     ?? claim.Lease.AttemptId
                                     ?? claim.Lease.LeaseId,
-                                fencingToken: claim.Lease.FencingToken);
+                                fencingToken: claim.Lease.FencingToken,
+                                commitCoAuthor: claim.RunSpec?.CommitCoAuthor);
                             var slot = state.Create(
                                 claim.TaskKey, claim.Lease, workspace.RepoPath,
                                 claim.RunId, claim.LeaseInstanceId, claim.ProjectId,
@@ -1050,6 +1064,8 @@ public sealed class RemoteRunnerDaemon
         try { await interactiveChat.DrainAsync(); }
         catch (OperationCanceledException) when (shutdown.IsCancellationRequested) { }
         catch (Exception ex) { _log($"interactive chat drain ended with error: {ex.Message}"); }
+        if (completedDrain is not null)
+            HostRoleDrainControl.Acknowledge(_options.StateDir, "coding", completedDrain, 0);
         _log($"daemon drain complete; leaving {active.Count} detached job(s) for startup reattach");
         if (idleWatchdog.Tripped)
             throw new InvalidOperationException(

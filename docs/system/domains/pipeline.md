@@ -882,6 +882,23 @@ keeps compilation inside the command. Teardown kills remaining cgroup residents.
 A host without delegation records `cgroupKind: unavailable` and a null `cpuMax`
 and continues; it does not claim to have applied a worker limit.
 
+AGT-4760 keeps such a host out of post-merge measurements. A coding daemon
+prepares one test envelope, caches the result for ten minutes and reports it as
+the `test-envelope=<kind>` detail of its `coding:post-merge` capability. The
+claim route grants execution only to a host whose reported envelope is not
+`unavailable`; a runner that does not report the detail is judged by its latest
+receipt in the project. A host without the envelope keeps observing windows and
+placing them on gate hosts. The run route stores a red receipt whose envelope is
+`unavailable`, or whose envelope canary failed (the runner flag, a verdict's
+failed tests, a per-test verdict or the failure evidence), as `inconclusive`
+with an `Environment fault: ...` reason, `fingerprintMatchesReference: false`
+for the missing envelope and `envelopeCanaryPassed: false` for the canary. The
+normalisation is deterministic, so a runner's repeated delivery still matches
+the stored receipt. The rule lives in `PostMergeEnvironmentFaultPolicy`. A line
+stop names the reference envelope only when the receipt confirmed it. The
+runner also marks a run inconclusive when the canary appears only in a verdict's
+failed tests.
+
 Review environment and command receipts, gate process receipts and post-merge
 receipts carry `envelope`: allowlist-name and declared-environment digests,
 cgroup kind and measured quota, processor count, SDK version, shard plan, and
@@ -1193,7 +1210,12 @@ envelope is the working standard-envelope assumption. Explicit negative
 `envelopeCanaryPassed` or `fingerprintMatchesReference` facts override it.
 
 The periodic check re-evaluates open incidents even after unrelated green
-runs. A waiting repair can move up one rung at two hours. An in-progress repair
+runs. An incident that holds nothing (no active quarantine and no line stop)
+closes with `ResolveIncident` after its two latest covering runs passed in the
+standard envelope; no repair integration is required because nothing was held.
+Before AGT-4760 no rule closed such incidents, so environment, inconclusive
+and fix-forward-only incidents stayed open after later green runs.
+A waiting repair can move up one rung at two hours. An in-progress repair
 can receive the single held renewal at 24 hours. Expiry without admissible
 renewal and a confirmed failure beyond a quarantine cap record a line stop.
 The test and its repair still require covering evidence. The remote integration
@@ -1286,6 +1308,46 @@ the checkout is busy. The check re-evaluates repair and quarantine state.
 Legacy `ownerAskedAtUtc` and `ownerQuestion` fields remain readable as incident
 history. The old elapsed-time question projects as a repair observation until
 the incident resolves.
+
+AGT-4760: once develop has been stopped for two hours, the check asks the owner
+once about the stop's current incident (the incident of the latest red receipt,
+a line-stop incident first), even while typed incidents are open and whatever
+lane the repair is in. The question has the reason `DevelopStop` and the
+options revert, keep fixing forward, switch to strict and
+`LiftEnvironmentStop`; the lift is recommended when the red receipt lacks the
+envelope or its canary failed. Because the question carries a reason, older
+legacy questions cannot hide its options, and Needs you prefers it as the
+project's row.
+
+The Owner's "Lift develop stop: environment fault" is
+`POST /api/projects/{project}/develop-check/lift-environment-stop`
+with `{ "reason": "...", "runId": null }` (permission `project.runs.operate`).
+A human caller must be the Owner and consumes a step-up verified within five
+minutes. A service account needs the Owner's approval of the exact request:
+the route is the T2 operator operation `post-merge.stop-lift`, so an operator
+token alone opens an approval request (`studio-op post-merge lift-stop`). The
+lift refuses `develop-not-stopped`, `run-not-found`, `run-not-red` or
+`newer-red-receipt`. In one store write it appends a `stopLifts` record
+(run, tip, lifted stop text, actor, reason, approving Owner and approval,
+resolved incident fingerprints), sets `developState` to `inconclusive`, clears
+`lineStop`, records the run as `inconclusiveRunId`, resolves the incidents that
+carried a line stop or came from that run, and requests a fresh run. The red
+receipt stays unchanged. The decision journal records the lift, and the
+operator audit stream records `post-merge.stop-lift` `lifted`. Afterwards Studio
+archives repair cards of resolved incidents that never ran, as on a green run; a
+card whose archive move is refused (for example `integration-pending`) stays in
+its lane with a warning and the lift still succeeds. Release creation
+no longer treats a lifted legacy red receipt as a stop.
+
+`POST /api/projects/{project}/develop-check/fresh-run` with `{ "reason": "..." }`
+(T1 `gate.rerun` for operators, `studio-op post-merge run-again`) requests one
+fresh measurement without a lift. The request is `freshRun` on the post-merge
+state: the newest observed tip, the requester, the reason and, for a lift, the
+lifted run. Gate placement measures the newest pending tip while a request
+exists, and a coding runner in window mode runs the fetched tip, selecting
+suites from the last green tip, even when that tip is the last green or already
+has a receipt. The first terminal receipt started after the request consumes
+it.
 
 The integration executor reads that project state before publication. While
 the latest terminal T3 verdict is red, it compares the delivery's changed
@@ -1470,6 +1532,67 @@ lock becomes available. On session loss the worker removes its own directory.
 Cancelled workers report `REMOTE_GATE_SLOT <runId> release`, and recovery logs
 the typed `remote gate run orphaned and cancelled` event with the run id, host,
 and age. It also appends the event to the project's activity feed.
+
+### Integration gate handoff during coordinator replacement
+
+A reviewed delivery that merges on the current origin tip and publishes inline
+can hand off its single-host SSH pre-develop gate (AGT-4546). Before detaching
+the worker, Studio flushes the candidate commit and tree, original base, reviewed
+delivery, worker and invocation digest to the integration journal. It reserves
+that branch under the current ref mutation fence. The SSH worker has a bounded
+lifetime independent of the coordinator and writes its original verdict and
+invocation digest to the run directory. The orphan sweep retains that directory
+through the run budget and a bounded recovery window.
+
+The replacement verifies branch custody, the current reviewed delivery, and
+the exact worker verdict. The publication backstop replays the original request
+through the reviewed-delivery coordinator. Publication compares the origin
+ref with the original base and acknowledges an already-published candidate
+without pushing again. If origin moved before publication, the old candidate
+is retired and integration makes a fresh decision on the new base. An owned
+handoff limits recovery admission to its branch and dependent release branch.
+Legacy journals, multi-host shards and other gate transports retain their
+existing recovery behavior.
+
+A handoff whose worker is gone settles like an interrupted gate (AGT-4749). The
+detached worker holds `worker-start.lock` in its run directory for its whole
+life. Each probe of the run takes that lock without waiting. A free lock, no
+`response.json`, and either a `started` marker or a launch older than
+`RemoteGate:DetachedWorkerStartGraceSeconds` (default 120) means the gate host
+restarted or the worker was killed. The probe then writes a `cancel` marker
+under the lock, so a launch that arrives later never starts a worker. While
+Studio runs, the waiting gate ends at its next five-second probe with a gate
+environment failure, rolls the merge back and releases the handoff. At startup,
+recovery rolls back or requeues the delivery with `gate-interrupted` and
+releases the handoff through `RefMutationLeaseService.ReleaseHandoff`. A
+handoff whose gate host or installation no longer matches the configuration
+settles the same way, because this installation can never read its run. A gate
+host that does not answer keeps the handoff and its branch held until a later
+pass reaches it. Each handoff decision writes one `integration-handoff-decision`
+log line with the decision, reason, owner, fence, run and branch.
+
+A handoff also ends when its publication ends (AGT-4749). After a green gate the
+runner publishes under the handoff. A push that returns a definite failure,
+such as `runtime-compatibility-unavailable`, `-incompatible` or `-changed`, a
+rejected push or a push error, first records its status as
+`PublicationFailure` on the journal's handoff. The runner then rolls the
+unpublished merge back to the pre-merge tip under the rollback obligation and
+releases the handoff. The card fails with `integration-push-blocked`, and its
+reason names the push status and the released handoff. A merge that origin
+already carries stays on the lane. A failed reset keeps the handoff with the
+rollback obligation until recovery completes it. Each replay of a recovered
+verdict increments `Replays` on the handoff before anything can end it.
+Recovery never replays a handoff that records a publication failure or three
+replays. It rolls an unpublished merge back, requeues the delivery with
+`gate-interrupted`, and releases the handoff. This holds at startup and in the
+push backstop's 15-second handoff pass, so a publication that cannot finish
+never holds develop.
+
+A merge that meets another delivery's handoff on its ref is refused with
+`gate-interrupted` and a reason that starts with `Integration handoff hold:` and
+names the handoff owner, fence and evidence file. Nothing is merged and no
+failure intervention is raised. The gate-environment ladder replays the same
+reviewed delivery, and Retry integration offers the same replay.
 
 ## Exact-SHA gate verdict cache
 
@@ -3099,6 +3222,11 @@ comparison before Quality Studio's verdict contract can decide a review.
   `ReviewInfra / PreparationFailed` retry rebuilds the plan from the current
   registered source instead of inheriting the failed preparation layout; other
   infrastructure retries retain the frozen plan.
+- AGT-4720: gates and build-profile dry runs read stage declarations at the
+  pinned commit. Command lists retain command order and verification coverage.
+  [Stage fields and precedence](../../operations/setup/onboard-a-project.md#declare-gate-stage-resources)
+  and [host admission and receipts](../../operations/remote-hosts.md#gate-stage-memory-agt-4698)
+  describe the contract and the central fallback retained during rollout.
 - AGT-2827: a project's build profile or a review pipeline-step edit only
   reaches a ReviewAttempt that is still queued (`Pending`, unclaimed) for that
   project - `AttemptAuthorityService.ReplanPendingReview`, driven by
@@ -3278,7 +3406,10 @@ comparison before Quality Studio's verdict contract can decide a review.
   strategy. Without that map, with `affected`,
   the plan builds `folderToTestProjects` at plan time from the `.csproj`
   `ProjectReference` graph (every project directory maps to the test projects
-  whose transitive closure contains it, process-level references included) and
+  whose transitive closure contains it, process-level references included;
+  references declared in a `Directory.Build.props` or `.targets` above a
+  project count for it, as the split backend test projects share theirs,
+  AGT-4750) and
   maps a Node package directory to the routine `testSuites` named after it
   (`frontend/` to `frontend-unit`). The audit records the map's
   `projectMapDigest`, and the digest joins the selection digest. A configured
@@ -4381,7 +4512,7 @@ operator changes cause the step to fail before its writer runs.
   recommendation, evidence, open decisions, implementation-card source data,
   the own-card `sourceTaskKeys` entry, `status=decision-pending`, and the dossier
   path in both `results/deliverables.md` and `status.md`. New scaffolds use the
-  embedded canonical v2 article template and store `pattern: concept`; callers
+  embedded canonical v3 Dossier template and store `pattern: concept`; callers
   may request `ui`, while readers tolerate missing or unknown values as
   `concept`. The template includes the canonical append-only Implementation
   section and log markers. Its implementation convention requires one
@@ -5398,6 +5529,31 @@ existing repository gate, three-attempt backoff, timeout escalation and typed
 `managed-repo-push-failed` event / `workspace-repository-push-failed` advisory.
 A spent retry budget retains the receipt for a later sweep. Duplicate channel
 notifications do not restart that budget within a sweep interval.
+
+Card integrations publish from the detached integration worktree and never move
+the project checkout's local branch, so that branch falls behind origin until an
+operator sync or batch publication moves it (AGT-4759). Platform-owned commits
+therefore land on the published tip in two steps. Before a write that will be
+pushed, `ManagedRepositoryMutationService` takes the project's
+`RefMutationLeaseService` lease (10-second wait), fetches the branch and
+fast-forwards the checkout. A diverged branch, a busy lease or a failed fetch
+skips the step and leaves the commit to the replay below. When the fast-forward
+changed one of the write's paths, the write is refused with
+`PreconditionFailed`, because the caller built it from the older content. When
+origin rejects an exact-SHA push as non-fast-forward, the worker replays the
+original commit onto origin's tip in memory (`GitService.ReplayPlatformCommit`,
+the merge-tree replay of the integration rebase), pushes the new commit with the
+same non-force refspec, moves the local branch to it under the lease, and
+acknowledges the old receipt. One `workspace-artifact-push-replayed` log line
+names `replacedSha` and `publishedSha`. A replay whose change origin already
+carries retires the receipt without a push. The local branch moves only when
+every commit it holds outside origin is the replaced commit or patch-equivalent
+to a published one; a checked-out branch moves with `merge --ff-only` or
+`reset --keep`, so uncommitted files stay. A conflicting replay renames the
+receipt to `.conflict`, which no sweep reads, and raises one
+`platform-commit-replay-conflict` advisory naming the commit and files. The
+startup and periodic sweeps apply the same path to receipts written before the
+change. Nothing is force-pushed.
 
 Legacy workspace HEAD catch-up and Task Server export exclusions retain their
 existing behavior. This contract adds no orchestration transition, integration

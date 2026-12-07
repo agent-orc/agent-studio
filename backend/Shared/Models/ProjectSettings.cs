@@ -99,6 +99,14 @@ public record ProjectSettings
     public int? StatusCommandIntervalSeconds { get; init; }
 
     /// <summary>
+    /// AGT-4784: human co-author added as one <c>Co-authored-by</c> trailer to
+    /// every commit Studio or a runner writes for this project. Null adds none.
+    /// Only the Owner changes it.
+    /// </summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public AgentStudio.TaskServer.Contracts.CommitCoAuthor? CommitCoAuthor { get; init; }
+
+    /// <summary>
     /// AGT-3011: operator sweeps (<c>fix-rounds</c>, <c>gate-triage</c>,
     /// <c>salvage</c>) an operator paused for this project. Persisted so a pause
     /// survives a backend restart. Null or empty means every sweep runs.
@@ -1120,6 +1128,10 @@ public record BuildProfile
     /// post-step can drive them.
     /// </summary>
     public IReadOnlyList<string>? TestCmds { get; init; }
+
+    /// <summary>Optional stage declarations for the central command fallback.</summary>
+    public IReadOnlyList<AgentStudio.TaskServer.Contracts.ProjectExecutionStage>? Stages { get; init; }
+
 
     /// <summary>
     /// Lockfile paths (worktree-relative, e.g. <c>["package-lock.json",

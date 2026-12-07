@@ -123,6 +123,19 @@ public sealed record ReviewAttemptChainSummary(
     /// which is exactly the AGT-2220 shape a frequency summary hides.</summary>
     public bool HasDivergentClassifications => Classifications.Count > 1;
 
+    internal static string DescribeLeaseRecovery(ReviewLeaseExpiryRecovery recovery)
+    {
+        var heartbeat = recovery.LastHeartbeatAt is { } last
+            ? $"Last successful heartbeat at {Stamp(last)}."
+            : "Last successful heartbeat unknown.";
+        var eligibility = recovery.NextEligibleAt is { } next
+            ? $"Successor eligible at {Stamp(next)}."
+            : "Automatic recovery exhausted. A new delivery is required.";
+        return $"Review lease expired on {recovery.HostId} ({recovery.ExecutorId}). "
+            + $"{heartbeat} {eligibility} Owner is {recovery.Owner}. "
+            + $"Attempt chain {string.Join(" → ", recovery.AttemptChain)}.";
+    }
+
     public static ReviewAttemptChainSummary Build(IEnumerable<ReviewAttemptChainEntry>? attempts)
     {
         var all = (attempts ?? []).Where(attempt => attempt is not null).ToList();

@@ -60,6 +60,18 @@ managed DLL for the isolated assembly probe. An unavailable archive or unsupport
 probe holds publication. Only trusted deployment tooling or operators can write the
 catalog, archives and receipt directory.
 
+The networked monolith deploy provisions this directory as
+`<STUDIO_DATA_DIR>/runtime-compatibility`. The API mounts it read-only at
+`/run/runtime-compatibility`. Before admission reopens, the deploy writes one record
+and archive for each Studio, gate and runner release it installed. It keeps the records
+of the previous deploy and prunes older deploy generations. The server switch records the
+SSH gate release together with the gate worker path it describes. The
+[networked deploy runbook](../../operations/setup/networked-deploy.md#runtime-compatibility-catalog)
+lists the record values, retention and the steps to rebuild the catalog by hand. At startup
+Studio logs one warning and raises one `runtime_compatibility_unavailable` operator
+advisory when `RuntimeCompatibility:ArtifactRoot` is missing or not absolute, or when it
+has no readable `catalog.json`. Publication still holds in that state.
+
 The probe uses candidate Git bytes in a private fixture. The released project
 reader parses the definition, and the Studio reader exercises review planning and
 quality selection when affected. For required review classes, the resulting plan
@@ -97,3 +109,22 @@ Unavailable, incompatible and changed evidence preserve both the published ref
 and the candidate. Standalone integration executors must register the receipt
 protocol capability. Drain outstanding standalone publication leases before
 upgrading a fleet from a release that can publish without this protocol.
+
+## Release rehearsal
+
+From a Linux checkout with a successful `scripts/agent-check.sh build`, run
+`bash scripts/test-historical-runtime-assets.sh --rollout /absolute/path/to/new-evidence-directory`.
+The rehearsal builds the pinned pre-AGT-4483 Studio and runner sources in a temporary
+directory and resolves those binaries alongside the current build in a private
+artifact catalog. It runs the publication path against a local bare Git ref
+and exercises prompt and workspace reads, review claims, completion replay and
+installed runbook execution in isolated fixtures.
+
+Keep the generated JSON evidence and reader hashes with the rehearsal results.
+The publication evidence includes the actual integration receipts with their
+candidate, target, content hashes and fleet identities. The pending-review,
+completion and helper evidence records the specific input and binary hashes
+for each exercised boundary. The historical Studio parser runs from the pinned
+source build. The endpoint test models the older planner capability on the
+current host, and the completion test reopens the current store with a retained
+legacy wire payload.

@@ -340,8 +340,9 @@ public sealed class PostMergeTrainTests : IDisposable
         Git(repo, "config", "user.name", "test");
         Git(repo, "config", "maintenance.auto", "false");
         File.WriteAllText(Path.Combine(repo, "README.md"), "seed");
-        Directory.CreateDirectory(Path.Combine(repo, "backend.Tests"));
-        File.WriteAllText(Path.Combine(repo, "backend.Tests", "OrchestratorApi.Tests.csproj"), "<Project />");
+        var guardProject = Path.Combine(repo, IntegrationBackendGuardCheck.Project);
+        Directory.CreateDirectory(Path.GetDirectoryName(guardProject)!);
+        File.WriteAllText(guardProject, "<Project />");
         Git(repo, "add", "-A");
         Git(repo, "commit", "-qm", "seed");
         Git(repo, "checkout", "-qb", "develop");

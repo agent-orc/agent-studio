@@ -16,6 +16,7 @@ import tarfile
 import tempfile
 import time
 import uuid
+import zipfile
 
 
 CODEX_CLI_VERSION = "0.172.0"
@@ -162,6 +163,9 @@ API_WAIT_SECONDS = 60
 API_SWITCH_SECONDS = 75
 WEB_ASSET_PATH = "STUDIO_WEB_ASSET_PATH"
 WEB_ASSET_BASE_PATH = "STUDIO_WEB_ASSET_BASE_PATH"
+# AGT-4758: deployed reader releases for integration publication, below STUDIO_DATA_DIR.
+CATALOG_DIRECTORY = "runtime-compatibility"
+CATALOG_MOUNT = "/run/runtime-compatibility"
 
 
 def has_edge_api_hold(config):
@@ -359,6 +363,9 @@ def switch_server_locked(host, api_image, web_image, changes, env_file, check=No
     managed = managed or bool(env.get("STUDIO_SERVING_GENERATION"))
     if not data.is_absolute():
         fail("server switch needs an absolute STUDIO_DATA_DIR")
+    # Created by this account before Compose would create the bind source as root.
+    catalog = data / CATALOG_DIRECTORY
+    catalog.mkdir(mode=0o755, exist_ok=True)
     generation = verify_serving_candidate(api_image, workspace, data / "home") if managed else None
     if generation is not None:
         changes = {**changes, "STUDIO_SERVING_GENERATION": str(generation)}
@@ -379,6 +386,12 @@ def switch_server_locked(host, api_image, web_image, changes, env_file, check=No
                        and volume.get("type") == "bind" and volume.get("read_only") is True
                        for volume in rendered["frontend"].get("volumes", [])):
                 fail("installed Compose file does not isolate the retained web assets")
+            api = rendered["api"]
+            if api.get("environment", {}).get("RuntimeCompatibility__ArtifactRoot") != CATALOG_MOUNT \
+                    or not any(volume.get("target") == CATALOG_MOUNT and volume.get("source") == str(catalog)
+                               and volume.get("type") == "bind" and volume.get("read_only") is True
+                               for volume in api.get("volumes", [])):
+                fail("installed Compose file does not mount the runtime compatibility catalog read-only")
             verify_edge_proxy(directory, staged)
             base_path = stage_switch_web_assets(directory, env_file, retained, snapshot, web_image)
             env_set(staged, {WEB_ASSET_BASE_PATH: base_path})
@@ -570,8 +583,11 @@ def server_snapshot(host, config):
             running_env = run(["docker", "inspect", "--format", '{{range .Config.Env}}{{println .}}{{end}}',
                                container]).splitlines()
             values = dict(line.split("=", 1) for line in running_env if "=" in line)
-            images.update(workerPath=values.get("RemoteGate__WorkerPath") or None,
-                          gateSshHost=values.get("RemoteGate__SshHost") or None)
+            gate = values.get("RemoteGate__SshHost") or None
+            recorded = f"RuntimeCompatibility__SshReleases__{gate}__"
+            images.update(workerPath=values.get("RemoteGate__WorkerPath") or None, gateSshHost=gate,
+                          gateRelease=values.get(recorded + "Release") or None if gate else None,
+                          gateRevision=values.get(recorded + "Revision") or None if gate else None)
     if len(revisions) != 1 or not re.fullmatch(r"[a-f0-9]{40}", next(iter(revisions))):
         fail("running API and web need the same exact commit")
     return {**images, "commit": revisions.pop(), "switchOwner": env_read(host["envFile"]).get(SERVER_OWNER)}
@@ -597,10 +613,14 @@ def require_no_foreign_lease(env_file, owner):
 
 
 def candidate_settings(host, fence):
+    # The recorded gate release changes with the worker path it describes (AGT-4758).
+    release = fence.get("gateRelease")
     return {"STUDIO_API_DIGEST": fence["apiImage"].rsplit("@sha256:", 1)[1],
             "STUDIO_WEB_DIGEST": fence["webImage"].rsplit("@sha256:", 1)[1],
             "STUDIO_GATE_SSH_HOST": host["gateSshHost"],
-            "STUDIO_GATE_WORKER_PATH": fence["workerPath"], SERVER_OWNER: fence["owner"]}
+            "STUDIO_GATE_WORKER_PATH": fence["workerPath"],
+            "STUDIO_GATE_RELEASE": release, "STUDIO_GATE_REVISION": fence["commit"] if release else None,
+            SERVER_OWNER: fence["owner"]}
 
 
 def owns_candidate(host, fence, env_file):
@@ -674,7 +694,9 @@ def restore_server(host, config, fence):
                 check_serving_generation(container, generation)
 
     changes = {"STUDIO_API_DIGEST": api, "STUDIO_WEB_DIGEST": web,
-               "STUDIO_GATE_SSH_HOST": previous["gateSshHost"], "STUDIO_GATE_WORKER_PATH": previous["workerPath"]}
+               "STUDIO_GATE_SSH_HOST": previous["gateSshHost"], "STUDIO_GATE_WORKER_PATH": previous["workerPath"],
+               "STUDIO_GATE_RELEASE": previous.get("gateRelease"),
+               "STUDIO_GATE_REVISION": previous.get("gateRevision")}
     with server_switch_lock(host) as env_file:
         def check(path):
             if not fence["deadlineUtc"] <= time.time() < fence["expiresUtc"]:
@@ -724,6 +746,481 @@ def restore_server(host, config, fence):
     return {"restored": True}
 
 
+
+def write_worker_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            # Controls may be read by a service account with access to the slot.
+            os.fchmod(stream.fileno(), 0o644)
+            json.dump(value, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(temporary, path)
+        finally:
+            temporary.unlink(missing_ok=True)
+    sync_worker_directory(path.parent)
+
+
+def sync_worker_directory(directory):
+    descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+def read_worker_json(path):
+    try:
+        return json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+
+
+def worker_controls(slot, suffix):
+    return {role: Path(directory) / f"host-{role}-drain-{suffix}.json"
+            for role, directory in slot["controls"].items()}
+
+
+def worker_acknowledgements(slot, token):
+    return {role: ack for role, path in worker_controls(slot, "acknowledged").items()
+            if isinstance(ack := read_worker_json(path), dict) and ack.get("id") == token
+            and type(ack.get("activeSlots")) is int and ack["activeSlots"] >= 0}
+
+
+def worker_hold(slot, token, standby, replace=None):
+    controls = {path: read_worker_json(path) for path in worker_controls(slot, "requested").values()}
+    if any(item and item["id"] not in (token, replace) for item in controls.values()):
+        fail("worker slot has a foreign admission barrier")
+    for path, existing in controls.items():
+        if existing and existing["id"] == token:
+            continue
+        write_worker_json(path, {"id": token, "standby": standby,
+                                 "requestedAtUtc": dt.datetime.now(dt.timezone.utc).isoformat()})
+
+
+def worker_open(slot, token, deadline):
+    controls = {path: read_worker_json(path) for path in worker_controls(slot, "requested").values()}
+    if any(item and item["id"] != token for item in controls.values()):
+        fail("worker slot has a foreign admission barrier")
+    for path, existing in controls.items():
+        if existing is None:
+            continue
+        if time.time() >= deadline:
+            fail("worker rollout window expired")
+        path.unlink()
+        sync_worker_directory(path.parent)
+
+
+def worker_roll(host, config, payload):
+    """Advance one physical host under its rollout lock. All mutations are replayable."""
+    rollout = host["workerGenerations"]
+    old = rollout["previous"]
+    candidate = rollout["candidate"]
+    owner = payload["owner"]
+    commit = payload["commit"]
+    deadline = payload["expiresUtc"]
+    policy = config["workerRollout"]
+    if not re.fullmatch(r"[a-f0-9]{32}", owner) or commit != candidate["commit"] \
+            or commit != policy["candidateCommit"]:
+        fail("worker rollout identity differs from the manifest")
+    image = payload["engineImage"]
+    if not re.fullmatch(re.escape(config["images"]["engine"]) + r"@sha256:[a-f0-9]{64}", image):
+        fail("worker rollout requires an engine image pinned in the manifest repository")
+    expected = payload["agentHostSha256"]
+    if not re.fullmatch(r"[a-f0-9]{64}", expected):
+        fail("worker rollout requires a pinned agent host archive")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", host["id"]):
+        fail("invalid worker host id")
+    controls = set()
+    for entry in config["hosts"]:
+        if entry["target"] != host["target"] or "workerGenerations" not in entry:
+            continue
+        for slot in ("previous", "candidate"):
+            for value in entry["workerGenerations"][slot]["controls"].values():
+                control = Path(value).resolve()
+                try:
+                    metadata = control.stat()
+                    identity = (metadata.st_dev, metadata.st_ino)
+                except FileNotFoundError:
+                    identity = control
+                if identity in controls:
+                    fail("worker slots on the same host share a control directory")
+                controls.add(identity)
+    directory = Path(rollout["stateDirectory"])
+    directory.mkdir(parents=True, exist_ok=True)
+    with (directory / "worker-rollout.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return advance_worker_roll(host, rollout, old, candidate, directory / f"{host['id']}.json",
+                                   owner, expected, image, deadline, policy["canarySeconds"], payload["verify"])
+
+
+def worker_command(slot, operation, deadline, release=None, image=None):
+    if (seconds := deadline - time.time()) <= 0:
+        fail("worker rollout window expired")
+    values = {**os.environ,
+              "STUDIO_WORKER_GENERATION": slot["id"], "STUDIO_WORKER_COMMIT": slot["commit"]}
+    if image:
+        values.update(STUDIO_WORKER_RELEASE=str(release or ""), STUDIO_ENGINE_IMAGE=image)
+    completed = subprocess.run(slot[operation], env=values, text=True, capture_output=True,
+                               timeout=min(20, seconds))
+    if completed.returncode:
+        fail(f"worker {operation} failed for slot {slot['id']} (exit {completed.returncode})")
+    return json.loads(completed.stdout) if operation in ("health", "capacity") else None
+
+
+def worker_healthy(slot, deadline, release=None, image=None):
+    observed = worker_command(slot, "health", deadline, release, image)
+    return (isinstance(observed, dict) and observed.get("healthy") is True
+            and observed.get("compatible") is True
+            and observed.get("commit") == slot["commit"]
+            and observed.get("generation") == slot["id"]
+            and observed.get("roles") == sorted(slot["controls"]))
+
+
+def advance_worker_roll(host, rollout, old, candidate, path, owner, expected, image,
+                        deadline, canary_seconds, verify):
+    commit = candidate["commit"]
+    standby, draining, reverse = (f"{owner}-{kind}" for kind in ("standby", "previous", "candidate"))
+    state = read_worker_json(path)
+
+    def remaining():
+        seconds = deadline - time.time()
+        if seconds <= 0:
+            fail("worker rollout window expired")
+        return seconds
+
+    def phase(value):
+        state["phase"] = value
+        write_worker_json(path, state)
+
+    def result(value=None, roles=None):
+        value = value or state["phase"]
+        return {"owner": owner, "commit": commit, "phase": value,
+                "roles": {role: (roles or {}).get(role, value) for role in candidate["controls"]}}
+
+    def command(slot, operation):
+        return worker_command(slot, operation, deadline, release, image if slot is candidate else None)
+
+    def healthy(slot):
+        return worker_healthy(slot, deadline, release, image if slot is candidate else None)
+
+    def try_health(slot):
+        try:
+            return healthy(slot)
+        except (RuntimeError, ValueError, OSError, TypeError, subprocess.TimeoutExpired):
+            return False
+
+    def acknowledged(slot, token):
+        acks = worker_acknowledgements(slot, token)
+        return {role: "acknowledged" if acks.get(role, {}).get("activeSlots") == 0 else "draining"
+                for role in slot["controls"]}
+
+    release = None
+    if set(candidate["controls"]) != {"engine"}:
+        release = Path(host["runnerReleaseRoot"]) / expected
+    remaining()
+    if verify or not state or state["owner"] != owner:
+        prior_barrier = None
+        if state and state["phase"] != "deferred":
+            if state["phase"] == "completed" and state["previous"] == candidate["id"] \
+                    and state["candidate"] == old["id"]:
+                prior_barrier = state["owner"] + "-previous"
+            elif state["phase"] in ("restored", "rejected") and state["candidate"] == candidate["id"] \
+                    and state["previous"] == old["id"]:
+                suffix = "candidate" if state["phase"] == "restored" else "standby"
+                prior_barrier = state["owner"] + "-" + suffix
+            else:
+                fail("worker host has an unfinished or different rollout")
+        if not healthy(old) or any(read_worker_json(p) is not None
+                                   for p in worker_controls(old, "requested").values()):
+            fail("previous worker generation is not serving with open admission")
+        if verify:
+            return result("verified")
+        state = {"owner": owner, "commit": commit, "previous": old["id"], "candidate": candidate["id"],
+                 "agentHostSha256": expected, "engineImage": image, "priorBarrier": prior_barrier}
+        phase("deferred")
+    elif (state["commit"], state["previous"], state["candidate"], state["agentHostSha256"],
+          state["engineImage"]) != (commit, old["id"], candidate["id"], expected, image):
+        fail("worker rollout inputs changed")
+
+    if state["phase"] == "deferred":
+        capacity = command({**candidate, "capacity": rollout["capacity"]}, "capacity")
+        if not isinstance(capacity, dict) or type(capacity.get("available")) is not bool:
+            fail("worker capacity check requires an explicit availability result")
+        if not capacity["available"]:
+            return result()
+        if release is not None and (not (release / "COMMIT").is_file() or installed_commit(release) != commit):
+            archive = Path(f"/tmp/networked-{owner}-{expected}.tar.gz")
+            if not archive.exists():
+                return result("needs-artifact")
+            install_archive(archive, expected, host["runnerReleaseRoot"], commit)
+            archive.unlink(missing_ok=True)
+        remaining()
+        state["canaryDeadline"] = min(deadline, time.time() + canary_seconds)
+        phase("staging")
+
+    if state["phase"] == "staging":
+        remaining()
+        # Persist intent before startup. A lost SSH reply can only leave a closed candidate.
+        worker_hold(candidate, standby, True, state["priorBarrier"])
+        if try_health(candidate) and all(value == "acknowledged"
+                                         for value in acknowledged(candidate, standby).values()):
+            phase("opening")
+        elif time.time() >= state["canaryDeadline"]:
+            phase("rejecting")
+        else:
+            try:
+                command(candidate, "start")
+            except (RuntimeError, subprocess.TimeoutExpired):
+                phase("rejecting")
+            else:
+                return result()
+
+    if state["phase"] == "rejecting":
+        command(candidate, "stop")
+        phase("rejected")
+
+    if state["phase"] == "opening":
+        if not try_health(candidate):
+            phase("recovering")
+        else:
+            worker_open(candidate, standby, deadline)
+            # Opening the candidate may have succeeded before a reply was lost.
+            # From here it must drain even if the old role has never closed.
+            phase("draining")
+
+    if state["phase"] == "draining":
+        if not try_health(candidate):
+            phase("recovering")
+        else:
+            remaining()
+            worker_hold(old, draining, False)
+            roles = acknowledged(old, draining)
+            if any(value != "acknowledged" for value in roles.values()):
+                return result(roles=roles)
+            phase("retiring")
+
+    if state["phase"] == "retiring":
+        # Retirement is irrevocable once stop starts. A replay may finish it
+        # only while the replacement still passes the live check.
+        if not try_health(candidate):
+            fail("candidate health unconfirmed during previous generation retirement")
+        command(old, "stop")
+        phase("completed")
+
+    if state["phase"] == "recovering":
+        worker_open(old, draining, deadline)
+        # Keep the candidate serving until the previous slot is ready again.
+        if not try_health(old):
+            return result()
+        remaining()
+        worker_hold(candidate, reverse, False, standby)
+        roles = acknowledged(candidate, reverse)
+        if any(value != "acknowledged" for value in roles.values()):
+            return result(roles=roles)
+        command(candidate, "stop")
+        phase("restored")
+
+    return result()
+
+# Catalog generations a deploy keeps: its own and the one before. Readers of the
+# previous deploy are drained before the switch but can still hold unresolved work.
+CATALOG_GENERATIONS = 2
+CATALOG_ENTRY_POINTS = {"studio": "OrchestratorApi.dll", "gate": "OrchestratorApi.dll", "runner": "agent-host.dll"}
+# RuntimeAssetPublication refuses to extract archives beyond these limits.
+CATALOG_MAX_ENTRIES = 20000
+CATALOG_MAX_BYTES = 2 * 1024 * 1024 * 1024
+
+
+def catalog_key(record):
+    return [record.get("role"), record.get("release"), record.get("revision"), record.get("integrity")]
+
+
+def write_catalog_file(path, value):
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}-", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w") as stream:
+            json.dump(value, stream, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, path)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def release_zip(source, root, role, prefix=""):
+    """Deterministic zip of a release tar's regular files. Returns its name, digest and small identity files."""
+    identity = {}
+    descriptor, temporary = tempfile.mkstemp(prefix=".archive-", suffix=".zip", dir=root)
+    os.close(descriptor)
+    try:
+        with tarfile.open(source) as stream:
+            entries = []
+            for member in stream.getmembers():
+                name = member.name.removeprefix("./")
+                if not member.isfile() or not name.startswith(prefix):
+                    continue
+                name = name[len(prefix):]
+                if not name or name.startswith("/") or ".." in name.split("/"):
+                    fail(f"runtime compatibility catalog: the {role} release has an unsafe path {member.name}")
+                entries.append((name, member))
+            entries.sort(key=lambda entry: entry[0])
+            if len(entries) > CATALOG_MAX_ENTRIES or sum(member.size for _, member in entries) > CATALOG_MAX_BYTES:
+                fail(f"runtime compatibility catalog: the {role} release exceeds the publication extraction limit")
+            if CATALOG_ENTRY_POINTS[role] not in (name for name, _ in entries):
+                fail(f"runtime compatibility catalog: the {role} release lacks {CATALOG_ENTRY_POINTS[role]}")
+            with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as archive:
+                for name, member in entries:
+                    info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+                    info.compress_type = zipfile.ZIP_DEFLATED
+                    info.external_attr = (0o755 if member.mode & 0o111 else 0o644) << 16
+                    with stream.extractfile(member) as content, archive.open(info, "w") as target:
+                        shutil.copyfileobj(content, target)
+                    if name in ("build-manifest.json", "RELEASE-SHA"):
+                        with stream.extractfile(member) as content:
+                            identity[name] = content.read(64 * 1024)
+        sha256 = digest(temporary)
+        name = f"{sha256}.zip"
+        os.chmod(temporary, 0o644)
+        os.replace(temporary, Path(root) / name)
+        return name, sha256, identity
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+
+
+def studio_release(image, scratch):
+    """The API image's /app as a tar, read without starting the container."""
+    container = run(["docker", "create", image])
+    try:
+        path = Path(scratch) / "studio.tar"
+        with path.open("wb") as stream:
+            copied = subprocess.run(["docker", "cp", f"{container}:/app", "-"], stdout=stream,
+                                    stderr=subprocess.PIPE, timeout=600)
+        if copied.returncode:
+            fail(f"docker cp exited {copied.returncode}: {copied.stderr.decode(errors='replace').strip()}")
+        return path
+    finally:
+        run(["docker", "rm", container])
+
+
+def studio_identity(files, image_revision):
+    """The release, revision and integrity StudioRuntimeReaders reports for this image.
+
+    Mirrors BuildIdentity.Load and PublishedArtifactSha.Load: an image without a
+    build manifest reports the legacy identity "untagged" with its source revision.
+    """
+    marker = files.get("RELEASE-SHA", b"").decode("utf-8", errors="replace").strip()
+    published = marker if re.fullmatch(r"[0-9a-fA-F]{40}", marker) else None
+    if "build-manifest.json" not in files:
+        return "untagged", published or image_revision, None
+    manifest = {key.lower(): value for key, value in json.loads(files["build-manifest.json"]).items()}
+    if manifest.get("legacy") is True:
+        return manifest.get("tag"), published or manifest.get("commit"), None
+    if manifest.get("dirty") is True:
+        fail("runtime compatibility catalog: the studio image is a dirty build and reports no revision")
+    return manifest.get("tag"), published or manifest.get("commit"), manifest.get("integrity")
+
+
+def merge_catalog(existing, history, owner, records):
+    """Adds this deploy's records and prunes the records of deploy generations that fell out of retention.
+
+    Records no deploy generation lists, such as rows an operator added by hand, stay.
+    """
+    added = {json.dumps(catalog_key(record)) for record in records}
+    generations = [item for item in history if item.get("owner") != owner]
+    generations.append({"owner": owner, "records": [catalog_key(record) for record in records]})
+    kept = generations[-CATALOG_GENERATIONS:]
+    retained = {json.dumps(key) for item in kept for key in item["records"]}
+    dropped = {json.dumps(key) for item in generations[:-CATALOG_GENERATIONS] for key in item["records"]} - retained
+    catalog, pruned = [], []
+    for record in existing:
+        key = json.dumps(catalog_key(record))
+        if key in added:
+            continue
+        (pruned if key in dropped else catalog).append(record)
+    catalog.extend(records)
+    return catalog, kept, pruned
+
+
+def runtime_catalog(host, config, spec, archives):
+    """Writes one catalog record and archive per reader release the deploy installed (AGT-4758)."""
+    owner, commit, image = spec["owner"], spec["commit"], spec["apiImage"]
+    if not re.fullmatch(r"[0-9a-f]{32}", owner) or not re.fullmatch(r"[0-9a-f]{40}", commit):
+        fail("runtime compatibility catalog needs the deploy owner and exact commit")
+    if not re.fullmatch(re.escape(config["images"]["api"]) + r"@sha256:[0-9a-f]{64}", image):
+        fail("runtime compatibility catalog needs the pinned candidate API image")
+    data = Path(env_read(host["envFile"]).get("STUDIO_DATA_DIR", ""))
+    if not data.is_absolute():
+        fail("runtime compatibility catalog needs an absolute STUDIO_DATA_DIR")
+    for reader in spec["readers"]:
+        if reader.get("role") not in ("gate", "runner") or reader.get("archive") not in archives:
+            fail("runtime compatibility catalog has an unknown reader")
+        if not isinstance(reader.get("release"), str) or not reader["release"].strip():
+            fail(f"runtime compatibility catalog cannot write a {reader['role']} record: its release is unknown")
+    root = data / CATALOG_DIRECTORY
+    root.mkdir(mode=0o755, exist_ok=True)
+    for path, expected in archives.values():
+        if digest(path) != expected:
+            fail("transferred release digest mismatch")
+    with (root / ".catalog.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            fail("another runtime compatibility catalog update is in progress")
+        catalog_path, history_path = root / "catalog.json", root / "deploy-generations.json"
+        try:
+            existing = json.loads(catalog_path.read_text()) if catalog_path.exists() else []
+            history = json.loads(history_path.read_text()) if history_path.exists() else []
+        except ValueError:
+            fail("runtime compatibility catalog is unreadable; rebuild it by hand before deploying")
+        if not isinstance(existing, list) or not isinstance(history, list) \
+                or not all(isinstance(record, dict) for record in existing) \
+                or not all(isinstance(item, dict) and isinstance(item.get("records"), list) for item in history):
+            fail("runtime compatibility catalog is unreadable; rebuild it by hand before deploying")
+
+        records = []
+        with tempfile.TemporaryDirectory(prefix="networked-catalog-") as scratch:
+            source = studio_release(image, scratch)
+            name, sha256, files = release_zip(source, root, "studio", "app/")
+            release, revision, integrity = studio_identity(
+                files, run(["docker", "image", "inspect", "--format", IMAGE_REVISION, image]))
+            records.append({"role": "studio", "release": release, "revision": revision, "integrity": integrity,
+                            "archive": name, "sha256": sha256, "entryPoint": CATALOG_ENTRY_POINTS["studio"]})
+        converted = {}
+        for reader in spec["readers"]:
+            role, release = reader["role"], reader["release"]
+            if reader["archive"] not in converted:
+                converted[reader["archive"]] = release_zip(archives[reader["archive"]][0], root, role)[:2]
+            name, sha256 = converted[reader["archive"]]
+            records.append({"role": role, "release": release, "revision": commit,
+                            "integrity": reader.get("integrity"), "archive": name, "sha256": sha256,
+                            "entryPoint": CATALOG_ENTRY_POINTS[role]})
+        studio = records[0]
+        if not isinstance(studio["release"], str) or not studio["release"].strip() \
+                or not isinstance(studio["revision"], str) \
+                or not re.fullmatch(r"[0-9a-fA-F]{40,64}", studio["revision"]):
+            fail("runtime compatibility catalog cannot write a studio record: its release or full revision is unknown")
+        unique = {json.dumps(catalog_key(record)): record for record in records}
+        catalog, kept, pruned = merge_catalog(existing, history, owner, list(unique.values()))
+        # The catalog never names a missing archive: archives first, then the catalog,
+        # then retention, and only then removal of archives no record names.
+        write_catalog_file(catalog_path, catalog)
+        write_catalog_file(history_path, kept)
+        referenced = {record.get("archive") for record in catalog}
+        removed = []
+        for path in root.iterdir():
+            if re.fullmatch(r"[0-9a-f]{64}\.zip", path.name) and path.name not in referenced:
+                path.unlink()
+                removed.append(path.name)
+    return {"records": list(unique.values()), "pruned": pruned, "removedArchives": sorted(removed),
+            "catalogSha256": digest(catalog_path)}
+
+
 def main(request):
     action = request["action"]
     host = request["host"]
@@ -734,6 +1231,12 @@ def main(request):
         role = host["role"]
         if role == "server":
             return {"value": server_snapshot(host, config)}
+        if config.get("workerRollout"):
+            slot = host["workerGenerations"]["previous"]
+            if not worker_healthy(slot, time.time() + 20):
+                fail("worker snapshot requires a healthy previous generation")
+            return {"value": {"workerGeneration": slot["id"], "commit": slot["commit"],
+                              "roles": sorted(slot["controls"])}}
         if role == "engine":
             container = running_compose_service(host["engineComposeProject"], "orchestrator-engine")
             return {"value": {"engineVersion": run(["docker", "inspect", "--format",
@@ -745,6 +1248,8 @@ def main(request):
         if role == "review":
             return {"value": {"agentHostRelease": str(Path(host["runnerCurrent"]).resolve()),
                               "image": env_read(host["reviewEnvFile"])["REVIEW_IMAGE_REF"]}}
+    if action == "worker_roll":
+        return worker_roll(host, config, json.loads(fields[0]))
     if action == "drain":
         check_command(host, "admissionDrainCommand")
         return {"drained": True}
@@ -757,7 +1262,7 @@ def main(request):
         if not (destination / "OrchestratorApi.dll").is_file():
             fail("gate worker release lacks OrchestratorApi.dll")
         replace_link(host["gateCurrent"], destination)
-        return {"commit": commit, "artifactRef": original,
+        return {"commit": commit, "artifactRef": original, "release": destination.name,
                 "workerPath": str(Path(host["gateCurrent"]).resolve() / "OrchestratorApi.dll")}
     if action == "gate_verify":
         archive, expected, commit = fields
@@ -782,6 +1287,10 @@ def main(request):
 
         def check(env_file):
             require_no_foreign_lease(env_file, fence["owner"])
+            if config.get("workerRollout"):
+                data = Path(env_read(env_file).get("STUDIO_DATA_DIR", ""))
+                if not data.is_absolute() or not (data / "workspace" / ".serving-authority").exists():
+                    fail("worker overlap requires an initialized serving authority")
             if server_snapshot(host, config) != fence["previous"]:
                 fail("live server differs from the approved rollback identity")
             if time.time() >= fence["deadlineUtc"]:
@@ -842,7 +1351,7 @@ def main(request):
             run(["sudo", "/usr/local/sbin/agent-runner-deploy", "--restart-review-drain"])
         else:
             run(["sudo", "/usr/local/sbin/agent-runner-deploy"])
-        return {"installed": True}
+        return {"installed": True, "releaseId": release_id}
     if action == "coding_health":
         expected = fields[0]
         if installed_commit(host["runnerCurrent"]) != expected:
@@ -891,6 +1400,10 @@ def main(request):
         return {"commit": expected_commit, "agentHostSha256": agent_sha,
                 "planDigest": plan, "imageRef": f"{image}@{digest_value}",
                 "releaseId": release_id, "builtAt": built_at}
+    if action == "runtime_catalog":
+        spec, runner_archive, runner_sha, gate_archive, gate_sha = fields
+        return runtime_catalog(host, config, json.loads(spec), {"agent_host": (runner_archive, runner_sha),
+                                                                "gate_worker": (gate_archive, gate_sha)})
     if action == "review_idle":
         require_idle(host)
         return {"idle": True}

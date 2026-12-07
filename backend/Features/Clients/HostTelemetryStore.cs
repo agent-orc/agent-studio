@@ -96,6 +96,12 @@ public sealed class HostTelemetryStore(IConfiguration config, ILogger<HostTeleme
         lock (_gate) return Read(clientId).LastOrDefault();
     }
 
+    /// <summary>The stored samples of one client, oldest first, without findings or disk-pressure evaluation.</summary>
+    internal IReadOnlyList<HostTelemetrySample> History(string clientId)
+    {
+        lock (_gate) return Read(clientId);
+    }
+
     public HostTelemetryResponse Query(string clientId, string window, DateTime? nowUtc = null)
     {
         var duration = window switch { "1h" => TimeSpan.FromHours(1), "6h" => TimeSpan.FromHours(6), "14d" => TimeSpan.FromDays(14), _ => TimeSpan.FromHours(48) };

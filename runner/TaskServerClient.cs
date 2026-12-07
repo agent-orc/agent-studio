@@ -584,10 +584,12 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     ContextMode: route.CleanContext ? CodingAgentRunner.Model.CliContextModes.Clean : null,
                     FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
                     StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
-                    LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode)
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(acceptance.CommitCoAuthor),
+                    LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode, TaskSummary: acceptance.Task.Summary)
                 : new RunSpecDto(FollowUp: acceptance.FollowUp, TaskTitle: acceptance.Task.Title,
                     StatusCommandIntervalSeconds: acceptance.StatusCommandIntervalSeconds,
-                    LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode),
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(acceptance.CommitCoAuthor),
+                    LedgerProjectId: acceptance.Task.ProjectId, CardMode: acceptance.Task.Mode, TaskSummary: acceptance.Task.Summary),
             FreshRunReason: acceptance.MechanicalDelta is null
                 ? acceptance.MechanicalFreshRoute?.Reason : null,
             ContinuationBaseRef: acceptance.ContinuationBaseRef,
@@ -913,7 +915,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
             RunSpec: !route.HasRoute && claim.MechanicalFreshRoute is null && claim.FollowUp is null
                 ? new RunSpecDto(BriefVersion: claim.Run.BriefVersion, TaskTitle: claim.Task.Title,
                     StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
-                    LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode)
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(claim.CommitCoAuthor),
+                    LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode, TaskSummary: claim.Task.Summary)
                 : new RunSpecDto(
                     route.CliType,
                     route.Model,
@@ -923,7 +926,8 @@ public sealed partial class TaskServerClient : IDisposable, AgentRunner.SourceFa
                     BriefVersion: claim.Run.BriefVersion,
                     TaskTitle: claim.Task.Title,
                     StatusCommandIntervalSeconds: claim.StatusCommandIntervalSeconds,
-                    LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode),
+                    CommitCoAuthor: Contract.CommitCoAuthor.Normalize(claim.CommitCoAuthor),
+                    LedgerProjectId: claim.Task.ProjectId, CardMode: claim.Task.Mode, TaskSummary: claim.Task.Summary),
             ContinuationBaseRef: claim.ContinuationBaseRef,
             ContinuationBaseSha: claim.ContinuationBaseSha,
             ContinuationBaseReason: claim.ContinuationBaseReason,

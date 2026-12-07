@@ -8,6 +8,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using AgentStudio.Operator;
 using AgentStudio.Security;
+using AgentStudio.Tasks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
@@ -22,6 +23,34 @@ namespace AgentStudio.Tests;
 
 public sealed class RemoteDeliveryIntegrationPolicyTests
 {
+    [Fact]
+    public void Documentation_and_registered_append_only_files_hold_no_deliveries()
+    {
+        var now = DateTimeOffset.UnixEpoch;
+        const string documentation = "docs/system/domains/pipeline.md";
+        const string registry = "shared/registry.md";
+        var paths = IntegrationConflictPolicy.ReservationPaths([documentation, registry], new HashSet<string> { registry });
+        Assert.Empty(paths);
+        Assert.Empty(IntegrationConflictPolicy.BlockingReservations("later", "develop", now.AddMinutes(1), now,
+            null, [new("recovery", "develop", now, [documentation])]));
+    }
+
+    [Fact]
+    public void Source_conflicts_hold_later_deliveries_until_the_limit_and_let_earlier_deliveries_pass()
+    {
+        var start = DateTimeOffset.UnixEpoch;
+        var delivered = start.AddHours(-2);
+        var paths = new[] { "backend/Source.cs" };
+        var owner = new IntegrationRecoveryReservation("recovery", "develop", delivered, paths, ReservedAtUtc: start);
+        var deadline = start + IntegrationConflictPolicy.ReservationLimit;
+        Assert.Empty(IntegrationConflictPolicy.BlockingReservations("earlier", "develop", delivered.AddTicks(-1),
+            start, paths, [owner]));
+        Assert.Single(IntegrationConflictPolicy.BlockingReservations("later", "develop", delivered.AddTicks(1),
+            deadline.AddTicks(-1), paths, [owner]));
+        Assert.Empty(IntegrationConflictPolicy.BlockingReservations("later", "develop", delivered.AddTicks(1),
+            deadline, paths, [owner]));
+    }
+
     [Fact]
     public void Decide_PassedBuildTestGate_IntegratesSettledEnvelope()
     {
@@ -262,6 +291,159 @@ public sealed class RemoteDeliveryIntegrationPolicyTests
 
 public sealed class RemoteDeliveryIntegrationCoordinatorTests
 {
+    [Fact]
+    public void Expired_conflict_reservation_admits_waiting_deliveries_in_delivery_order()
+    {
+        using var root = new TemporaryConflictCard();
+        var clock = new FakeTimeProvider(DateTimeOffset.UnixEpoch.AddDays(1));
+        var holder = Request("holder", 0) with
+        {
+            JobFolderPath = root.Folder,
+            DeliveredAtUtc = clock.GetUtcNow().AddHours(-1),
+            ReviewedResultSha = new string('a', 40),
+        };
+        var oldest = Request("oldest", 1) with { DeliveredAtUtc = holder.DeliveredAtUtc.AddMinutes(1) };
+        var newest = Request("newest", 2) with { DeliveredAtUtc = holder.DeliveredAtUtc.AddMinutes(2) };
+        var card = new TaskInfo { Id = holder.JobId, Key = "AGT-4099", FolderPath = root.Folder,
+            State = TaskStates.AutoReview };
+        Assert.Null(IntegrationConflictRecovery.PrepareQueued(holder, holder.ReviewedResultSha!,
+            MergeIntoIntegrationResult.RequiresAgentRound(["shared.cs", "docs/system/domains/pipeline.md"], "conflict"),
+            clock.GetUtcNow()));
+        var log = new ReservationLog();
+        using var logger = new Serilog.LoggerConfiguration().WriteTo.Sink(log).CreateLogger();
+        var recovery = new IntegrationConflictRecovery(_ => null, (_, _, _) => false,
+            _ => ["shared.cs"], _ => [card], time: clock, logger: logger);
+        var observed = new List<string>();
+        var queue = new[] { newest, oldest };
+        Assert.Empty(recovery.Eligible(queue, (request, _) => observed.Add(request.JobId), active: [holder, .. queue],
+            recover: (_, _) => false, observeReservations: _ => { }));
+        Assert.Equal(2, observed.Count);
+
+        clock.Advance(IntegrationConflictPolicy.ReservationLimit - TimeSpan.FromTicks(1));
+        Assert.Empty(recovery.Eligible(queue, active: [holder, .. queue]));
+        clock.Advance(TimeSpan.FromTicks(1));
+        var repaired = holder with { DeliveredAtUtc = clock.GetUtcNow(), ReviewedResultSha = new string('b', 40) };
+        var results = recovery.Eligible([.. queue, repaired], recover: (_, _) => false, observeReservations: _ => { });
+        Assert.Equal([oldest, newest, repaired], results);
+        Assert.NotNull(IntegrationConflictRecovery.ReadReservation(card));
+        var entry = Assert.Single(log.Events);
+        Assert.Equal(new Serilog.Events.ScalarValue("AGT-4099"), entry.Properties["Card"]);
+        Assert.Equal(new Serilog.Events.ScalarValue("reservation-limit"), entry.Properties["Reason"]);
+        Assert.Equal(new Serilog.Events.ScalarValue(2), entry.Properties["HeldDeliveries"]);
+        Assert.Equal(new Serilog.Events.ScalarValue(1_800_000L), entry.Properties["LongestHoldMs"]);
+        var files = Assert.IsType<Serilog.Events.SequenceValue>(entry.Properties["Files"]);
+        Assert.Equal(new Serilog.Events.ScalarValue("shared.cs"), Assert.Single(files.Elements));
+    }
+
+    private sealed class ReservationLog : Serilog.Core.ILogEventSink
+    {
+        internal List<Serilog.Events.LogEvent> Events { get; } = [];
+
+        public void Emit(Serilog.Events.LogEvent logEvent) => Events.Add(logEvent);
+    }
+
+    private sealed class TemporaryConflictCard : IDisposable
+    {
+        internal string Folder { get; } = Directory.CreateTempSubdirectory("delivery-reservation-").FullName;
+
+        public void Dispose() => Directory.Delete(Folder, recursive: true);
+    }
+
+    [Fact]
+    public async Task Queue_names_the_conflict_hold_and_only_counts_deliveries_the_lane_can_take()
+    {
+        var root = Directory.CreateTempSubdirectory("delivery-reservation-");
+        var since = new DateTimeOffset(2026, 11, 27, 8, 0, 0, TimeSpan.Zero);
+        var files = new[] { "one.cs", "two.cs", "three.cs", "four.cs" };
+        var holder = Request("reservation-folder", 0) with
+        {
+            JobFolderPath = root.FullName,
+            DeliveredAtUtc = since,
+            ReviewedResultSha = new string('a', 40),
+        };
+        var held = Request("held", 1) with { DeliveredAtUtc = since.AddMinutes(1) };
+        var next = Request("next", 2) with { DeliveredAtUtc = since.AddMinutes(2) };
+        var observedAt = since.AddMinutes(3);
+        var board = new DeliveryIntegrationQueueBoard(new FakeTimeProvider(observedAt));
+        var card = new TaskInfo { Id = holder.JobId, Key = "AGT-4099", FolderPath = root.FullName,
+            State = TaskStates.Ready };
+        var timeline = new TimelineLog(NullLogger<TimelineLog>.Instance);
+        Assert.True(timeline.Append(root.FullName, new TimelineEvent
+        {
+            Kind = TimelineEventKinds.LaneChanged,
+            Details = new()
+            {
+                ["from"] = TaskStates.AutoReview, ["to"] = TaskStates.Ready,
+                [LaneChangeCauses.DetailKey] = LaneChangeCauses.IntegrationRecovery,
+            },
+        }));
+        var recovery = new IntegrationConflictRecovery(_ => null, (_, _, _) => false,
+            request => request.JobId == held.JobId ? files : ["unrelated.cs"],
+            _ => [card], timeline);
+        var nextStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseNext = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var heldStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseHeld = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var coordinator = new RemoteDeliveryIntegrationCoordinator(async request =>
+        {
+            if (request.JobId == next.JobId)
+            {
+                nextStarted.SetResult();
+                await releaseNext.Task;
+            }
+            if (request.JobId == held.JobId)
+            {
+                heldStarted.SetResult();
+                await releaseHeld.Task;
+            }
+            return MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged);
+        }, NullLogger<RemoteDeliveryIntegrationCoordinator>.Instance, queueBoard: board, conflictRecovery: recovery);
+        var timeout = TimeSpan.FromSeconds(10);
+        var pending = new List<Task<MergeIntoIntegrationResult>>();
+        try
+        {
+            Assert.Null(IntegrationConflictRecovery.PrepareQueued(holder, holder.ReviewedResultSha!,
+                MergeIntoIntegrationResult.RequiresAgentRound(files, "conflict")));
+            coordinator.HoldForStartupRecovery(TimeSpan.FromMinutes(1));
+            pending.Add(coordinator.EnqueueAsync(held));
+            pending.Add(coordinator.EnqueueAsync(next));
+
+            var line = TaskLiveStatusProjection.WithIntegrationQueue(null, board.PositionOf("project", held.JobId));
+            Assert.Equal("held by the conflict recovery of AGT-4099 for one.cs, two.cs, three.cs and 1 more file "
+                + "since 2026-11-27 08:03:00 UTC. Released when AGT-4099 lands or leaves Ready, Progress and Auto Review.",
+                line?.Reason);
+            Assert.Equal("integration-conflict-hold", line?.ReasonCode);
+            Assert.Null(line?.Position);
+            var reservation = Assert.Single(board.ReadProject("project")!.Reservations);
+            Assert.Equal("AGT-4099", reservation.CardKey);
+            Assert.Equal(since, reservation.SinceUtc);
+            Assert.Equal(files, reservation.Paths);
+            Assert.Equal([held.JobId], reservation.HeldDeliveries);
+            Assert.Equal("integration queue position 1 of 1; nothing in front", board.PositionOf("project", next.JobId)?.Describe());
+
+            coordinator.ReleaseStartupRecovery();
+            await nextStarted.Task.WaitAsync(timeout);
+            Assert.False(heldStarted.Task.IsCompleted);
+            pending.Add(coordinator.EnqueueAsync(holder with { ReviewedResultSha = new string('b', 40) }));
+            releaseNext.SetResult();
+            await heldStarted.Task.WaitAsync(timeout);
+            Assert.Null(IntegrationConflictRecovery.ReadReservation(new TaskInfo
+                { FolderPath = root.FullName, State = TaskStates.AutoReview }));
+            Assert.Empty(board.ReadProject("project")!.Reservations);
+            Assert.DoesNotContain(board.Read()["project"], row => row.Holds.Count > 0);
+            Assert.Equal("integration queue position 1 of 1; integrating now", board.PositionOf("project", held.JobId)?.Describe());
+        }
+        finally
+        {
+            releaseNext.TrySetResult();
+            releaseHeld.TrySetResult();
+            coordinator.ReleaseStartupRecovery();
+            recovery.Record(holder, MergeIntoIntegrationResult.Of(MergeIntoIntegrationOutcome.Merged));
+            await Task.WhenAll(pending).WaitAsync(timeout);
+            root.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     [Trait("Category", "MachineBound")]
     public async Task Held_delivery_waits_without_a_repair_round_while_unrelated_and_repair_deliveries_integrate()

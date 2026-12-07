@@ -42,7 +42,7 @@ public sealed class GateSlotFairnessTransportTests : IDisposable
                 File.WriteAllText(Path.Combine(cwd, "response.json"), JsonSerializer.Serialize(
                     new RemoteGateResponse(1, runId, new string('0', 64), Passed()), RemoteBuildTestGateRunner.Json));
             }
-            else if (fileName == "ssh" && args[^1].Contains("@source-cache-probe:", StringComparison.Ordinal))
+            else if (fileName == "ssh" && args[^1].Contains(RemoteGateWorker.SourceProbePrefix, StringComparison.Ordinal))
             {
                 output?.Invoke("CACHE_WARM");
                 output?.Invoke("CACHE_WAIT_MS 37");
@@ -116,7 +116,7 @@ public sealed class GateSlotFairnessTransportTests : IDisposable
             else if (fileName == "scp" && args[^1] == "response.json")
                 File.WriteAllText(Path.Combine(cwd, "response.json"), JsonSerializer.Serialize(
                     new RemoteGateResponse(1, Path.GetFileName(cwd), new string('0', 64), Passed()), RemoteBuildTestGateRunner.Json));
-            else if (fileName == "ssh" && args[^1].Contains("git init --bare", StringComparison.Ordinal))
+            else if (fileName == "ssh" && args[^1].Contains(RemoteGateWorker.SourceProbePrefix, StringComparison.Ordinal))
                 output?.Invoke("CACHE_WARM");
             else if (fileName == "ssh" && args[^1].Contains("--remote-build-test-gate-worker", StringComparison.Ordinal))
                 commands.Add(args[^1]);
@@ -127,11 +127,15 @@ public sealed class GateSlotFairnessTransportTests : IDisposable
             { Project = "ai-patterns", RequiredTestLevel = TestExecutionLevels.CompileOnly };
 
         // No class median yet: the configured budget applies.
-        await transport.RunAsync(request, [], null, PostStepMode.Fail, TimeSpan.FromHours(1), CancellationToken.None);
+        var unmeasured = await transport.RunAsync(request, [], null, PostStepMode.Fail,
+            TimeSpan.FromHours(1), CancellationToken.None);
         foreach (var seconds in new[] { 496d, 480d, 510d })
             history.Record(GateClassBudgetPolicy.ClassKey("ai-patterns", request), TimeSpan.FromSeconds(seconds));
-        await transport.RunAsync(request, [], null, PostStepMode.Fail, TimeSpan.FromHours(1), CancellationToken.None);
+        var measured = await transport.RunAsync(request, [], null, PostStepMode.Fail,
+            TimeSpan.FromHours(1), CancellationToken.None);
 
+        Assert.Equal(BuildTestGateVerdict.Ok, unmeasured.Verdict);
+        Assert.Equal(BuildTestGateVerdict.Ok, measured.Verdict);
         Assert.Equal([3600, 1488], sent.Select(invocation => invocation.TimeoutSeconds).ToArray());
         // The worker deadline holds the queue wait and the run, both now from the class budget.
         Assert.Equal(2 * (3600 - 1488), sent[0].OverallTimeoutSeconds - sent[1].OverallTimeoutSeconds);
@@ -165,7 +169,7 @@ public sealed class GateSlotFairnessTransportTests : IDisposable
             if (fileName == "scp" && args[^1] == "response.json")
                 File.WriteAllText(Path.Combine(cwd, "response.json"), JsonSerializer.Serialize(
                     new RemoteGateResponse(1, Path.GetFileName(cwd), new string('0', 64), Passed()), RemoteBuildTestGateRunner.Json));
-            else if (fileName == "ssh" && args[^1].Contains("git init --bare", StringComparison.Ordinal))
+            else if (fileName == "ssh" && args[^1].Contains(RemoteGateWorker.SourceProbePrefix, StringComparison.Ordinal))
                 output?.Invoke("CACHE_WARM");
             else if (fileName == "ssh" && args[^1].Contains("--remote-build-test-gate-worker", StringComparison.Ordinal))
             {
@@ -181,9 +185,10 @@ public sealed class GateSlotFairnessTransportTests : IDisposable
             return Task.CompletedTask;
         }
 
-        await Transport(Run, slots, history).RunAsync(request, [], null, PostStepMode.Fail,
+        var result = await Transport(Run, slots, history).RunAsync(request, [], null, PostStepMode.Fail,
             TimeSpan.FromHours(1), CancellationToken.None);
 
+        Assert.Equal(BuildTestGateVerdict.Ok, result.Verdict);
         Assert.Equal("compiling the combined tree of 23 cards", inside);
         Assert.Equal("compiling the combined tree of 23 cards; gate running longer than usual "
             + "(bash scripts/npm-frontend.sh run build, 61 min)", past);

@@ -221,6 +221,37 @@ public sealed class MagazineStore
         }
     }
 
+    internal InstallationIssue? GetInstallationIssue(string slug, int? revision = null)
+    {
+        if (!InstallationEdition.Reserved(slug)) return null;
+        lock (_gate)
+        {
+            var scope = MagazineScope.Installation;
+            var head = ReadHead(scope, slug);
+            var number = revision ?? head?.Revision;
+            return number is > 0 && number <= head?.Revision
+                ? ReadRevision(scope, slug, number.Value)?.InstallationIssue : null;
+        }
+    }
+
+    internal void PublishInstallationIssue(InstallationIssue issue, string persona, string principal)
+    {
+        var scope = MagazineScope.Installation;
+        var slug = issue.Edition.Slug;
+        lock (_gate)
+        {
+            var head = ReadHead(scope, slug);
+            var prior = head is null ? null : ReadRevision(scope, slug, head.Revision)?.InstallationIssue;
+            if (head is not null && prior is null)
+                throw Invalid("magazine-slug-reserved", "A Magazine article already uses the installation issue slug.");
+            if (prior is not null && JsonSerializer.Serialize(prior, Json) == JsonSerializer.Serialize(issue, Json))
+                return;
+            var request = issue.Render((head?.Revision ?? 0) + 1, _clock.GetUtcNow().UtcDateTime, persona, prior);
+            WriteRevision(scope, slug, head, Validate(request), request, principal, head?.Revision,
+                installationIssue: issue);
+        }
+    }
+
     internal void PublishUsageIssue(MagazineScope scope, ModelCallUsageSnapshot snapshot)
     {
         var slug = snapshot.Period.Slug;
@@ -377,8 +408,11 @@ public sealed class MagazineStore
     private (MagazineArticle Article, bool Created) WriteRevision(MagazineScope scope, string slug,
         MagazineArticleHead? head, ValidatedRequest validated, MagazineUpsertRequest request, string principal,
         int? expectedRevision, MagazinePublication? publication = null, string? originId = null,
-        ModelCallUsageSnapshot? usageSnapshot = null)
+        ModelCallUsageSnapshot? usageSnapshot = null, InstallationIssue? installationIssue = null)
     {
+        if (scope.Kind == MagazineScopeKind.Installation && InstallationEdition.Reserved(slug) && installationIssue is null)
+            throw Invalid("magazine-slug-reserved", "Dated installation issues are created by the Chief of staff.");
+
         if (ModelCallUsagePeriod.ReservedSlug(slug) && usageSnapshot is null && (head is null || head.UsageProjects is not null))
             throw Invalid("magazine-slug-reserved", "Dated model usage issues are created by scheduled reporting.");
 
@@ -413,6 +447,7 @@ public sealed class MagazineStore
             DailyContributions = validated.DailyContributions,
             Publication = publication,
             UsageSnapshot = usageSnapshot,
+            InstallationIssue = installationIssue,
         };
         var next = new MagazineArticleHead
         {

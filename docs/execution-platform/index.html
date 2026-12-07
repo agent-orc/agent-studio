@@ -1,0 +1,587 @@
+<!doctype html>
+<html lang="en" data-document-pattern="concept">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Execution platform</title>
+  <style data-article-template="v2">
+    :root {
+      color-scheme: light;
+      --article-paper: #fcfcfb;
+      --article-surface: #f2f1ee;
+      --article-surface-strong: #e9e8e3;
+      --article-ink: #151515;
+      --article-muted: #5f5e59;
+      --article-faint: #696762;
+      --article-line: #d8d6cf;
+      --article-link: #1f67b2;
+      --article-link-soft: #eaf1fb;
+      --article-good: #18753a;
+      --article-good-soft: #eaf4ea;
+      --article-warn: #8b6100;
+      --article-warn-soft: #f8f0dd;
+      --article-bad: #b72f2f;
+      --article-bad-soft: #fbecec;
+      --article-serif: Georgia, "Times New Roman", serif;
+      --article-sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --article-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        color-scheme: dark;
+        --article-paper: #1a1a19;
+        --article-surface: #232322;
+        --article-surface-strong: #2c2c2a;
+        --article-ink: #f7f7f4;
+        --article-muted: #c3c2b7;
+        --article-faint: #9d9c94;
+        --article-line: #3d3d3a;
+        --article-link: #78aef0;
+        --article-link-soft: #1e2a3a;
+        --article-good: #67b867;
+        --article-good-soft: #1f2f1f;
+        --article-warn: #d9a63f;
+        --article-warn-soft: #33301e;
+        --article-bad: #e66767;
+        --article-bad-soft: #382222;
+      }
+    }
+
+    * { box-sizing: border-box; }
+    html { background: var(--article-paper); }
+    body {
+      margin: 0;
+      background: var(--article-paper);
+      color: var(--article-ink);
+      font: 17px/1.75 var(--article-serif);
+      text-rendering: optimizeLegibility;
+    }
+    main,
+    .article {
+      width: min(70ch, calc(100% - 48px));
+      margin: 0 auto;
+      padding: 0 0 80px;
+    }
+    header.page {
+      margin-bottom: 12px;
+      padding: 48px 0 28px;
+      border-bottom: 1px solid var(--article-line);
+    }
+    h1,
+    h2,
+    h3,
+    h4,
+    .kicker,
+    .meta,
+    .number,
+    nav,
+    table,
+    figcaption,
+    .box,
+    .callout,
+    .evidence-figure,
+    .variant-grid,
+    .evidence-list {
+      font-family: var(--article-sans);
+    }
+    h1 {
+      margin: 0 0 14px;
+      font-size: clamp(2.2rem, 6vw, 3.4rem);
+      line-height: 1.08;
+      letter-spacing: -0.025em;
+    }
+    h2 {
+      margin: 56px 0 10px;
+      font-size: 1.55rem;
+      line-height: 1.25;
+    }
+    h3 { margin: 34px 0 8px; font-size: 1.08rem; line-height: 1.35; }
+    h4 { margin: 0 0 8px; font-size: 0.94rem; }
+    p { margin: 0 0 18px; }
+    p:last-child { margin-bottom: 0; }
+    .kicker,
+    .number {
+      margin: 0 0 12px;
+      color: var(--article-faint);
+      font-size: 0.75rem;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      line-height: 1;
+      text-transform: uppercase;
+    }
+    .lede { margin: 0; color: var(--article-muted); font-size: 1.18rem; line-height: 1.6; }
+    .meta { display: flex; flex-wrap: wrap; gap: 10px 18px; margin-top: 20px; color: var(--article-faint); font-size: 0.78rem; }
+    .meta b { color: var(--article-muted); font-weight: 650; }
+    a { color: var(--article-link); text-underline-offset: 0.16em; }
+    a:focus-visible { outline: 2px solid var(--article-link); outline-offset: 3px; border-radius: 2px; }
+    code {
+      padding: 0.08em 0.34em;
+      border-radius: 4px;
+      background: var(--article-surface-strong);
+      font: 0.84em/1.5 var(--article-mono);
+      overflow-wrap: anywhere;
+    }
+    pre {
+      overflow-x: auto;
+      margin: 24px 0;
+      padding: 16px 18px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    pre code { padding: 0; background: transparent; }
+    ul,
+    ol { margin: 0 0 18px; padding-left: 24px; }
+    li + li { margin-top: 6px; }
+    table { width: 100%; margin: 24px 0; border-collapse: collapse; font-size: 0.88rem; line-height: 1.5; }
+    th,
+    td { padding: 10px 12px; border-bottom: 1px solid var(--article-line); text-align: left; vertical-align: top; }
+    th { color: var(--article-faint); font-size: 0.74rem; letter-spacing: 0.06em; text-transform: uppercase; }
+    .box,
+    .callout {
+      margin: 24px 0;
+      padding: 18px 22px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+      font-size: 0.92rem;
+      line-height: 1.65;
+    }
+    .box.accent,
+    .callout[data-tone="accent"] { border-color: color-mix(in srgb, var(--article-link) 30%, var(--article-line)); background: var(--article-link-soft); }
+    .box.good,
+    .callout[data-tone="good"] { border-color: color-mix(in srgb, var(--article-good) 30%, var(--article-line)); background: var(--article-good-soft); }
+    .box.warn,
+    .callout[data-tone="warn"] { border-color: color-mix(in srgb, var(--article-warn) 35%, var(--article-line)); background: var(--article-warn-soft); }
+    .box.bad,
+    .callout[data-tone="bad"] { border-color: color-mix(in srgb, var(--article-bad) 30%, var(--article-line)); background: var(--article-bad-soft); }
+    figure { margin: 30px 0; }
+    figure > img,
+    figure > svg {
+      display: block;
+      width: 100%;
+      height: auto;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    figcaption { margin-top: 10px; color: var(--article-muted); font-size: 0.8rem; line-height: 1.5; }
+    .evidence-figure { margin-top: 38px; margin-bottom: 38px; }
+    .evidence-captures {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr));
+      gap: 12px;
+    }
+    .evidence-capture {
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-paper);
+    }
+    .evidence-capture > img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+    .capture-theme,
+    .figure-annotation {
+      position: absolute;
+      z-index: 1;
+      border: 1px solid var(--article-line);
+      border-radius: 999px;
+      background: var(--article-surface);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      line-height: 1.35;
+    }
+    .capture-theme {
+      top: 10px;
+      left: 10px;
+      padding: 3px 8px;
+      text-transform: uppercase;
+    }
+    .figure-annotation {
+      right: 12px;
+      bottom: 12px;
+      max-width: min(28ch, calc(100% - 24px));
+      padding: 5px 10px;
+      border-color: color-mix(in srgb, var(--article-link) 45%, var(--article-line));
+      background: var(--article-link-soft);
+      color: var(--article-link);
+      letter-spacing: 0;
+      text-transform: none;
+    }
+    .figure-claim { display: block; color: var(--article-ink); font-size: 0.84rem; }
+    .figure-as-of {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 2px 14px;
+      margin-top: 6px;
+      color: var(--article-faint);
+      font-size: 0.72rem;
+    }
+    .breakout,
+    .media-breakout {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+    }
+    .variant-grid { display: grid; grid-template-columns: 1fr; gap: 14px; margin: 24px 0; }
+    .variant {
+      min-width: 0;
+      padding: 16px;
+      border: 1px solid var(--article-line);
+      border-radius: 10px;
+      background: var(--article-surface);
+    }
+    .variant h3 { margin: 0 0 8px; }
+    .variant img,
+    .variant svg { display: block; width: 100%; height: auto; margin-top: 12px; }
+    [data-document-pattern="ui"] .variant-grid {
+      width: min(1120px, calc(100vw - 48px));
+      margin-left: 50%;
+      transform: translateX(-50%);
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    [data-document-pattern="ui"] .mockup { width: min(1120px, calc(100vw - 48px)); margin-left: 50%; transform: translateX(-50%); }
+    .evidence-list { display: grid; gap: 10px; margin: 24px 0; }
+    .evidence {
+      display: grid;
+      grid-template-columns: auto minmax(0, 1fr);
+      gap: 10px 14px;
+      align-items: start;
+      padding: 14px;
+      border: 1px solid var(--article-line);
+      border-radius: 9px;
+      background: var(--article-surface);
+      color: var(--article-ink);
+      text-decoration: none;
+    }
+    .evidence:hover { border-color: var(--article-link); background: var(--article-link-soft); }
+    .evidence-class {
+      display: inline-flex;
+      align-items: center;
+      min-height: 22px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--article-surface-strong);
+      color: var(--article-muted);
+      font-size: 0.68rem;
+      font-weight: 750;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="observed"] { background: var(--article-good-soft); color: var(--article-good); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="inferred"] { background: var(--article-warn-soft); color: var(--article-warn); }
+    [data-document-pattern="concept"] .evidence-class[data-evidence-class="proposed"] { background: var(--article-link-soft); color: var(--article-link); }
+    .evidence b { display: block; margin-bottom: 2px; font-size: 0.88rem; }
+    .evidence small { display: block; color: var(--article-muted); font-size: 0.78rem; line-height: 1.45; }
+    .dim { color: var(--article-muted); }
+
+    @media (max-width: 760px) {
+      main,
+      .article { width: min(100% - 28px, 70ch); padding-bottom: 52px; }
+      header.page { padding-top: 32px; }
+      .breakout,
+      .media-breakout,
+      [data-document-pattern="ui"] .variant-grid,
+      [data-document-pattern="ui"] .mockup { width: calc(100vw - 20px); }
+      [data-document-pattern="ui"] .variant-grid { grid-template-columns: 1fr; }
+      .evidence { grid-template-columns: 1fr; }
+      .evidence-captures { grid-template-columns: 1fr; }
+      table { display: block; overflow-x: auto; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after { scroll-behavior: auto !important; transition-duration: 0s !important; animation-duration: 0s !important; }
+    }
+    .table-scroll { overflow-x: auto; }
+    .table-scroll > table { min-width: 640px; }
+    table caption { margin: 0 0 8px; color: var(--article-muted); text-align: left; }
+    .decision label { display: block; margin-bottom: 6px; }
+    .decision legend { padding: 0 6px; font-weight: 700; }
+    .decision p { margin-top: 12px; }
+  </style>
+</head>
+<body>
+<main class="article">
+  <header class="page">
+    <p class="kicker">Concept Dossier</p>
+    <h1>Execution platform</h1>
+    <p class="lede">Use Kubernetes as the default execution substrate for qualified server installations. Keep a native, Docker-free start for a single developer. The Task Server owns the same work and evidence contracts on both.</p>
+    <div class="meta"><span><b>Source</b> AGT-4731</span><span><b>Status</b> Decision pending</span><span><b>Evidence date</b> <time datetime="2026-12-06">6 December 2026</time></span></div>
+  </header>
+  <p class="cleanup-note"><strong>Status 6 December 2026:</strong> decided - the Owner chose k3s as the execution platform (clean slate: KORI with k3s, gVisor and Kata; memucho server rebuilt as a Linux prod node; runner-01 and the web VM join; the Studio moves into the cluster later); no slice is built yet (AGT-4757).</p>
+
+  <nav aria-label="Contents">
+    <a href="#requirements">Requirements</a> · <a href="#alternatives">Alternatives</a> · <a href="#recommendation">Recommendation</a> · <a href="#workloads">Workloads</a> · <a href="#continuity">Existing work</a> · <a href="#evidence">Evidence and costs</a> · <a href="#measurements">Measurements</a> · <a href="#open-decisions">Open decisions</a> · <a href="#implementation">Implementation</a>
+  </nav>
+
+  <section id="requirements">
+    <h2>Requirements</h2>
+    <p>A single physical server must be able to run the Task Server and Studio services, coding, review, Integration check, Release check, post-merge work, and optionally the applications built by customers. Allocate spare capacity as it becomes available, in the order hosting and its supporting services, checks, then agent work. Retain the default of one active coding task per project and the existing opt-in for intra-project parallelism. Support Windows developers, shared company clusters, managed Kubernetes and later placement across machines. The single-developer start needs a local Codex sign-in and the project toolchain with Docker optional. Every model call must have a qualified Codex route. Deterministic work needs no model account. <a href="../concepts/parallel-task-execution.md">Parallel task execution</a> · <a href="../codex-only-installation/index.html">Codex-only installation</a></p>
+    <p>The October AGT-3171 decision favored host pull, one physical-machine budget and the Studio Docker launcher. Kubernetes was an optional executor. The December Codex incident adds a requirement for a qualified outer boundary when the container replaces the CLI sandbox. Kubernetes supplies scheduling and policy APIs for that design. The runtime, enforcement and credential transport still require qualification. <a href="../dynamic-placement/index.html">AGT-3171</a> · <a href="../codex-only-installation/index.html#evidence">AGT-4729 incident and evidence</a> · <a href="https://kubernetes.io/docs/concepts/containers/runtime-class/">RuntimeClass</a></p>
+  </section>
+
+  <section id="alternatives" data-concept-section="alternatives">
+    <h2>Alternatives</h2>
+    <div class="variant-grid">
+      <article class="variant">
+        <h3>E1 · Studio scheduling on Docker or Podman</h3>
+        <p>Keep AGT-3171 host pull, role adapters, physical reservations, scoped launcher and the credential broker. Native processes provide the laptop start. A server uses Linux, the launcher and an approved engine with a separately configured gVisor or Kata runtime. Treat Podman as a candidate engine that needs its own launcher, runtime and network qualification. For a company or managed installation, use separate Linux worker infrastructure under this option. Windows workstations can use the native path or connect to a Linux worker.</p>
+        <p>Use cgroup limits and disk ceilings under the shared reservation policy. Reserve for hosting and checks, stop and drain lower-priority work through fenced cancellation, and let the next claim reuse freed capacity. The operator owns the reverse proxy, DNS and TLS renewal, application volumes, separate work and hosting networks, runtime profiles, upgrades, orphan cleanup and daemon diagnostics. A stale capacity report, wedged launcher or broker outage can halt new work. A lost host strands local state. The Codex review boundary and provider-only connection are feasible with an individually proven runtime and external firewall and transport. The ordinary engine profile is the trusted baseline only. <a href="../dynamic-placement/index.html">AGT-3171</a> · <a href="https://gvisor.dev/docs/user_guide/quick_start/docker/">gVisor with Docker</a></p>
+      </article>
+      <article class="variant">
+        <h3>K · Kubernetes for all installations</h3>
+        <p>Retain the Task Server and its claim, authority, role and evidence contracts. Replace per-machine work placement and launcher enforcement with Kubernetes scheduling, RuntimeClass, requests and limits, quotas and admission. Submit Jobs from a scoped controller. Put hosted applications behind Services and ingress with site-managed certificates. Codex review uses the same restricted runtime and transport requirements as H below.</p>
+        <p>Use k3s on a Linux server, a company cluster's approved services, or qualified managed node pools. A personal Windows machine would need a local Linux virtual environment and cluster, or connectivity to a remote cluster, before first work. That adds provisioning, cluster troubleshooting and state recovery to the single-developer start. Across server installations, expect Pending pods, runtime or image failures, and node and API loss. Budget for cluster upgrades, datastore recovery and application volume backup as well as workload debugging. <a href="https://docs.k3s.io/">K3s components</a> · <a href="https://kubernetes.io/docs/concepts/workloads/controllers/job/">Jobs</a></p>
+      </article>
+      <article class="variant">
+        <h3>H · Native start and Kubernetes servers</h3>
+        <p>Use one attempt execution interface with a native process and approved Docker launcher path, plus a Kubernetes backend that uses K's Jobs and hosting primitives. Preserve E1's physical admission on machines where the launcher still owns the worker budget. Preserve one Task Server policy for both. Document two execution profiles and maintain a conformance suite for the overlap. This extra maintenance preserves the short Windows and single-user start and avoids extending a general-purpose scheduler on servers.</p>
+        <p>Select the backend before leasing an attempt and fence replays. A backend outage holds new work or moves a newly fenced attempt to an explicitly qualified backend. Use per-profile operational ownership and diagnostics. Qualify equivalent security and evidence on any alternate route before enabling it. Later multi-machine placement uses the same Job backend and the cluster's scheduling and storage capabilities. <a href="../system/contracts/orchestration-decisions.md">Decision boundary</a></p>
+      </article>
+    </div>
+  </section>
+
+  <section id="recommendation" data-concept-section="recommendation">
+    <h2>Recommendation</h2>
+    <div class="callout" data-tone="accent">
+      <p><strong>Choose H. Make the Kubernetes profile the default for new server installations that pass runtime and capacity qualification.</strong> Start with k3s and gVisor on a single Linux server. Keep native process execution as the default for a single developer. Pilot on disposable infrastructure before changing a server's default.</p>
+    </div>
+    <p class="superseded-note"><strong>Decided on 6 December 2026</strong> by the Owner (operator log, AGT-4731): k3s is the execution platform as a clean slate, with gVisor and Kata on KORI, the memucho server rebuilt as a Linux prod node, runner-01 and the web VM joining, and the Studio moving into the cluster later; whether a single developer keeps a native start is still open.</p>
+    <div class="table-scroll breakout" role="region" aria-label="Installation defaults" tabindex="0">
+      <table>
+        <caption>Defaults by installation form</caption>
+        <thead><tr><th scope="col">Installation</th><th scope="col">Default</th><th scope="col">Operations and failure ownership</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Personal laptop, including Windows</th><td>Run Studio and the trusted project workspace with native processes and supported Codex sandbox and sign-in. Use WSL2 if the project needs Linux tools and the Studio and Codex process path has been qualified there. Use a qualified remote Linux executor for shared or untrusted work, or for Linux-only container proof. Container execution is opt-in. <a href="https://learn.chatgpt.com/docs/windows/windows-sandbox">Windows sandbox</a> · <a href="https://learn.chatgpt.com/docs/windows/wsl">Codex in WSL2</a></td><td>Local app, CLI and toolchain upgrades. Store state locally and back up the project and Studio state. Laptop sleep, missing tools or closed remote connection leaves work pending or subject to existing attempt recovery. Local hosting is development preview. Persistent customer hosting uses a server profile.</td></tr>
+          <tr><th scope="row">Single Linux server</th><td>k3s with containerd, one schedulable node and gVisor via a qualified RuntimeClass. Qualify Kata QEMU next where hardware isolation or compatibility requires it. Use bundled ingress for a fresh installation where it owns ports 80/443. <a href="https://docs.k3s.io/">K3s</a></td><td>Pin k3s, runtime, network and ingress versions. Back up the k3s datastore, server token, Task Server state, broker recovery material and application data with off-host restore proof. Use local-path storage only where node loss and restore time are acceptable. One node is one failure and maintenance domain. <a href="https://docs.k3s.io/datastore/backup-restore">K3s backup and restore</a></td></tr>
+          <tr><th scope="row">Company cluster</th><td>Use the existing Kubernetes cluster with a platform-approved gVisor or Kata RuntimeClass on Linux, scoped namespaces and identities, and the site's ingress, certificate issuer and CSI storage. Use separate pools if tenant policy or resource isolation requires them.</td><td>The platform team owns cluster and plugin upgrades, storage classes, backups and runtime availability. Studio owns attempt reconciliation, application release and evidence. A missing permission, RuntimeClass, quota, network policy or storage binding produces an admission or scheduling hold.</td></tr>
+          <tr><th scope="row">Managed Kubernetes</th><td>Use the provider's supported Linux sandbox. Start with GKE Sandbox gVisor where available. On AKS qualify the generally available Kata <code>kata-vm-isolation</code> class on supported Azure Linux 3 nodes with eligible Gen2 VMs and nested virtualization. Use the platform's ingress, identity and storage services. <a href="https://docs.cloud.google.com/kubernetes-engine/docs/concepts/sandbox-pods">GKE Sandbox</a> · <a href="https://learn.microsoft.com/en-us/azure/aks/use-pod-sandboxing">AKS pod sandboxing</a></td><td>The provider manages the control plane. Operators still own node pool and runtime availability, quota, upgrades and compatibility probes, policy, backups, and the bill. A depleted pool or incompatible zone holds work. Windows clients access Linux workers remotely.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>On an existing server, leave the current executor in service until its replacement has matching capability receipts, a drain plan and a verified rollback. On a new server without a qualified sandbox, bring up the control plane and trusted services and hold affected untrusted attempts. Offer enrollment of a qualified worker. <a href="../operations/deploy-drain-procedure.md">Deploy drain procedure</a></p>
+
+    <h3>Execution authority</h3>
+    <figure>
+      <svg viewBox="0 0 640 284" role="img" aria-labelledby="execution-title execution-description" font-family="var(--article-sans)">
+        <title id="execution-title">Task Server authority and execution backends</title>
+        <desc id="execution-description">The Task Server assigns one fenced attempt to either a native or Docker executor or a Kubernetes Job. Each reports to the same authority. Hosted services use their own workload lifecycle.</desc>
+        <g fill="var(--article-surface)" stroke="var(--article-line)">
+          <rect x="162" y="20" width="316" height="73" rx="10"/>
+          <rect x="27" y="144" width="274" height="74" rx="10"/>
+          <rect x="339" y="144" width="274" height="74" rx="10"/>
+        </g>
+        <g fill="var(--article-ink)" font-size="21" font-weight="650" text-anchor="middle">
+          <text x="320" y="51">Task Server</text>
+          <text x="164" y="176">Process or Docker</text>
+          <text x="476" y="176">Kubernetes Job</text>
+        </g>
+        <g fill="var(--article-muted)" font-size="16" text-anchor="middle">
+          <text x="320" y="76">Claim, attempt fence, and result</text>
+          <text x="164" y="201">Local or enrolled agent</text>
+          <text x="476" y="201">Scheduler and runtime</text>
+          <text x="320" y="255">Hosted services have independent lifecycles</text>
+        </g>
+        <g fill="none" stroke="var(--article-link)" stroke-width="2">
+          <path d="M248 94v24h-84v25m-6-8 6 8 6-8"/>
+          <path d="M392 94v24h84v25m-6-8 6 8 6-8"/>
+        </g>
+      </svg>
+      <figcaption class="figure-claim">Proposed execution paths. The Task Server owns attempts and their results on both backends.</figcaption>
+    </figure>
+    <p>Keep pull for enrolled native and Docker roles. In Kubernetes, an enrolled adapter polls or reconciles Task Server demand per capability pool, then creates scoped resources on behalf of the Task Server. The scheduler binds pods to nodes. Start with one Job for each finite attempt. Persist backend choice, deterministic object name, fence, exact input SHA and template digest before submission. After an uncertain create, read back and verify the binding. Suppress automatic work retries where possible with <code>restartPolicy: Never</code> and <code>backoffLimit: 0</code>. Treat pods and callbacks as potentially duplicated, since even a single-completion Job can start a program twice. A current fence, assigned Pod UID and a one-use start authorization control execution and result acceptance. Use a bounded scheduling deadline and a separate active attempt deadline. Retain logs and result artifacts durably before acknowledging them, clean up after acknowledgement or a bounded orphan window, and treat lost executors as infrastructure outcomes through the existing decision and replay rules. <a href="https://kubernetes.io/docs/concepts/workloads/controllers/job/">Job semantics</a> · <a href="../system/contracts/orchestration-decisions.md">Orchestration decisions</a></p>
+
+    <p>Correlate Job events, pod termination, runtime and node diagnostics, and the platform receipt through the attempt ID and fence. On the plain backend use the existing host journal, engine events and durable attempt spool. Treat infrastructure logs as diagnostic evidence and accept a product verdict only through the fenced result path. Record runtime, network and storage capability receipts again after an upgrade. <a href="../system/domains/runner.md">Runner domain</a> · <a href="../system/domains/review.md">Review evidence</a></p>
+
+    <h3>Capacity and preemption</h3>
+    <p>Give Task Server, ingress and backing services protected requests and node headroom. Give hosted applications the highest application priority, checks the next priority, and coding, review and discretionary post-work the lowest. Bound agent consumption with CPU, memory and ephemeral-storage requests and limits, namespace quotas and a disk and I/O budget. Use separate Integration and Release check reservations so one cannot monopolize the other. Backfill with agent Jobs only up to the reserve and measured contention limits. Kubernetes places based on requests. CPU can burst within policy, and memory, disk, I/O and thermal contention can still affect all workloads. Subject priority and quotas never bypass Task Server eligibility, provider quota or project concurrency. <a href="https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/">Resource management</a> · <a href="https://kubernetes.io/docs/concepts/policy/resource-quotas/">Resource quotas</a></p>
+    <p>Start with queue priority, guaranteed headroom and explicit Task Server drain or cancellation of reclaimable agent work. Use non-preempting classes while testing. Enable scheduler preemption only for hosting and checks after proving fenced recovery. It can terminate lower-priority pods on a feasible node and needs time for graceful termination. It cannot supply capacity a node lacks, suspend an attempt in place or guarantee service during eviction, OOM or node failure. Release a cancelled attempt's Git and result authority before replay. On a mixed Docker and k3s host, partition node resources with enforced, non-overlapping budgets and attribute all work to the same physical machine. Prefer a drained switch to k3s for the server default. <a href="https://kubernetes.io/docs/concepts/scheduling-eviction/pod-priority-preemption/">Priority and preemption</a></p>
+  </section>
+
+  <section id="workloads">
+    <h2>Workloads</h2>
+    <h3>Codex and the outer boundary</h3>
+    <p>For server work that executes repository code or Codex tools, select a qualified gVisor or Kata RuntimeClass with restricted pod admission, non-root execution, a read-only root filesystem where supported, bounded private scratch, and no privileged mode, host paths, host namespaces or runtime socket. Use explicit externally isolated Codex launch only after the actual runtime and policy pass proof. Native trusted work keeps the supported Codex sandbox for its OS. E1 requires the same effective containment from its approved engine and host firewall. In any profile, absence of the required capability holds work. <a href="https://learn.chatgpt.com/docs/agent-approvals-security">OpenAI documentation on container isolation</a> · <a href="https://kubernetes.io/docs/concepts/security/pod-security-standards/">Pod Security Standards</a></p>
+    <p>For semantic review, choose AGT-4729 option B with a fresh sandbox per attempt. Seal and mount the exact Result-SHA source and admitted evidence read-only. Keep Git preparation, artifact extraction and submission under trusted authority. The model-driven tool process gets private scratch and access only to the scoped Codex transport if the pinned client supports that split. Disable service account token automount. Mount only the per-attempt provider credential, if needed, into the separate trusted transport. Keep the durable Codex login, refresh material, Git, registry, cluster and Task Server credentials outside tool reach. A broker grant is bound to the role, subject, lease and fence and expires or can be revoked. Use a Kubernetes Secret or workload-secret mount only for the authorized component, with tight RBAC, encryption at rest and cleanup. Other profiles must enforce equivalent access. <a href="../codex-only-installation/index.html#recommendation">AGT-4729 recommendation</a> · <a href="https://kubernetes.io/docs/concepts/security/secrets-good-practices/">Secret practices</a></p>
+    <p>Use default-deny ingress and egress for work pods with a verified enforcing CNI. Allow the review pod to reach only the scoped internal transport over a narrowly authenticated connection, using a fixed internal address or restricted resolution. The separate transport may reach only the configured OpenAI provider endpoints needed for inference and, where required, credential renewal. Enforce that allowlist at a trusted egress proxy or policy layer with destination validation. Standard NetworkPolicy matches IPs, ports and selectors and does not provide domain-level filtering. Verify denial of arbitrary DNS, direct and alternate egress, node and metadata addresses, API access, other namespaces and proxy access outside the allowed request scope. Prepare Git, npm and NuGet inputs outside the semantic sandbox. If native login and tool separation cannot be proven on the pinned version, qualify AGT-4729 option C with authenticated bounded evidence tools. Hold the route if both fail. The current KORI override remains the existing multi-provider bridge until a replacement qualifies. A Codex-only profile holds that work when the admitted Codex route is unavailable. <a href="https://kubernetes.io/docs/concepts/services-networking/network-policies/">NetworkPolicy scope</a> · <a href="../codex-only-installation/index.html#alternatives">AGT-4729 options</a></p>
+    <div class="table-scroll breakout" role="region" aria-label="Workload execution and Codex" tabindex="0">
+      <table>
+        <caption>Execution and provider access by role</caption>
+        <thead><tr><th scope="col">Workload</th><th scope="col">Kubernetes profile</th><th scope="col">Codex-only operation and custody</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Coding</th><td>One restricted Job per fenced attempt, writable isolated checkout and scratch. A trusted packer and publisher validate and apply the result envelope.</td><td>Codex via the qualified transport. Scoped mutable files only. Brokered Git prep and publication stay with the platform. Project restore needs a pinned cache or a separate explicitly authorized preparation stage.</td></tr>
+          <tr><th scope="row">Review</th><td>One restricted semantic review Job per attempt with the sealed read-only snapshot. Separate writable tool-check Jobs as needed.</td><td>Only the scoped Codex channel. Qualify exact-SHA reads, required screenshots and image input, structured verdict and citations with a real Codex login. Deterministic review builds carry no model credential.</td></tr>
+          <tr><th scope="row">Integration check</th><td>Restricted Job or existing coordinated shards for the exact proposed integration tree and declared plan. Trusted authority publishes evidence and owns merge or push.</td><td>Provider-free build, test and lint, with a staged dependency snapshot. Existing pipeline semantics issue any model judgement on the separately admitted Codex review route.</td></tr>
+          <tr><th scope="row">Release check</th><td>Shared verification executor, with separate priority capacity and complete-plan receipt bound to the exact candidate. T4 consumes that evidence for publication eligibility.</td><td>Provider-free full verification. Promote from a verified exact candidate using distinct release identities. Codex may help diagnose through a separately scoped attempt.</td></tr>
+          <tr><th scope="row">Post-merge units</th><td>Jobs for each admitted bounded unit or window. Preserve project, purpose, exact subject, deadlines and independently recorded evidence.</td><td>Deterministic units have no Codex secret. Optional semantic or advisory units use qualified Codex Job templates with the same credential and egress rules.</td></tr>
+          <tr><th scope="row">Task Server, Studio services and Engine</th><td>Long-running workloads with internal Services and durable, backed-up state where needed. Separate the dispatcher, artifact custody and credential broker from tool workloads.</td><td>Provider-independent control and deterministic transitions. Enabled model-backed routes use AGT-4729's admitted Codex one-shots. The broker owns provider login material. <a href="../codex-only-installation/index.html#inventory">Codex caller inventory</a></td></tr>
+          <tr><th scope="row">Customer hosting</th><td>Separate namespace, identity, quota, Service and approved ingress for each application or tenant. Deploy immutable release digests with application-specific storage and backup. Use stronger isolation for untrusted customer images.</td><td>Studio supplies no Codex or agent credential to the application. Application secrets and application-specific egress belong to the customer deployment policy.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Use one owner for public ports, route through Traefik or the site's edge, and use an approved certificate issuer such as cert-manager with ACME or company PKI. Keep private services and storage inaccessible from work pods. Give hosted services protected CPU and memory requests, a disk and I/O budget, and independent backup and restore. Namespace boundaries need enforceable policy and separate credentials. If the tenant threat model requires dedicated hardware, use dedicated nodes or a separate cluster. A single physical host shares a failure domain even with separate RuntimeClasses. <a href="https://docs.k3s.io/networking/networking-services">K3s networking and port ownership</a> · <a href="https://cert-manager.io/docs/">cert-manager</a> · <a href="../operations/hosted-data/README.md">Hosted data</a></p>
+  </section>
+
+  <section id="continuity">
+    <h2>Existing work</h2>
+    <p>E1 retains the host scheduler and extends the launcher path. K replaces server-side machine placement with Kubernetes and confines any legacy executor to the transition. H keeps the portable contracts, keeps native and Docker implementations where they remain useful, and replaces the same server-side placement that K replaces. Card fates below describe future scope. Historical evidence and accepted deliveries remain part of the baseline. <a href="../system/domains/tasks.md#dynamic-placement-shadow-dp-s1-agt-3327">Task Server placement contract</a> · <a href="../system/contracts/orchestration-decisions.md#physical-host-reservations-agt-4403">Physical-host reservations</a> · <a href="../operations/setup/linux-runner-host.md">Launcher and host runbook</a></p>
+    <div class="table-scroll breakout" role="region" aria-label="Existing card fates" tabindex="0">
+      <table>
+        <caption>Disposition by card or work line</caption>
+        <thead><tr><th scope="col">Line</th><th scope="col">E1</th><th scope="col">K and H's Kubernetes backend</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">AGT-3171 · Task Server pull</th><td>Keep host pull and bounded warmth.</td><td>Adapt pull to the enrolled adapter for a capability pool. Keep claims and policy in the Task Server. Retire direct node assignment for Kubernetes work. Deliver the optional Kubernetes executor slice as the primary server adapter.</td></tr>
+          <tr><th scope="row">AGT-4396 · Readiness baseline</th><td>Keep.</td><td>Adapt to include allocatable capacity, node/runtime/CNI/storage versions and enforcement proof. Keep historical physical facts.</td></tr>
+          <tr><th scope="row">AGT-4397 · Owner authorization</th><td>Keep.</td><td>Keep Owner authorization for role enrollment. Bind the Kubernetes adapter to its approved pool and namespace identity.</td></tr>
+          <tr><th scope="row">AGT-4398 · Coding role attachment</th><td>Keep.</td><td>Adapt attachment to approved pool capabilities. Preserve explicit project authorization and observed identity.</td></tr>
+          <tr><th scope="row">AGT-4399 · Coding readiness</th><td>Keep.</td><td>Adapt readiness facts to include the runtime, revision, admission and capacity of the eligible pool.</td></tr>
+          <tr><th scope="row">AGT-4400, AGT-4408 and AGT-4409 · Shared verification capacity, queue and host-role work</th><td>Keep the shared reserve and claim path.</td><td>Adapt AGT-4400's fleet reserve concerns to allocatable capacity and protected requests and quotas. Adapt AGT-4408 and AGT-4409's queue and check-role/host concerns to the shared verification adapter. Keep purpose, authorization and exact-subject claim semantics. Replace server-only bespoke dispatch where the Job controller owns execution. <a href="../naming-integration-release-check/index.html#delivery">Check-line inventory</a></td></tr>
+          <tr><th scope="row">AGT-4401 · Canonical provider account binding</th><td>Keep.</td><td>Keep account identity and per-role binding. Reuse scoped access across pools without sharing a writable login home.</td></tr>
+          <tr><th scope="row">AGT-4402 · Quota on the bound account</th><td>Keep.</td><td>Keep provider-quota admission in Task Server. Kubernetes resource quotas apply independently.</td></tr>
+          <tr><th scope="row">AGT-4403 · Shared physical reservations</th><td>Keep.</td><td>Replace machine packing and CPU/RAM allocations for Kubernetes-managed work with scheduler requests and limits. Keep physical identity and enforce a single budget during mixed operation.</td></tr>
+          <tr><th scope="row">AGT-4404 · Reserved capacity at host launch</th><td>Keep launch-time grant enforcement.</td><td>Replace the Kubernetes launch path with enforced requests, limits, RuntimeClass overhead and restricted admission. Preserve resource proof and keep the existing launcher for H's Docker path.</td></tr>
+          <tr><th scope="row">AGT-4405 · Drain and role removal</th><td>Keep.</td><td>Adapt resumable drain to stop intake, wait for or cancel admitted Jobs, verify their completed handoffs, then revoke the role. Coordinate platform node drain separately.</td></tr>
+          <tr><th scope="row">AGT-4406 · Bounded warm-cache placement</th><td>Keep bounded host preference.</td><td>Replace direct host choice with scheduler preferences for eligible nodes, if evidence supports it. Keep project ordering and scope. Favor pre-pulled images and immutable seeds before adding affinity.</td></tr>
+          <tr><th scope="row">AGT-4407 · Provider account across isolated homes</th><td>Keep qualification.</td><td>Adapt the proof to separate pods, identities and auth transport. Check quota attribution, credential revocation and cleanup.</td></tr>
+          <tr><th scope="row">AGT-4410 · Integration check role</th><td>Keep the claimed worker and its drained rollout from SSH.</td><td>Adapt claimed Integration check to the shared Job executor. Keep exact-tree proof, result receipt and role authority. Retain the proven legacy route during migration.</td></tr>
+          <tr><th scope="row">AGT-4411 · Work placement projection</th><td>Keep host facts.</td><td>Adapt the projection to include backend pool, scheduled node, policy or quota hold and effective usage. Keep role and physical attribution.</td></tr>
+          <tr><th scope="row">AGT-4106 · Verified releases and unprivileged guards</th><td>Keep.</td><td>Keep trusted provenance and non-root guard execution. Adapt release pinning to signed and digest-pinned images and verified manifests.</td></tr>
+          <tr><th scope="row">AGT-4107 · Live scoped launcher capabilities</th><td>Keep.</td><td>Adapt attempt and repository authority to namespaced object ownership, scoped artifact inputs and admission. Keep fences at the Task Server and broker.</td></tr>
+          <tr><th scope="row">AGT-4113 · Launcher grant and resource ceilings</th><td>Keep.</td><td>Replace direct launcher limits with scheduler accounting, pod ceilings, admission and measured reserves. Keep grant and cleanup invariants in backend conformance.</td></tr>
+          <tr><th scope="row">AGT-4147 · Launcher containment follow-up</th><td>Keep fixes and proof.</td><td>Adapt containment proof for approved images and scoped inputs, and enforce it on the Kubernetes workload actually created.</td></tr>
+          <tr><th scope="row">AGT-3331 · Attempt credential broker</th><td>Keep.</td><td>Adapt trusted prep, transport and cleanup to use scoped Kubernetes identities and per-attempt projections where necessary. Keep issuance, TTL, revocation, provider binding and platform Git custody outside workload tools.</td></tr>
+          <tr><th scope="row">Release check stopgap on <code>kori-gate</code></th><td>Replace the operator loop with the product Release check path on claimed hosts after parity.</td><td>Replace the stopgap with dedicated Release check capacity and the shared Job execution envelope. Preserve T4 eligibility and the exact-candidate full-suite receipt. Drain and demonstrate rollback before retirement. <a href="../naming-integration-release-check/index.html">Integration and Release check Dossier</a></td></tr>
+          <tr><th scope="row">Post-merge units</th><td>Keep claimed post-work and after-merge grants.</td><td>Adapt bounded units to Jobs behind existing claim and evidence contracts. Preserve subject lineage, deadlines, idempotency and the distinction from full promotion verification. <a href="../system/contracts/post-merge-api.md">After-merge API</a> · <a href="../system/domains/tasks.md#post-work-subjects-dp-s8-agt-3334">Post-work subjects</a></td></tr>
+          <tr><th scope="row">AGT-4729 · Review container</th><td>Adapt option B to a qualified external runtime and egress transport. Keep native sandbox on proven native review hosts.</td><td>Keep option B's separate read-only reviewer and protected authentication. Adapt to a sandboxed Job. Use option C if the pinned client fails the auth separation proof. An existing nested profile stays an individually qualified legacy route. <a href="../codex-only-installation/index.html#open-decisions">AGT-4729 decisions</a></td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section id="evidence" data-concept-section="evidence">
+    <h2>Evidence</h2>
+    <ul>
+      <li><strong>Observed in the Owner's host inventory on 6 December 2026.</strong> Bare-metal <code>agent-runner-01</code> has an i7-8700, six cores and twelve threads, 62 GB RAM and <code>/dev/kvm</code>. Docker runs the Studio stack and systemd runs coding and review host agents. The separate <code>kori-docker</code> Debian 12 VM has 24 vCPUs and 49 GB RAM with no KVM device or exposed virtualization extensions. It runs review and Integration check containers. Testing local Kata there needs nested virtualization exposed by the Windows host, subject to eligibility and approval. The Release check stopgap is reported on <code>kori-gate</code>. These are supplied host observations. <a href="../operations/setup/host-readiness-baseline.md">Earlier readiness baseline</a> · <a href="../naming-integration-release-check/index.html#evidence">Verification evidence</a></li>
+      <li><strong>Observed in AGT-4729.</strong> The pinned Codex checkout-reading review route failed to initialize its Linux sandbox under the reported Docker profile. That establishes a failure on the observed configuration. Option B's actual auth, mount and network policy remain qualification work. <a href="../codex-only-installation/index.html#evidence">Incident and qualification evidence</a></li>
+      <li><strong>Inferred from current project and provider documentation.</strong> gVisor Systrap and Kata make different isolation and compatibility tradeoffs. Network enforcement depends on the installed policy implementation. AKS currently distinguishes its GA Kata class and a preview lower-overhead variant. GKE offers gVisor and also documents a Kata and Cloud Hypervisor option on eligible nested-virtualization Standard nodes. <a href="https://gvisor.dev/docs/user_guide/platforms/">gVisor platforms</a> · <a href="https://learn.microsoft.com/en-us/azure/aks/considerations-pod-sandboxing">AKS considerations</a> · <a href="https://docs.cloud.google.com/kubernetes-engine/docs/concepts/sandbox-pods">GKE isolation options</a></li>
+      <li><strong>Proposed.</strong> Use Jobs for finite attempts and retain Task Server leases and results. The Kubernetes SIG Apps Agent Sandbox controller provides a stateful, pod-backed <code>Sandbox</code> resource with optional claim and warm-pool extensions. It is an option for persistent work or cold-start pressure after proof. Warm pools consume node capacity while idle and require fresh claims, policy and credential cleanup. Pilot Jobs with warm images first. <a href="https://github.com/kubernetes-sigs/agent-sandbox">Agent Sandbox</a></li>
+    </ul>
+
+    <h3>Runtime costs</h3>
+    <div class="table-scroll breakout" role="region" aria-label="Runtime cost comparison" tabindex="0">
+      <table>
+        <caption>Source values and measurements required for Studio</caption>
+        <thead><tr><th scope="col">Layer</th><th scope="col">CPU and RAM</th><th scope="col">Start latency</th><th scope="col">Builds, tests and cache storage</th><th scope="col">Hardware and licence</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Native and runc</th><td>Process baseline plus engine, shim and node overhead as applicable. Measure idle CPU/RAM, start peaks and workload totals for both paths.</td><td>Measure Job and launcher end to end. A Fast Sandbox engineering run measured warm runc RuntimeReady at 73 ms p50 on its non-nested host. <a href="https://github.com/opensandbox-group/fast-sandbox/blob/main/docs/guides/performance.md#kata-331-secure-runtime-comparison">Engineering baseline</a></td><td>Reference for backend, Angular, tests and package restores. Compare cold and warm cache with the same seed data and mount shape.</td><td>No KVM for native Linux or runc. Linux VM where the host platform requires one. Standalone Docker Engine and Podman carry no upstream licence fee. Docker Desktop is free for personal use and qualifying small businesses. Larger commercial deployments need a paid subscription. <a href="https://docs.docker.com/engine/">Docker Engine</a> · <a href="https://docs.docker.com/subscription-billing/desktop-license/">Desktop licence</a> · <a href="https://github.com/containers/podman/blob/main/LICENSE">Podman licence</a></td></tr>
+          <tr><th scope="row">gVisor Systrap</th><td>Dynamic CPU and RAM. The gVisor project's published empty-container density sample is about 22.6 MiB for <code>runsc</code> and 3.9 MiB for <code>runc</code>, from byte data. Its compute-only sample is about 103 events/s for both. Measure pinned runtime overhead per pod and per node. <a href="https://gvisor.dev/performance/density.csv">Density data</a> · <a href="https://gvisor.dev/performance/sysbench-cpu.csv">CPU data</a></td><td>GKE reports under 100 ms for its sandbox start. Fast Sandbox observed 644 ms mean RuntimeReady in a different warm-image diagnostic run. Both have narrower timing boundaries than Studio-ready. <a href="https://docs.cloud.google.com/kubernetes-engine/docs/concepts/sandbox-pods">GKE</a> · <a href="https://github.com/opensandbox-group/fast-sandbox/blob/main/docs/guides/performance.md#runtimeready-observations">Engineering baseline</a></td><td>The gVisor project's fio data gives about 36% less random write bandwidth on its ordinary mount, calculated from 69.2 versus 107.8 MB/s. This published microbenchmark has no Studio toolchain or current pin. Measure syscall and metadata-heavy npm and NuGet restores, builds, test discovery, browser startup and cache access. <a href="https://gvisor.dev/docs/architecture_guide/performance/">Method</a> · <a href="https://gvisor.dev/performance/fio.csv">fio data</a></td><td>Linux Systrap runs without KVM. Apache-2.0 upstream. <a href="https://gvisor.dev/docs/user_guide/platforms/">Platforms</a> · <a href="https://github.com/google/gvisor/blob/master/LICENSE">Licence</a></td></tr>
+          <tr><th scope="row">Kata QEMU, Cloud Hypervisor and Firecracker</th><td><code>podFixed</code> 160 MiB and 250m CPU is an AWS sample QEMU scheduling reservation. Kata's virtio-fs guide gives 320 MiB QEMU and 130 MiB Cloud Hypervisor examples. Guest memory and actual host memory use are separate accounting inputs. Measure both, including host services and VMM processes. <a href="https://github.com/aws-samples/sample-multi-tenancy-openclaw-on-eks/blob/main/docs/kata-containers.md">AWS example</a> · <a href="https://github.com/kata-containers/kata-containers/blob/main/docs/how-to/how-to-use-virtio-fs-with-kata.md">Kata overhead guide</a></td><td>Warm RuntimeReady p50 on Fast Sandbox's non-nested host was 1.05 s QEMU, 0.83 s Cloud Hypervisor and 0.56 s Firecracker. On its constrained nested VM the figures were 2.07 s, 1.34 s and 5.46 s on a different batch method, with Firecracker block preparation dominating. Sample size 20 per runtime and environment. Studio pod and work-ready latency is to measure. <a href="https://github.com/opensandbox-group/fast-sandbox/blob/main/docs/guides/performance.md#kata-331-secure-runtime-comparison">Environment and measurements</a></td><td>Measure VM and snapshotter overhead, restore, builds and tests. QEMU and Cloud Hypervisor offer file sharing through virtio-fs where supported. Firecracker has a more limited device model and needs independent block snapshotter and volume qualification. Use the same immutable input and private write strategy. <a href="https://github.com/kata-containers/kata-containers/blob/main/docs/kata-deploy-runtimeclasses.md">Runtime profiles</a></td><td>Local accelerated targets require KVM, or supported nested virtualization when nodes are VMs. Kata and Firecracker are Apache-2.0 upstream. QEMU uses GPLv2 with component-specific terms, and Cloud Hypervisor uses Apache-2.0 and BSD-3-Clause. Check bundled components and cloud instance eligibility. <a href="https://github.com/kata-containers/kata-containers/blob/main/LICENSE">Kata licence</a> · <a href="https://github.com/firecracker-microvm/firecracker/blob/main/LICENSE">Firecracker licence</a> · <a href="https://www.qemu.org/docs/master/about/license.html">QEMU licence</a> · <a href="https://github.com/cloud-hypervisor/cloud-hypervisor/blob/main/CONTRIBUTING.md">Cloud Hypervisor licences</a></td></tr>
+          <tr><th scope="row">Firecracker component</th><td>Specification target of at most 5 MiB for VMM threads in the 1-vCPU, 128-MiB guest scenario. VMM memory depends on workload and configuration. This figure covers only VMM overhead under those conditions.</td><td>At most 125 ms from instance-start API call to guest <code>/sbin/init</code> using a minimal kernel and root filesystem. Full Kata workload startup includes guest initialization, filesystem, network and application setup. <a href="https://github.com/firecracker-microvm/firecracker/blob/main/SPECIFICATION.md">Firecracker specification</a></td><td>Measure the full Kata stack on the checkout and package corpus.</td><td>KVM on Linux. We would use the Kata integration for an optional comparison.</td></tr>
+          <tr><th scope="row">k3s node</th><td>Published p95 steady-state reference on v1.26.5, with packaged components, monitoring and a sample workload, about 6% of one x86 core and 1,596 M with SQLite or 1,606 M with embedded etcd. Worker-only reference is 3% of one core and 275 M. Idle figures for the pinned server and add-ons are to measure. <a href="https://docs.k3s.io/reference/resource-profiling">Resource profiling</a></td><td>Measure boot to usable API, ingress and sandbox-capable node separately from per-Job latency.</td><td>Bundled containerd, Traefik, network policy controller and local-path provisioner on a single-binary distribution. Measure state and image disk use, image GC, datastore churn and backup time with the selected storage. <a href="https://docs.k3s.io/">K3s components</a></td><td>Linux with sufficient disk, cgroup and network support. No separate k3s licence fee under Apache-2.0. Optional vendor support and operations are separate. <a href="https://docs.k3s.io/installation/requirements">Requirements</a> · <a href="https://github.com/k3s-io/k3s/blob/main/LICENSE">Licence</a></td></tr>
+          <tr><th scope="row">Managed Kubernetes</th><td>GKE microVM example 130 MiB and 250m CPU fixed per pod. AKS documents 600 MiB typical overhead for GA Kata and 32 MiB for its separately gated preview, on top of pod VM size. Measure app and per-node consumption on the selected pool. <a href="https://docs.cloud.google.com/kubernetes-engine/docs/concepts/sandbox-pods">GKE</a> · <a href="https://learn.microsoft.com/en-us/azure/aks/considerations-pod-sandboxing">AKS</a></td><td>GKE's published microVM start is about 1–2 seconds. Measure Job and node-pool cold start independently. <a href="https://docs.cloud.google.com/kubernetes-engine/docs/concepts/sandbox-pods">GKE</a></td><td>Measure approved storage and registry locality and charge for cache storage and traffic. Validate mounts and architecture against site policy.</td><td>Quote region, eligible machine type and operating mode. Include compute or pod billing, control-plane tier, volumes, load balancer, traffic and support. <a href="https://cloud.google.com/kubernetes-engine/pricing">GKE pricing</a> · <a href="https://azure.microsoft.com/en-us/pricing/details/kubernetes-service/">AKS pricing</a></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Separate reserved memory, which affects admission, from actual memory including guest and host overhead. At eight simultaneous sandboxes, the 160 MiB and 250m example alone reserves about 1.25 GiB and 2 CPU-equivalents before workload requests. Use measured node allocatable, workload peak memory and disk performance to establish how many slots fit. On 6-core bare metal, treat hyperthreads as shared compute capacity and measure throughput against hosting latency with both sibling threads active. The current hardware inventory establishes eligibility for trials.</p>
+    <p>Use content-addressed, verified read-only dependency seeds from a trusted preparer and private writable package or build space per attempt. npm can copy its seed to a private cache before offline install. Seed NuGet restore from approved packages and use private work state. Publish new seeds through trusted tooling and verify lockfiles, permissions, cache version, exact input and integrity. Key seeds by project or trust scope, toolchain and lockfile. A November 2026 engineering report on gVisor cites a Rust fixture where fixing cache export reduced two later builds from 51 seconds to 7.9 seconds each. This compares two cache implementations within a gVisor deployment. It motivates measuring restore and seed reuse independently of the runtime. Compare image layers, read-only volume plus private copy and approved snapshot delivery for each runtime. Avoid shared writable caches across projects or runs that execute untrusted repository code. Time copy-up and restore, and charge warm pools and cache disk to the node budget. <a href="https://gvisor.dev/blog/2026/11/19/anatomy-of-a-3b-step/">November 2026 cache measurements</a> · <a href="../operations/temp-and-cache-hygiene.md">Existing cache custody</a> · <a href="../operations/common-problems/torn-preparation-cache/README.md">Preparation cache recovery</a></p>
+  </section>
+
+  <section id="measurements">
+    <h2>Measurements</h2>
+    <ol>
+      <li><strong>Read-only preflight.</strong> Reconfirm CPU topology, allocatable and available memory, disk headroom, kernel and cgroups, KVM exposure, image pins, toolchains and existing service headroom. Collect an idle and representative loaded baseline from existing monitoring. Record host, time, competing workload, unit and provenance. Start with disposable instances and no production credentials or customer data.</li>
+      <li><strong>Owner-authorized runtime trial.</strong> On <code>kori-docker</code> hardware or an equivalent isolated Debian 12 pilot, compare runc and gVisor Systrap under the same containerd and k3s versions. Capture the Docker or native baseline separately. On <code>agent-runner-01</code> hardware or equivalent KVM bare metal, compare runc, gVisor Systrap, Kata QEMU and then Cloud Hypervisor and Firecracker where available. Run all compared runtimes through the same Kubernetes Job harness with compatible images, limits and caches. Mark unsupported cells with the missing prerequisite. Skip Kata on KORI with current KVM exposure. Ask for nested virtualization only if the no-KVM comparison leaves a decision that needs it.</li>
+      <li><strong>Representative runs.</strong> Pin the same repository SHA, compatible image digests, lockfiles, versions, CPU and memory grants, disk and test settings. Use the backend build entry point for <code>backend/OrchestratorApi.csproj</code>, the repository Angular production build and the <code>backend.Tests/OrchestratorApi.Tests.csproj</code> suite with the repository's non-machine-bound filter. Preserve the same dependency inputs and report restore separately. Measure an empty sentinel Job and the real build and test matrix with cold and pre-pulled images, and empty per-attempt package caches versus a verified warm dependency seed. Use the same staged package bytes as the cold restore source, with external network variability outside the timed comparison. Record process startup, image pull and unpack, queue wait, startup to first command, toolchain time and final evidence receipt separately. Run at least 30 startup samples and five paired runs per workload and cache cell, alternating order. Report raw samples, medians, tails and failures. Increase tail samples before declaring p95 reliable.</li>
+      <li><strong>Resource and contention proof.</strong> Record node idle and loaded CPU, CPU seconds, memory working set and peak by pod and node, guest/VMM and shim usage, disk I/O, ephemeral storage, cache hit rate and CPU throttling. Hold a steady synthetic application load while coding and checks compete. Start with concurrency one and then test at the proposed limits. Capture hosting p95 response latency and error rate, check queue time and peak RAM, bounded reclaim, and recovery after node loss, lost receipt and cancellation. Prove exact-SHA replay, protection of hosted volumes and one terminal result per fence. Record operator time to diagnose and restore a failed runtime, node or state volume.</li>
+      <li><strong>Runtime and review qualification.</strong> Verify expected restrictions from within each candidate workload. Prove read-only source and screenshot inputs, secret separation, blocked destinations, expired grant revocation and cleanup, then run one bounded live Codex review with text, screenshot, structured verdict and exact-SHA evidence. Keep fixture and live evidence distinct. Review failure leaves the route unavailable. Use the AGT-4729 acceptance matrix for final Codex-only rollout. <a href="../codex-only-installation/index.html#proof">AGT-4729 acceptance proof</a></li>
+    </ol>
+    <p><strong>Proposed pilot thresholds.</strong> Relative to same-host runc on the same Job path, target no more than 25% median slowdown per warm-cache build and test workload and at most 3 seconds added warm work-ready p95 before considering runtime or cache changes. Preserve the customer hosting SLO. For a fixture with no existing SLO, target under 10% hosting p95 degradation, zero workload-induced host OOM or hosting errors, and one Integration or Release reservation starting within 60 seconds when the configured capacity is available. Bound the total node budget using measured peaks plus headroom. If gVisor misses capability or thresholds, repeat the same proof with Kata on eligible hardware and choose by compatibility, capacity and cost. Use the approved existing path or hold work while unresolved. Treat these numbers as pilot criteria for Owner review.</p>
+    <p><strong>Owner approval points.</strong> Read-only inventory and plan review can precede provisioning. Obtain an explicit yes for the named pilot host and window before installing k3s, runtime handlers or profiles, changing node or firewall policy, enabling nested virtualization on the Windows host, or provisioning a paid cluster. Confirm budget before live provider probes. Obtain separate approval for named production trials, ingress and DNS/TLS changes, disruption or cutover. This delivery used repository records, the supplied inventory and published sources.</p>
+  </section>
+
+  <section id="open-decisions" data-concept-section="open-decisions">
+    <h2>Open decisions</h2>
+    <fieldset class="box decision" id="substrate" data-decision-id="substrate" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="hybrid" data-decision-label="Installation defaults">
+      <legend data-decision-question>Which substrate should each installation start with?</legend>
+      <label data-option-id="hybrid" data-option-label="H, native start and Kubernetes servers"><input type="radio" name="substrate" value="hybrid"> H, native start and Kubernetes servers</label>
+      <label data-option-id="engine" data-option-label="E1, Studio scheduling on Docker or Podman"><input type="radio" name="substrate" value="engine"> E1, Studio scheduling on Docker or Podman</label>
+      <label data-option-id="kubernetes" data-option-label="K, Kubernetes everywhere"><input type="radio" name="substrate" value="kubernetes"> K, Kubernetes everywhere</label>
+      <p data-recommendation-reason>Choose H. Installers can offer a native first run with Docker optional. Server installs can reuse standard scheduling, runtime and hosting APIs after qualification.</p>
+    </fieldset>
+    <p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Owner's k3s decision (AGT-4731): server installations run on k3s and E1 is rejected; the native single-developer start (H versus K) stays open for the profiles slice.</p>
+
+    <fieldset class="box decision" id="runtime" data-decision-id="runtime" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="gvisor-first" data-decision-label="Sandbox runtime">
+      <legend data-decision-question>Which sandbox should server work qualify first?</legend>
+      <label data-option-id="gvisor-first" data-option-label="gVisor first and a measured Kata option"><input type="radio" name="runtime" value="gvisor-first"> gVisor first and a measured Kata option</label>
+      <label data-option-id="kata-first" data-option-label="Kata first on eligible hosts"><input type="radio" name="runtime" value="kata-first"> Kata first on eligible hosts</label>
+      <p data-recommendation-reason>Qualify gVisor first on hosts without KVM and on bare metal. Run the same suite on Kata on KVM hardware. Use the supported GA class on managed pools where provider or site policy determines the runtime. Approve an isolated pilot and baseline thresholds before provisioning.</p>
+    </fieldset>
+    <p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Owner's k3s decision (AGT-4731): gVisor and Kata, gVisor on KORI without KVM and Kata where KVM is available, as recommended.</p>
+
+    <fieldset class="box decision" id="review-boundary" data-decision-id="review-boundary" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="review-b" data-decision-label="Codex review boundary">
+      <legend data-decision-question>How should Codex read the review snapshot?</legend>
+      <label data-option-id="review-b" data-option-label="AGT-4729 option B with a proven auth split, then C if needed"><input type="radio" name="review-boundary" value="review-b"> AGT-4729 option B with a proven auth split, then C if needed</label>
+      <label data-option-id="review-c" data-option-label="AGT-4729 option C first"><input type="radio" name="review-boundary" value="review-c"> AGT-4729 option C first</label>
+      <p data-recommendation-reason>Carry forward B as the working decision because it preserves existing checkout-reading behavior. Respect the recorded AGT-4729 decision if it selects another route. Require live credential separation and modality proof before any production change.</p>
+    </fieldset>
+    <p class="superseded-note"><strong>Answered on 6 December 2026</strong> by the Codex-only decision (AGT-4729, AGT-W3477 CO-D1): option B on a gVisor or Kata RuntimeClass, with C only if the pinned client fails the separation proof.</p>
+
+    <fieldset class="box decision" id="workload-controller" data-decision-id="workload-controller" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="jobs" data-decision-label="Workload controller">
+      <legend data-decision-question>Which controller should own finite attempts?</legend>
+      <label data-option-id="jobs" data-option-label="Jobs first"><input type="radio" name="workload-controller" value="jobs"> Jobs first</label>
+      <label data-option-id="sandbox" data-option-label="Agent Sandbox and warm pools first"><input type="radio" name="workload-controller" value="sandbox"> Agent Sandbox and warm pools first</label>
+      <p data-recommendation-reason>Use Jobs with pre-pulled images first. Add Agent Sandbox only for a demonstrated persistent-workspace or startup requirement and account for pool resources.</p>
+    </fieldset>
+
+    <fieldset class="box decision" id="colocation" data-decision-id="colocation" data-decision-kind="single" data-decision-status="open" data-recommended-option-id="reserve-first" data-decision-label="Colocated capacity">
+      <legend data-decision-question>How should hosting and checks reclaim capacity?</legend>
+      <label data-option-id="reserve-first" data-option-label="Protected requests, bounded backfill and staged preemption"><input type="radio" name="colocation" value="reserve-first"> Protected requests, bounded backfill and staged preemption</label>
+      <label data-option-id="dedicated" data-option-label="Dedicated nodes before colocating"><input type="radio" name="colocation" value="dedicated"> Dedicated nodes before colocating</label>
+      <p data-recommendation-reason>Start with protected reserves and measured contention on one node. Enable preemption after proving cancellation and replay. Use dedicated infrastructure if a tenant or availability requirement exceeds what the shared host can prove.</p>
+    </fieldset>
+    <p class="superseded-note"><strong>Partly answered on 6 December 2026</strong> by the Owner's k3s decision (AGT-4731): production hosting gets the rebuilt memucho server as its own Linux prod node; the reclaim rule for checks and agent work on shared nodes stays open.</p>
+  </section>
+
+  <!-- agent-studio:implementation-section:start -->
+  <section id="implementation" data-document-section="implementation">
+    <h2>Implementation</h2>
+    <p>The <a href="workbench.json">Workbench descriptor</a> orders the bounded delivery slices. Keep each new executor inactive until the affected path passes its acceptance scope. Coordinate with AGT-3171, AGT-4729 and the AGT-4728 check naming and T4 rollout. The slices describe H. If the recorded substrate decision selects K, retain the server slices and scope the installer to Kubernetes. If it selects E1, promote the runtime and contract work and recut the workload, capacity and hosting slices for the approved launcher. Apply the other recorded decisions when available and the recommendations otherwise. Existing task prompts and deployment states are outside this Dossier's delivery.</p>
+    <div class="table-scroll breakout" role="region" aria-label="Migration effort by slice" tabindex="0">
+      <table>
+        <caption>One-time effort for H, provisional engineer-days</caption>
+        <thead><tr><th scope="col">Slice</th><th scope="col">Estimate</th><th scope="col">Exit evidence</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Runtime pilot</th><td>4–7</td><td>Controlled two-host baseline with supported boundaries, qualification results and cost.</td></tr>
+          <tr><th scope="row">Executor contract</th><td>3–5</td><td>Legacy conformance and durable backend selection across restart.</td></tr>
+          <tr><th scope="row">Job executor</th><td>5–9</td><td>Fenced Job lifecycle with durable results and typed failure recovery.</td></tr>
+          <tr><th scope="row">Review isolation</th><td>5–10</td><td>AGT-4729 boundary and live Codex proof, or a reported hold with a bounded estimate for any unfinished option C work.</td></tr>
+          <tr><th scope="row">Integration check</th><td>3–5</td><td>Existing claimed check on exact tree with equivalent receipt.</td></tr>
+          <tr><th scope="row">Release check</th><td>3–6</td><td>Product T4 parity and reserved capacity on a named pilot.</td></tr>
+          <tr><th scope="row">Coding</th><td>4–7</td><td>Approved writable checkout and fenced output without Git authority in the sandbox.</td></tr>
+          <tr><th scope="row">Post-merge units</th><td>2–4</td><td>Bounded Job execution using the existing grants and evidence.</td></tr>
+          <tr><th scope="row">Hosting isolation</th><td>4–7</td><td>TLS, restore and load protection for one hosted app beside agent and check Jobs.</td></tr>
+          <tr><th scope="row">Installation profiles</th><td>4–7</td><td>Fresh native and qualified server/cluster starts, followed by a drained cohort and rollback evidence.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>H totals roughly 37–67 engineer-days of migration work. Re-estimate after the runtime and auth pilots. E1 avoids the Job adapter but still needs the runtime pilot, Codex transport and workload migration. Budget roughly 30–55 engineer-days for equivalent initial containment, scheduler recovery, ingress and profile proof. K can reuse H's server work and skip some native-adapter conformance, but a mandatory local Linux cluster adds Windows packaging and qualification. Budget roughly 41–75 engineer-days if it must cover the installation forms. These are engineering estimates derived from the slices and option-specific work. Exclude approval lead time, a new option C transport, broader Codex routing already assigned to AGT-4729, and recurring support. Measure ongoing operating effort as operator time per upgrade, diagnosis and restore.</p>
+    <p>Cut over one workload and pool at a time after a server-first compatible release. Drain the legacy workload, preserve its completed results and last stable route, and activate one qualified cohort. On failure, stop new dispatch to the affected pool, drain or fence live attempts, revoke grants, and restore the previous qualified route for new work. Keep receipt readers and completion authority consistent through rollback. On multi-node rollout, add pools and site storage, then separate a highly available control plane and hosting data from worker failure domains where required. Catalog this Dossier in the documentation index when it is published. <a href="../operations/setup/networked-deploy.md">Server-first deployment</a> · <a href="../start/README.md">Documentation index</a></p>
+    <ol class="implementation-log">
+<!-- agent-studio:implementation-log:start -->
+<!-- agent-studio:implementation-log:end -->
+    </ol>
+  </section>
+</main>
+</body>
+</html>

@@ -24,6 +24,7 @@ public record TaskInfo
     /// </summary>
     public string? Key { get; init; }
     public string Title { get; init; } = "";
+    public string? Summary { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public AgentStudio.TaskServer.Contracts.MagazineDeliverableDeclaration? MagazineDeliverable { get; init; }
     /// <summary>
@@ -194,6 +195,11 @@ public record TaskInfo
     /// completed and on cards completed before the contract existed.
     /// </summary>
     public TaskCompletionClaim? CompletionClaim { get; init; }
+    /// <summary>
+    /// AGT-4743: an operator's open request that the Owner archive this card
+    /// although its delivery is not integrated; null when none was made.
+    /// </summary>
+    public TaskArchiveRequest? ArchiveRequest { get; init; }
     /// <summary>
     /// Actual repository base line used to prepare the latest runner checkout,
     /// persisted as <c>refs/heads/main</c> or <c>refs/heads/develop</c>.
@@ -866,6 +872,15 @@ public sealed record RemoteDispatchRejection
 
     /// <summary>Rejection code of a claim that skipped the card because quota admission answered Wait or Throttle.</summary>
     public const string QuotaAdmissionCode = "quota-admission";
+
+    /// <summary>
+    /// AGT-4774: rejection code of a claim that skipped the card because its
+    /// current run attempt still owns a pending completion.
+    /// </summary>
+    public const string CompletionPendingCode = "completion-pending";
+
+    [JsonIgnore]
+    public bool IsCompletionPending => string.Equals(Code, CompletionPendingCode, StringComparison.Ordinal);
 
     [JsonIgnore]
     public bool IsQuotaWait => string.Equals(Code, QuotaAdmissionCode, StringComparison.Ordinal);

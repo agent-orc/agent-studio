@@ -57,6 +57,9 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
                 || string.Equals(lease.ClientId, id, StringComparison.OrdinalIgnoreCase)));
         var integration = gitProjection.ReadDependencyIntegration(board.Live);
         var occupancy = ProjectExecutionPolicy.ProjectOccupancy(board.Live);
+        // The comparison set depends on the project only, so build it once per
+        // project and request instead of once per Ready card.
+        var overlapSets = new Dictionary<string, OverlapComparisonSet.ProjectSet>(StringComparer.OrdinalIgnoreCase);
         IReadOnlyList<CapacityBlock> Blocks(TaskInfo task)
         {
             var project = settings.Get(task.ProjectName);
@@ -92,8 +95,14 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             var blocks = CapacityClaimability.Blocks(task, project, hosts,
                 board.AutomationReferences, integration, forecast,
                 ProjectExecutionPolicy.EvaluateProjectSlot(occupancy, task.ProjectName, project), dispatch.Presentation(task));
-            var overlap = dispatch.IsLive(task.ProjectName) ? null
-                : CapacityClaimability.Overlap(task, project, board.Live, integration);
+            CapacityBlock? overlap = null;
+            if (!dispatch.IsLive(task.ProjectName))
+            {
+                if (!overlapSets.TryGetValue(task.ProjectName, out var comparison))
+                    overlapSets[task.ProjectName] = comparison =
+                        CapacityClaimability.Comparison(task.ProjectName, project, board.Live, integration);
+                overlap = CapacityClaimability.Overlap(task, project, comparison);
+            }
             return blocks.Concat(best.Blocks ?? []).Concat(overlap is null ? [] : new[] { overlap }).ToArray();
         }
         var waits = new Dictionary<string, WaitsOnStatus>(StringComparer.OrdinalIgnoreCase);
@@ -113,11 +122,15 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             var slots = ProjectSlots(config, assigned, occupancy.GetValueOrDefault(project),
                 RemoteProjectRepositoryResolver.Resolve(registered, config.IntegrationBranch), now);
             var projectTasks = tasks.Where(task => string.Equals(task.ProjectName, project, StringComparison.OrdinalIgnoreCase)).ToArray();
+            var projectSlot = ProjectExecutionPolicy.EvaluateProjectSlot(occupancy, project, config);
             return CodingCapacityProjection.Project(project, projectTasks,
                 references, slots.Total, slots.Used, Blocks, Waits, slots.Admissible, slots.Blocks,
                 assigned.Select(host => host.LastProgressAt).Max(), assigned.SelectMany(host => host.AdmissionLimits).Distinct().ToArray()) with
                 {
                     Allocations = assigned.Select(host => host.Allocation).OfType<CapacityAllocation>().ToArray(),
+                    Runners = RunnerSlots(assigned),
+                    ProjectLimit = new(projectSlot.Occupied, projectSlot.Limit, projectTasks
+                        .Where(task => task.State == TaskStates.Progress).Select(CodingCapacityProjection.Key).ToArray()),
                     Wait = waitReader?.Read(project, config, projectTasks, new DateTimeOffset(now)),
                 };
         }).ToArray();
@@ -128,7 +141,7 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
             fleetTotals.Used, task => byCard[CodingCapacityProjection.Key(task)].Blocks.Where(block => block.Class != "dependency").ToArray(), Waits,
             Math.Min(fleetTotals.Admissible, rows.Sum(row => row.AdmissibleSlots)), fleetHosts.SelectMany(host => host.AdmissionBlocks).Distinct().ToArray(),
             fleetHosts.Select(host => host.LastProgressAt).Max(), fleetHosts.SelectMany(host => host.AdmissionLimits).Distinct().ToArray()) with
-            { Allocations = fleetHosts.Select(host => host.Allocation).OfType<CapacityAllocation>().ToArray() };
+            { Allocations = fleetHosts.Select(host => host.Allocation).OfType<CapacityAllocation>().ToArray(), Runners = RunnerSlots(fleetHosts) };
         fleet = fleet with { MaxConcurrentCards = Math.Min(fleet.MaxConcurrentCards, rows.Sum(row => row.MaxConcurrentCards)) };
         var subscriptions = includeQuota ? CodingCapacityProjection.Subscriptions(quota.GetCached(), now) : [];
         return new(fleet, rows, subscriptions);
@@ -141,6 +154,10 @@ public sealed class CodingCapacityService(TaskScannerService scanner, ProjectSet
         return report.Projects.Select(project => idle.Observe(project, [], nowUtc))
             .Append(idle.Observe(report.Fleet, report.Subscriptions, nowUtc)).OfType<OperatorDecisionFact>().ToArray();
     }
+
+    private static CapacityRunnerSlots[] RunnerSlots(IEnumerable<CapacityHost> hosts)
+        => hosts.Select(host => new CapacityRunnerSlots(host.Id, host.Name, host.Slots, host.Used,
+            Math.Max(0, host.Slots - host.Used), host.AdmissibleSlots)).ToArray();
 
     internal sealed record ProjectCapacitySlots(int Total, int Used, int Admissible, IReadOnlyList<CapacityBlock> Blocks);
 

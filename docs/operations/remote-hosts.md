@@ -240,6 +240,7 @@ batch gates. Confirm a successful claim before restoring claimed routing.
 | `BatchGate:Execution` | `bridge`. Separate `bridge` or `claimed` switch. Leave it at its existing value for the merge canary. | Studio API deployment administrator. |
 | `TaskServer:GateAdmissionMode` | `slot`. The separate `canary` and `grant` modes use host grants. Leave the installed mode in place for the merge canary. | Task Server deployment administrator. |
 | `RemoteGate:SshHost`, `RemoteGate:WorkerPath` | Unset. Both must be configured for SSH bridge fallback. | Studio API deployment administrator. |
+| `RemoteGate:DetachedWorkerStartGraceSeconds` | 120. Clamped to 15–3600. A detached integration gate worker that never took its start lock this long after launch counts as lost. A started worker that no process runs any more counts as lost at the next probe. | Studio API deployment administrator. |
 | `RUNNER_POST_MERGE_STATE_URL` | Unset. The role uses `RUNNER_SERVER_URL` for post-merge state unless a separate Studio API URL is configured here. | Host administrator. |
 
 For ASP.NET environment configuration, replace colons in setting names with
@@ -310,17 +311,31 @@ describes the planning and verdict rules.
 
 ### Gate stage memory (AGT-4698)
 
-SSH and pull gate workers share a host memory budget in addition to the gate
-slots. They use the lowest visible cgroup v2 memory limit or the host's
-`MemTotal`, reserving 10% for other memory use. Admission also checks
-`memory.current` for each constrained cgroup, allowing for reclaimable
-inactive file cache. A frontend production build reserves 16 GiB and receives
-`GOMEMLIMIT=8GiB`, a soft Go runtime memory limit inherited by esbuild.
-A .NET test stage initially reserves 16 GiB and uses the
-highest sampled process-tree RSS from successful runs of the same command
-once available, with 25% headroom and a 4 GiB minimum. Test shards share the
-suite's measured peak. Stages wait within their run budget for a memory lease and
-release it when the process tree finishes.
+SSH and pull gate workers, and local gates for plans using stage
+declarations, share memory and stage slot leases on their host. Memory capacity comes from the lowest visible cgroup v2 memory limit or
+the host's `MemTotal`, with 10% reserved for other memory use. Admission
+checks `memory.current` for constrained cgroups and allows for reclaimable
+inactive file cache. An explicit effective reservation above the admissible
+capacity returns a typed refusal before stage launch. Central reservations
+retain their capacity clamp. The [build-profile contract](setup/onboard-a-project.md#declare-gate-stage-resources)
+describes the fallback and when an uncovered verification stage uses an
+exclusive lease.
+
+The gate resolves command bindings and stage declarations from the tested
+commit. The AGT-4698 central defaults continue to supply the Studio's frontend
+and .NET test settings until the repository opts in. For declared measurements
+the host stores the highest process-tree RSS from successful stages by
+project, stage or measurement group, declaration fingerprint and host
+capacity class. A new source commit with the same declaration uses the
+existing sample. A declared `maxPerHost` limits concurrent processes for the
+project and stage across workers.
+
+Admission wait consumes the gate-run budget. Execution consumes both the
+remaining run budget and any declared stage budget. Gates release partial
+leases before retrying admission and release acquired leases on launch failure,
+completion or cancellation. The resource receipt includes the revision,
+stage ID, requested and charged bytes, source, admission wait, execution
+duration, peak RSS when available, budget and outcome.
 
 The worker watches the cgroup's `oom_kill` counter during each shell stage.
 A new kill during an active stage stops its process tree and records

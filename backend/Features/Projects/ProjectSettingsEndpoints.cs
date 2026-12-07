@@ -13,6 +13,8 @@ using AgentStudio.Security;
 using SetStatusCommandIntervalRequest = AgentStudio.TaskServer.Contracts.SetStatusCommandIntervalRequest;
 using StatusCommandInterval = AgentStudio.TaskServer.Contracts.StatusCommandInterval;
 using AgentStudio.ExecutionPreparation;
+using ProjectCommandSet = AgentStudio.TaskServer.Contracts.ProjectCommandSet;
+using ProjectExecutionStagePolicy = AgentStudio.TaskServer.Contracts.ProjectExecutionStagePolicy;
 using ProjectDefinitionIssue = AgentStudio.TaskServer.Contracts.ProjectDefinitionIssue;
 using ProjectDefinitionReader = AgentStudio.TaskServer.Contracts.ProjectDefinitionReader;
 using ProjectPreparationManifest = AgentStudio.TaskServer.Contracts.ProjectPreparationManifest;
@@ -371,6 +373,7 @@ public static class ProjectSettingsEndpoints
                     remoteExecutionEnabled = kv.Value.RemoteExecutionEnabled,
                     orchestratorModel = kv.Value.OrchestratorModel,
                     statusCommandIntervalSeconds = kv.Value.StatusCommandIntervalSeconds ?? StatusCommandInterval.DefaultSeconds,
+                    commitCoAuthor = AgentStudio.TaskServer.Contracts.CommitCoAuthor.Normalize(kv.Value.CommitCoAuthor),
                     codingEmergencyLimitSeconds = kv.Value.CodingEmergencyLimitSeconds,
                     effectiveCodingEmergencyLimitSeconds = defaults.ResolveCodingEmergencyLimit(kv.Key).Seconds,
                     codingEmergencyLimitSource = defaults.ResolveCodingEmergencyLimit(kv.Key).Source,
@@ -1276,34 +1279,35 @@ public static class ProjectSettingsEndpoints
         // status, whether the runner would auto-pick the project right now, and
         // the same derived verify plan the build/test gate uses. The Settings UI
         // can therefore disclose an empty gate without duplicating discovery.
-        app.MapGet("/api/projects/{projectName}/build-profile", (string projectName, ProjectSettingsService settings, TaskScannerService scanner) =>
+        app.MapGet("/api/projects/{projectName}/build-profile", (string projectName, string? revision, ProjectSettingsService settings, TaskScannerService scanner) =>
         {
             var project = scanner.GetWatchPaths().FirstOrDefault(e =>
                 string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (project is null) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
 
             var profile = settings.Get(projectName).BuildProfile;
-            var gate = BuildProfileGate.Evaluate(profile);
             var repositoryPath = string.IsNullOrWhiteSpace(project.RepositoryPath)
                 ? project.RootPath
                 : project.RepositoryPath;
-            var verifyPlan = VerifyCommandPlanner.Plan(repositoryPath, profile);
-            var verifyDefinition = VerifyDefinitionPolicy.Inspect(repositoryPath, profile);
-            var repositoryDefinition = ProjectDefinitionReader.ReadWorkspace(repositoryPath);
-            var contradictions = BuildProfileContradictionPolicy.Evaluate(
-                repositoryDefinition.IsValid ? repositoryDefinition.Definition : null,
-                profile);
+            var dryRun = BuildProfileDryRunPlanner.Resolve(repositoryPath, profile, revision, project: projectName);
+            var verifyPlan = dryRun.Verification;
+            var gate = BuildProfileGate.Evaluate(profile, verifyPlan);
+            var verifyDefinition = VerifyDefinitionPolicy.Inspect(repositoryPath, profile, verifyPlan);
+            var contradictions = BuildProfileContradictionPolicy.Evaluate(verifyPlan.Definition, profile);
             return Results.Ok(new
             {
                 profile,
                 status = profile is null ? null : BuildProfileStatuses.Normalize(profile.Status),
                 pickupAllowed = gate.AllowsPickup,
                 gateReason = gate.Reason,
-                plannedDryRun = BuildProfileDryRunPlanner.Plan(profile),
+                plannedDryRun = dryRun.Steps,
                 gateApplicable = !verifyPlan.IsEmpty,
                 verifyPlan = new
                 {
                     source = verifyPlan.Source,
+                    revision = verifyPlan.Revision,
+                    stageIssues = verifyPlan.StageIssues,
+                    capacityIssues = dryRun.CapacityIssues,
                     commands = verifyPlan.Commands,
                 },
                 // AGT-3428: shown at setup, before any card reaches the merge.
@@ -1342,12 +1346,17 @@ public static class ProjectSettingsEndpoints
             var known = scanner.GetWatchPaths().Any(e => string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (!known) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
 
+            var stageIssues = ProjectExecutionStagePolicy.Validate(req.Stages ?? [],
+                new ProjectCommandSet(req.InstallCmd ?? "", req.BuildCmds ?? [], req.TestCmds ?? [], []));
+            if (stageIssues.Count > 0) return Results.BadRequest(new { error = "stage-invalid", issues = stageIssues });
+
             settings.SetBuildProfile(projectName, new BuildProfile
             {
                 Stack = req.Stack,
                 InstallCmd = req.InstallCmd,
                 BuildCmds = req.BuildCmds,
                 TestCmds = req.TestCmds,
+                Stages = req.Stages,
                 Lockfiles = req.Lockfiles,
                 InstallCoveredByLockfiles = req.InstallCoveredByLockfiles,
                 PreserveGlobs = req.PreserveGlobs,
@@ -1698,15 +1707,14 @@ public static class ProjectSettingsEndpoints
         // checkout). On green the profile flips to pipeline-ready and the runner
         // may auto-pick the project; on red it lands in validation-failed with a
         // recorded reason. Synchronous: the caller waits for the verdict.
-        app.MapPost("/api/projects/{projectName}/build-profile/validate", async (string projectName, ProjectSettingsService settings, TaskScannerService scanner, BuildProfileValidationService validator, IConfiguration configuration, CancellationToken ct) =>
+        app.MapPost("/api/projects/{projectName}/build-profile/validate", async (string projectName, string? revision,
+            ProjectSettingsService settings, TaskScannerService scanner, BuildProfileValidationService validator,
+            GitService git, IConfiguration configuration, CancellationToken ct) =>
         {
             if (SecurityProfiles.IsNetworked(configuration))
                 return Results.Conflict(new { error = RemoteExecutionRequirement.Code, message = RemoteExecutionRequirement.Message });
             var entry = scanner.GetWatchPaths().FirstOrDefault(e => string.Equals(e.Name, projectName, StringComparison.OrdinalIgnoreCase));
             if (entry is null) return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
-
-            if (settings.Get(projectName).BuildProfile is null)
-                return Results.BadRequest(new { error = "no build profile declared for this project" });
 
             var validationWorkspace = BuildProfileValidationWorkspace.Resolve(entry);
             if (validationWorkspace is null)
@@ -1715,7 +1723,9 @@ public static class ProjectSettingsEndpoints
                     error = "build profile validation requires the project's real RepositoryPath or RootPath; the task workspace is not a source checkout",
                 });
 
-            var result = await validator.ValidateAsync(projectName, validationWorkspace, ct);
+            var result = await validator.ValidateAsync(projectName, validationWorkspace, revision, git, ct);
+            if (result.FailureCode == "no-build-profile")
+                return Results.BadRequest(new { error = "no build profile declared for this project" });
             var profile = settings.Get(projectName).BuildProfile;
             return Results.Ok(new
             {
@@ -1724,8 +1734,11 @@ public static class ProjectSettingsEndpoints
                 summary = result.Summary,
                 failedCommand = result.FailedCommand,
                 failureCode = result.FailureCode,
+                verification = result.Verification,
+                capacityIssues = result.CapacityIssues,
                 profile,
-                pickupAllowed = BuildProfileGate.AllowsAutoPickup(profile),
+                pickupAllowed = result.Verification is { } plan
+                    ? BuildProfileGate.Evaluate(profile, plan).AllowsPickup : BuildProfileGate.AllowsAutoPickup(profile),
             });
         }).RequireStudioRole(StudioRoles.Owner).WithPublicDemoExecutionDenied(ExecutionAdmissionPath.Preview);
 
@@ -1767,6 +1780,20 @@ public static class ProjectSettingsEndpoints
             settings.SetStatusCommandInterval(projectName, request.Seconds);
             return Results.Ok(new { statusCommandIntervalSeconds = request.Seconds ?? StatusCommandInterval.DefaultSeconds });
         }).RequirePermission(IamPermissions.ProjectSettingsWrite);
+
+        // AGT-4784: the human co-author is a person's identity in public
+        // history, so only the Owner sets it. Both fields empty clears it.
+        app.MapPut("/api/projects/{projectName}/commit-co-author", (
+            string projectName, AgentStudio.TaskServer.Contracts.SetCommitCoAuthorRequest request,
+            ProjectSettingsService settings, TaskScannerService scanner) =>
+        {
+            if (!scanner.GetWatchPaths().Any(entry => string.Equals(entry.Name, projectName, StringComparison.OrdinalIgnoreCase)))
+                return Results.NotFound(new { error = $"Unknown project '{projectName}'" });
+            if (!AgentStudio.TaskServer.Contracts.CommitCoAuthor.TryCreate(request.Name, request.Email, out var coAuthor, out var error))
+                return Results.BadRequest(new { error });
+            settings.SetCommitCoAuthor(projectName, coAuthor);
+            return Results.Ok(new { commitCoAuthor = coAuthor });
+        }).RequirePermission(IamPermissions.WorkspaceAdminister);
 
         // ADR-0026: per-project autonomy slider for the orchestrator-prep
         // loop. Returns the resolved level (default 2 when not set) so the

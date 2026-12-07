@@ -111,6 +111,7 @@ public sealed class PersonaProposalLifecycle
             Id = item.Id,
             Title = (item.DraftTitle ?? item.Title).Trim(),
             Section = item.DossierSection,
+            Summary = item.Summary,
             PromptMarkdown = $"""
                 {(item.DraftPrompt ?? item.Body).Trim()}
 

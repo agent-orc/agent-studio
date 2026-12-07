@@ -124,4 +124,19 @@ test('tools receipts require all declared files and the current identity', { ski
   assert.equal(fs.existsSync(receiptPath), false);
   assert.equal(fs.readdirSync(cache).length, 2);
   assert.equal(invoke(0, 'fresh').cases.length, first.cases.length);
+
+  await t.test('accepts a declared platform skip and rejects an unexpected skip', () => {
+    const skipped = (name, reason) => `import test from 'node:test';
+test('ordinary case', () => {});
+test(${JSON.stringify(name)}, { skip: ${JSON.stringify(reason)} }, () => {});
+`;
+    write(testFile('credential.test.mjs'), skipped(
+      'refuses Windows ACLs that grant access to Users or Authenticated Users', 'Windows only: checks Windows file ACLs'));
+    const passing = invoke(0, 'fresh');
+    assert.equal(passing.summary.counts.skipped, 1);
+    write(testFile('credential.test.mjs'), skipped('unexpected skip', 'test unavailable'));
+    const incomplete = invoke(1, 'fresh');
+    assert.equal(incomplete.status, 'incomplete');
+    assert.equal(incomplete.exitCode, 0);
+  });
 });

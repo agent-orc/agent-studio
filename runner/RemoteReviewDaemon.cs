@@ -1,3 +1,4 @@
+using AgentStudio.CliHosting;
 using AgentRunner.WorkContainers;
 using AgentStudio.TaskServer.Contracts;
 
@@ -543,10 +544,13 @@ public sealed class RemoteReviewDaemon
                 if (hostDrain is not null)
                 {
                     var persisted = ReviewDrainGuard.Inspect(_options.StateDir);
-                    var occupied = Math.Max(active.Count, persisted.Total + persisted.Unreadable);
+                    var occupied = Math.Max(active.Count, persisted.Total + persisted.Unreadable)
+                                   + (packageSlot.Busy ? 1 : 0);
+                    if (!hostDrain.Standby)
+                        occupied += (oneShotPoll.IsCompleted ? 0 : 1) + (gitSetupPoll.IsCompleted ? 0 : 1);
                     HostRoleDrainControl.Acknowledge(_options.StateDir, "review", hostDrain, occupied);
                     idleWatchdog.RecordPollStarted();
-                    if (occupied == 0)
+                    if (occupied == 0 && !hostDrain.Standby)
                     {
                         drainedToStop = true;
                         _log("review host adapter drained: no persisted attempts remain");

@@ -8905,9 +8905,12 @@ public class ProjectRunner
                 DeliveryFailureEvidence.Append(info.FolderPath, plan.PromptOverride), runWorkingDir, worktreeCheckout);
             if (dossierFraming.Length > 0)
                 rewrittenOverride = rewrittenOverride.TrimEnd() + "\n\n" + dossierFraming;
-            return IsWorktreePath(runWorkingDir)
-                ? BuildWorktreeContainmentNotice(runWorkingDir, worktreeCheckout) + rewrittenOverride
-                : rewrittenOverride;
+            var containment = IsWorktreePath(runWorkingDir)
+                ? BuildWorktreeContainmentNotice(runWorkingDir, worktreeCheckout)
+                : "";
+            return info.Summary is not null && TaskSummaryText.StartsWithSection(rewrittenOverride)
+                ? rewrittenOverride.TrimEnd() + (containment.Length == 0 ? "" : "\n\n" + containment)
+                : TaskSummaryText.PrependToLaunch(containment + rewrittenOverride, info.Summary);
         }
         if (string.IsNullOrWhiteSpace(plan.PromptTemplate))
             throw new InvalidOperationException("Run plan has neither a prompt template nor a prompt override.");
@@ -8916,6 +8919,13 @@ public class ProjectRunner
         var repositoryPath = string.IsNullOrWhiteSpace(Entry.RepositoryPath) ? Entry.RootPath : Entry.RepositoryPath;
         var effectiveRepositoryPath = IsWorktreePath(runWorkingDir) ? worktreeCheckout : repositoryPath;
         var promptText = DeliveryFailureEvidence.Append(info.FolderPath, ReadPromptText(promptPath));
+        // Transition cards already carry an authored summary. Keep that brief at
+        // the start of the actual launch, ahead of the generated title and framing.
+        var authoredSummaryBrief = info.Summary is not null && TaskSummaryText.StartsWithSection(promptText)
+            ? RewriteMainCheckoutPathsForRun(promptText, runWorkingDir, worktreeCheckout)
+            : null;
+        if (authoredSummaryBrief is not null)
+            promptText = "";
         if (ShouldForegroundIntakeEnrichment(plan) && preparedPromptEnrichment is null)
             promptText = PrependIntakeEnrichment(info.FolderPath, promptText);
 
@@ -8942,9 +8952,11 @@ public class ProjectRunner
             values,
             new PromptCallContext(info.ProjectName, "core", info.Model));
         rendered = RewriteMainCheckoutPathsForRun(rendered, runWorkingDir, worktreeCheckout);
-        return IsWorktreePath(runWorkingDir)
-            ? BuildWorktreeContainmentNotice(runWorkingDir, worktreeCheckout) + rendered
-            : rendered;
+        if (IsWorktreePath(runWorkingDir))
+            rendered = BuildWorktreeContainmentNotice(runWorkingDir, worktreeCheckout) + rendered;
+        return authoredSummaryBrief is not null
+            ? authoredSummaryBrief.TrimStart().TrimEnd() + "\n\n" + rendered
+            : TaskSummaryText.PrependToLaunch(rendered, info.Summary);
     }
 
     internal static RunPlan BuildReissueChangePlan(

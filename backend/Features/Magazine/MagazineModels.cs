@@ -123,6 +123,9 @@ public sealed record MagazineRevision
     public MagazinePublication? Publication { get; init; }
     [JsonInclude]
     internal ModelCallUsageSnapshot? UsageSnapshot { get; init; }
+    [JsonInclude]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal InstallationIssue? InstallationIssue { get; init; }
     public IReadOnlyList<DailyLeadContribution> DailyContributions { get; init; } = [];
 }
 

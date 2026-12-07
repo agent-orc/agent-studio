@@ -33,7 +33,7 @@ STEPS = (
     "drain", "gate_publish", "gate_verify",
     "server_switch", "server_health", "engine_switch", "engine_health",
     "coding_install", "coding_health", "model_probe", "review_copy",
-    "review_build", "review_idle", "review_recreate", "review_verify", "resume",
+    "review_build", "review_idle", "review_recreate", "review_verify", "runtime_catalog", "resume",
 )
 
 
@@ -165,6 +165,73 @@ def bind_adapter(manifest, directory):
 CODING_SERVICES = ("agent-runner.service", "agent-runner-review.service")
 
 
+def worker_rollout_policy(manifest):
+    policy = manifest.get("workerRollout")
+    if policy is None:
+        return None
+    if not isinstance(policy, dict):
+        raise DeployError("workerRollout must be an object")
+    for key, low, high in (("deadlineSeconds", 1, 6600), ("pollSeconds", 1, 60),
+                           ("canarySeconds", 1, 600)):
+        if type(policy.get(key)) is not int or not low <= policy[key] <= high:
+            raise DeployError(f"workerRollout needs {key} between {low} and {high}")
+    for key in ("previousServerCommit", "candidateCommit"):
+        if not hex_value(policy.get(key), 40):
+            raise DeployError(f"workerRollout needs an exact {key}")
+    all_roles = set()
+    seen_paths = set()
+    host_state = {}
+    for host in (item for item in manifest["hosts"] if item["role"] != "server"):
+        rollout = host.get("workerGenerations")
+        if not isinstance(rollout, dict) or not identifier(host["id"]):
+            raise DeployError(f"{host['id']} needs workerGenerations")
+        state_dir = rollout.get("stateDirectory")
+        if not isinstance(state_dir, str) or not Path(state_dir).is_absolute():
+            raise DeployError(f"{host['id']} needs an absolute worker stateDirectory")
+        if host_state.setdefault(host["target"], state_dir) != state_dir:
+            raise DeployError("worker generations on the same SSH target must share the rollout lock")
+        roles = None
+        generations = set()
+        for side in ("previous", "candidate"):
+            slot = rollout.get(side)
+            if not isinstance(slot, dict) or not hex_value(slot.get("commit"), 40) \
+                    or not identifier(slot.get("id")):
+                raise DeployError(f"{host['id']} needs an exact {side} worker identity")
+            generations.add(slot["id"])
+            controls = slot.get("controls")
+            if not isinstance(controls, dict) or not set(controls) <= {"coding", "review", "engine", "gate", "post"}:
+                raise DeployError("invalid worker role controls")
+            if roles is None:
+                roles = set(controls)
+            if roles != set(controls) or host["role"] not in roles:
+                raise DeployError("worker slots must cover the same roles, including the host role")
+            for path in controls.values():
+                if not isinstance(path, str) or not Path(path).is_absolute() \
+                        or (host["target"], path) in seen_paths:
+                    raise DeployError("worker role state directories must be absolute and distinct")
+                seen_paths.add((host["target"], path))
+            for key in ("start", "health", "stop") if side == "candidate" else ("health", "stop"):
+                worker_command(slot, key)
+        if len(generations) != 2 or rollout["candidate"]["commit"] != policy["candidateCommit"]:
+            raise DeployError("worker rollout requires two slots for the approved release pair")
+        worker_command(rollout, "capacity")
+        if roles != {"engine"}:
+            root = host.get("runnerReleaseRoot")
+            if not isinstance(root, str) or not Path(root).is_absolute():
+                raise DeployError(f"{host['id']} needs an absolute runnerReleaseRoot")
+        all_roles.update(roles)
+    if all_roles != {"coding", "review", "engine", "gate", "post"}:
+        raise DeployError("worker rollout must cover coding, review, engine, gate and post")
+    command(manifest, "worker_roll")
+    return policy
+
+
+def worker_command(settings, key):
+    argv = settings.get(key)
+    if not isinstance(argv, list) or not argv or not all(isinstance(part, str) and part for part in argv):
+        raise DeployError(f"worker rollout needs a {key} command")
+
+
 def validate(manifest):
     if manifest.get("schema") != 1 or not isinstance(manifest.get("commands"), dict):
         raise DeployError("manifest schema must be 1 with commands")
@@ -199,6 +266,7 @@ def validate(manifest):
             raise DeployError(f"{host['id']} services must list agent-runner.service "
                               "and optionally agent-runner-review.service")
     quiet_policy(manifest)
+    worker_rollout_policy(manifest)
     retry_config(manifest)
     if "availability_probe" in manifest["commands"]:
         command(manifest, "availability_probe")
@@ -476,12 +544,19 @@ def snapshot(manifest, state):
                              state, "snapshot", host)
         value = result.get("value") if isinstance(result, dict) else None
         optional = {"gateSshHost", "workerPath", "switchOwner"} if host["role"] == "server" else set()
-        if not isinstance(value, dict) or not required[host["role"]].issubset(value) \
+        expected = required[host["role"]]
+        if manifest.get("workerRollout") and host["role"] != "server":
+            slot = host["workerGenerations"]["previous"]
+            require(value, "workerGeneration", slot["id"])
+            require(value, "commit", slot["commit"])
+            require(value, "roles", sorted(slot["controls"]))
+            expected = {"workerGeneration", "commit"}
+        if not isinstance(value, dict) or not expected.issubset(value) \
                 or any(not isinstance(value[key], str) or not value[key]
-                       for key in required[host["role"]] - optional) \
+                       for key in expected - optional) \
                 or any(value[key] is not None and (not isinstance(value[key], str) or not value[key])
                        for key in optional):
-            raise DeployError(f"snapshot for {host['id']} needs {sorted(required[host['role']])}")
+            raise DeployError(f"snapshot for {host['id']} needs {sorted(expected)}")
         if host["role"] == "server" and (any(
                 not re.fullmatch(r"[0-9a-f]{64}", value[key])
                 for key in ("apiDigest", "webDigest")) or any(
@@ -725,6 +800,7 @@ def run_deploy(args, manifest, state, journal, build_complete=False):
     run_step(state, journal, "snapshot", capture)
 
     policy = quiet_policy(manifest)
+    rollout = worker_rollout_policy(manifest)
     work_hosts = [host for host in manifest["hosts"] if host["role"] in WORK_ROLES]
 
     def preflight():
@@ -787,6 +863,15 @@ def run_deploy(args, manifest, state, journal, build_complete=False):
             require(execute(manifest, "review_idle", state, host), "idle", True)
         if found:
             raise DeployError("no quiet point: " + "; ".join(found))
+
+    if rollout:
+        require(state, "commit", rollout["candidateCommit"])
+        server = host_of(manifest, "server")[0]
+        require(state["previous"][server["id"]]["value"], "commit", rollout["previousServerCommit"])
+        deploy_window(args, manifest, state, journal, preflight, None, [])
+        state["status"] = "passed"
+        observe_recovery(manifest, state)
+        return
 
     drained = []
 
@@ -855,7 +940,8 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
     def checked(name, host=None, **extra):
         assert_window(state)
         if state.get("serverConfirmed") and name in (
-                "engine_switch", "coding_install", "review_copy", "review_recreate", "host_resume", "resume"):
+                "engine_switch", "coding_install", "review_copy", "review_recreate", "runtime_catalog",
+                "host_resume", "resume"):
             # A healthy observation leases the server to this candidate until the plan expires,
             # so the downstream command must end inside that lease.
             require_candidate_health(execute(manifest, "server_health", state, server, timeout=10), state)
@@ -866,9 +952,18 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
             return execute(manifest, name, state, host, timeout=lease, **extra)
         return execute(manifest, name, state, host, **extra)
 
-    run_step(state, journal, "drain", lambda: require(checked("drain", server), "drained", True))
-    run_step(state, journal, "preflight_after_drain", preflight)
-    run_step(state, journal, "work_state_after_drain", work_state)
+    if work_state is not None:
+        run_step(state, journal, "drain", lambda: require(checked("drain", server), "drained", True))
+        run_step(state, journal, "preflight_after_drain", preflight)
+        run_step(state, journal, "work_state_after_drain", work_state)
+    else:
+        run_step(state, journal, "preflight_before_gate_publish", preflight)
+        for host in (item for item in manifest["hosts"] if item["role"] != "server"):
+            def verify_workers():
+                assert_window(state)
+                result = worker_action(manifest, state, host, parse_utc(state["planExpiresAtUtc"]).timestamp(), True)
+                require(result, "phase", "verified")
+            run_step(state, journal, f"worker_verify:{host['id']}", verify_workers)
     def publish_gate():
         result = checked("gate_publish", gate)
         require(result, "commit", args.commit)
@@ -876,24 +971,50 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
         worker_path = result.get("workerPath")
         if not isinstance(worker_path, str) or not worker_path.startswith("/"):
             raise DeployError("gate publish needs an absolute workerPath")
+        release = result.get("release")
+        if not isinstance(release, str) or not release:
+            raise DeployError("gate publish needs the installed release")
         state["gateWorkerPath"] = worker_path
+        state["gateRelease"] = release
     run_step(state, journal, "gate_publish", publish_gate)
     run_step(state, journal, "gate_verify", lambda: require(
         checked("gate_verify", gate), "sha256", state["artifacts"]["gate_worker"]["sha256"]))
-    state["hostVersions"][gate["id"]] = args.commit
+    if work_state is not None:
+        state["hostVersions"][gate["id"]] = args.commit
     run_step(state, journal, "preflight_before_switch", preflight)
-    run_step(state, journal, "work_state_before_switch", work_state)
+    if work_state is not None:
+        run_step(state, journal, "work_state_before_switch", work_state)
     def health(name, host):
         result = checked(name, host)
         require(result, "healthy", True)
         require(result, "commit", args.commit)
         state["hostVersions"][host["id"]] = args.commit
 
+    def write_catalog():
+        result = checked("runtime_catalog", server,
+                         runtime_catalog=json.dumps(runtime_catalog_spec(manifest, state), separators=(",", ":")))
+        if not isinstance(result, dict) or not isinstance(result.get("records"), list):
+            raise DeployError("runtime catalog needs the written records")
+        state["runtimeCatalog"] = {key: result.get(key) for key in
+                                   ("records", "pruned", "removedArchives", "catalogSha256")}
+
     switch_and_confirm(manifest, state, journal, server)
+    if work_state is None:
+        roll_workers(manifest, state, journal)
+        # Worker slots start site-defined runner releases whose identities the deploy does not learn.
+        state["runtimeCatalog"] = {"status": "manual", "reason": "worker rollout runner releases are site-defined"}
+        print("runtime_catalog: worker rollout leaves the catalog to the operator; add the new reader "
+              "records by hand before reopening asset-changing deliveries", file=sys.stderr, flush=True)
+        return
     run_step(state, journal, "engine_switch", lambda: require(checked("engine_switch", engine), "switched", True))
     run_step(state, journal, "engine_health", lambda: health("engine_health", engine))
+    def install_coding(h):
+        result = checked("coding_install", h)
+        require(result, "installed", True)
+        state.setdefault("runnerReleases", {})[h["id"]] = {"release": result.get("releaseId"), "integrity": None}
+
     for host in host_of(manifest, "coding"):
-        run_step(state, journal, f"coding_install:{host['id']}", lambda h=host: require(checked("coding_install", h), "installed", True))
+        run_step(state, journal, f"coding_install:{host['id']}", lambda h=host: install_coding(h))
         run_step(state, journal, f"coding_health:{host['id']}", lambda h=host: health("coding_health", h))
         run_step(state, journal, f"model_probe:{host['id']}", lambda h=host: require(checked("model_probe", h), "accepted", True))
         resume_host(host)
@@ -910,6 +1031,9 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
             image_ref = result.get("imageRef")
             if not isinstance(image_ref, str) or not re.search(r"@sha256:[0-9a-f]{64}$", image_ref):
                 raise DeployError("review build needs an immutable imageRef")
+            # The review role reports its pinned image as the runner integrity.
+            state.setdefault("runnerReleases", {})[h["id"]] = {"release": result.get("releaseId"),
+                                                               "integrity": image_ref}
             return digest, image_ref
         digest, image_ref = run_step(state, journal, f"review_build:{host['id']}", lambda h=host: build_review(h))
         state["reviewPlanDigests"][host["id"]] = digest
@@ -930,7 +1054,135 @@ def deploy_window(args, manifest, state, journal, preflight, work_state, drained
         state["hostVersions"][host["id"]] = state["commit"]
         state["reviewHostsRolled"].append(host["id"])
         resume_host(host)
+    # Publication resolves every reader in the catalog, so it must name the new releases
+    # before admission reopens. A failure leaves admission drained for the operator.
+    run_step(state, journal, "runtime_catalog", write_catalog)
     run_step(state, journal, "resume", lambda: require(checked("resume", server), "admitting", True))
+
+
+
+
+def runtime_catalog_spec(manifest, state):
+    """Reader releases this deploy installed. The server adds the Studio record from its API image."""
+    readers = [{"role": "gate", "release": state.get("gateRelease"), "archive": "gate_worker"}]
+    for host in manifest["hosts"]:
+        if host["role"] in WORK_ROLES:
+            installed = state.get("runnerReleases", {}).get(host["id"], {})
+            readers.append({"role": "runner", "host": host["id"], "release": installed.get("release"),
+                            "integrity": installed.get("integrity"), "archive": "agent_host"})
+    for reader in readers:
+        if not isinstance(reader["release"], str) or not reader["release"]:
+            where = f" on {reader['host']}" if "host" in reader else ""
+            raise DeployError(f"runtime compatibility catalog has no {reader['role']} release{where}; "
+                              "add its record by hand (docs/operations/setup/networked-deploy.md)")
+    return {"owner": state["id"], "commit": state["commit"], "apiImage": state["artifacts"]["api"]["ref"],
+            "readers": readers}
+
+
+def worker_action(manifest, state, host, deadline, verify=False):
+    remaining = deadline - time.time()
+    if remaining <= 0:
+        raise DeployError("worker rollout window expired")
+    payload = {"owner": state["id"], "commit": state["commit"], "verify": verify,
+               "expiresUtc": deadline, "agentHostSha256": state["artifacts"]["agent_host"]["sha256"],
+               "engineImage": state["artifacts"]["engine"]["ref"]}
+    result = execute(manifest, "worker_roll", state, host, timeout=min(remaining, 100),
+                     worker_rollout=json.dumps(payload, separators=(",", ":")))
+    require(result, "owner", state["id"])
+    require(result, "commit", state["commit"])
+    return result
+
+
+def roll_workers(manifest, state, journal):
+    policy = manifest["workerRollout"]
+    server = host_of(manifest, "server")[0]
+    expiry = parse_utc(state["planExpiresAtUtc"]).timestamp()
+    deadline = min(time.time() + policy["deadlineSeconds"], expiry)
+    hosts = [host for host in manifest["hosts"] if host["role"] != "server"]
+    progress = state.setdefault("workerRollout", {})
+    while time.time() < deadline:
+        for host in hosts:
+            key = host["id"]
+            previous = progress.get(key, {})
+            if previous.get("phase") in ("completed", "rejected", "restored"):
+                continue
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            def advance():
+                require_candidate_health(execute(manifest, "server_health", state, server,
+                                                 timeout=min(remaining, 10)), state)
+                result = worker_action(manifest, state, host, deadline)
+                if result.get("phase") not in ("deferred", "staging", "draining", "recovering",
+                                                "completed", "rejected", "restored"):
+                    raise DeployError("invalid worker rollout phase")
+                roles = result.get("roles")
+                if not isinstance(roles, dict) or set(roles) != set(host["workerGenerations"]["candidate"]["controls"]):
+                    raise DeployError("worker rollout receipt must cover the configured roles")
+                if result["phase"] == "completed":
+                    require(result, "roles", dict.fromkeys(roles, "completed"))
+                    state["hostVersions"][key] = state["commit"]
+                    if host["role"] == "review" and key not in state["reviewHostsRolled"]:
+                        state["reviewHostsRolled"].append(key)
+                return {"phase": result["phase"], "roles": roles}
+
+            # Waiting hosts do not block healthy hosts from beginning or retiring.
+            try:
+                started = timestamp()
+                receipt = advance()
+                progress[key] = receipt
+                state.get("workerRolloutErrors", {}).pop(key, None)
+                for role, status in receipt["roles"].items():
+                    if previous.get("roles", {}).get(role) != status:
+                        state["steps"].append({"step": f"worker_{status}:{key}:{role}",
+                                               "startedAtUtc": started, "endedAtUtc": timestamp(),
+                                               "status": "failed" if status in ("rejected", "restored") else "passed"})
+                save_json(journal, state)
+            except DeployError as error:
+                state.setdefault("workerRolloutErrors", {})[key] = str(error)
+                save_json(journal, state)
+        if len(progress) == len(hosts) and all(item["phase"] in ("completed", "rejected", "restored")
+                                                for item in progress.values()):
+            if all(item["phase"] == "completed" for item in progress.values()):
+                return
+            raise DeployError("worker canary failed; see per-host rollout evidence")
+        time.sleep(max(0, min(policy["pollSeconds"], deadline - time.time())))
+    raise DeployError("worker convergence deadline reached; see per-host rollout evidence")
+
+
+def resume_workers(args, manifest, journal):
+    state, _ = private_json(journal)
+    if not state.get("switchAttempted") or not manifest.get("workerRollout"):
+        raise DeployError("resume-workers needs an attempted server switch and a worker rollout journal")
+    verified = initial_state(args, manifest)
+    read_plan(args, manifest, verified)
+    if any(state.get(key) != verified.get(key) for key in
+           ("commit", "manifest", "manifestSha256", "scriptBindings", "rollbackApproved")) or any(
+               state["operatorRequest"][key] != verified["operatorRequest"][key]
+               for key in ("candidate", "liveIdentities", "runnerMode", "environment")):
+        raise DeployError("worker rollout requires approval of the original release, fleet and adapter binding")
+    if state["status"] == "passed":
+        return
+    if state["planSha256"] != verified["planSha256"]:
+        plans = state.setdefault("workerResumePlans", [])
+        if not plans or plans[-1]["planSha256"] != verified["planSha256"]:
+            plans.append({key: verified[key] for key in ("planId", "planSha256", "planExpiresAtUtc")})
+    state["planExpiresAtUtc"] = verified["planExpiresAtUtc"]
+    state["switch"]["expiresUtc"] = parse_utc(verified["planExpiresAtUtc"]).timestamp()
+    state["status"] = "running"
+    save_json(journal, state)
+    try:
+        if not state.get("serverConfirmed"):
+            server = host_of(manifest, "server")[0]
+            run_step(state, journal, "server_health_resume", lambda: require_candidate_health(
+                execute(manifest, "server_health", state, server, timeout=10), state))
+            state["serverConfirmed"] = True
+            state["hostVersions"][server["id"]] = state["commit"]
+        roll_workers(manifest, state, journal)
+        state["status"] = "passed"
+        observe_recovery(manifest, state)
+    finally:
+        finish_record(state, journal)
 
 
 def require_candidate_health(result, state):
@@ -948,7 +1200,7 @@ def switch_and_confirm(manifest, state, journal, server):
     state["switch"] = {"owner": state["id"], "deadlineUtc": deadline.timestamp(), "expiresUtc": expiry.timestamp(),
                        "commit": state["commit"], "apiImage": state["artifacts"]["api"]["ref"],
                        "webImage": state["artifacts"]["web"]["ref"], "workerPath": state["gateWorkerPath"],
-                       "previous": state["previous"][server["id"]]["value"]}
+                       "gateRelease": state["gateRelease"], "previous": state["previous"][server["id"]]["value"]}
     monotonic_deadline = time.monotonic() + (deadline - utc()).total_seconds()
 
     def remaining():
@@ -1172,6 +1424,11 @@ def print_dry_run(commit, manifest):
         print(f"  build {artifact_name} (parallel)")
     for host in manifest["hosts"]:
         print(f"  snapshot {host['role']} {host['id']}")
+    if manifest.get("workerRollout"):
+        print("  verify preflight, stage gate worker and switch fenced server")
+        print("  canary, admit, drain and retire each worker generation")
+        print("  runtime catalog: add the new reader records by hand")
+        return
     for host in manifest["hosts"]:
         for client in host.get("drainClients", []) if host["role"] in WORK_ROLES else []:
             print(f"  host_drain {host['id']} {client}")
@@ -1188,13 +1445,14 @@ def print_dry_run(commit, manifest):
     for host in host_of(manifest, "review"):
         for name in ("review_copy", "review_build", "review_idle", "review_recreate", "review_verify", "host_resume"):
             print(f"  {name} {host['id']}")
+    print("  runtime_catalog")
     print("  resume")
     print("  rollback uses the captured journal")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("snapshot", "deploy", "rollback", "observe", "retry-build"))
+    parser.add_argument("operation", choices=("snapshot", "deploy", "rollback", "observe", "retry-build", "resume-workers"))
     parser.add_argument("commit", help="full Git commit SHA")
     parser.add_argument("--manifest", required=True, help="operator-owned local JSON manifest")
     parser.add_argument("--journal", help="owner-only duration and rollback JSON")
@@ -1251,6 +1509,10 @@ def main():
                     if args.operation == "retry-build":
                         state, _ = private_json(journal)
                         retry_build(args, manifest, journal, state)
+                    elif args.operation == "resume-workers":
+                        if args.dry_run:
+                            raise DeployError("resume-workers requires a live approved journal")
+                        resume_workers(args, manifest, journal)
                     elif args.operation == "rollback":
                         rollback(args, manifest, journal)
                     elif args.operation == "observe":

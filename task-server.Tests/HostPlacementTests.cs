@@ -323,24 +323,78 @@ public sealed class HostPlacementTests
             Queued, Queued.AddSeconds(30), TimeSpan.FromSeconds(30)));
     }
 
-    [Fact]
-    public async Task Shadow_receipt_preserves_existing_claim_and_records_difference()
+    [Theory]
+    [InlineData("shadow", "host")]
+    [InlineData("on", "host")]
+    [InlineData("canary", "outside-canary")]
+    [InlineData("canary", "host")]
+    public async Task An_incomplete_cohort_records_shadow_placement_without_enforcement(string mode, string hostId)
     {
         using var temp = new TempDirectory();
-        var store = Store(temp.Path, "shadow");
+        var seed = Store(temp.Path, "shadow");
+        await seed.InitializeAsync();
+        var project = await ReadyProjectAsync(seed);
+        var store = new TaskServerStore(Options.Create(new TaskServerOptions
+        {
+            DataDirectory = temp.Path,
+            DynamicPlacementMode = mode,
+            DynamicPlacementCanaryProjectId = project.ProjectId,
+            DynamicPlacementCanaryHostIds = ["host"],
+        }), new ManualTimeProvider(new DateTimeOffset(Queued)));
         await store.InitializeAsync();
-        var project = await ReadyProjectAsync(store);
-        await RegisterAsync(store);
+        await RegisterAsync(store, hostId);
         var claim = await store.ClaimAsync(Acknowledged(), "runner", default);
         Assert.Equal("claimed", claim.Status);
-        var receipt = Assert.Single(await store.ListPlacementShadowReceiptsAsync(null, 10, default));
+        var receipt = Assert.Single(await store.ListPlacementShadowReceiptsAsync(null, 10, default, project.ProjectId));
+        Assert.Empty(await store.ListPlacementShadowReceiptsAsync(null, 10, default, "other-project"));
+        var byName = Assert.Single(await store.ListPlacementShadowReceiptsAsync(null, 10, default, "registry-id", project.Name));
+        Assert.Equal(receipt.Id, byName.Id);
+        Assert.Equal(project.ProjectId, receipt.ProjectId);
+        Assert.Equal(hostId, receipt.HostId);
         Assert.Equal("claimed", receipt.ActualStatus);
         Assert.Equal("rejected", receipt.ShadowStatus);
         Assert.Contains("host-advertisement-missing", receipt.RejectedReasons);
+        Assert.Null(receipt.CodingEvaluation);
         Assert.Equal(project.ProjectId, claim.Task!.ProjectId);
         Assert.Equal(claim.Lease!.LeaseId, receipt.LeaseId);
         Assert.Equal(claim.Lease.Fence, receipt.Fence);
         Assert.Equal(claim.Lease.Fence, receipt.AuthorityEpoch);
+    }
+
+    [Fact]
+    public async Task A_newer_receipt_from_another_host_does_not_displace_the_selected_canary_refusal()
+    {
+        using var temp = new TempDirectory();
+        var seed = Store(temp.Path, "shadow");
+        await seed.InitializeAsync();
+        var project = await ReadyProjectAsync(seed);
+        await using var factory = new PlacementApiFactory(temp.Path, project.ProjectId);
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(TaskServerProtocol.HeaderName, TaskServerProtocol.Current.ToString());
+        client.DefaultRequestHeaders.Add("X-Client-Id", "placement-test");
+        var store = factory.Services.GetRequiredService<TaskServerStore>();
+        await RegisterAsync(store);
+        await RegisterAsync(store, "other-host", "other-runner");
+        var refused = await store.ClaimAsync(Acknowledged(), "runner", default);
+        Assert.Equal("empty", refused.Status);
+        var claimed = await store.ClaimAsync(Acknowledged() with { RunnerId = "other-runner" }, "other-runner", default);
+        Assert.Equal("claimed", claimed.Status);
+
+        const string route = "/api/v1/hosts/placement-shadow?limit=1";
+        var unscoped = await client.GetFromJsonAsync<PlacementReceipts>($"{route}&projectId={project.ProjectId}");
+        var newest = Assert.Single(unscoped!.Receipts);
+        Assert.Equal("other-host", newest.HostId);
+        var selectedRoute = $"{route}&projectId=registry-id&projectName={project.Name}&runnerIds=runner&runnerIds=absent";
+        var scoped = await client.GetFromJsonAsync<PlacementReceipts>(
+            $"{selectedRoute}&observedSince={Queued.AddSeconds(-90):O}&observedThrough={Queued:O}");
+        var selected = Assert.Single(scoped!.Receipts);
+        Assert.Equal("host", selected.HostId);
+        Assert.Equal("empty", selected.ActualStatus);
+        Assert.Equal(project.ProjectId, selected.ProjectId);
+        Assert.True(selected.CodingEvaluation?.CanaryEnforced);
+        var expired = await client.GetFromJsonAsync<PlacementReceipts>($"{selectedRoute}&observedSince={Queued.AddSeconds(1):O}");
+        Assert.Empty(expired!.Receipts);
+        Assert.Equal(project.ProjectId, expired.ProjectId);
     }
 
     [Theory]
@@ -657,4 +711,26 @@ public sealed class HostPlacementTests
     private static ClaimRequest Acknowledged()
         => new("runner", "instance", EffectiveMaxParallelism: 2,
             RuntimeCapacityAppliedVersion: 1);
+
+    private sealed record PlacementReceipts(PlacementShadowReceipt[] Receipts, string? ProjectId);
+
+    private sealed class PlacementApiFactory(string dataDirectory, string projectId) : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["TaskServer:DataDirectory"] = dataDirectory,
+                    ["TaskServer:ListenUrl"] = string.Empty,
+                    ["TaskServer:RetentionSchedulerEnabled"] = "false",
+                    ["TaskServer:DynamicPlacementMode"] = "canary",
+                    ["TaskServer:DynamicPlacementCanaryProjectId"] = projectId,
+                    ["TaskServer:DynamicPlacementCanaryHostIds:0"] = "host",
+                    ["TaskServer:DynamicPlacementCanaryHostIds:1"] = "peer-host",
+                }));
+            builder.ConfigureServices(services => services.AddSingleton<TimeProvider>(new ManualTimeProvider(new DateTimeOffset(Queued))));
+        }
+    }
 }

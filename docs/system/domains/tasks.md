@@ -171,6 +171,40 @@ confirmed coverage before enrolment.
 
 ## Board read contract
 
+### Card summary
+
+`POST /api/tasks` and each entry in `POST /api/tasks/batch` accept an optional
+`summary` string of up to 1,000 characters, measured before trimming. The task
+stores the trimmed plain text alongside its title. Missing, null, and
+whitespace-only summaries represent an absent summary. Existing task records
+without the field continue to load. `GET /api/tasks`, `GET /api/tasks/grouped`,
+`GET /api/tasks/{id}` (in `info`), and `GET /api/tasks/{id}/core` return it.
+
+`PUT /api/tasks/{id}/summary?watchPath=<project path>` accepts `{ "summary": "…" }`.
+Pass null or a blank string to clear the field. A successful response returns
+`summary` and `revision`, with the revision also in the ETag. The route has
+the same task-scoped write permission and live-run restriction as brief editing.
+Create and update return HTTP 400 with `error: "summary-too-long"` and
+`field: "summary"` if the limit is exceeded. A batch reports this error under
+`failure` and retains any cards created before the failed entry.
+
+The opt-in compact completed-card response (`completedSummary=true`) marks its
+rows with `completedSummary: true`. The previous boolean marker at `summary`
+moves to that key so card text keeps a consistent string type.
+
+The standalone Task Server accepts the same field on its project task and
+Studio create routes and includes it in task reads and both board projections.
+On the versioned task update, provide `summary` with `expectedVersion` to
+replace it or use an empty string to clear it. An omitted or null summary
+preserves the current value on that update. An over-limit value returns
+HTTP 400 with `code: "summary-too-long"`.
+
+The board and Overview display the summary as plain text. Overview places the
+agent brief below it and opens the brief by default for cards without a summary.
+The runner prepends `## Summary` and the summary to the launch prompt. If the
+authored brief already opens with that heading, its section is reused. The
+stored brief stays in `prompt.md`.
+
 ### Moving a batch member out of Auto Review
 
 The board move (`POST /api/tasks/{id}/move`) and state update
@@ -316,13 +350,17 @@ diagnostic; it does not make Git or scanner work permissible on a core read.
   task `results/` is optional. `workbench.json` names the source card in
   `sourceTaskKeys` and remains `status=decision-pending` until sight review.
   The published document, not `status.md`, is the promotion source.
-- New concept Dossiers use the embedded Article document v2 template at
-  `docs/app/templates/article-document-v2.html`. It keeps the house-style rules
-  for calm noun headings, factual copy, bounded reading width, theme variables,
-  and inline SVG diagrams, and includes a bounded append-only Implementation
-  section. The concept prompt retains
-  `docs/operations/haertung-verteilte-ausfuehrung/index.html` only as a
-  compatibility fallback when the canonical template is absent.
+- New concept Dossiers use the embedded Dossier document style v3 at
+  `docs/app/templates/article-document-v3.html`, with the complete example
+  page `docs/app/templates/article-document-v3-example.html` (AGT-4770): a
+  royal blue header band with the finding as headline, key figures and a jump
+  bar, alternating sections, categorical colours, stacked bars, matrix
+  tables, inline SVG diagrams, `light-dark()` theme variables, system fonts,
+  and a bounded append-only Implementation section. A concept card that
+  revises an existing Dossier moves it to v3; an implementation-log update
+  does not restyle. The concept prompt keeps the v2 template and
+  `docs/operations/haertung-verteilte-ausfuehrung/index.html` only as
+  compatibility fallbacks when v3 is absent.
 - Claims about visible product surfaces require full-bleed screenshot evidence.
   Each figure states the fact it proves, dates and labels the provenance of
   every capture, uses no more than one accented annotation per finding, and
@@ -1368,6 +1406,17 @@ filesystem mutation under `agent-taskboard-workspace/projects/**` or
   target branch, current integration status, and recovery reference. If either
   evidence write fails, the archive move fails and the card is restored to
   Completed.
+- AGT-4743: archive is routine for operator principals (API tokens and operator
+  sessions). Their plain move into `7-archive` needs a one-line `reason` of 8
+  to 500 characters (400 `archive-reason-required`), is recorded on the lane
+  change row and in the operator log, and is refused with 409
+  `archive-needs-owner` when the delivery guard would refuse it or Git reach is
+  unavailable. For a Completed card that refusal stores `archiveRequest`
+  (`requestedBy`, `reason`, `requestedAt`, `integrationStatus`) in `task.json`
+  and appends `archive_requested`; the card detail and the attention view offer
+  the Owner the archive override. The guard admits an archive from Backlog,
+  Preparation, Orchestrator prep or Ready when the card's own status is
+  `no-branch`, for every caller.
 - `PUT /api/tasks/{jobId}/requires-integration` sets the delivery class with
   JSON body `{ "requiresIntegration": true }` or `{ "requiresIntegration": false }`.
   A `null` value (or omitted property) removes the card override and restores
@@ -2289,6 +2338,42 @@ scheduling (PT-3) read these records.
   current catalogue revision plus the fork's own changes, or moves a live
   catalogue activation to the current revision; adopting into a live
   activation needs a step-up. Refusals answer `{ error, message }`.
+- **Steering build mandate (GP-D8 B).** Team lists Steering as inactive until
+  an Owner activates it. Configure one target per workspace in the backend
+  configuration under `Steering:Workspaces:<workspaceId>` with `ProjectId`,
+  `Repository` (the registered remote in canonical `host/owner/repository`
+  form) and the indexed `AllowedPaths` list. Use a private workspace project.
+  A public visibility report, unknown visibility, the public Studio repository,
+  an archived or moved project, or a remote mismatch makes the scope unavailable.
+  A legacy custom persona with the `steering` ID keeps its identity and takes
+  precedence in that workspace.
+  The allowlist accepts exact paths for `.agent-studio/project.yml` and shell
+  scripts in `.agent-studio/build/`.
+  In Team's Persona catalogue, **Preview Steering activation** calls the
+  Owner-only `GET /api/workspaces/{id}/personas/steering/activation-preview`.
+  It returns the named project and scope, configured paths, weekly allowance,
+  policy revisions and evidence coverage, or an `unavailableReason` with
+  no scope or confirmation. Coverage counts revision-tagged stages from the
+  latest seven UTC dates in the local gate ledger and retained green
+  verification receipts. Fleet operator case and Reliability engineer report
+  linkage remain pending in this slice.
+  **Confirm Steering activation** sends the returned `confirmation` as
+  `steeringConfirmation` to the existing `POST .../personas/steering/activate`.
+  The server recalculates the binding before consuming the Owner's fresh,
+  single-use step-up. A missing or stale confirmation returns
+  `409 steering-preview-required`. Scope, allowance or attribute overrides
+  return `400 steering-fixed-scope`. The response includes the persisted
+  `steering` binding and the existing activation state and revision.
+  Steering's attribute and adopt routes return `409 steering-reactivation-required`.
+  Change the mandate by deactivating it and confirming a fresh preview.
+  Steering cannot be forked or commissioned as a one-off research card.
+  `run-now` returns `409 persona-not-running` for this case-driven role.
+  Scoped observation and redacted findings require the live standing grant.
+  Drafts and feedback require active status, current revisions, available
+  allowance and approved build-data paths. The authorization is for ordinary
+  task APIs, with no T2 grant or generic operator session. Case-driven effects
+  and the reviewed diff boundary follow in the card slice.
+  [Steering safety and activation](../../global-personas/index.html#steering-safety).
 - **One-off research cards.** In Team’s Persona catalogue, select **Run as
   research card** for an inactive built-in persona. The project picker
   (`GET .../personas/research-card-projects`) lists writable projects in the
@@ -2494,6 +2579,25 @@ from completion backfill, cycle time, throughput, and environment flow metrics.
   query `GET /api/projects/{projectName}/workbenches/{key}/references` returns
   every referencing card. Descriptor `relatedTaskKeys` remain a separately
   labelled legacy bridge and do not replace the derived keyed edges.
+- Dossier items named in card text resolve per project (AGT-4756).
+  `GET /api/projects/{projectName}/dossier-item-references` returns every
+  valid Dossier of the project with its slice prefixes and slices, each slice
+  with the card created for it (primary `task.dossier` slice index, else the
+  source concept's promotion ledger; the newest implementation card wins over
+  a decision card). `prefixes` maps a prefix such as `ES` to the Dossier id; a
+  current Dossier owns its prefix over history, a prefix two candidates share
+  is listed in `ambiguousPrefixes` instead, and a prefix that is also a card
+  key prefix or project short code is never mapped.
+  `GET /api/projects/{projectName}/workbenches/{id}/decision-references` reads
+  the Dossier document without Git and returns its decisions: `code`
+  (`ES-D12`, or `D7` when the document writes no prefix), `anchor` (the
+  block's element id), `status` (`data-decision-status`, else `superseded`,
+  `decided` or `open`), and `chosenOption` with `chosenBy` (`operator`
+  response, `document` selection, or `recommendation`). The UI hydrator turns
+  slice, decision and summary Dossier-key tokens into links in Markdown,
+  results and card summaries; unknown or ambiguous ids, ids in code, and a bare
+  `D7` outside text that names exactly one Dossier stay plain text. Prompts
+  sent to agents are unchanged.
 - Dossier relevance is independent of lifecycle. An optional `review` block in
   `workbench.json` records `current`, `partially-superseded`, `superseded`, or
   `historical`, successor Dossier keys, the server-assigned review time,
@@ -3017,12 +3121,13 @@ every byte of it is a byte the client already holds.
 `GET /api/tasks/grouped?completedSummary=true` is an opt-in small completed
 lane. Active lanes retain the normal card contract. A completed summary carries
 `id`, `key` (when present), `title`, `state`, `order`, `createdAt`, `watchPath`,
-`projectName`, `enteredLaneAt`, `tags`, and `summary: true`. Its metadata comes
+`projectName`, `enteredLaneAt`, `tags`, optional card `summary` text, and
+`completedSummary: true`. Its metadata comes
 from the pinned task publication. Runtime overlays, model routing, commit
 summaries, token breakdowns, dependency badges and evidence stay on the existing
 full-detail and detail-resource routes. The same summary shape applies to a
-restored board. The default grouped response and the frontend remain unchanged.
-Completed ordering uses the lane sorter on resident task facts; projected runtime
+restored board. The default grouped response continues to use the full card
+projection. Completed ordering uses the lane sorter on resident task facts; projected runtime
 and token values are intentionally unavailable to that variant's completed lane.
 
 The summary flag participates in the response signature and content ETag.

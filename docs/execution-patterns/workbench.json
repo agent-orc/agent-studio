@@ -1,0 +1,125 @@
+{
+  "schemaVersion": 1,
+  "id": "execution-patterns",
+  "title": "Execution patterns for Agent Studio",
+  "summary": "Keep Single as the default. Replay a bounded cross-family critique before delivery against the same author self-check, and admit a project canary only if quality, accepted-card cost and wall time meet explicit bars. Replay card-level escalation separately and keep Copilot Fusion at headless feasibility.",
+  "entrypoint": "index.html",
+  "status": "decision-pending",
+  "phase": "decision-ready",
+  "pattern": "concept",
+  "updatedAt": "2026-12-06T23:22:56Z",
+  "sourceTaskKeys": [
+    "AGT-4723"
+  ],
+  "relatedTo": [
+    "AGT-4375",
+    "AGT-4384",
+    "AGT-4661",
+    "AGT-4688",
+    "AGT-4710",
+    "AGT-4714",
+    "AIP-22",
+    "AGT-W3462",
+    "AGT-W3457",
+    "AGT-W56",
+    "AGT-W3474",
+    "AGT-W3455",
+    "AGT-W68",
+    "AGT-W3473",
+    "AGT-W3464",
+    "AGT-W14"
+  ],
+  "relatedTaskKeys": [
+    "AGT-4375",
+    "AGT-4384",
+    "AGT-4661",
+    "AGT-4688",
+    "AGT-4710",
+    "AGT-4714"
+  ],
+  "implementationTasks": [
+    {
+      "id": "pattern-contract",
+      "title": "Add the execution pattern contract and call attribution",
+      "promptMarkdown": "Read the Execution Patterns Dossier, AGT-W3462, AGT-W3457, AGT-W3474 and the orchestration decision contract. Apply the recorded pattern-ownership decision or its recommendation and record the choice. Deliver a platform-only reader for a versioned task-kind pattern in the economy matrix. Resolve an absent row or field to Single and reject unsupported explicit patterns at policy validation. Pin the resolved policy revision, task kind, pattern and reason to the card for retries and in-flight policy changes. Use central model selection, budget and quota contracts. Extend existing call attribution for card, attempt, pattern, stage, provider, model/level, invocation ID, cache and token classes, price basis and timestamps. Record terminal outcomes and join to acceptance receipts without duplicate cost after retry or restart. Demonstrate legacy Single, disabled compound patterns, missing usage and replay-safe attribution. Record any unmet AGT-W3474 plumbing as a deployment dependency. Ship platform and fixtures only.",
+      "dependsOn": []
+    },
+    {
+      "id": "critique-executor",
+      "title": "Add one advisory critique before delivery",
+      "promptMarkdown": "Apply the recorded critique decision or its recommendation. For the recommended path deliver a disabled-by-default pre-delivery step for the first supported coding CLI. Reuse the runner settlement, session and git boundaries. Hold the candidate behind the existing fence, checkpoint the exact diff, send only a bounded diff and card to one eligible, cheap model from another family in a tool-less read-only context and return cited advice. Reuse the implementing session for at most one revision turn and verify the selected SHA before delivery. Record session identity, cached input and all calls. Handle malformed advice, ineligible model, missing or duplicate events, timeouts, budget, cancellation, revision and resume failures exactly as the Dossier describes. Prove draft fallback or hold, and normal review and gate for the selected SHA. Use a matching live session probe to establish reuse and pinned receipts. Supply no production project declaration.",
+      "dependsOn": [
+        "pattern-contract"
+      ]
+    },
+    {
+      "id": "critique-replay",
+      "title": "Replay Critique and measure accepted-card cost",
+      "promptMarkdown": "Freeze the rubric and arms before running. Reuse AGT-4661\u2019s clean 30-subject set and judged claims in two blind repeats, and use AGT-4688\u2019s leakage and false-block controls. Run paired Single plus self-check and Critique plus the same self-check. Replay the next 30 held-out eligible first deliveries for one existing substantial coding kind from their immutable bases in isolated worktrees using unchanged review and gate rules. Measure the metrics and enforce the bars in the Dossier\u2019s Measurement and activation section, report paired uncertainty and missingness, and include itemized ledger and outcome receipts. Publish a pass or fail recommendation, initial task kind and candidate policy row, and keep production policy untouched.",
+      "dependsOn": [
+        "critique-executor"
+      ]
+    },
+    {
+      "id": "platform-deploy",
+      "title": "Verify deployment of the inactive pattern platform",
+      "promptMarkdown": "Use the normal release process to deploy and verify the platform reader, critic executor and ledger attribution with no live Critique enrollment. Record the deployed revision and the relevant worker generations. Verify Single on the normal entry path, rollback to Single, the isolated same-session probe, matching checkpoint, settled ledger receipt, and ordinary review and gate. Attach the replay decision and an auditable deployment receipt. Do not combine this platform delivery with a project-data declaration.",
+      "dependsOn": [
+        "pattern-contract",
+        "critique-executor",
+        "critique-replay"
+      ]
+    },
+    {
+      "id": "project-canary",
+      "title": "Canary the Steering-owned Critique policy",
+      "promptMarkdown": "Read the activation decision, Token Economy replay outcome and deployment receipt. Only after the stated replay bars pass and the reader and executor are deployed, propose a separate project-data-only card change owned by the scoped Steering persona for the selected existing coding kind and confirm the Owner-approved scope. Enroll at most 30 treatment cards with a concurrent Single control for at most two weeks, with pinned policy, budget, explicit cutoff and recorded revert target. Measure the Dossier bars and stop rules from the ledger. Halt enrollment on a stop condition and use a normal revert card if any bar fails or evidence is incomplete. Keep compound patterns inactive if prerequisites fail and record the failed bar. Publish the outcome before expansion.",
+      "dependsOn": [
+        "platform-deploy"
+      ]
+    },
+    {
+      "id": "cascade-replay",
+      "title": "Replay escalation after repeated delivery failures",
+      "promptMarkdown": "Apply the recorded Cascade decision or its recommendation. Mine 90 days of immutable delivery, blocking finding and gate receipts and freeze the first 20 eligible cases. Use the existing decision-library boundaries for any proposed typed predicates. Require two consecutive equivalent delivery failures and exclude quota, infrastructure, flaky gates, base churn and uncertain matches. Compare same-pair repair with one eligible stronger-pair repair, and a clean start from the recorded valid base where appropriate. Preserve original evidence, charge all legs to the same budget, score negative controls, and report appropriateness, quality, accepted-card cost, wall time and downstream review and gate load against the Dossier bars. Deliver replay evidence and a go or no-go for a later platform slice. Leave production routing inactive.",
+      "dependsOn": [
+        "pattern-contract"
+      ]
+    },
+    {
+      "id": "copilot-feasibility",
+      "title": "Verify authorized headless Copilot Fusion feasibility",
+      "promptMarkdown": "Apply the recorded Copilot decision or its recommendation. For one internal coding class verify the applicable procurement terms, account and organization approvals, data scope, programmatic Fusion effort selection and versioned CLI capabilities. Use only a documented, authorized auth path. Evaluate JSONL settlement, cancellable runtime, quota, replay, no fleet delegation, candidate isolation, and per-leg AI credit attribution against the platform contract. With authorization, probe on a disposable worktree and reconcile usage to billing at standard rates. If any prerequisite is unavailable, record it as an unmet feasibility criterion. Deliver a go or no-go for a separate adapter card. Keep production credentials and providers unchanged.",
+      "dependsOn": [
+        "pattern-contract"
+      ]
+    },
+    {
+      "id": "dossier-navigation",
+      "title": "Register the Execution Patterns Dossier in navigation",
+      "promptMarkdown": "After this Dossier is integrated, use its assigned Dossier key and canonical entrypoint. Add one map entry to docs/operations/nordstern/index.html and one row to docs/start/README.md. Add one short forward link each in docs/economy-dial/index.html, docs/model-selection-and-fallback/index.html and docs/model-routing-by-complexity/index.html, preserving all decisions. Check the public AI Patterns integration of AIP-22 and link the P-34 Escalation Cascade and P-59 Draft, Critique, Revise pages that are present. Complete the other links independently if the P-59 page is pending and record its catalogue follow-up. Verify link targets.",
+      "dependsOn": []
+    }
+  ],
+  "key": "AGT-W3476",
+  "review": {
+    "verdict": "partially-superseded",
+    "supersededBy": [
+      "AGT-W3477"
+    ],
+    "reviewedAt": "2026-12-06T12:00:00Z",
+    "reviewedBy": "AGT-4757",
+    "note": "Written before the Codex-only decision of 6 December 2026 (AGT-4729). The recommended cross-family critique cannot be a precondition: in a Codex-only installation the critique must run with a Codex critic or fall back to Single. Pattern ownership, critique, cascade, evidence and Copilot scope stay open."
+  },
+  "reviewHistory": [
+    {
+      "verdict": "partially-superseded",
+      "supersededBy": [
+        "AGT-W3477"
+      ],
+      "reviewedAt": "2026-12-06T12:00:00Z",
+      "reviewedBy": "AGT-4757",
+      "note": "Written before the Codex-only decision of 6 December 2026 (AGT-4729). The recommended cross-family critique cannot be a precondition: in a Codex-only installation the critique must run with a Codex critic or fall back to Single. Pattern ownership, critique, cascade, evidence and Copilot scope stay open."
+    }
+  ]
+}
