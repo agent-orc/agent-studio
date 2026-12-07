@@ -154,6 +154,8 @@ public sealed partial class AccessSecurityStore
             var apiToken = account.Origin == ServiceAccountOrigins.ApiToken;
             if (apiToken != (prefix == "api") || IsOperatorPrincipal(account)) return null;
             if (apiToken && !state.Users.Any(user => user.Id == account.CreatedBy && !user.Disabled)) return null;
+            // AGT-4747: while an out-of-band kill waits to be applied, no operator token is admitted.
+            if (apiToken && OperatorKillRequested && IsOperatorTokenLocked(state, account)) return null;
             if (token.LastUsedAt is null || now - token.LastUsedAt >= TimeSpan.FromMinutes(1))
             {
                 var updated = account with
@@ -171,9 +173,10 @@ public sealed partial class AccessSecurityStore
     /// One line per service-account, API-token, or operator session request,
     /// refused requests included, in the legacy per-stream file and in the
     /// control plane audit chain with the addressed target and the digest of
-    /// the request parameters. An operator session line also names the
-    /// catalogued operation, its tier, the grant that admitted it, or the
-    /// policy step's refusal (SM-4).
+    /// the request parameters. An operator session line, and an operator token
+    /// line with a catalogued operation (AGT-4747), also names the operation,
+    /// its tier and confirmation level, the grant or approval that admitted
+    /// it, or the policy step's refusal (SM-4).
     /// </summary>
     public void AppendServiceAccountAudit(ServiceAccountPrincipal principal, string method, string path, int status,
         string? target = null, string? parameterDigest = null, OperatorPolicyDecision? policy = null, string? reason = null, string? instructionSource = null)
@@ -196,6 +199,17 @@ public sealed partial class AccessSecurityStore
                     // ES-2: an override names the approving Owner and its written reason.
                     approvedBy = policy?.ApprovedBy, reason, instructionSource,
                     elevationClass = policy?.ElevationClass, armingId = policy?.ArmingId, deviceThumbprint = policy?.DeviceThumbprint,
+                    level = policy?.Level,
+                }
+                // AGT-4747: an operator token's line names the operation, its level and the approval like a session's.
+                : policy is not null
+                ? new
+                {
+                    timestamp, serviceAccountId = principal.AccountId, tokenId = principal.TokenId,
+                    tokenName = principal.AccountName, actor = principal.ActorId, createdBy = principal.CreatedBy,
+                    method, path, status,
+                    operation = policy.Operation?.Id, tier = policy.Operation?.Tier.ToString(), level = policy.Level,
+                    approvalId = policy.ApprovalId, approvedBy = policy.ApprovedBy, policyReason = policy.Reason, reason, instructionSource,
                 }
                 : new
                 {

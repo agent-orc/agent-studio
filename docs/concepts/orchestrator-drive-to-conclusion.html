@@ -404,6 +404,13 @@
       </thead>
       <tbody>
         <!-- append-only:drive-to-conclusion:start -->
+        <tr id="case-agt-4805-adopted-review-reader-hold">
+          <td>2026-12-07</td>
+          <td><code>AGT-4805</code><br><span class="small">adopted-review-reader-hold</span></td>
+          <td>No CLI crashed. A planned restart of the runner-01 review service at 12:57Z handed three running reviews to the replacement instance. From 12:58Z every publication that changes runtime assets failed with <code>runtime-compatibility-unavailable</code>, because Studio listed the handed-off leases under the old instance without a release identity. While the refused delivery AGT-4733 held the develop handoff, other integrations failed with a repository hold, and AGT-4791 was escalated.</td>
+          <td>Registration adoption renewed the old lease but recorded neither the adopting instance nor the worker release, so the reader cohort added each adopted worker as an unknown runner reader. A merge refused by another delivery's handoff spent a rung of the gate-environment ladder like a host fault.</td>
+          <td>The replacement reports each adopted worker's release in <code>ActiveAttempts</code>; Studio records the adopter and the worker release on the lease, and the cohort resolves the worker by that release (the adopter's reader when equal). A lease without a recorded release still holds publication. A merge refused by a handoff hold replays on the first rung's timing with source <code>handoff-hold</code>, spends no rung and never parks.</td>
+        </tr>
         <tr id="case-agt-4749-held-publication-handoff">
           <td>2026-12-06</td>
           <td><code>AGT-4749</code><br><span class="small">held-publication-handoff</span></td>
@@ -4389,6 +4396,13 @@
           <td>Six deliveries waited behind AGT-4449. Its engine occurrence remained <code>applying</code> and the delivery was absent from the integration queue. No coding CLI crashed.</td>
           <td>The receipt still reserved the shared file. Serial recovery waited on AGT-4298 before reaching the reserving card. The lane repeated Git eligibility checks once per second.</td>
           <td>The operator disabled the stale reservation and the lane head started one second later. The lane now requeues admitted owners from their durable settlement before selecting a delivery. Live holds are logged on change and alarm after 30 minutes. Engine completion acknowledges the durable decision before background application.</td>
+        </tr>
+        <tr id="case-agt-4802-rebase-attribution-persist">
+          <td>2026-12-07</td>
+          <td><code>AGT-4752</code><br><span class="small">rebase-attribution-failed (fix <code>AGT-4802</code>)</span></td>
+          <td>The merge into develop passed its build gate at 12:40:36Z. Three seconds later the integration rolled develop back with <code>rebase-attribution-failed</code> and no cause. The passed delivery reached Escalated. Retry integration refused it with <code>gate-environment-human-hold</code>, so only a new coding round could clear it. This was the second occurrence in 72 hours.</td>
+          <td>The commit-chain write returned only a boolean, so the log named neither the refused store nor the exception. The failure code was not operator-replayable, and its untyped park reason recorded an operator-decision hold.</td>
+          <td>The write now reports the refusal, the store (<code>task.json commits[]</code>, <code>review-subject.json</code>) and the exception, logged with job, run attempt and result SHA. An I/O or access error is retried twice with a fresh read before rollback. A rolled-back failure parks as <code>[rebase-attribution-failed] &lt;cause&gt;</code>, and Retry integration replays the same passed delivery. If the rollback itself failed, the card still needs manual repair.</td>
         </tr>
       </tbody>
     </table>

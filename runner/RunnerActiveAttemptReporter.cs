@@ -65,6 +65,9 @@ public static class RunnerActiveAttemptReporter
                 continue;
             var lease = observed.Claim.Lease;
             if (lease is null) continue;
+            // AGT-4805: name the release of the worker process, which an
+            // earlier daemon generation may have started from another release.
+            var worker = DurableReviewProcess.WithWorkerProvenance(observed);
             active.Add(new Contract.RunnerActiveAttempt(
                 Contract.RunnerAttemptKinds.Review,
                 observed.AttemptId,
@@ -72,7 +75,8 @@ public static class RunnerActiveAttemptReporter
                 lease.LeaseId,
                 lease.Fence,
                 lease.AuthorityEpoch,
-                lease.InstanceId));
+                lease.InstanceId,
+                RunnerReleaseIdentity.DescribeWorker(worker.WorkerReleaseId, worker.WorkerBinaryPath)));
         }
         return active;
     }

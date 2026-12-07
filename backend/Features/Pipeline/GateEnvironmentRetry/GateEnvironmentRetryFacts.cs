@@ -122,8 +122,9 @@ public static class GateEnvironmentRetryFactsReader
         // The service's own stop interrupted the gate: it resumes on the first
         // rung's timing and spends no rung, so planned restarts never park a
         // card (2 November 2026). A crash leaves no shutdown cancellation and
-        // keeps the ordinary budget.
-        if (IsServiceShutdownInterruption(integration))
+        // keeps the ordinary budget. AGT-4805: a merge another delivery's
+        // handoff held off waits the same way, so it never parks either.
+        if (ResumesWithoutRung(integration))
         {
             options = options with { Backoff = options.Backoff.Take(1).ToArray() };
             attemptsSpent = 0;
@@ -155,6 +156,23 @@ public static class GateEnvironmentRetryFactsReader
         => integration?.Failure?.Code == AcceptedIntegrationFailureCodes.GateInterrupted
            && integration.Failure.Reason?.Contains(ShutdownCancellationReason, StringComparison.Ordinal) == true;
 
+    /// <summary>
+    /// AGT-4805: the merge was refused because another delivery's integration
+    /// handoff owns the ref (<see cref="MergeIntoDevelopRunner.HandoffHoldReasonPrefix"/>).
+    /// Nothing about this delivery or its gate host failed, so the card waits
+    /// for the handoff like a queued delivery: it resumes on the first rung's
+    /// timing and never spends a rung, so a held publication of another card
+    /// can never park or escalate it.
+    /// </summary>
+    public static bool IsHandoffHold(TaskIntegrationStatus? integration)
+        => integration?.Failure?.Code == AcceptedIntegrationFailureCodes.GateInterrupted
+           && integration.Failure.Reason?.Contains(MergeIntoDevelopRunner.HandoffHoldReasonPrefix,
+               StringComparison.Ordinal) == true;
+
+    /// <summary>An interruption that resumes without spending a rung or a host budget.</summary>
+    public static bool ResumesWithoutRung(TaskIntegrationStatus? integration)
+        => IsServiceShutdownInterruption(integration) || IsHandoffHold(integration);
+
     private static readonly string ShutdownCancellationReason =
         $"Gate cancelled: {GateCancellationReasons.Shutdown}.";
 
@@ -173,12 +191,15 @@ public static class GateEnvironmentRetryFactsReader
     /// delivery, so a refusal the check itself caused (AGT-3951) or an
     /// operator-placed Dossier no longer needs a new agent round. A Git command
     /// timeout has already spent its automatic retries inside the integration.
+    /// AGT-4802: so has a mechanical rebase whose attribution write kept
+    /// failing; develop was rolled back and the reviewed delivery is unchanged.
     /// </summary>
     public static bool IsOperatorReplayable(TaskIntegrationStatus? integration)
         => IsGateEnvironmentFailure(integration)
            || IsTransportFailure(integration)
            || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.ServerCheckoutMissing, ReplayAvailable: true }
            || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.GitCommandTimeout, ReplayAvailable: true }
+           || integration?.Failure is { Code: AcceptedIntegrationFailureCodes.RebaseAttributionFailed, ReplayAvailable: true }
            || integration?.Failure?.Code == AcceptedIntegrationFailureCodes.ConceptDossierRejected;
 
     /// <summary>
@@ -219,7 +240,7 @@ public static class GateEnvironmentRetryFactsReader
 
     public static bool IsPersistentHostFailure(TaskIntegrationStatus? integration, string? gateFailureReason = null)
         => (gateFailureReason is not null || IsGateEnvironmentFailure(integration))
-           && !IsTransportFailure(integration) && !IsServiceShutdownInterruption(integration)
+           && !IsTransportFailure(integration) && !ResumesWithoutRung(integration)
            && !IsOomKilled(integration) && !GateEnvironmentKinds.NamesOomKill(gateFailureReason);
 
     private static bool IsGateHostFailure(TaskIntegrationStatus? integration)

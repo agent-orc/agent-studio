@@ -39,14 +39,24 @@ const REFUSED_ROUTES = [
   'installation-wide settings writes',
 ];
 
-/** What stays with the Owner (Dossier "What stays with the owner", security model). */
+/** What stays with the Owner (Dossier "What stays with the owner", security model; Owner decision 06.12.2026). */
 const OWNER_KEEPS = [
   'credentials: CLI logins, provider keys, GitHub App, SSH keys, secret values',
   'consent clicks: device-code and OAuth approvals, provider terms',
-  'installation-wide settings: access, roles, tokens, grants, operation catalogue, retention',
-  'the second factor: step-up, T2 approvals, break-glass, kill switch',
+  'installation-wide settings: access, roles, tokens, confirmation levels, retention',
+  'confirmations: operations at level click or second-factor, break-glass, kill switch',
   'product decisions: decision cards, Dossier acceptance, cards whose evidence is not green',
 ];
+
+/** Where the Owner changes what an operation asks (AGT-4747). */
+const LEVEL_SWITCH = 'Settings > Access > Confirmation levels';
+
+/** The operations that wait for the Owner, by level, from GET /api/operator/access. */
+function askedOperations(access) {
+  const levels = Array.isArray(access?.levels) ? access.levels : [];
+  return ['click', 'second-factor'].map(level => ({ level,
+    operations: levels.filter(entry => entry.level === level).map(entry => entry.operation) }));
+}
 
 function readText(file, flag, maxBytes = MAX_TEXT_BYTES) {
   let text;
@@ -176,6 +186,14 @@ export const COMMANDS = {
           server.error = probe.body?.error ?? `http-${probe.status}`;
         }
       }
+      // AGT-4747: the role decides what is possible, the Owner's level what is asked.
+      let access = null;
+      if (server.authenticated && ctx.client) {
+        const answer = await ctx.client.send('GET', '/api/operator/access');
+        if (answer.status === 200) access = answer.body;
+        else server.accessError = answer.body?.error ?? `http-${answer.status}`;
+      }
+      const asked = askedOperations(access);
       let session = null;
       if (credential.prefix === 'oas' && ctx.client) {
         const response = await ctx.client.send('GET', '/api/auth/operator-session/status');
@@ -190,8 +208,8 @@ export const COMMANDS = {
         ? [credential.mode && `mode ${credential.mode}`, permissions,
           credential.ownedByUser === false && 'owned by another user'].filter(Boolean).join(', ')
         : 'missing';
-      const data = { credential, server, session, refusedRoutes: REFUSED_ROUTES, ownerKeeps: OWNER_KEEPS,
-        securityModel: 'docs/security-model/index.html' };
+      const data = { credential, server, session, access, asksOwner: asked, levelSwitch: access?.switch ?? LEVEL_SWITCH,
+        refusedRoutes: REFUSED_ROUTES, ownerKeeps: OWNER_KEEPS, securityModel: 'docs/security-model/index.html' };
       return { exitCode, ok: exitCode === EXIT.OK, data, text: lines(
         `Studio:      ${ctx.url}`,
         `Credential:  ${credential.file} (${fileStatus})`,
@@ -199,6 +217,10 @@ export const COMMANDS = {
         session ? `Chosen end:  ${session.chosenEnd ?? 'until revoked'}\nIdle end:    ${session.idleEnd ?? 'none'}\nBinding:     ${bindingLabel}` : null,
         `Server:      ${server.authenticated ? 'authenticated' : `not authenticated (${server.error ?? server.status})`}`,
         server.projects.length ? `Projects:    ${server.projects.join(', ')}` : null,
+        access ? `Actor:       ${access.actor} (${access.kind})` : null,
+        access ? `Role:        ${(access.roles ?? []).map(role => `${role.role} (${role.project ?? role.scope})`).join(', ') || 'none'}` : null,
+        access ? asked.map(group => `Waits for the Owner at ${group.level}: ${group.operations.join(', ') || 'none'}`) : null,
+        access ? `Everything else your role allows runs at once (level free). The Owner changes levels at ${access.switch ?? LEVEL_SWITCH}.` : null,
         'Refused to operator credentials:', REFUSED_ROUTES.map(item => `  - ${item}`),
         'Stays with the Owner:', OWNER_KEEPS.map(item => `  - ${item}`),
         'Security model: docs/security-model/index.html') };
@@ -508,7 +530,7 @@ export const COMMANDS = {
   },
 
   'routing set-step': {
-    summary: 'Preview an Owner-confirmed route change for one future review step.',
+    summary: 'Preview a scoped route change for one future review step; routing apply runs it.',
     spec: { step: 'string', cli: 'string', model: 'string', thinking: 'string', pinMode: 'string',
       pipelineType: 'string', project: 'string', host: 'string' },
     async run(ctx, positionals, options) {
@@ -536,7 +558,7 @@ export const COMMANDS = {
   },
 
   ...Object.fromEntries(['apply', 'extend', 'undo'].map(operation => [`routing ${operation}`, {
-    summary: `Request or redeem exact Owner approval to ${operation} a scoped route.`,
+    summary: `${operation[0].toUpperCase()}${operation.slice(1)} a scoped route; at level click or second-factor redeem the Owner's approval with --approval.`,
     spec: { project: 'string', approval: 'string', attempt: 'string' },
     async run(ctx, [id, ...rest], options) {
       if (!id || rest.length || (operation === 'extend') !== Boolean(options.attempt))
@@ -555,8 +577,8 @@ export const COMMANDS = {
     },
   }])),
 
-  // AGT-4760: only the Owner lifts a develop stop. Without --approval Studio opens an approval
-  // request for the Owner; repeat the same command with --approval APPROVAL once approved.
+  // AGT-4760: only the Owner lifts a develop stop (level at least click, AGT-4747). Without --approval
+  // Studio opens an approval request and prints its link; repeat with --approval APPROVAL, or use --wait.
   'post-merge lift-stop': {
     summary: 'Ask the Owner to lift a develop stop caused by an environment fault (redeem with --approval).',
     spec: { project: 'string', reason: 'string', run: 'string', approval: 'string' },
@@ -749,5 +771,5 @@ export async function previewRoute(ctx, project, body) {
   return { data, text: lines(
     `Route request ${request.id} for ${request.target} expires at ${request.expiresAt}.`,
     `${request.route.cli}/${request.route.model}/${request.route.thinking} on ${request.host.name}`,
-    `Owner confirmation required. Apply digest ${data.applyDigest}.`) };
+    `Apply it with studio-op routing apply ${request.id} --project ${project} (free by default; the Owner may set route-request.apply to click). Apply digest ${data.applyDigest}.`) };
 }

@@ -384,6 +384,40 @@ public sealed class GateEnvironmentRetryPolicyTests
         Assert.Equal(1, result.MaxAttempts);
     }
 
+    /// <summary>
+    /// AGT-4805: AGT-4791 was escalated because another card's runtime asset
+    /// push held the develop handoff. A merge that only met that hold waits for
+    /// it like a queued delivery: it never spends a rung and never parks.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    public void A_merge_another_deliverys_handoff_held_off_waits_without_spending_a_rung(int spent)
+    {
+        var status = Status(AcceptedIntegrationFailureCodes.GateInterrupted) with
+        {
+            Status = IntegrationStatuses.Pending,
+            Failure = new TaskIntegrationFailure
+            {
+                Code = AcceptedIntegrationFailureCodes.GateInterrupted,
+                Reason = MergeIntoDevelopRunner.HandoffHoldReasonPrefix
+                    + " the develop ref is held by the integration handoff of owner merge-AGT-4733 (fence 1931).",
+            },
+        };
+        Assert.True(GateEnvironmentRetryFactsReader.IsHandoffHold(status));
+        Assert.False(GateEnvironmentRetryFactsReader.IsPersistentHostFailure(status));
+
+        var waiting = DecideFacts(Task(TaskStates.AutoReview), status,
+            reviewPassed: true, attemptsSpent: spent, lastAttemptAt: null, failedAt: Failed,
+            GateEnvironmentRetryOptions.Default, now: Failed.AddMinutes(1));
+        Assert.Equal(GateEnvironmentRetryAction.Wait, waiting.Action);
+        var due = DecideFacts(Task(TaskStates.AutoReview), status,
+            reviewPassed: true, attemptsSpent: spent, lastAttemptAt: null, failedAt: Failed,
+            GateEnvironmentRetryOptions.Default, now: Failed.AddDays(1));
+        Assert.Equal(GateEnvironmentRetryAction.Retry, due.Action);
+        Assert.Equal(0, due.AttemptsSpent);
+    }
+
     [Fact]
     public void A_crashed_gate_keeps_spending_the_ladder()
     {

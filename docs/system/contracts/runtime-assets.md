@@ -47,6 +47,18 @@ installed release under `RuntimeCompatibility:SshReleases:<host>` with `Release`
 `Revision` and `Integrity` where available. Update this record with the installation
 while the host is drained. An unknown applicable reader holds publication.
 
+A review worker handed off at a planned restart of the review service keeps its
+lease under the old instance (AGT-4805). The replacement instance reports the
+attempt in `ActiveAttempts` at registration, together with `workerRelease`: the
+release identity of the detached worker process it adopted. Studio records the
+adopting instance (`adoptedByInstanceId`) and that release (`workerRelease`) on
+the lease. A worker that runs the adopter's release is covered by the adopter's
+reader. A worker that runs another release, for example an older one left
+running across a promotion, is a `runner` reader of its own release with the
+capability `review-worker`, and resolves to that release's catalog row. A lease
+of a gone instance without a recorded worker release stays an unknown reader and
+still holds publication.
+
 Provision an operator-owned, absolute artifact directory using
 `RuntimeCompatibility:ArtifactRoot` in Studio and
 `RUNTIME_COMPATIBILITY_ARTIFACT_ROOT` on the standalone publisher. Its

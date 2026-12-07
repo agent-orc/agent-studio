@@ -98,6 +98,13 @@ public static class AcceptedIntegrationFailureCodes
     /// <summary>A mechanical rebase merged, but its commit attribution could not be persisted; the merge was rolled back.</summary>
     public const string RebaseAttributionFailed = "rebase-attribution-failed";
 
+    /// <summary>
+    /// Closing words of a <see cref="RebaseAttributionFailed"/> reason whose
+    /// rollback failed. Only that variant left the integration branch changed,
+    /// so only it withholds Retry integration (AGT-4802).
+    /// </summary>
+    public const string RebaseAttributionManualRepair = "manual repair is required";
+
     /// <summary>An exact branch, tip, or merge-result SHA the merge needs could not be resolved.</summary>
     public const string IntegrationRefUnresolved = "integration-ref-unresolved";
 
@@ -383,6 +390,9 @@ public static class AcceptedIntegrationFailurePolicy
                     verdictSummary,
                     "The release line cannot advance because main is not an ancestor of develop."),
                 RebaseRecoveryAvailable: false),
+            // AGT-4802: the passed delivery is unchanged and develop was rolled
+            // back, so Retry integration replays it with the same review. A
+            // failed rollback needs manual repair first.
             AcceptedIntegrationFailureCodes.RebaseAttributionFailed => new(
                 code,
                 "Rebase attribution failed",
@@ -390,7 +400,13 @@ public static class AcceptedIntegrationFailurePolicy
                     reason,
                     verdictSummary,
                     "Mechanical rebase attribution could not be persisted."),
-                RebaseRecoveryAvailable: false),
+                RebaseRecoveryAvailable: false,
+                FailureClass: RunFailureClass.Infrastructure,
+                FailureSignature: code)
+            {
+                ReplayAvailable = !$"{reason}\n{verdictSummary}".Contains(
+                    AcceptedIntegrationFailureCodes.RebaseAttributionManualRepair, StringComparison.OrdinalIgnoreCase),
+            },
             AcceptedIntegrationFailureCodes.IntegrationRefUnresolved => new(
                 code,
                 "Integration ref unresolved",
@@ -451,7 +467,8 @@ public static class AcceptedIntegrationFailurePolicy
                 "The gate's private NuGet preparation cache was torn before verification completed.");
         }
         return code is AcceptedIntegrationFailureCodes.GitCommandTimeout
-            or AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible ? failure : failure with
+            or AcceptedIntegrationFailureCodes.ProjectDefinitionIncompatible
+            or AcceptedIntegrationFailureCodes.RebaseAttributionFailed ? failure : failure with
         {
             FailureClass = classified.Class,
             FailureSignature = classified.Signature,
