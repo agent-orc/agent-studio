@@ -1772,6 +1772,10 @@ public static class TaskCrudEndpoints
             }
             if (moved.Status == MoveJobStatus.Success && owner)
                 await attention.OwnerActionAsync(card.TaskKey, card.ProjectName, actor, ct);
+            if (moved.Status == MoveJobStatus.Success && request.TargetState == TaskStates.Ready)
+                WarnReadyWithPendingCompletion(leases, timeline, card.TaskKey,
+                    moved.NewFolderPath ?? scanner.FindJob(jobId, watchPath)?.FolderPath ?? card.FolderPath,
+                    OperatorActor(context));
             if (moved.Status == MoveJobStatus.Success && live?.AttemptId is { } attemptId
                 && intent == RunMoveIntent.Revoke)
             {
@@ -1796,6 +1800,26 @@ public static class TaskCrudEndpoints
         {
             LeaseEndpoints.ClaimGate.Release();
         }
+    }
+
+    /// <summary>
+    /// AGT-4774: a move to Ready stays allowed while the earlier attempt owns a
+    /// pending completion. The card names that attempt so the operator sees why
+    /// it does not run; the claim scan skips it and takes the cards behind it.
+    /// </summary>
+    internal static void WarnReadyWithPendingCompletion(RunLeaseService leases, TimelineLog timeline,
+        string taskKey, string folderPath, string actor)
+    {
+        if (leases.PendingCompletion(taskKey) is not { } pending) return;
+        timeline.Append(folderPath, TimelineEventKinds.ReadyWithPendingCompletion, actor,
+            $"Moved to Ready while run {pending.AttemptId} owns a pending completion since " +
+            $"{pending.Since.ToUniversalTime():O}. Remote dispatch skips this card until the server acknowledges that completion.",
+            pending.AttemptId,
+            details: new Dictionary<string, string>
+            {
+                ["attemptId"] = pending.AttemptId,
+                ["pendingSince"] = pending.Since.ToUniversalTime().ToString("O"),
+            });
     }
 
     internal static IResult? CheckCardWriteCoordination(HttpContext context, TaskInfo card,

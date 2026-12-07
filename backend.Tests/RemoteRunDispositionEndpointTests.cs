@@ -36,6 +36,42 @@ public sealed class RemoteRunDispositionEndpointTests : IDisposable
     }
 
     [Fact]
+    public async Task Move_to_ready_during_pending_completion_is_allowed_with_a_visible_warning()
+    {
+        // AGT-4774: the operator moved AGT-4745 between Ready and Backlog while
+        // its earlier attempt still owned a pending completion.
+        await using var factory = BuildFactory();
+        using var client = Client(factory);
+        var (taskKey, attempt) = Claim(factory, "AGT-PENDING-MOVE");
+        var authority = factory.Services.GetRequiredService<AttemptAuthorityService>();
+        Assert.Equal(AttemptWriteStatus.Accepted, authority.SettleRun(new SettleRunAttemptRequest
+        {
+            Write = new AttemptWriteReference(attempt.AttemptId, attempt.LastFence, attempt.AuthorityEpoch,
+                "complete-" + attempt.AttemptId),
+            Outcome = "blocked",
+            ExecutorId = "runner-a",
+            LeaseId = attempt.Lease!.LeaseId,
+            RequiresCompletionReceipt = true,
+        }).Status);
+        var timeline = factory.Services.GetRequiredService<TimelineLog>();
+
+        var backlog = await client.PostAsJsonAsync(MoveRoute("AGT-PENDING-MOVE"), new { targetState = TaskStates.Backlog });
+        Assert.Equal(HttpStatusCode.OK, backlog.StatusCode);
+        Assert.DoesNotContain(timeline.ReadAll(Current(factory, "AGT-PENDING-MOVE").FolderPath),
+            item => item.Kind == TimelineEventKinds.ReadyWithPendingCompletion);
+
+        var ready = await client.PostAsJsonAsync(MoveRoute("AGT-PENDING-MOVE"), new { targetState = TaskStates.Ready });
+        Assert.Equal(HttpStatusCode.OK, ready.StatusCode);
+        var card = Current(factory, "AGT-PENDING-MOVE");
+        Assert.Equal(TaskStates.Ready, card.State);
+        var warning = Assert.Single(timeline.ReadAll(card.FolderPath),
+            item => item.Kind == TimelineEventKinds.ReadyWithPendingCompletion);
+        Assert.Equal(attempt.AttemptId, warning.RunId);
+        Assert.Contains($"run {attempt.AttemptId} owns a pending completion since", warning.Summary);
+        Assert.True(authority.GetTaskProjection(taskKey).CurrentRunAttempt!.CompletionPending);
+    }
+
+    [Fact]
     public async Task Batch_move_requires_intent_and_revokes_when_explicit()
     {
         await using var factory = BuildFactory();

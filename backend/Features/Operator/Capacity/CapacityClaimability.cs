@@ -105,6 +105,11 @@ internal static class CapacityClaimability
             blocks.Add(new("dispatch-rule", "Current pickup eligibility rejects this card"));
         if (dispatch is { Admit: false })
             blocks.Add(new("dispatch-rule", dispatch.Reason));
+        // AGT-4774: an admitting dispatch plan does not know that the lease
+        // authority refuses this card until its earlier completion settles.
+        else if (task.RemoteDispatchRejection is { IsCompletionPending: true } pending
+            && pending.RejectedAtUtc >= task.EnteredLaneAt)
+            blocks.Add(new("dispatch-rule", $"Last claim refusal: {pending.Code}: {pending.Reason}"));
         else if (dispatch is null && task.RemoteDispatchRejection is { } rejection && rejection.RejectedAtUtc >= task.EnteredLaneAt)
             blocks.Add(new(rejection.Code == "quota-admission" ? "quota" : "dispatch-rule", $"Last claim refusal: {rejection.Code}: {rejection.Reason}"));
         return blocks;
